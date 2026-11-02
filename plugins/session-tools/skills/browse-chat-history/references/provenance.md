@@ -57,17 +57,17 @@ cq provenance mac-vm-lab/scripts/lab.sh
 Path: mac-vm-lab/scripts/lab.sh
 
 Authored (Edit/Write/MultiEdit, Codex apply_patch, or a shell write — >, tee, cp/mv, sed -i):
-  0f1b4f77-4dd3-4bd8-aef4-6e4e48724381  mac          claude-code  2026-10-28T22:19:27  (2 edits, 1 shell writes)
-    "its time to pubish devdroid but its been a while since ive seen what is in here and other changes in /log-friction folde"
+  11111111-2222-3333-4444-555555555555  mac          claude-code  2026-10-28T22:19:27  (2 edits, 1 shell writes)
+    "add retry handling to the upload step since ive seen what is in here and other changes in /log-friction folde"
 
 Shell-touched (Bash — created/read/referenced via subprocess):
-  01a18a17-e4a2-7e52-9e4d-a6b9d152eaa1  mac          codex     2026-10-29T23:56:24  (4 bash)
+  11111111-2222-3333-4444-555555555555  mac          codex     2026-10-29T23:56:24  (4 bash)
     "# Task: add `cq why` and fork-aware provenance to browse-chat-history You are working in `./browse-chat-history/` (a git"
     command: text(await tools.exec_command({cmd:"sed -n '3220,3279p' browse-chat-history/scripts/cq.py; sed -n '3457,3609p' browse-ch
-    cq context 01a18a17-e4a2-7e52-9e4d-a6b9d152eaa1 @579
+    cq context 11111111-2222-3333-4444-555555555555 @579
 
-First authored: 2026-10-29T10:28:17 by 0f1b4f77-4dd3-4bd8-aef4-6e4e48724381 on mac
-Last authored:  2026-10-29T23:44:33 by 0f1b4f77-4dd3-4bd8-aef4-6e4e48724381 on mac
+First authored: 2026-10-29T10:28:17 by 11111111-2222-3333-4444-555555555555 on mac
+Last authored:  2026-10-29T23:44:33 by 11111111-2222-3333-4444-555555555555 on mac
 ```
 
 The kept author is the October session. The Codex row gives the session request,
@@ -95,25 +95,25 @@ cq provenance lab.sh
 Path: lab.sh (filename-only match; any directory)
 
 Authored (Edit/Write/MultiEdit, Codex apply_patch, or a shell write — >, tee, cp/mv, sed -i):
-  0f1b4f77-4dd3-4bd8-aef4-6e4e48724381  mac          claude-code  2026-10-28T22:19:27  (2 edits, 1 shell writes)
-    "its time to pubish devdroid but its been a while since ive seen what is in here and other changes in /log-friction folde"
-  01a18a17-e4a2-7e52-9e4d-a6b9d152eaa1  mac          codex     2026-10-29T23:56:24  (1 shell writes)
+  11111111-2222-3333-4444-555555555555  mac          claude-code  2026-10-28T22:19:27  (2 edits, 1 shell writes)
+    "add retry handling to the upload step since ive seen what is in here and other changes in /log-friction folde"
+  11111111-2222-3333-4444-555555555555  mac          codex     2026-10-29T23:56:24  (1 shell writes)
     "# Task: add `cq why` and fork-aware provenance to browse-chat-history You are working in `./browse-chat-history/` (a git"
 
 Shell-touched (Bash — created/read/referenced via subprocess):
-  9dfee6b5-87f2-431f-8156-e89207af73de  mac          claude-code  2026-05-14T05:42:23  (18 bash)
+  11111111-2222-3333-4444-555555555555  mac          claude-code  2026-05-14T05:42:23  (18 bash)
     "can you connect and look at my devices in tailscale and if there are anycollabarotrs and their devie that shows"
     command: ssh bestinfoslab 'bash -s' <<'EOF' echo "=== Kill streaming server + client ===" docker rm -f isaacsim-stream 2>&1 | hea
-    cq context 9dfee6b5-87f2-431f-8156-e89207af73de @1400
+    cq context 11111111-2222-3333-4444-555555555555 @1400
 
 On abandoned branches (rewound away):
-  dca49202-1607-44b1-8719-4140978b319a  mac          claude-code  2026-06-23T16:39:35  (2 bash)
+  11111111-2222-3333-4444-555555555555  mac          claude-code  2026-06-23T16:39:35  (2 bash)
     "Resume from a handoff doc written by the `handoff` skill. Handoffs live in `.local/handoff/` under the project root and "
-    command: ssh workstation 'echo "=== search env_isaaclab ==="; find ~ -maxdepth 5 -type d -iname "*isaaclab*" 2>/dev/null | head; f
-    cq context dca49202-1607-44b1-8719-4140978b319a @95
+    command: ssh workstation 'echo "=== search project_env ==="; find ~ -maxdepth 5 -type d -iname "*isaaclab*" 2>/dev/null | head; f
+    cq context 11111111-2222-3333-4444-555555555555 @95
 
-First authored: 2026-10-29T10:28:17 by 0f1b4f77-4dd3-4bd8-aef4-6e4e48724381 on mac
-Last authored:  2026-10-30T03:06:18 by 01a18a17-e4a2-7e52-9e4d-a6b9d152eaa1 on mac
+First authored: 2026-10-29T10:28:17 by 11111111-2222-3333-4444-555555555555 on mac
+Last authored:  2026-10-30T03:06:18 by 11111111-2222-3333-4444-555555555555 on mac
 ```
 
 The shell-touched May row now supplies its request, command and drill, rather than
@@ -142,8 +142,8 @@ counts are unchanged. A row with no shell operation has an empty command and
 
 ## What to do next
 
-- `cq context 9dfee6b5-87f2-431f-8156-e89207af73de @1400` opens the matching turn.
-- `cq why 0f1b4f77-4dd3-4bd8-aef4-6e4e48724381 @2749` follows later revisions and evidence.
+- `cq context 11111111-2222-3333-4444-555555555555 @1400` opens the matching turn.
+- `cq why 11111111-2222-3333-4444-555555555555 @2749` follows later revisions and evidence.
 - `cq grep "mac-vm-lab/scripts/lab.sh"` lists raw literal hits, including text and tool output.
 
 ## Limits
