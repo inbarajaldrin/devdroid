@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "custom",
+  "version": "0.1.0",
+  "description": "Curated everyday skills — detour-with-handoff (timetravel), pre-commit truth review (gitpass), browser diff review (difit), AirDrop from the command line (airdrop) and background window capture (capture-window).",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "repository": "https://github.com/inbarajaldrin/devdroid"
+}
