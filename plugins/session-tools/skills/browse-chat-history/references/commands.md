@@ -90,7 +90,7 @@ Strict adjacent-token match. No fallback cascade — empty results stay empty.
 ### Remote search (--host)
 
 ```bash
-cq search "<query>" --host aaugus11@dual-a4500
+cq search "<query>" --host user@workstation
 ```
 
 Runs `cq search` **on the host** over SSH (its own index — ranked hits, every flag works, Claude + Codex). Only if the host has no cq install does it fall back to a remote grep AND-chain over `~/.claude/projects/` (coarser: no ranking, no tier). Drill in with `cq context --host <host> <session-id> @N`.
@@ -104,7 +104,7 @@ cq grep "<literal>" --count               # match count per session
 cq grep "<literal>" --since 3d            # 90m / 12h / 3d / 2w / YYYY-MM-DD
 cq grep "<literal>" -i --provider codex --per-session 5 --limit 30
 cq grep "<literal>" --all-fields          # also count duplicate/metadata fields (raw-grep equivalent)
-cq grep "<literal>" --host dual-a4500     # run on another machine
+cq grep "<literal>" --host workstation     # run on another machine
 ```
 
 Scans the raw JSONL files in parallel (mmap; ~5–10 s for ~11 GB), so it sees everything the index skips. Default scope is all providers including subagents; only the calling session is excluded (`--include-self`). Each hit is labelled `user` / `assistant` / `thinking` / `tool-input:<Tool>` / `tool-output` / `user (queued)` and comes with `context @LINE` and `raw` drill lines. Counts are matching transcript lines, not occurrences.
@@ -293,7 +293,7 @@ Default: emits a runtime-aware resume command (claude/codex/cursor) wrapped in t
 
 ```bash
 cq provenance <path>
-cq provenance <path> --host aaugus11@dual-a4500
+cq provenance <path> --host user@workstation
 cq provenance <path> --host h1 --host h2 --show-mentions
 ```
 

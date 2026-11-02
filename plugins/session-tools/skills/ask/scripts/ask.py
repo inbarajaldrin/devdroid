@@ -69,7 +69,7 @@ def codex_helper_path():
 #      LLM in the loop. Own-parent posts are child-process-verified on Linux.
 #   2. HEADLESS RELAY (`claude -p` + SendMessage) — the public-API fallback
 #      when the socket can't be reached (sandboxes, containers).
-# Verified live 2026-08-28 (dual-a4500, Claude Code 2.1.251).
+# Verified live 2026-08-28 (workstation, Claude Code 2.1.251).
 
 RELAY_MODEL = os.environ.get("ASK_RELAY_MODEL", "haiku")
 
@@ -520,7 +520,7 @@ def _main():
                    help="Print this Claude session's name (the address peers message)")
     p.add_argument("--list", action="store_true", help="List reachable sessions (or Codex threads)")
     p.add_argument("--host", default=None,
-                   help="SSH target whose Claude sessions to list / deliver to (e.g. dual-a4500)")
+                   help="SSH target whose Claude sessions to list / deliver to (e.g. workstation)")
     p.add_argument("--from", dest="from_id", default=None,
                    help="Override the sender name shown to the receiver / used for Codex callbacks")
     p.add_argument("--raw", action="store_true",

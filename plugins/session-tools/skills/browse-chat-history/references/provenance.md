@@ -109,7 +109,7 @@ Shell-touched (Bash — created/read/referenced via subprocess):
 On abandoned branches (rewound away):
   dca49202-1607-44b1-8719-4140978b319a  mac          claude-code  2026-06-23T16:39:35  (2 bash)
     "Resume from a handoff doc written by the `handoff` skill. Handoffs live in `.local/handoff/` under the project root and "
-    command: ssh dual-a4500 'echo "=== search env_isaaclab ==="; find ~ -maxdepth 5 -type d -iname "*isaaclab*" 2>/dev/null | head; f
+    command: ssh workstation 'echo "=== search env_isaaclab ==="; find ~ -maxdepth 5 -type d -iname "*isaaclab*" 2>/dev/null | head; f
     cq context dca49202-1607-44b1-8719-4140978b319a @95
 
 First authored: 2026-10-29T10:28:17 by 0f1b4f77-4dd3-4bd8-aef4-6e4e48724381 on mac

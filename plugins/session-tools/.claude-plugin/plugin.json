@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "session-tools",
   "version": "0.1.0",
-  "description": "Tools for inspecting, coordinating, and manipulating Claude Code sessions — full-text history search, provenance tracing, session forking, and live inter-session (and self-) messaging via the Remote Control API.",
+  "description": "Talk between Claude Code and Codex agents, search session history, fork sessions, and hand work to a fresh agent.",
   "author": {
     "name": "Aldrin Inbaraj"
   },

@@ -5,14 +5,14 @@
     "name": "Aldrin Inbaraj"
   },
   "metadata": {
-    "description": "The user's curated daily-driver Claude Code platform — bundled plugins (canvas, voice-mode, replay-bash) plus four skill-clusters (ai-bridges, session-tools, meta-builders, custom), installable in one command. Companion plugins live in their own repos: fuzzydroid (fusion + robodocs), paperflow.",
+    "description": "Everyday Claude Code and Codex skills: talk between agents, search your session history, fetch current Apple and Windows docs, capture windows, review diffs, and more.",
     "version": "0.1.0"
   },
   "plugins": [
     {
       "name": "session-tools",
       "source": "./plugins/session-tools",
-      "description": "Tools for inspecting and manipulating Claude Code session history — full-text search, provenance tracing, session forking.",
+      "description": "Talk between Claude Code and Codex agents, search session history, fork sessions, and hand work to a fresh agent.",
       "category": "development",
       "tags": [
         "session",
@@ -21,7 +21,8 @@
         "fork",
         "provenance",
         "fts5"
-      ]
+      ],
+      "version": "0.1.0"
     },
     {
       "name": "meta-builders",
@@ -34,7 +35,8 @@
         "skill-building",
         "plugin-building",
         "contributor"
-      ]
+      ],
+      "version": "0.1.0"
     },
     {
       "name": "custom",
@@ -46,7 +48,8 @@
         "timetravel",
         "behavioral",
         "agent-control"
-      ]
+      ],
+      "version": "0.1.0"
     },
     {
       "name": "docs",
@@ -61,7 +64,8 @@
         "macos",
         "ios",
         "live-fetch"
-      ]
+      ],
+      "version": "0.1.0"
     }
   ]
 }

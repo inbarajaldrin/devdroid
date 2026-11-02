@@ -60,8 +60,8 @@ ASK=~/.claude/skills/ask/scripts/ask.py     # or see "For other skills" at the b
 
 ```bash
 python3 $ASK --whoami                     # your own name: the address others reply to
-python3 $ASK --list [--host dual-a4500]   # who is reachable here / on another machine
-python3 $ASK --session "<name>" --prompt-file /tmp/ask-prompt-123.txt [--host dual-a4500]
+python3 $ASK --list [--host workstation]   # who is reachable here / on another machine
+python3 $ASK --session "<name>" --prompt-file /tmp/ask-prompt-123.txt [--host workstation]
 ```
 
 Delivery is enqueue-and-drain: the receiver handles it at its next step and replies arrive in **your**

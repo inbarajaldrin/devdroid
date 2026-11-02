@@ -40,3 +40,10 @@ venv/
 # Logs and runtime data
 *.log
 canvas-verify.log
+
+# Internal notes kept beside skills
+_notes/
+_pending/
+_archive/
+_origin/
+.planning/

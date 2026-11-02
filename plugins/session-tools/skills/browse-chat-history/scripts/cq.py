@@ -4565,7 +4565,7 @@ def main():
                    help="Include spawned-agent transcript files. Default: exclude.")
 
     # Shared --host helper: every session-scoped subcommand accepts the same flag.
-    _HOST_HELP = ("SSH target (e.g. dual-a4500). Fetches the session JSONL from "
+    _HOST_HELP = ("SSH target (e.g. workstation). Fetches the session JSONL from "
                   "the remote host's ~/.claude/projects into a local cache, then "
                   "operates on it. Mirrors canvas render's --host pattern.")
     _JSONL_HELP = ("Inspect an arbitrary JSONL transcript by path. Bypasses "
@@ -4740,8 +4740,8 @@ def main():
     json_flag = len(argv) != len(sys.argv[1:])
 
     # --host is a per-subcommand flag, but agents naturally type it BEFORE the
-    # subcommand (`cq --host a4500 search foo`), mirroring the docs/CLAUDE.md form
-    # `cq --host a4500 ...`, which argparse rejected ("invalid choice: 'a4500'").
+    # subcommand (`cq --host workstation search foo`), mirroring the docs/CLAUDE.md form
+    # `cq --host workstation ...`, which argparse rejected ("invalid choice: 'workstation'").
     # Accept it in EITHER position: lift a global-position `--host <val>` / `--host=val`
     # (appearing before the subcommand) into a fallback, then apply it post-parse to the
     # subcommand's own `host` if that wasn't set explicitly. Per-subcommand `--host` after
@@ -4772,7 +4772,7 @@ def main():
                 print(f"cq: '{a}' isn't a command — running `{_CMD_ALIASES[a]}`", file=sys.stderr)
                 a = _CMD_ALIASES[a]
             elif nxt in _SUBCMDS or nxt in _CMD_ALIASES:
-                # `cq dual-a4500 search foo` — a host typed where the command goes
+                # `cq workstation search foo` — a host typed where the command goes
                 global_host = a; i += 1; continue
         if not a.startswith("-") and a in _SUBCMDS:
             seen_cmd = True

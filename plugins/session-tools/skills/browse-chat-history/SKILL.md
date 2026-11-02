@@ -1,6 +1,6 @@
 ---
 name: browse-chat-history
-description: Search, inspect, and trace authorship of AI session transcripts (Claude Code, Cursor, Codex CLI). Make sure to use this skill whenever the user asks who wrote, edited, or authored a file/line/decision, why or when something was added, which session/agent created X, or wants to find a past conversation, recall a working command, find the first or last time something came up, count how often something was asked, search across all chat history, or inspect tool calls or thinking blocks from prior sessions. Trigger liberally on any mention of "previous session", "old chat", "who authored", "who edited", "trace this file", "when did we add", "why did the agent do X", "find that conversation where", or any provenance question about code, configs, docs, or skills. Provides ranked full-text search across runtimes, an exact literal scan with first/last/count over the raw transcripts, per-session Turn/Block/ToolCall inspection, multi-host SSH, ad-hoc JSONL inspection, and a `cq provenance` command that credits Edit/Write, Codex apply_patch, and shell writes across sessions, runtimes, and hosts.
+description: Search, inspect, and trace authorship of AI session transcripts (Claude Code, Cursor, Codex CLI). Make sure to use this skill whenever the user asks who wrote, edited, or authored a file/line/decision, why or when something was added, which session/agent created X, or wants to find a past conversation, recall a working command, find the first or last time something came up, count how often something was asked, search across all chat history, or inspect tool calls or thinking blocks from prior sessions. Trigger liberally on any mention of "previous session", "old chat", "who authored", "who edited", "trace this file", "when did we add", "why did the agent do X", "find that conversation where", or any provenance question about code, configs, docs, or skills. Provides ranked search, exact literal scans, per-session inspection, multi-host SSH, and `cq provenance` for authorship.
 ---
 
 # Browse Chat History
@@ -37,7 +37,7 @@ cq list | cq recent [N]
 
 Search defaults & gotchas:
 - **Scope: Claude main sessions, every folder, this machine.** Codex/Cursor (`--provider all`) and subagent transcripts (`--include-subagents`) are excluded, but every search prints a `Not shown: N in other providers / N in subagent transcripts` footer when matches were hidden — follow it rather than concluding "not found". `--user` limits to human-typed prompts (including messages typed while the agent was busy); tool output is excluded.
-- **Match the scope to what the user said.** "in this project", "here", "earlier in this repo" → add `--project <this folder's name>` (search) or `--project <cwd substring>` (grep). A named folder or project → `--project <that name>`. "on the a4500", "on the other machine" → `--host <ssh-target>`. Otherwise leave scope open: search every folder.
+- **Match the scope to what the user said.** "in this project", "here", "earlier in this repo" → add `--project <this folder's name>` (search) or `--project <cwd substring>` (grep). A named folder or project → `--project <that name>`. "on the workstation", "on the other machine" → `--host <ssh-target>`. Otherwise leave scope open: search every folder.
 - **Your own session is hidden** (and its subagents, and cq's own commands/output) — otherwise half the top hits are the query echoing back. `--include-self` restores them.
 - **`--limit` counts sessions** (default 15), one best hit each.
 - **Multi-word = AND**, cascading exact → prefix → OR, so it rarely returns 0 — judge relevance from the snippets, and drop to 1–2 distinctive tokens if they're off.
@@ -99,7 +99,7 @@ Matching is by path fragment after resolving shell cwd/assignments; a bare filen
 
 ## Cross-machine + ad-hoc transcripts
 
-- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** (its own index, Claude + Codex), falling back to a grep/fetch walk if the host has no cq install. A host typed where the command goes (`cq dual-a4500 search foo`) is understood.
+- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** (its own index, Claude + Codex), falling back to a grep/fetch walk if the host has no cq install. A host typed where the command goes (`cq workstation search foo`) is understood.
 - `--host` on session commands (`turns`, `context`, `raw`, …) fetches that session's JSONL into a local cache and inspects it here.
 - `--jsonl <path>` (every session-scoped command) inspects an arbitrary JSONL file — transcripts received via Slack/Syncthing/email.
 
