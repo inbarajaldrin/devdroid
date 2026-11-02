@@ -1,0 +1,67 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "devdroid",
+  "owner": {
+    "name": "Aldrin Inbaraj"
+  },
+  "metadata": {
+    "description": "The user's curated daily-driver Claude Code platform — bundled plugins (canvas, voice-mode, replay-bash) plus four skill-clusters (ai-bridges, session-tools, meta-builders, custom), installable in one command. Companion plugins live in their own repos: fuzzydroid (fusion + robodocs), paperflow.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "session-tools",
+      "source": "./plugins/session-tools",
+      "description": "Tools for inspecting and manipulating Claude Code session history — full-text search, provenance tracing, session forking.",
+      "category": "development",
+      "tags": [
+        "session",
+        "history",
+        "introspection",
+        "fork",
+        "provenance",
+        "fts5"
+      ]
+    },
+    {
+      "name": "meta-builders",
+      "source": "./plugins/meta-builders",
+      "description": "Methodology skills for contributors building more devdroid stuff — onboarding skills/plugins/commands through the incubation cycle, scaffolding docs-wrapper skills.",
+      "category": "development",
+      "tags": [
+        "meta",
+        "incubation",
+        "skill-building",
+        "plugin-building",
+        "contributor"
+      ]
+    },
+    {
+      "name": "custom",
+      "source": "./plugins/custom",
+      "description": "Curated everyday skills — detour-with-handoff (timetravel), pre-commit truth review (gitpass), browser diff review (difit), AirDrop from the command line (airdrop) and background window capture (capture-window).",
+      "category": "patterns",
+      "tags": [
+        "patterns",
+        "timetravel",
+        "behavioral",
+        "agent-control"
+      ]
+    },
+    {
+      "name": "docs",
+      "source": "./plugins/docs",
+      "description": "Live-fetch documentation skills: Apple's developer documentation (apple-docs) and Microsoft's Windows developer documentation (windows-docs).",
+      "category": "documentation",
+      "tags": [
+        "docs",
+        "apple",
+        "swift",
+        "swiftui",
+        "macos",
+        "ios",
+        "live-fetch"
+      ]
+    }
+  ]
+}

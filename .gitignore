@@ -1,1 +1,42 @@
-.planning/
+# Local-only sink — the SINGLE gitignored location for internal artifacts.
+# Pattern: any material that should stay on the maintainer's machine (notes,
+# pending architecture decisions, CLAUDE.md, internal HTML status pages,
+# devdroid-staging symlink, demo sandboxes, archived snapshots) goes under
+# `.scratchpad/<sensible-subfolder>/`. One folder, one gitignore line.
+.scratchpad/
+
+# Claude Code runtime state (parallel to .git/ — local tool territory)
+.claude/
+
+# Python build artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Distribution
+dist/
+build/
+.tox/
+
+# Editor / OS
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local environment
+.env
+.envrc
+.venv/
+venv/
+
+# Logs and runtime data
+*.log
+canvas-verify.log
