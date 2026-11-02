@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "docs",
+  "version": "0.1.0",
+  "description": "Live-fetch documentation skills: Apple's developer documentation (apple-docs) and Microsoft's Windows developer documentation (windows-docs).",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "repository": "https://github.com/inbarajaldrin/devdroid"
+}
