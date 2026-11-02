@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "meta-builders",
+  "version": "0.1.0",
+  "description": "Methodology skills for contributors building more devdroid stuff — onboarding skills/plugins through the incubation cycle, scaffolding docs-wrapper skills.",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "repository": "https://github.com/inbarajaldrin/devdroid"
+}
