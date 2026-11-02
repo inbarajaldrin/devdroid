@@ -24,7 +24,7 @@ Codex/Cursor operations are all treated as kept.
 ## Matching and resolution
 
 ```bash
-cq provenance mac-vm-lab/scripts/lab.sh
+cq provenance tools/scripts/lab.sh
 cq provenance lab.sh
 ```
 
@@ -32,7 +32,7 @@ A path fragment pins the file's directory context. Shell matching compares
 resolved path operands at directory boundaries, never falling back to just the
 basename. Assignments in the same command and leading `cd` commands are resolved;
 relative paths start at the session cwd. For example, `cd mac-vm-lab &&
-./scripts/lab.sh up` and `L=~/mac-vm-lab/scripts/lab.sh; $L up` can reference the
+./scripts/lab.sh up` and `L=~/tools/scripts/lab.sh; $L up` can reference the
 same fragment. The same resolution is used for shell writes and shell-touched
 classification. Quoted paths with spaces are supported.
 
@@ -50,11 +50,11 @@ The following is actual output from this Mac, captured for round 3 on
 2026-10-29 local time. Full session IDs and section titles are preserved.
 
 ```bash
-cq provenance mac-vm-lab/scripts/lab.sh
+cq provenance tools/scripts/lab.sh
 ```
 
 ```text
-Path: mac-vm-lab/scripts/lab.sh
+Path: tools/scripts/lab.sh
 
 Authored (Edit/Write/MultiEdit, Codex apply_patch, or a shell write — >, tee, cp/mv, sed -i):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-10-28T22:19:27  (2 edits, 1 shell writes)
@@ -103,7 +103,7 @@ Authored (Edit/Write/MultiEdit, Codex apply_patch, or a shell write — >, tee, 
 Shell-touched (Bash — created/read/referenced via subprocess):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-05-14T05:42:23  (18 bash)
     "can you connect and look at my devices in tailscale and if there are anycollabarotrs and their devie that shows"
-    command: ssh bestinfoslab 'bash -s' <<'EOF' echo "=== Kill streaming server + client ===" docker rm -f isaacsim-stream 2>&1 | hea
+    command: ssh workstation 'bash -s' <<'EOF' echo "=== Kill streaming server + client ===" docker rm -f isaacsim-stream 2>&1 | hea
     cq context 11111111-2222-3333-4444-555555555555 @1400
 
 On abandoned branches (rewound away):
@@ -126,7 +126,7 @@ category. `--limit-reads` caps kept reader and shell-touched rows.
 ## JSON
 
 ```bash
-cq provenance mac-vm-lab/scripts/lab.sh --json
+cq provenance tools/scripts/lab.sh --json
 ```
 
 The existing keys remain: `path`, `authored_by[]`, `inspected_by[]`,
@@ -144,7 +144,7 @@ counts are unchanged. A row with no shell operation has an empty command and
 
 - `cq context 11111111-2222-3333-4444-555555555555 @1400` opens the matching turn.
 - `cq why 11111111-2222-3333-4444-555555555555 @2749` follows later revisions and evidence.
-- `cq grep "mac-vm-lab/scripts/lab.sh"` lists raw literal hits, including text and tool output.
+- `cq grep "tools/scripts/lab.sh"` lists raw literal hits, including text and tool output.
 
 ## Limits
 
@@ -159,7 +159,7 @@ Use `context` to read the evidence and `why` to follow how the reasoning changed
 ## Cross-host and flags
 
 ```bash
-cq provenance mac-vm-lab/scripts/lab.sh --host h1 --host h2
+cq provenance tools/scripts/lab.sh --host h1 --host h2
 ```
 
 The remote host's cq walks its own providers and returns JSON rows. If it lacks
