@@ -894,6 +894,8 @@ def _main():
     args = parser.parse_args()
     if args.mid_turn and not args.exact:
         parser.error("--mid-turn requires --exact")
+    if args.mid_turn and (args.queue or args.steer or args.auto):
+        parser.error("--mid-turn cannot be combined with --queue, --steer or --auto")
     OUTCOME["file"] = args.outcome
     if args.queue and (args.steer or args.auto):
         parser.error("--queue cannot steer; drop --auto and --steer")

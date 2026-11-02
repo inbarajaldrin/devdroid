@@ -436,14 +436,20 @@ def claude_worker(args, body):
         if not args.output:
             sys.exit("ERROR: an observed worker requires --output")
         submitting()
-        proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("observe_worker.py"))],
-                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, start_new_session=True)
         packet = {"argv": cmd, "cwd": args.cwd, "body": body, "output": args.output,
-                  "receipt": args.worker_receipt, "sessionId": sid}
-        proc.communicate(json.dumps(packet).encode())
-        # communicate cannot wait for the observer's lifetime: see its detached
-        # input pipe below.
+                  "receipt": args.worker_receipt, "sessionId": sid, "stream": getattr(args, "worker_stream", False)}
+        with tempfile.TemporaryFile(mode="w+") as request:
+            json.dump(packet, request)
+            request.seek(0)
+            proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("observe_worker.py"))],
+                                    stdin=request, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        import time
+        deadline = time.monotonic() + 2
+        while not Path(args.worker_receipt).exists():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                sys.exit("ERROR: worker observer produced no launch receipt")
+            time.sleep(0.02)
         record = json.loads(Path(args.worker_receipt).read_text())
         outcome(record.pop("kind"), record.pop("code"), **{k:v for k,v in record.items() if k!="version"})
         if args.metadata:
@@ -551,6 +557,8 @@ def _main():
     p.add_argument("--outcome", help="Write versioned acceptance evidence as JSON; started is not acceptance")
     p.add_argument("--startup-timeout", type=float, default=0, help="Observe a background Claude start for readiness or early exit, in seconds")
     p.add_argument("--worker-receipt", help="Keep a background worker's typed completion receipt at this path")
+    p.add_argument("--worker-stream", action="store_true", help="Keep a Claude JSON input stream open across messages")
+    p.add_argument("--worker-input", help="Deliver to the exact observed worker receipt, without starting another process")
     p.add_argument("--permission-mode", choices=("default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"), help="Permission mode for a newly started Claude worker")
     p.add_argument("--allowed-tools", action="append", default=[], help="Allowed tool for a newly started Claude worker; repeatable")
     args = p.parse_args()
@@ -567,6 +575,17 @@ def _main():
             sys.exit("ERROR: --self and --whoami refer to this machine; drop --host")
         remote_ask(args, body)
 
+    if args.worker_input:
+        if args.codex or not args.worker_receipt or not body:
+            p.error("--worker-input needs a message and a new --worker-receipt")
+        from stream_worker import deliver
+        submitting()
+        record = deliver(args.worker_input, body, args.worker_receipt)
+        outcome(record["kind"], record["code"], **{k:v for k,v in record.items() if k not in ("kind","code","version")})
+        if args.metadata:
+            Path(args.metadata).write_text(json.dumps(dict(record, workerReceipt=args.worker_receipt)))
+        print(json.dumps(record))
+        return
     if args.codex:
         run_codex_backend(args, body)
     if args.start:

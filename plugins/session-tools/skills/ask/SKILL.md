@@ -160,6 +160,7 @@ Codex outcomes record auth recovery separately; `code` and `turnId` describe the
 
 `--exact` follows a Claude UUID to its moved session; `--inspect` reports its current id, name and last compaction; `--raw` stays verbatim. `--ensure` resumes an absent exact name/UUID; `--start` starts either agent; `--auto` selects Codex start/steer without retry. A background Claude launch needs `--output` and reports `spawned`, before acknowledgement.
 `--queue` leaves an active Codex turn untouched (exit 75, typed `TARGET_BUSY`; the caller retains and drains the input); `--startup-timeout` observes Claude readiness, with `--allowed-tools` and `--permission-mode` for new workers.
+`--mid-turn --exact` delivers to a full Codex UUID without interrupting; Claude `--worker-stream --worker-receipt FILE` keeps one observed worker, and `--worker-input FILE` adds input with replay acknowledgements rather than assuming a spawn accepted it.
 
 ## Failure handling
 
