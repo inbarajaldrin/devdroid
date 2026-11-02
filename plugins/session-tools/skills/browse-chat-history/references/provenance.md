@@ -102,14 +102,14 @@ Authored (Edit/Write/MultiEdit, Codex apply_patch, or a shell write — >, tee, 
 
 Shell-touched (Bash — created/read/referenced via subprocess):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-05-14T05:42:23  (18 bash)
-    "can you connect and look at my devices in tailscale and if there are anycollabarotrs and their devie that shows"
-    command: ssh workstation 'bash -s' <<'EOF' echo "=== Kill streaming server + client ===" docker rm -f isaacsim-stream 2>&1 | hea
+    "check why the streaming server keeps restarting"
+    command: ssh workstation 'bash -s' <<'EOF' echo "=== Kill streaming server + client ===" docker rm -f app-stream 2>&1 | hea
     cq context 11111111-2222-3333-4444-555555555555 @1400
 
 On abandoned branches (rewound away):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-06-23T16:39:35  (2 bash)
     "Resume from a handoff doc written by the `handoff` skill. Handoffs live in `.local/handoff/` under the project root and "
-    command: ssh workstation 'echo "=== search project_env ==="; find ~ -maxdepth 5 -type d -iname "*isaaclab*" 2>/dev/null | head; f
+    command: ssh workstation 'echo "=== search project_env ==="; find ~ -maxdepth 5 -type d -iname "*project*" 2>/dev/null | head; f
     cq context 11111111-2222-3333-4444-555555555555 @95
 
 First authored: 2026-10-29T10:28:17 by 11111111-2222-3333-4444-555555555555 on mac
