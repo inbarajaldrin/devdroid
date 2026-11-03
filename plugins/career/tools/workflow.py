@@ -693,7 +693,8 @@ class Workflow:
                 source, evidence = prior_plan["source"], prior_plan.get("evidence", [])
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
-            retry_contract = bool(prior_plan and prior_plan.get('missing') and motivation_question(field) and (prior_plan.get('draft_contract') != DRAFT_CONTRACT or guidance is not None or source == 'draft'))
+            # Propose, never ask: a motivation answer the last plan left missing is drafted again.
+            retry_contract = bool(prior_plan and prior_plan.get('missing') and motivation_question(field))
             if (value is None and (prior_plan is None or retry_contract) and key is None and not PERSON_FACT.search(normalize(name)) and
                     not ask_each_job and not foreign_section and not office_question(field) and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or motivation_question(field) or re.search(r"\b(?:describe|explain|how did|tell us|cover letter|essay|additional information)\b", answer_name, re.I))):
                 draft = self.agents.task("drafter", dict(material, field=field, **({"guidance": guidance} if guidance else {})))
