@@ -478,3 +478,21 @@ def test_delivery_failure_is_visible_in_the_app_response_and_backlog(system,api)
     system.dispatch('box','job-one',name='Why this role?',decision='approve')
     code,record=api('POST','/postings/job-one/approve-submit',{'by':'phone','fill_digest':system.review('job-one')['fill_digest']})
     assert code==200 and record['coordination_pending']==3
+
+
+def test_a_box_changed_after_the_one_review_keeps_no_stale_flags(system):
+    original=system.agents.task
+    def task(role,context):
+        if role=='reviewer':
+            return {'flags':{row['name']:[{'severity':'block','text':'Required and empty.'}] for row in context['filled_form']['rows'] if row['name']=='Why this role?'}}
+        return original(role,context)
+    system.agents.task=task
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')
+    assert 'reviewed_value' in box
+    system.dispatch('box','job-one',name='Why this role?',decision='edit',value='A different answer written by the person.')
+    system.dispatch('apply-edits','job-one')
+    box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')
+    assert not any(f['text']=='Required and empty.' for f in box['flags'])
+    assert [r for r,_ in system.agents.tasks].count('reviewer')<=1
