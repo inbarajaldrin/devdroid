@@ -3,6 +3,8 @@ import json
 import re
 import unicodedata
 
+DRAFT_CONTRACT = 2
+
 
 def profile_node(profile, key):
     node = profile
@@ -85,8 +87,7 @@ def motivation_question(field):
     return bool(re.search(r'\b(?:why|motivation|fit|interest(?:s|ed)?)\b',field['name'],re.I))
 
 
-def draft_supported(draft, material, field):
-    """Public evidence supports role claims; every personal claim retains personal evidence."""
+def draft_material(material):
     person=material['resume']+json.dumps(material['profile'],ensure_ascii=False,default=str)
     rec=material['posting']
     def text(value):
@@ -95,6 +96,22 @@ def draft_supported(draft, material, field):
         if isinstance(value,list):return '\n'.join(text(v) for v in value)
         return ''
     role='\n'.join(text(v) for v in ((rec.get('posting') or {}).get('description'),rec.get('company_info'),rec.get('summary_ai')))
+    return person, role
+
+
+def mixed_evidence(draft, material, field):
+    """A supported flat list needs claim attribution, never automatic permission for person claims."""
+    if not motivation_question(field) or draft.get('claims') is not None or not draft.get('value'):return False
+    evidence=draft.get('evidence')
+    if not isinstance(evidence,list) or not evidence:return False
+    person,role=draft_material(material)
+    if not all(isinstance(q,str) and len(q.strip())>=12 and (q in person or q in role) for q in evidence):return False
+    return any(q in person and q not in role for q in evidence) and any(q in role and q not in person for q in evidence)
+
+
+def draft_supported(draft, material, field):
+    """Public evidence supports role claims; every personal claim retains personal evidence."""
+    person,role=draft_material(material)
     def quotes(values,source):
         return isinstance(values,list) and bool(values) and all(isinstance(q,str) and len(q.strip())>=12 and q in source for q in values)
     motivation=motivation_question(field)

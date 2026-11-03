@@ -5,16 +5,15 @@ struct DetailView: View {
     @Environment(AppStore.self) private var store
     let id: String
 
-    @State private var confirmingOutcome = false
     @State private var sheet: RulingSheet?
-    @State private var showPostingText = true
+    @State private var confirmApplied = false
+    @State private var showPostingText = true    // the job description is open by default (user, 2026-11-01)
     @State private var showMoreCompany = false
     @State private var pager: PagerSelection?
     @State private var preview: PreviewItem?
     @State private var downloading: String?
+    @State private var review: ApplicationReview?
     @State private var fullScreen: PreviewItem?
-    @State private var resolveUncertain = false
-    @State private var resolutionReason = ""
 
     enum RulingSheet: String, Identifiable { case approve, skip; var id: String { rawValue } }
 
@@ -30,13 +29,9 @@ struct DetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header(p)
-                if (p.coordinationPending ?? 0) > 0 {
-                    Text("Saved; delivery to your agent is pending. Ask your agent to inspect career.py events and read this application.").font(.footnote).foregroundStyle(.orange)
-                }
-                if let application = p.application { ApplicationTimelineCard(application: application,postingId:p.id) }
-                if Self.showsReview(p) {
-                    ApplicationLinkCard(posting:p)
-                }
+                if let a = p.application { ApplicationTimelineCard(application: a, postingId: p.id) }
+                // The Application preview replaced the per-box review cards (user, 2026-11-01): one card points at it.
+                if Self.showsReview(p) { ApplicationLinkCard(posting: p) }
                 if !p.images.isEmpty {
                     ImageStrip(images: p.images) { pager = PagerSelection(images: p.images, start: $0) }
                 }
@@ -51,6 +46,7 @@ struct DetailView: View {
             .padding(.bottom, 16)
         }
         .background(Color(.systemGroupedBackground))
+        .chatButton()
         .navigationTitle(p.company)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -67,7 +63,6 @@ struct DetailView: View {
                 .accessibilityIdentifier("detail.title")
             }
         }
-        .chatButton()
         .safeAreaInset(edge: .bottom) { rulingBar(p) }
         .sheet(item: $sheet) { which in
             RulingReasonSheet(kind: which) { reason in
@@ -77,6 +72,11 @@ struct DetailView: View {
         }
         .sheet(item: $preview) { item in QuickLookSheet(url: item.url, title: item.title) }
         .fullScreenCover(item: $fullScreen) { item in QuickLookSheet(url: item.url, title: item.title) }
+        // Reload the review whenever the record moves (ready → approved → applied) or points at a new fill.
+        .task(id: Self.reviewKey(p)) {
+            guard Self.showsReview(p) else { review = nil; return }
+            review = await ApplicationReview.load(p, store: store)
+        }
         .fullScreenCover(item: $pager) { sel in ImagePager(images: sel.images, selection: sel.start) }
     }
 
@@ -87,18 +87,24 @@ struct DetailView: View {
             Text(p.title)
                 .font(.title3.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
-            if let website = p.companyInfo?.website, let url = URL(string:website), ["https","http"].contains(url.scheme ?? "") { Link(website,destination:url) }
+            CopyRefButton(text: p.ref, stacked: false)
+            // The full homepage URL under the title (user, 2026-11-01); the rows keep the short domain label.
+            if let u = p.website {
+                Link(destination: u) {
+                    Label(p.companyInfo?.website ?? u.absoluteString, systemImage: "globe")
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .accessibilityLabel("Company website, \(WebsiteLink.name(u))")
+                .accessibilityIdentifier("detail.headerWebsite")
+            }
             if let loc = p.location, !loc.isEmpty {
                 Label(loc, systemImage: "mappin.and.ellipse")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            CopyRefButton(text:p.ref)
-            if let pay = p.posting?.payNormalized {
-                Text(pay.label).font(.subheadline.weight(.semibold))
-                Text("Posting says: "+(p.posting?.pay ?? "Conversions assume 40 hours/week and 52 weeks/year.")).font(.caption).foregroundStyle(.secondary)
-            } else if let pay = p.posting?.pay { Text(pay) }
-            dateLine(PostingDates(p))
+            if let raw = p.posting?.pay, !raw.isEmpty { payLine(raw, p.payRange) }
             if let line = Self.variantsLine(p.variants ?? []) {
                 Text(line)
                     .font(.subheadline)
@@ -122,6 +128,26 @@ struct DetailView: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// Pay per hour and per year (SCHEMA.md "Pay"), the converted side marked "≈", with the posting's own words beneath.
+    private func payLine(_ raw: String, _ n: PayNormalized?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label {
+                (n?.line ?? Text(raw)).monospacedDigit().fontWeight(n == nil ? .regular : .semibold)
+            } icon: {
+                Image(systemName: "banknote").foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            if n != nil {
+                Text("Posting says: \(raw)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("detail.pay")
     }
 
     /// "Deadline Nov 8, 2026 — 19 days" or "Posted Sep 22 · rolling", tinted by urgency, with the posting's
@@ -195,7 +221,16 @@ struct DetailView: View {
         Card {
             AILabel(text: c.label ?? "AI-researched")
                 .accessibilityIdentifier("detail.aiLabel.company")
-            if let url = c.website.flatMap({URL(string:$0)}), ["http","https"].contains(url.scheme ?? "") { WebsiteLink(url:url) }
+            if let s = c.website, let u = URL(string: s), ["http", "https"].contains(u.scheme?.lowercased() ?? "") {
+                Link(destination: u) {
+                    Label(s, systemImage: "globe")
+                        .font(.callout)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .accessibilityLabel("Company website, \(WebsiteLink.name(u))")
+                .accessibilityIdentifier("detail.website")
+            }
             if let t = c.whatTheyDo { Text(t).font(.callout).fixedSize(horizontal: false, vertical: true) }
             if let t = c.roboticsWork { Text(t).font(.callout).fixedSize(horizontal: false, vertical: true) }
             let facts = [c.hq.map { "HQ \($0)" }, c.size.map { "size \($0)" }, c.ats.map { "ATS \($0)" }].compactMap { $0 }
@@ -280,7 +315,9 @@ struct DetailView: View {
                         }
                         if let pay = b.pay { SectionHead(text: "Pay"); Text(pay).font(.callout) }
                         if let f = b.fetchedAt { Text("fetched \(f)").font(.caption2).foregroundStyle(.tertiary) }
-                        if let text = p.url, let url = URL(string:text) { Link("Open the original posting",destination:url) }
+                        if let s = b.applyUrl ?? p.url, let u = URL(string: s) {
+                            Link(destination: u) { Label("Open the original posting", systemImage: "arrow.up.right.square") }.font(.callout)
+                        }
                     } else {
                         Text("Posting text not fetched yet.").font(.callout).foregroundStyle(.secondary)
                     }
@@ -355,22 +392,20 @@ struct DetailView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(p.status == "approved")
                     .accessibilityIdentifier("ruling.approve")
-                case "submission_unconfirmed":
-                    VStack {
-                        Text("Sending is unconfirmed. Inspect the existing tab.").foregroundStyle(.orange)
-        Button("Confirm applied") { confirmingOutcome = true }
-            .confirmationDialog("Confirm this application was sent?",isPresented:$confirmingOutcome) {
-                Button("Confirm applied") { Task { await store.confirmOutcome(p.id) } }
-            } message: { Text("Only after you submit it yourself. Your agent verifies positive confirmation in the existing tab and never presses Submit here.") }
-                        Button("Release uncertain form") { resolveUncertain = true }
-                            .alert("Release the uncertain form?", isPresented: $resolveUncertain) {
-                                TextField("What did you verify?", text: $resolutionReason)
-                                Button("Keep unconfirmed and release") { Task { await store.resolveUncertain(p.id, reason: resolutionReason) } }
-                                Button("Cancel", role: .cancel) {}
-                            } message: { Text("If you verify nothing was sent, you may submit manually in that tab and ask your agent to run confirm. Otherwise record your resolution. The agent will not automatically submit again.") }
-                    }
                 case "ready":
                     readyBar(p)
+                case "tailored":
+                    Button { confirmApplied = true } label: {
+                        Label("Confirm applied", systemImage: "paperplane").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("ruling.applied")
+                    // Attached to the button so the iOS 26 popover anchors to it.
+                    .confirmationDialog("Mark as applied?", isPresented: $confirmApplied, titleVisibility: .visible) {
+                        Button("Confirm applied") { Task { await store.confirmApplied(p.id) } }
+                    } message: {
+                        Text("Only do this after the application is actually submitted on the company site.")
+                    }
                 default:
                     Text("Status: \(p.status)").font(.footnote).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -383,15 +418,56 @@ struct DetailView: View {
         .background(.bar)
     }
 
+    /// `ready`: approve the submit (gated by serve.py), or confirm an application made outside your agent.
     @ViewBuilder
     private func readyBar(_ p: Posting) -> some View {
-        NavigationLink {
-            ApplicationPreviewView(posting: p)
-        } label: {
-            Label("Review replies and approve", systemImage: "checkmark.shield")
-                .frame(maxWidth: .infinity)
+        let approval = review?.approval(p) ?? .loading
+        VStack(spacing: 8) {
+            switch approval {
+            case .blocked(let reason):
+                Label(reason, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("ruling.approveSubmit.reason")
+            case .approved(let at, _):
+                Label("Approved \(ApplicationReviewCard.short(at)): your agent will submit", systemImage: "checkmark.seal.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            case .loading, .allowed:
+                EmptyView()
+            }
+            HStack(spacing: 12) {
+                Button { confirmApplied = true } label: {
+                    Text("Confirm applied").lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("ruling.applied")
+                .accessibilityHint("For an application you submitted yourself, outside your agent")
+                .confirmationDialog("Mark as applied?", isPresented: $confirmApplied, titleVisibility: .visible) {
+                    Button("Confirm applied") { Task { await store.confirmApplied(p.id) } }
+                } message: {
+                    Text("Only for an application you already submitted yourself. Your agent will not press Submit.")
+                }
+                // The submit is approved only at the end of the Application preview, after every field.
+                Button { store.openPreview(p.id) } label: {
+                    Group {
+                        if case .approved = approval {
+                            Label("Submit approved", systemImage: "checkmark.seal")
+                        } else {
+                            Label("Review and submit", systemImage: "doc.text.magnifyingglass")
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("ruling.reviewAndSubmit")
+            }
         }
-        .buttonStyle(.borderedProminent)
     }
 
     static func showsReview(_ p: Posting) -> Bool {
@@ -432,14 +508,14 @@ struct RulingReasonSheet: View {
             Form {
                 Section {
                     TextField(isSkip ? "Why skip? (one line)"
-                                     : "Note for your agent (optional)",
+                                     : "Note for the tailoring step (optional)",
                               text: $text, axis: .vertical)
                         .lineLimit(1...3)
                         .focused($focused)
                         .accessibilityIdentifier("ruling.reason")
                 } footer: {
-                    Text(isSkip ? "The reason is stored in the record so the career agent stops re-surfacing similar postings."
-                                : "Goes into ruling.reason; your agent can read it.")
+                    Text(isSkip ? "The reason is stored in the record so your agent stops re-surfacing similar postings."
+                                : "Goes into ruling.reason; the tailoring step reads it.")
                 }
             }
             .navigationTitle(isSkip ? "Skip posting"

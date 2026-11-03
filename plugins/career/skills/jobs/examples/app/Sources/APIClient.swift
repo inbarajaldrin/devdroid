@@ -28,21 +28,30 @@ enum APIError: LocalizedError {
 /// Closure-based client (see apple-dev-docs guides/swiftui/components/lightweight-clients.md):
 /// URL building and decoding live here, state lives in AppStore.
 struct APIClient {
-    var batch: @Sendable () async throws -> Batch
-    var stamp: @Sendable () async throws -> DataStamp
-    var preview: @Sendable (_ id: String) async throws -> PreviewDocument
-    var comment: @Sendable (_ text: String, _ postingId: String, _ fieldName: String?) async throws -> ChatMessage
-
     var health: @Sendable () async throws -> Health
+    var stamp: @Sendable () async throws -> DataStamp
     var list: @Sendable () async throws -> [Posting]
     var get: @Sendable (_ id: String) async throws -> Posting
+    /// `GET /batch`: the Today batch; a server without the endpoint (404) reads as no batch.
+    var batch: @Sendable () async throws -> Batch
     var rule: @Sendable (_ id: String, _ decision: Decision, _ reason: String?) async throws -> Posting
+    var applied: @Sendable (_ id: String) async throws -> Posting
     /// `GET /postings/<id>/fill`: the Apply stage's form_fill.json, or nil when apply has not run (404).
     var fill: @Sendable (_ id: String) async throws -> FormFill?
     /// `GET /postings/<id>/approve-submit`: dry check of the submit gate.
     var submitGate: @Sendable (_ id: String) async throws -> SubmitGate
     /// `POST /postings/<id>/approve-submit`: stamps ruling.submit_approved_at; 409 lists what is missing.
     var approveSubmit: @Sendable (_ id: String, _ note: String?, _ fillDigest: String) async throws -> Posting
+    /// `GET /postings/<id>/preview`: the Application preview (every field as the employer receives it, the gate).
+    var preview: @Sendable (_ id: String) async throws -> PreviewDoc
+    /// `GET /postings/<id>/review`: the per-box review, or nil before `career.py fill` (404).
+    var review: @Sendable (_ id: String) async throws -> ReviewDoc?
+    /// `POST /postings/<id>/review/<box>/approve`; `seen` is the box's value_changed_at the user looked at (409 if it moved).
+    var approveBox: @Sendable (_ id: String, _ key: String, _ seen: String?) async throws -> ReviewDoc
+    /// `POST /postings/<id>/review/<box>/edit`: "Use my text". Saved as his own; the session refills the form.
+    var editBox: @Sendable (_ id: String, _ key: String, _ text: String) async throws -> ReviewDoc
+    /// `POST /postings/<id>/review/<box>/comment`: the comment goes to the coordinating agent session.
+    var commentBox: @Sendable (_ id: String, _ key: String, _ text: String) async throws -> ReviewDoc
     /// Raw bytes of `/files/<relPath>`, never cached (form screenshots are overwritten in place on re-fill).
     var fetchData: @Sendable (_ relPath: String) async throws -> Data
     /// Downloads `/files/<relPath>` to a temp file and returns its URL (for QuickLook).
@@ -57,10 +66,7 @@ struct APIClient {
     var answerQuestion: @Sendable (_ id: String, _ answer: String?, _ note: String?) async throws -> Question
     /// `POST /questions/<id>/dismiss`.
     var dismissQuestion: @Sendable (_ id: String) async throws -> Question
-    var confirmOutcome: @Sendable (String) async throws -> Posting
-    var resolveUncertain: @Sendable (_ id: String, _ reason: String) async throws -> Posting
-    var reviewBoxes: @Sendable (_ id: String) async throws -> BoxReview
-    var changeBox: @Sendable (_ id: String, _ name: String, _ decision: String, _ value: String) async throws -> BoxReview
+    /// `GET /chat?since=N`: the support chat after message N (0 = all of it).
     var savedAnswers: @Sendable () async throws -> [SavedAnswer]
     var changeSavedAnswer: @Sendable (_ id: String, _ value: String) async throws -> SavedAnswer
     var notifications: @Sendable () async throws -> NotificationStatus
@@ -68,9 +74,10 @@ struct APIClient {
     var roleSettings: @Sendable () async throws -> RoleSettings
     var modelChoices: @Sendable () async throws -> ModelCatalog
     var saveRole: @Sendable (String,ModelOption) async throws -> Void
-    var chatMessages: @Sendable () async throws -> [ChatMessage]
+    var chat: @Sendable (_ since: Int) async throws -> ChatPage
+    /// `POST /chat`: the server stores the message, posts it to the your agent session and copies it to WhatsApp.
+    /// With `postingId` it is a comment on that application, which holds it until the session resolves it.
     var sendChat: @Sendable (_ text: String, _ postingId: String?) async throws -> ChatMessage
-
 }
 
 /// Stops a stale token from locking the user's network out. The server allows 20 failed sign-ins per client IP per
@@ -203,16 +210,20 @@ extension APIClient {
         let images = ImageCache()
 
         return APIClient(
-            batch: { try decode(Batch.self, try await send(try request("batch"))) },
-            stamp: { try decode(DataStamp.self, try await send(try request("stamp"))) },
-            preview: { id in try decode(PreviewDocument.self, try await send(try request("postings/\(id)/preview"))) },
-            comment: { text, id, name in try decode(ChatMessage.self, try await send(try request("chat", method:"POST", body:["text":text,"posting_id":id,"field_name":name,"by":"phone"]))) },
             health: { try decode(Health.self, try await send(try request("health"))) },
+            stamp: { try decode(DataStamp.self, try await send(try request("stamp"))) },
             list: { try decode([Posting].self, try await send(try request("postings"))) },
             get: { id in try decode(Posting.self, try await send(try request("postings/\(id)"))) },
+            batch: {
+                do { return try decode(Batch.self, try await send(try request("batch"))) }
+                catch APIError.http(404, _) { return .empty }
+            },
             rule: { id, decision, reason in
                 let body: [String: Any?] = ["decision": decision.rawValue, "reason": reason, "by": "phone"]
                 return try decode(Posting.self, try await send(try request("postings/\(id)/ruling", method: "POST", body: body)))
+            },
+            applied: { id in
+                try decode(Posting.self, try await send(try request("postings/\(id)/applied", method: "POST", body: ["by": "phone"])))
             },
             fill: { id in
                 do { return try decode(FormFill.self, try await send(try request("postings/\(id)/fill"))) }
@@ -222,8 +233,26 @@ extension APIClient {
                 try decode(SubmitGate.self, try await send(try request("postings/\(id)/approve-submit")))
             },
             approveSubmit: { id, note, fillDigest in
-                let body: [String: Any?] = ["by": "phone", "note": note, "fill_digest": fillDigest]
+                // Only the Application preview approves a submit; the server refuses it from anywhere else.
+                let body: [String: Any?] = ["by": "phone", "note": note, "from": "preview", "fill_digest": fillDigest]
                 return try decode(Posting.self, try await send(try request("postings/\(id)/approve-submit", method: "POST", body: body)))
+            },
+            preview: { id in try decode(PreviewDoc.self, try await send(try request("postings/\(id)/preview"))) },
+            review: { id in
+                do { return try decode(ReviewDoc.self, try await send(try request("postings/\(id)/review"))) }
+                catch APIError.http(404, _) { return nil }
+            },
+            approveBox: { id, key, seen in
+                let body: [String: Any?] = ["by": "phone", "seen": seen]
+                return try decode(ReviewDoc.self, try await send(try request("postings/\(id)/review/\(key)/approve", method: "POST", body: body)))
+            },
+            editBox: { id, key, text in
+                let body: [String: Any?] = ["by": "phone", "text": text]
+                return try decode(ReviewDoc.self, try await send(try request("postings/\(id)/review/\(key)/edit", method: "POST", body: body)))
+            },
+            commentBox: { id, key, text in
+                let body: [String: Any?] = ["by": "phone", "text": text]
+                return try decode(ReviewDoc.self, try await send(try request("postings/\(id)/review/\(key)/comment", method: "POST", body: body)))
             },
             fetchData: { rel in try await send(try request("files/" + rel)) },
             download: { rel in
@@ -262,17 +291,6 @@ extension APIClient {
             dismissQuestion: { id in
                 try decode(Question.self, try await send(try request("questions/\(id)/dismiss", method: "POST", body: ["by": "phone"])))
             },
-            confirmOutcome: { id in try decode(Posting.self,try await send(try request("postings/\(id)/confirm",method:"POST",body:["by":"phone"]))) },
-            resolveUncertain: { id, reason in
-                try decode(Posting.self, try await send(try request("postings/\(id)/resolve-uncertain", method: "POST", body: ["reason": reason, "by": "phone"])))
-            },
-            reviewBoxes: { id in
-                try decode(BoxReview.self, try await send(try request("postings/\(id)/review")))
-            },
-            changeBox: { id, name, decision, value in
-                try decode(BoxReview.self, try await send(try request("postings/\(id)/review", method: "POST",
-                    body: ["name": name, "decision": decision, "value": value, "by": "phone"])))
-            },
             savedAnswers: { try decode([SavedAnswer].self, try await send(try request("answers"))) },
             changeSavedAnswer: { id, value in
                 try decode(SavedAnswer.self, try await send(try request("answers/\(id)", method:"POST", body:["value":value,"by":"phone"])))
@@ -282,9 +300,13 @@ extension APIClient {
             roleSettings: { try decode(RoleSettings.self,try await send(try request("settings"))) },
             modelChoices: { try decode(ModelCatalog.self,try await send(try request("models"))) },
             saveRole: { role,choice in _ = try await send(try request("settings",method:"POST",body:["role":role,"choice":["agent":choice.agent,"model":choice.model]])) },
-            chatMessages: { try decode([ChatMessage].self, try await send(try request("chat"))) },
+            chat: { since in
+                let query = since > 0 ? [URLQueryItem(name: "since", value: String(since))] : []
+                return try decode(ChatPage.self, try await send(try request("chat/page", query: query)))
+            },
             sendChat: { text, postingId in
-                try decode(ChatMessage.self, try await send(try request("chat", method: "POST", body: ["text": text, "posting_id": postingId, "by": "phone"])))
+                let body: [String: Any?] = ["text": text, "by": "phone", "posting_id": postingId]
+                return try decode(ChatMessage.self, try await send(try request("chat", method: "POST", body: body)))
             }
         )
     }

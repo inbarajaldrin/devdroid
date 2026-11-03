@@ -215,7 +215,7 @@ def test_first_end_to_end_slice_across_app_api_and_agent(system, api):
     assert api("GET", "/files/applications/job-one/confirmation.png")[1] == png()
     assert "applied" in (system.root / "data/applications/TRACKER.md").read_text()
     assert len(system.text.messages) == 2
-    assert api("POST", "/postings/job-one/applied", {})[0] == 404
+    assert api("POST", "/postings/job-one/applied", {})[0] == 409
     restarted = Workflow(system.root, browser=system.browser, agents=system.agents, text=system.text)
     with pytest.raises(Refused):
         restarted.dispatch("submit", "job-one")

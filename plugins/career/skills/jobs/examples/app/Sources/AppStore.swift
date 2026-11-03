@@ -21,67 +21,74 @@ final class AppStore {
 
     enum Tab: Hashable { case today, inbox, questions, applied }
     var tab: Tab = .today
+
+    /// The Today batch (`GET /batch`); nil until loaded.
     var batch: Batch?
     var batchState: LoadState = .idle
-    var todayOpenCount: Int { (batch?.items ?? []).filter { (posting($0.record.id) ?? $0.record).isOpenForBatch }.count }
-    var update: AppUpdate?
-    private var updateKey: String { "update.dismissed."+(pairing?.host ?? "") }
-    private let ownBuild = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
-    func dismissUpdate() {
-        if let update { UserDefaults.standard.set(update.build,forKey:updateKey) }
-        update = nil
-    }
-    func refreshBatch() async {
-        guard let client else { return }
-        batchState = .loading
-        do { batch = try await client.batch();batchState = .loaded }
-        catch { batchState = .failed(error.localizedDescription) }
-    }
-    var previewPosting: Posting?
-    var previewApprovalRequested = false
-    var previewEditName: String?
-    var dataGeneration = 0
-    private var lastStamp: String?
-    private var checkingFresh = false
-    var applications: [Posting] { postings.filter { $0.application != nil }.sorted { ($0.application?.lastActivity ?? .distantPast) > ($1.application?.lastActivity ?? .distantPast) } }
-    func openPreview(_ id: String, approve: Bool = false, edit: String? = nil) { previewEditName = edit;previewApprovalRequested = approve;previewPosting = posting(id) }
-    func preview(_ id: String) async throws -> PreviewDocument {
-        guard let client else { throw APIError.notPaired }
-        return try await client.preview(id)
-    }
-    func comment(_ text: String, postingID: String, fieldName: String?) async throws {
-        guard let client else { throw APIError.notPaired }
-        _ = try await client.comment(text, postingID, fieldName)
-        await refresh()
-        dataGeneration += 1
-    }
-    func checkFresh() async {
-        guard let client, !checkingFresh else { return }
-        checkingFresh = true
-        defer { checkingFresh = false }
-        do {
-            let version = try await client.stamp()
-            update = AppUpdate.available(build:version.build,install:version.install,ownBuild:ownBuild,
-                                         dismissedBuild:UserDefaults.standard.integer(forKey:updateKey))
-            guard version.stamp != lastStamp else { return }
-            async let p: Void = refresh()
-            async let q: Void = refreshQuestions()
-            async let b: Void = refreshBatch()
-            async let c: Void = refreshChat()
-            _ = await (p,q,b,c)
-            if loadState == .loaded && questionsState == .loaded && batchState == .loaded { lastStamp = version.stamp }
-            dataGeneration += 1
-        } catch { /* AuthGate stops invalid-token retries; foreground polling checks transport recovery. */ }
-    }
 
     var questions: [Question] = []
     var questionsState: LoadState = .idle
     /// Set by a `careerapp://questions/<id>` link; QuestionsView pushes it and clears it.
     var pendingQuestion: String?
+    /// Questions badge: open questions (minus the ones a top row stands for) plus Ready to submit.
     var openQuestionCount: Int {
-        return questions.filter{$0.isOpen}.count + postings.filter { $0.application == nil && ($0.reviewSummary?.action == "submit" || $0.reviewSummary?.action == "answer" && ($0.reviewSummary?.questions ?? []).isEmpty) }.count }
+        let hidden = questionsShownAsRows
+        return questions.filter { $0.isOpen && !hidden.contains($0.id) }.count
+            + postings.filter { $0.reviewAction == "submit" }.count
+    }
+
+    /// Listings badge: new listings waiting for approve or skip.
+    var newListingCount: Int {
+        postings.filter { !$0.isVariant && $0.section == .toReview }.count
+    }
+
+    static let submitYes = "Submit it"
+
+    /// The open submit question for a posting (applies_to.approve_submit); the row's Approve submit answers it.
+    func submitQuestion(for postingId: String) -> Question? {
+        questions.first { $0.isOpen && $0.appliesTo?.approveSubmit == postingId }
+    }
+
+    /// Questions a top row already stands for, so each application shows once in the Questions tab.
+    var questionsShownAsRows: Set<String> {
+        var out = Set<String>()
+        for p in postings {
+            switch p.reviewAction {
+            case "submit", "submitting": if let q = submitQuestion(for: p.id) { out.insert(q.id) }
+            case "answer": for q in p.reviewSummary?.questions ?? [] where question(q.id)?.appliesTo?.formQuestion == nil { out.insert(q.id) }
+            default: break
+            }
+        }
+        return out
+    }
+
+    /// The Application preview on screen (a sheet over every tab); the one place a submit is approved from.
+    struct PreviewTarget: Identifiable, Hashable { let id: String }
+    var previewTarget: PreviewTarget?
+    func openPreview(_ postingId: String) { previewTarget = PreviewTarget(id: postingId) }
+
+    func preview(_ id: String) async throws -> PreviewDoc {
+        guard let client else { throw APIError.notPaired }
+        return try await client.preview(id)
+    }
+
+    /// Approve only the exact read-back digest the person saw at the end of the preview.
+    /// The coordinator is notified through the normal workflow entrance.
+    @discardableResult
+    func approveSubmitFromPreview(_ id: String, fillDigest: String) async -> Bool {
+        return await approveSubmit(id, fillDigest:fillDigest)
+    }
     var lastRefreshed: Date?
     var toast: Toast?
+
+    /// The support chat thread (oldest first) and whether its sheet is up.
+    var chatMessages: [ChatMessage] = []
+    var chatError: String?
+    var showChat = false
+    /// Highest agent message shown with the chat open; newer ones are unread (badge on the chat button).
+    private(set) var chatSeen = 0
+    private var chatSeenKey: String { "chat.seen."+(pairing?.host ?? "")+"."+(pairing?.token.suffix(12) ?? "") }
+    var chatUnread: Int { chatMessages.filter { !$0.isMine && $0.n > chatSeen }.count }
 
     /// A pairing that arrived via `careerapp://pair` and should prefill the Pairing screen.
     var incomingPairing: Pairing?
@@ -93,6 +100,7 @@ final class AppStore {
 
     init() {
         pairing = PairingStore.load()
+        chatSeen = UserDefaults.standard.integer(forKey:chatSeenKey)
         client = pairing.map { makeClient($0) }
     }
 
@@ -119,26 +127,25 @@ final class AppStore {
         AuthGate.forget()
         authProblem = nil
         pairing = p
-        tab = .today
+        chatSeen = UserDefaults.standard.integer(forKey:chatSeenKey)
         client = makeClient(p)
-        previewPosting = nil
         postings = []
-        chatSeenContext = nil;chatSeen = 0
-        chatMessages = [];chatError = nil;notificationIssues = [];notificationStatus = nil
-        batch = nil
-        batchState = .idle
-        update = nil
-        lastStamp = nil
         loadState = .idle
         questions = []
         questionsState = .idle
+        batch = nil
+        batchState = .idle
+        chatMessages = []
+        chatError = nil
         showPairing = false
         // The inbox's .task already ran against the previous pairing (or none); fetch again now
         // so a re-pair shows the new server's postings without a relaunch or pull-to-refresh.
         Task {
             async let a: Void = refresh()
             async let b: Void = refreshQuestions()
-            _ = await (a, b)
+            async let c: Void = refreshBatch()
+            async let d: Void = refreshChat()
+            _ = await (a, b, c, d)
         }
     }
 
@@ -149,15 +156,14 @@ final class AppStore {
         pairing = nil
         client = nil
         postings = []
-        chatSeenContext = nil;chatSeen = 0
-        chatMessages = [];chatError = nil;notificationIssues = [];notificationStatus = nil
-        batch = nil
-        batchState = .idle
-        update = nil
-        lastStamp = nil
         loadState = .idle
         questions = []
         questionsState = .idle
+        batch = nil
+        batchState = .idle
+        chatMessages = []
+        chatError = nil
+        showChat = false
     }
 
     /// One probe with a throwaway gate (it never trips the main client). A 429 here still blocks the screen.
@@ -204,17 +210,69 @@ final class AppStore {
             Task { await refreshQuestions() }
             return
         }
-        guard let p = Pairing(pairURL: url) else {
-            flash(.error, "Unrecognised link: \(url.absoluteString.prefix(60))")
-            return
-        }
-        incomingPairing = p
-        showPairing = true
+
     }
 
     // MARK: data
 
-    func posting(_ id: String) -> Posting? { postings.first { $0.id == id } ?? batch?.items.first { $0.id == id }?.record }
+    func posting(_ id: String) -> Posting? {
+        postings.first { $0.id == id } ?? batch?.items.first { $0.record.id == id }?.record
+    }
+
+    // MARK: today (the batch)
+
+    struct TodayItem: Identifiable {
+        let posting: Posting
+        let why: String?
+        var id: String { posting.id }
+        var cleared: Bool { !posting.isOpenForBatch }
+    }
+
+    /// Batch items with each record's freshest copy, so a ruling made in the app clears its row at once.
+    /// Open first, then cleared, each in batch order.
+    var todayItems: [TodayItem] {
+        let all = (batch?.items ?? []).map { item in
+            TodayItem(posting: postings.first { $0.id == item.record.id } ?? item.record,
+                      why: item.why.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 })
+        }
+        return all.filter { !$0.cleared } + all.filter(\.cleared)
+    }
+
+    var todayOpenCount: Int { todayItems.filter { !$0.cleared }.count }
+
+    /// Filled postings waiting for the user's per-box review or submit approval, soonest deadline first.
+    var readyForReview: [Posting] {
+        postings.filter(\.needsReview).sorted { a, b in
+            let da = PostingDates(a).daysLeft ?? .max, db = PostingDates(b).daysLeft ?? .max
+            if da != db { return da < db }
+            return a.company.localizedStandardCompare(b.company) == .orderedAscending
+        }
+    }
+    var readyCount: Int { postings.filter(\.waitsOnUser).count }
+
+    /// Every application from the submit onward, most recent activity first (the Applied tab).
+    var applications: [Posting] {
+        postings.filter { $0.application != nil }.sorted { a, b in
+            let sa = a.application?.state == "submitting", sb = b.application?.state == "submitting"
+            if sa != sb { return sa }                                  // being sent now: on top
+            let da = a.application?.activityDate ?? .distantPast, db = b.application?.activityDate ?? .distantPast
+            if da != db { return da > db }
+            return a.company.localizedStandardCompare(b.company) == .orderedAscending
+        }
+    }
+    var activeApplicationCount: Int { postings.filter { $0.application?.active == true }.count }
+
+    func refreshBatch() async {
+        guard let client else { batchState = .failed(APIError.notPaired.localizedDescription); return }
+        if batch == nil { batchState = .loading }
+        do {
+            batch = try await client.batch()
+            batchState = .loaded
+        } catch {
+            batchState = .failed(error.localizedDescription)
+            if batch != nil { flash(.error, error.localizedDescription) }
+        }
+    }
 
     func refresh() async {
         guard let client else { loadState = .failed(APIError.notPaired.localizedDescription); return }
@@ -240,34 +298,26 @@ final class AppStore {
         do {
             let updated = try await client.rule(id, decision, reason)
             replace(updated)
-            flash(.info, decision == .approved ? "Selection saved. Coordinator delivery is recorded locally." : "Skipped.")
+            flash(.info, decision == .approved ? "Approved. Your agent will prepare the application." : "Skipped.")
         } catch {
             replace(backup)
             flash(.error, error.localizedDescription)
         }
     }
 
-    func confirmOutcome(_ id: String) async {
-        guard let client else { return }
-        do { replace(try await client.confirmOutcome(id));flash(.info,"Positive confirmation saved.") }
-        catch { flash(.error,error.localizedDescription) }
-    }
-    func resolveUncertain(_ id: String, reason: String) async {
-        guard let client else { return }
-        do { replace(try await client.resolveUncertain(id, reason)); flash(.info, "Kept unconfirmed. The form slot is released.") }
-        catch { flash(.error, error.localizedDescription) }
-    }
-
-    func reviewBoxes(_ id: String) async throws -> BoxReview {
-        guard let client else { throw APIError.notPaired }
-        return try await client.reviewBoxes(id)
-    }
-
-    func changeBox(_ id: String, name: String, decision: String, value: String) async throws -> BoxReview {
-        guard let client else { throw APIError.notPaired }
-        let review = try await client.changeBox(id, name, decision, value)
-        await refresh()
-        return review
+    func confirmApplied(_ id: String) async {
+        guard let client, let idx = postings.firstIndex(where: { $0.id == id }) else { return }
+        let backup = postings[idx]
+        var optimistic = backup
+        optimistic.status = "applied"
+        postings[idx] = optimistic
+        do {
+            replace(try await client.applied(id))
+            flash(.info, "Marked applied.")
+        } catch {
+            replace(backup)
+            flash(.error, error.localizedDescription)
+        }
     }
 
     func savedAnswers() async throws -> [SavedAnswer] {
@@ -292,42 +342,12 @@ final class AppStore {
         guard let client else { return false }
         do { try await client.saveRole(role,choice);await loadRoles();return true } catch { flash(.error,error.localizedDescription);return false }
     }
-    var chatMessages: [ChatMessage] = []
-    var chatError: String?
     var notificationIssues: [String] = []
     var notificationStatus: NotificationStatus?
-    private var chatSeen = 0
-    private var chatSeenContext: String?
-    private var refreshingChat = false
-    private var chatSeenKey: String { "career.chat.seen."+(pairing?.host ?? "")+"."+(pairing?.token.suffix(12) ?? "") }
-    var chatUnread: Int { chatMessages.filter { !$0.isMine && $0.n > chatSeen }.count }
-    func markChatSeen() {
-        chatSeen = chatMessages.filter { !$0.isMine }.map(\.n).max() ?? 0
-        UserDefaults.standard.set(chatSeen,forKey:chatSeenKey)
-    }
-    func refreshChat() async {
-        guard let client, !refreshingChat else { return }
-        refreshingChat = true
-        defer { refreshingChat = false }
-        if chatSeenContext != chatSeenKey { chatSeenContext = chatSeenKey;chatSeen = UserDefaults.standard.integer(forKey:chatSeenKey) }
-        do {
-            chatMessages = try await client.chatMessages()
-            notificationStatus = try await client.notifications()
-            notificationIssues = notificationStatus?.issues ?? []
-            chatError = nil
-        } catch { chatError = error.localizedDescription }
-    }
-    func sendChat(_ text: String, postingID: String? = nil) async -> Bool {
-        guard let client else { return false }
-        do { _ = try await client.sendChat(text,postingID);await refreshChat();return true }
-        catch { chatError = error.localizedDescription;return false }
-    }
     func setNotifications(_ enabled: Bool) async {
         guard let client else { return }
-        do {
-            notificationStatus = try await client.setNotifications(enabled)
-            notificationIssues = notificationStatus?.issues ?? []
-        } catch { flash(.error,error.localizedDescription) }
+        do { notificationStatus = try await client.setNotifications(enabled);notificationIssues = notificationStatus?.issues ?? [] }
+        catch { flash(.error,error.localizedDescription) }
     }
 
     // MARK: questions
@@ -358,13 +378,13 @@ final class AppStore {
             let q = try await client.answerQuestion(id, answer, note)
             replaceQuestion(q)
             if let err = q.applyError {
-                flash(.error, "Saved, but the career agent could not apply it: \(err)")
+                flash(.error, "Saved, but your agent could not apply it: \(err)")
             } else if q.appliesTo?.ruling == "approve", q.answer == "Yes" || q.answer == "Confirmed" {
                 flash(.info, "Answered · posting approved.")
             } else {
                 flash(.info, "Answered.")
             }
-            // A ruling or a form answer changed the posting record; fetch it so the Inbox and detail agree.
+            // A ruling or a form answer changed the posting record; fetch it so Listings and the detail agree.
             if q.postingId != nil || q.appliesTo?.postingId != nil { await refresh() }
             return true
         } catch {
@@ -403,6 +423,94 @@ final class AppStore {
         if let i = questions.firstIndex(where: { $0.id == q.id }) { questions[i] = q } else { questions.append(q) }
     }
 
+    /// "Needs your answer": open the question behind a review box in the Questions tab.
+    func openQuestion(_ id: String) {
+        tab = .questions
+        pendingQuestion = id
+    }
+
+    // MARK: a newer build of this app
+
+    /// iOS never installs silently: this offers the over-the-air link, and he taps it. `tools/phone_deploy.py` is what
+    /// installs by itself, and only when the phone is on the server's network and unlocked.
+    private(set) var update: AppUpdate?
+    private static let ownBuild = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+
+    private func noteBuild(_ s: DataStamp) {
+        update = AppUpdate.available(build:s.build,install:s.install,ownBuild:Self.ownBuild,dismissedBuild:UserDefaults.standard.integer(forKey:"update.dismissed"))
+    }
+
+    /// Hidden until the next build.
+    func dismissUpdate() {
+        if let update { UserDefaults.standard.set(update.build, forKey: "update.dismissed") }
+        update = nil
+    }
+
+    // MARK: staying current
+
+    private var dataStamp: String?
+    /// Moves after a refresh that found new data; an open preview reloads on it.
+    private(set) var dataGeneration = 0
+
+    /// Asks the server whether anything changed and refetches only then. Quiet on failure: the next poll catches up.
+    func checkFresh() async {
+        guard let client, authProblem == nil, let s = try? await client.stamp() else { return }
+        noteBuild(s)
+        guard s.stamp != dataStamp else { return }
+        let first = dataStamp == nil
+        dataStamp = s.stamp
+        if first && !postings.isEmpty && !questions.isEmpty { return }   // the launch refresh just read this
+        async let p: Void = refresh()
+        async let q: Void = refreshQuestions()
+        async let b: Void = refreshBatch()
+        async let c: Void = refreshChat()
+        _ = await (p, q, b, c)
+        dataGeneration += 1
+    }
+
+    // MARK: chat
+
+    /// Fetches only what is new since the last message held. Quiet on failure: the sheet shows `chatError`.
+    func refreshChat() async {
+        guard let client else { return }
+        do {
+            let page = try await client.chat(chatMessages.last?.n ?? 0)
+            mergeChat(page.messages)
+            chatError = nil
+        } catch {
+            chatError = error.localizedDescription
+        }
+        if let status = try? await client.notifications() { notificationStatus = status;notificationIssues = status.issues }
+    }
+
+    /// Returns true when the server stored the message.
+    @discardableResult
+    func sendChat(_ text: String) async -> Bool {
+        guard let client else { return false }
+        do {
+            mergeChat([try await client.sendChat(text, nil)])
+            chatError = nil
+            return true
+        } catch {
+            flash(.error, error.localizedDescription)
+            return false
+        }
+    }
+
+    func markChatSeen() {
+        let top = chatMessages.filter { !$0.isMine }.map(\.n).max() ?? 0
+        guard top > chatSeen else { return }
+        chatSeen = top
+        UserDefaults.standard.set(top, forKey: chatSeenKey)
+    }
+
+    private func mergeChat(_ new: [ChatMessage]) {
+        let have = Set(chatMessages.map(\.n))
+        let fresh = new.filter { !have.contains($0.n) }
+        guard !fresh.isEmpty else { return }
+        chatMessages = (chatMessages + fresh).sorted { $0.n < $1.n }
+    }
+
     // MARK: apply stage
 
     func fill(_ id: String) async throws -> FormFill? {
@@ -415,6 +523,74 @@ final class AppStore {
         return try await client.submitGate(id)
     }
 
+    func review(_ id: String) async throws -> ReviewDoc? {
+        guard let client else { throw APIError.notPaired }
+        return try await client.review(id)
+    }
+
+    /// Not optimistic: returns the server's review after the change, or nil (with a toast) when it refused.
+    func approveBox(_ id: String, key: String, seen: String?) async -> ReviewDoc? {
+        guard let client else { return nil }
+        do {
+            let doc = try await client.approveBox(id, key, seen)
+            noteReview(id, doc)
+            return doc
+        } catch {
+            flash(.error, error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// "Comment on this application": reaches the session with the job ref and holds the application until resolved.
+    @discardableResult
+    func commentOnApplication(_ id: String, _ text: String) async -> Bool {
+        guard let client else { return false }
+        do {
+            mergeChat([try await client.sendChat(text, id)])
+            replace(try await client.get(id))
+            flash(.info, "Comment sent to your agent.")
+            return true
+        } catch {
+            flash(.error, error.localizedDescription)
+            return false
+        }
+    }
+
+    /// A box change can move the posting between Ready to submit, Needs your answer and On hold: fetch it again.
+    private func noteReview(_ id: String, _ doc: ReviewDoc) {
+        guard let client else { return }
+        Task { if let p = try? await client.get(id) { replace(p) } }
+    }
+
+    /// "Use my text". Returns true when it was saved.
+    @discardableResult
+    func editBox(_ id: String, key: String, text: String) async -> Bool {
+        guard let client else { return false }
+        do {
+            let doc = try await client.editBox(id, key, text)
+            noteReview(id, doc)
+            flash(.info, "Saved. Your agent updates the form with your text.")
+            await refreshQuestions()
+            return true
+        } catch {
+            flash(.error, error.localizedDescription)
+            return false
+        }
+    }
+
+    func commentBox(_ id: String, key: String, text: String) async -> ReviewDoc? {
+        guard let client else { return nil }
+        do {
+            let doc = try await client.commentBox(id, key, text)
+            noteReview(id, doc)
+            flash(.info, "Comment sent to your agent.")
+            return doc
+        } catch {
+            flash(.error, error.localizedDescription)
+            return nil
+        }
+    }
+
     func data(_ rel: String) async throws -> Data {
         guard let client else { throw APIError.notPaired }
         return try await client.fetchData(rel)
@@ -423,11 +599,11 @@ final class AppStore {
     /// Not optimistic: the server re-checks the gate, so the record only changes once it says yes.
     /// Returns true when the approval was stored.
     @discardableResult
-    func approveSubmit(_ id: String, fillDigest: String, note: String? = nil) async -> Bool {
+    func approveSubmit(_ id: String, note: String? = nil, fillDigest: String) async -> Bool {
         guard let client else { return false }
         do {
             replace(try await client.approveSubmit(id, note, fillDigest))
-            flash(.info, "Submit approval saved. Coordinator delivery is recorded locally.")
+            flash(.info, "Submit approved. Your agent submits it and tells you.")
             return true
         } catch {
             flash(.error, error.localizedDescription)

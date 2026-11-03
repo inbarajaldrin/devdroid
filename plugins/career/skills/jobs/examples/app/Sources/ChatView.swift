@@ -1,30 +1,27 @@
 import SwiftUI
 
+/// The support chat: a round button at the bottom right of every screen opens one ongoing thread with the
+/// coordinating agent session (serve.py `GET/POST /chat`, tools/career.py chat). The server posts each message to the session
+/// and optionally copies it to the dedicated career WhatsApp group; replies come back here.
+
 extension View {
     /// Floats the chat button over the bottom-right corner and keeps scrolled content clear of it.
     func chatButton() -> some View {
-        modifier(ChatLauncher())
-    }
-}
-private struct ChatLauncher: ViewModifier {
-    @Environment(AppStore.self) private var store
-    func body(content: Content) -> some View {
-        content.contentMargins(.bottom, 72, for: .scrollContent)
+        contentMargins(.bottom, 72, for: .scrollContent)
             .overlay(alignment: .bottomTrailing) {
-                if store.pairing != nil {
-                    ChatButton().padding(.trailing,16).padding(.bottom,12)
-                }
+                ChatButton()
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
             }
     }
 }
 
 struct ChatButton: View {
     @Environment(AppStore.self) private var store
-    @State private var showing = false
 
     var body: some View {
         let unread = store.chatUnread
-        Button { showing = true } label: {
+        Button { store.showChat = true } label: {
             Image(systemName: "bubble.left.and.bubble.right.fill")
                 .font(.title3)
                 .foregroundStyle(.white)
@@ -47,12 +44,10 @@ struct ChatButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(unread > 0 ? "Ask your agent, \(unread) new \(unread == 1 ? "reply" : "replies")" : "Ask your agent")
         .accessibilityIdentifier("chat.button")
-        .sheet(isPresented:$showing) { ChatSheet() }
     }
 }
 
 struct ChatSheet: View {
-    @Environment(\.scenePhase) private var phase
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
@@ -74,8 +69,9 @@ struct ChatSheet: View {
                         ForEach(store.chatMessages) { m in
                             bubble(m).id(m.n)
                         }
-                        ForEach(Array((store.notificationStatus?.messages ?? []).filter{$0.kind != "chat"}.enumerated()),id:\.offset) { _,notice in Text(notice.message).font(.caption).foregroundStyle(.secondary) }
-                        ForEach(store.notificationIssues,id:\.self) { issue in Text("WhatsApp: "+issue).font(.footnote).foregroundStyle(.orange) }
+                        ForEach(store.notificationIssues,id:\.self) { issue in
+                            Label("WhatsApp: "+issue,systemImage:"exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                        }
                         if let err = store.chatError {
                             Label(err, systemImage: "exclamationmark.triangle")
                                 .font(.footnote)
@@ -91,7 +87,7 @@ struct ChatSheet: View {
                 .onChange(of: store.chatMessages.last?.n) { _, last in
                     guard let last else { return }
                     withAnimation(.snappy) { proxy.scrollTo(last, anchor: .bottom) }
-                    if phase == .active { store.markChatSeen() }
+                    store.markChatSeen()
                 }
             }
             .background(Color(.systemGroupedBackground))
@@ -101,9 +97,9 @@ struct ChatSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .task(id:phase) {
-                if phase == .active { store.markChatSeen() }
-                while phase == .active && !Task.isCancelled {
+            .task {
+                store.markChatSeen()
+                while !Task.isCancelled {
                     await store.refreshChat()
                     store.markChatSeen()
                     try? await Task.sleep(for: Self.poll)
@@ -116,7 +112,7 @@ struct ChatSheet: View {
     private var emptyState: some View {
         VStack(spacing: 6) {
             Text("Ask anything").font(.headline)
-            Text("Questions, changes, or something that looks wrong. Your agent replies here.")
+            Text("Questions, changes, or something that looks wrong. Your agent replies here, with a copy in your career group when WhatsApp notifications are enabled.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -138,8 +134,8 @@ struct ChatSheet: View {
                             in: UnevenRoundedRectangle(topLeadingRadius: m.isMine ? 16 : 4, bottomLeadingRadius: 16,
                                                        bottomTrailingRadius: 16, topTrailingRadius: m.isMine ? 4 : 16,
                                                        style: .continuous))
-            if let error = m.deliveryError { Text("Saved; agent delivery failed: "+error.error).font(.caption).foregroundStyle(.orange) }
-            Text([m.isMine ? "You" : "Your agent", m.date.map(QuestionDetailView.turnTime)].compactMap { $0 }.joined(separator: " · "))
+            if let error = m.deliveryError { Text("Saved; agent delivery failed: "+error.error).font(.footnote).foregroundStyle(.orange) }
+            Text([m.isMine ? "You" : "Agent", m.date.map(QuestionDetailView.turnTime)].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
@@ -214,7 +210,7 @@ struct AttachJobSheet: View {
     private var rows: [Posting] {
         let q = query.trimmingCharacters(in: .whitespaces)
         func rank(_ p: Posting) -> Int {
-            ["answer","submit"].contains(p.reviewSummary?.action ?? "") ? 0 : p.reviewSummary != nil ? 1 : p.application != nil ? 2 : ["approved", "tailored"].contains(p.status) ? 3 : 4
+            p.waitsOnUser ? 0 : p.needsReview ? 1 : p.application != nil ? 2 : ["approved", "tailored"].contains(p.status) ? 3 : 4
         }
         return store.postings
             .filter { !$0.isVariant && (q.isEmpty || "\($0.company) \($0.title)".localizedCaseInsensitiveContains(q)) }
@@ -242,27 +238,4 @@ struct AttachJobSheet: View {
         }
         .presentationDetents([.medium, .large])
     }
-}
-
-struct ChatMessage: Decodable, Identifiable {
-    var n: Int
-    var text: String
-    var from: String
-    var at: String?
-    var postingId: String?
-    var fieldName: String?
-    var deliveryError: DeliveryError?
-    var id: Int { n }
-    var isMine: Bool { from == "user" }
-    var date: Date? { at.flatMap { try? Date($0,strategy:.iso8601) } }
-    struct DeliveryError: Decodable { var code: String; var error: String }
-}
-struct NotificationStatus: Decodable {
-    var enabled: Bool
-    var choice: String?
-    var group: Group?
-    var issues: [String]
-    var messages: [Notice]
-    struct Notice: Decodable { var message: String;var kind: String?;var state: String }
-    struct Group: Decodable { var id: String; var name: String }
 }

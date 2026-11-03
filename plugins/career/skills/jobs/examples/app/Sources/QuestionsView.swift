@@ -6,14 +6,16 @@ enum QuestionRoute: Hashable {
     case posting(String)
 }
 
-/// Open questions and application replies, then Ready to submit and On hold.
+/// The Questions tab: open questions grouped by topic, then a collapsed "Answered" section.
 struct QuestionsView: View {
     @Environment(AppStore.self) private var store
     @State private var path: [QuestionRoute] = []
     @State private var showClosed = false
 
+    /// Open questions, minus the ones a Ready to submit or Needs your answer row already stands for.
     private var open: [Question] {
-        return store.questions.filter { $0.isOpen }
+        let hidden = store.questionsShownAsRows
+        return store.questions.filter { $0.isOpen && !hidden.contains($0.id) }
     }
     private var closed: [Question] { store.questions.filter { !$0.isOpen } }
 
@@ -27,8 +29,8 @@ struct QuestionsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-
-                if open.isEmpty, !closed.isEmpty, !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }) {
+                ReadySections(postings: store.readyForReview.filter{($0.reviewSummary?.questions ?? []).isEmpty}, part: .answers)
+                if open.isEmpty, !closed.isEmpty, !store.postings.contains(where: \.waitsOnUser) {
                     Section {
                         Label("Nothing is waiting on you.", systemImage: "checkmark.circle")
                             .foregroundStyle(.secondary)
@@ -44,7 +46,7 @@ struct QuestionsView: View {
                         Label("\(topic.title) · \(rows.count)", systemImage: topic.symbol)
                     }
                 }
-                ReviewActionSections(order:["answer","submit","hold"],excludeQuestions:true)
+                ReadySections(postings: store.readyForReview, part: .submitAndHold)
                 NavigationLink("Saved answers") { SavedAnswersView() }
                 if !closed.isEmpty {
                     Section {
@@ -77,16 +79,15 @@ struct QuestionsView: View {
                     }
                 }
             }
-            .chatButton()
             .listStyle(.insetGrouped)
             .overlay { emptyState }
+            .chatButton()
             .refreshable { await store.refreshQuestions() }
             .navigationTitle("Questions")
             .navigationDestination(for: QuestionRoute.self) { route in
                 switch route {
                 case .question(let id): QuestionDetailView(id: id)
-                case .posting(let id):
-                    if let p = store.posting(id) { ApplicationPreviewView(posting:p) }
+                case .posting(let id): DetailView(id: id)
                 }
             }
             .toolbar {
@@ -124,9 +125,9 @@ struct QuestionsView: View {
             } actions: {
                 Button("Retry") { Task { await store.refreshQuestions() } }
             }
-        case .loaded where store.questions.isEmpty && !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }):
+        case .loaded where store.questions.isEmpty && store.readyForReview.isEmpty:
             ContentUnavailableView("No questions", systemImage: "checkmark.bubble",
-                                   description: Text("Nothing from the career agent is waiting on you."))
+                                   description: Text("Nothing from your agent is waiting on you."))
         default:
             EmptyView()
         }
@@ -199,19 +200,27 @@ struct QuestionDetailView: View {
     /// Answered or dismissed: the controls are shown again to change the answer.
     @State private var changing = false
     @State private var sending = false
-    /// Ask turns whose long context is expanded.
+    /// Ask turns whose very long context the user folded with "Show less".
     @State private var foldedContexts: Set<Int> = []
     /// Answered threads start collapsed to the last exchange.
     @State private var showEarlier = false
     @State private var confirmDismiss = false
+    @State private var boxEdit: BoxEdit?
+
+    private struct BoxEdit: Identifiable {
+        let ref: Question.AppliesTo.ReviewBoxRef
+        let field: PreviewDoc.Field
+        var id: String { ref.key }
+    }
     /// Optional free-text comment, any kind: sent with the answer, or alone with "Send comment only".
     @State private var comment = ""
     @FocusState private var fieldFocused: Bool
     @FocusState private var commentFocused: Bool
 
-    /// Longer context starts collapsed to this many lines.
-    private static let collapsedLines = 8
-    private static let collapseThreshold = 1500
+    /// Contexts (drafted essays) always open in full. Only one longer than `foldableLength` offers "Show less",
+    /// which folds it to `foldedLines` until the user opens it again; nothing folds on its own.
+    private static let foldedLines = 8
+    private static let foldableLength = 1500
 
     var body: some View {
         if let q = store.question(id) {
@@ -227,18 +236,41 @@ struct QuestionDetailView: View {
                 header(q)
                 if let pid = q.postingId ?? q.appliesTo?.postingId { postingCard(pid) }
                 threadView(q)
-                if q.isOpen || changing { answerCard(q) } else { resultCard(q) }
-                if q.isOpen, let field = q.appliesTo?.formQuestion, let pid = q.postingId ?? q.appliesTo?.postingId {
-                    Button("Edit it myself",systemImage:"pencil") { store.openPreview(pid,edit:field) }.buttonStyle(.bordered)
+                if let pid = q.appliesTo?.approveSubmit, q.isOpen {
+                    // A submit is approved only at the end of the Application preview, after every field.
+                    Card {
+                        Text("See every field as the employer will receive it, then approve the submit at the end.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Button { store.openPreview(pid) } label: {
+                            Label("Open the application preview", systemImage: "doc.text.magnifyingglass").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("question.openPreview")
+                    }
+                } else if q.isOpen || changing { answerCard(q) } else { resultCard(q) }
+                if q.isOpen, let rb = q.appliesTo?.singleBox {
+                    Button { Task { await openEditor(rb) } } label: {
+                        Label("Edit it myself", systemImage: "pencil").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("question.editMyself")
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 16)
         }
-        .chatButton()
         .scrollDismissesKeyboard(.interactively)
         .background(Color(.systemGroupedBackground))
+        .chatButton()
+        .sheet(item: $boxEdit) { e in
+            FieldEditSheet(label: e.field.label, edit: e.field.edit) { text in
+                Task {
+                    await store.editBox(e.ref.postingId, key: e.ref.key, text: text)
+                    await store.refresh()
+                }
+            }
+        }
         .navigationTitle("Question")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -276,7 +308,7 @@ struct QuestionDetailView: View {
                 .font(.title3.bold())
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            CopyRefButton(text:q.ref)
+            CopyRefButton(text: q.ref, stacked: false)
             if let line = askedLine(q) {
                 Text(line)
                     .font(.caption)
@@ -288,6 +320,7 @@ struct QuestionDetailView: View {
     private func askedLine(_ q: Question) -> String? {
         let who: String? = switch q.by {
         case nil, "": nil
+        case "career": "your agent"
         case "session": "a session"
         case let by?: by.hasPrefix("agent:") ? "agent " + String(by.dropFirst(6)) : by
         }
@@ -401,7 +434,7 @@ struct QuestionDetailView: View {
         // A confirm context is the proposed answer itself, so it is never split into commands.
         let parts = isConfirm ? [] : CommandText.split(text)
         let hasCommand = parts.contains { if case .command = $0 { true } else { false } }
-        let long = text.count > Self.collapseThreshold && !hasCommand
+        let long = text.count > Self.foldableLength && !hasCommand
         let open = !foldedContexts.contains(t.n)
         return VStack(alignment: .leading, spacing: 6) {
             Divider()
@@ -424,7 +457,7 @@ struct QuestionDetailView: View {
             } else {
                 Text(Self.linkified(text))
                     .font(.callout)
-                    .lineLimit(long && !open ? Self.collapsedLines : nil)
+                    .lineLimit(long && !open ? Self.foldedLines : nil)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("question.context")
@@ -488,12 +521,7 @@ struct QuestionDetailView: View {
             switch q.kindValue {
             case .yesno: yesNo
             case .choice: choices(q.options ?? [])
-            case .multiselect:
-                ForEach(q.options ?? [],id:\.self) { option in
-                    Toggle(option,isOn:Binding(get:{selections.contains(option)},set:{if $0 {selections.insert(option)} else {selections.remove(option)}}))
-                }
-                Button("Save choices") { send((q.options ?? []).filter(selections.contains).joined(separator:"; ")) }
-                    .buttonStyle(.borderedProminent).disabled(selections.isEmpty)
+            case .multiselect: choices(q.options ?? [], multi:true)
             case .text: textEntry(placeholder: "Type your answer")
             case .confirm:
                 if editing { textEntry(placeholder: "Edit the answer") } else { confirmButtons(q) }
@@ -529,12 +557,12 @@ struct QuestionDetailView: View {
         .controlSize(.large)
     }
 
-    private func choices(_ options: [String]) -> some View {
+    private func choices(_ options: [String], multi: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             FlowLayout(spacing: 8) {
                 ForEach(options, id: \.self) { o in
-                    let selected = choice == o
-                    Button { choice = o } label: {
+                    let selected = multi ? selections.contains(o) : choice == o
+                    Button { if multi { if selected {selections.remove(o)} else {selections.insert(o)} } else {choice = o} } label: {
                         HStack(spacing: 4) {
                             if selected { Image(systemName: "checkmark").imageScale(.small) }
                             Text(o)
@@ -552,12 +580,12 @@ struct QuestionDetailView: View {
                     .accessibilityIdentifier("question.option.\(o)")
                 }
             }
-            Button { if let choice { send(choice) } } label: {
-                Text("Send").frame(maxWidth: .infinity)
+            Button { if multi {send(options.filter(selections.contains).joined(separator:"; "))} else if let choice {send(choice)} } label: {
+                Text(multi ? "Save choices" : "Send").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(choice == nil)
+            .disabled(multi ? selections.isEmpty : choice == nil)
             .accessibilityIdentifier("question.send")
         }
     }
@@ -565,21 +593,34 @@ struct QuestionDetailView: View {
     private func textEntry(placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField(placeholder, text: $draft, axis: .vertical)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
                 .lineLimit(3...12)
                 .focused($fieldFocused)
+                .returnSends { if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { send(draft) } }
                 .padding(10)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .returnSends { send(draft) }
                 .accessibilityIdentifier("question.field")
             Button { send(draft) } label: {
-                Label(editing ? "Use my text" : "Send", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
+                Label("Send", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("question.send")
+        }
+    }
+
+    /// A review question's draft opens the same editor as the preview's Edit.
+    private func openEditor(_ rb: Question.AppliesTo.ReviewBoxRef) async {
+        do {
+            let doc = try await store.preview(rb.postingId)
+            let f = (doc.sections ?? []).flatMap(\.groups).flatMap(\.fields).first { $0.box?.key == rb.key }
+            if let f, f.edit != nil {
+                boxEdit = BoxEdit(ref: rb, field: f)
+            } else {
+                store.flash(.error, "This field cannot be edited here. Comment instead.")
+            }
+        } catch {
+            store.flash(.error, error.localizedDescription)
         }
     }
 
@@ -593,9 +634,9 @@ struct QuestionDetailView: View {
             TextField("Optional. Sent with your answer.", text: $comment, axis: .vertical)
                 .lineLimit(2...8)
                 .focused($commentFocused)
+                .returnSends { if !trimmedComment.isEmpty { sendCommentOnly() } }
                 .padding(10)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .returnSends { sendCommentOnly() }
                 .accessibilityIdentifier("question.comment")
             let alreadyAnswered = q.status == "answered"
             Button { sendCommentOnly() } label: {
@@ -622,7 +663,7 @@ struct QuestionDetailView: View {
                 editing = true
                 fieldFocused = true
             } label: {
-                Label("Edit", systemImage: "pencil").frame(maxWidth: .infinity)
+                Label("Edit first", systemImage: "pencil").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .accessibilityIdentifier("question.edit")
@@ -720,42 +761,5 @@ struct QuestionDetailView: View {
             out[ar][AttributeScopes.FoundationAttributes.LinkAttribute.self] = url
         }
         return out
-    }
-}
-
-struct SavedAnswer: Decodable, Identifiable {
-    var id: String
-    var name: String?
-    var scope: String?
-    var value: String
-}
-
-private struct SavedAnswersView: View {
-    @Environment(AppStore.self) private var store
-    @State private var answers: [SavedAnswer] = []
-    @State private var error: String?
-    var body: some View {
-        List {
-            if let error { Text(error).foregroundStyle(.red) }
-            ForEach($answers) { $answer in
-                Section(answer.name ?? "Saved answer") {
-                    Text(answer.scope ?? "Earlier saved answer").font(.caption)
-                    TextField("Answer", text: $answer.value)
-                    Button("Ask me every time") { answer.value = "Ask me every time" }
-                    Button("Save answer") {
-                        Task {
-                            do { try await store.changeSavedAnswer(answer.id, value: answer.value); error = nil }
-                            catch { self.error = error.localizedDescription }
-                        }
-                    }
-                }
-            }
-        }
-        .chatButton()
-        .navigationTitle("Saved answers")
-        .task {
-            do { answers = try await store.savedAnswers() }
-            catch { self.error = error.localizedDescription }
-        }
     }
 }

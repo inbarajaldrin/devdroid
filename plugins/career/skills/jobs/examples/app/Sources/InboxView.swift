@@ -15,7 +15,7 @@ struct InboxView: View {
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// Folded variant records (`status: variant`) never appear in the inbox or its counts.
-    private var visible: [Posting] { store.postings.filter { !$0.isVariant && $0.application == nil && $0.status != "ready" } }
+    private var visible: [Posting] { store.postings.filter { !$0.isVariant } }
 
     private var filtered: [Posting] {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -25,9 +25,11 @@ struct InboxView: View {
         }
     }
 
-    /// Urgency `now` + `week`, across companies: soonest `by` first, then fewest days left. Jobs only.
+    private var jobs: [Posting] { filtered }
+    private var modeRows: [Posting] { jobs }
+
     private var actSoon: [(Posting, PostingDates)] {
-        filtered.map { ($0, PostingDates($0)) }
+        jobs.map { ($0, PostingDates($0)) }
             .filter { $0.1.level.actSoon }
             .sorted { a, b in
                 switch (a.1.actBy, b.1.actBy) {
@@ -44,7 +46,7 @@ struct InboxView: View {
 
     private var sections: [(InboxSection, [Posting])] {
         InboxSection.allCases.compactMap { s in
-            let rows = filtered.filter { $0.section == s }
+            let rows = jobs.filter { $0.section == s }
             return rows.isEmpty ? nil : (s, rows)
         }
     }
@@ -53,12 +55,11 @@ struct InboxView: View {
         @Bindable var store = store
         NavigationStack(path: $path) {
             List {
-                ReviewActionSections()
                 jobsContent
             }
-            .chatButton()
             .listStyle(.insetGrouped)
             .overlay { emptyState }
+            .chatButton()
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "Company or title")
             .onChange(of: query) { searchCollapsed = [] }
@@ -105,7 +106,8 @@ struct InboxView: View {
                     if open {
                         ForEach(group.rows) { p in
                             NavigationLink(value: p.id) {
-                                PostingRow(posting: p).withCopyRef(p.ref)
+                                PostingRow(posting: p)
+                                    .withCopyRef(p.ref)
                                     .padding(.leading, CompanyGroupHeader.rowIndent)
                             }
                             .listRowSeparator(.hidden)
@@ -124,6 +126,22 @@ struct InboxView: View {
     @ViewBuilder
     private var updatedFooter: some View {
         if let t = store.lastRefreshed { Text("Updated \(t, style: .time) · pull to refresh") }
+    }
+
+    private func foldHeader(_ title: String, symbol: String, open: Bool, toggle: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { toggle() } } label: {
+            HStack {
+                Label(title, systemImage: symbol).font(.subheadline.weight(.medium))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "expanded" : "collapsed")
     }
 
     private func groupKey(_ section: InboxSection, _ group: CompanyGroup) -> String {
@@ -160,11 +178,11 @@ struct InboxView: View {
                 Button("Retry") { Task { await store.refresh() } }
                 Button("Pairing") { store.showPairing = true }
             }
-        case .loaded where filtered.isEmpty && !searching && !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }):
+        case .loaded where modeRows.isEmpty && !searching:
             ContentUnavailableView("No postings yet",
                                    systemImage: "tray",
-                                   description: Text("The career agent has not found anything to review."))
-        case .loaded where filtered.isEmpty && searching && !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }):
+                                   description: Text("Your agent has not found anything to review."))
+        case .loaded where modeRows.isEmpty:
             ContentUnavailableView.search(text: query)
         default:
             EmptyView()
@@ -212,8 +230,7 @@ struct PostingRow: View {
             // Badges never compress; when the row is too narrow (accessibility sizes) they wrap as whole chips.
             FlowLayout(spacing: 6) {
                 if let chip { DateChip(text: chip, level: dates.level) }
-                if let pay = posting.posting?.payNormalized { PayChip(pay:pay) }
-                if let url = posting.website { WebsiteLink(url:url) }
+                if let pay = posting.payRange { PayChip(pay: pay) }
                 FitBadge(fit: posting.fit)
                     .lineLimit(1)
                     .fixedSize()
@@ -229,6 +246,7 @@ struct PostingRow: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(posting.flagCount) flags")
                 }
+                if let w = posting.website { WebsiteLink(url: w) }
             }
         }
         .padding(.vertical, 2)
@@ -338,17 +356,18 @@ struct ActSoonRow: View {
                 Text(posting.title)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                // A flow, not a row: with the website label a single row truncated the company to "NVI...".
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(FlowLayout(spacing: 8))
                 layout {
                     DateChip(text: dates.actSoonChip, level: dates.level)
-                    if let pay = posting.posting?.payNormalized { PayChip(pay:pay) }
-                    if let url = posting.website { WebsiteLink(url:url) }
+                    if let pay = posting.payRange { PayChip(pay: pay) }
                     Text(posting.company)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    if let w = posting.website { WebsiteLink(url: w) }
                 }
             }
         }

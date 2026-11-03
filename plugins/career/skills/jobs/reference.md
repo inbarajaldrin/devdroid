@@ -122,6 +122,12 @@ The website and iPhone app use the same authenticated API and workflow. A round 
 | `GET /batch` | `{created_at, note, items: [{why, record}], open, cleared, missing}`. Current records are resolved on every read: `new` and `enriched` are open, all other states are cleared. Open items come first, retaining batch order within each group. Missing or malformed postings are reported by id. |
 | `GET /postings/ID/preview` | All read-back fields, proposed edits separately, destinations, submission terms, open comments and the current gate/action. File values contain their filename. |
 | `POST /postings/ID/review` | Existing box entrance: Edit / Use my text preserves the person's exact value and holds submission until the working agent reads it back. Optional deliberate blanks persist across refills. Required facts supplied here also resolve their individual Questions items. |
+| `GET /postings/ID/review` | Versioned review boxes with stable keys, current `value_changed_at` tokens and summary counts; the same stored workflow review. |
+| `POST /postings/ID/review/KEY/approve` | Approve the exact box version shown (`seen`); stale tokens refuse. |
+| `POST /postings/ID/review/KEY/edit` | Save `text` through the normal personal edit entrance; removes submit approval until readback. |
+| `POST /postings/ID/review/KEY/comment` | Save `text` as an application field comment; submission stays held until resolved. |
+| `GET /chat/page?since=N` | Phone chat cursor response: `{messages, last}`; the existing `/chat` list remains available. |
+| `POST /postings/ID/applied` | Observes positive confirmation through the existing confirm entrance; cannot mark a posting submitted by assertion. |
 | `POST /chat` | Optional `posting_id` and `field_name` attach an application or field comment. Every unresolved application comment holds submission. The agent resolves it through the existing CLI chat entrance. |
 | `POST /postings/ID/approve-submit` | Requires the exact `fill_digest` displayed in the preview. Client refresh must never substitute an unseen digest while the confirmation is open. |
 
@@ -236,3 +242,5 @@ Effects are applied through tools/questions.py, shared by the CLI and API: profi
 Every app answer/comment is stored as an event before /ask delivery. The installed /ask entrance receives a prompt file; unavailable delivery is saved with its typed error. `questions.py pending --all` lists events still awaiting the coordinator, and --mark acknowledges that the agent read them. There are no direct session sockets or copied /ask code. New-question notifications and pings use the same optional dedicated group as the rest of career, never a personal chat or /text notice group. Tokens are never included in links.
 
 Draft evidence distinguishes person and role. Personal claims quote only résumé/profile excerpts. Motivation and fit reasoning may quote the posting description, `company_info` or `summary_ai` for company/role claims. Mixed answers carry ordered `{text, scope, evidence}` claims that compose the full answer; unsupported drafts leave the actual missing fact for Questions. Role material changes invalidate role-dependent drafts. Saved office selections are reused across applications only for the same listed options; relocation or general onsite permission does not choose offices.
+
+Mixed flat evidence on a motivation draft is repaired once by the drafter into ordered person/role claims before validation. This never relaxes personal evidence requirements. Missing motivation plans written under an older draft contract retry once under the current contract; unchanged current failures do not loop.

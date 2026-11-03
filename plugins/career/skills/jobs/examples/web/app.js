@@ -1,4 +1,6 @@
-// Career web app: Today, Listings, Questions, Applied and Pair, for a laptop or phone browser.
+// Career web app: Today, Listings (the internal route and code still say inbox), posting detail, Questions,
+// Applied and Pair, for a laptop (or phone) browser.
+// Reference: career/app/Sources/*.swift (the SwiftUI phone app; screens and rules are ported from it).
 // Reference: icon paths "settings" and "rotate-cw" from Feather icons, https://github.com/feathericons/feather (MIT).
 //
 // Talks only to its own origin: GET/POST /web/api/<endpoint> with `Authorization: Bearer <token>` (serve.py strips
@@ -21,9 +23,9 @@
     authRefused: false,
     postings: [], byId: new Map(),
     questions: [], qById: new Map(),
-    batch: null, showCleared: false,
+    batch: null,                  // GET /batch: {created_at, note, items: [{why, record}], open, cleared, missing}
     loaded: { postings: false, questions: false, batch: false },
-    errors: { postings: null, questions: null },
+    errors: { postings: null, questions: null, batch: null },
     loading: false,
     lastRefreshed: null,
     query: '',
@@ -31,11 +33,15 @@
     searchCollapsed: new Set(),   // while searching every group starts open; this tracks the ones closed
     actOpen: new Set(),           // folded Act-soon companies opened
     showAnswered: false,
-    drafts: new Map(),            // question id -> {draft, comment, choice, editing, changing, contextOpen}
+    showCleared: false,           // Today: cleared batch rows listed under their toggle
+    appliedFilter: 'active',
+    previewDocs: new Map(),       // posting id -> {data|null, error|null}: GET /postings/<id>/preview
+    previewBack: null,            // where the preview's Back goes (the page it was opened from)      // Applied: 'active' (submitted, under review, interview, offer) | 'closed'
+    drafts: new Map(),            // question id -> {draft, comment, choice, editing, changing, expanded, ctxOpen (folded by the user)}
     reviews: new Map(),           // posting id -> {key, data|null, loading}
     previews: new Map(),          // "<posting id>|<path>" -> true when the inline preview is open
     route: { tab: 'today', id: null },
-    view: null,                   // the list currently shown in the split view
+    view: null,                   // which list the split view shows: 'today' | 'inbox' | 'questions'
     detailSig: null,
     busy: false,
     revealPending: false,
@@ -75,6 +81,7 @@
   const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   const arr = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()) : []);
   const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u.trim()) ? u.trim() : null);
+  // Provenance labels come from records written before the no-em-dash ruling; show them with a colon instead.
   const noDash = (s) => String(s).replace(/\s*[\u2014\u2013]\s*/g, ': ');
 
   // ---------- icons (24x24 stroke paths) ----------
@@ -114,6 +121,7 @@
     eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z' + circ(12, 12, 3),
     link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    cash: 'M2 6h20v12H2z' + circ(12, 12, 2.5) + 'M6 9.5v.01M18 14.5v.01',
   };
   function icon(name, cls) {
     const ns = 'http://www.w3.org/2000/svg';
@@ -229,31 +237,74 @@
   }
 
   async function refreshAll(opts = {}) {
-    if (!S.token || S.loading || S.authRefused || S.blockedUntil > Date.now()) return;
+    if (!S.token || S.authRefused || S.blockedUntil > Date.now()) return;
+    if (S.loading) { S.refreshAgain = true; return; }
     S.loading = true;
-    spin(true);
+    if (!opts.quiet) spin(true);
+    try { S.dataStamp = (await api('/stamp')).stamp; } catch { S.dataStamp = null; }   // read first: a later change is caught
     const [p, q, b] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch')]);
-    if (b.status === 'fulfilled') { S.batch = b.value; S.loaded.batch = true; S.errors.batch = null; }
-    else S.errors.batch = b.reason.message;
     if (p.status === 'fulfilled') { setPostings(p.value); S.loaded.postings = true; S.errors.postings = null; }
     else S.errors.postings = p.reason.message;
     if (q.status === 'fulfilled') { setQuestions(q.value); S.loaded.questions = true; S.errors.questions = null; }
     else S.errors.questions = q.reason.message;
+    if (b.status === 'fulfilled') { S.batch = b.value && Array.isArray(b.value.items) ? b.value : null; S.loaded.batch = true; S.errors.batch = null; }
+    else S.errors.batch = b.reason.message;
     if (p.status === 'fulfilled' || q.status === 'fulfilled') {
       S.lastRefreshed = new Date();
       S.authRefused = false;
-      // Each refresh can change answers, comments or read-back fields on the same posting.
-      S.reviews.clear();
+      // A re-fill or a new status changes the review; reload it on the next render.
+      for (const [id, r] of S.reviews) { if (!S.byId.has(id) || r.key !== reviewKey(S.byId.get(id))) S.reviews.delete(id); }
     }
     S.loading = false;
     spin(false);
+    if (p.status === 'rejected' || q.status === 'rejected' || b.status === 'rejected') S.dataStamp = null;   // try again
     if (opts.announce) {
       if (p.status === 'rejected' && q.status === 'rejected') toast(p.reason.message, 'error');
       else toast('Refreshed');
     }
-    render({ data: true });
+    if (opts.quiet && editing()) { S.repaint = true; updateChrome(); } else render({ data: true });
     chatPoll();
-    return p.status === 'fulfilled' && q.status === 'fulfilled' && b.status === 'fulfilled';
+    if (S.refreshAgain) { S.refreshAgain = false; refreshAll({ quiet: true }); }
+  }
+
+  // ---------- staying current without a reload ----------
+  // GET /stamp costs a few milliseconds and changes when anything the app shows changes, so the page asks it every
+  // POLL_MS while visible, on focus and on every navigation, and fetches the 3 MB postings list only when it moved. A
+  // preview is always fetched fresh on arrival. Fresh data never lands on top of what he is doing: while a dialog or a
+  // text box in the page is open it waits, and paints when he leaves it. A new build of the page reloads it, same rule.
+  const POLL_MS = 12000;
+  const editing = () => $('#dialog').open || $('#viewer').open || S.busy
+    || (document.activeElement instanceof HTMLTextAreaElement && !!document.activeElement.closest('#main'));
+  const unsent = () => [...S.drafts.values()].some((d) => (d.comment || '').trim() || (d.draft || '').trim())
+    || !!($('#chat-input') && $('#chat-input').value.trim());
+
+  async function checkFresh(force) {
+    if (!S.token || S.authRefused || S.blockedUntil > Date.now() || document.visibilityState !== 'visible') return;
+    let st;
+    try { st = await api('/stamp'); } catch { return; }           // a missed poll is fine; the next one catches up
+    if (st.web) {
+      if (S.webBuild && st.web !== S.webBuild) S.newBuild = st.web;
+      else if (!S.webBuild) S.webBuild = st.web;
+    }
+    const moved = S.dataStamp !== st.stamp;
+    S.dataStamp = st.stamp;
+    if (moved || force) {
+      if (S.loaded.postings || force) refreshAll({ quiet: true });
+      if (S.route.tab === 'preview' && S.route.id) refreshPreview(S.route.id);
+    }
+    settle();
+  }
+
+  // Whatever had to wait for him: a held-back paint, then a new build.
+  function settle() {
+    if (editing()) return;
+    if (S.repaint) { S.repaint = false; render({ data: true }); }
+    if (S.newBuild && !unsent()) {
+      let done = null;
+      try { done = sessionStorage.getItem('careerapp.reloadedFor'); sessionStorage.setItem('careerapp.reloadedFor', S.newBuild); } catch { /* storage blocked */ }
+      if (done !== S.newBuild) location.reload();                 // once per build, so a bad deploy cannot loop
+      S.newBuild = null;
+    }
   }
 
   function spin(on) { const b = $('#btn-refresh'); if (b) b.classList.toggle('spin', on); }
@@ -280,7 +331,7 @@
     const d = new Date(iso);
     if (isNaN(d)) return null;
     const s = (d - new Date()) / 1000;
-    const units = [['year', 31536000], ['month', 2592000], ['week', 7 * 86400], ['day', 86400], ['hour', 3600], ['minute', 60]];
+    const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]];
     for (const [u, n] of units) if (Math.abs(s) >= n) return rtf.format(Math.round(s / n), u);
     return 'just now';
   }
@@ -333,6 +384,23 @@
       icon(levelIcon(level)), text);
   }
 
+  // ---------- pay (data/postings/SCHEMA.md "Pay": posting.pay_normalized, parsed by tools/pay.py) ----------
+  // "$40-50/hr · ≈$83K-104K/yr": both forms, the side the posting did not state marked with a faint "≈".
+  function payOf(p) {
+    const n = p.posting && p.posting.pay_normalized;
+    return n && Array.isArray(n.hourly) && Array.isArray(n.yearly) ? n : null;
+  }
+  function paySpan([a, b], fmt) { return a === b ? fmt(a) : `${fmt(a)}-${fmt(b).slice(1)}`; }
+  function payParts(n) {
+    const approx = (on) => (on ? h('span', { class: 'approx', title: 'converted at 40 h/week' }, '≈') : null);
+    return [approx(n.unit !== 'hour'), paySpan(n.hourly, (v) => `$${v}`) + '/hr', ' · ',
+      approx(n.unit !== 'year'), paySpan(n.yearly, (v) => `$${Math.round(v / 1000)}K`) + '/yr'];
+  }
+  function payChip(p) {
+    const n = payOf(p);
+    return n ? h('span', { class: 'chip num pay', title: str(p.posting.pay) }, h('span', null, payParts(n))) : null;
+  }
+
   // ---------- small views ----------
   const FIT_RANK = { direct: 0, adjacent: 1, 'off-target': 2 };
   const fitOf = (p) => { const f = p.summary_ai && p.summary_ai.fit; return f in FIT_RANK ? f : null; };
@@ -379,7 +447,7 @@
     if (last < text.length) out.push(text.slice(last));
     return out;
   }
-  // Shell commands (skills/jobs/reference.md "Commands"). An ask's own `command`, and commands found in a context
+  // Shell commands (data/questions/SCHEMA.md "Commands"). An ask's own `command`, and commands found in a context
   // (a fenced ``` block, or a line starting with "$ " plus its backslash continuations), become a monospace block
   // with a Copy button. Display only: the stored text never changes.
   function splitCommands(text) {
@@ -461,6 +529,25 @@
   }
   const bullets = (items) => h('ul', { class: 'bullets' }, items.map((t) => h('li', null, t)));
 
+  // Company homepage (company_info.website, data/postings/SCHEMA.md). Rows are links to the posting, so the row label is
+  // a span with link semantics: it opens the site in a new tab and keeps the row from opening.
+  const websiteOf = (p) => safeUrl(p && p.company_info && p.company_info.website);
+  function siteName(url) {
+    try {
+      const u = new URL(url);
+      const host = u.hostname.replace(/^www\./, '');
+      return host === 'sites.google.com' ? host + u.pathname.replace(/\/$/, '') : host;
+    } catch { return url; }
+  }
+  function siteLabel(p) {
+    const url = websiteOf(p);
+    if (!url) return null;
+    const name = siteName(url);
+    const open = (e) => { e.preventDefault(); e.stopPropagation(); window.open(url, '_blank', 'noopener,noreferrer'); };
+    return h('span', { class: 'site', role: 'link', tabindex: '0', title: url, 'aria-label': `${name}, company website, opens in a new tab`,
+      onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') open(e); } }, icon('globe'), name);
+  }
+
   function firstSentences(text, n) {
     if (typeof Intl.Segmenter === 'function') {
       const seg = new Intl.Segmenter(undefined, { granularity: 'sentence' });
@@ -529,6 +616,12 @@
     return out;
   }
 
+  // Every text box: Enter sends, Shift + Enter is a new line. A phone's on-screen Return has no Shift, so there it stays a
+  // new line and the Send button sends. Input-method composition (e.isComposing) is left alone.
+  const TOUCH_KEYBOARD = window.matchMedia('(hover: none) and (pointer: coarse)');
+  const sendKey = (e) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && (!TOUCH_KEYBOARD.matches || e.metaKey || e.ctrlKey);
+  const enterHint = () => (TOUCH_KEYBOARD.matches ? '' : 'Enter sends, Shift + Enter makes a new line.');
+
   // ---------- toasts and dialogs ----------
   function toast(text, kind = 'ok', ms) {
     const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
@@ -559,7 +652,7 @@
       if (input) {
         input.addEventListener('input', sync);
         input.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && (!field.multiline || e.metaKey || e.ctrlKey) && !ok.disabled) { e.preventDefault(); finish(true); }
+          if (field.multiline ? sendKey(e) : e.key === 'Enter') { e.preventDefault(); if (!ok.disabled) finish(true); }
         });
       }
       sync();
@@ -577,10 +670,10 @@
 
   function showKeys() {
     const rows = [
-      ['1', 'Today'], ['2', 'Listings'], ['3', 'Questions'], ['4','Applied'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
+      ['1', 'Today'], ['2', 'Listings'], ['3', 'Questions'], ['4', 'Applied'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
       ['/', 'Search the inbox'], ['Esc', 'Back to the list, or leave a text box'], ['r', 'Refresh'],
       ['a / s', 'Approve / Skip the open posting'], ['y / n', 'Yes / No on a yes-no question'],
-      ['c', 'Write a comment on the open question'], ['Ctrl or Cmd + Enter', 'Send from a text box'],
+      ['c', 'Write a comment on the open question'], ['Enter', 'Send from a text box'], ['Shift + Enter', 'New line in a text box'],
       ['← / →', 'Previous / next image in the viewer'], ['?', 'This list'],
     ];
     const dlg = $('#dialog');
@@ -625,17 +718,25 @@
   function parseRoute() {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const id = parts[1] && ID_RE.test(parts[1]) ? parts[1] : null;
-    if (parts[0] === 'today') return {tab:'today', id};
-    if (parts[0] === 'inbox') return {tab:'inbox', id};
-    if (parts[0] === 'applied') return {tab:'applied', id};
-    if (parts[0] === 'application') return {tab:S.previewOrigin || 'questions', id, application:true};
     if (parts[0] === 'questions') return { tab: 'questions', id };
     if (parts[0] === 'posting') return { tab: 'inbox', id };
+    if (parts[0] === 'inbox' || parts[0] === 'listings') return { tab: 'inbox', id: null };
     if (parts[0] === 'pair') return { tab: 'pair', id: null };
-    return { tab: 'today', id: null };
+    if (parts[0] === 'applied') return { tab: 'applied', id };
+    if (parts[0] === 'preview') return { tab: 'preview', id };
+    return { tab: 'today', id: parts[0] === 'today' ? id : null };
   }
   const go = (hash) => { if (location.hash !== hash) location.hash = hash; else render(); };
-  const postingHash = (id) => '#/application/' + encodeURIComponent(id);
+  const postingHash = (id) => '#/posting/' + encodeURIComponent(id);
+  const todayHash = (id) => '#/today/' + encodeURIComponent(id);
+  const appliedHash = (id) => '#/applied/' + encodeURIComponent(id);
+  const previewHash = (id) => '#/preview/' + encodeURIComponent(id);
+  // The list a posting detail goes back to: Today's rows open postings under #/today/<id>, the Inbox's under #/posting/,
+  // the Applied tab's under #/applied/<id>.
+  const LIST_OF = { today: ['#/today', 'Today'], applied: ['#/applied', 'Applied'], questions: ['#/questions', 'Questions'] };
+  const listHash = () => (LIST_OF[S.route.tab] || ['#/inbox'])[0];
+  const listName = () => (S.route.tab === 'today' || S.route.tab === 'applied' ? LIST_OF[S.route.tab][1] : 'Listings');
+  const isPostingTab = (tab) => tab === 'inbox' || tab === 'today' || tab === 'applied';
   const questionHash = (id) => '#/questions/' + encodeURIComponent(id);
 
   // ---------- render ----------
@@ -648,29 +749,27 @@
       if (shown !== S.route.id) { history.replaceState(null, '', questionHash(shown)); S.route.id = shown; }
     }
     const routeChanged = !prev || prev.tab !== S.route.tab || prev.id !== S.route.id;
+    if (S.route.tab === 'preview' && prev && prev.tab !== 'preview') S.previewBack = routeHash(prev);
+    if (routeChanged && prev) setTimeout(() => { if (S.route.tab === 'preview' && S.route.id) refreshPreview(S.route.id); checkFresh(); }, 0);
     updateChrome();
-    chatChrome();
     const main = $('#main');
+    if (S.token && !S.authRefused && S.route.tab === 'preview') {
+      S.view = 'preview';
+      S.detailSig = null;
+      renderPreviewPage(main, S.route.id, opts);
+      if (routeChanged) window.scrollTo(0, 0);
+      return;
+    }
     if (!S.token || S.authRefused || S.route.tab === 'pair') {
       S.view = 'pair';
       S.detailSig = null;
       return renderPair(main);
     }
-    if (S.route.application) {
-      S.view='preview';
-      const posting=S.byId.get(S.route.id);
-      if(!posting)return main.replaceChildren(h('p',{class:'empty'},S.loaded.postings?'Application not found.':'Loading the application…'));
-      const doc=reviewFor(posting);
-      main.replaceChildren(h('div',{class:'preview-page stack'},
-        h('a',{class:'btn small',href:S.previewBack || '#/questions'},'Back'),postingHeader(posting),payLine(posting),
-        reviewCard(posting,doc),posting.status==='submission_unconfirmed'?actionBar(posting,doc):null));
-      return;
-    }
     const kind = S.route.tab;
     let split = $('.split', main);
     const fresh = !split || S.view !== kind;
     if (fresh) {
-      split = h('div', { class: 'split' }, h('section', { class: 'pane-list', 'aria-label': kind === 'inbox' ? 'Postings' : 'Questions' }),
+      split = h('div', { class: 'split' }, h('section', { class: 'pane-list', 'aria-label': kind === 'today' ? 'Today' : kind === 'inbox' ? 'Postings' : kind === 'applied' ? 'Applications' : 'Questions' }),
         h('section', { class: 'pane-detail', 'aria-label': 'Detail' }));
       main.replaceChildren(split);
       S.view = kind;
@@ -679,18 +778,19 @@
     split.classList.toggle('has-detail', !!S.route.id);
     const list = $('.pane-list', split), detail = $('.pane-detail', split);
     if (fresh || opts.data || opts.list) {
-      if (kind === 'today') renderToday(list); else if (kind === 'inbox') renderInbox(list); else if (kind === 'applied') renderApplied(list); else renderQuestionList(list);
+      if (kind === 'today') renderToday(list); else if (kind === 'inbox') renderInbox(list);
+      else if (kind === 'applied') renderApplied(list); else renderQuestionList(list);
     }
     if (routeChanged) S.revealPending = !!S.route.id;
-    if (S.revealPending && S.route.id && !S.route.application) revealCurrent(list, kind);
+    if (S.revealPending && S.route.id) revealCurrent(list, kind);
     markCurrent(list);
     const sig = detailSignature(kind, S.route.id);
     if (fresh || opts.detail || sig !== S.detailSig || routeChanged) {
       S.detailSig = sig;
       const scroll = routeChanged ? 0 : (WIDE.matches ? detail.scrollTop : window.scrollY);
-      if (kind === 'today' || kind === 'inbox' || kind === 'applied' || S.route.application) renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
+      if (isPostingTab(kind)) renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
       // A thread opens at its end (the latest ask, its controls and the composer), like any chat; so does a fresh reply.
-      const toEnd = kind === 'questions' && !S.route.application && S.route.id && (routeChanged || S.scrollThreadEnd);
+      const toEnd = kind === 'questions' && S.route.id && (routeChanged || S.scrollThreadEnd);
       S.scrollThreadEnd = false;
       if (toEnd) { if (WIDE.matches) detail.scrollTop = detail.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); }
       else if (WIDE.matches) detail.scrollTop = scroll; else if (routeChanged) window.scrollTo(0, 0);
@@ -698,10 +798,10 @@
   }
 
   function detailSignature(kind, id) {
-    if (!id) return `${kind}|none|${S.loaded.postings}|${S.loaded.questions}`;
-    const rec = kind === 'today' || kind === 'inbox' || kind === 'applied' || S.route.application ? S.byId.get(id) : S.qById.get(id);
-    const extra = kind === 'questions' && !S.route.application && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
-    const rv = S.reviews.get(id);
+    if (!id) return `${kind}|none|${S.loaded.postings}|${S.loaded.questions}|${S.loaded.batch && JSON.stringify(todayCounts())}`;
+    const rec = isPostingTab(kind) ? S.byId.get(id) : S.qById.get(id);
+    const extra = kind === 'questions' && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
+    const rv = isPostingTab(kind) && S.reviews.get(id);
     return `${kind}|${id}|${rec ? JSON.stringify(rec) : 'missing'}|${extra}|${rv ? (rv.data ? 'r' : 'l') : ''}|${S.loaded.postings}|${S.loaded.questions}`;
   }
 
@@ -710,35 +810,61 @@
     for (const a of $$('.tabs a')) a.toggleAttribute('aria-current', false);
     const cur = $(`.tabs a[data-tab="${tab}"]`);
     if (cur) cur.setAttribute('aria-current', 'page');
-    const open = visibleQuestions().filter((q) => q.status === 'open').length +
-      S.postings.filter(p=>!p.application && (p.review_summary?.action==='submit' || p.review_summary?.action==='answer' && !p.review_summary.questions?.length)).length;
-    const todayBadge = $('#tbadge'), todayOpen = todayItems().filter(item=>openForBatch(item.record)).length;
-    todayBadge.hidden = !todayOpen; todayBadge.textContent = String(todayOpen);
+    // Questions: open questions (minus the ones a top row already stands for) plus Ready to submit.
+    const hidden = questionsShownAsRows();
+    const open = visibleQuestions().filter((q) => q.status === 'open' && !hidden.has(q.id)).length
+      + S.postings.filter((p) => ACTION_OF(p) === 'submit').length;
     const badge = $('#qbadge');
     badge.hidden = !open;
     badge.textContent = String(open);
-    const appliedBadge=$('#abadge');appliedBadge.hidden=!S.postings.some(p=>p.application?.active);appliedBadge.textContent=String(S.postings.filter(p=>p.application?.active).length);
+    const left = S.loaded.batch ? todayCounts().open : 0;
+    const tbadge = $('#tbadge');
+    tbadge.hidden = !left;
+    tbadge.textContent = String(left);
+    const active = S.postings.filter((p) => p.application && p.application.active).length;
+    const abadge = $('#abadge');
+    abadge.hidden = !active;
+    abadge.textContent = String(active);
+    // Listings carries no badge: badges are for things that wait on him (user, 2026-11-01).
     $('#btn-pair').toggleAttribute('aria-current', tab === 'pair');
+    chatChrome();
     document.title = open ? `(${open}) Career` : 'Career';
   }
 
   function markCurrent(list) {
     for (const el of $$('[data-id]', list)) el.setAttribute('aria-current', String(el.dataset.id === S.route.id));
+    decorateCopy(list);
+  }
+
+  // ---------- "Copy ref": one line that points your agent (terminal or app chat) at a posting or a question ----------
+  const jobRef = (p) => `job: ${p.id} · ${p.company} · ${p.title}`;
+  const questionRef = (q) => `question: ${q.id} · ${q.title}`;
+  function copyRef(text, cls) {
+    // A span, not a button: it sits inside row links; it never follows the link.
+    return h('span', { class: `copy-ref ${cls || ''}`, role: 'button', tabindex: '0', title: text, 'aria-label': 'Copy ref',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); copyText(text).then((ok) => toast(ok ? 'Copied' : 'Could not copy', ok ? 'ok' : 'error', 1600)); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); e.currentTarget.click(); } },
+    }, icon('copy'), 'Copy ref');
+  }
+  // Every list row carries one, added after the list renders: rows know only their data-id.
+  function decorateCopy(root) {
+    for (const row of $$('a.row[data-id]', root)) {
+      if ($(':scope > .copy-ref', row)) continue;
+      const id = row.dataset.id;
+      const q = S.qById.get(id);
+      const p = q ? null : S.byId.get(id);
+      if (q) row.append(copyRef(questionRef(q)));
+      else if (p) row.append(copyRef(jobRef(p)));
+    }
   }
 
   // Deep links (WhatsApp, j/k) can land on a row inside a closed group: open that group so the row shows.
   function revealCurrent(list, kind) {
     if (kind === 'today') {
-      const item=todayItems().find(item=>item.record.id===S.route.id);
-      if(!item)return;
-      S.revealPending=false;
-      if(!openForBatch(item.record) && !S.showCleared){S.showCleared=true;renderToday(list);}
-    } else if (kind === 'applied') {
-      const posting=S.byId.get(S.route.id);
-      if(!posting?.application)return;
-      S.revealPending=false;
-      const filter=posting.application.active?'active':'closed';
-      if(S.appliedFilter!==filter){S.appliedFilter=filter;renderApplied(list);}
+      const it = todayItems().find((x) => x.p.id === S.route.id);
+      if (!it) return;
+      S.revealPending = false;
+      if (it.cleared && !S.showCleared) { S.showCleared = true; renderToday(list); }
     } else if (kind === 'inbox') {
       const p = S.byId.get(S.route.id);
       if (!p) return;                         // not loaded yet: try again when the data arrives
@@ -768,11 +894,537 @@
     return null;
   }
 
+  // ---------- today (the batch the coordinating session picked; serve.py GET /batch, tools/batch.py) ----------
+  // Rows read the freshest copy of each record (a ruling made here updates S.byId at once), so an item clears the
+  // moment it is approved or skipped. Open = status new or enriched, as batch.py counts it.
+  const isOpenStatus = (st) => st === 'new' || st === 'enriched';
+  function todayItems() {
+    const items = (S.batch && Array.isArray(S.batch.items) ? S.batch.items : []).filter((it) => it && it.record && typeof it.record.id === 'string');
+    const all = items.map((it) => {
+      const p = S.byId.get(it.record.id) || it.record;
+      return { p, why: str(it.why), cleared: !isOpenStatus(p.status) };
+    });
+    return [...all.filter((x) => !x.cleared), ...all.filter((x) => x.cleared)];
+  }
+  function todayCounts() {
+    const items = todayItems();
+    const cleared = items.filter((x) => x.cleared).length;
+    return { open: items.length - cleared, cleared, total: items.length };
+  }
+  function nextOpenAfter(id) {
+    const items = (S.batch && Array.isArray(S.batch.items) ? S.batch.items : []).map((it) => it && it.record && it.record.id).filter(Boolean);
+    const open = items.filter((x) => x !== id && isOpenStatus((S.byId.get(x) || {}).status));
+    const i = items.indexOf(id);
+    return open.find((x) => items.indexOf(x) > i) || open[0] || null;
+  }
+
+  function renderToday(pane) {
+    const state = loadState('batch', 'the batch');
+    if (state) return pane.replaceChildren(state);
+    const items = todayItems();
+    const c = todayCounts();
+    const out = [];
+    const acts = readyList(S.postings);
+    if (acts.length) {
+      const n = (a) => acts.filter((p) => a.includes(ACTION_OF(p))).length;
+      const parts = [[n(['submit']), 'ready to submit'], [n(['answer']), 'need your answer'], [n(['hold']), 'on hold']]
+        .filter(([k]) => k).map(([k, t]) => `${k} ${t}`);
+      out.push(h('a', { class: 'card hstack today-actions', href: '#/questions' }, icon('plane', 'inline-icon'),
+        h('span', { class: 'grow' }, parts.join(' · ')), h('span', { class: 'small' }, 'Questions'), icon('chevron', 'chev')));
+    }
+    if (!items.length) {
+      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No batch.'), 'Ask your agent for the next batch.'));
+    } else {
+      const pct = Math.round((100 * c.cleared) / c.total);
+      out.push(h('div', { class: 'today-head' },
+        h('div', { class: 'today-count' }, h('span', { class: 'num' }, `${c.cleared} of ${c.total}`), ' cleared'),
+        h('div', { class: 'meter', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(c.total), 'aria-valuenow': String(c.cleared), 'aria-label': 'Batch cleared' },
+          meterFill(pct)),
+        str(S.batch.note) ? h('div', { class: 'today-note' }, S.batch.note) : null));
+      const open = items.filter((x) => !x.cleared);
+      const done = items.filter((x) => x.cleared);
+      if (open.length) {
+        out.push(h('div', { class: 'sec-head' }, icon('list'), `To clear · ${open.length}`),
+          h('div', { class: 'group' }, open.map((x) => todayRow(x))));
+      } else {
+        out.push(h('div', { class: 'card muted hstack today-done' }, icon('checkCircle', 'inline-icon'), 'Batch cleared. Ask your agent for the next batch.'));
+      }
+      if (done.length) {
+        const toggle = h('button', { type: 'button', class: 'company cleared-toggle', 'aria-expanded': String(S.showCleared),
+          onclick: () => { S.showCleared = !S.showCleared; renderToday(pane); markCurrent(pane); const t = $('.cleared-toggle', pane); if (t) t.focus(); },
+        }, icon('checkCircle', 'inline-icon'), h('span', { class: 'name' }, `${S.showCleared ? 'Hide' : 'Show'} cleared · ${done.length}`), icon('chevron', 'chev'));
+        out.push(h('div', { class: 'sec-head' }, ''), h('div', { class: 'group' }, toggle, S.showCleared ? done.map((x) => todayRow(x)) : null));
+      }
+    }
+    if (S.lastRefreshed) out.push(h('div', { class: 'sec-foot' }, `Updated ${fmtTime.format(S.lastRefreshed)} · press r to refresh`));
+    pane.replaceChildren(...out);
+  }
+
+  // CSP has no 'unsafe-inline' for styles, so the meter's width is set through the CSSOM, never a style attribute.
+  function meterFill(pct) {
+    const bar = h('span', { class: 'meter-fill' });
+    bar.style.width = `${pct}%`;
+    return bar;
+  }
+
+  function todayRow({ p, why, cleared }) {
+    const d = datesOf(p);
+    const chip = actSoon(d) ? dateChip(actChipText(d), d.level) : rowChipText(d) ? dateChip(rowChipText(d), d.level) : null;
+    const decided = cleared ? todayStatusChip(p) : null;
+    return h('a', { class: `row today-row ${cleared ? 'cleared' : ''}`, href: todayHash(p.id), 'data-id': p.id },
+      logoView(logoOf(p), p.company, 28, 6),
+      h('span', { class: 'body' },
+        h('span', { class: 'title' }, p.title),
+        h('span', { class: 'sub' }, [p.company, str(p.location)].filter(Boolean).join(' · ')),
+        h('span', { class: 'chips' }, decided, chip, payChip(p), fitBadge(fitOf(p)), siteLabel(p)),
+        why ? h('span', { class: 'why' }, why) : null));
+  }
+
+  function todayStatusChip(p) {
+    const st = p.status;
+    if (st === 'skipped') return h('span', { class: 'chip' }, icon('x'), 'skipped');
+    if (['approved', 'tailored', 'ready'].includes(st)) return h('span', { class: 'chip green' }, icon('check'), 'approved');
+    if (['applied', 'interview', 'offer'].includes(st)) return h('span', { class: 'chip green' }, icon('plane'), 'applied');
+    return h('span', { class: 'chip' }, st);
+  }
+
+  // ---------- filled postings, sorted by what the user has to do (serve.py review_summary.action) ----------
+  // submit: the gate approve-submit enforces is empty, so the row carries an Approve submit button. answer: a box waits
+  // on him; the row opens its question. hold: the agent is fixing something or the reviewer has not read the current
+  // fill; nothing to do. submitting: approved, so it has left here for the Applied tab. Approved postings that are not filled yet
+  // stay under "Approved"; once submitted, a posting moves to the Applied tab.
+  const ACTION_OF = (p) => (p && p.status === 'ready' && p.review_summary && typeof p.review_summary === 'object' ? p.review_summary.action : null);
+  const needsReview = (p) => ['submit', 'answer', 'hold'].includes(ACTION_OF(p));
+  const waitsOnUser = (p) => ['submit', 'answer'].includes(ACTION_OF(p));
+  const SUBMIT_YES = 'Submit it';
+  const reviewBoxOf = (q) => {
+    const to = (q && q.applies_to) || {};
+    if (to.review_box) return to.review_box;
+    return Array.isArray(to.review_boxes) && to.review_boxes.length === 1 ? to.review_boxes[0] : null;
+  };
+  const submitTarget = (q) => (q && q.applies_to && typeof q.applies_to.approve_submit === 'string' ? q.applies_to.approve_submit : null);
+  // The open submit question for a posting (ask.py applies_to.approve_submit), answered by the row's button.
+  const submitQuestionOf = (p) => S.questions.find((q) => q.status === 'open' && q.applies_to && q.applies_to.approve_submit === p.id);
+  // Questions a top row already stands for, so each application shows once: the submit question of a Ready to
+  // submit row, and the questions a Needs your answer row opens.
+  function questionsShownAsRows() {
+    const out = new Set();
+    for (const p of S.postings) {
+      const a = ACTION_OF(p);
+      if (a === 'submit' || a === 'submitting') { const q = submitQuestionOf(p); if (q) out.add(q.id); }
+      if (a === 'answer') for (const q of p.review_summary.questions || []) if (q && q.id && !S.qById.get(q.id)?.applies_to?.form_question) out.add(q.id);
+    }
+    return out;
+  }
+  function readyList(rows) {
+    const left = (p) => { const d = datesOf(p).daysLeft; return d == null ? Infinity : d; };
+    return rows.filter(needsReview).sort((a, b) => left(a) - left(b) || cmp(a.company, b.company) || cmp(a.title, b.title));
+  }
+  // A comment on the whole application: an app chat message tied to the posting (POST /chat with posting_id). It
+  // reaches the session with the job ref and keeps the application On hold until the session resolves it.
+  async function commentOnApplication(p, about) {
+    const res = await ask({ title: `Comment on ${p.company}`, message: `${p.title}. Your agent reads it and fixes the application. It stays on hold until then.`,
+      field: { multiline: true, required: true, placeholder: 'What should change?' }, confirm: 'Send comment' });
+    if (!res.ok || !res.value) return;
+    try {
+      const text = about ? `${about}: ${res.value}` : res.value;
+      chatMerge([await api('/chat', { method: 'POST', body: { text, by: BY, posting_id: p.id } })]);
+      toast('Comment sent to your agent');
+    } catch (e) { toast(e.message, 'error', 7000); }
+    afterPreviewChange(p);
+  }
+  function dueChip(p) {
+    const d = datesOf(p);
+    return actSoon(d) ? dateChip(actChipText(d), d.level) : rowChipText(d) ? dateChip(rowChipText(d), d.level) : null;
+  }
+  function submitItem(p) {
+    return h('div', { class: 'ready-item' },
+      h('a', { class: 'row', href: previewHash(p.id), 'data-id': p.id },
+        logoView(logoOf(p), p.company, 28, 6),
+        h('span', { class: 'body' },
+          h('span', { class: 'title' }, p.title),
+          h('span', { class: 'sub' }, p.company),
+          h('span', { class: 'chips' }, dueChip(p)))),
+      h('div', { class: 'ready-actions' },
+        h('a', { class: 'btn small submit-now', href: previewHash(p.id) }, icon('eye'), 'Review and submit')));
+  }
+  function answerItem(p) {
+    const r = p.review_summary;
+    const q = Array.isArray(r.questions) && r.questions[0];
+    return h('div', { class: 'ready-item' }, h('a', { class: 'row', href: q && q.id ? questionHash(q.id) : previewHash(p.id), 'data-id': p.id },
+      logoView(logoOf(p), p.company, 28, 6),
+      h('span', { class: 'body' },
+        h('span', { class: 'title' }, p.title),
+        h('span', { class: 'sub' }, p.company),
+        h('span', { class: 'chips' }, dueChip(p), h('span', { class: 'chip strong state orange' }, icon('question'), r.why || 'A question for you')))));
+  }
+  function holdItem(p, href) {
+    const r = p.review_summary;
+    return h('div', { class: 'ready-item' }, h('a', { class: 'row hold-row', href, 'data-id': p.id },
+      logoView(logoOf(p), p.company, 28, 6),
+      h('span', { class: 'body' },
+        h('span', { class: 'title' }, p.title),
+        h('span', { class: 'sub' }, [p.company, r.why].filter(Boolean).join(' · ')))));
+  }
+  // Questions first (user, 2026-11-02): Needs your answer sits with the open questions, the rest goes below them.
+  function answerSection(rows) {
+    const answer = rows.filter((p) => ACTION_OF(p) === 'answer');
+    return answer.length ? [h('div', { class: 'sec-head ready-head' }, icon('question'), `Needs your answer · ${answer.length}`),
+      h('div', { class: 'group' }, answer.map((p) => answerItem(p)))] : [];
+  }
+  function submitAndHoldSections(rows) {
+    const by = (a) => rows.filter((p) => ACTION_OF(p) === a);
+    const submit = by('submit'), hold = by('hold');
+    const out = [];
+    if (submit.length) {
+      out.push(h('div', { class: 'sec-head ready-head' }, icon('plane'), `Ready to submit · ${submit.length}`),
+        h('div', { class: 'group' }, submit.map((p) => submitItem(p))));
+    }
+    if (hold.length) {
+      out.push(h('div', { class: 'sec-head' }, icon('clock'), `On hold · ${hold.length}`),
+        h('div', { class: 'group' }, hold.map((p) => holdItem(p, previewHash(p.id)))));
+    }
+    return out;
+  }
+
+  // ---------- application preview: the filled form as the employer receives it (serve.py /postings/<id>/preview) ----
+  // The one place a submit is approved from; the button sits after every field. Also the Applied tab's "What was sent".
+  function routeHash(r) {
+    if (!r) return '#/questions';
+    if (r.tab === 'applied') return r.id ? appliedHash(r.id) : '#/applied';
+    if (r.tab === 'questions') return r.id ? questionHash(r.id) : '#/questions';
+    if (r.tab === 'today') return r.id ? todayHash(r.id) : '#/today';
+    if (r.tab === 'inbox') return r.id ? postingHash(r.id) : '#/inbox';
+    return '#/questions';
+  }
+
+  // The last copy shows at once; a fresh GET replaces it when it lands, and only a real change repaints.
+  // `force`: he just changed something, so an answer already on its way is out of date.
+  function refreshPreview(id, force) {
+    let entry = S.previewDocs.get(id);
+    if (!entry) { entry = { data: null, error: null, loading: false, req: 0 }; S.previewDocs.set(id, entry); }
+    if (entry.loading && !force) return entry;
+    entry.loading = true;
+    const req = ++entry.req;
+    api(`/postings/${encodeURIComponent(id)}/preview`).then((d) => {
+      if (req !== entry.req) return false;
+      const changed = JSON.stringify(d) !== JSON.stringify(entry.data);
+      entry.data = d;
+      entry.error = null;
+      return changed;
+    }).catch((e) => {
+      if (entry.data || req !== entry.req) return false;           // keep showing what he has
+      entry.error = e.message;
+      return true;
+    }).then((changed) => {
+      if (req === entry.req) entry.loading = false;
+      if (!changed || S.route.tab !== 'preview' || S.route.id !== id) return;
+      if (editing()) S.repaint = true; else render();
+    });
+    return entry;
+  }
+
+  function renderPreviewPage(main, id, opts) {
+    if (opts && opts.data && S.previewDocs.get(id) && !S.previewDocs.get(id).data) S.previewDocs.delete(id);
+    const entry = id ? (S.previewDocs.get(id) || refreshPreview(id)) : null;
+    const back = h('button', { type: 'button', class: 'back', onclick: () => go(S.previewBack || '#/questions') }, icon('chevron'), 'Back');
+    if (!entry || (!entry.data && !entry.error)) return main.replaceChildren(h('div', { class: 'single stack preview-page' }, back, h('div', { class: 'empty' }, 'Loading the application…')));
+    if (entry.error) return main.replaceChildren(h('div', { class: 'single stack preview-page' }, back, h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Could not load the preview'), entry.error)));
+    const doc = entry.data;
+    if (S.previewShown === doc && $('.preview-page .pv-section', main)) return;   // same document: leave the page alone
+    S.previewShown = doc;
+    const p = S.byId.get(id) || { id, company: doc.company, title: doc.title };
+    const d = datesOf(p);
+    const line = detailLine(d);
+    const head = h('div', { class: 'preview-head' },
+      h('div', { class: 'd-company' }, logoView(logoOf(p), doc.company, 28, 6), doc.company, copyRef(jobRef({ ...p, company: doc.company, title: doc.title }), 'inline')),
+      h('h1', { class: 'd-title' }, doc.title),
+      h('div', { class: `pv-status ${doc.submitted || /^Everything/.test(doc.status_line || '') ? 'ok' : /^On hold/.test(doc.status_line || '') ? 'hold' : 'act'}` },
+        icon(doc.submitted ? 'checkCircle' : /^Everything/.test(doc.status_line || '') ? 'seal' : /^On hold/.test(doc.status_line || '') ? 'clock' : 'question'),
+        doc.submitted ? 'What was sent' : noDash(doc.status_line || 'Application preview')),
+      line ? h('div', { class: `datebox ${line.hard ? d.level : ''}` }, h('div', { class: `main ${line.hard ? 'hard' : 'soft'}` }, icon(levelIcon(d.level)), line.text)) : null,
+      (doc.warnings || []).length ? h('div', { class: 'card warn-card' }, h('div', { class: 'warn-title' }, icon('alert'), 'Read before you submit'),
+        h('ul', { class: 'bullets' }, doc.warnings.map((w) => h('li', null, noDash(w))))) : null,
+      (doc.open_comments || []).length ? h('div', { class: 'card pv-open' }, h('div', { class: 'warn-title' }, icon('clock'), 'Your comment: being fixed'),
+        doc.open_comments.map((c) => h('div', { class: 'ff-your pre' }, c.text))) : null,
+      appCommentRow(p));
+    const sections = (doc.sections || []).map((sec) => h('section', { class: 'card pv-section' },
+      h('h2', null, sec.title),
+      sec.groups.map((g) => h('div', { class: `pv-group ${g.title ? 'block' : ''}` },
+        g.title ? h('h3', null, g.title) : null,
+        g.fields.map((f) => formField(p, doc, f))))));
+    if (!sections.length) sections.push(h('div', { class: 'card muted' }, 'Nothing was filled for this posting yet.'));
+    const info = doc.info_notes || [];
+    if (info.length) {
+      sections.push(h('details', { class: 'card pv-info', open: S.previewInfoOpen, ontoggle: (e) => { S.previewInfoOpen = e.currentTarget.open; } }, h('summary', null, `Reviewer notes (${info.length})`),
+        h('ul', { class: 'bullets' }, info.map((n) => h('li', null, h('strong', null, n.label + ': '), noDash(n.text || ''))))));
+    }
+    const shots = doc.screenshots || [];
+    const strip = shots.length ? h('section', { class: 'card' }, h('h2', null, doc.submitted ? 'Screenshots' : 'Screenshots of the filled form'),
+      h('div', { class: 'pv-shots' }, shots.map((sh, i) => h('button', { type: 'button', class: 'pv-shot', 'aria-label': `Open ${sh.caption}`,
+        onclick: () => openViewer(shots.map((x) => ({ rel: x.file, caption: x.caption })), i, { tall: true, fresh: true }) },
+      remoteImg(sh.file, sh.caption, '', true), h('span', { class: 'cap' }, sh.caption))))) : null;
+    main.replaceChildren(h('div', { class: 'single stack preview-page' }, back, head, sections, strip, previewFooter(p, doc), appCommentRow(p)));
+  }
+
+  // One field drawn like the employer's form: label (asterisk when required), then a read-only control. Only a field
+  // that waits on him is highlighted with Approve and Comment; any other field takes a comment when tapped.
+  function formField(p, doc, f) {
+    const box = f.box || null;
+    const label = h('div', { class: 'ff-label' }, f.label, f.required ? h('span', { class: 'ff-req', 'aria-label': 'required' }, ' *') : null);
+    let control;
+    if (f.control === 'file') {
+      control = f.kind === 'empty' ? h('div', { class: 'ff-input blank' }, 'No file attached')
+        : f.file ? h('button', { type: 'button', class: 'ff-attach', onclick: (e) => { e.stopPropagation(); openBlob(f.file, false); } }, icon('doc'), f.value)
+          : h('span', { class: 'ff-attach static' }, icon('doc'), f.value);
+    } else if (f.control === 'check') {
+      return fieldWrap(p, doc, f, box, [h('div', { class: 'ff-check' }, h('span', { class: `ff-box ${f.kind === 'empty' ? '' : 'on'}` }, f.kind === 'empty' ? '' : '✓'),
+        h('span', null, f.label, f.required ? h('span', { class: 'ff-req' }, ' *') : null))]);
+    } else if (f.control === 'checks') {
+      control = h('div', { class: 'ff-checks' }, (f.options || []).map((o) => h('div', { class: 'ff-check' }, h('span', { class: 'ff-box on' }, '✓'), h('span', null, o))));
+    } else if (f.control === 'radio') {
+      control = h('div', { class: 'ff-radios' }, (f.options || [f.value]).map((o) => h('span', { class: `ff-radio ${o === f.value ? 'on' : ''}` }, h('span', { class: 'dot' }), o)));
+    } else if (f.control === 'note') {
+      control = h('div', { class: 'ff-note-text' }, f.value);
+    } else {
+      control = h('div', { class: `ff-input ${f.control === 'textarea' ? 'area' : ''} ${f.control === 'select' ? 'select' : ''} ${f.kind === 'empty' ? 'blank' : ''}` },
+        f.value, f.control === 'select' ? h('span', { class: 'chev' }, '▾') : null);
+    }
+    return fieldWrap(p, doc, f, box, [label, control]);
+  }
+
+  function fieldWrap(p, doc, f, box, kids) {
+    const waits = !doc.submitted && !doc.read_only && box && box.waits;
+    const notes = box && Array.isArray(box.notes) ? box.notes : [];
+    const yours = box && Array.isArray(box.comments) ? box.comments : [];
+    // Every field has a visible comment icon. A field with no review box (the skills summary) comments on the application.
+    const icn = doc.submitted || doc.read_only ? null : h('button', { type: 'button', class: 'ff-comment', title: 'Comment on this field', 'aria-label': `Comment on ${f.label}`,
+      onclick: () => (box && box.key ? boxComment(p, f, box) : commentOnApplication(p, f.label)) }, icon('bubble'));
+    // "Edit": he writes the answer himself (review.py use_own_text). Not offered where a refill could not use it.
+    const editBtn = !doc.submitted && !doc.read_only && !doc.submit_approved_at && box && f.edit ? h('button', { type: 'button', class: 'ff-edit', title: 'Edit this answer yourself',
+      'aria-label': `Edit ${f.label}`, onclick: () => editField(p, f, box) }, icon('pencil'), 'Edit') : null;
+    const el = h('div', { class: `ff ${waits ? 'waits' : ''} ${editBtn ? 'editable' : ''}` },
+      icn, editBtn, kids,
+      yours.map((c) => h('div', { class: 'ff-your pre' }, h('strong', null, 'Your note: '), c.text || '')),
+      notes.map((n) => h('div', { class: `ff-flag ${n.severity}` }, icon('alert'), noDash(n.text || ''))),
+      waits ? h('div', { class: 'ff-actions' },
+        h('button', { type: 'button', class: 'btn small primary', onclick: (e) => { e.stopPropagation(); boxApprove(p, f, box); } }, icon('check'), box.question && box.question.approve === 'Leave it empty' ? 'Leave it empty' : 'Approve'),
+        h('button', { type: 'button', class: 'btn small', onclick: (e) => { e.stopPropagation(); boxComment(p, f, box); } }, icon('bubble'), 'Comment')) : null);
+    return el;
+  }
+
+  // The editor: the form's own options when it has them, else a text box. Enter is a new line here (essays have
+  // paragraphs); Ctrl or Cmd + Enter uses the text.
+  function editorDialog(f) {
+    const dlg = $('#dialog');
+    const e = f.edit || {};
+    const opts = Array.isArray(e.options) ? e.options : [];
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => { if (done) return; done = true; dlg.close(); resolve(value); };
+      let read, control;
+      if (opts.length && e.multi) {
+        const have = new Set(String(e.value || '').split(';').map((x) => x.trim()));
+        const ticks = opts.map((o) => { const c = h('input', { type: 'checkbox', checked: have.has(o) }); return [o, c, h('label', { class: 'ed-tick' }, c, h('span', null, o))]; });
+        control = h('div', { class: 'ed-ticks' }, ticks.map((t) => t[2]));
+        read = () => ticks.filter((t) => t[1].checked).map((t) => t[0]).join('; ');
+      } else if (opts.length) {
+        const sel = h('select', { class: 'ed-select', 'aria-label': f.label }, (opts.includes(e.value) ? opts : [e.value, ...opts]).filter((o) => o !== '').map((o) => h('option', { value: o, selected: o === e.value }, o)));
+        control = sel;
+        read = () => sel.value;
+      } else {
+        const ta = h('textarea', { class: 'ed-text', rows: e.long ? 14 : 3, 'aria-label': f.label });
+        ta.value = e.value || '';
+        ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); finish(ta.value.trim()); } });
+        control = ta;
+        read = () => ta.value.trim();
+      }
+      dlg.replaceChildren(h('div', { class: 'dlg editor' },
+        h('h2', { id: 'dialog-title' }, f.label),
+        control,
+        h('p', { class: 'small muted' }, 'Your text goes on the form as written. Your agent updates the form, and it can be submitted after that.'),
+        h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: () => finish(null) }, 'Cancel'),
+          h('button', { type: 'button', class: 'btn primary', onclick: () => finish(read()) }, 'Use my text'))));
+      dlg.onclose = () => { if (!dlg.open) finish(null); };
+      dlg.showModal();
+      control.focus();
+    });
+  }
+
+  async function editField(p, f, box) {
+    const text = await editorDialog(f);
+    if (text == null) return;
+    if (!text) return toast('An answer cannot be empty. Comment if it should be left empty.', 'error', 6000);
+    try {
+      await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(box.key)}/edit`, { method: 'POST', body: { text, by: BY } });
+      toast('Saved. Your agent updates the form with your text.');
+    } catch (e) { toast(e.message, 'error', 7000); }
+    afterPreviewChange(p);
+  }
+
+  // A review question's draft: the same editor, reached from the question.
+  async function editFromQuestion(q) {
+    const rb = reviewBoxOf(q);
+    if (!rb) return;
+    try {
+      const doc = await api(`/postings/${encodeURIComponent(rb.posting_id)}/preview`);
+      const f = (doc.sections || []).flatMap((s) => s.groups).flatMap((g) => g.fields).find((x) => x.box && x.box.key === rb.key);
+      if (!f || !f.edit) return toast('This field cannot be edited here. Comment instead.', 'error', 6000);
+      await editField(S.byId.get(rb.posting_id) || { id: rb.posting_id, company: doc.company, title: doc.title }, f, f.box);
+    } catch (e) { toast(e.message, 'error', 7000); }
+  }
+
+  async function afterPreviewChange(p) {
+    refreshPreview(p.id, true);
+    S.reviews.delete(p.id);
+    try { upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}`)); } catch { /* the preview reload says enough */ }
+    try { setQuestions(await api('/questions')); } catch { /* next refresh */ }
+    render({ data: true });
+  }
+
+  async function boxApprove(p, f, box) {
+    if (S.busy) return;
+    S.busy = true;
+    try {
+      if (box.question && box.question.approve) {
+        const nq = await api(`/questions/${encodeURIComponent(box.question.id)}/answer`, { method: 'POST', body: { answer: box.question.approve, by: BY } });
+        if (nq.apply_error) throw new ApiError(nq.apply_error, 409);
+      } else {
+        await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(box.key)}/approve`, { method: 'POST', body: { by: BY, seen: box.seen || null } });
+      }
+      toast(`Approved: ${f.label.length > 40 ? f.label.slice(0, 40) + '…' : f.label}`);
+    } catch (e) { toast(e.message, 'error', 7000); }
+    S.busy = false;
+    afterPreviewChange(p);
+  }
+
+  async function boxComment(p, f, box) {
+    const res = await ask({ title: `Comment on "${f.label.length > 60 ? f.label.slice(0, 60) + '…' : f.label}"`, message: 'Your agent reads it, fixes the field, and shows it again.',
+      field: { multiline: true, required: true, placeholder: 'What should change?' }, confirm: 'Send comment' });
+    if (!res.ok || !res.value) return;
+    try {
+      if (box.question && box.question.change) {
+        await api(`/questions/${encodeURIComponent(box.question.id)}/answer`, { method: 'POST', body: { answer: box.question.change, note: res.value, by: BY } });
+      } else {
+        await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(box.key)}/comment`, { method: 'POST', body: { text: res.value, by: BY } });
+      }
+      toast('Comment sent to your agent');
+    } catch (e) { toast(e.message, 'error', 7000); }
+    afterPreviewChange(p);
+  }
+
+  // The posting detail's pointer to the Application preview (which replaced the per-box "Review every box" cards).
+  function applicationCard(p) {
+    const r = p.review_summary || {};
+    const done = !!p.application && p.application.state !== 'submitting';
+    const line = done ? 'Submitted. See every field as it was sent.'
+      : r.action === 'submit' ? 'Everything checked, ready to submit'
+        : r.action === 'answer' ? (r.why || 'An answer is needed')
+          : r.action === 'hold' ? `On hold: ${r.why || ''}`
+            : r.action === 'submitting' ? 'Submit approved. Your agent is submitting it.' : 'The filled form, as the employer will receive it';
+    return h('div', { class: 'card' }, h('h2', null, done ? 'What was sent' : 'Application'),
+      h('div', { class: 'small muted' }, noDash(line)),
+      h('a', { class: 'btn primary', href: previewHash(p.id) }, icon('eye'), done ? 'What was sent' : 'Open the application'));
+  }
+
+  const appCommentRow = (p) => h('div', { class: 'pv-comment-row' },
+    h('button', { type: 'button', class: 'btn', onclick: () => commentOnApplication(p) }, icon('bubble'), 'Comment on this application'));
+
+  function previewFooter(p, doc) {
+    if (doc.submitted) {
+      const a = p.application;
+      return h('div', { class: 'card ok-line' }, icon('checkCircle'), a && a.submitted_at ? `Submitted ${stamp(a.submitted_at)}.` : 'Submitted.');
+    }
+    if (doc.action === 'submitting') return h('div', { class: 'card ok-line' }, icon('plane'), 'Submit approved. Your agent is submitting it and will tell you.');
+    if (doc.status !== 'ready') return h('div', { class: 'card muted' }, `Not filled yet (status ${doc.status}).`);
+    const btn = h('button', { type: 'button', class: 'btn primary pv-submit', disabled: !doc.can_submit || S.busy,
+      onclick: () => approveSubmit(p, doc).then(() => refreshPreview(p.id, true)) }, icon('plane'), 'Approve submit');
+    return h('div', { class: 'card pv-end' },
+      h('div', { class: 'small muted' }, 'You have reached the end of the application.'),
+      doc.can_submit ? null : h('div', { class: 'warn-line' }, icon('alert'), 'Not ready to submit yet: ' + (doc.gate || []).map(noDash).join('; ')),
+      btn);
+  }
+
+  // ---------- applied: every application from the submit onward (serve.py `application`) ----------
+  // State chip colours: submitted neutral, under review orange, interview blue, offer green, rejected red, closed grey.
+  const STATE_CHIP = { submitting: 'accent', submitted: '', under_review: 'orange', interview: 'accent', offer: 'green', rejected: 'red', closed: '' };
+  const STATE_ICON = { submitting: 'plane', submitted: 'plane', under_review: 'clock', interview: 'people', offer: 'seal', rejected: 'x', closed: 'x' };
+  const actAt = (p) => { const d = new Date(p.application.last_activity_at || p.application.submitted_at || 0); return isNaN(d) ? 0 : +d; };
+  function appliedList() {
+    const first = (p) => (p.application.state === 'submitting' ? 0 : 1);        // being sent now: on top
+    return S.postings.filter((p) => p.application && typeof p.application === 'object')
+      .sort((a, b) => first(a) - first(b) || actAt(b) - actAt(a) || cmp(a.company, b.company));
+  }
+  function stateChip(a) {
+    return h('span', { class: `chip strong state ${STATE_CHIP[a.state] || ''}` }, icon(STATE_ICON[a.state] || 'plane'), a.label || a.state);
+  }
+  const dayOf = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? shortDay(d) : null; };
+
+  function appliedRow(p) {
+    return h('div', { class: 'ready-item' }, appliedLink(p),
+      h('div', { class: 'ready-actions' }, h('a', { class: 'btn small submit-now', href: previewHash(p.id) }, icon('doc'), 'What was sent')));
+  }
+
+  function appliedLink(p) {
+    const a = p.application;
+    const sub = dayOf(a.submitted_at);
+    const days = a.days_since_submitted;
+    const last = a.last_event && str(a.last_event.text);
+    return h('a', { class: 'row applied-row', href: appliedHash(p.id), 'data-id': p.id },
+      logoView(logoOf(p), p.company, 28, 6),
+      h('span', { class: 'body' },
+        h('span', { class: 'title' }, p.title),
+        h('span', { class: 'sub' }, [p.company, sub ? `submitted ${sub}` : null,
+          days != null ? (days === 0 ? 'today' : `${days} d ago`) : null].filter(Boolean).join(' · ')),
+        h('span', { class: 'chips' }, stateChip(a),
+          last ? h('span', { class: 'small muted' }, noDash(last) + (dayOf(a.last_event.at) ? `, ${dayOf(a.last_event.at)}` : '')) : null)));
+  }
+
+  function renderApplied(pane) {
+    const state = loadState('postings', 'postings');
+    if (state) return pane.replaceChildren(state);
+    const all = appliedList();
+    const active = all.filter((p) => p.application.active), closed = all.filter((p) => !p.application.active);
+    const want = S.appliedFilter === 'closed' ? 'closed' : 'active';
+    const seg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Applications shown' },
+      [['active', 'Active', active.length], ['closed', 'Closed', closed.length]].map(([v, label, n]) => h('button', {
+        type: 'button', class: 'seg', 'aria-pressed': String(want === v),
+        onclick: () => { S.appliedFilter = v; renderApplied(pane); markCurrent(pane); },
+      }, label, h('span', { class: 'seg-count num' }, String(n)))));
+    const rows = want === 'closed' ? closed : active;
+    const out = [seg];
+    if (!all.length) {
+      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Nothing submitted yet.'),
+        'Applications appear here after you approve the submit.'));
+    } else if (!rows.length) {
+      out.push(h('div', { class: 'empty' }, want === 'closed' ? 'No closed applications.' : 'No active applications.'));
+    } else {
+      out.push(h('div', { class: 'sec-head' }, icon('plane'), `${want === 'closed' ? 'Closed' : 'Active'} · ${rows.length}`),
+        h('div', { class: 'group' }, rows.map((p) => appliedRow(p))));
+    }
+    if (S.lastRefreshed) out.push(h('div', { class: 'sec-foot' }, `Updated ${fmtTime.format(S.lastRefreshed)} · press r to refresh`));
+    pane.replaceChildren(...out);
+  }
+
+  function timelineCard(p) {
+    const a = p.application;
+    const items = Array.isArray(a.timeline) ? a.timeline : [];
+    return h('div', { class: 'card' },
+      h('div', { class: 'hstack timeline-head' }, h('h2', null, 'Application'), stateChip(a),
+        h('a', { class: 'btn small', href: previewHash(p.id) }, icon('doc'), 'What was sent')),
+      h('div', { class: 'small muted' }, [a.state === 'submitting' ? 'Submit approved. Your agent is submitting it.' : a.submitted_at ? `Submitted ${stamp(a.submitted_at)}` : 'Submitted',
+        a.days_since_submitted != null ? (a.days_since_submitted === 0 ? 'today' : `${a.days_since_submitted} d ago`) : null].filter(Boolean).join(' · ')),
+      items.length ? h('ol', { class: 'timeline' }, items.map((e) => h('li', { class: e.kind === 'email' ? 'email' : '' },
+        h('span', { class: 'dot' }), h('span', { class: 'at' }, stamp(e.at)),
+        h('span', { class: 'ev' }, noDash(e.text || '')),
+        str(e.subject) ? h('span', { class: 'subj' }, e.subject) : null))) : null);
+  }
+
   // ---------- inbox ----------
   const SECTIONS = [['review', 'To review'], ['approved', 'Approved'], ['skipped', 'Skipped'], ['applied', 'Applied'], ['other', 'Other']];
   function sectionOf(status) {
     if (status === 'new' || status === 'enriched') return 'review';
-    if (status === 'approved' || status === 'tailored' || ['ready', 'submission_unconfirmed', 'filling'].includes(status)) return 'approved';
+    if (status === 'approved' || status === 'tailored' || status === 'ready') return 'approved';
     if (status === 'skipped') return 'skipped';
     if (['applied', 'interview', 'offer', 'rejected', 'closed'].includes(status)) return 'applied';
     return 'other';
@@ -807,21 +1459,21 @@
       pane.replaceChildren(search, body);
     }
     const state = loadState('postings', 'postings');
-    const all = S.postings.filter((p) => p.status !== 'variant' && !p.application && p.status !== 'ready');
     if (state) return body.replaceChildren(state);
 
     const q = S.query.trim().toLowerCase();
     const searching = !!q;
     const match = (p) => String(p.company).toLowerCase().includes(q) || String(p.title).toLowerCase().includes(q);
-    const filtered = q ? all.filter(match) : all;
-    const mine = filtered;
-    const out = actionSections(q ? S.postings.filter(match) : S.postings);
+    const all = S.postings.filter((p) => p.status !== 'variant');
+    const mine = q ? all.filter(match) : all;
+    const out = [];
 
-    if (!all.length && !out.length) {
-      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No postings yet'), 'The career agent has not found anything to review.'));
+    if (!all.length) {
+      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No postings yet'), 'Your agent has not found anything to review.'));
+    } else if (!mine.length) {
+      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, searching ? 'No matches here' : 'No job postings'), searching ? `Nothing matches “${S.query.trim()}”.` : ''));
     }
-    if (!mine.length && all.length) out.push(h('div', {class:'empty'}, 'No matching postings.'));
-    {
+
       // Act soon: urgency now + week across companies, soonest first. Three or more from one company fold into one line.
       const urgent = mine.map((p) => [p, datesOf(p)]).filter(([, d]) => actSoon(d)).sort(([pa, a], [pb, b]) => {
         if (a.actBy && b.actBy && +a.actBy !== +b.actBy) return a.actBy - b.actBy;
@@ -864,7 +1516,6 @@
         }
         out.push(box);
       }
-    }
     if (S.lastRefreshed) out.push(h('div', { class: 'sec-foot' }, `Updated ${fmtTime.format(S.lastRefreshed)} · press r to refresh`));
     body.replaceChildren(...out);
   }
@@ -880,7 +1531,7 @@
       if (mates.length < 3) { group.append(rowFor(p, false)); continue; }
       if (done.has(p.company)) continue;
       done.add(p.company);
-      const key = p.company;
+      const key = S.inboxView + '|' + p.company;
       const open = searching || S.actOpen.has(key);
       group.append(h('button', { type: 'button', class: 'company', 'aria-expanded': String(open), 'data-gk': 'act|' + key,
         onclick: () => {
@@ -898,11 +1549,10 @@
   }
 
   function actRow(p, d, indent) {
-    const row = h('a', { class: `row ${indent ? 'indent' : ''}`, href: '#/posting/'+encodeURIComponent(p.id), 'data-id': p.id },
+    return h('a', { class: `row ${indent ? 'indent' : ''}`, href: postingHash(p.id), 'data-id': p.id },
       logoView(logoOf(p), p.company, 28, 6),
       h('span', { class: 'body' }, h('span', { class: 'title' }, p.title),
-        h('span', { class: 'chips' }, dateChip(actChipText(d), d.level), h('span', { class: 'small muted' }, p.company))));
-    return rowWithTools(p,row);
+        h('span', { class: 'chips' }, dateChip(actChipText(d), d.level), payChip(p), h('span', { class: 'small muted' }, p.company), siteLabel(p))));
   }
 
   function postingRow(p) {
@@ -911,15 +1561,14 @@
     const img = Array.isArray(p.company_info && p.company_info.images) && p.company_info.images.find((x) => x && str(x.file));
     const flags = arr(p.summary_ai && p.summary_ai.flags).length;
     const variants = (Array.isArray(p.variants) ? p.variants : []).map((v) => v && str(v.label || v.id)).filter(Boolean);
-    const row = h('a', { class: 'row indent', href: '#/posting/'+encodeURIComponent(p.id), 'data-id': p.id },
+    return h('a', { class: 'row indent', href: postingHash(p.id), 'data-id': p.id },
       img ? remoteImg('data/postings/' + str(img.file), '', 'thumb') : null,
       h('span', { class: 'body' },
         h('span', { class: 'title' }, p.title),
         str(p.location) ? h('span', { class: 'sub' }, p.location) : null,
         variants.length ? h('span', { class: 'sub' }, 'Also posted as: ' + variants.join(', ')) : null,
-        h('span', { class: 'chips' }, chip ? dateChip(chip, d.level) : null, fitBadge(fitOf(p)),
-          flags ? h('span', { class: 'chip', title: `${flags} flags` }, icon('flag'), String(flags)) : null)));
-    return rowWithTools(p,row);
+        h('span', { class: 'chips' }, chip ? dateChip(chip, d.level) : null, payChip(p), fitBadge(fitOf(p)),
+          flags ? h('span', { class: 'chip', title: `${flags} flags` }, icon('flag'), String(flags)) : null, siteLabel(p))));
   }
 
   // ---------- posting detail ----------
@@ -928,23 +1577,33 @@
   }
 
   function renderPostingDetail(pane, id) {
+    if (!id && S.route.tab === 'today') {
+      const c = todayCounts();
+      return pane.replaceChildren(h('div', { class: 'placeholder' }, !S.loaded.batch ? '' : !c.total ? 'No batch. Ask your agent for the next batch.'
+        : c.open ? `Pick a posting. ${c.open} of ${c.total} left in this batch.` : 'Batch cleared. Ask your agent for the next batch.'));
+    }
+    if (!id && S.route.tab === 'applied') {
+      const n = appliedList().length;
+      return pane.replaceChildren(h('div', { class: 'placeholder' }, !S.loaded.postings ? '' : n ? 'Pick an application to see its timeline.'
+        : 'Nothing submitted yet. Applications appear here after you approve the submit.'));
+    }
     if (!id) {
       const n = S.postings.filter((p) => sectionOf(p.status) === 'review').length;
       return pane.replaceChildren(h('div', { class: 'placeholder' }, S.loaded.postings ? `Pick a posting. ${n} postings to review.` : ''));
     }
     const p = S.byId.get(id);
     if (!p) {
-      return pane.replaceChildren(backButton(S.route.tab === 'today' ? '#/today' : '#/inbox', S.route.tab === 'today' ? 'Today' : 'Listings'),
+      return pane.replaceChildren(backButton(listHash(), listName()),
         S.loaded.postings ? h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Posting not found'), id) : h('div', { class: 'empty' }, 'Loading…'));
     }
     const images = (Array.isArray(p.company_info && p.company_info.images) ? p.company_info.images : []).filter((x) => x && str(x.file));
     const showReview = showsReview(p);
     const review = showReview ? reviewFor(p) : null;
     const inner = h('div', { class: 'detail-inner stack' },
-      h('div', null, backButton(S.route.tab === 'today' ? '#/today' : '#/inbox', S.route.tab === 'today' ? 'Today' : 'Listings'), postingHeader(p), refButton(p), payLine(p)),
-      showReview ? h('section',{class:'card'},h('p',null,p.review_summary?.why || p.application?.label || 'Application preview'),h('a',{class:'btn primary',href:postingHash(p.id)},p.application?'What was sent':'Open application preview')) : null,
+      h('div', null, backButton(listHash(), listName()), postingHeader(p)),
+      p.application ? timelineCard(p) : null,
+      showReview ? applicationCard(p) : null,
       images.length ? imageGrid(images) : null,
-      p.application ? applicationTimeline(p) : null,
       p.summary_ai ? summaryCard(p.summary_ai) : pendingCard('Summary not generated yet'),
       postingCard(p),
       p.company_info ? companyCard(p.company_info, p.company) : pendingCard('Company research not generated yet'),
@@ -953,26 +1612,17 @@
     pane.replaceChildren(inner, actionBar(p, review));
   }
 
-  // Company homepage from the agent's company research, shown under the title.
-  const websiteOf = (p) => safeUrl(p && p.company_info && p.company_info.website);
-
-  function payLine(p) {
-    const n=p.posting?.pay_normalized;
-    if(!n)return p.posting?.pay ? h('p',null,p.posting.pay) : null;
-    const span=(a,suffix)=>a[0]===a[1]?'$'+a[0]+suffix:'$'+a[0]+'-$'+a[1]+suffix;
-    return h('p',{class:'pay'},(n.unit==='hour'?'':'≈')+span(n.hourly,'/hr')+' · '+(n.unit==='year'?'':'≈')+span(n.yearly,'/yr'),
-      h('small',null,' · Posting says: '+p.posting.pay));
-  }
   function postingHeader(p) {
     const d = datesOf(p);
     const line = detailLine(d);
     const variants = (Array.isArray(p.variants) ? p.variants : []).filter((v) => v && str(v.label || v.id));
     const r = p.ruling || {};
     return h('div', null,
-      h('div', { class: 'd-company' }, logoView(logoOf(p), p.company, 28, 6), p.company),
+      h('div', { class: 'd-company' }, logoView(logoOf(p), p.company, 28, 6), p.company, copyRef(jobRef(p), 'inline')),
       h('h1', { class: 'd-title' }, p.title),
       websiteOf(p) ? h('div', { class: 'line website' }, icon('globe'), extLink(websiteOf(p))) : null,
       str(p.location) ? h('div', { class: 'line' }, icon('pin'), p.location) : null,
+      payLine(p),
       (line || d.note) ? h('div', { class: `datebox ${line && line.hard ? d.level : ''}` },
         line ? h('div', { class: `main ${line.hard ? 'hard' : 'soft'}` }, icon(levelIcon(d.level)), line.text) : null,
         d.note ? h('div', { class: 'note' }, d.note) : null,
@@ -983,6 +1633,15 @@
         safeUrl(p.url) ? h('a', { href: safeUrl(p.url), target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Open posting ', icon('external', 'inline-icon')) : null),
       r.decision ? h('div', { class: 'small muted', style: 'margin-top:6px' },
         `Ruled ${r.decision}` + (str(r.reason) ? `: ${r.reason}` : '') + (r.by ? ` (${r.by})` : '')) : null);
+  }
+
+  function payLine(p) {
+    const raw = str(p.posting && p.posting.pay);
+    if (!raw) return null;
+    const n = payOf(p);
+    return h('div', { class: 'payline' },
+      h('div', { class: 'line' }, icon('cash'), n ? h('span', { class: 'num strong' }, payParts(n)) : raw),
+      n ? h('div', { class: 'note' }, `Posting says: ${raw}`) : null);
   }
 
   function imageGrid(images) {
@@ -1013,9 +1672,10 @@
     if (str(c.careers_url) && !links.includes(c.careers_url)) links.push(c.careers_url);
     const recent = arr(c.recent), people = arr(c.people);
     const more = facts.length || recent.length || people.length || links.length;
+    const site = safeUrl(c.website);
     return h('div', { class: 'card' },
       aiLabel(str(c.label) || 'AI-researched'),
-      safeUrl(c.website) ? h('div',{class:'line website'},icon('globe'),extLink(safeUrl(c.website))) : null,
+      site ? h('div', { class: 'line website' }, icon('globe'), extLink(site)) : null,
       str(c.what_they_do) ? h('p', null, c.what_they_do) : null,
       str(c.robotics_work) ? h('p', null, c.robotics_work) : null,
       more ? h('details', null, h('summary', null, `More about ${company}`, icon('chevron', 'chev')),
@@ -1045,9 +1705,11 @@
     } else {
       inside = [h('div', { class: 'muted' }, 'Posting text not fetched yet.')];
     }
-    return h('div', { class: 'card' }, h('details', {open:true},
-      h('summary', null, icon('doc', 'inline-icon'), 'Posting text (from the company site)', icon('chevron', 'chev')),
-      h('div', { class: 'inside' }, inside)));
+    const orig = safeUrl((b && b.apply_url) || p.url);
+    return h('div', { class: 'card' }, h('details', { open: '' },
+      h('summary', null, icon('doc', 'inline-icon'), 'Job description', icon('chevron', 'chev')),
+      h('div', { class: 'inside' }, inside,
+        orig ? h('a', { href: orig, target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Open the original posting ', icon('external')) : null)));
   }
 
   const MATERIAL_ROWS = [
@@ -1055,7 +1717,7 @@
     ['cover_letter_md', 'Cover letter'], ['form_answers_md', 'Form answers'],
   ];
   const APPLY_ROWS = [
-    ['form_screenshot', 'Filled form (screenshot)'], ['form_fill_json', 'Form fill (JSON)'],
+    ['form_screenshot', 'Filled form (screenshot)'], ['form_questions_md', 'Form questions'], ['form_fill_json', 'Form fill (JSON)'],
     ['confirmation_png', 'Confirmation page'], ['confirmation_txt', 'Confirmation text'],
   ];
 
@@ -1130,7 +1792,7 @@
 
   // ---------- review card (port of ApplicationReview.swift) ----------
   function showsReview(p) {
-    if (p.status === 'ready' || p.application) return true;
+    if (p.status === 'ready') return true;
     const m = p.materials || {};
     return sectionOf(p.status) === 'applied' && !!(m.confirmation_png || m.confirmation_txt || p.submission);
   }
@@ -1145,205 +1807,243 @@
     loadReview(p).then((data) => {
       if (S.reviews.get(p.id) !== entry) return;
       entry.data = data;
-      if (S.route.id === p.id) render({ detail: true });
+      if (isPostingTab(S.route.tab) && S.route.id === p.id) render({ detail: true });
     });
     return null;
   }
 
   async function loadReview(p) {
-    try {
-      const doc = await api('/postings/'+encodeURIComponent(p.id)+'/preview');
-      return {...doc, fillDigest:doc.fill_digest, gate:{allowed:doc.can_submit,missing:doc.gate}, fill:{steps:doc.destinations || [],submission_terms:doc.submission_terms}};
-    } catch(e) { return {boxes:[], gate:{allowed:false,missing:[e.message]},error:e.message}; }
-  }
-
-  function jobRef(p) { return p.ref || 'job: '+p.id+' · '+p.company+' · '+p.title; }
-  function rowFacts(p) {
-    const url=safeUrl(p.company_info?.website);
-    return h('span',{class:'chips row-facts'},url?extLink(url,new URL(url).hostname.replace(/^www\./,'')):null,
-      p.posting?.pay_normalized?h('span',{class:'chip'},payLabel(p.posting.pay_normalized)):null);
-  }
-  function payLabel(n) {
-    const range=(a,suffix)=>a?.length?'$'+a[0]+(a[0]===a[1]?'':'-$'+a[1])+suffix:'';
-    return (n.unit==='hour'?'':'≈')+range(n.hourly,'/hr')+' · '+(n.unit==='year'?'':'≈')+range(n.yearly,'/yr');
-  }
-
-  function rowWithTools(p,row) {
-    return h('div',{class:'posting-row-wrap'},row,h('div',{class:'row-tools'},rowFacts(p),refButton(p)));
-  }
-  function questionRefButton(q) {
-    return h('button',{type:'button',class:'btn small',onclick:()=>copyText('question: '+q.id+' · '+q.title)},'Copy ref');
-  }
-  function refButton(p, compact=false) {
-    return h('button',{type:'button',class:'btn small','aria-label':'Copy job reference',title:'Copy job reference',onclick:e=>{e.preventDefault();e.stopPropagation();copyText(jobRef(p));}},compact?icon('copy'):'Copy job reference');
-  }
-
-  async function refreshApplication(p) {
-    upsertPosting(await api('/postings/'+encodeURIComponent(p.id)));
-    S.reviews.delete(p.id); render({data:true,detail:true});
-  }
-
-  function enterSends(input, send) {
-    input.addEventListener('keydown', e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
-  }
-
-  function reviewCard(p, doc) {
-    const card=h('section',{class:'card application-preview','aria-label':'Application preview'},h('h2',null,doc?.submitted ? 'What was sent' : 'Application preview'),refButton(p));
-    if(!doc) {card.append(h('p',null,'Loading the application…'));return card;}
-    if(doc.error){card.append(h('p',{class:'warn'},doc.error));return card;}
-    card.append(h('p',{class:doc.submitted?'green':doc.action==='hold'?'warn':'muted',role:'status'},doc.status_line));
-    if(doc.warnings?.length)card.append(h('section',{class:'warn-card'},h('h3',null,'Read before you submit'),h('ul',null,doc.warnings.map(w=>h('li',null,w)))));
-    card.append(commentComposer(p,null));
-    if(!doc.boxes?.length)card.append(h('p',{class:'muted'},'Nothing was filled for this posting yet.'));
-    for(const step of doc.destinations || []) card.append(h('p',null,step.heading),extLink(step.url,step.url));
-    let step;
-    for(const box of doc.boxes || []) {
-      const heading=box.section || box.step_id || 'Application';
-      if(heading!==step){step=heading;card.append(h('h3',{class:'preview-section'},heading));}
-      card.append(reviewBox(p,box,doc));
+    const r = { fill: null, gate: null, questions: [], confirmationText: null, reviewText: null, error: null, boxes: null };
+    const m = p.materials || {};
+    if (p.status === 'ready') {
+      try { r.fill = await api(`/postings/${encodeURIComponent(p.id)}/fill`); } catch (e) { r.error = e.message; }
+      // The per-box review (tools/review.py); 404 until the session runs `review.py build`.
+      try { r.boxes = await api(`/postings/${encodeURIComponent(p.id)}/review`); } catch (e) { if (e.status !== 404) r.boxesError = e.message; }
+      try { r.gate = await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`); } catch { r.gate = localGate(p, r.fill); }
+      if (str(m.form_questions_md)) { try { r.questions = parseFormQuestions(await fileText(m.form_questions_md)); } catch { /* optional */ } }
+      if (str(m.review_txt)) { try { r.reviewText = (await fileText(m.review_txt)).trim(); } catch { /* optional */ } }
     }
-    if(doc.info_notes?.length)card.append(h('details',null,h('summary',null,'Reviewer notes ('+doc.info_notes.length+')'),doc.info_notes.map(n=>h('p',{class:'small muted'},n.label+': '+n.text))));
-    if(doc.screenshots?.length)card.append(h('section',{class:'preview-shots'},h('h3',null,'Screenshots of the filled form'),doc.screenshots.map((shot,index)=>h('button',{type:'button',class:'btn shot-button',onclick:()=>openViewer(doc.screenshots.map(s=>({rel:s.file,caption:s.caption})),index,{fresh:true})},remoteImg(shot.file,shot.caption,'shot-thumb'),h('span',null,shot.caption)))));
-    if(doc.submission_terms)card.append(h('p',null,doc.submission_terms));
-    for(const comment of doc.open_comments || [])card.append(h('blockquote',null,(comment.field_name ? comment.field_name+': ' : '')+comment.text));
-    if(!doc.read_only) {
-      card.append(h('p',{class:'small muted'},'You have reached the end of the application.'));
-      if(!doc.can_submit && doc.action!=='submitting')card.append(h('p',{class:'warn'},'Not ready to submit yet: '+(doc.gate?.missing || []).join('; ')));
-      card.append(commentComposer(p,null));
-      const submit=h('button',{type:'button',class:'btn primary',disabled:!doc.can_submit,onclick:()=>approveSubmit(p,doc.fill_digest)},'Approve submit');
-      card.append(submit);
+    if (str(m.confirmation_txt)) { try { r.confirmationText = (await fileText(m.confirmation_txt)).trim(); } catch { /* optional */ } }
+    return r;
+  }
+
+  const needsUser = (row) => String((row && row.status) || '').includes('needs user');
+  const fillRows = (fill) => (fill && Array.isArray(fill.rows) ? fill.rows.filter((x) => x && typeof x === 'object') : []);
+
+  function localGate(p, fill) {
+    const missing = [];
+    if (p.status !== 'ready') missing.push(`status is '${p.status}', must be 'ready'`);
+    if ((p.ruling || {}).decision !== 'approved') missing.push('the posting is not approved');
+    if (fill) {
+      if (fill.dry_run) missing.push('the form was only filled as a rehearsal (--dry-run)');
+      const nu = fillRows(fill).filter(needsUser);
+      if (nu.length) missing.push(`${nu.length} field(s) still need the user: ` + nu.map((x) => `"${x.label || '?'}"`).join('; '));
+    } else missing.push('no form_fill.json yet');
+    return { allowed: !missing.length, missing };
+  }
+
+  function approval(p, review) {
+    const at = (p.ruling || {}).submit_approved_at;
+    if (at && ACTION_OF(p) !== 'hold') {                    // a comment after the approval holds it
+      const filled = review && review.fill && review.fill.filled_at;
+      if (!(filled && at < filled)) return { kind: 'approved', at, by: (p.ruling || {}).submit_approved_by };
     }
-    if(doc.read_only)card.append(commentComposer(p,null));
-    if(p.submission?.confirmation) card.append(h('p',null,p.submission.confirmation));
-    const confirmation=p.materials?.confirmation_png;
-    if(confirmation)card.append(h('button',{type:'button',class:'btn',onclick:()=>openViewer([{rel:confirmation,caption:'Confirmation'}],0,{fresh:true})},'View confirmation'));
-    return card;
+    if (!review || !review.gate) return { kind: 'loading' };
+    const missing = Array.isArray(review.gate.missing) ? review.gate.missing : [];
+    const sm = review.boxes && review.boxes.summary;
+    if (sm && !sm.all_approved) {
+      return { kind: 'blocked', reason: `${sm.approved} of ${sm.total} boxes approved` + (sm.blocked ? `, ${sm.blocked} flagged block` : ''), missing };
+    }
+    if (review.gate.allowed) return { kind: 'allowed' };
+    return { kind: 'blocked', reason: missing.length ? missing[0] + (missing.length > 1 ? ` (+${missing.length - 1} more)` : '') : 'The server refused the approval.', missing };
   }
 
-  function commentComposer(p,box) {
-    const area=h('textarea',{'aria-label':box?'Comment on '+box.label:'Comment on this application',rows:2});
-    const send=async()=>{
-      if(!area.value.trim())return;
-      try{await api('/chat',{method:'POST',body:{text:area.value,posting_id:p.id,field_name:box?.name,by:BY}});area.value='';await refreshApplication(p);}
-      catch(e){toast(e.message,'error');}
-    };
-    enterSends(area,send);
-    return h('details',{class:'application-comment'},h('summary',null,box?'Comment on '+box.label:'Comment on this application'),area,
-      h('p',{class:'small muted'},'Enter sends. Shift+Enter starts a new line.'),h('button',{type:'button',class:'btn',onclick:send},'Send to your agent'));
-  }
-
-  function reviewBox(p,box,doc) {
-    const field=h('section',{class:'preview-field '+(box.state==='pending'?'needs':''),'data-name':box.name},h('h3',null,box.label+(box.required?' *':'')),
-      previewFieldValue(box));
-    for(const comment of box.comments || [])field.append(h('p',{class:'your-note'},'Your note: '+comment.text));
-    for(const flag of box.flags || [])field.append(h('p',{class:'warn'},flag.text));
-    if(box.needs_apply)field.append(h('p',{class:'muted'},'Your agent is applying your text; the read-back value above has not changed yet.'));
-    if(doc.read_only)return field;
-    const editor=h('div',{hidden:true,class:'field-editor'});
-    const input=box.type==='multiselect' ? h('div',{'aria-label':'Edit '+box.label},box.options.map(option=>h('label',null,h('input',{type:'checkbox',value:option,checked:String(box.edit_value ?? box.value ?? '').split('; ').includes(option)}),option))) : box.options?.length ? h('select',{'aria-label':'Edit '+box.label},(!box.required?['',...box.options]:box.options).map(v=>h('option',{value:v},v || 'Leave empty'))) : h('textarea',{'aria-label':'Edit '+box.label,rows:4});
-    if(box.type!=='multiselect') input.value=String(box.edit_value ?? box.value ?? '');
-    const save=async decision=>{
-      try{await api('/postings/'+encodeURIComponent(p.id)+'/review',{method:'POST',body:{name:box.name,decision,value:box.type==='multiselect'?Array.from(input.querySelectorAll('input:checked')).map(el=>el.value).join('; '):input.value,by:BY}});await refreshApplication(p);}
-      catch(e){toast(e.message,'error');}
-    };
-    enterSends(input,()=>save('edit'));
-    editor.append(input,h('button',{type:'button',class:'btn primary',onclick:()=>save('edit')},'Use my text'));
-    field.append(h('div',{class:'btn-row'},
-      !['file','password','checkbox'].includes(box.type)&&!box.human_completed ? h('button',{type:'button',class:'btn',onclick:()=>{editor.hidden=!editor.hidden;if(!editor.hidden)(input.querySelector('input') || input).focus();}},'Edit') : null,
-      h('button',{type:'button',class:'btn','aria-label':'Comment on '+box.label,onclick:()=>{const d=field.querySelector('details');d.open=true;d.querySelector('textarea').focus();}},icon('bubble'),'Comment'),
-      box.state!=='approved' ? h('button',{type:'button',class:'btn',disabled:box.needs_apply,onclick:()=>save('approve')},!box.required && box.value===''?'Leave it empty':'Approve reply') : null),editor,commentComposer(p,box));
-    return field;
-  }
-
-  function previewFieldValue(box) {
-    const value=String(box.value ?? '');
-    if(box.type==='file' && !value)return h('p',{class:'muted'},'No file attached');
-    if(box.type==='file' && box.file_link)return h('button',{type:'button',class:'btn',onclick:()=>openViewer([{rel:box.file_link,caption:box.label}],0,{fresh:true})},icon('doc'),value);
-    if(box.type==='checkbox')return h('div',{class:'preview-choice'},h('input',{type:'checkbox',checked:value==='Yes',disabled:true}),box.label);
-    if(['multiselect','radio'].includes(box.type))return h('div',{class:'preview-choices'},(box.options || []).map(option=>h('label',null,
-      h('input',{type:box.type==='radio'?'radio':'checkbox',checked:box.type==='radio'?value===option:value.split('; ').includes(option),disabled:true}),option)));
-    return h('div',{class:'preview-value'+(box.type==='textarea'?' essay':'')},value || (box.intentional_empty?'Left empty on purpose':'Empty'),box.type==='select'?icon('chevron'):null);
-  }
-
-  function actionSections(rows = S.postings) {
+  function parseFormQuestions(md) {
     const out = [];
-    for (const [action, title] of [['submit','Ready to submit'],['answer','Needs your answer'],['hold','On hold']]) {
-      const matches = rows.filter(p => !p.application && p.review_summary?.action === action);
-      if (!matches.length) continue;
-      out.push(h('h2', {class:'sec-head'}, title), h('div', {class:'group review-actions'}, matches.map(p =>
-        h('div', {class:'review-action'},
-          h('a', {class:'row', href:postingHash(p.id), 'data-id':p.id}, h('span', {class:'body'},
-            h('strong',null,p.title), h('p',null,p.company), h('span',{class:'small muted'},p.review_summary.why))),
-          refButton(p,true),
-          action === 'submit' ? h('button',{type:'button',class:'btn primary',onclick:()=>approveFromRow(p)},'Approve submit') : null))));
+    let cur = null, body = [];
+    const flush = () => { if (cur != null) { const a = body.join('\n').trim(); out.push({ question: cur, answer: a || null }); } };
+    for (const line of md.split(/\r?\n/)) {
+      if (line.startsWith('### ')) { flush(); cur = line.slice(4).trim(); body = []; }
+      else if (cur != null) { const t = line.trim(); if (t.startsWith('<!--') && t.endsWith('-->')) continue; body.push(line); }
     }
+    flush();
     return out;
   }
 
-  async function approveFromRow(p) {
-    const doc = await loadReview(p);
-    S.reviews.set(p.id,{key:reviewKey(p),data:doc});
-    S.previewBack=location.hash || '#/questions';S.previewOrigin=S.route.tab;
-    history.replaceState(null,'',postingHash(p.id));
-    render({data:true,detail:true});
-    if (doc.can_submit) await approveSubmit(p,doc.fill_digest);
-    else toast(doc.status_line || doc.error || 'The application needs attention.','error');
+  function sourceText(row) {
+    if (needsUser(row)) return row.question ? 'answer in questions file' : 'needs user';
+    const s = str(row.source);
+    if (!s) return 'none';
+    const i = s.indexOf(': ');
+    if (i < 0) return s;
+    const key = s.slice(i + 2).split('.').pop() || '';
+    return `${s.slice(0, i)} · ${key.replace(/_/g, ' ')}`;
   }
 
-  const openForBatch = p => ['new','enriched'].includes(p.status);
-  function todayItems() {
-    return (Array.isArray(S.batch?.items) ? S.batch.items : []).filter(it=>it?.record?.id).map(it=>({
-      why:it.why, record:S.byId.get(it.record.id) || it.record
-    }));
-  }
-  function todayRow(item) {
-    const p=item.record, dates=datesOf(p);
-    const row = h('a',{class:'row'+(openForBatch(p)?'':' cleared'),href:'#/today/'+encodeURIComponent(p.id),'data-id':p.id},
-      logoView(logoOf(p),p.company,28,6),h('span',{class:'body'},h('strong',null,p.title),h('p',null,p.company),
-        item.why ? h('p',{class:'today-why'},item.why):null,fitBadge(fitOf(p)),
-        rowChipText(dates)?dateChip(rowChipText(dates),dates.level):null,h('span',{class:'small muted'},p.status)));
-    return rowWithTools(p,row);
-  }
-  function renderToday(pane) {
-    const out=actionSections();
-    const state=loadState('batch','the batch');
-    if(state)return pane.replaceChildren(...out,state);
-    const items=todayItems(), open=items.filter(it=>openForBatch(it.record)), cleared=items.filter(it=>!openForBatch(it.record));
-    if(items.length) {
-      out.push(h('div',{class:'card today-progress'},h('strong',null,`${cleared.length} of ${items.length} cleared`),
-        h('progress',{max:items.length,value:cleared.length,'aria-label':'Batch cleared'}),S.batch.note ? h('p',null,S.batch.note):null));
-      if(open.length)out.push(h('h2',{class:'sec-head'},`To clear · ${open.length}`),h('div',{class:'group'},open.map(todayRow)));
-      else out.push(h('p',{class:'card'},'Batch cleared. Ask your agent for the next batch.'));
-      if(cleared.length)out.push(h('button',{type:'button',class:'company cleared-toggle','aria-expanded':String(S.showCleared),onclick:()=>{
-        S.showCleared=!S.showCleared;renderToday(pane);markCurrent(pane);
-      }},`${S.showCleared?'Hide':'Show'} cleared · ${cleared.length}`),S.showCleared?h('div',{class:'group'},cleared.map(todayRow)):null);
-    } else out.push(h('p',{class:'empty'},'No batch. Ask your agent for the next batch.'));
-    if(S.batch?.missing?.length)out.push(h('p',{class:'warn'},'Missing postings: '+S.batch.missing.join(', ')));
-    pane.replaceChildren(...out);
+  function fieldValue(row) {
+    if (needsUser(row)) return h('span', { class: 'warn' }, '● ', row.value != null && row.value !== '' ? String(row.value) : 'needs you');
+    let v = row.value;
+    if (typeof v === 'boolean') v = v ? 'Yes' : 'No';
+    if (v == null || v === '') return h('span', { class: 'faint' }, 'blank');
+    v = String(v);
+    if (row.type === 'file') v = v.split('/').pop();
+    return [v, row.verified ? h('span', { class: 'ok', title: 'verified on the page', 'aria-label': 'verified on the page' }, ' ✓') : null];
   }
 
-  function renderApplied(pane) {
-    const all=S.postings.filter(p=>p.application).sort((a,b)=>applicationTime(b)-applicationTime(a));
-    const filter=h('select',{'aria-label':'Application filter',onchange:e=>{S.appliedFilter=e.target.value;try{localStorage.setItem('careerapp.applied.filter',S.appliedFilter);}catch{}renderApplied(pane);}},
-      h('option',{value:'active'},'Active · '+all.filter(p=>p.application.active).length),h('option',{value:'closed'},'Closed · '+all.filter(p=>!p.application.active).length));
-    if(!S.appliedFilter)try{S.appliedFilter=localStorage.getItem('careerapp.applied.filter');}catch{}
-    filter.value=S.appliedFilter || 'active';
-    const rows=all.filter(p=>p.application.active === (filter.value==='active'));
-    pane.replaceChildren(h('h2',null,'Applied'),filter,...rows.map(p=>h('div',{class:'group'},rowWithTools(p,
-      h('a',{class:'row applied-row',href:'#/applied/'+encodeURIComponent(p.id),'data-id':p.id},logoView(logoOf(p),p.company,28,6),
-        h('span',{class:'body'},h('strong',null,p.title),h('p',null,p.company),h('span',{class:'chip state'},p.application.label),
-        p.application.submitted_at?h('p',{class:'small muted'},'Submitted '+turnTime(p.application.submitted_at)):null,
-        p.application.timeline?.length?h('p',{class:'small muted'},p.application.timeline[0].event):null))),
-      h('a',{class:'btn small',href:postingHash(p.id)},p.application.state==='unconfirmed'?'Inspect attempt':'What was sent'))));
-    if(!rows.length)pane.append(h('p',null,all.length?(filter.value==='active'?'No active applications.':'No closed applications.'):'Nothing submitted yet. Applications appear after you approve submit.'));
+  function reviewCard(p, review) {
+    const m = p.materials || {};
+    const card = h('div', { class: 'card' });
+    if (p.status === 'ready') {
+      const r = p.ruling || {};
+      card.append(h('h2', { class: 'hstack' }, icon('doc', 'inline-icon'), 'Review application'),
+        h('p', { class: 'small muted' }, 'Your agent filled the form and stopped before Submit. Check it, then approve the submit below.'));
+      if (r.submit_approved_at) card.append(h('div', { class: 'ok-line' }, icon('seal'), `Submit approved ${stamp(r.submit_approved_at)}` + (r.submit_approved_by ? ` by ${r.submit_approved_by}` : '')));
+      const shotRel = str(m.form_screenshot) || (review && review.fill && str(review.fill.screenshot));
+      if (shotRel) {
+        card.append(h('button', { type: 'button', class: 'shot', 'aria-label': 'Filled form, open full size', onclick: () => openViewer([{ rel: shotRel, caption: 'Filled form: Submit not pressed' }], 0, { tall: true, fresh: true, title: 'Filled form' }) },
+          remoteImg(shotRel, '', '', true), h('span', { class: 'badge' }, 'Full size')),
+        h('div', { class: 'small muted' }, 'Filled form: Submit not pressed'));
+      }
+      // Workday: every wizard step as filled (the last is the Review page), so the whole application can be seen.
+      const steps = (Array.isArray(m.workday_steps) ? m.workday_steps : []).map(str).filter(Boolean);
+      if (steps.length) {
+        const names = ((review && review.fill && review.fill.steps) || []).map((s) => str(s && s.name));
+        const items = steps.map((rel, i) => ({ rel, caption: `Step ${i + 1} of ${steps.length}` + (names[i] ? `: ${names[i]}` : '') }));
+        card.append(h('div', { class: 'hstack', style: 'margin:6px 0 10px' },
+          h('button', { type: 'button', class: 'btn', onclick: () => openViewer(items, 0, { tall: true, fresh: true, title: 'Application steps' }) },
+            `View every step (${steps.length})`),
+          h('span', { class: 'small muted' }, 'each page of the application as filled; the last is Workday\'s Review page')));
+      }
+      if (review && review.reviewText) {
+        card.append(h('details', null, h('summary', null, 'Review page text (what will be sent)', icon('chevron', 'chev')),
+          h('div', { class: 'inside' }, h('div', { class: 'txt mono small muted pre' }, review.reviewText))));
+      }
+      if (!review) card.append(h('div', { class: 'small muted' }, 'Loading the field list…'));
+      else if (review.boxes) card.append(boxesSection(p, review));
+      else {
+        if (review.boxesError) card.append(h('div', { class: 'warn-line' }, icon('alert'), `Could not load the box review: ${review.boxesError}`));
+        if (review.fill) {
+          const f = review.fill;
+          const meta = [f.filled_at && `filled ${stamp(f.filled_at)}`, f.submit_control && f.submit_control.text && `stops before “${f.submit_control.text}”`].filter(Boolean);
+          if (meta.length) card.append(h('div', { class: 'small muted' }, meta.join(' · ')));
+          if (f.dry_run) card.append(h('div', { class: 'warn-line' }, icon('alert'), 'Rehearsal fill (--dry-run). Run apply for real before approving.'));
+          const rows = fillRows(f);
+          const nu = rows.filter(needsUser).length;
+          card.append(h('div', { class: 'hstack' }, h('h2', null, 'Fields'), h('span', { class: 'grow' }),
+            h('span', { class: nu ? 'small warn' : 'small muted' }, nu ? `${nu} of ${rows.length} need you` : `${rows.length} filled`)),
+          h('table', { class: 'fields' },
+            h('thead', null, h('tr', null, h('th', null, 'Field'), h('th', null, 'Value'), h('th', null, 'Source'))),
+            h('tbody', null, rows.map((row) => h('tr', { class: needsUser(row) ? 'needs' : '' },
+              h('td', { class: 'label' }, row.label || 'Field'), h('td', null, fieldValue(row)), h('td', { class: 'src' }, sourceText(row)))))));
+        } else if (review.error) card.append(h('div', { class: 'warn-line' }, icon('alert'), `Could not load the field list: ${review.error}`));
+        else card.append(h('div', { class: 'small muted' }, 'No form_fill.json for this posting yet.'));
+        if (review.questions.length) {
+          card.append(h('h2', null, 'Questions on the form'), h('div', null, review.questions.map((q) => h('div', { style: 'margin:6px 0 10px' },
+            h('div', { style: 'font-weight:500' }, q.question),
+            q.answer ? h('div', { class: 'muted pre' }, q.answer) : h('div', { class: 'small warn' }, 'Not answered yet: write it in form_questions.md on the server.')))));
+        }
+      }
+    } else {
+      const s = p.submission || {};
+      card.append(h('h2', { class: 'hstack' }, icon('plane', 'inline-icon'), 'Application submitted'));
+      const when = s.confirmed_at || s.submitted_at || s.clicked_at;
+      if (when) card.append(h('div', { class: 'small muted' }, `Submitted by your agent ${stamp(when)}`));
+      const line = str(s.confirmation) || str(s.confirmation_text);
+      if (line) card.append(h('blockquote', { class: 'quote' }, `“${line}”`));
+      if (str(m.confirmation_png)) {
+        card.append(h('button', { type: 'button', class: 'shot', 'aria-label': 'Confirmation page, open full size', onclick: () => openViewer([{ rel: m.confirmation_png, caption: 'Confirmation page' }], 0, { tall: true, fresh: true, title: 'Confirmation' }) },
+          remoteImg(m.confirmation_png, '', '', true), h('span', { class: 'badge' }, 'Full size')));
+      }
+      if (review && review.confirmationText) {
+        card.append(h('details', null, h('summary', null, 'Confirmation page text', icon('chevron', 'chev')),
+          h('div', { class: 'inside' }, h('div', { class: 'txt mono small muted pre' }, review.confirmationText))));
+      }
+    }
+    return card;
   }
-  function applicationTime(p) { return Date.parse(p.application.timeline?.[0]?.at || p.application.submitted_at || '') || 0; }
-  function applicationTimeline(p) {
-    const a=p.application;
-    return h('section',{class:'card application-timeline'},h('h2',null,'Application'),h('p',{class:'chip'},a.label),
-      h('a',{class:'btn',href:postingHash(p.id)},a.state==='unconfirmed'?'Inspect attempt':'What was sent'),
-      a.submitted_at?h('p',{class:'small muted'},'Submitted '+turnTime(a.submitted_at)):null,
-      h('ol',{class:'timeline'},(a.timeline || []).map(event=>h('li',null,h('time',null,turnTime(event.at)),h('span',null,event.event)))));
+
+  // ---------- per-box review (review.json, tools/review.py) ----------
+  const SEVERITY = { block: 'Block', warn: 'Warning', info: 'Note' };
+  const STATE = { pending: 'Pending', approved: 'Approved', commented: 'Commented' };
+  const activeBlocks = (b) => (Array.isArray(b.flags) ? b.flags : []).filter((f) => f && f.severity === 'block' && !f.stale);
+
+  function boxesSection(p, review) {
+    const rv = review.boxes;
+    const boxes = Array.isArray(rv.boxes) ? rv.boxes.filter((b) => b && typeof b.key === 'string') : [];
+    const sm = rv.summary || { total: boxes.length, approved: boxes.filter((b) => b.state === 'approved').length, blocked: 0 };
+    const pct = sm.total ? Math.round((100 * sm.approved) / sm.total) : 0;
+    const wrap = h('div', { class: 'boxes' },
+      h('div', { class: 'hstack' }, h('h2', null, 'Review every box'), h('span', { class: 'grow' }),
+        h('span', { class: sm.all_approved ? 'small ok' : 'small muted', id: 'box-count' }, `${sm.approved} of ${sm.total} boxes approved`)),
+      h('span', { class: 'meter', 'aria-hidden': 'true' }, meterFill(pct)),
+      h('p', { class: 'small muted' }, 'Approve each value, or comment on it. A comment goes to your agent, who fixes it and shows the box again. Approve submit opens once every box is approved.'));
+    if (review.fill && review.fill.dry_run) wrap.append(h('div', { class: 'warn-line' }, icon('alert'), 'Rehearsal fill (--dry-run). Run apply for real before approving.'));
+    for (const b of boxes) wrap.append(boxView(p, b));
+    return wrap;
+  }
+
+  function boxView(p, b) {
+    const st = STATE[b.state] ? b.state : 'pending';
+    const flags = (Array.isArray(b.flags) ? b.flags : []).filter((f) => f && SEVERITY[f.severity]);
+    const blocks = activeBlocks(b).length;
+    const comments = (Array.isArray(b.comments) ? b.comments : []).filter((c) => c && str(c.text));
+    let value = b.value == null ? '' : String(b.value);
+    return h('div', { class: `rbox ${st}`, id: `box-${b.key}` },
+      h('div', { class: 'rbox-head' },
+        h('span', { class: 'rbox-label' }, b.label || 'Field'), h('span', { class: 'grow' }),
+        h('span', { class: `chip state-${st}` }, st === 'approved' ? icon('check') : st === 'commented' ? icon('bubble') : null, STATE[st])),
+      h('div', { class: 'chips' }, h('span', { class: 'chip' }, b.kind === 'answer' ? 'Custom answer' : 'Field'),
+        b.kind !== 'answer' && str(b.source) ? h('span', { class: 'chip' }, sourceText(b)) : null,
+        b.required ? h('span', { class: 'chip' }, 'required') : null),
+      h('div', { class: 'rbox-value pre' }, value || h('span', { class: 'faint' }, b.kind === 'answer' ? 'Not drafted yet' : 'blank')),
+      flags.length ? h('ul', { class: 'rflags' }, flags.map((f) => h('li', { class: `rflag ${f.severity}${f.stale ? ' stale' : ''}` },
+        icon(f.severity === 'info' ? 'question' : 'alert'),
+        h('span', null, h('b', null, `${SEVERITY[f.severity]}: `), noDash(f.text || ''),
+          h('span', { class: 'faint' }, ` (${f.by === 'career' ? 'career check' : 'reviewer'}${f.stale ? ', on an earlier value' : ''})`))))) : null,
+      comments.length ? h('div', { class: 'rcomments' }, comments.map((c) => h('div', { class: `rcomment${c.by === 'phone' || c.by === 'web' ? ' mine' : ''}` },
+        h('div', { class: 'small muted' }, `${c.by === 'phone' || c.by === 'web' ? 'You' : 'Agent'} · ${stamp(c.at)}`),
+        h('div', { class: 'pre' }, c.text)))) : null,
+      h('div', { class: 'btn-row rbox-actions' },
+        h('button', { type: 'button', class: 'btn small', onclick: () => commentBox(p, b) }, icon('bubble'), 'Comment'),
+        h('button', { type: 'button', class: 'btn small primary', disabled: st === 'approved' || blocks > 0 || S.busy,
+          title: blocks ? 'Flagged block: comment, and your agent fixes it or clears the flag' : null, onclick: () => approveBox(p, b) },
+          icon('check'), st === 'approved' ? 'Approved' : 'Approve')));
+  }
+
+  async function afterBoxAction(p, rv) {
+    // A box change can move the posting between Ready to submit, Needs your answer and On hold: fetch it again.
+    api(`/postings/${encodeURIComponent(p.id)}`).then((rec) => { upsertPosting(rec); render({ list: true }); }).catch(() => {});
+    const entry = S.reviews.get(p.id);
+    if (entry && entry.data) {
+      entry.data.boxes = rv;
+      try { entry.data.gate = await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`); } catch { /* keep the last gate */ }
+    }
+    render({ detail: true });
+  }
+
+  async function approveBox(p, b) {
+    S.busy = true;
+    try {
+      const rv = await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(b.key)}/approve`,
+        { method: 'POST', body: { by: BY, seen: b.value_changed_at || null } });
+      await afterBoxAction(p, rv);
+    } catch (e) {
+      toast(e.message, 'error', 7000);
+      S.reviews.delete(p.id);
+      render({ detail: true });
+    } finally { S.busy = false; }
+  }
+
+  async function commentBox(p, b) {
+    const res = await ask({ title: `Comment on "${b.label}"`, message: 'Your agent reads it, applies it, and shows the box again.',
+      field: { multiline: true, required: true, placeholder: 'What should change?' }, confirm: 'Send comment' });
+    if (!res.ok || !res.value) return;
+    try {
+      const rv = await api(`/postings/${encodeURIComponent(p.id)}/review/${encodeURIComponent(b.key)}/comment`,
+        { method: 'POST', body: { text: res.value, by: BY } });
+      toast('Comment sent to your agent');
+      await afterBoxAction(p, rv);
+    } catch (e) { toast(e.message, 'error', 7000); }
   }
 
   // ---------- action bar ----------
@@ -1351,21 +2051,22 @@
     const bar = h('div', { class: 'actionbar' });
     const inner = h('div', { class: 'inner' });
     bar.append(inner);
-    if (p.coordination_pending) inner.append(h('p', {class:'warn'}, 'Saved; delivery to your agent is pending. Ask your agent to inspect career.py events and read this application.'));
     const st = p.status;
     if (['new', 'enriched', 'approved', 'skipped'].includes(st)) {
       inner.append(h('div', { class: 'btns' },
         h('button', { type: 'button', class: 'btn danger', 'data-key': 's', disabled: st === 'skipped', onclick: () => rule(p, 'skipped') }, icon('x'), 'Skip ', kbd('s')),
         h('button', { type: 'button', class: 'btn primary', 'data-key': 'a', disabled: st === 'approved', onclick: () => rule(p, 'approved') }, icon('check'), 'Approve ', kbd('a'))));
-    } else if (st === 'submission_unconfirmed') {
-      inner.append(h('button',{type:'button',class:'btn',onclick:()=>confirmApplied(p)},'Confirm applied'));
-      inner.append(h('p',{class:'warn'},'Sending is unconfirmed. Inspect the existing tab before resolving the outcome.'),h('button',{type:'button',class:'btn',onclick:async()=>{
-        const choice=await ask({title:'Release this uncertain form?',message:'Inspect the existing tab first. If you verify nothing was sent and still want to apply, submit manually there and ask your agent to run confirm. Otherwise record your resolution; the agent will not automatically click Submit again.',field:{placeholder:'What did you verify?',required:true},confirm:'Keep unconfirmed and release'});
-        if(!choice.ok)return;
-        try{upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/resolve-uncertain`,{method:'POST',body:{reason:choice.value,by:BY}}));render({data:true});}catch(e){toast(e.message,'error');}
-      }},'Release uncertain form'));
     } else if (st === 'ready') {
-      inner.append(h('p',null,'Open the application preview to review every field and approve submit.'));
+      const a = approval(p, review);
+      if (a.kind === 'blocked') inner.append(h('div', { class: 'warn-line gate', title: a.missing.join('\n') }, icon('alert'), a.reason));
+      if (a.kind === 'approved') inner.append(h('div', { class: 'ok-line gate' }, icon('seal'), `Approved ${stamp(a.at)}: your agent will submit`));
+      inner.append(h('div', { class: 'btns' },
+        h('button', { type: 'button', class: 'btn', title: 'For an application you submitted yourself, outside your agent', onclick: () => confirmApplied(p, true) }, 'Confirm applied'),
+        // The submit is approved only at the end of the Application preview, after every field.
+        h('a', { class: 'btn primary', 'data-key': 'a', href: previewHash(p.id) },
+          icon('eye'), a.kind === 'approved' ? 'Submit approved' : 'Review and submit')));
+    } else if (st === 'tailored') {
+      inner.append(h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn primary', onclick: () => confirmApplied(p, false) }, icon('plane'), 'Confirm applied')));
     } else {
       inner.append(h('div', { class: 'status' }, `Status: ${st}`));
     }
@@ -1376,39 +2077,51 @@
     const skip = decision === 'skipped';
     const res = await ask({
       title: skip ? 'Skip posting' : 'Approve posting',
-      message: skip ? 'The reason is stored in the record so the career agent stops surfacing similar postings.' : 'Optional note. It goes into ruling.reason; your agent can read it.',
-      field: { placeholder: skip ? 'Why skip? One line.' : 'Note for your agent (optional)', required: skip },
+      message: skip ? 'The reason is stored in the record so your agent stops surfacing similar postings.' : 'Optional note. It goes into ruling.reason; the tailoring step reads it.',
+      field: { placeholder: skip ? 'Why skip? One line.' : 'Note for the tailoring step (optional)', required: skip },
       confirm: skip ? 'Skip' : 'Approve', danger: skip,
     });
     if (!res.ok) return;
+    const inToday = S.route.tab === 'today' && S.route.id === p.id;
     try {
       const rec = await api(`/postings/${encodeURIComponent(p.id)}/ruling`, { method: 'POST', body: { decision, reason: res.value || null, by: BY } });
       upsertPosting(rec);
       toast(skip ? `Skipped: ${p.title}` : `Approved: ${p.title}`);
-      if (S.route.tab === 'today') {
-        const ordered = todayItems(), index = ordered.findIndex(it=>it.record.id===p.id);
-        const next = [...ordered.slice(index+1),...ordered.slice(0,index)].find(it=>openForBatch(it.record));
-        go(next ? '#/today/'+encodeURIComponent(next.record.id) : '#/today');
+      // Clearing a batch: open the next open item, so the batch is worked through without going back to the list.
+      if (inToday && S.route.id === p.id) {
+        const next = nextOpenAfter(p.id);
+        if (next) { render({ data: true }); return go(todayHash(next)); }
+        if (todayItems().length) toast('Batch cleared. Ask your agent for the next batch.');
       }
       render({ data: true });
     } catch (e) { toast(e.message, 'error'); }
   }
 
-  async function confirmApplied(p) {
-    const result=await ask({title:'Confirm this application was sent?',message:'Only after you submit it yourself. Your agent verifies the confirmation in the existing tab; this never presses Submit.',confirm:'Confirm applied'});
-    if(!result.ok)return;
-    try { upsertPosting(await api('/postings/'+encodeURIComponent(p.id)+'/confirm',{method:'POST',body:{by:BY}}));render({data:true,detail:true}); }
-    catch(e){toast(e.message,'error');}
+  async function confirmApplied(p, ready) {
+    const res = await ask({
+      title: 'Mark as applied?',
+      message: ready ? 'Only for an application you already submitted yourself. Your agent will not press Submit.' : 'Only do this after the application is actually submitted on the company site.',
+      confirm: 'Confirm applied',
+    });
+    if (!res.ok) return;
+    try {
+      upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/applied`, { method: 'POST', body: { by: BY } }));
+      toast('Marked as applied');
+      render({ data: true });
+    } catch (e) { toast(e.message, 'error'); }
   }
 
-  async function approveSubmit(p, displayedDigest) {
-    const res = await ask({ title: `Submit the application to ${p.company}?`, message: 'Your agent will press Submit.', confirm: 'Approve submit' });
+  // Only the Application preview calls this, from its button at the end of the form (user, 2026-11-01).
+  async function approveSubmit(p, doc) {
+    const res = await ask({ title: `Submit ${p.title} at ${p.company}?`, message: "I'll submit it and tell you.", confirm: 'Approve submit' });
     if (!res.ok) return;
     S.busy = true;
     try {
-      upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`, { method: 'POST', body: { by: BY, fill_digest: displayedDigest } }));
+      // The coordinator may ask the submit as a question too (applies_to.approve_submit); answering it is the same
+      // approval through the same gate, and the answer reaches the session like any other.
+      upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`, { method: 'POST', body: { by: BY, from: 'preview', fill_digest: doc.fill_digest } }));
       S.reviews.delete(p.id);
-      toast('Submit approval saved. Coordinator delivery is recorded locally.');
+      toast('Submit approved. Your agent submits it and tells you.');
     } catch (e) {
       const missing = e.data && Array.isArray(e.data.missing) && e.data.missing.length ? e.data.missing.join('; ') : e.message;
       toast(`Not approved: ${missing}`, 'error', 9000);
@@ -1420,13 +2133,14 @@
   }
 
   // ---------- questions ----------
+  // A question is one thread (user ruling, 2026-10-20). Records with `thread` carry the conversation; older records
   // are read as a chain (`follow_up_of` / `superseded_by`) plus their `events`, so both shapes render the same way.
   const TOPICS = [
     ['application', 'Applications', 'plane'], ['profile', 'Profile', 'person'], ['site', 'Website', 'globe'],
     ['github', 'GitHub', 'code'], ['referral', 'Referrals', 'people'], ['other', 'Other', 'question'],
   ];
   const topicOf = (q) => TOPICS.find((t) => t[0] === q.topic) || TOPICS[5];
-  const KIND_ICON = { choice: 'list', multiselect:'list', yesno: 'checkCircle', text: 'bubble', confirm: 'seal' };
+  const KIND_ICON = { multiselect: 'list', choice: 'list', yesno: 'checkCircle', text: 'bubble', confirm: 'seal' };
   const kindOf = (q) => (q && q.kind in KIND_ICON ? q.kind : 'text');
   const answeredByComment = (q) => q.needs_reading === true && q.answer == null;
 
@@ -1469,7 +2183,7 @@
       const notes = Array.isArray(q.notes) ? q.notes.filter((n) => n && str(n.text)) : [];
       for (const n of notes) out.push({ role: 'user', at: n.at, by: n.by, answer: n.with_answer || null, note: n.text });
       if (q.answer != null && !notes.some((n) => n.with_answer === q.answer)) {
-        out.push({ role: 'user', at: q.answered_at, by: q.answer_source, answer: String(q.answer), note: null });
+        out.push({ role: 'user', at: q.answered_at, by: q.answered_by, answer: String(q.answer), note: null });
       }
       if (!notes.length && q.answer == null && str(q.note)) out.push({ role: 'user', at: q.note_at, by: q.note_by, answer: null, note: q.note });
     }
@@ -1510,7 +2224,7 @@
   }
 
   function whoAsked(by) {
-    if (by === 'career agent') return 'The career agent';
+    if (by === 'career') return 'Your agent';
     if (by === 'session' || !str(by)) return 'A session';
     return by.startsWith('agent:') ? 'Agent ' + by.slice(6) : by;
   }
@@ -1525,10 +2239,24 @@
   function renderQuestionList(pane) {
     const state = loadState('questions', 'questions');
     if (state) return pane.replaceChildren(state);
+    const hidden = questionsShownAsRows();
     const shown = visibleQuestions();
-    const open = shown.filter((q) => q.status === 'open');
+    const open = shown.filter((q) => q.status === 'open' && !hidden.has(q.id));
     const closed = shown.filter((q) => q.status !== 'open');
-    const out = [];
+    const filled = readyList(S.postings);
+    const out = answerSection(filled.filter(p => !p.review_summary?.questions?.length));
+    if (!shown.length && !filled.length) {
+      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No questions'), 'Nothing from your agent is waiting on you.'));
+    } else if (!open.length && !S.postings.some(waitsOnUser)) {
+      out.push(h('div', { class: 'card muted hstack', style: 'margin-top:12px' }, icon('checkCircle', 'inline-icon'), 'Nothing is waiting on you.'));
+    }
+    for (const [key, title, ic] of TOPICS) {
+      const rows = open.filter((q) => topicOf(q)[0] === key);
+      if (!rows.length) continue;
+      out.push(h('div', { class: 'sec-head' }, icon(ic), `${title} · ${rows.length}`),
+        h('div', { class: 'group' }, rows.map((q) => questionRow(q, false))));
+    }
+    out.push(...submitAndHoldSections(filled));
     const answers = h('div');
     out.push(h('details', null, h('summary', {onclick:async()=>{
       try {
@@ -1543,25 +2271,7 @@
         }));
       }catch(e){answers.textContent=e.message;}
     }},'Saved answers'),answers));
-    const savedAnswers = out.pop();
-    const pendingApplications = S.postings.some(p=>!p.application && p.review_summary);
-    if (!shown.length && !pendingApplications) {
-      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No questions'), 'Nothing from the career agent is waiting on you.'));
-    } else if (!open.length && !pendingApplications) {
-      out.push(h('div', { class: 'card muted hstack', style: 'margin-top:12px' }, icon('checkCircle', 'inline-icon'), 'Nothing is waiting on you.'));
-    }
-    for (const [key, title, ic] of TOPICS) {
-      const rows = open.filter((q) => topicOf(q)[0] === key);
-      if (!rows.length) continue;
-      out.push(h('div', { class: 'sec-head' }, icon(ic), `${title} · ${rows.length}`),
-        h('div', { class: 'group' }, rows.map((q) => questionRow(q, false))));
-    }
-    for(const [action,title] of [['answer','Application replies'],['submit','Ready to submit'],['hold','On hold']]) {
-      const rows=S.postings.filter(p=>!p.application&&p.review_summary?.action===action && (action!=='answer' || !p.review_summary.questions?.length));
-      if(rows.length)out.push(h('div',{class:'sec-head'},title),h('div',{class:'group'},...rows.map(p=>h('div',null,
-        h('a',{class:'row',href:postingHash(p.id),'data-id':p.id},h('span',null,h('strong',null,p.title),h('p',null,p.company+' · '+p.review_summary.why))),refButton(p)))));
-    }
-    out.push(savedAnswers);
+
     if (closed.length) {
       const toggle = h('button', { type: 'button', class: 'company answered-toggle', 'aria-expanded': String(S.showAnswered),
         onclick: () => { S.showAnswered = !S.showAnswered; renderQuestionList(pane); markCurrent(pane); const t = $('.answered-toggle', pane); if (t) t.focus(); },
@@ -1589,13 +2299,13 @@
       const u = c.turns.filter((t) => t.role === 'user').pop();
       sub = u ? 'You: ' + [u.answer, u.note].filter(Boolean).join(' · ') : 'Answered';
     }
-    const row = h('a', { class: `row ${closedRow ? 'indent' : ''}`, href: questionHash(q.id), 'data-id': q.id },
+    const href = isOpen && submitTarget(q) ? previewHash(submitTarget(q)) : questionHash(q.id);
+    return h('a', { class: `row ${closedRow ? 'indent' : ''}`, href, 'data-id': q.id },
       h('span', { style: 'margin-top:2px;' + (isOpen ? 'color:var(--accent)' : 'color:var(--fg3)') }, icon(KIND_ICON[kindOf(c.latestAsk)], 'kind')),
       h('span', { class: 'body' },
         h('span', { class: 'title', style: isOpen ? '' : 'font-weight:400' }, q.title),
         h('span', { class: 'clamp2' }, sub),
         meta ? h('span', { class: 'meta' }, meta) : null));
-    return h('div',{class:'posting-row-wrap'},row,questionRefButton(q));
   }
 
   function draftOf(id) {
@@ -1605,18 +2315,19 @@
 
   function effectLine(q, kind) {
     const to = q.applies_to || {};
-    if (to.setup_object) return `Confirm or edit your ${to.setup_object}; it is saved immediately after validation.`;
-    if (to.setting) return `Your answer sets ${to.setting}.`;
     if (to.profile_key) return `Your answer is written to profile.yml (${to.profile_key}).`;
     if (to.form_question) return kind === 'confirm' ? `Confirming makes this text the form's answer to “${to.form_question}”.` : `Your answer becomes the form's answer to “${to.form_question}”.`;
-    if (to.ruling === 'approve') return 'Yes approves this posting, the same as Approve in the Inbox. No changes nothing.';
-    return 'Your answer is kept with the question for the career agent to act on.';
+    if (to.ruling === 'approve') return 'Yes approves this posting, the same as Approve in Listings. No changes nothing.';
+    return 'Your answer is kept with the question for your agent to act on.';
   }
 
   function renderQuestionDetail(pane, id) {
     if (!id) {
-      const n = visibleQuestions().filter((q) => q.status === 'open').length;
-      return pane.replaceChildren(h('div', { class: 'placeholder' }, S.loaded.questions ? (n ? `Pick a question. ${n} open.` : 'Nothing is waiting on you.') : ''));
+      const hidden = questionsShownAsRows();
+      const n = visibleQuestions().filter((q) => q.status === 'open' && !hidden.has(q.id)).length;
+      const k = S.postings.filter((p) => ACTION_OF(p) === 'submit').length;
+      const parts = [k ? `${k} ready to submit` : null, n ? `${n} open ${n === 1 ? 'question' : 'questions'}` : null].filter(Boolean);
+      return pane.replaceChildren(h('div', { class: 'placeholder' }, S.loaded.questions ? (parts.length ? `${parts.join(', ')}.` : 'Nothing is waiting on you.') : ''));
     }
     const q = S.qById.get(id);
     if (!q) {
@@ -1633,17 +2344,16 @@
       h('div', null, backButton('#/questions', 'Questions'),
         h('div', { class: 'chips' }, h('span', { class: 'chip' }, icon(topic[2]), topic[1]),
           !isOpen ? h('span', { class: `chip ${q.status === 'dismissed' ? '' : 'green'}` }, icon(q.status === 'dismissed' ? 'x' : 'checkCircle'), q.status === 'dismissed' ? 'Dismissed' : 'Answered') : null),
-        h('h1', { class: 'd-title', style: 'margin-top:8px' }, q.title),questionRefButton(q)),
+        h('h1', { class: 'd-title', style: 'margin-top:8px' }, q.title), copyRef(questionRef(q), 'inline')),
       pid ? postingLinkCard(pid) : null,
       threadView(q, c, d, !controls),
-      controls ? answerPanel(q, c, d) : resultPanel(q, c, d),
-      q.applies_to?.form_question && pid ? h('button',{type:'button',class:'btn',onclick:async()=>{
-        const doc=await loadReview(S.byId.get(pid)); S.reviews.set(pid,{key:reviewKey(S.byId.get(pid)),data:doc});
-        history.replaceState(null,'',postingHash(pid));render({detail:true});
-        const field=[...document.querySelectorAll('.preview-field')].find(el=>el.dataset.name===q.applies_to.form_question);
-        const edit=field && [...field.querySelectorAll('button')].find(button=>button.textContent==='Edit');if(edit)edit.click();
-      }},'Edit it myself'):null,
-      composer(q, c, d));
+      // A submit question is answered only at the end of the Application preview, after every field.
+      submitTarget(q) && isOpen ? h('div', { class: 'card' },
+        h('div', { class: 'small muted' }, 'See every field as the employer will receive it, then approve the submit at the end.'),
+        h('a', { class: 'btn primary', href: previewHash(submitTarget(q)) }, icon('eye'), 'Open the application preview'))
+        : (controls ? answerPanel(q, c, d) : resultPanel(q, c, d)),
+      isOpen && reviewBoxOf(q) ? h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: () => editFromQuestion(q) }, icon('pencil'), 'Edit it myself')) : null,
+      submitTarget(q) && isOpen ? null : composer(q, c, d));
     pane.replaceChildren(inner);
   }
 
@@ -1673,6 +2383,7 @@
     return box;
   }
 
+  const CTX_FOLDABLE = 1500;     // characters; below this a context has no fold control at all
   function askBubble(q, t, d, i, latest) {
     const kind = kindOf(t);
     const ctxKey = `${i}|${t.at || ''}`;
@@ -1680,12 +2391,14 @@
     if (t.context) {
       // a confirm context is the proposed answer itself, so it is never split into commands
       const parts = kind === 'confirm' ? [h('div', { class: 'pre' }, linkify(t.context))] : richText(t.context);
-      const long = t.context.length > 1500 && !parts.some((n) => n.classList.contains('cmd'));
-      const open = !long || d.ctxOpen[ctxKey] !== false;
+      // Drafted essays live here: always shown in full at first. Only a very long one offers "Show less", which the
+      // user chooses; nothing folds on its own.
+      const long = t.context.length > CTX_FOLDABLE && !parts.some((n) => n.classList.contains('cmd'));
+      const open = !long || !d.ctxOpen[ctxKey];
       ctx = h('div', { class: 'bubble-ctx' },
         h('div', { class: 'ctx-head' }, kind === 'confirm' ? 'Proposed answer' : 'Context'),
         h('div', { class: 'ctx-body', style: open ? '' : 'max-height:9.5em;overflow:hidden' }, parts),
-        long ? h('button', { type: 'button', class: 'btn link', onclick: () => { d.ctxOpen[ctxKey] = !open; render({ detail: true }); } }, open ? 'Show less' : 'Show more') : null);
+        long ? h('button', { type: 'button', class: 'btn link', onclick: () => { d.ctxOpen[ctxKey] = !d.ctxOpen[ctxKey]; render({ detail: true }); } }, open ? 'Show less' : 'Show more') : null);
     }
     return h('div', { class: `turn ask ${latest ? 'latest' : ''}` },
       h('div', { class: 'turn-meta' }, whoAsked(t.by), t.at ? ` · ${turnTime(t.at)}` : ''),
@@ -1723,34 +2436,33 @@
       panel.append(h('div', { class: 'btn-row stack-narrow' },
         h('button', { type: 'button', class: 'btn primary', 'data-key': 'y', onclick: () => sendAnswer(c.target, 'Yes') }, icon('check'), 'Yes ', kbd('y')),
         h('button', { type: 'button', class: 'btn', 'data-key': 'n', onclick: () => sendAnswer(c.target, 'No') }, icon('x'), 'No ', kbd('n'))));
-    } else if (kind === 'choice') {
-      const opts = arr(ask.options);
-      const send = h('button', { type: 'button', class: 'btn primary', disabled: !d.choice, onclick: () => d.choice && sendAnswer(c.target, d.choice) }, 'Send');
-      panel.append(h('div', { class: 'options', role: 'group', 'aria-label': 'Options' }, opts.map((o) => h('button', {
-        type: 'button', class: 'opt', 'aria-pressed': String(d.choice === o), 'data-label': o,
+    } else if (kind === 'choice' || kind === 'multiselect') {
+      const opts = arr(ask.options), multi = kind === 'multiselect';
+      d.selections ||= [];
+      const selected = o => multi ? d.selections.includes(o) : d.choice === o;
+      const chosen = () => multi ? opts.filter(selected).join('; ') : d.choice;
+      const send = h('button', { type: 'button', class: 'btn primary', disabled: !chosen(), onclick: () => chosen() && sendAnswer(c.target, chosen()) }, multi ? 'Save choices' : 'Send');
+      panel.append(h('div', { class: 'options', role: 'group', 'aria-label': multi ? 'Choose all that apply' : 'Options' }, opts.map((o) => h('button', {
+        type: 'button', class: 'opt', 'aria-pressed': String(selected(o)), 'data-label': o,
         onclick: (e) => {
-          d.choice = o;
-          for (const b of $$('.opt', e.currentTarget.parentNode)) { const sel = b === e.currentTarget; b.setAttribute('aria-pressed', String(sel)); b.replaceChildren(sel ? icon('check') : '', b.dataset.label); }
-          send.disabled = false;
+          if (multi) d.selections = selected(o) ? d.selections.filter(v => v !== o) : [...d.selections,o];
+          else d.choice = o;
+          for (const b of $$('.opt', e.currentTarget.parentNode)) { const sel = selected(b.dataset.label); b.setAttribute('aria-pressed', String(sel)); b.replaceChildren(sel ? icon('check') : '', b.dataset.label); }
+          send.disabled = !chosen();
         },
-      }, d.choice === o ? icon('check') : null, o))), h('div', { class: 'btn-row' }, send));
-    } else if (kind === 'multiselect') {
-      const opts=arr(ask.options);d.selections ||= [];
-      const send=h('button',{type:'button',class:'btn primary',disabled:!d.selections.length,onclick:()=>sendAnswer(c.target,opts.filter(o=>d.selections.includes(o)).join('; '))},'Save choices');
-      panel.append(h('div',{class:'options',role:'group','aria-label':'Choose all that apply'},opts.map(o=>h('label',null,
-        h('input',{type:'checkbox',checked:d.selections.includes(o),onchange:e=>{d.selections=e.target.checked?[...d.selections,o]:d.selections.filter(v=>v!==o);send.disabled=!d.selections.length;}}),o))),send);
+      }, selected(o) ? icon('check') : null, o))), h('div', { class: 'btn-row' }, send));
     } else if (kind === 'confirm') {
       if (d.editing) {
         const ta = h('textarea', { class: 'answer-field', rows: 5, 'aria-label': 'Edit the answer' });
         ta.value = d.draft;
-        const send = h('button', { type: 'button', class: 'btn primary', disabled: !d.draft.trim(), onclick: () => sendAnswer(c.target, d.draft) }, icon('plane'), 'Use my text');
+        const send = h('button', { type: 'button', class: 'btn primary', disabled: !d.draft.trim(), onclick: () => sendAnswer(c.target, d.draft) }, icon('plane'), 'Send the edited answer');
         ta.addEventListener('input', () => { d.draft = ta.value; send.disabled = !ta.value.trim(); });
-        ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && ta.value.trim()) { e.preventDefault(); sendAnswer(c.target, ta.value); } });
+        ta.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); if (ta.value.trim()) sendAnswer(c.target, ta.value); } });
         panel.append(ta, h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: () => { d.editing = false; render({ detail: true }); } }, 'Cancel edit'), send));
       } else {
         panel.append(h('div', { class: 'btn-row stack-narrow' },
           h('button', { type: 'button', class: 'btn primary', 'data-key': 'y', onclick: () => sendAnswer(c.target, 'Confirmed') }, icon('seal'), 'Confirm ', kbd('y')),
-          h('button', { type: 'button', class: 'btn', onclick: () => { d.draft = ask.context || ''; d.editing = true; render({ detail: true }); focusField('.answer-field'); } }, icon('pencil'), 'Edit')));
+          h('button', { type: 'button', class: 'btn', onclick: () => { d.draft = ask.context || ''; d.editing = true; render({ detail: true }); focusField('.answer-field'); } }, icon('pencil'), 'Edit first')));
       }
     } else {
       panel.append(h('div', { class: 'small muted' }, 'Write your answer in the box below.'));
@@ -1798,9 +2510,9 @@
     const btn = h('button', { type: 'button', class: 'btn primary', disabled: !d.comment.trim(), onclick: send }, icon('plane'), label);
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 320) + 'px'; };
     ta.addEventListener('input', () => { d.comment = ta.value; btn.disabled = !ta.value.trim(); grow(); });
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && ta.value.trim()) { e.preventDefault(); send(); } });
+    ta.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); if (ta.value.trim()) send(); } });
     setTimeout(grow, 0);
-    const hint = 'Enter sends. Shift+Enter starts a new line.';
+    const hint = [textAnswer ? null : open ? 'Goes with the answer you pick above, or alone.' : 'Your answer stays as it is.', enterHint()].filter(Boolean).join(' ');
     return h('div', { class: `composer ${S.busy ? 'busy' : ''}` }, ta,
       h('div', { class: 'composer-foot' }, h('span', { class: 'hint' }, kbd('c'), ' ', hint), btn));
   }
@@ -1864,15 +2576,13 @@
   function parsePairing(text) {
     const t = String(text || '').trim();
     if (!t) return null;
-    if (/^careerapp:/i.test(t) || /[?&]token=/.test(t)) {
+    if (/^careerapp:/i.test(t)) {
       try {
-        const code = new URL(t).searchParams.get('code');
-        if (code && /^[A-Za-z0-9_.~-]{16,200}$/.test(code)) return { code };
-      } catch { /* legacy input below */ }
-      let token = null;
-      try { token = new URL(t).searchParams.get('token'); } catch { /* fall back to the regex */ }
-      if (!token) { const m = /[?&]token=([^&\s#]+)/.exec(t); token = m ? decodeURIComponent(m[1]) : null; }
-      return token && /^[A-Za-z0-9_.~-]{16,200}$/.test(token) ? { token } : null;
+        const u = new URL(t), code = u.searchParams.get('code');
+        if (u.searchParams.has('token')) return null;
+        if (u.hostname === 'pair' && code && /^[A-Za-z0-9_.~-]{16,200}$/.test(code)) return { code };
+      } catch { return null; }
+      return null;
     }
     return /^[A-Za-z0-9_.~-]{16,200}$/.test(t) ? { token: t } : null;
   }
@@ -1937,7 +2647,7 @@
       h('div', { class: 'card' },
         h('h2', null, paired ? 'Pair again' : 'Paste the pairing link'),
         h('ol', { class: 'steps' },
-          h('li', null, 'On the Mac or Linux machine, in ', h('code', null, 'your career workspace'), ', run ', h('code', null, '.venv/bin/python tools/serve.py --pair-tailnet'), '.'),
+          h('li', null, 'On the server, in ', h('code', null, 'your career workspace'), ', run ', h('code', null, '.venv/bin/python tools/serve.py --pair-tailnet'), '.'),
           h('li', null, 'Copy the ', h('code', null, 'careerapp://pair?…'), ' link with its one-time code.'),
           h('li', null, 'Paste it here and press Pair.')),
         ta, status,
@@ -1952,7 +2662,6 @@
     if(paired)main.append(notifications,roles);
   }
 
-  // ---------- keyboard ----------
   async function renderRoleSettings(box) {
     try {
       const settings=await api('/settings');
@@ -1984,6 +2693,7 @@
     }catch(e){box.textContent=e.message;}
   }
 
+  // ---------- keyboard ----------
   function moveRow(delta) {
     const pane = $('.pane-list');
     if (!pane) return;
@@ -1998,7 +2708,7 @@
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || $('#dialog').open || $('#viewer').open || $('#viewer').open) return;
+    if (e.defaultPrevented || $('#dialog').open || $('#viewer').open) return;
     const t = e.target;
     const typing = t instanceof Element && t.closest('input, textarea, select, [contenteditable="true"]');
     if (typing) {
@@ -2020,20 +2730,27 @@
       case 'c': { const c = $('.pane-detail .comment-field'); if (c) { e.preventDefault(); c.focus(); } break; }
       case 'a': case 's': case 'y': case 'n': detailKey(e.key); break;
       case 'Escape':
-        if (S.route.application) {e.preventDefault();go(S.previewBack || '#/questions');}
-        else if (S.route.id) { e.preventDefault(); go('#/'+S.route.tab); }
+        if (S.route.tab === 'preview') { e.preventDefault(); go(S.previewBack || '#/questions'); }
+        else if (S.route.id) { e.preventDefault(); go(listHash()); }
         break;
       default: break;
     }
   });
 
+  // ---------- chat: the round button at the bottom right ----------
+  // One ongoing thread with the coordinating agent session (tools/career.py chat, GET/POST /chat). A message is stored on
+  // the server, posted to the session and optionally copied to the dedicated career WhatsApp group; replies come back here on the next poll.
+  // Unread = agent messages newer than the highest one this browser has shown with the panel open.
   const CHAT_SEEN_KEY = 'careerapp.chat.seen';
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
   const C = { messages: [], last: 0, loaded: false, open: false, sending: false, error: null, timer: null, seen: readSeen() };
 
-  function readSeen() { try { return JSON.parse(localStorage.getItem(CHAT_SEEN_KEY) || '{}')[S.token.slice(-12)] || 0; } catch { return 0; } }
-  function saveSeen(n) { C.seen = n; try { localStorage.setItem(CHAT_SEEN_KEY, JSON.stringify({[S.token.slice(-12)]:n})); } catch { /* storage blocked */ } }
-  const chatReady = () => !!S.token && !S.authRefused;
+  function readSeen() { try { return parseInt(localStorage.getItem(CHAT_SEEN_KEY + ':' + S.token.slice(-12)) || '0', 10) || 0; } catch { return 0; } }
+  function saveSeen(n) { C.seen = n; try { localStorage.setItem(CHAT_SEEN_KEY + ':' + S.token.slice(-12), String(n)); } catch { /* storage blocked */ } }
+  const chatReady = () => {
+    if (C.context !== S.token) { C.context = S.token;C.messages = [];C.last = 0;C.loaded = false;C.seen = readSeen();C.notifications = null; }
+    return !!S.token && !S.authRefused;
+  };
   const chatUnread = () => C.messages.filter((m) => m.from === 'agent' && m.n > C.seen).length;
 
   function chatBuild() {
@@ -2044,7 +2761,7 @@
     const panel = h('section', { class: 'chat-panel', id: 'chat-panel', role: 'dialog', 'aria-label': 'Ask your agent', hidden: true },
       h('header', { class: 'chat-head' },
         h('div', { class: 'chat-title' }, h('div', { class: 't' }, 'Ask your agent'),
-          h('div', { class: 's' }, 'One ongoing thread with your agent.')),
+          h('div', { class: 's' }, 'Goes to your agent. Optional WhatsApp copies go only to your career group.')),
         h('button', { type: 'button', class: 'icon-btn', id: 'chat-close', 'aria-label': 'Close chat', title: 'Close (Esc)' }, icon('x'))),
       h('div', { class: 'chat-body', id: 'chat-body', 'aria-live': 'polite' }),
       h('div', { class: 'chat-attach', id: 'chat-attach', hidden: true }),
@@ -2058,7 +2775,7 @@
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; };
     ta.addEventListener('input', () => { send.disabled = C.sending || !ta.value.trim(); grow(); });
     ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!send.disabled) chatSend(); }
+      if (sendKey(e)) { e.preventDefault(); if (!send.disabled) chatSend(); }
     });
     send.addEventListener('click', chatSend);
     panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatToggle(false); } });
@@ -2073,14 +2790,14 @@
     if (!open) return;
     const search = h('input', { class: 'text', type: 'search', placeholder: 'Company or title', 'aria-label': 'Find a job' });
     const list = h('div', { class: 'chat-attach-list' });
-    const rank = (p) => (['answer','submit'].includes(p.review_summary?.action) ? 0 : p.review_summary ? 1 : p.application ? 2 : ['approved', 'tailored'].includes(p.status) ? 3 : 4);
+    const rank = (p) => (waitsOnUser(p) ? 0 : ACTION_OF(p) ? 1 : p.application ? 2 : ['approved', 'tailored'].includes(p.status) ? 3 : 4);
     const fill = () => {
       const q = search.value.trim().toLowerCase();
       const rows = S.postings.filter((p) => p.status !== 'variant' && (!q || `${p.company} ${p.title}`.toLowerCase().includes(q)))
         .sort((a, b) => rank(a) - rank(b) || cmp(a.company, b.company)).slice(0, 25);
       list.replaceChildren(...(rows.length ? rows.map((p) => h('button', { type: 'button', class: 'chat-attach-row', onclick: () => {
         const ta = $('#chat-input');
-        const ref = (p.ref || 'job: '+p.id+' · '+p.company+' · '+p.title);
+        const ref = jobRef(p);
         ta.value = ta.value.trim() ? `${ta.value.replace(/\s+$/, '')}\n${ref}\n` : `${ref}\n`;
         ta.dispatchEvent(new Event('input'));
         chatAttachToggle(false);
@@ -2097,10 +2814,6 @@
   function chatChrome() {
     const fab = $('#chat-fab');
     if (!fab) return;
-    if (C.context !== S.token) {
-      C.context = S.token; C.messages = []; C.last = 0; C.loaded = false; C.seen = readSeen(); C.notifications = null;
-      $('#chat-input').value = ''; $('#chat-send').disabled = true; chatAttachToggle(false);
-    }
     const ready = chatReady();
     fab.hidden = !ready;
     if (!ready && C.open) chatToggle(false);
@@ -2152,20 +2865,18 @@
   }
 
   async function chatPoll() {
-    if (!chatReady() || S.blockedUntil > Date.now() || C.polling) return;
-    C.polling = true;
+    if (!chatReady() || S.blockedUntil > Date.now()) return;
     try {
       const r = await api('/chat' + (C.last ? `?since=${C.last}` : ''));
-      const added = chatMerge(r);
+      const added = chatMerge(Array.isArray(r) ? r : r && r.messages);
       C.loaded = true;
       C.error = null;
-      C.notifications = await api('/notifications');
+      try { C.notifications = await api('/notifications'); } catch { /* Optional notification diagnostics. */ }
       if (added || C.open) chatRender(added);
     } catch (e) {
       C.error = e.message;
       if (C.open) chatRender(false);
     }
-    C.polling = false;
     chatChrome();
   }
 
@@ -2201,7 +2912,7 @@
 
   function chatRender(scroll) {
     const body = $('#chat-body');
-    if (!body || !C.open || document.visibilityState!=='visible') return;
+    if (!body || !C.open) return;
     const nearEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
     const kids = [];
     if (!C.loaded && !C.error) kids.push(h('div', { class: 'chat-empty' }, 'Loading…'));
@@ -2213,10 +2924,9 @@
       const mine = m.from === 'user';
       kids.push(h('div', { class: `turn ${mine ? 'user' : 'ask latest'}`, 'data-n': m.n },
         h('div', { class: 'bubble pre' }, String(m.text || '')),
-        h('div', { class: 'turn-meta' }, [mine ? 'You' : 'Your agent', chatWhen(m.at)].filter(Boolean).join(' · ')),
-        m.delivery_error ? h('div',{class:'warn-line small'},'Saved; agent delivery failed: '+m.delivery_error.error) : null));
+        m.delivery_error ? h('div',{class:'warn-line small'},'Saved; agent delivery failed: '+m.delivery_error.error) : null,
+        h('div', { class: 'turn-meta' }, [mine ? 'You' : 'Agent', chatWhen(m.at)].filter(Boolean).join(' · '))));
     }
-    for (const notice of C.notifications?.messages || []) if(notice.kind!=='chat') kids.push(h('div',{class:'chat-notice small muted'},notice.message));
     for (const issue of C.notifications?.issues || []) kids.push(h('div',{class:'warn-line small'},'WhatsApp: '+issue));
     if (C.error) kids.push(h('div', { class: 'warn-line small' }, icon('alert'), C.error));
     body.replaceChildren(...kids);
@@ -2225,12 +2935,6 @@
     if (top > C.seen) saveSeen(top);
   }
 
-
-  document.addEventListener('click',event=>{
-    const link=event.target.closest?.('a[href^="#/application/"]');
-    if(link && !S.route.application) { S.previewBack=location.hash || '#/questions';S.previewOrigin=S.route.tab; }
-  });
-
   // ---------- boot ----------
   function boot() {
     $('#btn-refresh').append(icon('refresh'));
@@ -2238,40 +2942,35 @@
     $('#btn-pair').append(icon('gear'));
     $('#btn-refresh').addEventListener('click', () => refreshAll({ announce: true }));
     $('#btn-keys').addEventListener('click', showKeys);
-    chatBuild(); chatSchedule();
+    chatBuild();
+    chatSchedule();
     window.addEventListener('hashchange', () => render());
     WIDE.addEventListener('change', () => render({ data: true, detail: true }));
-    // Refresh foreground data and assets while preserving an open editor or draft.
-    let lastStamp, webStamp, polling=false;
-    const checkFresh=async()=>{
-      if(polling||document.visibilityState!=='visible'||!S.token||S.authRefused)return;
-      polling=true;
-      try{
-        const version=await api('/stamp');
-        const editing=document.activeElement?.matches('textarea,input,select') || $('#dialog').open || $('#viewer').open ||
-          !!document.querySelector('.field-editor:not([hidden]),details.application-comment[open]') || !!$('#chat-input')?.value ||
-          [...S.drafts.values()].some(d=>d.comment || d.draft || d.editing);
-        if(webStamp && version.web!==webStamp && !editing){location.reload();return;}
-        if(!editing && (lastStamp!==version.stamp || webStamp!==version.web)){
-          if(await refreshAll()){lastStamp=version.stamp;webStamp=version.web;}
-        }
-      }catch{/* Api's auth gate retains refusals; transport failures are checked at the next poll. */}
-      finally{polling=false;}
-    };
-    const back=()=>{if(document.visibilityState==='visible'){checkFresh();chatPoll();}};
-    document.addEventListener('visibilitychange',back);
-    window.addEventListener('focus',back);
-    window.addEventListener('pageshow',event=>{if(event.persisted)back();});
-    $('#dialog').addEventListener('close',checkFresh);
-    $('#viewer').addEventListener('close',checkFresh);
-    setInterval(checkFresh,4000);
+    // Stay current without a manual refresh: on return to the tab, and every two minutes while it is visible.
+    // Stopped while hidden: checkFresh and chatPoll return at once. Coming back looks straight away.
+    const back = () => { if (document.visibilityState === 'visible') { checkFresh(); chatPoll(); } };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('focus', back);
+    window.addEventListener('pageshow', (e) => { if (e.persisted) back(); });
+    setInterval(() => checkFresh(), POLL_MS);
+    // A dialog closing or a text box losing focus is when held-back work can land.
+    $('#dialog').addEventListener('close', () => setTimeout(settle, 0));
+    $('#viewer').addEventListener('close', () => setTimeout(settle, 0));
+    document.addEventListener('focusout', () => setTimeout(settle, 0));
     const opening = location.hash.match(/^#\/open\/([A-Za-z0-9_-]+)$/);
     if (opening) return openWithCode(opening[1]);
+    if (S.token) { render(); refreshAll(); return; }
     render();
-    if (S.token) refreshAll();
   }
 
-  // `career.py open` hands this page a one-time code; trade it for the token so nothing is pasted.
+  // Dismiss lives in the question detail; wire it from a delegated listener so the result card stays simple.
+  document.addEventListener('click', (e) => {
+    const b = e.target instanceof Element && e.target.closest('[data-dismiss]');
+    if (!b) return;
+    const q = S.qById.get(b.getAttribute('data-dismiss'));
+    if (q) dismissQuestion(q);
+  });
+
   async function openWithCode(code) {
     history.replaceState(null, '', location.pathname + '#/today');
     try {
@@ -2286,19 +2985,11 @@
         toast('This link has expired. Run career open again.', 'error');
       }
     } catch {
-      toast('Could not reach the career server.', 'error');
+      toast('Could not reach your agent server.', 'error');
     }
     render();
     if (S.token) refreshAll();
   }
-
-  // Dismiss lives in the question detail; wire it from a delegated listener so the result card stays simple.
-  document.addEventListener('click', (e) => {
-    const b = e.target instanceof Element && e.target.closest('[data-dismiss]');
-    if (!b) return;
-    const q = S.qById.get(b.getAttribute('data-dismiss'));
-    if (q) dismissQuestion(q);
-  });
 
   boot();
 })();

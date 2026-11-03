@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// A shell command for the user to run (an ask's `command`, or one found in a context): monospace, with Copy
-/// (UIPasteboard; Universal Clipboard carries it to the Mac) and Share (AirDrop or Messages to the Mac).
+/// (UIPasteboard; Universal Clipboard carries it to the server) and Share (AirDrop or Messages to the server).
 struct CommandBlock: View {
     let command: String
     @State private var copied = false
@@ -47,7 +47,7 @@ struct CommandBlock: View {
     }
 }
 
-/// Commands inside older context text (skills/jobs/reference.md "Commands"; same rule as workspace/web/app.js
+/// Commands inside older context text (data/questions/SCHEMA.md "Commands"; same rule as career/web/app.js
 /// `splitCommands`): a fenced ``` block, or a line starting with "$ " plus its backslash continuations. Display only.
 enum CommandText {
     enum Part: Hashable {
@@ -152,6 +152,36 @@ struct FitBadge: View {
     }
 }
 
+extension PayNormalized {
+    /// "$40-50/hr · ≈$83K-104K/yr" with a faint "≈" on the side the posting did not state.
+    var line: Text? {
+        guard let h = hourlyText, let y = yearlyText else { return nil }
+        let approx = Text(verbatim: "≈").foregroundStyle(.tertiary)
+        let none = Text(verbatim: "")
+        return Text("\(hourlyConverted ? approx : none)\(h) · \(yearlyConverted ? approx : none)\(y)")
+    }
+}
+
+/// Pay on a row: "$40-50/hr · ≈$83K-104K/yr" (SCHEMA.md "Pay"). Never wraps inside itself.
+struct PayChip: View {
+    let pay: PayNormalized
+
+    var body: some View {
+        if let line = pay.line {
+            line
+                .font(.caption)
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(Color(.tertiarySystemFill), in: Capsule())
+                .accessibilityLabel(pay.spoken)
+                .accessibilityIdentifier("row.pay")
+        }
+    }
+}
+
 struct StatusBadge: View {
     let status: String
 
@@ -247,6 +277,37 @@ struct ToastView: View {
 
 /// Small rounded capsule for a fit reason or flag. Neutral by default; `tint` colours the fill and glyph,
 /// the text stays primary so it keeps contrast in both appearances.
+/// `company_info.website` on a row: a small domain label ("apptronik.com"). A borderless Link takes its own tap inside
+/// a List row, so it opens Safari without opening the posting.
+struct WebsiteLink: View {
+    let url: URL
+
+    /// "apptronik.com" from "https://www.apptronik.com/"; Google Sites keeps its path, the host alone names no one.
+    static func name(_ url: URL) -> String {
+        var host = url.host() ?? url.absoluteString
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        if host == "sites.google.com" {
+            let path = url.path().hasSuffix("/") ? String(url.path().dropLast()) : url.path()
+            return host + path
+        }
+        return host
+    }
+
+    var body: some View {
+        let name = Self.name(url)
+        Link(destination: url) {
+            HStack(spacing: 3) {
+                Image(systemName: "globe").imageScale(.small)
+                Text(name).lineLimit(1).truncationMode(.middle)
+            }
+            .font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("\(name), company website")
+        .accessibilityIdentifier("row.website")
+    }
+}
+
 struct Chip: View {
     let text: String
     var tint: Color?
@@ -316,34 +377,62 @@ struct FlowLayout: Layout {
     }
 }
 
+// MARK: - Copy ref
 
-struct WebsiteLink: View {
-    let url: URL
-    static func name(_ url: URL) -> String {
-        let host = (url.host ?? url.absoluteString).replacingOccurrences(of:"www.",with:"")
-        return host == "sites.google.com" ? host + url.path : host
-    }
-    var body: some View {
-        Link(destination:url) { Label(Self.name(url),systemImage:"globe").font(.caption).lineLimit(1) }
-            .buttonStyle(.borderless).accessibilityLabel("Company website, "+Self.name(url))
-    }
-}
-struct PayChip: View {
-    let pay: PayNormalized
-    var body: some View {
-        Text(pay.label).font(.caption).monospacedDigit().lineLimit(1).padding(.horizontal,7).padding(.vertical,2)
-            .background(Color(.tertiarySystemFill),in:Capsule())
-    }
-}
 extension Posting {
-    var website: URL? {
-        guard let text = companyInfo?.website, let url = URL(string:text), ["https","http"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-        return url
+    /// One line that points your agent (terminal or app chat) at this posting.
+    var ref: String { "job: \(id) · \(company) · \(title)" }
+}
+
+extension Question {
+    var ref: String { "question: \(id) · \(title)" }
+}
+
+/// "Copy ref": copies a posting's or question's one-line reference so the user can paste it to your agent.
+struct CopyRefButton: View {
+    @Environment(AppStore.self) private var store
+    let text: String
+    /// Rows: the icon over a small label. Headers: icon and label side by side.
+    var stacked = true
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            store.flash(.info, "Copied")
+        } label: {
+            if stacked {
+                VStack(spacing: 2) {
+                    Image(systemName: "doc.on.doc").font(.footnote)
+                    Text("Copy ref").font(.system(size: 9, weight: .medium))
+                }
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 40, minHeight: 36)
+            } else {
+                Label("Copy ref", systemImage: "doc.on.doc").font(.caption.weight(.medium))
+            }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Copy ref")
+        .accessibilityHint(text)
     }
 }
-extension Question { var ref: String { "question: \(id) · \(title)" } }
+
 extension View {
+    /// Hardware keyboard: Return sends, Shift+Return is a new line. Presses on the on-screen keyboard never reach
+    /// onKeyPress, so there Return stays a new line and the Send button sends.
+    func returnSends(_ send: @escaping () -> Void) -> some View {
+        onKeyPress(keys: [.return], phases: .down) { press in
+            if press.modifiers.contains(.shift) { return .ignored }
+            send()
+            return .handled
+        }
+    }
+
+    /// A list row with its Copy ref button at the trailing edge.
     func withCopyRef(_ text: String) -> some View {
-        HStack(alignment:.top,spacing:6) { self.frame(maxWidth:.infinity,alignment:.leading);CopyRefButton(text:text) }
+        HStack(alignment: .top, spacing: 6) {
+            self.frame(maxWidth: .infinity, alignment: .leading)
+            CopyRefButton(text: text)
+        }
     }
 }

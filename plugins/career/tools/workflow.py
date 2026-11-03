@@ -18,7 +18,7 @@ from PIL import Image
 
 from integrations import Agents, OpenCLIBrowser, Text
 from field_policy import personal_control
-from answer_fields import profile_node, profile_value, phone_country, degree_answer, draft_supported, office_question, motivation_question
+from answer_fields import profile_node, profile_value, phone_country, degree_answer, draft_supported, office_question, motivation_question, mixed_evidence, DRAFT_CONTRACT
 from runtime import company_url, HOME, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
 
 
@@ -521,7 +521,7 @@ class Workflow:
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
         writing = self.root / "WRITING.md"
         role_material={key:(rec or {}).get(key) for key in ('posting','company_info','summary_ai')}
-        return digest([self.profile(), path.read_text(), fingerprint,role_material,
+        return digest([DRAFT_CONTRACT,self.profile(), path.read_text(), fingerprint,role_material,
                        writing.read_text() if writing.is_file() else None])
 
     def proof_site(self, rec):
@@ -620,6 +620,7 @@ class Workflow:
         answers = self.question_answers(pid)
         rows = []
         for name, field in fields.items():
+            draft_attempted = False
             answer_name = field.get("field_name", name)
             if personal_control(field) and not field.get("human_completed"):
                 raise Refused("SENSITIVE_FIELD", f"The person must handle {name}.")
@@ -686,9 +687,15 @@ class Workflow:
                 source, evidence = prior_plan["source"], prior_plan.get("evidence", [])
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
-            if (value is None and prior_plan is None and key is None and not PERSON_FACT.search(normalize(name)) and
+            retry_contract = bool(prior_plan and prior_plan.get('missing') and motivation_question(field) and prior_plan.get('draft_contract') != DRAFT_CONTRACT)
+            if (value is None and (prior_plan is None or retry_contract) and key is None and not PERSON_FACT.search(normalize(name)) and
                     not ask_each_job and not foreign_section and not office_question(field) and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or motivation_question(field) or re.search(r"\b(?:describe|explain|how did|tell us|cover letter|essay|additional information)\b", answer_name, re.I))):
                 draft = self.agents.task("drafter", dict(material, field=field))
+                draft_attempted = True
+                source = 'draft'
+                if not draft_supported(draft,material,field) and mixed_evidence(draft,material,field):
+                    draft = self.agents.task('drafter', dict(material, field=field, revision={
+                        'draft':draft, 'reason':'Attribute every claim to person or role, using exact excerpts from that source. Return ordered claims composing value. Do not add personal facts.'}))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
                 if value and not draft_supported(draft,material,field):
                     # A draft the material does not support is no answer: the fact goes to the person in Questions.
@@ -731,7 +738,9 @@ class Workflow:
             row = {"name": name, "label": field.get("visible_name") or field.get("field_name",name), "type": field.get("type", "text"),
                    "required": bool(field.get("required")), "options": field.get("options", []),
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence,
-                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing")}
+                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing")}
+            if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
+            elif prior_plan and prior_plan.get('draft_contract'):row['draft_contract'] = prior_plan['draft_contract']
             row["step_id"] = self.step(page)["id"]
             row['intentional_empty'] = bool(prior and prior.get('intentional_empty') and not field.get('required') and value == '')
             if prefix:
@@ -1117,7 +1126,7 @@ class Workflow:
             row["verified"] = True
             row["status"] = "filled"
 
-    def box(self, rec, name, decision, value=None, by="web"):
+    def box(self, rec, name, decision, value=None, by="web", seen=None):
         if by not in PERSON_BY:
             raise Refused("PERSON_APPROVAL", "An agent proposal cannot stand in for the person's box decision.")
         if rec.get("submission", {}).get("attempted_at"):
@@ -1126,6 +1135,8 @@ class Workflow:
         box = next((box for box in review["boxes"] if box["name"] == name), None)
         if box is None or decision not in ("approve", "edit"):
             raise Refused("BAD_BOX", "Choose an existing box and approve or edit it.")
+        if seen is not None and digest(box) != seen:
+            raise Refused('FIELD_CHANGED', 'This answer changed. Read it again before approving.')
         changed = value is not None and value != box["value"]
         if decision == "edit" or (decision == "approve" and changed):
             if box["type"] == "file":

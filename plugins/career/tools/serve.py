@@ -573,15 +573,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, ask.read_q(self.qpaths, parts[1]))
             if parts == ["events"]:
                 return self._json(200, self.store.workflow().deliveries())
-            if parts == ["chat"]:
+            if parts in (["chat"], ["chat", "page"]):
                 try:
                     since = int((qs.get('since') or ['0'])[0])
                 except ValueError:
                     return self._error(400, 'since must be a message number')
-                return self._json(200, [message for message in self.store.workflow().messages() if message['n'] > since])
+                messages = self.store.workflow().messages()
+                rows = [message for message in messages if message['n'] > since]
+                return self._json(200, dict(messages=rows, last=max((m['n'] for m in messages), default=0))
+                                  if len(parts) == 2 else rows)
             if len(parts) == 3 and parts[0] == "postings" and parts[2] == "review":
                 self.store.read(parts[1])
-                return self._json(200, self.store.workflow().review(parts[1]))
+                from presentation import review
+                return self._json(200, review(self.store.workflow(), parts[1]))
             if len(parts) == 3 and parts[0] == "postings" and parts[2] == "preview":
                 return self._json(200, self.store.workflow().preview(parts[1]))
             if parts == ["postings"]:
@@ -657,6 +661,42 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if len(parts) == 5 and parts[0] == 'postings' and parts[2] == 'review' and parts[4] in ('approve','edit','comment'):
+            try:
+                from presentation import box_key, box_seen, review
+                body = self._read_body()
+                workflow = self.store.workflow()
+                box = next((b for b in workflow.review(parts[1]).get('boxes', []) if box_key(b) == parts[3]), None)
+                if box is None:return self._error(404, 'No such review field')
+                by = body.get('by', 'phone')
+                if parts[4] == 'comment':
+                    workflow.dispatch('chat', text=body.get('text'), by=by, posting_id=parts[1], field_name=box['name'])
+                else:
+                    if parts[4] == 'approve' and body.get('seen') != box_seen(box):
+                        raise Refused('FIELD_CHANGED', 'This answer changed. Read it again before approving.')
+                    workflow.dispatch('box', parts[1], name=box['name'], decision='approve' if parts[4] == 'approve' else 'edit',
+                                      value=body.get('text'), by=by, seen=body.get('seen') if parts[4] == 'approve' else None)
+                return self._json(200, review(workflow, parts[1]))
+            except Refused as error:
+                return self._json(409, dict(error=str(error), code=error.code))
+            except KeyError:
+                return self._error(404, 'No such posting')
+            except (ValueError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
+        if len(parts) == 3 and parts[0] == 'postings' and parts[2] == 'applied':
+            try:
+                body = self._read_body()
+                from runtime import PERSON_BY
+                if body.get('by','phone') not in PERSON_BY:
+                    raise Refused('PERSON_APPROVAL','Confirm this outcome in the app.')
+                self.store.workflow().dispatch('confirm', parts[1], by=body.get('by','phone'))
+                return self._json(200, self.store.read(parts[1]))
+            except Refused as error:
+                return self._json(409, dict(error=str(error), code=error.code))
+            except KeyError:
+                return self._error(404, 'No such posting')
+            except (ValueError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
         if parts == ["settings"]:
             try:
                 body = self._read_body()
