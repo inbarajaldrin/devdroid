@@ -164,7 +164,7 @@ test('owner aliases and plain-message return targets stay exact',async t=>{
 test('project-group notifications follow the chosen stamped style; userChat cannot bypass draft mode',async t=>{
   const f=fixture(t,{private:true,answerMode:'answer',style:'stamped'});
   await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:'project update'});
-  assert.ok(f.sends[0].text.startsWith('`Claude`\n'));
+  assert.match(f.sends[0].text,/^`Claude( · [^`]+)?`\n/);
   write(f.rulesFile,{version:1,rules:[{...f.rule,answerMode:'draft'}]});f.config.userChat=f.rule.chat;
   const held=await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:'must wait'});
   assert.ok(held.held);assert.equal(f.sends.at(-1).chat,'owner@lid');
@@ -210,4 +210,10 @@ test('script timeouts and image settings are validated',async t=>{
   const {validate:validateRules}=require('../engine/lib/rules.cjs');
   const bundle=c=>({version:1,rules:[{chat:'g@g.us',label:'G',target,answerMode:'answer',commands:{'/x':{type:'script',host:'mac',argv:['/bin/true'],...c}}}]});
   for (const bad of [{timeoutSeconds:0},{timeoutSeconds:601},{image:'last-line'}]) assert.throws(()=>validateRules(bundle(bad)),{code:'INVALID_COMMAND'});
+});
+test('the owner\'s own sessions are stamped with their name; a home agent shows only its kind',async t=>{
+  const id='11111111-1111-4111-8111-111111111111';
+  assert.ok(stamp({kind:'live',agent:'claude',host:'mac',id},'devdroid-07','hi').startsWith('`Claude · devdroid-07`\n'));
+  assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi',{},'Family (US)').startsWith('`Codex · Family (US)`\n'));
+  assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi').startsWith('`Codex`\n'));
 });

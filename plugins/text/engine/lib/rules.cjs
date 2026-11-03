@@ -71,9 +71,14 @@ function stamp(target, name, body, config = {}, about) {
   const label = String(name || target.name || (target.kind === 'standing' ? target.id : target.agent)).replace(/[`\n]/g, '');
   const id = /^[0-9a-f-]{36}$/i.test(target.id || '') ? target.id : '';
   const marker = config.mode === 'single' ? (config.agentTag || '[agent]') + '\n' : '';
-  // The agent kind and its id identify the sender; a name is added only when there is no id.
+  // An agent the owner gave to someone else (a home agent) is shown as just Claude or Codex with its id.
+  // The owner's own sessions keep the name the owner gave them.
   const kind = target.agent === 'codex' ? 'Codex' : 'Claude';
-  return marker + '`' + (id ? kind + (about ? ' · ' + String(about).replace(/[`\n]/g, '') : '') : kind + ' · ' + label + '@' + target.host) + '`\n\n' + body + (id ? '\n\n_' + id + '_' : '');
+  const named = label && label.toLowerCase() !== String(target.agent || '').toLowerCase() && label !== target.id;
+  const head = target.kind === 'home' || !named
+    ? (id ? kind + (about ? ' · ' + String(about).replace(/[`\n]/g, '') : '') : kind + ' · ' + label + '@' + target.host)
+    : kind + ' · ' + label + (id ? '' : '@' + target.host);
+  return marker + '`' + head + '`\n\n' + body + (id ? '\n\n_' + id + '_' : '');
 }
 function legacyRoute(text, config) {
   // Recognize UUID-addressed name-first / UUID-last frames.
