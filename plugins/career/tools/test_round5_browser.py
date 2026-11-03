@@ -167,8 +167,8 @@ def test_r5_h1_three_screen_form_first_pass_and_submit_cover_every_field(reader,
     assert error.value.code=='MISSING_FACT' and len(system.review(pid)['boxes'])==20
     assert len(next(c['filled_form']['rows'] for role,c in system.agents.tasks if role=='reviewer'))==20
     paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
-    q=next(q for q in questions.list_q(paths) if q.get('posting_id')==pid and (q.get('applies_to') or {}).get('form_facts'))
-    questions.answer(paths,q['id'],json.dumps({'Expected salary':'90000'}),by='web')
+    q=next(q for q in questions.list_q(paths) if q.get('posting_id')==pid and (q.get('applies_to') or {}).get('form_question'))
+    questions.answer(paths,q['id'],'90000',by='web')
     system.dispatch('fill',pid)
     assert len(system.review(pid)['boxes'])==20 and sum(role=='reviewer' for role,_ in system.agents.tasks)==1
     approve_all(system,pid);before=len(reader.posts)

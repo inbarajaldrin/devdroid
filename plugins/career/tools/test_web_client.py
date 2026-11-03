@@ -219,3 +219,51 @@ def test_floating_chat_unread_attachment_keyboard_delivery_and_no_old_page(reade
     finally:
         reader.command('open','about:blank')
         server.shutdown();server.server_close();thread.join()
+
+
+def test_questions_multiselect_shows_each_fact_and_saves_choices_without_json(reader,system,api):
+    import threading
+    from http.server import ThreadingHTTPServer
+    import serve
+    import pytest
+    from runtime import Refused
+    system.browser.fields.append({'name':'Which offices are you willing to work in?','type':'multiselect','required':True,
+                                  'options':['Northport, ZZ','Eastfield, ZZ'],'value':''})
+    system.dispatch('pick','job-one',decision='approved')
+    with pytest.raises(Refused):system.dispatch('fill','job-one')
+    q=api('GET','/questions')[1][0]
+    server=ThreadingHTTPServer(('127.0.0.1',0),serve.Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    def evaluate(script):return reader.command('eval',script)
+    def wait(script):
+        end=time.monotonic()+12
+        while time.monotonic()<end:
+            if evaluate(script):return
+            time.sleep(.05)
+        raise AssertionError(evaluate('document.body.innerText'))
+    try:
+        reader.command('open',f'http://127.0.0.1:{server.server_port}/web/')
+        evaluate("localStorage.setItem('careerapp.token','synthetic-api-token');location.hash='#/questions';location.reload();true")
+        wait("!!document.querySelector('a[href=\"#/questions/"+q['id']+"\"]')")
+        assert evaluate("document.querySelector('#qbadge').textContent")=='1'
+        evaluate("document.querySelector('a[href=\"#/questions/"+q['id']+"\"]').click();true")
+        wait("document.querySelectorAll('.answer-panel input[type=checkbox]').length===2")
+        assert 'JSON' not in evaluate("document.querySelector('.pane-detail').innerText")
+        evaluate("[...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Dismiss question').click();true")
+        wait("document.querySelector('#dialog').open")
+        evaluate("[...document.querySelectorAll('#dialog button')].find(b=>b.textContent==='Dismiss').click();true")
+        wait("!![...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Answer anyway')")
+        evaluate("[...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Answer anyway').click();true")
+        assert evaluate("document.querySelectorAll('.answer-panel input[type=checkbox]').length") == 2
+        assert evaluate("document.querySelectorAll('.answer-panel input:checked').length") == 0
+        evaluate("document.querySelectorAll('.answer-panel input[type=checkbox]').forEach(i=>i.click());[...document.querySelectorAll('.answer-panel button')].find(b=>b.textContent==='Save choices').click();true")
+        wait("document.body.innerText.includes('Change the answer')")
+        evaluate("[...document.querySelectorAll('.pane-detail button')].find(b=>b.textContent==='Change the answer').click();true")
+        assert evaluate("document.querySelectorAll('.answer-panel input:checked').length")==2
+        saved=api('GET','/questions/'+q['id'])[1]
+        assert saved['answer']=='Northport, ZZ; Eastfield, ZZ' and saved['applied']
+        system.dispatch('fill','job-one')
+        assert not system.record('job-one')['ruling'].get('submit_approved_at')
+    finally:
+        reader.command('open','about:blank')
+        server.shutdown();server.server_close();thread.join()

@@ -15,7 +15,7 @@ python tools/career.py fill "$POSTING"
 
 Chat and Questions use the same validation and effect. Drafts remain proposals until the person accepts them; never save an agent's inferred personal fact. Passwords, codes and legal actions cannot be stored as form values. The person acts directly and confirms completion only.
 
-When the engine already asked in Questions, use that thread's ID as `QUESTION` to resolve it from chat. For a missing-facts batch, `fact.txt` is the JSON object requested by the thread; for a human-action stop it is only `Confirmed`, after the person acted in the browser:
+When the engine already asked in Questions, use that thread's ID as `QUESTION` to resolve it from chat. Each missing fact has its own plain question. `fact.txt` contains the person’s answer, with multiple selected options separated by semicolons in displayed order. Never ask the person for JSON. For a human-action stop it contains only `Confirmed`, after the person acted in the browser:
 
 ```sh
 python tools/career.py save --target "{\"question_id\":\"$QUESTION\"}" --value-file fact.txt

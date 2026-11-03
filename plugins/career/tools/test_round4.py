@@ -135,7 +135,7 @@ def test_h8_changed_short_box_stays_pending_on_second_refill(system):
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Extra / Start date')['state']=='pending'
 
 
-def test_h9_missing_facts_batch_covers_every_reachable_step_before_person(system):
+def test_h9_individual_fact_questions_cover_every_reachable_step_before_person(system):
     import questions
     system.browser=Steps()
     for at,label in [(1,'Fact one'),(2,'Fact two')]:
@@ -148,8 +148,8 @@ def test_h9_missing_facts_batch_covers_every_reachable_step_before_person(system
     assert len(reviews)==1
     assert {'Contact / Fact one','Replies / Fact two'} <= {r['name'] for r in reviews[0]['filled_form']['rows']}
     qs=[read_json(p) for p in (system.root/'data/questions').glob('*.json')]
-    facts=[q for q in qs if (q.get('applies_to') or {}).get('form_facts')]
-    assert len(facts)==1 and 'Fact one' in facts[0]['context'] and 'Fact two' in facts[0]['context']
+    facts=[q for q in qs if (q.get('applies_to') or {}).get('form_question')]
+    assert len(facts)==2 and {q['applies_to']['form_question'] for q in facts}=={'Contact / Fact one','Replies / Fact two'}
 
 
 def test_h10_approval_must_include_the_digest_the_person_saw(system):
@@ -404,14 +404,14 @@ def test_h9_later_blocked_steps_get_their_one_review_before_person(system):
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     first=[c for role,c in system.agents.tasks if role=='reviewer'];assert len(first)==1
-    q=next(q for q in questions.list_q(paths) if (q.get('applies_to') or {}).get('form_facts'))
-    questions.answer(paths,q['id'],json.dumps({'Contact / Fact one':'A'}),by='phone')
+    q=next(q for q in questions.list_q(paths) if (q.get('applies_to') or {}).get('form_question'))
+    questions.answer(paths,q['id'],'A',by='phone')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     reviews=[c for role,c in system.agents.tasks if role=='reviewer']
     assert len(reviews)==2
     assert all(row['name'].startswith('Replies / ') for row in reviews[-1]['filled_form']['rows'])
-    facts=[q for q in questions.list_q(paths) if (q.get('applies_to') or {}).get('form_facts')]
-    assert len(facts)==1 and facts[0]['status']=='open'
+    facts=[q for q in questions.list_q(paths,'open') if (q.get('applies_to') or {}).get('form_question')]
+    assert len(facts)==1 and facts[0]['applies_to']['form_question']=='Replies / Fact two'
 
 
 from integrations import run as production_run
@@ -627,8 +627,8 @@ def test_m18_saved_fact_edit_supersedes_its_older_question_answer(system):
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
-    q=next(q for q in questions.list_q(paths) if (q.get('applies_to') or {}).get('form_facts'))
-    questions.answer(paths,q['id'],json.dumps({label:'No'}),by='phone');system.dispatch('fill','job-one')
+    q=next(q for q in questions.list_q(paths) if (q.get('applies_to') or {}).get('form_question'))
+    questions.answer(paths,q['id'],'No',by='phone');system.dispatch('fill','job-one')
     answer=next(a for a in system.answers() if a['name']==label)
     system.change_answer(answer['id'],'Yes',by='phone');system.dispatch('fill','job-one')
     row=next(b for b in system.review('job-one')['boxes'] if b['name']==label)

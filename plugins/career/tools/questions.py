@@ -32,7 +32,7 @@ APP_LINK = os.environ.get("CAREER_APP_LINK", "http://127.0.0.1:7490/app/")
 LEAD_SESSION = os.environ.get("CAREER_LEAD_SESSION", "")
 
 TOPICS = ("application", "profile", "site", "other")
-KINDS = ("choice", "yesno", "text", "confirm")
+KINDS = ("choice", "multiselect", "yesno", "text", "confirm")
 STATUSES = ("open", "answered", "dismissed")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,120}$")
 POSTING_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,200}$")
@@ -208,7 +208,7 @@ def add(paths: Paths, *, topic: str, title: str, question: str, kind: str = "tex
             "question": question,
             "context": (context or "").strip() or None,
             "kind": kind,
-            "options": options if kind == "choice" else None,
+            "options": options if kind in ("choice","multiselect") else None,
             "answer": None,
             "answered_at": None,
             "answer_source": None,
@@ -233,10 +233,11 @@ def _check_ask(question, kind, options, applies_to, context, posting_id):
     if not question or len(question) > MAX_QUESTION:
         raise AskError(f"question must be 1–{MAX_QUESTION} characters (got {len(question)})")
     options = [str(o).strip() for o in (options or []) if str(o).strip()]
-    if kind == "choice" and len(options) < 2:
-        raise AskError("a choice question needs at least two --options")
-    if kind != "choice" and options:
-        raise AskError("--options only applies to --kind choice")
+    if len(set(options))!=len(options):raise AskError('Options must have distinct labels.')
+    if kind in ("choice","multiselect") and not options:
+        raise AskError("a choice question needs at least one option")
+    if kind not in ("choice","multiselect") and options:
+        raise AskError("--options only applies to choice or multiselect")
     applies_to = applies_to or {"note": True}
     if not isinstance(applies_to, dict):
         raise AskError("--applies-to must be a JSON object")
@@ -250,7 +251,7 @@ def _check_ask(question, kind, options, applies_to, context, posting_id):
         raise AskError("a ruling question must be yesno or confirm")
     if kind == "confirm" and applies_to.get("form_question") and not (context or "").strip():
         raise AskError("a confirm-kind form_question needs the proposed answer as --context")
-    return question, (options if kind == "choice" else None), applies_to
+    return question, (options if kind in ("choice","multiselect") else None), applies_to
 
 
 def _check_command(command) -> str | None:
@@ -409,6 +410,14 @@ def migrate(paths: Paths) -> int:
 
 
 def normalize_answer(q: dict, text) -> str:
+    if q.get('kind')=='multiselect':
+        from field_policy import multiselect_value
+        try:
+            result=multiselect_value(text,q.get('options') or [])
+        except Refused as error:
+            raise AskError(str(error)) from error
+        if not result:raise AskError('Choose at least one option.')
+        return result
     a = str(text if text is not None else "").strip()
     if not a:
         raise AskError("empty answer")
@@ -819,7 +828,7 @@ def _effect(paths: Paths, q: dict) -> str:
         try:
             values = json.loads(ans)
         except ValueError as error:
-            raise AskError("Supply the job's missing facts as a JSON object.") from error
+            raise AskError("Ask your agent to resume this application and replace this grouped question with individual field questions.") from error
         if not isinstance(values, dict) or not values or any(not isinstance(k, str) or not isinstance(v, str) or not v.strip() for k, v in values.items()):
             raise AskError("Each missing fact needs a named, nonempty text answer.")
         for name, value in values.items():

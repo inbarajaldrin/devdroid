@@ -18,6 +18,7 @@ from PIL import Image
 
 from integrations import Agents, OpenCLIBrowser, Text
 from field_policy import personal_control
+from answer_fields import profile_node, profile_value, phone_country, degree_answer, draft_supported, office_question, motivation_question
 from runtime import company_url, HOME, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
 
 
@@ -47,25 +48,6 @@ def normalize(value):
 
 
 
-def profile_node(profile, key):
-    node = profile
-    for part in key.split("."):
-        if isinstance(node,list) and part.isdigit():
-            node = node[int(part)] if int(part)<len(node) else None
-            continue
-        if not isinstance(node, dict):
-            return None
-        node = node.get(part)
-    return node
-
-
-def profile_value(profile, key):
-    node = profile_node(profile, key)
-    if isinstance(node, dict):
-        return None if node.get("confirm") else node.get("value")
-    return node
-
-
 # Explicit label names only. Ambiguous or custom questions go to the drafter.
 STANDARD = {
     "first name": "name.first_name", "last name": "name.last_name",
@@ -74,6 +56,8 @@ STANDARD = {
     "phone number": "contact.phone", "city": "location.city", "country": "location.country",
     "phone country": "contact.phone_country",
     "website": "contact.website", "linkedin": "contact.linkedin", "github": "contact.github",
+    "linkedin profile":"contact.linkedin", "linkedin profile url":"contact.linkedin",
+    "personal website or portfolio":"contact.website", "portfolio":"contact.website",
 }
 ACCOUNT_CONTROL = re.compile(r"\b(?:create|register|sign\s*up|enroll)\b|\b(?:consent|terms|agree|accept|acknowledge|certify)\b", re.I)
 AUTH_FACT = re.compile(
@@ -445,6 +429,8 @@ class Workflow:
         if re.search(r"\b(?:reference|referee|emergency contact|previous employer)\b", field["name"] + " " + field.get("section", ""), re.I):
             raw = field["name"]
         profile = confirmed_material(self.profile())
+        if office_question(field) and not ROLE_FACT.search(raw):
+            return digest(['office location preferences',sorted(field.get('options',[])), 'personal answer' if personal else self.material_digest(rec)])
         name = raw if (normalize(raw) in STANDARD or PERSON_FACT.search(raw) or
                        raw in (profile.get("standard_answers") or {})) else field["name"]
         standard = (profile.get("standard_answers") or {}).get(name)
@@ -464,6 +450,8 @@ class Workflow:
         elif portable:
             key = STANDARD.get(normalize(name))
             version = profile_value(profile, key) if key else standard
+            if normalize(name)=='phone country':
+                version=[profile_value(profile,'contact.phone'),version,profile_node(profile,'location.country')]
         else:
             version = "personal answer" if personal else self.material_digest(rec)
         meaning = FACT_MEANINGS.get(normalize(name), normalize(name))
@@ -482,7 +470,7 @@ class Workflow:
             key = self.cache_key(field, rec, personal=personal)
             if cache.get(key, {}).get("value") == "Ask me every time" and value != "Ask me every time":
                 return
-            scope = ("role: " + rec.get("url", pid)) if ROLE_FACT.search(name) else "country: " + str(self.country(rec)) if AUTH_FACT.search(name) else "profile" if normalize(field.get("field_name", name)) in STANDARD or PERSON_FACT.search(name) else "role: " + rec.get("url", pid)
+            scope = ("role: " + rec.get("url", pid)) if ROLE_FACT.search(name) else "country: " + str(self.country(rec)) if AUTH_FACT.search(name) else "profile" if normalize(field.get("field_name", name)) in STANDARD or PERSON_FACT.search(name) or office_question(field) else "role: " + rec.get("url", pid)
             previous = cache.get(key, {})
             keep_edit = previous.get("value") == value and previous.get("edited_at")
             cache[key] = {"value":value, "name":name, "field_name":field.get("field_name", name), "scope":scope, "approved_at":now(),
@@ -532,7 +520,8 @@ class Workflow:
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
         writing = self.root / "WRITING.md"
-        return digest([self.profile(), path.read_text(), fingerprint,
+        role_material={key:(rec or {}).get(key) for key in ('posting','company_info','summary_ai')}
+        return digest([self.profile(), path.read_text(), fingerprint,role_material,
                        writing.read_text() if writing.is_file() else None])
 
     def proof_site(self, rec):
@@ -644,9 +633,12 @@ class Workflow:
                 if 0 <= index < len(entries) and isinstance(entries[index],dict):
                     value = profile_value(entries[index],education['key'])
                     if value is not None: key = 'education.'+str(index)+'.'+education['key']
-            if field.get('choice',{}).get('phone_country') and isinstance(value,str):
-                matches=[option for option in field.get('options',[]) if normalize(re.sub(r'\s*\+\d+\s*$','',option))==normalize(value)]
-                if len(matches)==1: value=matches[0]
+            if field.get('choice',{}).get('phone_country'):
+                value=phone_country(material['profile'],field.get('options',[]))
+                key='contact.phone_country'
+            if education and education['key']=='degree' and field.get('options'):
+                matched,degree_source=degree_answer(material['profile'],education['index'],field['options'])
+                if matched is not None:value,key=matched,degree_source
             upload_label = field.get("visible_name") or answer_name
             if not foreign_section and field.get("type") == "file" and re.fullmatch(r"(?:(?:upload|attach)\s+)?(?:resume|résumé|cv)(?:\s*/\s*(?:resume|cv))?(?:\s*\(required\))?", normalize(upload_label)):
                 tailored = self.settings.get("resume_mode") == "tailored per application"
@@ -695,14 +687,14 @@ class Workflow:
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
             if (value is None and prior_plan is None and key is None and not PERSON_FACT.search(normalize(name)) and
-                    not ask_each_job and not foreign_section and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or re.search(r"\b(?:why|describe|explain|how did|tell us|cover letter|motivation|essay|additional information)\b", answer_name, re.I))):
+                    not ask_each_job and not foreign_section and not office_question(field) and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or motivation_question(field) or re.search(r"\b(?:describe|explain|how did|tell us|cover letter|essay|additional information)\b", answer_name, re.I))):
                 draft = self.agents.task("drafter", dict(material, field=field))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
-                if value and (not evidence or any(not isinstance(excerpt, str) or len(excerpt.strip()) < 12 or
-                                                excerpt not in material["resume"] + json.dumps(material["profile"], ensure_ascii=False, default=date_scalar)
-                                                for excerpt in evidence)):
+                if value and not draft_supported(draft,material,field):
                     # A draft the material does not support is no answer: the fact goes to the person in Questions.
                     value, evidence = None, []
+                elif value and draft.get('claims'):
+                    evidence=[q for claim in draft['claims'] for q in claim['evidence']]
             phone_country_missing = bool(field.get('choice',{}).get('phone_country') and value is None and profile_value(material['profile'],'contact.phone'))
             if value is None and not phone_country_missing and not field.get("required") and (field.get("options") or field.get("type") in ("color", "range")):
                 value, source = field.get("value", ""), "existing optional"
@@ -939,7 +931,7 @@ class Workflow:
             changed = old_review.get("agent_reviewed_at") and (old is None or row.get("step_id") in changed_steps or self.definition(old) != self.definition(row) or (not old.get("missing") and old.get("value") != row["value"]) or (AUTH_FACT.search(row["name"]) and old_country is not None and old_country != self.country(rec)))
             changed = changed or bool(old and old.get("requires_person"))
             if row.get("missing"):
-                field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "A fact is missing; answer the job's Questions batch."}]
+                field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "A fact is missing; answer its question in Questions."}]
             if changed:
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "This box changed since the agent review; the person must review it."}]
             if (row["source"] == "prior edit" and not row.get('intentional_empty')) or (row["source"] == "draft" and row["options"]):
@@ -961,6 +953,7 @@ class Workflow:
             rec = self.record(pid)
             rec["ruling"] = old_ruling
             self.save(rec)
+            if complete:self.close_help_questions(rec)
             return old_review
         if self.fill(pid):
             archive = self.adir(pid) / "history" / digest(self.review(pid))[:16]
@@ -976,10 +969,11 @@ class Workflow:
         self.invalidate(rec)
         self.event(rec, "filled, read back, drafted and reviewed by agents")
         self.save(rec)
+        if complete:self.close_help_questions(rec)
         missing_rows = [row for row in rows if row.get("missing")]
+        self.missing_questions(rec, missing_rows)
         if missing_rows:
-            self.missing_questions(rec, missing_rows)
-            raise Refused("MISSING_FACT", "The filled form was reviewed. Supply the missing facts in this job's Questions batch, then resume.")
+            raise Refused("MISSING_FACT", "The filled form was reviewed. Answer the missing facts in Questions, then resume.")
         if not complete:
             raise Refused("STEP_CONTROL", "The remaining application step is not ready. Resume after correcting the visible form error.")
         self.receipt(f"{rec['title']} at {rec['company']}: custom replies and flagged boxes are ready in the app.")
@@ -1018,20 +1012,43 @@ class Workflow:
         import questions
         paths = questions.Paths(questions=self.root / "data/questions", postings=self.root / "data/postings",
                                 profile=self.root / "profile.yml", applications=self.root / "data/applications")
-        existing = [q for q in questions.list_q(paths) if q.get("posting_id") == rec["id"] and
-                    ((q.get("applies_to") or {}).get("form_facts") or (q.get("applies_to") or {}).get("job_country"))]
+        existing = [q for q in questions.list_q(paths) if (q.get("posting_id") or (q.get('applies_to') or {}).get('posting_id')) == rec["id"]]
+        missing={row['name'] for row in rows}
+        for q in existing:
+            target=q.get('applies_to') or {}
+            if q.get('status')=='open' and (target.get('form_facts') or target.get('form_question') and target['form_question'] not in missing):
+                questions.dismiss(paths,q['id'],by='career')
         need_country = not self.country(rec) and any(AUTH_FACT.search(row["name"]) for row in rows)
-        target = {"posting_id":rec["id"], "job_country":True} if need_country else {
-            "posting_id":rec["id"], "form_facts":True, "country":self.country(rec)}
-        prompt = ("What country is this job's work authorization for? Supply its two-letter country code so stored facts can be reused."
-                  if need_country else "Your agent reviewed the filled form. Supply the missing facts below as JSON, then resume this job.")
-        context = "" if need_country else json.dumps({row["name"]:None for row in rows}, indent=2)
-        if not existing:
-            questions.add(paths, topic="application", title="Application facts after review", question=prompt,
-                          context=context, posting_id=rec["id"], applies_to=target)
-            self.receipt(f"{rec['company']}: the reviewed form has one missing-facts batch in Questions.")
-        elif existing[0].get("applies_to") != target or existing[0].get("status") != "open":
-            questions.reply(paths, existing[0]["id"], text=prompt, context=context, kind="text", applies_to=target)
+        if need_country and not any((q.get('applies_to') or {}).get('job_country') and q.get('status')=='open' for q in existing):
+            questions.add(paths,topic='application',title="Job's work country",question="Which country are this job's work-authorization questions about? Use its country code, such as US or CA.",
+                          posting_id=rec['id'],applies_to={'posting_id':rec['id'],'job_country':True})
+        for row in rows:
+            if need_country and AUTH_FACT.search(row['name']):continue
+            options=row.get('options') or []
+            kind='multiselect' if row['type']=='multiselect' else 'choice' if options else 'text'
+            target={'posting_id':rec['id'],'form_question':row['name'],'country':self.country(rec)}
+            label=re.sub(r'\s*\*\s*$','',row.get('label') or row['name'])
+            title=label[:questions.MAX_TITLE]
+            prompt=label if label.endswith('?') else label+'?'
+            prompt=prompt[:questions.MAX_QUESTION]
+            context=rec['company']+' · '+rec['title']
+            candidates=[q for q in existing if (q.get('applies_to') or {}).get('form_question')==row['name']]
+            current=next((q for q in candidates if q.get('status')=='open' and q.get('applies_to')==target),candidates[0] if candidates else None)
+            for duplicate in candidates:
+                if current and duplicate['id']!=current['id'] and duplicate.get('status')=='open':questions.dismiss(paths,duplicate['id'],by='career')
+            if current and current.get('status')=='open' and current.get('applies_to')==target and current.get('options')==(options or None) and current['kind']==kind:continue
+            if current:
+                questions.reply(paths,current['id'],text=prompt,title=title,kind=kind,options=options,context=context,applies_to=target)
+            else:
+                questions.add(paths,topic='application',title=title,question=prompt,kind=kind,options=options,context=context,posting_id=rec['id'],applies_to=target)
+
+    def close_help_questions(self, rec):
+        import questions
+        paths=questions.Paths(questions=self.root/'data/questions',postings=self.root/'data/postings',profile=self.root/'profile.yml',applications=self.root/'data/applications')
+        for q in questions.list_q(paths,'open'):
+            target=q.get('applies_to') or {}
+            if (q.get('posting_id') or target.get('posting_id'))==rec['id'] and target.get('human_step') and target['human_step'] not in ('NAVIGATION_UNCERTAIN','SUBMISSION_UNCONFIRMED','ALREADY_ATTEMPTED'):
+                questions.dismiss(paths,q['id'],by='career')
 
     def stop_question(self, rec, error):
         import questions
@@ -1040,10 +1057,19 @@ class Workflow:
         existing = [q for q in questions.list_q(paths) if q.get("posting_id") == rec["id"] and
                     (q.get("applies_to") or {}).get("human_step") == error.code and q.get("status") == "open" and
                     (q.get("applies_to") or {}).get("human_scope") == getattr(self.browser,"pending_human",None)]
-        if not existing:
-            questions.add(paths, topic="application", title="Application needs your help",
+        human=error.code in ('SENSITIVE_FIELD','HUMAN_SIGN_IN','HUMAN_ACCOUNT')
+        prompt=("Inspect the uncertain navigation yourself. If it sent an application, use confirm. Only after verifying the outcome permits resuming, answer exactly Confirmed to clear this navigation stop." if error.code=='NAVIGATION_UNCERTAIN' else
+                    "Inspect the existing tab and tell your agent the outcome. Do not repeat Submit." if error.code in ('SUBMISSION_UNCONFIRMED','ALREADY_ATTEMPTED') else
+                    "Handle the named personal action in the browser yourself. Optional boxes may remain unticked. Then answer exactly Confirmed (or tap Confirm) and resume. Never send passwords, codes, legal answers or account-creation values in Questions." if human else
+                    str(error)[:250]+" Your agent needs to resolve this stop and resume. Is there any context you want your agent to use?")
+        title=("Application needs your help" if human else "Application stopped: "+error.code.replace('_',' ').lower())[:questions.MAX_TITLE]
+        if existing:
+            if existing[0]['question']!=prompt or str(error) not in (existing[0].get('context') or ''):
+                questions.reply(paths,existing[0]['id'],text=prompt,title=title,context=str(error))
+        else:
+            questions.add(paths, topic="application", title=title,
                           kind="confirm" if error.code in ("SENSITIVE_FIELD","HUMAN_SIGN_IN","HUMAN_ACCOUNT") else "text",
-                          question=("Inspect the uncertain navigation yourself. If it sent an application, use confirm. Only after verifying the outcome permits resuming, answer exactly Confirmed to clear this navigation stop." if error.code == "NAVIGATION_UNCERTAIN" else "This step belongs to you. Handle passwords, codes, legal actions and accounts yourself in the browser. Never send their values in Questions. For a consent box, choose its state yourself; optional boxes may remain unticked. Then answer exactly Confirmed (or tap Confirm) and resume. The agent never writes the box."),
+                          question=prompt,
                           context=str(error), posting_id=rec["id"],
                           applies_to={"posting_id": rec["id"], "human_step": error.code, "human_scope":getattr(self.browser,"pending_human",None), "navigation_digest":digest(read_json(self.adir(rec["id"]) / "steps.json", {})) if error.code == "NAVIGATION_UNCERTAIN" else None, "note": True})
             if self.record(rec["id"]).get("submission", {}).get("attempted_at"):

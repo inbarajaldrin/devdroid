@@ -710,9 +710,8 @@
     for (const a of $$('.tabs a')) a.toggleAttribute('aria-current', false);
     const cur = $(`.tabs a[data-tab="${tab}"]`);
     if (cur) cur.setAttribute('aria-current', 'page');
-    const represented=new Set(S.postings.filter(p=>!p.application).flatMap(p=>p.review_summary?.questions || []));
-    const open = visibleQuestions().filter((q) => q.status === 'open' && !represented.has(q.id)).length +
-      S.postings.filter(p=>!p.application && ['answer','submit'].includes(p.review_summary?.action)).length;
+    const open = visibleQuestions().filter((q) => q.status === 'open').length +
+      S.postings.filter(p=>!p.application && (p.review_summary?.action==='submit' || p.review_summary?.action==='answer' && !p.review_summary.questions?.length)).length;
     const todayBadge = $('#tbadge'), todayOpen = todayItems().filter(item=>openForBatch(item.record)).length;
     todayBadge.hidden = !todayOpen; todayBadge.textContent = String(todayOpen);
     const badge = $('#qbadge');
@@ -1427,7 +1426,7 @@
     ['github', 'GitHub', 'code'], ['referral', 'Referrals', 'people'], ['other', 'Other', 'question'],
   ];
   const topicOf = (q) => TOPICS.find((t) => t[0] === q.topic) || TOPICS[5];
-  const KIND_ICON = { choice: 'list', yesno: 'checkCircle', text: 'bubble', confirm: 'seal' };
+  const KIND_ICON = { choice: 'list', multiselect:'list', yesno: 'checkCircle', text: 'bubble', confirm: 'seal' };
   const kindOf = (q) => (q && q.kind in KIND_ICON ? q.kind : 'text');
   const answeredByComment = (q) => q.needs_reading === true && q.answer == null;
 
@@ -1527,8 +1526,7 @@
     const state = loadState('questions', 'questions');
     if (state) return pane.replaceChildren(state);
     const shown = visibleQuestions();
-    const represented = new Set(S.postings.filter(p=>!p.application).flatMap(p=>p.review_summary?.questions || []));
-    const open = shown.filter((q) => q.status === 'open' && !represented.has(q.id));
+    const open = shown.filter((q) => q.status === 'open');
     const closed = shown.filter((q) => q.status !== 'open');
     const out = [];
     const answers = h('div');
@@ -1559,7 +1557,7 @@
         h('div', { class: 'group' }, rows.map((q) => questionRow(q, false))));
     }
     for(const [action,title] of [['answer','Application replies'],['submit','Ready to submit'],['hold','On hold']]) {
-      const rows=S.postings.filter(p=>!p.application&&p.review_summary?.action===action);
+      const rows=S.postings.filter(p=>!p.application&&p.review_summary?.action===action && (action!=='answer' || !p.review_summary.questions?.length));
       if(rows.length)out.push(h('div',{class:'sec-head'},title),h('div',{class:'group'},...rows.map(p=>h('div',null,
         h('a',{class:'row',href:postingHash(p.id),'data-id':p.id},h('span',null,h('strong',null,p.title),h('p',null,p.company+' · '+p.review_summary.why))),refButton(p)))));
     }
@@ -1736,6 +1734,11 @@
           send.disabled = false;
         },
       }, d.choice === o ? icon('check') : null, o))), h('div', { class: 'btn-row' }, send));
+    } else if (kind === 'multiselect') {
+      const opts=arr(ask.options);d.selections ||= [];
+      const send=h('button',{type:'button',class:'btn primary',disabled:!d.selections.length,onclick:()=>sendAnswer(c.target,opts.filter(o=>d.selections.includes(o)).join('; '))},'Save choices');
+      panel.append(h('div',{class:'options',role:'group','aria-label':'Choose all that apply'},opts.map(o=>h('label',null,
+        h('input',{type:'checkbox',checked:d.selections.includes(o),onchange:e=>{d.selections=e.target.checked?[...d.selections,o]:d.selections.filter(v=>v!==o);send.disabled=!d.selections.length;}}),o))),send);
     } else if (kind === 'confirm') {
       if (d.editing) {
         const ta = h('textarea', { class: 'answer-field', rows: 5, 'aria-label': 'Edit the answer' });
@@ -1770,6 +1773,7 @@
       h('button', { type: 'button', class: 'btn small', onclick: () => {
         const kind = kindOf(c.latestAsk);
         d.choice = kind === 'choice' ? t.answer : null;
+        d.selections = kind === 'multiselect' ? (t.answer || '').split('; ').filter(Boolean) : [];
         d.editing = false;
         d.changing = true;
         render({ detail: true });

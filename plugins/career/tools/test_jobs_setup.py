@@ -60,16 +60,16 @@ def test_copied_workspace_checker_recognizes_its_own_runtime(tmp_path):
     assert missing.returncode == 1 and not next(row for row in report['checks'] if row['check'] == 'python:yaml')['ok']
 
 
-def test_chat_resolves_engine_fact_batch_but_never_approves_submit(system):
+def test_chat_resolves_an_individual_fact_but_never_approves_submit(system):
     system.browser.fields.append({'name': 'Current availability', 'type': 'text', 'required': True, 'value': ''})
     system.dispatch('pick', 'job-one', decision='approved')
     with pytest.raises(Refused):
         system.dispatch('fill', 'job-one')
     path = next((system.root / 'data/questions').glob('*.json'))
     question = read_json(path)
-    assert question['applies_to'].get('form_facts')
+    assert question['applies_to'].get('form_question')=='Current availability'
     result = system.dispatch('save', target={'question_id': question['id']},
-                             value=json.dumps({'Current availability': 'January 2027'}))
+                             value='January 2027')
     assert result.get('applied') and result['status'] == 'answered'
     system.dispatch('fill', 'job-one')
     assert next(f['value'] for f in system.browser.fields if f['name'] == 'Current availability') == 'January 2027'

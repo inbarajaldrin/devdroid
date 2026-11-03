@@ -150,7 +150,7 @@ def test_phone_country_uses_its_own_fact_and_never_borrows_residence(system):
     system.browser.fields.append({'name':'Phone country','type':'combobox','required':False,'options':['Fictionland +999'],
                                   'value':'','choice':{'phone_country':True}})
     profile=yaml.safe_load((system.root/'profile.yml').read_text())
-    profile['contact']['phone']='+9995550100';profile['location']={'country':'Fictionland'}
+    profile['contact']['phone']='+9985550100';profile['location']={'country':'Fictionland'}
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused) as error:system.dispatch('fill','job-one')

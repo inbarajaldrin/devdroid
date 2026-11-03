@@ -280,7 +280,7 @@ def test_unsupported_draft_becomes_a_missing_fact_without_writing_or_caching_it(
     assert not any(write[0]=='Why this role?' for write in system.browser.writes)
     assert not any(row.get('value')==rejected for row in read_json(system.root/'data/answers.json',{}).values())
     questions_open=list((system.root/'data/questions').glob('*.json'))
-    assert any(read_json(path).get('status')=='open' and 'Why this role?' in read_json(path).get('context','') for path in questions_open)
+    assert any(read_json(path).get('status')=='open' and read_json(path).get('question')=='Why this role?' for path in questions_open)
     system.dispatch('box','job-one',name='Why this role?',decision='edit',value='The person supplied this exact answer.')
     system.dispatch('apply-edits','job-one')
     assert next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?')['value']=='The person supplied this exact answer.'

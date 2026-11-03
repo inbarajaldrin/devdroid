@@ -103,12 +103,19 @@ def test_add_validates(paths):
     with pytest.raises(Q.AskError):
         Q.add(paths, topic="profile", title="x" * 61, question="q")
     with pytest.raises(Q.AskError):
-        Q.add(paths, topic="profile", title="t", question="q", kind="choice", options=["only"])
+        Q.add(paths, topic="profile", title="t", question="q", kind="choice", options=[])
     with pytest.raises(Q.AskError):
         Q.add(paths, topic="nope", title="t", question="q")
     q = Q.add(paths, topic="other", title="Hello there", question="q?")
     assert q["status"] == "open" and q["applies_to"] == {"note": True}
     assert Q.add(paths, topic="other", title="Hello there", question="q?")["id"] == q["id"] + "-2"
+
+
+def test_multiselect_uses_plain_exact_options_and_canonical_order(paths):
+    q=Q.add(paths,topic='profile',title='Office preferences',question='Which offices?',kind='multiselect',options=['Northport, ZZ','Eastfield, ZZ'])
+    assert Q.answer(paths,q['id'],['Eastfield, ZZ','Northport, ZZ'])['answer']=='Northport, ZZ; Eastfield, ZZ'
+    with pytest.raises(Q.AskError):Q.answer(paths,q['id'],['Not a listed office'])
+    with pytest.raises(Q.AskError):Q.answer(paths,q['id'],[])
 
 
 def test_answer_normalizes_by_kind(paths):
@@ -183,6 +190,10 @@ def test_apply_error_is_recorded_not_raised(paths):
     q = Q.add(paths, topic="profile", title="bad", question="?", applies_to={"profile_key": "nope.child"})
     q = Q.answer(paths, q["id"], "x", by="web")
     assert q["apply_error"] and not q["applied"]
+    saved=Q.add(paths,topic='application',title='Saved grouped question',question='Supply facts',posting_id=SAMPLE_ID,
+                applies_to={'posting_id':SAMPLE_ID,'form_facts':True})
+    saved=Q.answer(paths,saved['id'],'I prefer Northport.',by='web')
+    assert 'individual field questions' in saved['apply_error'] and 'JSON' not in saved['apply_error']
 
 
 # ── app links ──
@@ -426,7 +437,7 @@ def test_reply_appends_ask_turn_and_reopens(paths):
     q = Q.answer(paths, q["id"], "hybrid", by="phone", note="Phoenix only")
     assert q["thread"][-1] == {**q["thread"][-1], "role": "user", "answer": "Hybrid", "text": "Phoenix only"}
     with pytest.raises(Q.AskError):
-        Q.reply(paths, q["id"], text="Pick", kind="choice", options=["only one"])
+        Q.reply(paths, q["id"], text="Pick", kind="choice", options=[])
     # an ask turn is the agent's own: nothing new to deliver
     assert [e["type"] for e in q["events"]] == ["comment", "answer"]
 

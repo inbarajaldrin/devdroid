@@ -13,8 +13,7 @@ struct QuestionsView: View {
     @State private var showClosed = false
 
     private var open: [Question] {
-        let hidden = Set(store.postings.filter{$0.application == nil}.flatMap{$0.reviewSummary?.questions ?? []})
-        return store.questions.filter { $0.isOpen && !hidden.contains($0.id) }
+        return store.questions.filter { $0.isOpen }
     }
     private var closed: [Question] { store.questions.filter { !$0.isOpen } }
 
@@ -45,7 +44,7 @@ struct QuestionsView: View {
                         Label("\(topic.title) · \(rows.count)", systemImage: topic.symbol)
                     }
                 }
-                ReviewActionSections(order:["answer","submit","hold"])
+                ReviewActionSections(order:["answer","submit","hold"],excludeQuestions:true)
                 NavigationLink("Saved answers") { SavedAnswersView() }
                 if !closed.isEmpty {
                     Section {
@@ -194,6 +193,7 @@ struct QuestionDetailView: View {
 
     @State private var draft = ""
     @State private var choice: String?
+    @State private var selections: Set<String> = []
     /// Confirm kind: editing the proposed text before sending it.
     @State private var editing = false
     /// Answered or dismissed: the controls are shown again to change the answer.
@@ -488,6 +488,12 @@ struct QuestionDetailView: View {
             switch q.kindValue {
             case .yesno: yesNo
             case .choice: choices(q.options ?? [])
+            case .multiselect:
+                ForEach(q.options ?? [],id:\.self) { option in
+                    Toggle(option,isOn:Binding(get:{selections.contains(option)},set:{if $0 {selections.insert(option)} else {selections.remove(option)}}))
+                }
+                Button("Save choices") { send((q.options ?? []).filter(selections.contains).joined(separator:"; ")) }
+                    .buttonStyle(.borderedProminent).disabled(selections.isEmpty)
             case .text: textEntry(placeholder: "Type your answer")
             case .confirm:
                 if editing { textEntry(placeholder: "Edit the answer") } else { confirmButtons(q) }
@@ -661,6 +667,7 @@ struct QuestionDetailView: View {
             Button(q.isDismissed ? "Answer anyway" : "Change answer or comment") {
                 draft = q.kindValue == .text ? (q.answer ?? "") : ""
                 choice = q.kindValue == .choice ? q.answer : nil
+                selections = q.kindValue == .multiselect ? Set((q.answer ?? "").components(separatedBy:"; ").filter{!$0.isEmpty}) : []
                 editing = false
                 changing = true
             }

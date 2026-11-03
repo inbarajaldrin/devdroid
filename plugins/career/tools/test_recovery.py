@@ -52,7 +52,7 @@ def test_missing_fact_question_resumes_after_review_without_guessing_missing_val
     assert [role for role, _ in system.agents.tasks].count("reviewer") == 1
     pending = questions.list_q(qpaths(system), "open")
     assert len(pending) == 1
-    questions.answer(qpaths(system), pending[0]["id"], json.dumps({"Require sponsorship?":"No"}), by="phone")
+    questions.answer(qpaths(system), pending[0]["id"], "No", by="phone")
     review = system.dispatch("fill", "job-one")
     assert len(system.browser.opened) == 1
     assert next(box for box in review["boxes"] if box["name"] == "Require sponsorship?")["value"] == "No"
@@ -197,7 +197,7 @@ def test_answer_reuse_distinguishes_portable_facts_from_role_specific_replies(sy
     system.dispatch("pick", "job-one", decision="approved")
     with pytest.raises(Refused): system.dispatch("fill", "job-one")
     question = questions.list_q(qpaths(system), "open")[0]
-    questions.answer(qpaths(system), question["id"], json.dumps({"Require sponsorship?":"No"}), by="phone")
+    questions.answer(qpaths(system), question["id"], "No", by="phone")
     system.dispatch("fill", "job-one")
     system.dispatch("box", "job-one", name="Why this role?", decision="approve")
     system.dispatch("box", "job-one", name="Require sponsorship?", decision="approve")

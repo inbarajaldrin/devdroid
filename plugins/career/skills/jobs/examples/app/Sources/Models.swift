@@ -531,11 +531,11 @@ struct Question: Codable, Identifiable, Hashable {
 }
 
 enum QuestionKind: String {
-    case choice, yesno, text, confirm
+    case choice, multiselect, yesno, text, confirm
 
     var symbol: String {
         switch self {
-        case .choice: "list.bullet.circle"
+        case .choice, .multiselect: "list.bullet.circle"
         case .yesno: "checkmark.circle"
         case .text: "text.bubble"
         case .confirm: "checkmark.seal"

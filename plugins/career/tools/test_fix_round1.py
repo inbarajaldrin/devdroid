@@ -116,7 +116,7 @@ def test_h4_refill_reuses_drafts_and_the_one_agent_review(system):
     assert roles.count('reviewer') == 1 and roles.count('drafter') == 1
 
 
-def test_h4_missing_facts_are_one_batch_after_review(system):
+def test_h4_each_missing_fact_is_a_plain_question_after_review(system):
     missing = ['Missing fact A', 'Missing fact B', 'Missing fact C']
     for name in missing:
         system.browser.fields.append({'name': name, 'type': 'text', 'required': True, 'value': ''})
@@ -131,10 +131,10 @@ def test_h4_missing_facts_are_one_batch_after_review(system):
     with pytest.raises(Refused): system.dispatch('fill', 'job-one')
     assert [role for role, context in system.agents.tasks].count('reviewer') == 1
     inbox = questions.list_q(paths(system), 'open')
-    assert len(inbox) == 1
-    questions.answer(paths(system), inbox[0]['id'], json.dumps(dict.fromkeys(missing, 'Confirmed fact')), by='phone')
+    assert len(inbox) == 3
+    for q in inbox: questions.answer(paths(system),q['id'],'Confirmed fact',by='phone')
     system.dispatch('fill', 'job-one')
-    assert len(questions.list_q(paths(system))) == 1
+    assert len(questions.list_q(paths(system))) == 3
     assert [role for role, context in system.agents.tasks].count('reviewer') == 1
     assert len([c for role,c in system.agents.tasks if role == 'drafter' and c['field']['name'] == 'Why this role?']) == 1
 
@@ -283,7 +283,7 @@ def test_h7_unmatched_choice_has_a_questions_recovery_path(system):
     with pytest.raises(Refused) as error: system.dispatch('fill', 'job-one')
     assert error.value.code == 'MISSING_FACT'
     inbox = questions.list_q(paths(system), 'open'); assert len(inbox) == 1
-    questions.answer(paths(system), inbox[0]['id'], json.dumps({'Country':'United States'}), by='phone')
+    questions.answer(paths(system), inbox[0]['id'], 'United States', by='phone')
     system.dispatch('fill', 'job-one')
     assert next(f['value'] for f in system.browser.fields if f['name'] == 'Country') == 'United States'
 
@@ -447,8 +447,8 @@ def test_m16_persons_country_fact_survives_profile_edit_without_submission(syste
     system.browser.fields.append({'name':label,'type':'text','required':True,'value':''})
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused,match='facts'):system.dispatch('fill','job-one')
-    q=next(q for q in questions.list_q(paths(system)) if q['applies_to'].get('form_facts'))
-    questions.answer(paths(system),q['id'],json.dumps({label:'Yes'}),by='phone')
+    q=next(q for q in questions.list_q(paths(system)) if q['applies_to'].get('form_question'))
+    questions.answer(paths(system),q['id'],'Yes',by='phone')
     # No approval or submission of this job is required to remember the person's fact.
     system.dispatch('release','job-one')
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['contact']['phone']='555-0109'
@@ -486,19 +486,19 @@ def test_new_questions_cli_cannot_claim_an_app_person(system, monkeypatch):
     assert system.record('job-one')['status']=='new'
 
 
-def test_new_changed_batch_answer_invalidates_a_reviewed_fill(system):
+def test_new_changed_fact_answer_invalidates_a_reviewed_fill(system):
     label='Do you require sponsorship?'
     rec=system.record('job-one');rec['country']='US';system.save(rec)
     system.browser.fields.append({'name':label,'type':'text','required':True,'value':''})
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
-    q=next(q for q in questions.list_q(paths(system)) if q['applies_to'].get('form_facts'))
-    questions.answer(paths(system),q['id'],json.dumps({label:'No'}),by='phone')
+    q=next(q for q in questions.list_q(paths(system)) if q['applies_to'].get('form_question'))
+    questions.answer(paths(system),q['id'],'No',by='phone')
     system.dispatch('fill','job-one')
     for box in system.review('job-one')['boxes']:
         if box['state']!='approved':system.dispatch('box','job-one',name=box['name'],decision='approve')
     assert not system.gate('job-one')
-    questions.answer(paths(system),q['id'],json.dumps({label:'Yes'}),by='phone')
+    questions.answer(paths(system),q['id'],'Yes',by='phone')
     assert system.gate('job-one')
 
 
@@ -648,7 +648,7 @@ def test_new_country_change_reuses_the_question_thread_without_reusing_old_facts
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     q=questions.list_q(paths(system))[0]
-    questions.answer(paths(system),q['id'],json.dumps({label:'Yes'}),by='phone')
+    questions.answer(paths(system),q['id'],'Yes',by='phone')
     system.dispatch('fill','job-one');system.dispatch('release','job-one')
     rec=system.record('job-one');rec['country']='DE';system.save(rec)
     assert label.casefold() not in system.question_answers('job-one')
@@ -664,7 +664,7 @@ def test_ruling_personal_facts_reuse_across_roles_without_becoming_new_questions
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     q=questions.list_q(paths(system))[0]
-    questions.answer(paths(system),q['id'],json.dumps({label:'They/them'}),by='phone')
+    questions.answer(paths(system),q['id'],'They/them',by='phone')
     resumed=system.dispatch('fill','job-one')
     assert next(b for b in resumed['boxes'] if b['name']==label)['state']=='approved'
     system.dispatch('release','job-one')
@@ -685,7 +685,7 @@ def test_ruling_person_answer_stays_with_the_role_and_survives_unrelated_profile
     system.browser.fields.append({'name':label,'type':'text','required':True,'value':''})
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
-    q=questions.list_q(paths(system))[0];questions.answer(paths(system),q['id'],json.dumps({label:'Lab A'}),by='web')
+    q=questions.list_q(paths(system))[0];questions.answer(paths(system),q['id'],'Lab A',by='web')
     system.dispatch('release','job-one')
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['contact']['phone']='555-0111'
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
@@ -735,7 +735,7 @@ def test_ruling_explicit_same_polarity_alias_reuses_country_fact_without_asking(
     system.browser.fields.append({'name':label,'type':'select','required':True,'options':['Yes','No'],'value':''})
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
-    q=questions.list_q(paths(system))[0];questions.answer(paths(system),q['id'],json.dumps({label:'No'}),by='web')
+    q=questions.list_q(paths(system))[0];questions.answer(paths(system),q['id'],'No',by='web')
     system.dispatch('release','job-one')
     field=next(f for f in system.browser.fields if f['name']==label)
     field.update(name='Do you need visa sponsorship?',options=['No','Yes'])

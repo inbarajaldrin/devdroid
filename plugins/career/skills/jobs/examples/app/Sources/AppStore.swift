@@ -79,8 +79,7 @@ final class AppStore {
     /// Set by a `careerapp://questions/<id>` link; QuestionsView pushes it and clears it.
     var pendingQuestion: String?
     var openQuestionCount: Int {
-        let represented = Set(postings.filter{$0.application == nil}.flatMap{$0.reviewSummary?.questions ?? []})
-        return questions.filter{$0.isOpen && !represented.contains($0.id)}.count + postings.filter { $0.application == nil && ["answer","submit"].contains($0.reviewSummary?.action ?? "") }.count }
+        return questions.filter{$0.isOpen}.count + postings.filter { $0.application == nil && ($0.reviewSummary?.action == "submit" || $0.reviewSummary?.action == "answer" && ($0.reviewSummary?.questions ?? []).isEmpty) }.count }
     var lastRefreshed: Date?
     var toast: Toast?
 

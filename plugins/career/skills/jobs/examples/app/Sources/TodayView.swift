@@ -69,9 +69,10 @@ struct TodayView: View {
 struct ReviewActionSections: View {
     @Environment(AppStore.self) private var store
     var order = ["submit","answer","hold"]
+    var excludeQuestions = false
     var body: some View {
         ForEach(order,id:\.self) { action in
-            let rows = store.postings.filter { $0.application == nil && $0.reviewSummary?.action == action }
+            let rows = store.postings.filter { $0.application == nil && $0.reviewSummary?.action == action && !(excludeQuestions && action == "answer" && !($0.reviewSummary?.questions ?? []).isEmpty) }
             if !rows.isEmpty {
                 Section(action == "submit" ? "Ready to submit" : action == "answer" ? "Needs your answer" : "On hold") {
                     ForEach(rows) { posting in

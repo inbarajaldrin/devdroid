@@ -76,6 +76,7 @@ label { display:block; margin-top:12px; }
     <button type="button">Add another</button>
   </div>
   <label for="portfolio">Personal Website or Portfolio</label><input id="portfolio" aria-label="Personal Website or Portfolio">
+  <label for="linkedin">LinkedIn Profile</label><input id="linkedin" aria-label="LinkedIn Profile">
   <fieldset><legend>Which offices are you willing to work in? *</legend>
     <label><input type="checkbox" name="question_1000[]" id="office-north" value="1001" required>Northport, ZZ</label>
     <label><input type="checkbox" name="question_1000[]" id="office-east" value="1002" required>Eastfield, ZZ</label>
@@ -141,7 +142,7 @@ for (const holder of document.querySelectorAll('[data-choice]')) {
         e.stopPropagation();window.choiceClicks.push([id,item[0]]);
         shell.querySelector('.select__single-value')?.remove();shell.querySelector('.select__clear-indicator')?.remove();
         const selected=document.createElement('div');selected.className='select__single-value';
-        selected.innerHTML=item[1]?`<div class="iti__flag iti__${item[1]}"></div><span>+999</span>`:item[0];
+        selected.innerHTML=item[1]?`<div class="iti__flag iti__${item[1]}"></div><span>${item[0].match(/\+\d+$/)?.[0] || ''}</span>`:item[0];
         shell.querySelector('.select__value-container').prepend(selected);input.value='';input.style.opacity='0';
         const proxy=shell.querySelector('.validity-proxy');if(proxy)proxy.value=item[0];
         const clear=document.createElement('div');clear.className='select__clear-indicator';clear.textContent='Clear';
