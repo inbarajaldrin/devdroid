@@ -229,3 +229,22 @@ class BringForward(unittest.TestCase):
         self.assertTrue(result["brought_forward"])
         self.assertIn("No setting was changed", result["warnings"][-1])
 
+    def test_an_app_hidden_before_the_shot_is_hidden_again(self):
+        calls = []
+        class Backend:
+            def front(self): return {"app": "Editor", "id": "11"}
+            def bring_forward(self, pid):
+                calls.append(("forward", pid))
+                return pid == 42
+            def hide(self, pid): calls.append(("hide", pid))
+        result = {"process_identity": "42:0", "app": "Slicer", "warnings": []}
+        args = type("Args", (), {"decision": ["stage_manager=bring-forward"]})()
+        attempts = []
+        def action():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise c.Failure(c.BLANK, "hidden", {"stage_manager_spoiled": True})
+            return {"pixel_size": [1800, 1200]}
+        c.with_stage_policy(action, Backend(), args, result)
+        self.assertEqual(calls, [("forward", 42), ("forward", 11), ("hide", 42)])
+

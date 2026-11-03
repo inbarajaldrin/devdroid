@@ -215,7 +215,7 @@ def bring_forward(action, backend, result):
     pid = int(str(result.get("process_identity") or "0:").split(":")[0] or 0)
     if not pid:
         raise Failure(BLANK, "Stage Manager shrank the window and its app could not be identified.")
-    backend.bring_forward(pid)
+    was_hidden = backend.bring_forward(pid)
     result["brought_forward"] = True
     try:
         deadline = time.monotonic() + 6
@@ -229,6 +229,8 @@ def bring_forward(action, backend, result):
     finally:
         if before.get("id"):
             backend.bring_forward(int(before["id"]))
+        if was_hidden:
+            backend.hide(pid)  # It was hidden with ⌘H before the shot; leave it that way.
         result["warnings"].append(f"Brought {result.get('app') or 'the app'} forward for about a second for a full-size shot, then returned to {before.get('app') or 'your app'}. No setting was changed.")
 
 
@@ -354,8 +356,12 @@ class Mac:
 
     def bring_forward(self, pid):
         # LaunchServices brings the app's windows into the current stage; no Accessibility or setting needed.
-        path = self.call("bundle", pid)["bundle"]
-        subprocess.run(["open", path], check=True, timeout=15)
+        app = self.call("bundle", pid)
+        subprocess.run(["open", app["bundle"]], check=True, timeout=15)
+        return bool(app.get("hidden"))
+
+    def hide(self, pid):
+        self.call("hide", pid)
 
     def shot(self, window, output):
         return self.call("shot", window["id"], output)

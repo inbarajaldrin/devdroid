@@ -444,8 +444,12 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
             switch args.first {
             case "front": result["front"] = front() as Any? ?? NSNull()
             case "bundle":
-                guard args.count == 2, let pid = Int32(args[1]), let path = NSRunningApplication(processIdentifier: pid)?.bundleURL?.path else { throw CaptureFailure(code: 4, message: "That app is not running") }
+                guard args.count == 2, let pid = Int32(args[1]), let app = NSRunningApplication(processIdentifier: pid), let path = app.bundleURL?.path else { throw CaptureFailure(code: 4, message: "That app is not running") }
                 result["bundle"] = path
+                result["hidden"] = app.isHidden
+            case "hide":
+                guard args.count == 2, let pid = Int32(args[1]), let app = NSRunningApplication(processIdentifier: pid) else { throw CaptureFailure(code: 4, message: "That app is not running") }
+                result["hidden"] = app.hide()
             case "check":
                 result["screen_recording_grant"] = CGPreflightScreenCaptureAccess()
                 result["shot_available"] = CGPreflightScreenCaptureAccess()
