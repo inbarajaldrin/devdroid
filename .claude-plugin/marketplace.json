@@ -54,7 +54,7 @@
     {
       "name": "docs",
       "source": "./plugins/docs",
-      "description": "Live-fetch documentation skills: Apple's developer documentation (apple-docs) and Microsoft's Windows developer documentation (windows-docs).",
+      "description": "Help setting up and building for Apple platforms (apple-docs) and Windows (windows-docs), working from their current documentation.",
       "category": "documentation",
       "tags": [
         "docs",
