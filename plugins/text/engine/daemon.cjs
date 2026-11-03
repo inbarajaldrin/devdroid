@@ -24,9 +24,9 @@ async function main() {
   const forward=require('./lib/client.cjs').forAccount(config.account || process.env.TEXT_ACCOUNT || 'main');
   const engine = new Engine({ config, directory, rulesFile: path.join(directory, 'rules.json'), stateFile: path.join(directory, 'state.json'), wa: null,
     forward,
-    ask: new Ask({ directory, ...(config.askScript ? { script: require('./lib/ask.cjs').locateAsk({ ...process.env, ASK_SCRIPT: process.env.ASK_SCRIPT || config.askScript }) } : {}) }), runScript: async (argv, args) => {
+    ask: new Ask({ directory, ...(config.askScript ? { script: require('./lib/ask.cjs').locateAsk({ ...process.env, ASK_SCRIPT: process.env.ASK_SCRIPT || config.askScript }) } : {}) }), runScript: async (argv, args, { timeoutSeconds = 60 } = {}) => {
       try {
-        const result = await promisify(execFile)(argv[0], [...argv.slice(1), ...(args ? [args] : [])], { timeout: 60000, maxBuffer: 1024 * 1024 });
+        const result = await promisify(execFile)(argv[0], [...argv.slice(1), ...(args ? [args] : [])], { timeout: timeoutSeconds * 1000, maxBuffer: 1024 * 1024 });
         return result.stdout || result.stderr || '(no output)';
       } catch(e) { e.notDelivered=['ENOENT','ENOTDIR'].includes(e.code); throw e; }
     } });

@@ -53,6 +53,14 @@ function describeRuleChanges(changes,permissions,names){
   return lines.join('\n');
 }
 const fullAccess = target => target?.permissions?.sandbox === 'danger-full-access' || target?.permissions?.permissionMode === 'bypassPermissions';
+// A script whose command says image "first-line" prints an image path, then its caption.
+function scriptReply(command, output) {
+  if (command.image !== 'first-line') return [output];
+  const [first, ...rest] = String(output || '').split('\n');
+  const file = first.trim();
+  insist(path.isAbsolute(file) && /\.(png|jpe?g|webp)$/i.test(file) && fs.existsSync(file), 'SCRIPT_IMAGE', 'The script did not print an existing image path on its first line');
+  return [rest.join('\n').trim(), { kind: 'image', name: path.basename(file), data: fs.readFileSync(file).toString('base64') }];
+}
 const terminal = value => !value.pending?.length && ['sent','accepted','discarded','failed','ignored','context','foreign','forwarded'].includes(value.status);
 const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.code) || ['CONFIRM_REQUIRED','CONTEXT_ONLY','EXTERNAL_MEDIA_DISABLED','ALREADY_RESPONDED','DRAFT_REQUIRED','RESEND_ALREADY_RELEASED','RESEND_REQUIRED','ACCEPTANCE_UNKNOWN','RULE_CHANGED','RULE_EXPIRED','ALIASES_UNRESOLVED','CHAT_UNRESOLVED','MESSAGE_REQUIRED','TARGET_REQUIRED','HOME_CAPACITY','INSPECTION_REQUIRED','HELD_MESSAGE_EXISTS','ACCOUNT_CONFLICT'].includes(e.code));
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
@@ -903,8 +911,8 @@ class Engine {
       const context=this.failureContext.getStore();
       if(context){write(context.file,{kind:'delivery',id:d.id,delivery:d,inputKey:d.inputKey});context.deliveryId=d.id;d.failureId=context.id;this.save();}
       if (command?.type === 'script') {
-        const output = await this.pool.run(() => this.runScript(command.argv, decision.args));
-        d.output=output;d.status = 'accepted';this.save(); if (d.mode !== 'listen') await this.response(d, output);
+        const output = await this.pool.run(() => this.runScript(command.argv, decision.args, ...(command.timeoutSeconds ? [{ timeoutSeconds: command.timeoutSeconds }] : [])));
+        d.output=output;d.status = 'accepted';this.save(); if (d.mode !== 'listen') await this.response(d, ...scriptReply(command, output));
       } else await this.dispatch(d);
       if(d.mode==='listen' && !d.listenNotice){
         const key='listen:'+m.chat;

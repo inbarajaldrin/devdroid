@@ -45,6 +45,9 @@ function validate(bundle) {
       insist(c.allow === undefined || Array.isArray(c.allow) && c.allow.every(j => /@(s\.whatsapp\.net|lid)$/.test(j)), 'INVALID_COMMAND', 'Command allow must list person JIDs');
       insist(c.type === 'script' ? Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(x => typeof x === 'string') && c.argv[0].startsWith('/') : typeof c.text === 'string' && !!c.text.trim() && c.host === r.target.host,
         'INVALID_COMMAND', 'Script needs absolute argv; instruction needs text and target host');
+      insist(c.timeoutSeconds === undefined || c.type === 'script' && Number.isInteger(c.timeoutSeconds) && c.timeoutSeconds >= 1 && c.timeoutSeconds <= 600,
+        'INVALID_COMMAND', 'A script timeout is 1 to 600 seconds');
+      insist(c.image === undefined || c.type === 'script' && c.image === 'first-line', 'INVALID_COMMAND', 'A script image is "first-line": its first output line names the image');
     }
   }
   return bundle;

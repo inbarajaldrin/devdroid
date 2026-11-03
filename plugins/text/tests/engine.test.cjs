@@ -198,3 +198,16 @@ test('an agent can close a delivery that needs no answer, with its reason and no
   assert.equal(f.sends.length,sent);assert.equal(f.engine.state.deliveries[id].noResponse.reason,'an echo of our own post');
   await assert.rejects(f.engine.request({cmd:'respond',deliveryId:id,message:'late'}),{code:'ALREADY_RESPONDED'});
 });
+test('a script command can run longer and reply with the image it names on its first line',async t=>{
+  const img=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'text-img-')),'usage.png');fs.writeFileSync(img,'png bytes');
+  const f=fixture(t,{answerMode:'answer',commands:{'/usage':{type:'script',host:'mac',argv:['/usr/bin/true'],timeoutSeconds:300,image:'first-line'}}});
+  f.options.runScript=async(argv,args,opts)=>{f.scripts.push([argv,args,opts]);return img+'\nSeats under 90%: one, two.';};f.engine.runScript=f.options.runScript;
+  await f.receive({senders:['owner@lid'],text:'/usage'});
+  assert.equal(f.scripts.at(-1)[2].timeoutSeconds,300);
+  const sent=f.sends.at(-1);assert.match(sent.text,/Seats under 90%/);assert.equal(sent.options.media.kind,'image');assert.equal(sent.options.media.name,'usage.png');
+});
+test('script timeouts and image settings are validated',async t=>{
+  const {validate:validateRules}=require('../engine/lib/rules.cjs');
+  const bundle=c=>({version:1,rules:[{chat:'g@g.us',label:'G',target,answerMode:'answer',commands:{'/x':{type:'script',host:'mac',argv:['/bin/true'],...c}}}]});
+  for (const bad of [{timeoutSeconds:0},{timeoutSeconds:601},{image:'last-line'}]) assert.throws(()=>validateRules(bundle(bad)),{code:'INVALID_COMMAND'});
+});
