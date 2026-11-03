@@ -5,14 +5,14 @@
     "name": "Aldrin Inbaraj"
   },
   "metadata": {
-    "description": "Everyday Claude Code and Codex skills: talk between agents, search your session history, fetch current Apple and Windows docs, capture windows, review diffs, and more.",
+    "description": "Everyday skills for Claude Code and Codex.",
     "version": "0.1.0"
   },
   "plugins": [
     {
       "name": "session-tools",
       "source": "./plugins/session-tools",
-      "description": "Talk between Claude Code and Codex agents, search session history, fork sessions, and hand work to a fresh agent.",
+      "description": "Agents working together: message any Claude Code session or Codex thread, delegate work or ask for a review, search past sessions, fork one, and hand work over.",
       "category": "development",
       "tags": [
         "session",
@@ -41,7 +41,7 @@
     {
       "name": "utils",
       "source": "./plugins/utils",
-      "description": "Everyday utilities: send a file to a nearby Apple device with AirDrop (airdrop) and see or film an app's window without taking your screen (capture-window).",
+      "description": "Send a file to your iPhone or iPad with AirDrop, and screenshot or record an app window in the background while you keep working.",
       "category": "productivity",
       "tags": [
         "airdrop",
@@ -77,7 +77,7 @@
     {
       "name": "sign-in",
       "source": "./plugins/sign-in",
-      "description": "Sign in once in a persistent browser for each account, then let any agent use it; Google API access on request.",
+      "description": "Sign in to any website once, in its own login; your agents can then work there for you without ever seeing your password.",
       "category": "productivity",
       "version": "0.1.0"
     },

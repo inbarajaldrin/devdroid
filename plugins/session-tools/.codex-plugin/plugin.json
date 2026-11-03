@@ -1,7 +1,7 @@
 {
   "name": "session-tools",
   "version": "0.1.0",
-  "description": "Talk between Claude Code and Codex agents, search session history, fork sessions, and hand work to a fresh agent.",
+  "description": "Agents working together: message any Claude Code session or Codex thread, delegate work or ask for a review, search past sessions, fork one, and hand work over.",
   "author": {
     "name": "Aldrin Inbaraj"
   },
@@ -11,7 +11,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "session-tools",
-    "shortDescription": "Talk between Claude Code and Codex agents, search session history, fork sessions",
+    "shortDescription": "Agents working together",
     "developerName": "Aldrin Inbaraj",
     "category": "Developer Tools"
   }

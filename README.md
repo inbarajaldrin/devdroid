@@ -52,7 +52,7 @@ codex plugin add utils@devdroid
 
 | Skill | What it does |
 |---|---|
-| `sign-in` | A separate browser, signed in once to the sites you pick, that other skills use without seeing passwords |
+| `sign-in` | Sign in to any website once, in its own login; your agents can then work there for you without ever seeing your password |
 
 **career**
 
@@ -82,7 +82,7 @@ codex plugin add utils@devdroid
 | Skill | What it does |
 |---|---|
 | `airdrop` | Send a file from a Mac to a nearby Apple device |
-| `capture-window` | See or film an app's window without taking your screen |
+| `capture-window` | Screenshot or record an app window in the background, so you keep using your screen |
 
 ## Credits
 

@@ -1,7 +1,7 @@
 {
   "name": "utils",
   "version": "0.1.0",
-  "description": "Everyday utilities: send a file to a nearby Apple device with AirDrop (airdrop) and see or film an app's window without taking your screen (capture-window).",
+  "description": "Send a file to your iPhone or iPad with AirDrop, and screenshot or record an app window in the background while you keep working.",
   "author": {
     "name": "Aldrin Inbaraj"
   },
@@ -11,7 +11,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "utils",
-    "shortDescription": "Everyday utilities",
+    "shortDescription": "Send a file to your iPhone or iPad with AirDrop",
     "developerName": "Aldrin Inbaraj",
     "category": "Productivity"
   }
