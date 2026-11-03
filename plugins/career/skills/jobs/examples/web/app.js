@@ -1360,9 +1360,9 @@
   }
   const dayOf = (iso) => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? shortDay(d) : null; };
 
+  // The row opens the application, whose page carries "What was sent"; a side button here starved the title of width.
   function appliedRow(p) {
-    return h('div', { class: 'ready-item' }, appliedLink(p),
-      h('div', { class: 'ready-actions' }, h('a', { class: 'btn small submit-now', href: previewHash(p.id) }, icon('doc'), 'What was sent')));
+    return appliedLink(p);
   }
 
   function appliedLink(p) {
@@ -1377,7 +1377,7 @@
         h('span', { class: 'sub' }, [p.company, sub ? `submitted ${sub}` : null,
           days != null ? (days === 0 ? 'today' : `${days} d ago`) : null].filter(Boolean).join(' · ')),
         h('span', { class: 'chips' }, stateChip(a),
-          last ? h('span', { class: 'small muted' }, noDash(last) + (dayOf(a.last_event.at) ? `, ${dayOf(a.last_event.at)}` : '')) : null)));
+          last && !/^submitted\b/i.test(last) ? h('span', { class: 'small muted' }, noDash(last) + (dayOf(a.last_event.at) ? `, ${dayOf(a.last_event.at)}` : '')) : null)));
   }
 
   function renderApplied(pane) {
