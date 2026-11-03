@@ -177,3 +177,10 @@ test('restart catch-up uses persisted watermark without dropping concurrent out-
   await restarted.receive(f.message({id:'after-downtime',timestamp:initial+20}));assert.equal(f.asks.length,3);
 });
 module.exports={fixture,target};
+test('with a notice chat, the engine posts its notices there and accepts approvals there, never in the owner chat',async t=>{
+  const f=fixture(t,{answerMode:'answer'});f.config.noticeChat='notices@g.us';f.ask.deliver=async()=>{throw new Error('quota');};
+  await assert.rejects(f.receive(),/quota/);
+  assert.match(f.sends.at(-1).text,/Delivery failed.*quota/);assert.equal(f.sends.at(-1).chat,'notices@g.us');
+  assert.ok(f.sends.every(s=>s.chat!=='owner@lid'));
+  assert.equal(f.engine.ownerSpace('notices@g.us'),true);assert.equal(f.engine.ownerSpace('group@g.us'),false);
+});

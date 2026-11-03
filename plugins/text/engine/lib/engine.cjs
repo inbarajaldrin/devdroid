@@ -180,6 +180,9 @@ class Engine {
     const seen=this.state.briefed?.[briefingKey(d.target)];
     return !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || this.state.deliveries[seen.id]?.status==='failed' || !!compactedAt && compactedAt>seen.ts || Date.now()-seen.ts>BRIEFING_MS;
   }
+  // The engine's own notices and approvals go to the notice chat the person chose (a private group), else their own chat.
+  noticeChat() { return this.config.noticeChat || this.config.ownerChat; }
+  ownerSpace(chat) { return chat === this.config.ownerChat || chat === this.noticeChat(); }
   label(chat) { return this.rules().rules.find(r => r.chat === chat)?.label || (chat === this.config.ownerChat ? 'your own chat' : 'a WhatsApp chat'); }
   canonical(chat, aliases = []) {
     const all = new Set([chat, ...(aliases || []), this.state.aliases[chat]].filter(Boolean));
@@ -231,7 +234,7 @@ class Engine {
         if (p.kind === 'publish') {
           insist((this.config.proxyReceivers || []).includes(p.from), 'UNTRUSTED_RELAY', 'Peer is not an authorized receiver');
           insist(p.data.authorization, 'CONFIRM_REQUIRED', 'Publication has no confirmed source');
-          insist(!p.data.diagnostic || p.data.chat===this.config.ownerChat,'UNTRUSTED_RELAY','Diagnostics belong only in the owner chat');
+          insist(!p.data.diagnostic || this.ownerSpace(p.data.chat),'UNTRUSTED_RELAY','Diagnostics belong only in the owner chat');
           if (p.data.authorization.recoveryRelease && this.state.sent[p.data.id]?.status === 'uncertain') this.state.sent[p.data.id].status = 'released';
           return this.post(p.data.chat, p.data.text, p.data.replyTo, p.data.media, p.data.target, p.data.authorization, p.data.id, p.data.approvalId, true,p.data.diagnostic);
         }
@@ -309,7 +312,7 @@ class Engine {
         if(this.config.confirmRuleChanges===false || digest(before.permissions)===digest(bundle.permissions)&&await this.onlyOwnerChats(changes)){
           const id=randomUUID(),proposal=this.state.proposals[id]={id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};this.save();
           await this.applyRules(proposal,'saved-owner-choice');
-          await this.post(this.config.ownerChat,this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names)+risk);
+          await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names)+risk);
           return {ok:true,applied:true,proposalId:id};
         }
         return this.propose('rules', { bundle, base: digest(before) }, describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names)+risk, 'confirm');
@@ -404,7 +407,7 @@ class Engine {
     return stamp(target, name || identity(target), text, this.config, about);
   }
   async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false) {
-    insist(chat === this.config.ownerChat || authorization, 'CONFIRM_REQUIRED', 'No confirmed authority to send to this chat');
+    insist(this.ownerSpace(chat) || authorization, 'CONFIRM_REQUIRED', 'No confirmed authority to send to this chat');
     const id = messageId || await this.messageId();
     insist(/^[A-F0-9]{16,64}$/.test(id), 'MESSAGE_ID', 'Invalid message ID');
     if (this.state.sent[id]?.status === 'sent') return { ok: true, id };
@@ -506,7 +509,7 @@ class Engine {
       submitted = true;
       const instructions = f.status === 'released-uncertain' ? 'This release was consumed. Inspect acceptance with doctor and failure-resolve; discard '+f.id+' clears it.' :
         (f.acceptance === 'unknown' ? 'Acceptance is unknown. Inspect it and record failure-resolve before resend. ' : '') + 'Fix /text, then reply resend '+f.id+' to try this held message once, or discard '+f.id+'.';
-      await this.post(this.config.ownerChat, this.config.aiPrefix + 'Delivery failed (' + f.error.code + '): ' + f.error.message +
+      await this.post(this.noticeChat(), this.config.aiPrefix + 'Delivery failed (' + f.error.code + '): ' + f.error.message +
         '\nHeld message:\n' + f.message + '\n\n' + instructions, null, null, null, null, f.noticeMessageId, f.id, false, true);
       f.notice = 'sent'; this.save();
     } catch (e) {
@@ -584,7 +587,7 @@ class Engine {
     insist(preview.length < 60000, 'PROPOSAL_TOO_LARGE', 'Split this change so the full confirmation fits in one message');
     insist(Object.values(this.state.proposals).filter(p => p.status === 'held' || p.pending?.length).length < 100, 'PROPOSAL_CAPACITY', 'Resolve existing proposals or pending peer updates first');
     const id = randomUUID(); this.state.proposals[id] = { id, type, data, status: 'held', ts: this.now() }; this.save();
-    await this.post(this.config.ownerChat, this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id);
+    await this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id);
     return { ok: true, proposalId: id, held: true };
   }
   async hold(d, message, media) {
@@ -598,13 +601,13 @@ class Engine {
     }
     const draft = { ...d, id, message, media: undefined, mediaRef, rule: this.rules().rules.find(r => r.chat === d.chat), status: 'held', ts: this.now() };
     this.state.drafts[id] = draft; this.save();
-    try { await this.post(this.config.ownerChat, this.config.aiPrefix + 'Draft for ' + this.label(d.chat) + ':\n' + message + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id); }
+    try { await this.post(this.noticeChat(), this.config.aiPrefix + 'Draft for ' + this.label(d.chat) + ':\n' + message + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id); }
     catch (e) { this.save(); throw e; }
     return { ok: true, draftId: id, held: true };
   }
   async control(m) {
     const command = String(m.text || '').trim().match(/^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny)(?:\s+([a-f0-9-]+))?$/i);
-    if (!command || m.chat !== this.config.ownerChat || !isOwner(m, this.config)) return null;
+    if (!command || !this.ownerSpace(m.chat) || !isOwner(m, this.config)) return null;
     if(command[2] && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(command[2]) && ![this.state.drafts,this.state.proposals,this.state.failures,this.state.deliveries].some(items=>items[command[2]]))return null;
     const said = command[1].toLowerCase(), plainApproval = ['approve','approved','yes','ok','okay'].includes(said), verb = plainApproval ? 'confirm' : said, id = command[2] || this.state.sent[m.quotedId]?.approvalId;
     if (plainApproval && !this.state.proposals[id]) return null;
@@ -697,7 +700,7 @@ class Engine {
     for (const host of proposal.ready || [])try{await this.relay(host,'rules-commit',{id:tx.id});}catch(e){if(!proposal.pending.includes(host))proposal.pending.push(host);}
     write(this.rulesFile, tx.bundle); this.state.transactions[tx.id] = 'committed';
     delete this.state.prepared; proposal.status = 'sent'; this.save(); this.kickDeferred();
-    await this.post(this.config.ownerChat, this.config.aiPrefix + 'Rules saved on available machines.'+(proposal.pending.length?' Pending: '+proposal.pending.join(', ')+'.':'')+' Shared posts follow the saved permissions.', null);
+    await this.post(this.noticeChat(), this.config.aiPrefix + 'Rules saved on available machines.'+(proposal.pending.length?' Pending: '+proposal.pending.join(', ')+'.':'')+' Shared posts follow the saved permissions.', null);
     return { ok: true,pending:proposal.pending };
   }
   async discardRules(proposal) {
@@ -751,7 +754,7 @@ class Engine {
     }
   }
   async notice(m, message) {
-    await this.post(this.config.ownerChat, this.config.aiPrefix + message, null);
+    await this.post(this.noticeChat(), this.config.aiPrefix + message, null);
   }
   async receive(m, trustedRelay = false, replay = false) {
     if (!m?.id || !m.chat || (!String(m.text || '').trim() && !m.media)) return {ok:true,ignored:'non-content'};
@@ -888,7 +891,7 @@ class Engine {
       } else await this.dispatch(d);
       if(d.mode==='listen' && !d.listenNotice){
         const key='listen:'+m.chat;
-        if(this.now()-(this.state.hints[key] || 0)>=60000){this.state.hints[key]=this.now();this.save();await this.post(this.config.ownerChat,this.config.aiPrefix+'Listening in '+this.label(m.chat)+':\n'+m.text+'\n\nSay reply '+d.id+' for a private answer. Further messages are retained quietly; ask /text for listening messages.',null,null,null,null,null,d.id);}d.listenNotice=true;this.save();
+        if(this.now()-(this.state.hints[key] || 0)>=60000){this.state.hints[key]=this.now();this.save();await this.post(this.noticeChat(),this.config.aiPrefix+'Listening in '+this.label(m.chat)+':\n'+m.text+'\n\nSay reply '+d.id+' for a private answer. Further messages are retained quietly; ask /text for listening messages.',null,null,null,null,null,d.id);}d.listenNotice=true;this.save();
       }
       this.state.inbound[key].status = 'accepted'; this.save(); return { ok: true, status:d.status==='queued'?'queued':'accepted', deliveryId: d.id };
     } catch (e) {
@@ -939,7 +942,7 @@ class Engine {
     d.responded = true; this.save();
     if(d.mode==='listen'){
       insist(d.replyRequested,'CONTEXT_ONLY','Wait for the owner to request a private answer');
-      const result=await this.post(this.config.ownerChat,this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target);d.responseReceipt=result;this.save();return result;
+      const result=await this.post(this.noticeChat(),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target);d.responseReceipt=result;this.save();return result;
     }
     if (d.revisingDraftId) return this.request({ cmd: 'draft-revise', draftId: d.revisingDraftId, message, media });
     if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft')) return this.hold({ ...d, deliveryId: d.id }, message, media);
