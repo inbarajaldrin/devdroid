@@ -1,6 +1,6 @@
 # devdroid
 
-Everyday skills for Claude Code and Codex: agents that talk to each other and to you over WhatsApp, sign in to sites once, run a job search you approve, help you set up and build for Apple platforms and Windows, and see your apps without taking your screen.
+Everyday skills for Claude Code and Codex.
 
 ## Install
 
@@ -28,12 +28,6 @@ codex plugin add career@devdroid
 codex plugin add docs@devdroid
 codex plugin add dev-tools@devdroid
 codex plugin add utils@devdroid
-```
-
-For Cursor and other agents, Vercel's skills CLI installs single skills. It copies only the skill's own folder. That is the whole skill for everything except `text`, `sign-in` and `jobs`, whose WhatsApp engine, browser runtime and job-search tools live in their plugin, so install those three from Claude Code or Codex:
-
-```bash
-npx skills add inbarajaldrin/devdroid
 ```
 
 ## Plugins and their skills
