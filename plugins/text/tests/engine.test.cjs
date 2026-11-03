@@ -190,3 +190,11 @@ test('group-add only adds the owner\'s own accounts',async t=>{
   assert.equal((await f.engine.request({cmd:'group-add',chat:'notices@g.us',participant:'owner@lid'})).added,'owner@lid');
   assert.deepEqual(added,[['notices@g.us','owner@lid']]);
 });
+test('an agent can close a delivery that needs no answer, with its reason and nothing posted',async t=>{
+  const f=fixture(t,{answerMode:'answer'});await f.receive();
+  const id=Object.keys(f.engine.state.deliveries).at(-1), sent=f.sends.length;
+  await assert.rejects(f.engine.request({cmd:'respond-none',deliveryId:id,reason:'no'}),{code:'REASON_REQUIRED'});
+  assert.equal((await f.engine.request({cmd:'respond-none',deliveryId:id,reason:'an echo of our own post'})).closed,id);
+  assert.equal(f.sends.length,sent);assert.equal(f.engine.state.deliveries[id].noResponse.reason,'an echo of our own post');
+  await assert.rejects(f.engine.request({cmd:'respond',deliveryId:id,message:'late'}),{code:'ALREADY_RESPONDED'});
+});

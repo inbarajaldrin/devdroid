@@ -54,6 +54,7 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | cmd | inputs | result |
 |---|---|---|
 | ping / status | none | connection, host, pending and held counts |
+| respond-none | deliveryId, reason | closes a delivery that needs no answer; nothing is posted, the reason is kept |
 | index / find / resolve / members / roster | query or chat | discovery |
 | rules-get | none | saved bundle and revision |
 | rules-set | bundle | exact private diff; one WhatsApp confirmation per change |
