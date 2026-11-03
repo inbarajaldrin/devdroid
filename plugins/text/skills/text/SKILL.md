@@ -30,7 +30,7 @@ A failure keeps the message and tells the user why. Only proven temporary transp
 failures retry on their own; other messages wait until their cause is fixed.
 “Fix /text” means run doctor, repair the cause in place, including customized code,
 and check again. Inspect unclear acceptance first. Preserve the user’s changes.
-After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; never ask the user to resend.
+After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; if it was handled another way, close it with failure-discard and the reason. Never ask the user to resend or discard.
 
 Setup is a short conversation, one question at a time with a recommendation: one number
 or two (prefer two); where to reach the user; which chats and wake words; whether and how

@@ -331,3 +331,12 @@ test('an agent given full access may attach files when answering another person;
   if(allowed)await attempt.catch(e=>{assert.notEqual(e.code,'EXTERNAL_MEDIA_DISABLED');});else await assert.rejects(attempt,{code:'EXTERNAL_MEDIA_DISABLED'});
  }
 });
+
+test('whoever handled a held message another way can close it, with a reason',async t=>{
+ const f=fixture(t);f.ask.deliver=async()=>{const e=new Error('resume failed');e.code='ASK_FAILED';throw e;};
+ await f.e.receive(f.message({id:'held-2',senders:['owner@lid'],text:'please'})).catch(()=>{});
+ const failure=Object.values(f.e.state.failures).find(x=>x.status==='held');
+ await assert.rejects(f.e.request({cmd:'failure-discard',id:failure.id}),{code:'REASON_REQUIRED'});
+ await f.e.request({cmd:'failure-discard',id:failure.id,reason:'sent another way already'});
+ assert.equal(f.e.state.failures[failure.id].status,'discarded');assert.equal(f.e.state.failures[failure.id].discardReason,'sent another way already');
+});

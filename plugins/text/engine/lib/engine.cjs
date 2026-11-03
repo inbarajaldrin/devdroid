@@ -250,6 +250,14 @@ class Engine {
       case 'rules-get': return { ok: true, bundle: this.rules(), revision: digest(this.rules()) };
       case 'rules-status': return { ok: true, status: this.state.transactions[req.id] || this.state.proposals[req.id]?.status || 'unknown',pending:this.state.proposals[req.id]?.pending || [],error:this.state.proposals[req.id]?.pendingError };
       case 'failure-resolve': return this.resolveFailure(req);
+      case 'failure-discard': {
+        // Whoever handled a held message another way closes it, with the reason kept.
+        const failure = this.state.failures[req.id];
+        insist(failure?.status === 'held', 'FAILURE_NOT_HELD', 'Only a held message can be discarded');
+        insist(typeof req.reason === 'string' && req.reason.trim().length >= 8, 'REASON_REQUIRED', 'Say why the held message is no longer needed');
+        failure.status = 'discarded'; failure.discardReason = req.reason.trim(); this.save(); fs.rmSync(failure.file,{force:true});
+        return { ok: true, discarded: req.id };
+      }
       case 'failure-retry': {
         // Whoever fixed the cause sends the held message again; proven non-delivery is required.
         const failure = this.state.failures[req.id];
