@@ -1,0 +1,69 @@
+# Copy this file to profile.yml. Fill it from your CV and verify every answer.
+# A value can be a scalar or {value, confirm, note, alternatives, query}.
+name:
+  first_name: ""                 # Given name used on applications.
+  last_name: ""                  # Family name used on applications.
+  full_name: ""                  # Full display name.
+  preferred_name: ""             # Name you want coworkers to use.
+  legal_name_passport: {value: null, confirm: true, query: "Ask the user before using a passport name."}
+contact:
+  email: person@example.com       # Replace with your email.
+  phone: "+1 202 555 0100"       # Replace with your phone number.
+  phone_national: "202 555 0100" # Number without the country code.
+  phone_type: {value: Mobile, alternatives: [Cell, Mobile Phone]}
+  linkedin: ""                    # Full profile URL.
+  github: ""                      # Full profile URL.
+  website: null                   # Portfolio URL, or null.
+location:
+  address_line1: "123 Example Street" # Replace with your street address.
+  city: "Example City"
+  state: "Example State"
+  state_code: "EX"
+  postal_code: "00000"
+  country: {value: "", alternatives: []}
+  display: "Example City, EX"
+education:
+  - school: ""                    # School name.
+    degree: {value: "", alternatives: []}
+    field: ""
+    start: "YYYY-MM"
+    end: {value: "YYYY-MM", confirm: true, note: "Verify the expected graduation date."}
+    gpa: null
+    gpa_scale: null
+    in_progress: true
+answers:
+  work_authorized_us: {value: null, confirm: true, note: "Answer for your own status."}
+  authorized_without_sponsorship: {value: null, confirm: true, note: "Answer for your own status."}
+  requires_sponsorship: {value: null, confirm: true, note: "Answer for your own status."}
+  visa_status: {value: null, confirm: true, alternatives: []}
+  citizenship_status: {value: null, confirm: true, alternatives: []}
+  us_person_export_control: {value: null, confirm: true, note: "Read the exact question."}
+  start_availability: {value: null, confirm: true, alternatives: []}
+  degree_level: {value: null, confirm: true, alternatives: []}
+  expected_graduation: {value: null, confirm: true, note: "Verify this date."}
+  gpa: null
+  relocation: null
+  onsite_ok: {value: null, confirm: true, note: "Confirm your location preference."}
+  remote_preference: {value: null, alternatives: []}
+  how_heard: {value: null, alternatives: []}
+  gender: {value: null, confirm: true, alternatives: []}
+  hispanic_latino: {value: null, confirm: true, alternatives: []}
+  race: {value: null, confirm: true, alternatives: []}
+  veteran: {value: null, confirm: true, alternatives: []}
+  disability: {value: null, confirm: true, alternatives: []}
+  over_18: {value: null, confirm: true, note: "Answer for yourself."}
+  us_resident: {value: null, confirm: true, note: "Answer the exact residency question."}
+  previously_employed_here: {value: null, confirm: true, note: "Check your own employment history."}
+  related_to_employee: {value: null, confirm: true, note: "Answer for yourself."}
+  security_clearance: {value: null, confirm: true, note: "State only a clearance you actually hold."}
+  previously_applied: null
+  referral: null
+  salary_expectation: null
+  notice_period: null
+  years_experience: null
+  pronouns: null
+
+# Exact form labels are literal keys, including any punctuation.
+# Leave unknown facts unconfirmed until the person answers in Questions.
+standard_answers:
+  Preferred start date: {value: null, confirm: true}

@@ -47,3 +47,6 @@ _pending/
 _archive/
 _origin/
 .planning/
+
+# Installed dependencies
+node_modules/

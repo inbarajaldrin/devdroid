@@ -1,0 +1,6 @@
+{
+  "name": "sign-in",
+  "version": "0.1.0",
+  "description": "Sign in once in a persistent account browser, then let any agent use it.",
+  "license": "Apache-2.0"
+}

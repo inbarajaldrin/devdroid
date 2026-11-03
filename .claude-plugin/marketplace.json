@@ -73,6 +73,20 @@
       "description": "Talk with your agents and other people over WhatsApp, with per-chat rules and agents. Depends on session-tools /ask.",
       "category": "productivity",
       "version": "0.1.0"
+    },
+    {
+      "name": "sign-in",
+      "source": "./plugins/sign-in",
+      "description": "Sign in once in a persistent browser for each account, then let any agent use it; Google API access on request.",
+      "category": "productivity",
+      "version": "0.1.0"
+    },
+    {
+      "name": "career",
+      "source": "./plugins/career",
+      "description": "Find company jobs, fill and review applications with your approval, and track your search in your own app and website.",
+      "category": "productivity",
+      "version": "0.1.0"
     }
   ]
 }

@@ -1,0 +1,156 @@
+(async (hashFiles = true) => {
+  const visible = el => {
+    if (!el || !el.getClientRects().length || (el.closest('details:not([open])') && !el.closest('summary'))) return false;
+    for (let node=el;node;node=node.parentElement) {
+      const style=getComputedStyle(node);
+      if (style.visibility==='hidden' || style.display==='none' || Number(style.opacity)===0) return false;
+    }
+    const rect=el.getBoundingClientRect();
+    return rect.right + scrollX > 0 && rect.bottom + scrollY > 0 && rect.left + scrollX < Math.max(document.documentElement.scrollWidth, innerWidth);
+  };
+  const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
+  const labelText = el => {
+    const copy=el.cloneNode(true);
+    copy.querySelectorAll('input,select,textarea,button').forEach(node=>node.remove());
+    return text(copy);
+  };
+  const contextFor = el => {
+    const group=el.closest('fieldset,[role=group],.field,.form-group');
+    if (!group) return '';
+    if (group.querySelectorAll('input,select,textarea').length > 1) return text(group.querySelector('legend'));
+    const copy=group.cloneNode(true);
+    copy.querySelectorAll('p,small,div,span').forEach(node=>{if (/\bby (?:submitting|applying|clicking|selecting|sending|continuing)\b/i.test(text(node)) && !Array.from(node.children).some(child=>/\bby (?:submitting|applying|clicking|sending)\b/i.test(text(child)))) node.remove();});
+    return text(copy);
+  };
+  const precedingContext = el => {
+    const parts=[];
+    for (let node=el.closest('label') || el;node && node!==formOf(el) && node!==document.body;node=node.parentElement) {
+      const previous=node.previousElementSibling;
+      if (previous && !previous.matches('input,select,textarea') && !previous.querySelector('input,select,textarea,button')) parts.push(text(previous));
+    }
+    return parts.join(' ');
+  };
+  const name = el => el.getAttribute('aria-label') ||
+    (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => text(document.getElementById(id))).join(' ').trim() ||
+    Array.from(el.labels || []).map(labelText).join(' ').trim() || el.getAttribute('placeholder') || el.name || text(el);
+  const selector = el => {
+    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
+    const parts = [];
+    while (el && el.nodeType === 1) {
+      const tag = el.tagName.toLowerCase();
+      const peers = el.parentElement ? Array.from(el.parentElement.children).filter(p => p.tagName === el.tagName) : [el];
+      parts.unshift(`${tag}:nth-of-type(${peers.indexOf(el) + 1})`); el = el.parentElement;
+    }
+    return parts.join(' > ');
+  };
+  const formOf = el => el.form || el.closest('form');
+  const forms = Array.from(document.forms).filter(el => visible(el) && !el.closest('footer,nav'));
+  const preferred = forms.filter(el => /application|apply|candidate/i.test(el.id + ' ' + el.getAttribute('aria-label')));
+  const activeForm = preferred.length === 1 ? preferred[0] : forms.length === 1 ? forms[0] : null;
+  const belongs = el => !el.closest('footer,nav') && (!formOf(el) || formOf(el) === activeForm);
+  const formKey = el => formOf(el) ? selector(formOf(el)) : null;
+  const nativeUpload = el => el.type==='file' && formOf(el)===activeForm && !el.disabled && !el.parentElement.closest('[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
+  const unreadable = [];
+  for (const el of document.querySelectorAll('input[type=file], [role=combobox], [role=listbox], [role=checkbox], [role=switch], [role=textbox], [role=searchbox], [role=radio], [role=slider], [role=spinbutton], [contenteditable], [aria-required=true]')) {
+    if (!belongs(el) || (el.hasAttribute('contenteditable') && !el.isContentEditable)) continue;
+    if ((el.type === 'file' && (el.disabled || (!visible(el) && !nativeUpload(el))) && !(el.files?.length === 1 && el.parentElement.closest('[hidden],[aria-hidden=true]'))) || (visible(el) && el.getAttribute('role') === 'combobox' && el.tagName !== 'SELECT') || (visible(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea'))) unreadable.push(name(el) || 'Unnamed widget');
+  }
+  for (const el of document.querySelectorAll('input,select,textarea')) {
+    if (!belongs(el) || ['hidden','submit','button','reset','image','file'].includes(el.type) || visible(el)) continue;
+    const inactive=el.parentElement.closest('[hidden],[aria-hidden=true]');
+    if (!inactive || (el.type==='checkbox' && el.checked) || el.closest('details:not([open])')) unreadable.push('Unread native field: '+name(el));
+  }
+  for (const el of (activeForm || document.body).querySelectorAll('*')) {
+    if (el.shadowRoot?.querySelector('input,select,textarea,[contenteditable],button') || el.tagName.includes('-')) unreadable.push('Custom or shadow field requires an adapter');
+    if (el.matches('button,[role=button]') && visible(el) && (/^(?:yes|no)$/i.test(text(el)) || el.hasAttribute('aria-pressed')) && !el.parentElement.querySelector('input,select,textarea')) unreadable.push('Unread button question: '+text(el.parentElement));
+  }
+  for (const el of document.querySelectorAll('iframe')) {
+    if (visible(el) && !el.closest('footer') && !/recaptcha|hcaptcha|turnstile|challenge-platform/.test(el.src)) unreadable.push('Embedded application frame requires an adapter');
+  }
+  const fields = [], radios = new Set();
+  for (const el of document.querySelectorAll('input, select, textarea')) {
+    if (!belongs(el) || (!visible(el) && !nativeUpload(el)) || ['hidden','submit','button','reset','image'].includes(el.type)) continue;
+    const type = el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ? 'select' : el.type || 'text';
+    if (type === 'radio') {
+      const key = el.form?.id + ':' + el.name;
+      if (radios.has(key)) continue;
+      radios.add(key);
+      const group = Array.from(document.querySelectorAll('input[type=radio]')).filter(r => r.name === el.name && r.form === el.form && visible(r));
+      const legend = el.closest('fieldset')?.querySelector('legend');
+      const groupName = el.closest('[role=radiogroup]');
+      fields.push({name: text(legend) || (groupName && name(groupName)) || el.name, form: formKey(el), type, required: group.some(r => r.required),
+        value: name(group.find(r => r.checked) || el) && (group.some(r => r.checked) ? name(group.find(r => r.checked)) : ''),
+        options: group.map(name), option_selectors: Object.fromEntries(group.map(r => [name(r), selector(r)])), selector: selector(el)});
+      continue;
+    }
+    const field = {name: name(el), form: formKey(el), visible_name: Array.from(el.labels || []).map(labelText).join(' '), context: [contextFor(el), precedingContext(el)].join(' '), type, required: !!el.required, human_only: type === 'password' || type === 'checkbox' || /password|one-time-code/.test(el.autocomplete || ''), value: type === 'password' || /password|one-time-code/.test(el.autocomplete || '') ? '' : el.value || '', selector: selector(el)};
+    if (type === 'checkbox') field.value = el.checked ? 'Yes' : 'No';
+    if (type === 'select') { field.options = Array.from(el.options).map(text); field.value = el.value ? text(el.selectedOptions[0]) : ''; }
+    if (type === 'file') {
+      field.value = el.files?.[0]?.name || '';
+      if (hashFiles && el.files?.length === 1) {
+        field.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await el.files[0].arrayBuffer())))
+          .map(b => b.toString(16).padStart(2, '0')).join('');
+      }
+    }
+    fields.push(field);
+  }
+  const sectionFor = el => {
+    const legend=el.closest('fieldset')?.querySelector('legend');
+    if (legend) return text(legend);
+    const headings=Array.from((activeForm || document).querySelectorAll('h2,h3,h4,h5,[role=heading]')).filter(h=>visible(h) && (h.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING));
+    return text(headings.at(-1));
+  };
+  const applicantSection = section => /^(?:contact(?: information| details)?|personal (?:information|details)|your (?:details|information|contact details)|about you|applicant (?:information|details)|profile|application(?: questions)?|basic information|additional (?:questions|information)|replies|review|questions)$/i.test(section);
+  for (const field of fields) {
+    const el=document.querySelector(field.selector);
+    field.section=sectionFor(el);
+    const visibleLabel=field.visible_name || '';
+    const accessible=el.getAttribute('aria-label');
+    const normalized=s=>s.toLowerCase().replace(/[\s*]+/g,' ').trim();
+    if (accessible && visibleLabel && normalized(accessible)!==normalized(visibleLabel)) unreadable.push('Visible and accessible labels disagree: '+visibleLabel);
+  }
+  const repeatedNames=new Set(fields.filter(field=>fields.filter(other=>other.name===field.name).length>1).map(field=>field.name));
+  for (const field of fields) {
+    if (repeatedNames.has(field.name) && field.section) field.name=field.section+' / '+field.name;
+    else if (field.section && !applicantSection(field.section) && field.type!=='radio') field.name=field.section+' / '+field.name;
+  }
+  const visibleControlName = el => el.tagName==='INPUT' ? el.value || '' : text(el);
+  const accessibleControlName = el => el.getAttribute('aria-label') ||
+    (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || visibleControlName(el);
+  const controls = Array.from(document.querySelectorAll('button, input[type=submit], a[href]')).filter(el => visible(el) && belongs(el)).map(el => ({
+    visible_name:visibleControlName(el), accessible_name:accessibleControlName(el), form:formKey(el), name:visibleControlName(el),
+    enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true', selector:selector(el),
+    blocking:!!el.closest('dialog,[aria-modal=true],[role=alertdialog]'), tag:el.tagName.toLowerCase(), in_form:!!formOf(el), href:el.href || null,
+  }));
+  const pick = pattern => { const matches = controls.filter(c => pattern.test(c.name)); return matches.length === 1 ? matches[0] : null; };
+  const nextMatches=controls.filter(c=>/^next$/i.test(c.visible_name) && /^next$/i.test(c.accessible_name));
+  const next=nextMatches.length===1 ? nextMatches[0] : null;
+  for (const control of controls) {
+    if (control.visible_name && control.accessible_name.toLowerCase()!==control.visible_name.toLowerCase()) unreadable.push('Visible and accessible control names disagree');
+  }
+  const previous = pick(/^(?:back|previous|go back)$/i);
+  const apply = controls.filter(c => !c.in_form && c.tag === 'a' && /^(?:apply|apply now|apply for this job)$/i.test(c.name));
+  const submit = controls.filter(c => /^(?:submit|submit application|send (?:my )?application)$/i.test(c.name) ||
+    (c.in_form && /^(?:apply|apply now)$/i.test(c.name)));
+  const body = document.body?.innerText || '';
+  const heading = ['[aria-current=step]', 'h2', 'legend', 'h1'].map(query => Array.from(document.querySelectorAll(query)).find(visible)).find(Boolean);
+  const label = text(heading) || document.title || 'Application';
+  const agreement = value => /\bby\s+(?:submitting|applying|clicking|selecting|sending|continuing)\b/i.test(value) && /\b(?:agree|accept|consent|acknowledge|authori[sz]e|certif(?:y|ication)|terms|privacy|arbitration|policy)\b/i.test(value);
+  const submissionTerms = Array.from(document.querySelectorAll('p,small,div,span,label,section')).filter(el=>visible(el) && !el.closest('footer,nav') && agreement(text(el)) && !Array.from(el.children).some(child=>agreement(text(child)))).map(text).filter((value,index,array)=>array.indexOf(value)===index).join('\n');
+  const errors = Array.from(document.querySelectorAll('[role=alert], .field-error, [aria-invalid=true]')).filter(visible).filter(el=>el.matches('.field-error,[aria-invalid=true]') || /\b(?:error|invalid|required|missing|failed|please (?:fix|answer|complete)|could not|cannot submit)\b/i.test(text(el))).map(text).filter(Boolean);
+  const successPattern=/^(?:your )?(?:application (?:(?:has been|was) )?(?:successfully )?(?:submitted|received)|(?:thank you|thanks) for applying|submission received)[.!\s]/i;
+  const successText=Array.from(document.querySelectorAll('h1,h2,[role=status],[role=alert]')).filter(visible).map(text).find(t=>successPattern.test(t+' '));
+  const confirmation = !fields.length && !submit.length && !errors.length && successText ? successText : null;
+  return {url: location.href, text: body, fields, controls, errors, confirmation, blocked:Array.from(document.querySelectorAll('dialog,[aria-modal=true]')).some(visible), heading:[text(Array.from(document.querySelectorAll('h1')).find(visible)),label].filter((value,index,array)=>value && array.indexOf(value)===index).join(' / '), submission_terms:submissionTerms,
+    unreadable: forms.length > 1 && !activeForm ? unreadable.concat('Choose the application form explicitly') : unreadable,
+    account_creation: Array.from(document.querySelectorAll('h1,h2,form legend')).some(el => !el.closest('footer,nav') && visible(el) && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|join .+ careers|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
+    challenge: /verify (?:that )?you are human|security challenge|solve (?:the |this )?captcha/i.test(body) || Array.from(document.querySelectorAll('iframe')).some(el => {
+      const url=new URL(el.src,location.href);
+      return /^https?:$/.test(url.protocol) && /recaptcha|hcaptcha|turnstile|challenge-platform/i.test(url.hostname+url.pathname) && url.searchParams.get('size')!=='invisible';
+    }),
+    signed_out: fields.some(field => field.type === 'password'),
+    step: {id: location.pathname + location.search + '#' + label, label}, next_control: next,
+    previous_control: previous, apply_control: apply.length === 1 ? apply[0] : null,
+    submit_control: submit.length === 1 ? submit[0] : null};
+})()

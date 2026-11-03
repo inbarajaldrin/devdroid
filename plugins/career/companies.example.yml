@@ -1,0 +1,4 @@
+# Choose your own public company feeds during setup. No targets are enabled by default.
+companies: []
+title_filter: {}
+location_filter: {}
