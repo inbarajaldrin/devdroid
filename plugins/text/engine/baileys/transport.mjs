@@ -143,6 +143,13 @@ export async function transport({ directory, config, login = false, phone, onMes
       contacts[g.id] = g.subject; groups.set(g.id, g); store.write(contactsFile, contacts);
       return { id: g.id, name: g.subject };
     },
+    async addToGroup(jid, participant) {
+      requireReady();
+      const [result] = await sock.groupParticipantsUpdate(jid, [participant], 'add');
+      groups.delete(jid);
+      insist(String(result?.status) === '200', 'GROUP_ADD_FAILED', `WhatsApp refused to add that member (${result?.status || 'no status'})`);
+      return { chat: jid, added: participant };
+    },
     async members(jid) { requireReady(); const g = await sock.groupMetadata(jid); return { subject: g.subject, participants: (g.participants || []).map(p => ({ ...p, lid: p.lid || (p.id.endsWith('@lid') ? p.id : null), phoneNumber: p.phoneNumber || (!p.id.endsWith('@lid') ? p.id : null), name: contacts[p.phoneNumber] || contacts[p.id] || null })) }; },
     async send(chat, text, { id, quoted, media }) {
       requireReady();

@@ -184,3 +184,9 @@ test('with a notice chat, the engine posts its notices there and accepts approva
   assert.ok(f.sends.every(s=>s.chat!=='owner@lid'));
   assert.equal(f.engine.ownerSpace('notices@g.us'),true);assert.equal(f.engine.ownerSpace('group@g.us'),false);
 });
+test('group-add only adds the owner\'s own accounts',async t=>{
+  const f=fixture(t);const added=[];f.wa.addToGroup=async(chat,p)=>{added.push([chat,p]);return {chat,added:p};};
+  await assert.rejects(f.engine.request({cmd:'group-add',chat:'notices@g.us',participant:'stranger@s.whatsapp.net'}),{code:'NOT_OWNER'});
+  assert.equal((await f.engine.request({cmd:'group-add',chat:'notices@g.us',participant:'owner@lid'})).added,'owner@lid');
+  assert.deepEqual(added,[['notices@g.us','owner@lid']]);
+});

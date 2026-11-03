@@ -261,6 +261,12 @@ class Engine {
       case 'index': return { ok: true, matches: await this.wa.find('') };
       case 'roster': return { ok: true, agents: this.state.origins };
       case 'find': return { ok: true, matches: await this.wa.find(req.query || '') };
+      case 'group-add': {
+        insist(/@g\.us$/.test(req.chat || '') && /@(s\.whatsapp\.net|lid)$/.test(req.participant || ''), 'INVALID_REQUEST', 'Name a group and one member');
+        insist((this.config.owners || []).includes(req.participant), 'NOT_OWNER', 'Only the owner\'s own accounts can be added');
+        insist(this.wa.addToGroup, 'UNSUPPORTED', 'This transport cannot add group members');
+        return { ok: true, ...(await this.wa.addToGroup(req.chat, req.participant)) };
+      }
       case 'group-create': {
         insist(typeof req.subject === 'string' && req.subject.trim(), 'INVALID_REQUEST', 'Name the new group');
         insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');

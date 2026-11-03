@@ -147,3 +147,9 @@ test('a new group is created with only the owner and becomes findable',async t=>
   assert.deepEqual(calls,[['devdroid',[]]]);
   assert.ok((await f.wa.find('devdroid')).some(c=>c.id==='new@g.us'));
 });
+test('adding a member reports WhatsApp refusals',async t=>{
+  const f=await fixture(t);let status='200';
+  f.sock.groupParticipantsUpdate=async(jid,people,action)=>[{jid:people[0],status,action}];
+  assert.deepEqual(await f.wa.addToGroup('project@g.us','123@s.whatsapp.net'),{chat:'project@g.us',added:'123@s.whatsapp.net'});
+  status='403';await assert.rejects(f.wa.addToGroup('project@g.us','123@s.whatsapp.net'),{code:'GROUP_ADD_FAILED'});
+});
