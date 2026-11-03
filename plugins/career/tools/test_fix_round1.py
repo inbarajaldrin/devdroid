@@ -295,8 +295,7 @@ def test_h8_setup_preserves_existing_targets_and_resume_setting(tmp_path):
     write_json(tmp_path/'settings.json', {'resume': 'existing-resume.txt'})
     w = Workflow(tmp_path, browser=Browser(), agents=Agents(), text=Text())
     inbox = w.dispatch('setup', resume=str(resume))
-    question = next(q for q in inbox if q['applies_to'].get('setup_object') == 'targets')
-    questions.answer(paths(w), question['id'], 'Confirmed', by='phone')
+    assert inbox['targets']['companies'][0]['name'] == 'Existing Example'
     assert (tmp_path/'companies.yml').read_text() == original
     assert read_json(tmp_path/'settings.json')['resume'] == 'existing-resume.txt'
 
@@ -305,7 +304,7 @@ def test_h8_reconfirming_old_proposal_cannot_erase_a_later_correction(tmp_path):
     resume = tmp_path/'resume.txt'; resume.write_text(MATERIAL)
     w=Workflow(tmp_path,browser=Browser(),agents=Agents(),text=Text())
     inbox=w.dispatch('setup', resume=str(resume))
-    question=next(q for q in inbox if q['applies_to'].get('setup_object') == 'profile')
+    question=questions.add(paths(w),topic='profile',title='Proposed profile',question='Use this profile?',kind='confirm',context=json.dumps(inbox['profile']),applies_to={'setup_object':'profile'})
     questions.answer(paths(w),question['id'],'Confirmed',by='phone')
     correction=questions.add(paths(w),topic='profile',title='Contact correction',question='Use this email?',
                              applies_to={'profile_key':'contact.email'})
@@ -314,25 +313,16 @@ def test_h8_reconfirming_old_proposal_cannot_erase_a_later_correction(tmp_path):
     assert yaml.safe_load((tmp_path/'profile.yml').read_text())['contact']['email'] == 'corrected@example.org'
 
 
-def test_h8_setup_explains_and_recommends_all_feature_choices(tmp_path):
-    resume=tmp_path/'resume.txt'; resume.write_text(MATERIAL)
-    w=Workflow(tmp_path,browser=Browser(),agents=Agents(),text=Text())
-    inbox=w.dispatch('setup', resume=str(resume))
-    choices={q['applies_to'].get('setting'):q for q in inbox if q['applies_to'].get('setting')}
-    required={'resume_mode','account','review_min_words','scheduled_scans','competitions','client','remote_access',
-              'notifications','agent','coordinator','resume_pdf','recipes','application_assistance'}
-    assert required <= choices.keys()
-    assert all('recommend' in (q['question']+' '+(q.get('context') or '')).lower() for q in choices.values())
 
 
-def test_h8_schedule_respects_declining_scans_and_competitions(tmp_path):
+def test_h8_schedule_respects_declining_scans(tmp_path):
     from schedule import tick
     from subprocess import CompletedProcess
-    write_json(tmp_path/'settings.json', {'scheduled_scans':'Disabled','competitions':'Disabled'})
+    write_json(tmp_path/'settings.json', {'scheduled_scans':'Disabled'})
     calls=[]
     tick(tmp_path, run=lambda argv, **kw: calls.append(argv) or CompletedProcess(argv,0))
     assert not calls
-    write_json(tmp_path/'settings.json', {'scheduled_scans':'Enabled','competitions':'Disabled'})
+    write_json(tmp_path/'settings.json', {'scheduled_scans':'Enabled'})
     tick(tmp_path, run=lambda argv, **kw: calls.append(argv) or CompletedProcess(argv,0))
     assert len(calls) == 1 and calls[0][1].endswith('/scan.mjs')
 
@@ -358,16 +348,6 @@ def test_h8_preparation_does_not_replace_person_edited_service_templates(tmp_pat
     assert path.read_text() == 'Person-owned service customization.\n'
 
 
-def test_m9_agent_answer_is_a_proposal_not_a_personal_fact_or_pick(system):
-    q=questions.add(paths(system), topic='application', title='Citizenship', question='Are you a US citizen?',
-                    posting_id='job-one', applies_to={'posting_id':'job-one','form_question':'Are you a US citizen?'})
-    answer=questions.answer(paths(system),q['id'],'Yes',by='session')
-    assert answer['status'] == 'open' and not answer.get('applied')
-    assert 'are you a us citizen?' not in system.question_answers('job-one')
-    ruling=questions.add(paths(system), topic='application', title='Pick', question='Approve this job?', kind='yesno',
-                         posting_id='job-one', applies_to={'ruling':'approve'})
-    questions.answer(paths(system),ruling['id'],'Yes',by='agent:drafter')
-    assert system.record('job-one')['status'] == 'new'
 
 
 def test_m9_agent_cannot_approve_an_application_or_box(system):
@@ -424,7 +404,7 @@ def test_m15_ask_finds_sibling_registry_and_enclosing_catalog(tmp_path, monkeypa
     import integrations
     monkeypatch.delenv('ASK_SCRIPT', raising=False); monkeypatch.delenv('CLAUDE_PLUGIN_ROOT', raising=False)
     home=tmp_path/'home'; monkeypatch.setattr(Path, 'home', lambda:home)
-    code=tmp_path/'market/plugins/career'; (code/'skills/career').mkdir(parents=True)
+    code=tmp_path/'market/plugins/career'; (code/'skills/jobs').mkdir(parents=True)
     monkeypatch.setattr(integrations, 'CODE', code, raising=False)
     sibling=code/'skills/ask/scripts/ask.py'; sibling.parent.mkdir(parents=True); sibling.write_text('# fake')
     assert integrations.script('ASK_SCRIPT','skills/ask/scripts/ask.py','.claude/skills/ask/scripts/ask.py') == str(sibling)
@@ -526,20 +506,19 @@ def test_low_failed_scan_retries_at_next_hour_without_repeating_successful_feed(
     from datetime import datetime,timedelta,timezone
     from subprocess import CompletedProcess
     from schedule import tick
-    write_json(tmp_path/'settings.json',{'scheduled_scans':'Enabled','competitions':'Enabled'})
+    write_json(tmp_path/'settings.json',{'scheduled_scans':'Enabled'})
     calls=[]
     def run(argv,**kw):
         calls.append(argv);return CompletedProcess(argv,1 if argv[1].endswith('/scan.mjs') else 0)
     instant=__import__('datetime').datetime(2027,1,1,tzinfo=timezone.utc)
     with pytest.raises(Refused):tick(tmp_path,run=run,instant=instant)
     with pytest.raises(Refused):tick(tmp_path,run=run,instant=instant+timedelta(hours=1))
-    assert len(calls)==3
+    assert len(calls)==2
 
 
 def test_low_distributable_examples_do_not_seed_a_persons_search():
     root=Path(__file__).parent.parent
-    assert not yaml.safe_load((root/'companies.example.yml').read_text())['companies']
-    assert not yaml.safe_load((root/'competitions.yml').read_text())['competitions']
+    assert not any(c.get('enabled') is not False for c in yaml.safe_load((root/'skills/jobs/examples/companies.yml').read_text())['companies'])
 
 
 def test_low_agent_is_allowed_to_finish_without_an_unexplained_deadline(monkeypatch):
@@ -579,16 +558,6 @@ def test_low_default_state_home_follows_plugin_convention(tmp_path,monkeypatch):
     assert namespace['HOME']==tmp_path/'.devdroid/career'
 
 
-def test_setup_doctor_checks_all_explained_choices(system,monkeypatch):
-    import doctor
-    from runtime import SETUP_CHOICES
-    from subprocess import CompletedProcess
-    monkeypatch.setenv('APPLE_DOCS_SKILL',str(system.root/'fake-apple-docs.md'))
-    monkeypatch.setattr(doctor,'script',lambda *args:'fake-installed-entrance')
-    monkeypatch.setattr(doctor.subprocess,'run',lambda *a,**kw:CompletedProcess(a[0],0,stdout='v22.0.0'))
-    report=doctor.inspect(system.root)
-    names={row['check'] for row in report['checks']}
-    assert {'choice:'+key for key,*_ in SETUP_CHOICES} <= names
 
 
 def test_low_learned_recipe_is_read_as_structural_context_without_execution(system):
@@ -646,41 +615,11 @@ def test_new_installer_reuses_documented_installed_dependency_fallbacks(tmp_path
     assert len(result)==4 and all(item['state']=='available' for item in result) and not calls
 
 
-def test_full_interview_then_fake_application_in_an_owned_workspace(tmp_path,monkeypatch):
-    from setup import prepare
-    from runtime import SETUP_CHOICES
-    import doctor
-    from subprocess import CompletedProcess
-    root=tmp_path/'owned';assert not prepare(root,platform='linux')['activated']
-    resume=root/'material.txt';resume.write_text(MATERIAL)
-    pdf=root/'selected.pdf';pdf.write_bytes(b'%PDF-1.4\n%%EOF\n')
-    w=Workflow(root,browser=StrictBrowser(),agents=Agents(),text=Text())
-    inbox=w.dispatch('setup',resume=str(resume))
-    choices={'resume_mode':'one resume','account':'fake-account','bridge_site':'general','review_min_words':'25','scheduled_scans':'Disabled',
-        'competitions':'Disabled','client':'Website','remote_access':'Local only','notifications':'Disabled',
-        'agent':'codex','coordinator':json.dumps({'agent':'codex','session':'fake-coordinator'}),
-        'resume_pdf':str(pdf),'recipes':'Enabled','live_browser_writes':'Disabled','application_assistance':'Enabled'}
-    for q in inbox:
-        key=q['applies_to'].get('setting')
-        result=questions.answer(paths(w),q['id'],choices[key] if key else 'Confirmed',by='web')
-        assert result.get('applied') and not result.get('apply_error')
-    q=questions.add(paths(w),topic='profile',title='Start date',question='Which start date?',
-                    applies_to={'profile_key':'standard_answers.Start date'})
-    assert questions.answer(paths(w),q['id'],'2027-01-01',by='web').get('applied')
-    for env in ('ASK_SCRIPT','TEXT_SCRIPT','SIGN_IN_SCRIPT','APPLE_DOCS_SKILL'):
-        path=root/(env+'.fake');path.write_text('# fake entrance');monkeypatch.setenv(env,str(path))
-    monkeypatch.setattr(doctor.subprocess,'run',lambda *a,**kw:CompletedProcess(a[0],0,stdout='v22.0.0'))
-    report=doctor.inspect(root)
-    interview=[row for row in report['checks'] if row['check'].startswith(('choice:','confirmed:'))]
-    assert len(interview)==len(SETUP_CHOICES)+2 and all(row['ok'] for row in interview)
-    assert not report['ok'] and not report['live_verified']
-    seed(w,'job-one');ready(w);assert w.dispatch('submit','job-one')['status']=='applied'
-    assert w.browser.clicks==['Submit application'] and not w.text.messages
 
 
 def test_m14_shared_server_ui_names_the_server_and_actual_pairing_command():
     root=Path(__file__).parent.parent
-    ui=(root/'web/app.js').read_text()+'\n'+'\n'.join(p.read_text() for p in (root/'app/Sources').glob('*.swift'))
+    ui=(root/'skills/jobs/examples/web/app.js').read_text()+'\n'+'\n'.join(p.read_text() for p in (root/'skills/jobs/examples/app/Sources').glob('*.swift'))
     for stale in ("Can't reach the Mac",'The Mac refused','Pair with Mac','scripts/setup.sh prints'):
         assert stale not in ui
 

@@ -10,12 +10,9 @@ so an agent (or the user) never has to grep. Markdown tables out; --json for mac
   .venv/bin/python tools/index.py exists <url> [<url>…]   # seen anywhere? (records, pipeline, scan history)
   .venv/bin/python tools/index.py companies               # per-company counts by status/fit/urgency
   .venv/bin/python tools/index.py pending                 # pipeline.md rows with no record yet
-  .venv/bin/python tools/index.py competitions [--tier top] [--all]   # open editions by deadline, then watched lineages
 
-Records carry `kind` ("competition" for tools/scan_competitions.mjs records, absent for job postings);
-`list --kind job|competition` filters on it.
 
-Statuses: new enriched approved skipped tailored ready applied interview rejected offer closed variant ended (competitions)
+Statuses: new enriched approved skipped tailored ready applied interview rejected offer closed variant
 Fit: direct adjacent off-target.   Urgency: now week soon rolling none.
 """
 from __future__ import annotations
@@ -70,7 +67,7 @@ def pipeline_rows() -> list[dict]:
                      "date": date, "done": done == "x", "domain": "| domain" in rest,
                      "variant_of": (re.search(r"variant-of (\S+)", rest) or [None, None])[1] if "variant-of" in rest else None,
                      "source": "tier2" if "tier2" in rest else ("manual" if "manual" in rest else
-                               ("competition-lead" if "competition-lead" in rest else "scan"))})
+                               "scan")})
     return rows
 
 
@@ -132,8 +129,6 @@ def cmd_list(a):
     for key, val in (("status", a.status), ("fit", a.fit), ("urgency", a.urgency)):
         if val:
             rows = [r for r in rows if r[key] == val]
-    if a.kind:
-        rows = [r for r in rows if r["kind"] == a.kind]
     if a.company:
         rows = [r for r in rows if a.company.lower() in (r["company"] or "").lower()]
     if a.term:
@@ -216,29 +211,6 @@ def cmd_companies(a):
     emit(rows, ["company", "records", "status", "fit", "urgency"], a)
 
 
-def cmd_competitions(a):
-    """Open and announced editions by next deadline, then lineages being watched by next expected date."""
-    rows = []
-    for d in load_records():
-        if d.get("kind") != "competition" or (not a.all and d.get("status") in ("ended", "closed", "skipped", "variant")):
-            continue
-        if a.tier and (d.get("competition") or {}).get("tier") != a.tier:
-            continue
-        c = d.get("competition") or {}
-        nd, ne = c.get("next_deadline") or {}, c.get("next_expected") or {}
-        if nd.get("date") and not nd.get("passed") and d.get("status") != "watching":
-            nxt, what = nd["date"], nd.get("label")
-        elif ne.get("date"):
-            nxt, what = ("~" if ne.get("approx") else "") + ne["date"], ne.get("what")
-        else:
-            nxt, what = "—", ne.get("what")
-        rows.append({"next": nxt, "what": (what or "—")[:70], "competition": d.get("title"), "organizer": d.get("company"),
-                     "tier": c.get("tier") or "—", "edition": c.get("edition_status") or "—",
-                     "fit": g(d, "summary_ai", "fit", default=(c.get("fit_guess") or "—") + "?"),
-                     "direct entry": (c.get("direct_entry") or "")[:40] or "—", "status": d.get("status"), "id": d.get("id")})
-    rows.sort(key=lambda r: (r["status"] == "watching", r["next"] == "—", r["next"].lstrip("~"), FIT_ORDER.get(r["fit"], 9)))
-    emit(rows, ["next", "what", "competition", "organizer", "tier", "edition", "fit", "direct entry", "status", "id"], a)
-
 
 def cmd_pending(a):
     have = {norm_url(d.get("url", "")) for d in load_records()}
@@ -258,13 +230,12 @@ def main():
     p = argparse.ArgumentParser(prog="index", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--json", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("list"); s.add_argument("--status"); s.add_argument("--fit"); s.add_argument("--urgency"); s.add_argument("--company"); s.add_argument("--term"); s.add_argument("--kind", choices=["job", "competition"]); s.add_argument("--all", action="store_true", help="include variant records"); s.set_defaults(fn=cmd_list)
+    s = sub.add_parser("list"); s.add_argument("--status"); s.add_argument("--fit"); s.add_argument("--urgency"); s.add_argument("--company"); s.add_argument("--term"); s.add_argument("--all", action="store_true", help="include variant records"); s.set_defaults(fn=cmd_list)
     s = sub.add_parser("search"); s.add_argument("words", nargs="+"); s.set_defaults(fn=cmd_search)
     s = sub.add_parser("show"); s.add_argument("key"); s.set_defaults(fn=cmd_show)
     s = sub.add_parser("exists"); s.add_argument("urls", nargs="+"); s.set_defaults(fn=cmd_exists)
     s = sub.add_parser("companies"); s.set_defaults(fn=cmd_companies)
     s = sub.add_parser("pending"); s.set_defaults(fn=cmd_pending)
-    s = sub.add_parser("competitions"); s.add_argument("--all", action="store_true", help="include ended, closed and skipped"); s.add_argument("--tier", choices=["top", "strong", "event", "student-league"]); s.set_defaults(fn=cmd_competitions)
     a = p.parse_args()
     a.fn(a)
 

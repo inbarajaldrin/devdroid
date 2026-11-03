@@ -35,8 +35,6 @@ struct DetailView: View {
                 if (p.coordinationPending ?? 0) > 0 {
                     Text("Saved; delivery to your agent is pending. Ask your agent to inspect career.py events and read this application.").font(.footnote).foregroundStyle(.orange)
                 }
-                // A competition's dates, prize and eligibility come first; they are what decides it.
-                if p.isCompetition, let c = p.competition { competitionCard(c, posting: p) }
                 if Self.showsReview(p) {
                     ApplicationReviewCard(posting: p, review: review) { rel, title in
                         Task { await openFullScreen(rel, title: title) }
@@ -47,7 +45,7 @@ struct DetailView: View {
                 }
                 if let s = p.summaryAi { summaryCard(s) } else { pendingCard("Summary not generated yet") }
                 if let c = p.companyInfo { companyCard(c, company: p.company) } else { pendingCard("Company research not generated yet") }
-                if !p.isCompetition {
+                Group {
                     postingCard(p)
                     materialsCard(p)
                     NavigationLink("Comment on this application") { ChatView(postingID: p.id) }
@@ -77,7 +75,7 @@ struct DetailView: View {
         }
         .safeAreaInset(edge: .bottom) { rulingBar(p) }
         .sheet(item: $sheet) { which in
-            RulingReasonSheet(kind: which, isCompetition: p.isCompetition) { reason in
+            RulingReasonSheet(kind: which) { reason in
                 Task { await store.rule(p.id, which == .approve ? .approved : .skipped, reason: reason) }
             }
             .presentationDetents([.height(260)])
@@ -104,7 +102,7 @@ struct DetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            if p.isCompetition, let c = p.competition { competitionDateLine(c) } else { dateLine(PostingDates(p)) }
+            dateLine(PostingDates(p))
             if let line = Self.variantsLine(p.variants ?? []) {
                 Text(line)
                     .font(.subheadline)
@@ -113,7 +111,7 @@ struct DetailView: View {
                     .accessibilityIdentifier("detail.variants")
             }
             HStack(spacing: 8) {
-                StatusBadge(status: p.isCompetition ? (CompetitionStatus.chip(p.status) ?? p.status) : p.status)
+                StatusBadge(status: p.status)
                 FitBadge(fit: p.fit)
                 Spacer()
                 if let u = p.postingURL {
@@ -346,24 +344,6 @@ struct DetailView: View {
             Divider()
             HStack(spacing: 12) {
                 switch p.status {
-                case _ where p.isCompetition && ["new", "enriched", "approved", "skipped"].contains(p.status):
-                    // Competitions: enter or skip; no Apply or submit-approval controls.
-                    Button(role: .destructive) { sheet = .skip } label: {
-                        Label("Skip", systemImage: "xmark").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(p.status == "skipped")
-                    .accessibilityIdentifier("ruling.skip")
-                    Button { sheet = .approve } label: {
-                        Label("Will enter", systemImage: "trophy").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(p.status == "approved")
-                    .accessibilityIdentifier("ruling.approve")
-                case _ where p.isCompetition:
-                    Text(Self.competitionStatusLine(p)).font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
                 case "new", "enriched", "approved", "skipped":
                     Button(role: .destructive) { sheet = .skip } label: {
                         Label("Skip", systemImage: "xmark").frame(maxWidth: .infinity)
@@ -412,159 +392,7 @@ struct DetailView: View {
         .buttonStyle(.borderedProminent)
     }
 
-    static func competitionStatusLine(_ p: Posting) -> String {
-        switch p.status {
-        case "watching":
-            return "Watching for the next edition" + (p.competition?.expectedLine.map { ": \($0)" } ?? "")
-        case "applied": return "Entered"
-        case "ended": return "Ended"
-        default: return "Status: \(p.status)"
-        }
-    }
-
-    // MARK: competition
-
-    /// "Next: registration closes Oct 31, 2026 · 11 days", tinted by closeness.
-    @ViewBuilder
-    private func competitionDateLine(_ c: Competition) -> some View {
-        if let d = c.deadlineDate {
-            let n = DayMath.daysUntil(d)
-            let tail = n < 0 ? "passed" : n == 0 ? "today" : "\(n) \(n == 1 ? "day" : "days")"
-            let level: UrgencyLevel = n <= 2 ? .now : n <= 7 ? .week : .soon
-            Label("Next: \(c.nextDeadline?.label ?? "deadline") \(DayMath.long(d)) · \(tail)", systemImage: level.symbol)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(level.tint ?? .primary)
-                .accessibilityIdentifier("detail.competition.next")
-        } else if let line = c.expectedLine {
-            Label("Next expected: \(line)", systemImage: "binoculars")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    /// Dates as a small timeline, then prize, team, travel, eligibility (quoted), the F-1 reading and direct entry.
-    private func competitionCard(_ c: Competition, posting p: Posting) -> some View {
-        Card {
-            SectionHead(text: "Competition")
-            HStack(spacing: 6) {
-                if let t = Competition.tierTitle(c.tier) { TierBadge(text: t, top: c.tier == "top") }
-                if let e = c.editionChip { Chip(text: e) }
-                if let w = c.whereText(fallback: p.location) {
-                    Label(w, systemImage: c.online == true ? "globe" : "mappin.and.ellipse")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            let steps = Self.timeline(c)
-            if !steps.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
-                        timelineRow(step, isNext: step.date == c.deadlineDate && c.deadlineDate != nil,
-                                    isLast: i == steps.count - 1)
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("detail.competition.timeline")
-            }
-            if let n = c.dates?.dateNote { Text(n).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            if let x = c.prize { fact("Prize", x, symbol: "rosette") }
-            if let x = c.teamSize { fact("Team size", x, symbol: "person.3") }
-            if let x = c.travelSupport { fact("Travel support", x, symbol: "airplane") }
-            if let x = c.eligibility { fact("Eligibility", "\u{201C}\(x)\u{201D}", symbol: "checkmark.shield", italic: true) }
-            if let x = c.f1Note { fact("F-1", x, symbol: "person.text.rectangle") }
-            if let x = c.directEntry {
-                fact("Direct entry", x, symbol: "star.circle.fill")
-                    .padding(8)
-                    .background(Color.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            if let x = c.venue { fact("Venue", x, symbol: "building.columns") }
-            let edition = [c.edition, c.editionCadence].compactMap { $0 }.joined(separator: " · ")
-            if !edition.isEmpty { fact("Edition", edition, symbol: "calendar") }
-            if let x = c.organizer { fact("Organizer", x, symbol: "person.2") }
-            if let d = p.posting?.description, !d.isEmpty { fact("About", d, symbol: "text.alignleft") }
-            let links = Self.competitionLinks(c)
-            if !links.isEmpty {
-                FlowLayout(spacing: 12) {
-                    ForEach(links, id: \.0) { name, url in
-                        Link(destination: url) { Label(name, systemImage: "arrow.up.right.square") }.font(.subheadline)
-                    }
-                }
-            }
-        }
-        .accessibilityIdentifier("detail.competition")
-    }
-
-    struct TimelineStep { let label: String; let date: Date?; let text: String }
-
-    static func timeline(_ c: Competition) -> [TimelineStep] {
-        let d = c.dates
-        var out: [TimelineStep] = []
-        func add(_ label: String, _ raw: String?) {
-            guard let raw, let date = DayMath.date(raw) else { return }
-            out.append(TimelineStep(label: label, date: date, text: DayMath.long(date)))
-        }
-        add("Registration opens", d?.registrationOpens)
-        add("Registration closes", d?.registrationDeadline)
-        add("Submission due", d?.submissionDeadline)
-        if let s = DayMath.date(d?.eventStart) {
-            let e = DayMath.date(d?.eventEnd)
-            let text = e.map { $0 == s ? DayMath.long(s) : "\(DayMath.short(s)) to \(DayMath.long($0))" } ?? DayMath.long(s)
-            out.append(TimelineStep(label: "Event", date: s, text: text))
-        }
-        // Same-day registration/submission/event collapse to one row per date+label already; keep chronological.
-        return out.sorted { ($0.date ?? .distantFuture) < ($1.date ?? .distantFuture) }
-    }
-
-    private func timelineRow(_ step: TimelineStep, isNext: Bool, isLast: Bool) -> some View {
-        let past = step.date.map { DayMath.daysUntil($0) < 0 } ?? false
-        return HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 0) {
-                Circle()
-                    .fill(isNext ? AnyShapeStyle(.tint) : AnyShapeStyle(past ? Color.secondary.opacity(0.4) : Color.secondary))
-                    .frame(width: 9, height: 9)
-                    .padding(.top, 5)
-                if !isLast {
-                    Rectangle().fill(Color.secondary.opacity(0.3)).frame(width: 1.5).frame(maxHeight: .infinity)
-                }
-            }
-            .frame(width: 9)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(step.label).font(.subheadline.weight(isNext ? .semibold : .regular))
-                Text(step.text + (isNext ? " · next" : past ? " · passed" : ""))
-                    .font(.caption)
-                    .foregroundStyle(isNext ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            }
-            .opacity(past ? 0.6 : 1)
-            .padding(.bottom, isLast ? 0 : 10)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func fact(_ label: String, _ value: String, symbol: String, italic: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(label, systemImage: symbol)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(italic ? .callout.italic() : .callout)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    static func competitionLinks(_ c: Competition) -> [(String, URL)] {
-        let order = ["register", "rules", "repo", "results"]
-        let named = (c.links ?? [:]).compactMap { k, v -> (String, URL)? in
-            guard let u = URL(string: v), u.scheme?.hasPrefix("http") == true else { return nil }
-            return (k.capitalized, u)
-        }
-        return named.sorted { (order.firstIndex(of: $0.0.lowercased()) ?? 9, $0.0) < (order.firstIndex(of: $1.0.lowercased()) ?? 9, $1.0) }
-    }
-
     static func showsReview(_ p: Posting) -> Bool {
-        if p.isCompetition { return false }          // career.py is for job forms; competitions have no review
         if p.status == "ready" { return true }
         let m = p.materials ?? Materials()
         return p.section == .applied && (m.confirmationPng != nil || m.confirmationTxt != nil || p.submission != nil)
@@ -590,7 +418,6 @@ struct DetailView: View {
 
 struct RulingReasonSheet: View {
     let kind: DetailView.RulingSheet
-    var isCompetition = false
     let onSubmit: (String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -603,24 +430,23 @@ struct RulingReasonSheet: View {
             Form {
                 Section {
                     TextField(isSkip ? "Why skip? (one line)"
-                                     : (isCompetition ? "Note (optional)" : "Note for your agent (optional)"),
+                                     : "Note for your agent (optional)",
                               text: $text, axis: .vertical)
                         .lineLimit(1...3)
                         .focused($focused)
                         .accessibilityIdentifier("ruling.reason")
                 } footer: {
-                    Text(isSkip ? "The reason is stored in the record so the career agent stops re-surfacing similar \(isCompetition ? "competitions" : "postings")."
-                                : (isCompetition ? "Marks it as one you will enter; the note goes into ruling.reason."
-                                                 : "Goes into ruling.reason; your agent can read it."))
+                    Text(isSkip ? "The reason is stored in the record so the career agent stops re-surfacing similar postings."
+                                : "Goes into ruling.reason; your agent can read it.")
                 }
             }
-            .navigationTitle(isSkip ? (isCompetition ? "Skip competition" : "Skip posting")
-                                    : (isCompetition ? "Will enter" : "Approve posting"))
+            .navigationTitle(isSkip ? "Skip posting"
+                                    : "Approve posting")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSkip ? "Skip" : (isCompetition ? "Will enter" : "Approve")) {
+                    Button(isSkip ? "Skip" : "Approve") {
                         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         onSubmit(t.isEmpty ? nil : t)
                         dismiss()

@@ -1,6 +1,6 @@
 import Foundation
 
-// Mirrors workspace/data/postings/SCHEMA.md. Everything the phone does not strictly need is optional so a
+// Mirrors skills/jobs/reference.md. Everything the phone does not strictly need is optional so a
 // half-filled record (status `new`, no summary yet) still decodes. Decoded with .convertFromSnakeCase.
 
 struct Posting: Codable, Identifiable, Hashable {
@@ -23,16 +23,10 @@ struct Posting: Codable, Identifiable, Hashable {
     var variants: [Variant]?
     /// Folded record only (`status: variant`): id of the primary it belongs to.
     var variantOf: String?
-    /// Computed by the enricher from the posting's dates (SCHEMA.md "Dates and urgency"). Absent until then.
+    /// Computed by the enricher from the posting's dates (reference.md dates and urgency). Absent until then.
     var urgency: Urgency?
-    /// Written only by `career.py submit` (SCHEMA.md `submission`). Absent until then.
+    /// Written only by `career.py submit` (reference.md submission). Absent until then.
     var submission: Submission?
-    /// `"competition"` for a competition record (SCHEMA.md "Competitions"); absent on job postings.
-    var kind: String?
-    var competition: Competition?
-
-    var isCompetition: Bool { kind == "competition" }
-
     /// Folded into another record; never shown in the inbox or counted.
     var isVariant: Bool { status == "variant" }
 
@@ -42,83 +36,6 @@ struct Posting: Codable, Identifiable, Hashable {
     var images: [CompanyImage] { companyInfo?.images ?? [] }
     var logo: CompanyLogo? { companyInfo?.logo.flatMap { $0.filesPath == nil ? nil : $0 } }
     var section: InboxSection { InboxSection(status: status) }
-}
-
-/// `competition` on a `kind: "competition"` record (SCHEMA.md "Competitions"). Decoded leniently, field by
-/// field: a value of an unexpected type reads as nil instead of failing the whole postings list.
-struct Competition: Codable, Hashable {
-    var organizer: String?
-    var venue: String?
-    var location: String?
-    var online: Bool?
-    var dates: CompetitionDates?
-    var nextDeadline: NextDeadline?
-    var nextExpected: NextExpected?
-    var prize: String?
-    var travelSupport: String?
-    var teamSize: String?
-    var eligibility: String?
-    var f1Note: String?
-    var tier: String?
-    var program: String?
-    var edition: String?
-    var editionCadence: String?
-    var editionStatus: String?
-    var directEntry: String?
-    var links: [String: String]?
-    var topics: [String]?
-
-    struct CompetitionDates: Codable, Hashable {
-        var registrationOpens: String?
-        var registrationDeadline: String?
-        var submissionDeadline: String?
-        var eventStart: String?
-        var eventEnd: String?
-        var dateNote: String?
-    }
-
-    struct NextDeadline: Codable, Hashable {
-        var date: String?
-        var label: String?
-        var passed: Bool?
-    }
-
-    struct NextExpected: Codable, Hashable {
-        var date: String?
-        var approx: Bool?
-        var what: String?
-        var basis: String?
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case organizer, venue, location, online, dates, nextDeadline, nextExpected, prize, travelSupport, teamSize,
-             eligibility, f1Note, tier, program, edition, editionCadence, editionStatus, directEntry, links, topics
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try? decoder.container(keyedBy: CodingKeys.self)
-        func str(_ k: CodingKeys) -> String? {
-            (try? c?.decodeIfPresent(String.self, forKey: k)).flatMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .flatMap { $0.isEmpty ? nil : $0 }
-        }
-        organizer = str(.organizer); venue = str(.venue); location = str(.location)
-        online = (try? c?.decodeIfPresent(Bool.self, forKey: .online)) ?? nil
-        dates = (try? c?.decodeIfPresent(CompetitionDates.self, forKey: .dates)) ?? nil
-        nextDeadline = (try? c?.decodeIfPresent(NextDeadline.self, forKey: .nextDeadline)) ?? nil
-        nextExpected = (try? c?.decodeIfPresent(NextExpected.self, forKey: .nextExpected)) ?? nil
-        prize = str(.prize); travelSupport = str(.travelSupport); teamSize = str(.teamSize)
-        eligibility = str(.eligibility); f1Note = str(.f1Note); tier = str(.tier); program = str(.program)
-        edition = str(.edition); editionCadence = str(.editionCadence); editionStatus = str(.editionStatus)
-        directEntry = str(.directEntry)
-        // Link maps carry nulls for links that do not exist ("repo": null); keep only the real ones.
-        links = ((try? c?.decodeIfPresent([String: String?].self, forKey: .links)) ?? nil)?.compactMapValues { $0 }
-        topics = (try? c?.decodeIfPresent([String].self, forKey: .topics)) ?? nil
-    }
-
-    var deadlineDate: Date? { DayMath.date(nextDeadline?.date) }
-    var expectedDate: Date? { DayMath.date(nextExpected?.date) }
-    /// "Online", else the competition's (or the record's) location.
-    func whereText(fallback: String?) -> String? { online == true ? "Online" : (location ?? fallback) }
 }
 
 /// One entry of a primary record's `variants`. Every field optional; a malformed entry decodes empty.
@@ -497,7 +414,7 @@ extension JSONDecoder {
     }()
 }
 
-// MARK: - Questions inbox (workspace/data/questions/SCHEMA.md)
+// MARK: - Questions inbox (skills/jobs/reference.md)
 
 /// Something the career agent or an agent needs the user to decide. Answered on the phone; serve.py runs
 /// tools/questions.py, which writes the answer where the tools read it (profile.yml, form_answers.md, the ruling).
@@ -516,7 +433,7 @@ struct Question: Codable, Identifiable, Hashable {
     var options: [String]?
     var answer: String?
     var answeredAt: String?
-    var answeredBy: String?
+    var answerSource: String?
     var appliesTo: AppliesTo?
     var status: String
     var applied: Applied?
@@ -541,7 +458,7 @@ struct Question: Codable, Identifiable, Hashable {
         var kind: String?
         var options: [String]?
         var context: String?
-        /// This ask's shell command, when it has one (SCHEMA.md "Commands").
+        /// This ask's shell command, when it has one (reference.md commands).
         var command: String?
         var answer: String?
         var title: String?

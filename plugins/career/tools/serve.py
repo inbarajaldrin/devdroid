@@ -35,8 +35,9 @@ DEFAULT_POSTINGS = WORKSPACE_ROOT / "data" / "postings"
 CAREER_ROOT = WORKSPACE_ROOT                # Career/ — materials.* paths are relative to this
 DEFAULT_APPLICATIONS = WORKSPACE_ROOT / "data" / "applications"
 TOKEN_PATH = Path(os.environ.get("CAREER_TOKEN_PATH", WORKSPACE_ROOT / ".private" / "api_token"))
-LINK_PAGE = CODE / "app" / "link" / "index.html"   # the app-opener, served unauthenticated at /app/
-WEB_ROOT = CODE / "web"                  # the web app, served unauthenticated at /web/ (static files only)
+EXAMPLES = CODE / "skills/jobs/examples"
+LINK_PAGE = (CODE / "app" if (CODE / "app").is_dir() else EXAMPLES / "app") / "link/index.html"
+WEB_ROOT = CODE / "web" if (CODE / "web").is_dir() else EXAMPLES / "web"
 WEB_ASSET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.(html|css|js|svg|png|ico|webmanifest)$")
 WEB_API_PREFIX = "/web/api"
 API_PREFIX = "/api"                              # the iOS app's API mount (Funnel :8443/api -> loopback /api)
@@ -248,7 +249,9 @@ class Handler(BaseHTTPRequestHandler):
     _auth_lock = threading.Lock()
 
     def log_message(self, fmt, *args):   # one line per request, no token leakage
-        sys.stderr.write("%s - %s\n" % (self.client_ip(), fmt % args))
+        line = re.sub(r"/app/install/[^/\s?]+", "/app/install/[redacted]", fmt % args)
+        line = re.sub(r"\?[^\s]*", "?[redacted]", line)
+        sys.stderr.write("%s - %s\n" % (self.client_ip(), line))
 
     def client_ip(self) -> str:
         """The caller's address. Behind Tailscale serve/Funnel every request reaches the loopback listener from
@@ -415,7 +418,48 @@ class Handler(BaseHTTPRequestHandler):
             self.path = "/" + self.path
 
     # -- routing --
+    def _serve_ota(self, path):
+        """An install token opens exactly three build resources, never the API."""
+        import ota
+        from runtime import read_json
+        if self._auth_blocked(self.client_ip()):
+            return self._error(429, "too many failed attempts")
+        root = self.files_root
+        token_path = root / ".private/ota_token"
+        expected = token_path.read_text().strip() if token_path.is_file() else ""
+        parts = path[len(ota.PREFIX) + 1:].split("/")
+        supplied = parts[0] if parts else ""
+        resource = parts[1] if len(parts) == 2 else None
+        if not expected or not secrets.compare_digest(expected.encode(), supplied.encode()) or resource not in ("", "manifest.plist", ota.IPA_NAME):
+            self._note_auth_fail(self.client_ip())
+            return self._error(404, "not found")
+        directory = root / "data/ota"
+        inf = ota.info(directory)
+        base = read_json(root / "settings.json", {}).get("ota_base") or ota.FUNNEL_BASE
+        try:
+            if resource == "":
+                body, mime = ota.page(inf, expected, base), "text/html; charset=utf-8"
+            elif resource == "manifest.plist" and inf:
+                body, mime = ota.manifest(inf, expected, base), "application/xml"
+            elif resource == ota.IPA_NAME and inf:
+                body, mime = (directory / ota.IPA_NAME).read_bytes(), "application/octet-stream"
+            else:
+                return self._error(404, "not found")
+        except Refused as error:
+            return self._error(503, str(error))
+        self.send_response(200)
+        for key, value in (("Content-Type", mime), ("Content-Length", str(len(body))),
+                           ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"),
+                           ("X-Robots-Tag", "noindex, nofollow")):
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/app/install/"):
+            return self._serve_ota(path)
         if urllib.parse.urlsplit(self.path).path in self.PUBLIC_PAGE_PATHS:
             return self._serve_link_page()
         web = self._web_route(self.path)
@@ -622,6 +666,9 @@ class LinkPageHandler(Handler):
     /postings, /files/...) is 404 here."""
 
     def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path.startswith("/app/install/"):
+            return self._serve_ota(path)
         if urllib.parse.urlsplit(self.path).path in self.PUBLIC_PAGE_PATHS:
             return self._serve_link_page()
         web = self._web_route(self.path)

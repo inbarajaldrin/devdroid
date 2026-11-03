@@ -18,7 +18,7 @@ from PIL import Image
 
 from integrations import Agents, OpenCLIBrowser, Text
 from field_policy import personal_control
-from runtime import company_url, HOME, SETUP_CHOICES, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
+from runtime import company_url, HOME, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
 
 
 def confirmed_material(value):
@@ -189,7 +189,7 @@ class Workflow:
         if duplicate:
             missing.append("application already attempted under record " + duplicate)
         if rec.get("kind", "job") != "job":
-            missing.append("competition entries are tracked, not submitted as job applications")
+            missing.append("only job records can be submitted as applications")
         if rec.get("status") != "ready" or (rec.get("ruling") or {}).get("decision") != "approved":
             missing.append("pick and fill this application first")
         if rec.get("submission", {}).get("attempted_at"):
@@ -252,7 +252,7 @@ class Workflow:
                         newer = self.newer_saved_answer(row, rec, question, memory) if row else None
                         if newer is not None:
                             values[name] = newer
-                    if (question.get("answered_by") not in PERSON_BY or question.get("status") != "answered" or
+                    if (question.get("status") != "answered" or
                             question.get("needs_reading") or not values or not isinstance(values, dict) or
                             any(actual.get(name) != answer for name, answer in values.items())):
                         missing.append("read and apply the Questions batch correction")
@@ -272,7 +272,7 @@ class Workflow:
 
     def newer_saved_answer(self, row, rec, question, memory):
         saved = memory.get(self.cache_key(row, rec, personal=True))
-        if not saved or saved.get("answered_by") not in PERSON_BY or saved.get("value") == "Ask me every time":
+        if not saved or saved.get("value") == "Ask me every time":
             return None
         try:
             edited = datetime.datetime.fromisoformat(saved.get("edited_at", "").replace("Z", "+00:00"))
@@ -285,6 +285,8 @@ class Workflow:
         if action == "setup":
             with locked(self.root / ".setup"):
                 return self.setup(**body)
+        if action == "save":
+            return self.save_decision(**body)
         if action == "chat":
             with locked(self.root, blocking=False):
                 message = self.chat(**body)
@@ -347,7 +349,7 @@ class Workflow:
             raise Refused("BAD_DECISION", "Approve or skip with a reason.")
         if read_json(self.root / "data/active.json", {}).get("posting_id") == rec["id"]:
             raise Refused("FORM_ACTIVE", "Release the active form before changing its pick.")
-        allowed = ("new", "enriched", "approved", "skipped", "watching", "ended") if rec.get("kind") == "competition" else ("new", "enriched", "approved", "skipped")
+        allowed = ("new", "enriched", "approved", "skipped")
         if rec.get("status") not in allowed:
             raise Refused("STATE", "This application has already been filled.")
         rec["status"] = decision
@@ -359,7 +361,7 @@ class Workflow:
     def profile(self):
         path = self.root / "profile.yml"
         if not path.is_file():
-            raise Refused("SETUP_REQUIRED", "Propose and confirm a profile in Questions first.")
+            raise Refused("SETUP_REQUIRED", "Read the resume and save the profile agreed in chat or Questions.")
         return yaml.safe_load(path.read_text()) or {}
 
     def material(self, rec):
@@ -370,6 +372,9 @@ class Workflow:
         # Setup accepts agent-extracted UTF-8 resume material. Uploaded PDFs are separate profile facts.
         text = resume.read_text()
         material = {"profile": confirmed_material(profile), "resume": text, "posting": rec}
+        writing = self.root / "WRITING.md"
+        if writing.is_file():
+            material["writing_rules"] = writing.read_text()
         system = rec.get("ats") or (rec.get("posting") or {}).get("ats")
         if self.settings.get("recipes") == "Enabled" and isinstance(system, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", system):
             learned = read_json(self.root / "recipes" / system / "learning.json")
@@ -448,7 +453,7 @@ class Workflow:
         return digest([meaning, scope, version])
 
     def remember_answer(self, pid, name, value, by, field=None, *, personal=True):
-        if by not in PERSON_BY or personal_control(field or {"name":name}):
+        if personal_control(field or {"name":name}):
             return
         rec = self.record(pid)
         if AUTH_FACT.search(name) and not self.country(rec):
@@ -464,7 +469,7 @@ class Workflow:
             previous = cache.get(key, {})
             keep_edit = previous.get("value") == value and previous.get("edited_at")
             cache[key] = {"value":value, "name":name, "field_name":field.get("field_name", name), "scope":scope, "approved_at":now(),
-                "posting_id":pid, "answered_by":by, "country":self.country(rec), "personal":personal or bool(keep_edit)}
+                "posting_id":pid, "answer_source":by, "country":self.country(rec), "personal":personal or bool(keep_edit)}
             if keep_edit:
                 cache[key]["edited_at"] = previous["edited_at"]
             write_json(path, cache)
@@ -473,8 +478,6 @@ class Workflow:
         return [dict(row, id=key) for key, row in read_json(self.root / "data/answers.json", {}).items()]
 
     def change_answer(self, key, value, by="web"):
-        if by not in PERSON_BY:
-            raise Refused("PERSON_APPROVAL", "Only the person may change stored answers.")
         if not isinstance(value, str) or not value.strip():
             raise Refused("BAD_VALUE", "Supply an answer or Ask me every time.")
         with locked(self.root / ".answers"):
@@ -482,7 +485,7 @@ class Workflow:
             cache = read_json(path, {})
             if key not in cache:
                 raise Refused("NOT_FOUND", "No such saved answer.")
-            cache[key].update(value=value.strip(), answered_by=by, approved_at=now(), edited_at=now(), personal=True)
+            cache[key].update(value=value.strip(), answer_source=by, approved_at=now(), edited_at=now(), personal=True)
             row = cache[key]
             if row.get("posting_id") and row.get("name"):
                 rec = self.record(row["posting_id"])
@@ -511,7 +514,9 @@ class Workflow:
         pdf = Path(selected).expanduser().resolve() if selected else None
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
-        return digest([self.profile(), path.read_text(), fingerprint])
+        writing = self.root / "WRITING.md"
+        return digest([self.profile(), path.read_text(), fingerprint,
+                       writing.read_text() if writing.is_file() else None])
 
     def proof_site(self, rec):
         ats = rec.get("ats") or str(rec.get("source", "")).removesuffix("-api")
@@ -648,13 +653,13 @@ class Workflow:
             prior = previous.get(name) if not AUTH_FACT.search(name) or old_country == self.country(rec) else None
             if prior and prior.get("options", []) == field.get("options", []):
                 value, source = prior["value"], "prior edit"
-            if value is None and cached and not ask_each_job and cached.get("answered_by") in PERSON_BY:
+            if value is None and cached and not ask_each_job:
                 value, source = cached["value"], "reused"
             prior_plan = planned.get(name) if not AUTH_FACT.search(name) or old_country == self.country(rec) else None
             if value is None and not ask_each_job and prior_plan and prior_plan.get("source") not in ("profile", "empty optional"):
                 value = None if prior_plan.get("missing") else prior_plan["value"]
                 source, evidence = prior_plan["source"], prior_plan.get("evidence", [])
-            if cached and cached.get("personal") and cached.get("answered_by") in PERSON_BY and not ask_each_job:
+            if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
             if (value is None and prior_plan is None and key is None and not PERSON_FACT.search(normalize(name)) and
                     not ask_each_job and not foreign_section and not field.get("options") and re.search(r"\b(?:why|describe|explain|how did|tell us|cover letter|motivation|essay|additional information)\b", answer_name, re.I)):
@@ -932,8 +937,7 @@ class Workflow:
         for path in sorted((self.root / "data/questions").glob("*.json")):
             question = read_json(path)
             target = question.get("applies_to") or {}
-            if ((question.get("posting_id") or target.get("posting_id")) != pid or question.get("status") != "answered"
-                    or question.get("answered_by") not in PERSON_BY):
+            if ((question.get("posting_id") or target.get("posting_id")) != pid or question.get("status") != "answered"):
                 continue
             value = question.get("context") if question.get("answer") == "Confirmed" else question.get("answer")
             if target.get("form_question"):
@@ -1368,46 +1372,41 @@ class Workflow:
         return read_json(self.root / "data/chat.json", [])
 
     def setup(self, resume, by="agent"):
-        import questions
+        """Propose from resume text for a short chat; retain all saved decisions."""
         resume = Path(resume).expanduser().resolve()
         if not resume.is_file():
-            raise Refused("RESUME_REQUIRED", "Provide extracted resume text in the person's folder.")
-        state_path = self.root / "data/setup.json"
-        state = read_json(state_path, {})
-        if (self.root / "profile.yml").exists() and (not state or state.get("complete")):
-            raise Refused("SETUP_EXISTS", "Correct the existing profile through Questions; setup never replaces it.")
+            raise Refused("RESUME_REQUIRED", "Provide extracted resume text in the person's workspace.")
+        path = self.root / "data/setup.json"
+        state = read_json(path, {})
         proposal = state.get("proposal") or self.agents.task("setup", {"resume": resume.read_text()})
         if not isinstance(proposal.get("profile"), dict) or not isinstance(proposal.get("targets"), dict):
             raise Refused("SETUP_OUTPUT", "The agent must propose profile and targets objects.")
-        write_json(state_path, {"proposal": proposal, "complete": False})
-        if not (self.root / "profile.yml").exists():
-            write_text(self.root / "profile.yml", "{}\n")
+        for name, filename in (("profile", "profile.yml"), ("targets", "companies.yml")):
+            target = self.root / filename
+            current = yaml.safe_load(target.read_text()) if target.exists() else None
+            if current and (name == "profile" or current.get("companies")):
+                proposal[name] = current
+        write_json(path, {"proposal": proposal})
+        self.settings = read_json(self.root / "settings.json", {})
         self.settings.setdefault("resume", str(resume))
         write_json(self.root / "settings.json", self.settings)
-        paths = questions.Paths(questions=self.root / "data/questions", postings=self.root / "data/postings",
-                                profile=self.root / "profile.yml", applications=self.root / "data/applications")
-        out = []
-        existing = questions.list_q(paths)
-        for name in ("profile", "targets"):
-            found = next((q for q in existing if q.get("applies_to", {}).get("setup_object") == name), None)
-            if found:
-                out.append(found)
-                continue
-            target = self.root / ("profile.yml" if name == "profile" else "companies.yml")
-            current = yaml.safe_load(target.read_text()) if target.exists() else None
-            if current and (name != "targets" or current.get("companies") or any(current.get(k) for k in current if k != "companies")):
-                proposal[name] = current
-            out.append(questions.add(paths, topic="profile", title=f"Proposed {name}",
-                question="Confirm this proposal, or choose Edit first to correct its JSON.", kind="confirm",
-                context=json.dumps(proposal[name], indent=2), applies_to={"setup_object": name, "base_digest": digest(current)}))
-        for key, title, explanation, choices in SETUP_CHOICES:
-            found = next((q for q in existing if q.get("applies_to", {}).get("setting") == key), None)
-            if found:
-                out.append(found)
-                continue
-            out.append(questions.add(paths, topic="profile", title=title,
-                question=explanation,
-                kind="choice" if choices else "text", options=choices, applies_to={"setting": key}))
-        write_json(state_path, {"complete": True})
-        self.receipt("Your proposed profile, targets and setup choices are waiting in the app's Questions tab.")
-        return out
+        return proposal
+
+    def save_decision(self, target, value):
+        """Save what the person said in chat through the same effect as Questions."""
+        import questions
+        paths = questions.Paths(questions=self.root / "data/questions",
+                                postings=self.root / "data/postings",
+                                profile=self.root / "profile.yml",
+                                applications=self.root / "data/applications")
+        if not isinstance(target, dict) or not target:
+            raise Refused("BAD_TARGET", "Supply a nonempty answer target object.")
+        if not any(target.get(key) for key in ("question_id", "setup_object", "setting", "profile_key",
+                                               "job_site", "job_country", "form_facts", "form_question")):
+            raise Refused("BAD_TARGET", "Choose a profile, setting, job fact or existing question target.")
+        if target.get("question_id"):
+            return questions.answer(paths, target["question_id"], value.strip(), by="chat")
+        q = {"id": "chat", "applies_to": target, "answer": value.strip(), "status": "answered",
+             "answered_at": now(), "answer_source": "chat", "kind": "text"}
+        with questions.locked(paths):
+            return {"saved": questions._effect(paths, q)}

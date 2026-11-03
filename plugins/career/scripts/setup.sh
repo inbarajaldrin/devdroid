@@ -4,4 +4,4 @@ set -eu
 python3 -m venv "$CAREER_HOME/.venv"
 "$CAREER_HOME/.venv/bin/python" -m pip install -r "$CAREER_HOME/requirements.txt"
 npm ci --prefix "$CAREER_HOME/tools" --ignore-scripts --no-audit --no-fund
-printf '%s\n' 'Dependencies installed. Run the setup interview, then tools/doctor.py. Service templates remain inactive.'
+printf '%s\n' 'Dependencies installed. Read the resume, save the person’s rulings, then run tools/career.py check. Service templates remain inactive.'

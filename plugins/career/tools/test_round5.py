@@ -86,7 +86,7 @@ def test_r5_h5_questions_never_record_a_supplied_code_as_a_fact(system):
 
 def test_r5_web_dismiss_has_no_unrelated_posting_reference():
     import subprocess
-    source=(Path(__file__).parents[1]/'web/app.js').read_text()
+    source=(Path(__file__).parents[1]/'skills/jobs/examples/web/app.js').read_text()
     start=source.index('  async function dismissQuestion(q) {');end=source.index('\n  // An answer can approve',start)
     program=source[start:end]+'''
 let calls=[];

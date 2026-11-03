@@ -1,11 +1,17 @@
 # Career
 
-A personal job search on a local website and iPhone app: public company and competition feeds, Questions, per-box review, an application approval gate, chat and a tracker.
+The career plugin provides **/jobs**: a resume-led job search with public company scans, a local website, an iPhone app, scoped answer reuse, application review and deploy-when-away. The person approves every application before submit.
 
-Start with `skills/career/SKILL.md` and [setup](SETUP-FOR-AGENTS.md). Dependencies are declared in `dependencies.json`. Personal material and learned OpenCLI adapters live in a separate owned workspace.
+Start at [the jobs skill](skills/jobs/SKILL.md). Its request table routes to complete [examples](skills/jobs/examples/) and one [reference](skills/jobs/reference.md). Personal material and customizations live in `~/.devdroid/career`, never in this plugin. Chat answers count; Questions is another answer surface. `tools/career.py check` reports broken capabilities.
 
-Career drives stock OpenCLI on the account context verified by /sign-in. Live writes default to off and require the person’s setup choice; every submission also requires application approval. One-page and multi-step flows are verified with fakes and an owned local browser fixture. See [the integration contract](skills/career/references/integrations.md).
+The engine lives in `tools/`; editable website and iPhone skeletons live once in the skill's examples and are copied into the person's workspace by setup. Dependencies are declared in `dependencies.json`. Browser operations use stock OpenCLI on the /sign-in verified context. Notifications use /text and agent work uses /ask's entrances.
 
-Tests: install requirements-dev.txt in a venv, run `pytest tools -q`, then `npm ci --prefix tools` and `node --test tools/*.test.mjs`. Nothing needs a device or a signed-in account.
+Verify from this directory:
 
-Retained external code and icon notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+```sh
+uv run --with-requirements requirements-dev.txt python -m pytest tools -q
+npm ci --prefix tools
+node --test tools/*.test.mjs
+```
+
+Optional DOM tests require `CAREER_TEST_CHROME` and `CAREER_TEST_OPENCLI`: a dedicated temporary headless browser and stock parser/backend, with external routing blocked. No tests need a live account or phone. See [third-party notices](THIRD_PARTY_NOTICES.md).

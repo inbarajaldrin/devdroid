@@ -117,7 +117,7 @@ def test_web_api_answers_a_question_as_web(srv, paths):
     st, _, body = _req(srv, "POST", f"/web/api/questions/{q['id']}/answer", token=TOKEN,
                        body={"answer": "Yes", "note": "from the laptop", "by": "web"})
     got = json.loads(body)
-    assert st == 200 and got["answer"] == "Yes" and got["answered_by"] == "web" and got["note"] == "from the laptop"
+    assert st == 200 and got["answer"] == "Yes" and got["answer_source"] == "web" and got["note"] == "from the laptop"
     # An answer from the web app is for the asking session, exactly like one from the phone: it stays pending.
     assert [e["by"] for _, e in Q.pending(paths)] == ["web"]
 

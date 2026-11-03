@@ -5,7 +5,7 @@ export function publicURL(url) {
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
       parsed.hostname.split('.').some(part => ['indeed','linkedin','handshake','joinhandshake'].includes(part)) ||
       forbidden.some(host => parsed.hostname === host || parsed.hostname.endsWith('.' + host))) {
-    throw new Error('A public company or competition HTTPS feed is required');
+    throw new Error('A public company HTTPS feed is required');
   }
   return parsed;
 }

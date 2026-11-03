@@ -219,7 +219,7 @@ def test_comment_only_resolves_question(paths):
     q = _yesno(paths)
     q = Q.comment(paths, q["id"], "  ask me after Friday  ", by="phone")
     assert q["status"] == "answered" and q["answer"] is None and q["applied"] is False and q["needs_reading"]
-    assert q["answered_by"] == "phone" and q["answered_at"] == q["note_at"]
+    assert q["answer_source"] == "phone" and q["answered_at"] == q["note_at"]
     assert q["note"] == "ask me after Friday" and q["note_by"] == "phone"
     assert [n["text"] for n in q["notes"]] == ["ask me after Friday"]
     with pytest.raises(Q.AskError):
@@ -400,7 +400,7 @@ def test_thread_migrates_from_legacy_record(paths):
     rec = Q.read_raw(paths, q["id"])
     for k in ("thread", "events"):
         rec.pop(k)
-    rec.update(status="answered", answer="Yes", answered_at="2026-10-20T07:00:00Z", answered_by="phone",
+    rec.update(status="answered", answer="Yes", answered_at="2026-10-20T07:00:00Z", answer_source="phone",
                note="but later", notes=[{"at": "2026-10-20T06:59:00Z", "by": "phone", "text": "but later"}])
     Q.write_q(paths, rec)
     th = Q.read_q(paths, q["id"])["thread"]

@@ -47,7 +47,7 @@ struct CommandBlock: View {
     }
 }
 
-/// Commands inside older context text (data/questions/SCHEMA.md "Commands"; same rule as workspace/web/app.js
+/// Commands inside older context text (skills/jobs/reference.md "Commands"; same rule as workspace/web/app.js
 /// `splitCommands`): a fenced ``` block, or a line starting with "$ " plus its backslash continuations. Display only.
 enum CommandText {
     enum Part: Hashable {

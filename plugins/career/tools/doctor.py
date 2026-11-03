@@ -1,38 +1,55 @@
-"""Read-only local readiness report. Never starts a browser, service or sign-in."""
+"""Check working capabilities. No interview receipts; never installs or deploys anything."""
+import argparse
 import importlib.util
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-import yaml
-
 from integrations import script
-from runtime import CODE, HOME, SETUP_CHOICES, PERSON_BY, Refused, read_json
+from runtime import CODE, HOME, Refused, read_json
 
 
-def inspect(root=HOME):
-    root = Path(root)
-    settings = read_json(root / "settings.json", {})
-    rows = []
-    def check(name, ok, detail):
-        rows.append({"check": name, "ok": bool(ok), "detail": detail})
-    check("python version", sys.version_info >= (3, 11), "Python 3.11 or newer is required.")
+def read_yaml(path):
+    if importlib.util.find_spec("yaml") is None:
+        raise ValueError("Install requirements.txt to read YAML workspace files.")
+    import yaml
     try:
-        version = subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=5).stdout.strip()
+        return yaml.safe_load(path.read_text())
+    except yaml.YAMLError as error:
+        raise ValueError(str(error)) from error
+
+
+def inspect(root=HOME, *, offline=False, run=None):
+    root = Path(root).expanduser().resolve()
+    run = run or subprocess.run
+    rows = []
+    def check(name, ok, detail, **extra):
+        rows.append(dict(check=name, ok=bool(ok), detail=detail, **extra))
+    def command(argv, **kwargs):
+        return run(argv, capture_output=True, text=True, timeout=30, **kwargs)
+    try:
+        settings = read_json(root / "settings.json", {})
+        if not isinstance(settings, dict):
+            raise ValueError("settings.json must be an object")
+    except (OSError, ValueError) as error:
+        check("settings", False, str(error))
+        settings = {}
+    installed = (CODE / ".claude-plugin/plugin.json").is_file()
+    check("workspace", root.is_dir() and not (root / ".claude-plugin/plugin.json").is_file()
+          and not (installed and CODE in root.parents),
+          "Use an owned workspace outside the installed plugin: " + str(root))
+    check("python", sys.version_info >= (3, 11), "Python 3.11+")
+    for name in ("yaml", "qrcode", "PIL"):
+        check("python:" + name, importlib.util.find_spec(name) is not None, "Install requirements.txt")
+    try:
+        version = command(["node", "--version"]).stdout.strip()
         node_ok = int(version.lstrip("v").split(".")[0]) >= 22
     except (OSError, ValueError, subprocess.TimeoutExpired):
         node_ok = False
-    check("node version", node_ok, "Node 22 or newer is required.")
-    check("workspace", root.is_dir(), str(root))
-    for name in ("yaml", "qrcode", "PIL"):
-        check("python:" + name, importlib.util.find_spec(name) is not None, "Install requirements.txt in the workspace venv.")
-    for name in ("node", settings.get("agent", "codex")):
-        check("command:" + name, shutil.which(name), "Must be available in the service PATH.")
-    check("scanner dependencies", (root / "tools/node_modules/js-yaml").is_dir(), "Run npm ci --prefix tools.")
+    check("node", node_ok, "Node 22+; npm ci --prefix tools")
     for env, relative, fallback in (
         ("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs"),
         ("TEXT_SCRIPT", "scripts/text.cjs", ".devdroid/text/runtime/scripts/text.cjs"),
@@ -43,37 +60,66 @@ def inspect(root=HOME):
             check(env, True, path)
         except Refused as error:
             check(env, False, str(error))
-    for name in ("profile", "targets"):
-        questions = [read_json(path) for path in (root / "data/questions").glob("*.json")]
-        confirmed = any((q.get("applies_to") or {}).get("setup_object") == name and q.get("applied") and
-                        q.get("status") == "answered" and q.get("answered_by") in PERSON_BY for q in questions)
-        check("confirmed:" + name, confirmed, "Correct the proposed object in the Questions tab.")
-    choices = tuple(key for key, *_ in SETUP_CHOICES)
-    for name in choices:
-        chosen = any((q.get("applies_to") or {}).get("setting") == name and q.get("applied") and q.get("status") == "answered" and q.get("answered_by") in PERSON_BY for q in questions)
-        check("choice:" + name, chosen and settings.get(name) is not None, "Choose in Questions.")
-    check("resume material", Path(settings.get("resume", "")).is_file(), "UTF-8 material supplied by the person.")
-    check("resume PDF", settings.get("resume_mode") == "tailored per application" or Path(settings.get("resume_pdf", "")).is_file(), "Set resume_pdf; tailored mode requires each application PDF.")
-    apple = os.environ.get("APPLE_DOCS_SKILL", str(Path.home() / ".claude/skills/apple-docs/SKILL.md"))
-    check("apple-docs", Path(apple).is_file(), "Install apple-docs through the docs plugin; set APPLE_DOCS_SKILL if needed.")
-    check("coordinator", (settings.get("coordinator") or {}).get("session"), "Register a Claude or Codex coordinator for chat and app events.")
-    compatible = False
+    check("agent", shutil.which(settings.get("agent", "codex")), "Configured drafting CLI must be in PATH")
+    check("coordinator", (settings.get("coordinator") or {}).get("session"),
+          "Save the coordinating /ask session in settings.json")
+    for name in ("resume", "resume_pdf"):
+        ok = bool(settings.get(name)) and Path(settings[name]).expanduser().is_file()
+        if name == "resume_pdf" and settings.get("resume_mode") == "tailored per application":
+            ok = True
+        check(name, ok, "Save a readable local file path; tailored mode selects a PDF per application")
     try:
-        entry = script("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs")
-        result = subprocess.run(["node", str(CODE / "scripts/browser-runtime.mjs"), entry, "--local-only"], capture_output=True, text=True, timeout=5)
-        proof = json.loads(result.stdout)
-        compatible = result.returncode == 0 and proof.get("ok") is True and proof.get("data", {}).get("version") == "2.0.2"
-    except (Refused, OSError, ValueError, subprocess.TimeoutExpired):
-        pass
-    check("stock OpenCLI", compatible, "Requires the exact executable pinned by sign-in; doctor checks its version without contacting the daemon.")
-    check("browser form writes", settings.get("live_browser_writes") == "Disabled" or
-          (settings.get("live_browser_writes") == "Enabled" and compatible),
-          "Career owns writes. Disabled is a valid safe mode; Enabled still requires a separate approval for each application.")
-    rows.append({"check": "iPhone build host", "ok": sys.platform == "darwin", "optional": True, "detail": "The iPhone app requires a Mac, Xcode and the person's Apple team. Linux uses the website."})
-    return {"ok": all(row["ok"] for row in rows if not row.get("optional")), "checks": rows, "live_verified": False}
+        profile = read_yaml(root / "profile.yml")
+        check("profile", isinstance(profile, dict) and bool(profile), "Save the profile agreed in chat")
+    except (OSError, ValueError) as error:
+        check("profile", False, str(error))
+    try:
+        if offline:
+            check("stock OpenCLI", False, "Unverified offline; run career check with /sign-in installed", unverified=True)
+            check("sign-in context", False, "Unverified offline; no browser was contacted", unverified=True)
+        else:
+            entry = script("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs")
+            result = command(["node", str(CODE / "scripts/browser-runtime.mjs"), entry, "--local-only"])
+            proof = json.loads(result.stdout)
+            check("stock OpenCLI", result.returncode == 0 and proof.get("ok") is True and proof.get("data", {}).get("version") == "2.0.2",
+                  "Exact stock binary pinned by /sign-in, checked without starting a daemon")
+            account, site = settings.get("account"), settings.get("bridge_site")
+            if not account or not site:
+                raise ValueError("Save account and bridge_site from /sign-in")
+            result = command(["node", entry, "check", account, "--site", site])
+            envelope = json.loads(result.stdout)
+            proof = envelope.get("data", {})
+            ok = (result.returncode == 0 and envelope.get("ok") is True and
+                  proof.get("account") == account and proof.get("site") == site and
+                  proof.get("status") == "signed-in" and isinstance(proof.get("contextId"), str) and bool(proof["contextId"].strip()))
+            check("sign-in context", ok, "Must be signed in on the chosen account/site with a verified context")
+    except (Refused, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        check("sign-in context", False, str(error))
+    try:
+        targets = read_yaml(root / "companies.yml")
+        if not isinstance(targets, dict) or not isinstance(targets.get("companies"), list):
+            raise ValueError("companies.yml needs a companies list")
+        if not any(isinstance(c, dict) and c.get("enabled") is not False for c in targets["companies"]):
+            raise ValueError("No target companies saved yet")
+        if offline:
+            check("scanner runs", False, "Unverified offline; no public feed requests made", unverified=True)
+        else:
+            result = command(["node", str(CODE / "tools/scan.mjs"), "--dry-run"],
+                             cwd=root, env=dict(os.environ, CAREER_HOME=str(root)))
+            check("scanner runs", result.returncode == 0, result.stdout.strip() or result.stderr.strip())
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        check("scanner runs", False, str(error))
+    from phone_deploy import readiness
+    for row in readiness(root, settings, run=run):
+        check(row["check"], row["ok"], row["detail"])
+    return {"ok": all(row["ok"] for row in rows), "checks": rows,
+            "live_verified": not offline and any(row["check"] == "sign-in context" and row["ok"] for row in rows)}
 
 
 if __name__ == "__main__":
-    result = inspect()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args()
+    result = inspect(offline=args.offline)
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result["ok"] else 1)

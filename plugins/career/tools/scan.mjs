@@ -236,6 +236,7 @@ async function main() {
     .map(c => ({ ...c, _api: detectApi(c) }));
   const noApi = targets.filter(c => !c._api).map(c => c.name);
   const scanned = targets.filter(c => c._api);
+  if (!scanned.length && targets.length) throw new Error('No configured target has a supported public feed; classify it first.');
 
   const seen = loadSeenUrls();
   const date = new Date().toISOString().slice(0, 10);

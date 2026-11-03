@@ -21,7 +21,7 @@
     token: readToken(),
     authRefused: false,
     postings: [], byId: new Map(),
-    qById: new Map(),
+    questions: [], qById: new Map(),
     loaded: { postings: false, questions: false },
     errors: { postings: null, questions: null },
     loading: false,
@@ -31,8 +31,6 @@
     searchCollapsed: new Set(),   // while searching every group starts open; this tracks the ones closed
     actOpen: new Set(),           // folded Act-soon companies opened
     showAnswered: false,
-    compOpen: new Map(),
-    inboxView: 'jobs',            // 'jobs' | 'competitions', from localStorage at boot          // Competitions buckets the user opened or closed: bucket -> open
     drafts: new Map(),            // question id -> {draft, comment, choice, editing, changing, contextOpen}
     reviews: new Map(),           // posting id -> {key, data|null, loading}
     previews: new Map(),          // "<posting id>|<path>" -> true when the inline preview is open
@@ -377,7 +375,7 @@
     if (last < text.length) out.push(text.slice(last));
     return out;
   }
-  // Shell commands (data/questions/SCHEMA.md "Commands"). An ask's own `command`, and commands found in a context
+  // Shell commands (skills/jobs/reference.md "Commands"). An ask's own `command`, and commands found in a context
   // (a fenced ``` block, or a line starting with "$ " plus its backslash continuations), become a monospace block
   // with a Copy button. Display only: the stored text never changes.
   function splitCommands(text) {
@@ -576,7 +574,7 @@
   function showKeys() {
     const rows = [
       ['1', 'Inbox'], ['2', 'Questions'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
-      ['/', 'Search the inbox'], ['v', 'Jobs or Competitions'], ['Esc', 'Back to the list, or leave a text box'], ['r', 'Refresh'],
+      ['/', 'Search the inbox'], ['Esc', 'Back to the list, or leave a text box'], ['r', 'Refresh'],
       ['a / s', 'Approve / Skip the open posting'], ['y / n', 'Yes / No on a yes-no question'],
       ['c', 'Write a comment on the open question'], ['Ctrl or Cmd + Enter', 'Send from a text box'],
       ['← / →', 'Previous / next image in the viewer'], ['?', 'This list'],
@@ -711,11 +709,7 @@
       const p = S.byId.get(S.route.id);
       if (!p) return;                         // not loaded yet: try again when the data arrives
       S.revealPending = false;
-      if ((S.inboxView === 'competitions') !== isComp(p)) { setView(isComp(p) ? 'competitions' : 'jobs', false); renderInbox(list); }
-      if (!$(`.group [data-id="${CSS.escape(p.id)}"]`, list) && isComp(p)) {
-        S.compOpen.set(compBucket(p), true);
-        renderInbox(list);
-      } else if (!$(`.group [data-id="${CSS.escape(p.id)}"]`, list)) {
+      if (!$(`.group [data-id="${CSS.escape(p.id)}"]`, list)) {
         const key = sectionOf(p.status) + '|' + p.company;
         if (S.query.trim()) S.searchCollapsed.delete(key); else S.opened.add(key);
         renderInbox(list);
@@ -763,20 +757,10 @@
     })).sort((a, b) => b.direct - a.direct || cmp(a.company, b.company));
   }
 
-  // Jobs | Competitions: one view at a time (remembered per browser). Act soon and the groups follow the view.
-  const VIEW_KEY = 'careerapp.inboxView';
-  function readView() { try { return localStorage.getItem(VIEW_KEY) === 'competitions' ? 'competitions' : 'jobs'; } catch { return 'jobs'; } }
-  function setView(v, persist = true) {
-    S.inboxView = v === 'competitions' ? 'competitions' : 'jobs';
-    if (persist) { try { localStorage.setItem(VIEW_KEY, S.inboxView); } catch { /* storage blocked: lasts for the tab */ } }
-  }
-
   function renderInbox(pane) {
     let search = $('input.search', pane);
     let body = $('.list-body', pane);
-    let seg = $('.segmented', pane);
     if (!search) {
-      seg = h('div', { class: 'segmented', role: 'group', 'aria-label': 'Inbox view' });
       search = h('input', { class: 'search', type: 'search', placeholder: 'Company or title  ( / )', 'aria-label': 'Search postings', autocomplete: 'off' });
       search.value = S.query;
       search.addEventListener('input', () => {
@@ -786,48 +770,24 @@
         markCurrent(pane);
       });
       body = h('div', { class: 'list-body' });
-      pane.replaceChildren(seg, search, body);
+      pane.replaceChildren(search, body);
     }
     const state = loadState('postings', 'postings');
-    const view = S.inboxView;
-    const all = S.postings.filter((p) => p.status !== 'variant' && !(isComp(p) && p.status === 'ended'));
-    const counts = { jobs: all.filter((p) => !isComp(p)).length, competitions: all.filter(isComp).length };
-    seg.replaceChildren(...[['jobs', 'Jobs'], ['competitions', 'Competitions']].map(([v, label]) => h('button', {
-      type: 'button', class: 'seg', 'aria-pressed': String(view === v), title: 'Switch view (v)',
-      onclick: () => { if (S.inboxView !== v) { setView(v); renderInbox(pane); markCurrent(pane); } },
-    }, label, S.loaded.postings ? h('span', { class: 'seg-count num' }, String(counts[v])) : null)));
-    search.placeholder = view === 'jobs' ? 'Company or title  ( / )' : 'Competition or organizer  ( / )';
+    const all = S.postings.filter((p) => p.status !== 'variant');
     if (state) return body.replaceChildren(state);
 
     const q = S.query.trim().toLowerCase();
     const searching = !!q;
     const match = (p) => String(p.company).toLowerCase().includes(q) || String(p.title).toLowerCase().includes(q);
     const filtered = q ? all.filter(match) : all;
-    const mine = filtered.filter((p) => (view === 'competitions') === isComp(p));
-    const others = filtered.length - mine.length;
+    const mine = filtered;
     const out = [];
 
     if (!all.length) {
       out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No postings yet'), 'The career agent has not found anything to review.'));
-    } else if (!mine.length) {
-      const otherName = view === 'jobs' ? 'Competitions' : 'Jobs';
-      out.push(h('div', { class: 'empty' },
-        h('div', { class: 'big' }, searching ? 'No matches here' : `No ${view === 'jobs' ? 'job postings' : 'competitions'}`),
-        searching ? `Nothing in ${view === 'jobs' ? 'Jobs' : 'Competitions'} matches “${S.query.trim()}”.` : '',
-        others ? h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: () => { setView(view === 'jobs' ? 'competitions' : 'jobs'); renderInbox(pane); markCurrent(pane); } },
-          `${others} in ${otherName}`)) : null));
     }
-
-    if (view === 'competitions') {
-      // Act soon = competitions whose next deadline falls within three weeks, soonest first, folded by organizer.
-      const urgent = mine.filter((p) => compBucket(p) === 'soon').sort((a, b) => (compNext(a).date - compNext(b).date) || cmp(a.title, b.title));
-      if (urgent.length) {
-        out.push(h('div', { class: 'sec-head' }, icon('alarm'), `Act soon · ${urgent.length}`));
-        out.push(foldedGroup(urgent, searching, pane, (p) => compRow(p), (p) => dateChip(compChipText(compNext(p)), compNext(p).level), 'events'));
-      }
-      const rest = competitionsSection(mine, searching, pane, { skip: ['soon'] });
-      if (rest) out.push(...rest);
-    } else {
+    if (!mine.length && all.length) out.push(h('div', {class:'empty'}, 'No matching postings.'));
+    {
       // Act soon: urgency now + week across companies, soonest first. Three or more from one company fold into one line.
       const urgent = mine.map((p) => [p, datesOf(p)]).filter(([, d]) => actSoon(d)).sort(([pa, a], [pb, b]) => {
         if (a.actBy && b.actBy && +a.actBy !== +b.actBy) return a.actBy - b.actBy;
@@ -871,11 +831,6 @@
         out.push(box);
       }
     }
-    if (searching && mine.length && others) {
-      out.push(h('div', { class: 'sec-foot' }, h('button', { type: 'button', class: 'btn link small',
-        onclick: () => { setView(view === 'jobs' ? 'competitions' : 'jobs'); renderInbox(pane); markCurrent(pane); } },
-      `${others} more ${others === 1 ? 'match' : 'matches'} in ${view === 'jobs' ? 'Competitions' : 'Jobs'}`)));
-    }
     if (S.lastRefreshed) out.push(h('div', { class: 'sec-foot' }, `Updated ${fmtTime.format(S.lastRefreshed)} · press r to refresh`));
     body.replaceChildren(...out);
   }
@@ -891,7 +846,7 @@
       if (mates.length < 3) { group.append(rowFor(p, false)); continue; }
       if (done.has(p.company)) continue;
       done.add(p.company);
-      const key = S.inboxView + '|' + p.company;
+      const key = p.company;
       const open = searching || S.actOpen.has(key);
       group.append(h('button', { type: 'button', class: 'company', 'aria-expanded': String(open), 'data-gk': 'act|' + key,
         onclick: () => {
@@ -931,228 +886,6 @@
           flags ? h('span', { class: 'chip', title: `${flags} flags` }, icon('flag'), String(flags)) : null)));
   }
 
-  // ---------- competitions (data/postings/SCHEMA.md "Competitions", kind: "competition") ----------
-  // Same records and endpoints as job postings. The Inbox gives them their own section below Act soon (never in
-  // Act soon): the next deadline first, the organizer where the company goes. Watched lineages and skipped ones sit
-  // in collapsed buckets; ended ones are hidden.
-  const isComp = (p) => !!p && p.kind === 'competition';
-  const compOf = (p) => (p && p.competition && typeof p.competition === 'object' ? p.competition : {});
-  const TIER_LABEL = { top: 'top tier', strong: 'strong', event: 'event', 'student-league': 'student league' };
-  const TIER_RANK = { top: 0, strong: 1, event: 2, 'student-league': 3 };
-  const COMP_BUCKETS = [
-    ['soon', 'Next 3 weeks', true], ['later', 'Later', false], ['nodate', 'No date yet', false],
-    ['watching', 'Watching', false], ['skipped', 'Skipped', false],
-  ];
-
-  function compNext(p) {
-    const nd = compOf(p).next_deadline || {};
-    const d = parseDay(nd.date) || parseDay(p.posting && p.posting.deadline);
-    if (!d) return null;
-    const days = daysUntil(d);
-    const u = String((p.urgency || {}).level || '').toLowerCase();
-    const level = u === 'now' || u === 'week' ? u : days <= 7 ? 'now' : days <= 21 ? 'week' : 'soon';
-    return { date: d, days, label: str(nd.label), passed: nd.passed === true || days < 0, level };
-  }
-  function compChipText(nx) {
-    const tail = nx.days < 0 ? 'passed' : nx.days === 0 ? 'today' : `${nx.days} d`;
-    return [shortDay(nx.date), tail, nx.label].filter(Boolean).join(' · ');
-  }
-  function expectedText(c) {
-    const e = (c.next_expected && typeof c.next_expected === 'object') ? c.next_expected : {};
-    const d = parseDay(e.date);
-    const when = d ? (e.approx ? '~' : '') + shortDay(d) : null;
-    return [when, str(e.what)].filter(Boolean).join(' · ') || 'next edition not announced';
-  }
-  const expectedKey = (c) => { const d = parseDay((c.next_expected || {}).date); return d ? +d : Infinity; };
-  function compBucket(p) {
-    if (p.status === 'watching') return 'watching';
-    if (p.status === 'skipped') return 'skipped';
-    const nx = compNext(p);
-    if (!nx || nx.passed) return 'nodate';
-    return nx.days <= 21 ? 'soon' : 'later';
-  }
-  const compWhere = (p) => (compOf(p).online === true ? 'Online' : str(compOf(p).location) || str(p.location));
-  function compStatusChip(p) {
-    if (['approved', 'tailored', 'ready'].includes(p.status)) return h('span', { class: 'chip green' }, icon('check'), 'will enter');
-    if (['applied', 'interview', 'offer'].includes(p.status)) return h('span', { class: 'chip green' }, icon('plane'), 'registered');
-    if (p.status === 'new') return h('span', { class: 'chip' }, 'new');
-    return null;
-  }
-  function tierChip(c) {
-    return c.tier in TIER_LABEL ? h('span', { class: `chip ${c.tier === 'top' ? 'strong' : ''}`, title: 'Tier' }, TIER_LABEL[c.tier]) : null;
-  }
-  function editionChip(c) {
-    if (c.edition_status === 'open') return h('span', { class: 'chip green', title: 'Edition status' }, 'open');
-    if (c.edition_status === 'announced') return h('span', { class: 'chip', title: 'Edition status' }, 'announced');
-    return null;
-  }
-
-  function competitionsSection(comps, searching, pane, opts = {}) {
-    const skip = new Set(opts.skip || []);
-    comps = comps.filter((p) => !skip.has(compBucket(p)));
-    if (!comps.length) return null;
-    const by = new Map(COMP_BUCKETS.map(([k]) => [k, []]));
-    for (const p of comps) by.get(compBucket(p)).push(p);
-    const tier = (p) => (compOf(p).tier in TIER_RANK ? TIER_RANK[compOf(p).tier] : 9);
-    const byDate = (a, b) => ((compNext(a) || {}).date - (compNext(b) || {}).date) || tier(a) - tier(b) || cmp(a.title, b.title);
-    by.get('soon').sort(byDate);
-    by.get('later').sort(byDate);
-    for (const k of ['nodate', 'watching']) by.get(k).sort((a, b) => expectedKey(compOf(a)) - expectedKey(compOf(b)) || tier(a) - tier(b) || cmp(a.title, b.title));
-    by.get('skipped').sort((a, b) => cmp(a.title, b.title));
-    const active = comps.length - by.get('watching').length - by.get('skipped').length;
-    const box = h('div', { class: 'group' });
-    for (const [key, title, openByDefault] of COMP_BUCKETS) {
-      const rows = by.get(key);
-      if (!rows.length) continue;
-      const open = searching || (S.compOpen.has(key) ? S.compOpen.get(key) : openByDefault);
-      box.append(h('button', {
-        type: 'button', class: 'company bucket', 'aria-expanded': String(open), 'data-gk': 'comp|' + key,
-        onclick: () => {
-          S.compOpen.set(key, !open);
-          renderInbox(pane);
-          markCurrent(pane);
-          const again = $$('button.company', pane).find((b) => b.dataset.gk === 'comp|' + key);
-          if (again) again.focus();
-        },
-      }, h('span', { class: 'name' }, title), h('span', { class: 'pill' }, String(rows.length)), icon('chevron', 'chev')));
-      if (open) for (const p of rows) box.append(key === 'watching' ? watchRow(p) : compRow(p));
-    }
-    return [h('div', { class: 'sec-head' }, icon('flag'), skip.has('soon') ? 'More competitions' : `Competitions · ${active}`), box];
-  }
-
-  function compRow(p) {
-    const c = compOf(p);
-    const nx = compNext(p);
-    const where = compWhere(p);
-    return h('a', { class: 'row indent', href: postingHash(p.id), 'data-id': p.id },
-      logoView(logoOf(p), p.company, 28, 6),
-      h('span', { class: 'body' },
-        h('span', { class: 'chips', style: 'margin:0 0 3px' },
-          nx && !nx.passed ? dateChip(compChipText(nx), nx.level) : h('span', { class: 'chip' }, icon('calendar'), 'expected ' + expectedText(c))),
-        h('span', { class: 'title' }, p.title),
-        h('span', { class: 'sub' }, [p.company, where].filter(Boolean).join(' · ')),
-        h('span', { class: 'chips' }, compStatusChip(p), tierChip(c), editionChip(c), fitBadge(fitOf(p)),
-          c.direct_entry ? h('span', { class: 'chip green', title: c.direct_entry }, 'existing entry') : null)));
-  }
-
-  function watchRow(p) {
-    const c = compOf(p);
-    return h('a', { class: 'row indent', href: postingHash(p.id), 'data-id': p.id },
-      logoView(logoOf(p), p.company, 28, 6),
-      h('span', { class: 'body' },
-        h('span', { class: 'title' }, p.title),
-        h('span', { class: 'sub' }, `Next: ${expectedText(c)}`),
-        h('span', { class: 'chips' }, h('span', { class: 'small muted' }, p.company), tierChip(c))));
-  }
-
-  // ---------- competition detail ----------
-  const DATE_ROWS = [
-    ['registration_opens', 'Registration opens'], ['registration_deadline', 'Registration closes'],
-    ['submission_deadline', 'Submission due'], ['event_start', 'Event starts'], ['event_end', 'Event ends'],
-  ];
-
-  function competitionHeader(p) {
-    const c = compOf(p);
-    const nx = compNext(p);
-    const r = p.ruling || {};
-    const links = (c.links && typeof c.links === 'object') ? c.links : {};
-    let box = null;
-    if (nx && !nx.passed) {
-      const tail = nx.days === 0 ? 'today' : `${nx.days} ${nx.days === 1 ? 'day' : 'days'} left`;
-      const label = nx.label ? nx.label.charAt(0).toUpperCase() + nx.label.slice(1) : 'Next date';
-      box = h('div', { class: `datebox ${nx.level === 'now' || nx.level === 'week' ? nx.level : ''}` },
-        h('div', { class: 'main hard' }, icon(levelIcon(nx.level)), `${label}: ${fmtLong.format(nx.date)} · ${tail}`));
-    } else {
-      box = h('div', { class: 'datebox' }, h('div', { class: 'main soft' }, icon('calendar'),
-        p.status === 'watching' || c.edition_status === 'between-editions' ? `Between editions. Next: ${expectedText(c)}` : `No date set. Expected: ${expectedText(c)}`));
-    }
-    return h('div', null,
-      h('div', { class: 'd-company' }, logoView(logoOf(p), p.company, 28, 6), p.company),
-      h('h1', { class: 'd-title' }, p.title),
-      compWhere(p) ? h('div', { class: 'line' }, icon(compOf(p).online ? 'globe' : 'pin'), compWhere(p)) : null,
-      box,
-      str(c.edition) ? h('div', { class: 'small muted' }, c.edition) : null,
-      h('div', { class: 'hstack', style: 'margin-top:8px' }, h('span', { class: 'chip' }, 'competition'), compStatusChip(p) || statusBadge(p.status), tierChip(c), editionChip(c), fitBadge(fitOf(p)),
-        h('span', { class: 'grow' }),
-        safeUrl(links.register) ? h('a', { href: safeUrl(links.register), target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Register ', icon('external')) : null,
-        safeUrl(p.url) ? h('a', { href: safeUrl(p.url), target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Official page ', icon('external')) : null),
-      r.decision ? h('div', { class: 'small muted', style: 'margin-top:6px' },
-        (r.decision === 'approved' ? 'Will enter' : 'Skipped') + (str(r.reason) ? `: ${r.reason}` : '') + (r.by ? ` (${r.by})` : '')) : null);
-  }
-
-  function competitionCard(p) {
-    const c = compOf(p);
-    const dates = (c.dates && typeof c.dates === 'object') ? c.dates : {};
-    const nx = compNext(p);
-    const between = c.edition_status === 'between-editions' || c.edition_status === 'ended';
-    const rows = DATE_ROWS.map(([k, label]) => [label, parseDay(dates[k])]).filter(([, d]) => d);
-    const timeline = rows.length ? h('div', { class: 'timeline' }, rows.map(([label, d]) => {
-      const n = daysUntil(d);
-      const isNext = nx && +nx.date === +d && !nx.passed;
-      return h('div', { class: `tl-row ${n < 0 ? 'past' : ''} ${isNext ? 'next' : ''}` },
-        h('span', { class: 'tl-dot', 'aria-hidden': 'true' }),
-        h('span', { class: 'tl-label' }, label),
-        h('span', { class: 'tl-date num' }, fmtLong.format(d)),
-        h('span', { class: 'tl-rel num' }, n < 0 ? 'passed' : n === 0 ? 'today' : `in ${n} d`));
-    })) : h('div', { class: 'small muted' }, 'No dates published for this edition.');
-    const facts = [
-      ['Prize', c.prize], ['Travel support', c.travel_support], ['Team size', c.team_size], ['Organizer', c.organizer],
-      ['Venue', c.venue], ['Cadence', c.edition_cadence],
-      ['Next edition', c.next_expected && (between || !nx) ? expectedText(c) : null],
-    ].filter(([, v]) => str(v));
-    const links = (c.links && typeof c.links === 'object') ? Object.entries(c.links).filter(([, u]) => safeUrl(u)) : [];
-    const sources = arr(c.sources);
-    const topics = arr(c.topics);
-    const basis = c.next_expected && str(c.next_expected.basis);
-    return h('div', { class: 'card' },
-      h('h2', { class: 'hstack' }, icon('flag', 'inline-icon'), 'Competition'),
-      between ? h('div', { class: 'small muted' }, 'These dates belong to the last edition.') : null,
-      timeline,
-      str(dates.date_note) ? h('div', { class: 'small muted pre' }, linkify(dates.date_note)) : null,
-      str(c.direct_entry) ? h('div', { class: 'callout good' }, h('div', { class: 'callout-head' }, icon('checkCircle'), 'Your existing work as an entry'), h('div', null, c.direct_entry)) : null,
-      facts.length ? h('dl', { class: 'facts' }, facts.map(([k, v]) => [h('dt', null, k), h('dd', null, linkify(String(v)))])) : null,
-      basis && (between || !nx) ? h('div', { class: 'small muted' }, 'Why that date: ', basis) : null,
-      h('div', { class: 'sub-head' }, 'Eligibility'),
-      str(c.eligibility) ? h('blockquote', { class: 'quote' }, `“${c.eligibility}”`) : h('div', { class: 'muted' }, 'The page says nothing about eligibility.'),
-      str(c.f1_note) ? h('div', { class: 'callout' }, h('div', { class: 'callout-head' }, icon('flag'), 'F-1 reading'), h('div', null, c.f1_note)) : null,
-      topics.length ? h('div', { class: 'chips' }, topics.map((t) => h('span', { class: 'chip' }, t))) : null,
-      links.length ? h('div', { class: 'linklist' }, links.map(([k, u]) => extLink(u, `${k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, ' ')}: ${u}`))) : null,
-      sources.length ? h('details', null, h('summary', null, `Sources read (${sources.length})`, icon('chevron', 'chev')),
-        h('div', { class: 'inside linklist' }, sources.map((u) => extLink(u)))) : null);
-  }
-
-  function renderCompetitionDetail(pane, p) {
-    const images = (Array.isArray(p.company_info && p.company_info.images) ? p.company_info.images : []).filter((x) => x && str(x.file));
-    const b = p.posting || {};
-    const inner = h('div', { class: 'detail-inner stack' },
-      h('div', null, backButton('#/inbox', 'Inbox'), competitionHeader(p)),
-      images.length ? imageGrid(images) : null,
-      p.summary_ai ? summaryCard(p.summary_ai) : pendingCard('Summary not generated yet'),
-      competitionCard(p),
-      p.company_info ? companyCard(p.company_info, p.company) : null,
-      str(b.description) ? h('div', { class: 'card' }, h('details', null,
-        h('summary', null, icon('doc', 'inline-icon'), 'Listing text (from the official page)', icon('chevron', 'chev')),
-        h('div', { class: 'inside pre' }, b.description))) : null,
-      Array.isArray(p.history) && p.history.length ? historyCard(p.history) : null);
-    pane.replaceChildren(inner, competitionBar(p));
-  }
-
-  function competitionBar(p) {
-    const inner = h('div', { class: 'inner' });
-    if (p.coordination_pending) inner.append(h('p', {class:'warn'}, 'Saved; delivery to your agent is pending. Ask your agent to inspect career.py events and read this application.'));
-    const st = p.status;
-    if (['new', 'enriched', 'approved', 'skipped'].includes(st)) {
-      inner.append(h('div', { class: 'btns' },
-        h('button', { type: 'button', class: 'btn danger', 'data-key': 's', disabled: st === 'skipped', onclick: () => rule(p, 'skipped') }, icon('x'), 'Skip ', kbd('s')),
-        h('button', { type: 'button', class: 'btn primary', 'data-key': 'a', disabled: st === 'approved', onclick: () => rule(p, 'approved') }, icon('check'), st === 'approved' ? 'Entering ' : 'Will enter ', kbd('a'))));
-    } else if (st === 'watching') {
-      inner.append(h('div', { class: 'status' }, 'Watching for the next edition. Nothing to decide yet.'));
-    } else {
-      inner.append(h('div', { class: 'status' }, ['applied', 'interview', 'offer'].includes(st) ? 'Registered' : `Status: ${st}`));
-    }
-    return h('div', { class: 'actionbar' }, inner);
-  }
-
   // ---------- posting detail ----------
   function backButton(hash, label) {
     return h('button', { type: 'button', class: 'back', onclick: () => go(hash) }, icon('chevron'), label);
@@ -1160,16 +893,14 @@
 
   function renderPostingDetail(pane, id) {
     if (!id) {
-      const n = S.postings.filter((p) => !isComp(p) && sectionOf(p.status) === 'review').length;
-      const m = S.postings.filter((p) => isComp(p) && sectionOf(p.status) === 'review').length;
-      return pane.replaceChildren(h('div', { class: 'placeholder' }, S.loaded.postings ? `Pick a posting. ${n} postings and ${m} competitions to review.` : ''));
+      const n = S.postings.filter((p) => sectionOf(p.status) === 'review').length;
+      return pane.replaceChildren(h('div', { class: 'placeholder' }, S.loaded.postings ? `Pick a posting. ${n} postings to review.` : ''));
     }
     const p = S.byId.get(id);
     if (!p) {
       return pane.replaceChildren(backButton('#/inbox', 'Inbox'),
         S.loaded.postings ? h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Posting not found'), id) : h('div', { class: 'empty' }, 'Loading…'));
     }
-    if (isComp(p)) return renderCompetitionDetail(pane, p);
     const images = (Array.isArray(p.company_info && p.company_info.images) ? p.company_info.images : []).filter((x) => x && str(x.file));
     const showReview = showsReview(p);
     const review = showReview ? reviewFor(p) : null;
@@ -1541,13 +1272,7 @@
 
   async function rule(p, decision) {
     const skip = decision === 'skipped';
-    const comp = isComp(p);
-    const res = await ask(comp ? {
-      title: skip ? 'Skip this competition' : 'Enter this competition?',
-      message: skip ? 'The reason is stored in the record so the career agent stops surfacing similar competitions.' : 'Marks it as one you will enter. Optional note, kept in ruling.reason.',
-      field: { placeholder: skip ? 'Why skip? One line.' : 'Note (optional), e.g. which entry or team', required: skip },
-      confirm: skip ? 'Skip' : 'Will enter', danger: skip,
-    } : {
+    const res = await ask({
       title: skip ? 'Skip posting' : 'Approve posting',
       message: skip ? 'The reason is stored in the record so the career agent stops surfacing similar postings.' : 'Optional note. It goes into ruling.reason; your agent can read it.',
       field: { placeholder: skip ? 'Why skip? One line.' : 'Note for your agent (optional)', required: skip },
@@ -1557,7 +1282,7 @@
     try {
       const rec = await api(`/postings/${encodeURIComponent(p.id)}/ruling`, { method: 'POST', body: { decision, reason: res.value || null, by: BY } });
       upsertPosting(rec);
-      toast(skip ? `Skipped: ${p.title}` : `${comp ? 'Will enter' : 'Approved'}: ${p.title}`);
+      toast(skip ? `Skipped: ${p.title}` : `Approved: ${p.title}`);
       render({ data: true });
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -1630,7 +1355,7 @@
       const notes = Array.isArray(q.notes) ? q.notes.filter((n) => n && str(n.text)) : [];
       for (const n of notes) out.push({ role: 'user', at: n.at, by: n.by, answer: n.with_answer || null, note: n.text });
       if (q.answer != null && !notes.some((n) => n.with_answer === q.answer)) {
-        out.push({ role: 'user', at: q.answered_at, by: q.answered_by, answer: String(q.answer), note: null });
+        out.push({ role: 'user', at: q.answered_at, by: q.answer_source, answer: String(q.answer), note: null });
       }
       if (!notes.length && q.answer == null && str(q.note)) out.push({ role: 'user', at: q.note_at, by: q.note_by, answer: null, note: q.note });
     }
@@ -2115,7 +1840,6 @@
       case '2': e.preventDefault(); go('#/questions'); break;
       case '/': { const s = $('input.search'); if (s) { e.preventDefault(); if (S.route.id && !WIDE.matches) go('#/inbox'); s.focus(); s.select(); } break; }
       case 'r': e.preventDefault(); refreshAll({ announce: true }); break;
-      case 'v': if (S.route.tab === 'inbox') { e.preventDefault(); setView(S.inboxView === 'jobs' ? 'competitions' : 'jobs'); render({ list: true }); } break;
       case 'j': e.preventDefault(); moveRow(1); break;
       case 'k': e.preventDefault(); moveRow(-1); break;
       case '?': e.preventDefault(); showKeys(); break;
@@ -2130,7 +1854,6 @@
 
   // ---------- boot ----------
   function boot() {
-    S.inboxView = readView();
     $('#btn-refresh').append(icon('refresh'));
     $('#btn-keys').append(icon('keyboard'));
     $('#btn-pair').append(icon('gear'));

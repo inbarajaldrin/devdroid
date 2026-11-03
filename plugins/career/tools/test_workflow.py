@@ -360,26 +360,6 @@ def test_real_sign_in_is_not_bypassed(system, monkeypatch):
     assert error.value.code == "BROWSER_WRITES_DISABLED" and not calls
 
 
-def test_questions_setup_choices_and_doctor(tmp_path, monkeypatch):
-    resume = tmp_path / "resume.txt"
-    resume.write_text(MATERIAL)
-    workflow = Workflow(tmp_path, browser=Browser(), agents=Agents(), text=Text())
-    created = workflow.dispatch("setup", resume=str(resume))
-    paths = questions.Paths(questions=tmp_path / "data/questions", postings=tmp_path / "data/postings",
-                            profile=tmp_path / "profile.yml", applications=tmp_path / "data/applications")
-    answers = [json.dumps({"contact": {"email": "corrected@example.org"}}),
-               json.dumps({"companies": [], "title_filter": {"positive": ["engineer"]}}),
-               "tailored per application", "personal-jobs", "general", "50"]
-    for question, answer in zip(created, answers):
-        questions.answer(paths, question["id"], answer, by="phone")
-    assert yaml.safe_load(paths.profile.read_text())["contact"]["email"] == "corrected@example.org"
-    assert read_json(tmp_path / "settings.json")["review_min_words"] == 50
-    assert read_json(tmp_path / "settings.json")["account"] == "personal-jobs"
-    assert yaml.safe_load((tmp_path / "companies.yml").read_text())["companies"] == []
-    report = inspect(tmp_path)
-    assert all(row["ok"] for row in report["checks"] if row["check"].startswith("confirmed:"))
-    assert report["ok"] is False and report["live_verified"] is False
-    with pytest.raises(Refused): workflow.dispatch("setup", resume=str(resume))
 
 
 def test_question_and_text_delivery_use_documented_dependencies(system, tmp_path, monkeypatch):
@@ -422,13 +402,13 @@ def test_linux_and_mac_setup_only_stage_services_and_catch_up(tmp_path):
     def run(argv, **kwargs):
         calls.append(argv)
         return subprocess.CompletedProcess(argv, 0)
-    write_json(linux / "settings.json", {"scheduled_scans":"Enabled", "competitions":"Enabled"})
+    write_json(linux / "settings.json", {"scheduled_scans":"Enabled"})
     instant = datetime(2027, 1, 1, tzinfo=timezone.utc)
     tick(linux, run=run, instant=instant)
     tick(linux, run=run, instant=instant + timedelta(hours=1))
-    assert len(calls) == 2
+    assert len(calls) == 1
     tick(linux, run=run, instant=instant + timedelta(days=8))
-    assert len(calls) == 4
+    assert len(calls) == 2
 
 
 def test_recipe_is_an_unloaded_adapter_in_persons_folder(system):

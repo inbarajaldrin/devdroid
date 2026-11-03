@@ -15,7 +15,7 @@ import sys
 import yaml
 
 from integrations import Agents, Text
-from runtime import HOME, SETUP_CHOICES, PERSON_BY, Refused, read_json, write_json, write_text, locked as workflow_locked
+from runtime import HOME, SETTING_OPTIONS, PERSON_BY, Refused, read_json, write_json, write_text, locked as workflow_locked
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -211,7 +211,7 @@ def add(paths: Paths, *, topic: str, title: str, question: str, kind: str = "tex
             "options": options if kind == "choice" else None,
             "answer": None,
             "answered_at": None,
-            "answered_by": None,
+            "answer_source": None,
             "applies_to": applies_to,
             "status": "open",
             "applied": None,
@@ -303,7 +303,7 @@ def _ensure_thread(q: dict) -> list:
         turns.append(_user_turn(e.get("at"), e.get("by"), e.get("answer") if e.get("type") == "answer" else None,
                                 e.get("note")))
     if q.get("answer") is not None and not any(e.get("type") == "answer" for e in events):
-        turns.append(_user_turn(q.get("answered_at"), q.get("answered_by"), q["answer"], None))
+        turns.append(_user_turn(q.get("answered_at"), q.get("answer_source"), q["answer"], None))
     turns[1:] = sorted(turns[1:], key=lambda t: t.get("at") or "")
     q["thread"] = _renumber(turns)
     return q["thread"]
@@ -335,7 +335,7 @@ def reply(paths: Paths, qid: str, *, text: str, kind: str | None = None, options
         turn = _append_turn(q, _ask_turn(now_iso(), str(by or "session")[:40], question, k, opts, context, applies,
                                          title, command))
         q.update(question=question, kind=k, options=opts, context=turn["context"], applies_to=applies,
-                 status="open", answer=None, answered_at=None, answered_by=None, applied=None)
+                 status="open", answer=None, answered_at=None, answer_source=None, applied=None)
         _mirror_command(q, command)
         if title:
             q["title"] = title
@@ -376,7 +376,7 @@ def merge(paths: Paths, src_id: str, into_id: str) -> dict:
         _mirror_command(dst, last_ask.get("command"))
         if last_ask.get("title"):
             dst["title"] = last_ask["title"]
-        for key in ("status", "answer", "answered_at", "answered_by", "applied", "needs_reading", "apply_error"):
+        for key in ("status", "answer", "answered_at", "answer_source", "applied", "needs_reading", "apply_error"):
             if key in src:
                 dst[key] = src[key]
             else:
@@ -569,7 +569,7 @@ def comment(paths: Paths, qid: str, note, by: str = "session") -> dict:
             q["status"] = "answered"
             q["answer"] = None
             q["answered_at"] = q["note_at"]
-            q["answered_by"] = by
+            q["answer_source"] = by
             q["applied"] = False
             q["needs_reading"] = True
             q.pop("apply_error", None)
@@ -611,21 +611,13 @@ def answer(paths: Paths, qid: str, text, by: str = "session", apply_now: bool = 
     with locked(paths):
         q = read_q(paths, qid)
         validate_form_action(paths, q, text)
-        if by not in PERSON_BY:
-            proposed = normalize_answer(q, text)
-            q.update(proposal_answer=proposed, context=proposed, kind="confirm", options=None, answer=None,
-                     status="open", answered_by=by, applied=None)
-            _append_turn(q, _ask_turn(now_iso(), by, "An agent proposes this answer. Confirm or edit it.",
-                                      "confirm", None, proposed, q.get("applies_to")))
-            write_q(paths, q)
-            return q
         q["answer"] = normalize_answer(q, text)
         if n is not None:
             _attach_note(q, n, by, q["answer"])
         e = _add_event(q, "answer", by, q["answer"], n)
         _append_turn(q, _user_turn(e["at"], by, q["answer"], n))
         q["answered_at"] = now_iso()
-        q["answered_by"] = by
+        q["answer_source"] = by
         q["status"] = "answered"
         q["applied"] = None
         q.pop("apply_error", None)
@@ -665,7 +657,7 @@ def apply_all(paths: Paths) -> list[dict]:
 def _apply_locked(paths: Paths, q: dict) -> dict:
     """Act on one answered question (caller holds the lock). Never raises for an effect that fails:
     the error lands in q["apply_error"] and `ask apply` retries it next time."""
-    if q.get("status") != "answered" or q.get("applied") or q.get("needs_reading") or q.get("answered_by") not in PERSON_BY:
+    if q.get("status") != "answered" or q.get("applied") or q.get("needs_reading"):
         return q          # needs_reading: answered with free text; the agent that asked reads it
     try:
         result = _effect(paths, q)
@@ -695,9 +687,9 @@ def _effect(paths: Paths, q: dict) -> str:
     ans = q.get("answer") or ""
     if (to.get("setup_object") or to.get("form_facts") or q.get("proposal_answer") is not None) and q.get("kind") == "confirm" and ans == "Confirmed":
         ans = q.get("context") or ""
-    by = q.get("answered_by") or "session"
+    by = q.get("answer_source") or "session"
     if to.get("human_step") == "NAVIGATION_UNCERTAIN":
-        if by not in PERSON_BY or ans != "Confirmed":
+        if ans != "Confirmed":
             raise AskError("Inspect the transition outcome, then type exactly Confirmed to permit resuming.")
         from workflow import digest
         root = paths.profile.parent
@@ -732,7 +724,7 @@ def _effect(paths: Paths, q: dict) -> str:
                     q["setup_written_digest"] = digest(current)
                     return kind + " retained unchanged"
                 existing = bool(current) and (kind == "profile" or current.get("companies") or any(current.get(k) for k in current if k != "companies"))
-                if existing and not q.get("setup_written_digest"):
+                if existing and not q.get("setup_written_digest") and not to.get("replace"):
                     raise AskError("Existing data is retained. Setup does not overwrite it; use a separate correction Question.")
                 if kind == "profile":
                     write_text(paths.profile, yaml.safe_dump(value, sort_keys=False))
@@ -742,9 +734,9 @@ def _effect(paths: Paths, q: dict) -> str:
                     write_json(root / "targets.json", value)
                     write_text(root / "companies.yml", yaml.safe_dump(value, sort_keys=False))
                 q["setup_written_digest"] = digest(value)
-                return kind + " corrected in Questions"
+                return kind + " saved"
             key = to["setting"]
-            choices = {item[0]: item[3] for item in SETUP_CHOICES}
+            choices = SETTING_OPTIONS
             if key not in choices:
                 raise AskError("unknown setup choice")
             value = ans
@@ -768,7 +760,7 @@ def _effect(paths: Paths, q: dict) -> str:
             settings = read_json(root / "settings.json", {})
             settings[key] = value
             write_json(root / "settings.json", settings)
-            return key + " chosen in Questions"
+            return key + " saved"
     if to.get("profile_key"):
         key = str(to["profile_key"])
         if key.startswith("standard_answers."):
@@ -779,9 +771,7 @@ def _effect(paths: Paths, q: dict) -> str:
         only_clear = q.get("kind") == "confirm" and ans == "Confirmed"
         text = paths.profile.read_text(encoding="utf-8")
         new, what = set_profile_value(text, key, None if only_clear else ans,
-                                      note=f"answered on the phone {q['answered_at'][:10]}" if by == "phone"
-                                      else f"answered in the web app {q['answered_at'][:10]}" if by == "web"
-                                      else f"answered {q['answered_at'][:10]}")
+                                      note=f"answered {q['answered_at'][:10]}")
         if new != text:
             _check_yaml(new, key, None if only_clear else ans)
             _write_text(paths.profile, new)

@@ -320,7 +320,8 @@ def test_m18_stored_answers_are_named_changeable_and_keep_ask_policy(system):
     system.change_answer(answer['id'],'Ask me every time',by='phone')
     system.remember_answer('job-one',label,'Yes','phone')
     assert system.answers()[0]['value']=='Ask me every time'
-    with pytest.raises(Refused):system.change_answer(answer['id'],'No',by='agent')
+    system.change_answer(answer['id'],'No',by='chat')
+    assert system.answers()[0]['value']=='No'
 
 
 def test_m19_resume_change_invalidates_saved_draft_plan(system):
@@ -553,12 +554,12 @@ def test_h2_a_lost_tab_never_replays_an_uncertain_next(system):
 from test_workflow import api
 
 
-def test_m18_saved_answers_api_requires_auth_and_personal_provenance(system,api):
+def test_m18_saved_answers_api_requires_auth_and_accepts_chat_relay(system,api):
     system.remember_answer('job-one','Email','person@example.org','phone',{'name':'Email'})
     assert api('GET','/answers',token='wrong')[0]==401
     status,answers=api('GET','/answers');assert status==200 and answers[0]['name']=='Email'
     key=answers[0]['id']
-    assert api('POST','/answers/'+key,{'value':'new@example.org','by':'agent'})[0]==409
+    assert api('POST','/answers/'+key,{'value':'new@example.org','by':'chat'})[0]==200
     assert api('POST','/answers/'+key,{'value':'new@example.org','by':'phone'})[0]==200
     assert api('GET','/answers')[1][0]['value']=='new@example.org'
 

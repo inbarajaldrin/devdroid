@@ -3,11 +3,11 @@
 .pytest_cache/
 .venv/
 **/__pycache__/
-app/*.xcodeproj/
-profile.yml
-settings.json
-targets.json
-resume*
+**/*.xcodeproj/
+/profile.yml
+/settings.json
+/targets.json
+/resume*
 tools/node_modules/
 data/applications/
 data/postings/*.json
@@ -16,6 +16,6 @@ data/questions/*.json
 data/*state.json
 data/scan-history.tsv
 recipes/
-targets.json
-companies.yml
+/targets.json
+/companies.yml
 data/*.json

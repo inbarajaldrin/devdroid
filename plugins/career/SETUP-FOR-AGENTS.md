@@ -1,5 +1,5 @@
-# Set up Career
+# Set up /jobs
 
-Read [the career skill](skills/career/SKILL.md), then follow [the setup reference](skills/career/references/setup.md). Keep the person's editable workspace separate from the installed plugin. Propose profile and targets from their resume; corrections and the short interview happen in Questions.
+Read [the jobs skill](skills/jobs/SKILL.md), then use [the complete setup example](skills/jobs/examples/setup.md). Read the resume, propose profile and target companies in chat, and save the person's rulings once. Questions is available without gating setup.
 
-A Mac or Linux machine runs the backend and website. The iPhone app requires a Mac. Linux setup needs no Apple team or Xcode. Doctor reports prerequisites and the live-write choice. Career drives stock OpenCLI on the context verified by /sign-in; live writes default to Disabled. No service is activated by setup.
+Prepare a separate owned workspace. The Mac or Linux host runs the server and website; the core iPhone build and deploy-when-away path requires a Mac, Xcode, the person's Apple signing and paired device. Setup stages inactive services. Run `tools/career.py check` to diagnose what needs fixing; `--offline` leaves sign-in and scanner reachability explicitly unverified. See [the reference](skills/jobs/reference.md) for contracts and deployment.

@@ -1,0 +1,16 @@
+# Shape for the person's resume-derived profile. Unknown facts are null.
+name:
+  first_name: null
+  last_name: null
+contact:
+  email: null
+  phone: null
+  website: null
+location:
+  city: null
+  country: null
+education: []
+answers: {}
+# Literal labels, including punctuation. Scalar or {value, confirm, alternatives, query}.
+# confirm: true makes a fact unavailable until the person rules on it.
+standard_answers: {}

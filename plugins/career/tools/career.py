@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Career's command entrance. Browser writes require explicit setup enablement and personal application approval."""
+"""Career's command entrance. Every application needs the person's approval before submit."""
 import argparse
 import json
 import sys
 from pathlib import Path
 
 from runtime import HOME, Refused
-from workflow import Workflow
 
 
 def main(argv=None):
@@ -29,6 +28,11 @@ def main(argv=None):
     command.add_argument("--value-file", type=Path)
     command = commands.add_parser("setup")
     command.add_argument("resume", help="UTF-8 resume material extracted by the agent")
+    command = commands.add_parser("save", help="Save the person's chat answer; proposals stay in chat until ruled on")
+    command.add_argument("--target", type=json.loads, required=True, help='For example: {"setting":"resume_pdf"}')
+    command.add_argument("--value-file", type=Path, required=True)
+    command = commands.add_parser("check", aliases=["doctor"], help="Report broken capabilities")
+    command.add_argument("--offline", action="store_true", help="Do not contact sign-in or company feeds; report those as unverified")
     command = commands.add_parser("chat")
     command.add_argument("--text-file", type=Path, required=True)
     command.add_argument("--reply", action="store_true")
@@ -45,8 +49,16 @@ def main(argv=None):
     command.add_argument("system")
     command.add_argument("--learning-file", type=Path)
     args = vars(parser.parse_args(argv))
-    workflow = Workflow(args.pop("home"))
+    root = args.pop("home")
     action, pid = args.pop("action"), args.pop("id", None)
+    if action in ("check", "doctor"):
+        from doctor import inspect
+        result = inspect(root, **args)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    from workflow import Workflow
+    from questions import AskError
+    workflow = Workflow(root)
     if "value_file" in args:
         path = args.pop("value_file")
         args["value"] = path.read_text() if path else None
@@ -65,6 +77,11 @@ def main(argv=None):
         result = workflow.deliveries()
     elif action == "messages":
         result = workflow.messages()
+    elif action == "save":
+        try:
+            result = workflow.dispatch(action, **args)
+        except AskError as error:
+            raise Refused("BAD_DECISION", str(error)) from error
     else:
         if action in ("approve-submit", "box", "pick", "resolve-uncertain"):
             if not sys.stdin.isatty() or input("Type yes to record this personal decision: ") != "yes":

@@ -1,4 +1,4 @@
-"""Hourly wake checks; daily jobs and weekly competitions catch up after sleep."""
+"""Hourly wake checks; company scans catch up after sleep."""
 import os
 import subprocess
 import sys
@@ -18,12 +18,9 @@ def tick(root=HOME, run=subprocess.run, instant=None):
         failures = []
         for name, interval, command in (
             ("jobs", 86400, ["node", str(root / "tools/scan.mjs")]),
-            ("competitions", 7 * 86400, ["node", str(root / "tools/scan_competitions.mjs")]),
         ):
-            if name == "competitions" and settings.get("competitions") != "Enabled":
-                continue
             if state.get(name, {}).get("failed_at"):
-                interval = 3600  # Retry on the next scheduled wake, rather than losing a day or week.
+                interval = 3600  # Retry on the next scheduled wake, rather than losing a day.
             last = state.get(name, {}).get("attempted_at") or state.get(name, {}).get("completed_at")
             if last and (instant - datetime.fromisoformat(last)).total_seconds() < interval:
                 continue
@@ -40,7 +37,7 @@ def tick(root=HOME, run=subprocess.run, instant=None):
             state[name] = {"completed_at": instant.isoformat(), "attempted_at": instant.isoformat()}
             write_json(path, state)
         if failures:
-            raise Refused("SCAN_FAILED", "Scans failed: " + ", ".join(failures) + "; completion was not advanced. Other scans ran independently.")
+            raise Refused("SCAN_FAILED", "Scans failed: " + ", ".join(failures) + "; completion was not advanced.")
         return state
 
 

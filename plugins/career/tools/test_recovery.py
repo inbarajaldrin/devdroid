@@ -117,8 +117,8 @@ def test_profile_empty_maps_and_dotted_labels_are_corrected(system):
     assert yaml.safe_load(paths.profile.read_text())["standard_answers"]["U.S. resident?"] == "No"
 
 
-def test_scans_fail_independently_and_back_off(tmp_path):
-    write_json(tmp_path / "settings.json", {"scheduled_scans":"Enabled", "competitions":"Enabled"})
+def test_scan_failures_back_off(tmp_path):
+    write_json(tmp_path / "settings.json", {"scheduled_scans":"Enabled"})
     calls = []
     def run(argv, **kwargs):
         calls.append(argv)
@@ -126,11 +126,11 @@ def test_scans_fail_independently_and_back_off(tmp_path):
     instant = datetime(2027, 1, 1, tzinfo=timezone.utc)
     with pytest.raises(Refused): tick(tmp_path, run=run, instant=instant)
     state = read_json(tmp_path / "data/schedule.json")
-    assert len(calls) == 2 and not state["jobs"].get("completed_at") and state["competitions"]["completed_at"]
+    assert len(calls) == 1 and not state["jobs"].get("completed_at")
     tick(tmp_path, run=run, instant=instant + timedelta(minutes=30))
-    assert len(calls) == 2
+    assert len(calls) == 1
     with pytest.raises(Refused):tick(tmp_path, run=run, instant=instant + timedelta(hours=1))
-    assert len(calls) == 3
+    assert len(calls) == 2
 
 
 def test_chat_is_available_while_the_reviewer_is_working(system):
@@ -174,29 +174,6 @@ def test_comment_arriving_during_final_readback_prevents_the_click(system):
     assert error.value.code == "GATE" and not system.browser.clicks
 
 
-def test_setup_can_resume_an_interruption_and_confirm_without_retyping(tmp_path, monkeypatch):
-    from test_workflow import MATERIAL
-    resume = tmp_path / 'resume.txt'
-    resume.write_text(MATERIAL)
-    workflow = Workflow(tmp_path, browser=Browser(), agents=Agents(), text=Text())
-    original = questions.add
-    calls = []
-    def interrupted(*args, **kwargs):
-        calls.append(kwargs)
-        if len(calls) == 3:
-            raise OSError('synthetic interrupted write')
-        return original(*args, **kwargs)
-    monkeypatch.setattr(questions, 'add', interrupted)
-    with pytest.raises(OSError): workflow.dispatch('setup', resume=str(resume))
-    monkeypatch.setattr(questions, 'add', original)
-    created = workflow.dispatch('setup', resume=str(resume))
-    assert len(created) == len(questions.list_q(qpaths(workflow))) == 17
-    assert all("recommend" in q["question"].lower() for q in created[2:])
-    assert [role for role, context in workflow.agents.tasks].count('setup') == 1
-    for question in created[:2]:
-        result = questions.answer(qpaths(workflow), question['id'], 'Confirmed', by='phone')
-        assert result.get('applied') and not result.get('apply_error')
-    assert yaml.safe_load((tmp_path / 'profile.yml').read_text())['contact']['email'] == 'person@example.org'
 
 
 def test_question_enqueue_is_not_mistaken_for_agent_reading(system, monkeypatch):

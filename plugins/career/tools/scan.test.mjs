@@ -73,29 +73,6 @@ test('excluded boards and redirects refuse without a request to their host', asy
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('curated competitions scan without a browser or platform image utility', async () => {
-  const root = mkdtempSync(join(tmpdir(),'career-competitions-'));
-  const oldHome = process.env.CAREER_HOME;
-  const argv = process.argv;
-  process.env.CAREER_HOME = root;
-  process.argv = ['node','test','--curated-only','--no-media'];
-  writeFileSync(join(root,'competitions.yml'), JSON.stringify({feeds:[],competitions:[{
-    id:'demo-challenge',name:'Demo Challenge',organizer:'Example Foundation',url:'https://challenge.example.org',
-    edition:2027,edition_status:'announced',dates:{submission_deadline:'2027-05-01'},summary:'Synthetic public example.'
-  }]}));
-  try {
-    const {main} = await import(`./scan_competitions.mjs?test=${Date.now()}`);
-    await main();
-    const files = readdirSync(join(root,'data/postings')).filter(name=>name.endsWith('.json'));
-    assert.equal(files.length,1);
-    assert.equal(JSON.parse(readFileSync(join(root,'data/postings',files[0]))).kind,'competition');
-  } finally {
-    process.argv = argv;
-    if (oldHome === undefined) delete process.env.CAREER_HOME; else process.env.CAREER_HOME = oldHome;
-    rmSync(root,{recursive:true,force:true});
-  }
-});
-
 test('known variants retain their shared application identity', async () => {
   const root = mkdtempSync(join(tmpdir(),'career-variants-'));
   const oldHome=process.env.CAREER_HOME, original=globalThis.fetch, argv=process.argv;

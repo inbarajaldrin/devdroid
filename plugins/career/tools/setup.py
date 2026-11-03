@@ -17,18 +17,24 @@ def prepare(root, platform=sys.platform):
         raise ValueError("Choose your own workspace outside the installed plugin.")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     # The person owns these sources and can iterate on both clients with their agent.
-    for name in ("app", "web", "tools", "scripts", "skills"):
+    for name in ("tools", "scripts", "skills"):
         if not (root / name).exists():
             shutil.copytree(CODE / name, root / name,
                 ignore=shutil.ignore_patterns('__pycache__', '.pytest_cache', 'node_modules', '.venv'))
-    for name in ("requirements.txt", "requirements-dev.txt", "dependencies.json", "profile.example.yml", "companies.example.yml", "competitions.yml", "LICENSE", "THIRD_PARTY_NOTICES.md", "SETUP-FOR-AGENTS.md"):
+    for name in ("app", "web"):
+        if not (root / name).exists():
+            shutil.copytree(CODE / "skills/jobs/examples" / name, root / name)
+    for name in ("requirements.txt", "requirements-dev.txt", "dependencies.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "SETUP-FOR-AGENTS.md"):
         if not (root / name).exists():
             shutil.copy2(CODE / name, root / name)
     for name in ("postings", "questions", "applications"):
         (root / "data" / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     (root / ".private").mkdir(exist_ok=True, mode=0o700)
     if not (root / "settings.json").exists():
-        write_json(root / "settings.json", {"agent": "codex", "review_min_words": 25, "live_browser_writes":"Disabled"})
+        write_json(root / "settings.json", {"agent": "codex", "review_min_words": 25,
+            "resume_mode": "one resume", "live_browser_writes": "Disabled",
+            "scheduled_scans": "Enabled", "application_assistance": "Enabled",
+            "notifications": "Enabled", "recipes": "Enabled", "remote_access": "Local only"})
     if not (root / "companies.yml").exists():
         write_text(root / "companies.yml", "companies: []\ntitle_filter: {}\nlocation_filter: {}\n")
     if not (root / "data/pipeline.md").exists():
@@ -47,13 +53,17 @@ def prepare(root, platform=sys.platform):
         for name, command, interval in (
             ("server", [python, str(root / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], None),
             ("scan", [python, str(root / "tools/schedule.py")], 3600),
+            ("phone-deploy", [python, str(root / "tools/phone_deploy.py")], 180),
         ):
             content = {"Label": "dev.career." + name, "ProgramArguments": command,
                        "WorkingDirectory": str(root), "EnvironmentVariables": env, "RunAtLoad": True,
                        "StandardErrorPath": str(root / ".private" / (name + ".log")),
                        "StandardOutPath": str(root / ".private" / (name + ".log"))}
             if interval:
-                content["StartCalendarInterval"] = {"Minute": 0}
+                if name == "scan":
+                    content["StartCalendarInterval"] = {"Minute": 0}
+                else:
+                    content["StartInterval"] = interval
             else:
                 content["KeepAlive"] = True
             target = services / ("dev.career." + name + ".plist")
