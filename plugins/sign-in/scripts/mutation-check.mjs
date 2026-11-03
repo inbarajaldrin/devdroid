@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import path from 'node:path';
+import path from 'node:path';import os from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {ROOT} from '../lib/core.mjs';
-const baseline=process.argv[2]==='--baseline',source=baseline?path.resolve(ROOT,'..','.scratchpad/round4/baseline/sign-in'):ROOT;
-const scratch=path.join(ROOT,'..','.scratchpad','round4',baseline?'baseline-mutations':'mutations');fs.mkdirSync(scratch,{recursive:true});
+// --baseline DIR runs the guards against an earlier copy of the plugin, to show they catch what they should.
+const baseline=process.argv[2]==='--baseline',source=baseline?path.resolve(process.argv[3]||''):ROOT;
+if(baseline&&!process.argv[3]){console.error('usage: mutation-check.mjs [--baseline DIR]');process.exit(2);}
+const scratch=fs.mkdtempSync(path.join(os.tmpdir(),baseline?'sign-in-baseline-mutations-':'sign-in-mutations-'));fs.mkdirSync(scratch,{recursive:true});
 const guards=[
  ['endpoint','google.mjs',line=>line.includes("insist(url.origin==='https://accounts.google.com'"),'','endpoint, client, redirect'],
  ['scope','google.mjs',line=>line.includes('insist(JSON.stringify(actual)===JSON.stringify([...scopes].sort())'),'','endpoint, client, redirect'],

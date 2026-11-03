@@ -43,7 +43,7 @@ openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 \
     -nodes -keyout "$WORK/dev.key" -out "$WORK/dev.crt" \
     -config "$TEMP_CONFIG"
 
-openssl pkcs12 -export "${LEGACY[@]}" -out "$WORK/dev.p12" \
+openssl pkcs12 -export ${LEGACY[@]+"${LEGACY[@]}"} -out "$WORK/dev.p12" \
     -inkey "$WORK/dev.key" -in "$WORK/dev.crt" \
     -passout "pass:$P12_PASS"
 
