@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "dev-tools",
   "version": "0.1.0",
-  "description": "Tools for building with agents: review a change as a GitHub-style diff (difit), catch stale claims before a commit (gitpass), take a detour mid-task (timetravel), the discipline for building with agents (building-rules) and a builder for live-documentation skills (live-fetch-skill-builder).",
+  "description": "Tools for building software with agents, from reviewing a change to checking it before you commit.",
   "author": {
     "name": "Aldrin Inbaraj"
   },

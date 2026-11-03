@@ -1,10 +1,12 @@
 ---
 name: capture-window
-description: Capture or film a real Mac or Linux X11 app window without taking the person's view. Use for “screenshot this app”, “show me the window”, “record the GUI”, “film this”, “what does the app look like now”, and whenever an agent needs to inspect its own UI work.
+description: Take a screenshot or recording of an app window on a Mac or Linux (X11) without interrupting what the person is doing. Use for “screenshot this app”, “show me the window”, “record the GUI”, “film this”, “what does the app look like now”, and whenever an agent needs to inspect its own UI work.
 ---
 
-The person's screen is theirs. Never activate, raise, move, resize, minimize or focus
-their windows. An unavailable picture is an honest failure, not a reason to disturb them.
+The person's screen is theirs. Never move, resize, minimize or focus their windows, and
+never change their settings. The one exception is the brief Stage Manager bring-forward
+below, which returns them to the app they were using. An unavailable picture is an
+honest failure, not a reason to disturb them.
 
 Prefer the app's own export, then a background still, then checkpoint stills encoded
 as a sequence, then live video. An owned private Linux display isolates the GUI from

@@ -17,17 +17,17 @@
       "tags": [
         "session",
         "history",
-        "introspection",
+        "agents",
         "fork",
         "provenance",
-        "fts5"
+        "search"
       ],
       "version": "0.1.0"
     },
     {
       "name": "dev-tools",
       "source": "./plugins/dev-tools",
-      "description": "Tools for building with agents: review a change as a GitHub-style diff (difit), catch stale claims before a commit (gitpass), take a detour mid-task (timetravel), the discipline for building with agents (building-rules) and a builder for live-documentation skills (live-fetch-skill-builder).",
+      "description": "Tools for building software with agents, from reviewing a change to checking it before you commit.",
       "category": "development",
       "tags": [
         "development",
@@ -54,7 +54,7 @@
     {
       "name": "docs",
       "source": "./plugins/docs",
-      "description": "Help setting up and building for Apple platforms (apple-docs) and Windows (windows-docs), working from their current documentation.",
+      "description": "Help building for Apple platforms and Windows, working from their current documentation.",
       "category": "documentation",
       "tags": [
         "docs",
@@ -63,6 +63,8 @@
         "swiftui",
         "macos",
         "ios",
+        "windows",
+        "dotnet",
         "live-fetch"
       ],
       "version": "0.1.0"
@@ -70,7 +72,7 @@
     {
       "name": "text",
       "source": "./plugins/text",
-      "description": "Talk with your agents and other people over WhatsApp, with per-chat rules and agents. Depends on session-tools /ask.",
+      "description": "Talk with your agents and other people over WhatsApp, with rules for each chat. Needs session-tools.",
       "category": "productivity",
       "version": "0.1.0"
     },

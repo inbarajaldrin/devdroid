@@ -31,7 +31,7 @@ install packages, or change Stage Manager.
 | `mac_permission` | Recommend granting Screen Recording access to the invoking terminal yourself before capture: `person_grants`, `unavailable`, `ask`. |
 | `linux_packages` | Recommend installing X11 tools, ImageMagick and ffmpeg yourself before capture: `person_installs`, `unavailable`, `ask`. |
 | `private_display` | Recommend an owned private Xvfb/Xephyr display: `prefer`, `require`, `shared`, `ask`. `require` rejects captures without explicit `--display`. |
-| `stage_manager` | Recommend waiting for the person during a capture spoiled by Stage Manager: `wait`, `report`, `ask`. |
+| `stage_manager` | Recommend bringing the shrunk app forward for about a second, capturing it full size and returning to the person's app: `bring-forward`, `wait`, `report`, `ask`. |
 
 A saved `ask` remains saved. When that feature needs a decision, the receipt contains
 `decision_required`, a question and choices. Supply `--decision feature=choice` for
@@ -53,7 +53,9 @@ Those pixels are refused even if a stream labels them complete. CG visibility an
 active-display intersection support selection; SCK `isOnScreen` alone is never a
 filter. Small dimensions alone do not mean a thumbnail.
 
-With `stage_manager=wait`, the capture prints one line explaining the temporary
+With `bring-forward` (the default), the capture brings the app forward for about a
+second, takes the full-size shot, returns to the app that was in front, and says so in
+the receipt's warnings. With `stage_manager=wait`, the capture prints one line explaining the temporary
 Control Centre switch, polls the preference read-only, retries after it is off,
 and reminds the person to switch it back on at the end, including failure or timeout.
 `--stage-timeout` defaults to 60 seconds. `report` returns the failed receipt without
@@ -118,7 +120,8 @@ The tool makes no stronger claim for an arbitrary display argument.
 Each capture prints one JSON object: `tool`, `verb`, `window_title`, `app`, `id`
 (string), `pixel_size`, `front_app_before`/`after` (`{app,id}` or null), `frame_spread`,
 `output_path`, `warnings`, `ok`, and `exit_code`. Unknown values are null. Foreground
-changes made elsewhere remain in the receipt; the tool never tries to restore focus.
+changes made elsewhere remain in the receipt. Apart from the Stage Manager
+bring-forward, the tool never changes or restores focus.
 Mac recordings also sample foreground identities during capture. Keep receipts
 private: actual titles and foreground app names belong to the run, not public evidence.
 

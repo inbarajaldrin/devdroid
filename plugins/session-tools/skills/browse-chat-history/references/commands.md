@@ -2,7 +2,7 @@
 
 `<cq>` is shorthand for the script path. See `references/runtimes.md` for runtime-specific paths.
 
-Global flag: `--json` (placed before the subcommand) for structured agent output. ANSI escape codes and per-result resume hints are auto-suppressed when stdout isn't a TTY — agent invocations get clean output by default, no flag required.
+Global flag: `--json`, in any position, for structured agent output. ANSI escape codes and per-result resume hints are auto-suppressed when stdout isn't a TTY — agent invocations get clean output by default, no flag required.
 
 ## Tokenizer caveat (read first)
 
@@ -57,10 +57,10 @@ cq search "<query>" --include-subagents   # add spawned-agent transcript rows (k
 ### Provider filter
 
 ```bash
-cq search "<query>" --provider claude   # Claude Code only
+cq search "<query>" --provider claude   # Claude Code only (default)
 cq search "<query>" --provider codex    # Codex CLI only
 cq search "<query>" --provider cursor   # Cursor only
-cq search "<query>" --provider all      # default
+cq search "<query>" --provider all      # every provider
 ```
 
 ### Single-session search
@@ -298,9 +298,8 @@ cq provenance <path> --host h1 --host h2 --show-mentions
 ```
 
 See `references/provenance.md` for the op-kind taxonomy, output format, and worked examples.
-Claude kept-path rows retain their existing sections; rewound operations appear
-under **On abandoned branches (rewound away)**. JSON keeps the existing bucket
-keys and adds `abandoned` to every row. First/Last authored exclude abandoned edits.
+Rewound operations appear under **On abandoned branches (rewound away)**. Every
+JSON row has an `abandoned` flag. First/Last authored exclude abandoned edits.
 Shell path fragments use resolved paths rather than basename fallbacks; bare
 filenames are explicitly labelled as broad matches. Shell rows show intent,
 their first matching command and a physical-line drill. JSON includes `intent`,

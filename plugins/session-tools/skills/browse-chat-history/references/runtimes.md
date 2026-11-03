@@ -39,7 +39,7 @@ Provenance (`cq provenance`) doesn't touch the FTS5 DB — it walks raw JSONLs d
 
 ## Cross-host (--host)
 
-Session-scoped commands (`turns`, `tools`, `thinking`, `files`, `context`, `user`, `raw`, `resume`, `info`) and `provenance` accept `--host <ssh-target>` to operate against a remote tailnet/SSH host's `~/.claude/projects/`.
+Session-scoped commands (`turns`, `tools`, `thinking`, `files`, `context`, `user`, `raw`, `resume`, `info`), `search`, `grep` and `provenance` accept `--host <ssh-target>` to operate against a remote SSH host's `~/.claude/projects/`.
 
 ### Mechanics
 
@@ -57,10 +57,10 @@ Session-scoped commands (`turns`, `tools`, `thinking`, `files`, `context`, `user
 
 ### Scope notes
 
-- Phase-1 `--host` covers session-scoped commands + `provenance`
+- `--host` covers session-scoped commands, `search`, `grep` and `provenance`
 - `--host` for `search`, `grep` and `provenance` runs **cq on the remote** when `~/.claude/skills/browse-chat-history/scripts/cq.py` exists there (ranked FTS, Claude + Codex); otherwise `search` falls back to a remote grep chain and `provenance` to fetching Claude JSONLs
-- `list`, `recent` don't yet support `--host` — they need an aggregated index across hosts (Phase 2, deferred)
-- Remote subagent transcript walk works for Claude Code; Codex/Cursor on remote hosts aren't walked in v1
+- `list` and `recent` do not support `--host`
+- Without cq on the remote host, only Claude Code transcripts (and their subagents) are walked; Codex and Cursor transcripts there need the host's own cq
 
 ## NO_COLOR
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fork or repair a Claude transcript, preserving only the chosen parent chain.
 
-Adapted from claude-session-fork/repair_session.py. Collision and broken-parent
-repairs originated in https://gist.github.com/tennox/90ef5c803ec4b64c9fbba0f71ca1ae2e.
+Collision and broken-parent repairs follow the idea in
+https://gist.github.com/tennox/90ef5c803ec4b64c9fbba0f71ca1ae2e.
 The source transcript and sidecars are never opened for writing.
 """
 

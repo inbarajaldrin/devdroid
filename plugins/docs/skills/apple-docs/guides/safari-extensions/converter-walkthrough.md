@@ -72,7 +72,7 @@ If `--app-name` and the last segment of `--bundle-identifier` differ in case, `e
 > Embedded Binary Bundle Identifier:	com.you.gmailexporter.Extension
 > Parent App Bundle Identifier:		com.you.GmailExporter
 
-**Rule of thumb:** if `--app-name=Foo` then `--bundle-identifier=com.you.Foo`, exact case. Always. This was first hit in the gmail-exporter scaffold of 2026-05; it has been a sharp edge since the converter's introduction and Apple has not fixed it.
+**Rule of thumb:** if `--app-name=Foo` then `--bundle-identifier=com.you.Foo`, exact case. Always. It has been a sharp edge since the converter's introduction and Apple has not fixed it.
 
 If you're writing a wrapper script, validate before invoking:
 ```bash

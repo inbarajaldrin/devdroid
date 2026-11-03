@@ -1,6 +1,6 @@
 # docs
 
-Fetch current Apple and Windows developer documentation.
+Help building for Apple platforms and Windows, working from their current documentation.
 
 ## Install
 

@@ -10,7 +10,7 @@ running Claude session, a Codex thread) or **start a fresh worker** (Claude or C
 work. Everything goes through stock CLIs: `claude`, `codex`, and the bundled `scripts/ask.py`.
 
 ```bash
-ASK=~/.claude/skills/ask/scripts/ask.py     # or see "For other skills" at the bottom
+ASK=${CLAUDE_PLUGIN_ROOT}/skills/ask/scripts/ask.py   # outside a plugin, see "For other skills" at the bottom
 ```
 
 | from → to | existing agent | fresh worker |
@@ -144,7 +144,7 @@ driving you: say so in your reply and continue.
 
 ## For other skills (the contract)
 
-Skills that build on `/ask` (`/text`, detach/reattach, cmux-agent) find the script in this order:
+Skills that build on `/ask` (such as `/text`) find the script in this order:
 
 1. `$ASK_SCRIPT` (absolute path to `ask.py`)
 2. `<this skill's parent folder>/ask/scripts/ask.py` (sibling in the same skills folder)

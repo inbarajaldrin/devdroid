@@ -16,6 +16,5 @@ data/questions/*.json
 data/*state.json
 data/scan-history.tsv
 recipes/
-/targets.json
 /companies.yml
 data/*.json

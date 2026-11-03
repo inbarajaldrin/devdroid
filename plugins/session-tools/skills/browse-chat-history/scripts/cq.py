@@ -1062,7 +1062,7 @@ def get_session_info(session):
     }
 
 
-# ── FTS5 Search Engine (adapted from PaperFlow) ───────────────────────────
+# ── FTS5 Search Engine ────────────────────────────────────────────────────
 
 
 def extract_searchable_text(entry, provider=None):
@@ -3798,7 +3798,7 @@ def cmd_provenance(args):
             records.extend(rec)
 
     # Dedupe by (session_id, host) — forked-clone sessions share session_id
-    # across multiple JSONLs (claude-session-fork pattern). Without this, the
+    # across multiple JSONLs (a fork copies its source session). Without this, the
     # output inflates with the same session repeated once per fork.
     merged = {}
     for r in records:
@@ -4190,10 +4190,9 @@ def cmd_branches(args):
     same session UUID, divergent `parentUuid` chains. The ACTIVE timeline is found
     by walking `parentUuid` BACKWARD from the last user/assistant message; every
     other user/assistant entry is a DEAD (abandoned) branch. A fork = a contiguous
-    block of dead entries between two active entries (or before the first). Ported
-    from PaperFlow's agents-viewer fork parser — the piece `cq tools/files/search`
-    lacked (they read the file flat, parentUuid-blind, so they can't tell the path
-    you took from the arm you abandoned).
+    block of dead entries between two active entries (or before the first). This is
+    what `cq tools/files/search` cannot show: they read the file flat, parentUuid-blind,
+    so they can't tell the path you took from the arm you abandoned.
 
     For each fork: where it diverges, the abandoned branch (first prompt + turn
     count + a `cq raw` drill to read it), and what the active timeline took.
@@ -4567,7 +4566,7 @@ def main():
     # Shared --host helper: every session-scoped subcommand accepts the same flag.
     _HOST_HELP = ("SSH target (e.g. workstation). Fetches the session JSONL from "
                   "the remote host's ~/.claude/projects into a local cache, then "
-                  "operates on it. Mirrors canvas render's --host pattern.")
+                  "operates on it.")
     _JSONL_HELP = ("Inspect an arbitrary JSONL transcript by path. Bypasses "
                    "session-id resolution and --host. Use this to read sessions "
                    "received via Slack/Syncthing/email without first importing "

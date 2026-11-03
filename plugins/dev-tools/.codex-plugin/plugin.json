@@ -1,7 +1,7 @@
 {
   "name": "dev-tools",
   "version": "0.1.0",
-  "description": "Tools for building with agents: review a change as a GitHub-style diff (difit), catch stale claims before a commit (gitpass), take a detour mid-task (timetravel), the discipline for building with agents (building-rules) and a builder for live-documentation skills (live-fetch-skill-builder).",
+  "description": "Tools for building software with agents, from reviewing a change to checking it before you commit.",
   "author": {
     "name": "Aldrin Inbaraj"
   },
@@ -11,7 +11,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "dev-tools",
-    "shortDescription": "Tools for building with agents",
+    "shortDescription": "Tools for building software with agents, from reviewing a change to checking it before you commit",
     "developerName": "Aldrin Inbaraj",
     "category": "Developer Tools"
   }

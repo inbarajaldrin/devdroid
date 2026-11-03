@@ -31,7 +31,7 @@ cq provenance lab.sh
 A path fragment pins the file's directory context. Shell matching compares
 resolved path operands at directory boundaries, never falling back to just the
 basename. Assignments in the same command and leading `cd` commands are resolved;
-relative paths start at the session cwd. For example, `cd mac-vm-lab &&
+relative paths start at the session cwd. For example, `cd vm-lab &&
 ./scripts/lab.sh up` and `L=~/tools/scripts/lab.sh; $L up` can reference the
 same fragment. The same resolution is used for shell writes and shell-touched
 classification. Quoted paths with spaces are supported.
@@ -46,8 +46,7 @@ classify a match.
 
 ## Output shape — fresh path-fragment run
 
-The following is actual output from this Mac, captured for round 3 on
-2026-10-29 local time. Full session IDs and section titles are preserved.
+Example output (session IDs replaced with placeholders):
 
 ```bash
 cq provenance tools/scripts/lab.sh
@@ -58,12 +57,12 @@ Path: tools/scripts/lab.sh
 
 Authored (Edit/Write/MultiEdit, Codex apply_patch, or a shell write — >, tee, cp/mv, sed -i):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-10-28T22:19:27  (2 edits, 1 shell writes)
-    "add retry handling to the upload step since ive seen what is in here and other changes in /log-friction folde"
+    "add retry handling to the upload step"
 
 Shell-touched (Bash — created/read/referenced via subprocess):
   11111111-2222-3333-4444-555555555555  mac          codex     2026-10-29T23:56:24  (4 bash)
-    "# Task: add `cq why` and fork-aware provenance to browse-chat-history You are working in `./browse-chat-history/` (a git"
-    command: text(await tools.exec_command({cmd:"sed -n '3220,3279p' browse-chat-history/scripts/cq.py; sed -n '3457,3609p' browse-ch
+    "add a dry-run flag to lab.sh"
+    command: sed -n '1,80p' tools/scripts/lab.sh
     cq context 11111111-2222-3333-4444-555555555555 @579
 
 First authored: 2026-10-29T10:28:17 by 11111111-2222-3333-4444-555555555555 on mac
@@ -96,9 +95,9 @@ Path: lab.sh (filename-only match; any directory)
 
 Authored (Edit/Write/MultiEdit, Codex apply_patch, or a shell write — >, tee, cp/mv, sed -i):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-10-28T22:19:27  (2 edits, 1 shell writes)
-    "add retry handling to the upload step since ive seen what is in here and other changes in /log-friction folde"
+    "add retry handling to the upload step"
   11111111-2222-3333-4444-555555555555  mac          codex     2026-10-29T23:56:24  (1 shell writes)
-    "# Task: add `cq why` and fork-aware provenance to browse-chat-history You are working in `./browse-chat-history/` (a git"
+    "add a dry-run flag to lab.sh"
 
 Shell-touched (Bash — created/read/referenced via subprocess):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-05-14T05:42:23  (18 bash)
@@ -108,7 +107,7 @@ Shell-touched (Bash — created/read/referenced via subprocess):
 
 On abandoned branches (rewound away):
   11111111-2222-3333-4444-555555555555  mac          claude-code  2026-06-23T16:39:35  (2 bash)
-    "Resume from a handoff doc written by the `handoff` skill. Handoffs live in `.local/handoff/` under the project root and "
+    "check the lab script's network setup"
     command: ssh workstation 'echo "=== search project_env ==="; find ~ -maxdepth 5 -type d -iname "*project*" 2>/dev/null | head; f
     cq context 11111111-2222-3333-4444-555555555555 @95
 
@@ -116,7 +115,7 @@ First authored: 2026-10-29T10:28:17 by 11111111-2222-3333-4444-555555555555 on m
 Last authored:  2026-10-30T03:06:18 by 11111111-2222-3333-4444-555555555555 on mac
 ```
 
-The shell-touched May row now supplies its request, command and drill, rather than
+The shell-touched May row supplies its request, command and drill, rather than
 looking like unexplained prior authorship. Abandoned shell rows have the same
 command detail. “Abandoned” describes a conversation rewind, not an on-disk
 rollback. One session can have both kept and abandoned rows. Counts are merged by
@@ -129,15 +128,14 @@ category. `--limit-reads` caps kept reader and shell-touched rows.
 cq provenance tools/scripts/lab.sh --json
 ```
 
-The existing keys remain: `path`, `authored_by[]`, `inspected_by[]`,
+Keys: `path`, `authored_by[]`, `inspected_by[]`,
 `shell_touched_by[]`, `mentioned_by[]`. Both kept and abandoned rows live in their
 corresponding buckets; every row has an `abandoned` boolean. Filter
 `abandoned == false` to credit kept conversation work. Author rows retain
 `first_authored_ts` and `last_authored_ts`.
 
 Shell rows include `intent`, `first_command` (single line, at most 120 characters),
-and `first_command_line` (zero-based physical line). Other existing fields and
-counts are unchanged. A row with no shell operation has an empty command and
+and `first_command_line` (zero-based physical line). A row with no shell operation has an empty command and
 `null` command line. Remote drills also include `--host`.
 
 ## What to do next

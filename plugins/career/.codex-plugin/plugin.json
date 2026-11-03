@@ -1,7 +1,7 @@
 {
   "name": "career",
   "version": "0.1.0",
-  "description": "Find public company jobs, review applications and track a personal search in an owned local app.",
+  "description": "Find company jobs, fill and review applications with your approval, and track your search in your own app and website.",
   "skills": "./skills/",
   "license": "Apache-2.0",
   "author": {
@@ -10,7 +10,7 @@
   "homepage": "https://github.com/inbarajaldrin/devdroid",
   "interface": {
     "displayName": "career",
-    "shortDescription": "Find public company jobs, review applications and track a personal search in an owned local app",
+    "shortDescription": "Find company jobs, fill and review applications with your approval",
     "developerName": "Aldrin Inbaraj",
     "category": "Productivity"
   }

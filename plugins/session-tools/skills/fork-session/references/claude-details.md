@@ -22,8 +22,7 @@ Non-UUID housekeeping records within the prefix are retained unless they point
 to a parent outside the chosen chain. The script does not append housekeeping
 with a later UUID after the selected message or silently finish a tool call.
 
-Two repairs inherited from `claude-session-fork/repair_session.py` run in memory
-within the selected prefix before walking ancestry:
+Two repairs run in memory within the selected prefix before walking ancestry:
 
 - Null a file-history-snapshot `messageId` that collides with the next UUID.
 - Repoint a missing parent UUID to the preceding UUID. Existing parent pointers,
@@ -39,7 +38,7 @@ Collision/broken-parent logic originated in the
 Every run uses a unique backup directory, even for repeated calls within one
 second with the same label. It contains the exact source JSONL and available
 sidecars under `sidecars/<kind>/<source-id>/`, where kind is `projects_subdir`,
-`session-env`, `tasks`, or `file-history`. No old state directory is migrated.
+`session-env`, `tasks`, or `file-history`.
 If backup fails, no destination is written. A failed destination write or sidecar
 copy removes only artifacts created by that attempt; the backup is retained.
 

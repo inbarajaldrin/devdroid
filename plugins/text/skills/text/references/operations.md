@@ -64,6 +64,8 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | draft-revise | draftId, message, media? | new draft; the old release is invalid |
 | discard | id | discard held work without sending it |
 | failure-resolve | id, outcome, evidence, receipt? | record inspection; never resend |
+| failure-retry | id | after failure-resolve recorded not-delivered, send the held message again once |
+| failure-discard | id, reason | close a held message handled another way; the reason is kept |
 | failure-notices | none | announce unresolved, unannounced failures privately |
 | listening | none | retained context and private reply handles |
 | publication-status | id | persisted status and whether the call remains in flight |
@@ -230,11 +232,7 @@ and refuses customized source for an in-place merge. Repair preserves customizat
 resolves literal dependencies without executing user code, and stages dependency repair
 separately. Existing service files and healthy dependency patches stay intact.
 
-For a migration, pass explicit exported inputs to `convert --source FILE --host HOST
---output FILE`, with optional `--env`, `--plist`, `--sent-index`, then pass the result
-as `install --config FILE --migration FILE`. Conversion preserves direct answers,
-WA_INTAKE/WA_OWN, markers and UUID-addressed return history. It reads no live state by
-default and posts nothing. Ordinary formatted headings cannot become session addresses.
+`setup convert` imports an earlier configuration into this format.
 
 Each machine runs its own engine for its local agents. An unlinked machine selects
 `linkedVia`; its sender lists it in `proxyReceivers`. Configure the same `machines`

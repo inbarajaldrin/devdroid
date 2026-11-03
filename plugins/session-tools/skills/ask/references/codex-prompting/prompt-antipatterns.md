@@ -1,3 +1,4 @@
+<!-- Source: openai/codex-plugin-cc (Apache-2.0), copied unchanged. -->
 # Codex Prompt Anti-Patterns
 
 Avoid these when prompting Codex or GPT-5.4.

@@ -1,4 +1,5 @@
-# GPT-5.4 Prompting Guide
+<!-- Adapted from openai/codex-plugin-cc (Apache-2.0). -->
+# GPT Prompting Guide
 
 Use this guide when composing prompts for GPT via `codex exec`.
 

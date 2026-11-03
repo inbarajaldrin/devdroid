@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fork a saved Codex thread with the official app-server; never write rollouts.
 
-Adapted from codex-session-fork/fork_codex_session.py and the stdlib WebSocket
-transport in send-to-codex-session. No other installed skill is required.
+Talks to the app-server over a small standard-library WebSocket client.
+No other installed skill is required.
 """
 
 import argparse

@@ -14,7 +14,7 @@ and boundary from the request; the invoking agent can fork either runtime.
 | Codex | `codex fork <id>` / `codex exec fork <id> [prompt]` | `scripts/codex_fork.py` |
 
 **Continue a Claude session in another folder (same id, no fork):** `cd <folder> && claude --resume <id>`.
-Resume-by-id finds the session from any folder, and its tools run in the new folder (verified 2026-10-30).
+Resume-by-id finds the session from any folder, and its tools run in the new folder.
 The interactive picker (`claude --resume` with no id) only lists the current folder's sessions, so after
 moving a project folder, find the id with browse-chat-history (`cq list`, `cq search`) and resume by id.
 To branch it into another folder under a new id instead, use `claude_fork.py … --target-cwd <folder>`.

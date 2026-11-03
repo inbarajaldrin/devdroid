@@ -19,7 +19,7 @@ target once on WhatsApp. Recommend draft when that target also holds private own
 The rule says what wakes the agent, who may ask, and what it may do.
 When a chat includes other people, ask which answer mode to use, with a recommendation;
 the user chooses. There is no default. The chat’s saved mode applies whoever speaks, including the owner.
-Keep a migrated chat’s current behaviour until the user asks to change it.
+Keep a chat’s saved behaviour until the user asks to change it.
 
 A draft stays in the user’s own chat until their WhatsApp message says send. It can
 be revised or discarded. A local command cannot stand in for that approval. Broader

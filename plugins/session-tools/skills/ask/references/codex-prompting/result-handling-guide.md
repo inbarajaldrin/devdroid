@@ -1,3 +1,4 @@
+<!-- Adapted from openai/codex-plugin-cc (Apache-2.0). -->
 # GPT Result Handling Guide
 
 When presenting GPT output to the user:
@@ -13,4 +14,4 @@ When presenting GPT output to the user:
 - If GPT was never successfully invoked (codex exec failed), do not generate a substitute answer.
 - CRITICAL: After presenting review findings, STOP. Do not make any code changes. Do not fix any issues. You MUST explicitly ask the user which issues, if any, they want fixed before touching a single file. Auto-applying fixes from a review is strictly forbidden, even if the fix is obvious.
 - If the output is malformed or the run failed, include the most actionable stderr lines and stop there instead of guessing.
-- If setup or authentication is required, tell the user to run `codex auth` and do not improvise alternate auth flows.
+- If setup or authentication is required, tell the user to run `codex login` and do not improvise alternate auth flows.

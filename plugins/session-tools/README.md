@@ -1,6 +1,6 @@
 # session-tools
 
-Talk between agents and work with session history.
+Agents working together: message a running session, delegate work or ask for a review, search past sessions, fork one, and hand work over.
 
 ## Install
 

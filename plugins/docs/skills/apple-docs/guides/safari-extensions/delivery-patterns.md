@@ -102,7 +102,7 @@ async function deliver(content, filename, activeTab) {
 
 ## Image / asset inlining for portable HTML
 
-If you're exporting HTML that should remain viewable offline forever (gmail-exporter-style), inline every image as a base64 data URI inside the same injected function:
+If you're exporting HTML that should remain viewable offline forever (for example, an email export), inline every image as a base64 data URI inside the same injected function:
 
 ```js
 async function inlineImages(root) {

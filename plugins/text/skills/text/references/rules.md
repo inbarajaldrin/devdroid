@@ -36,7 +36,7 @@ continuation. Names can contain slashes. A failed lookup never starts a substitu
 for a live session. Named agents use @name.
 
 Swipe-replies win over commands, /help and all ordinary triggers. A genuine owner's
-reply to a UUID-addressed stamp remains addressed by its UUID/name/host after migration.
+reply to a UUID-addressed stamp remains addressed by its UUID/name/host.
 New stamps use the same readable name-first, UUID-last format, with @host.
 Standing/home return addresses are also retained behind each sent message ID.
 Plain messages keep their exact return address behind their ID. Unknown peer quotes
@@ -47,7 +47,7 @@ messages. An unresolved address cannot evade a protected contact's chosen mode.
 Without a rule, only the owner's swipe-reply routes, and any answer to a shared chat
 is a private held draft. A swipe never changes the saved chat mode. Otherwise a keyword at the start,
 a WhatsApp mention of the linked account, @name or every:true can wake the target.
-ownerEvery:true preserves a migrated WA_INTAKE without admitting other people's chatter.
+ownerEvery:true wakes the target on every owner message in that chat, without admitting other people's chatter.
 ownerContext:true lets the chat's agent read the owner's own messages there as context, without answering
 them unless the owner wakes it. Setup asks this once for each chat with other people.
 No match means no guessed destination. A hint appears at most once a minute, only
@@ -102,10 +102,7 @@ Confirmed rules apply on available machines and retain/report offline peers for 
 synchronization. Conflicts refuse rather than overwrite; prepared inputs stay durable.
 No rule save sends introductions or notes. announce creates a separate proposal.
 
-Conversion preserves the chosen answer behaviour. It accepts routes/groupRoutes,
-WA_INTAKE, WA_OWN, mode/tag settings and the old sent index, and produces bundle,
-config, legacyTargets and sent for installation. LegacyHost routes UUID-addressed stamps that
-weren't in the routes file. Conversion only writes its selected output file.
+`setup convert` imports an earlier configuration into this format.
 
 The setup conversation offers an existing agent or a fresh long-running one. Recommend
 the fresh choice for other people; save the conversation’s actual role words and

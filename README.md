@@ -36,7 +36,7 @@ codex plugin add utils@devdroid
 
 | Skill | What it does |
 |---|---|
-| `ask` | Message a running Claude Code or Codex session, or hand work to a fresh one, on this machine or another over ssh |
+| `ask` | Message a running Claude Code or Codex session, or start a fresh one to take on work, review a change or give a second opinion, on this machine or another over ssh |
 | `browse-chat-history` | Search past sessions, and trace who wrote a file and why |
 | `fork-session` | Branch a Claude Code or Codex session at any turn, leaving the original alone |
 | `handoff` | Write a note so a fresh agent can pick up the work |

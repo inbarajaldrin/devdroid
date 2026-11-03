@@ -45,6 +45,3 @@ The remaining live checks belong to the person at the Mac:
    Check the earlier value and restoration fields, the actual setting afterward,
    and command success, failure and interruption. Agents must never execute this
    real wrapper, including through a PTY; automated tests use only fake commands.
-
-Measured evidence and full test output live outside the skill in the build's
-verification document; these instructions do not depend on that external file.

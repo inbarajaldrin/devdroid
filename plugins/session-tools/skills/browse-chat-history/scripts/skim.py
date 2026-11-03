@@ -1,4 +1,4 @@
-# Reference: written 2026-09-14 by plan34 (fable 5b1e5134) while tracing ticket 100; compact skim of a Claude Code JSONL range.
+# Compact skim of a Claude Code JSONL range.
 # Usage: python3 skim.py <session.jsonl> <start_line> <end_line> [width=400]
 # Prints one line per event: [line] timestamp ROLE/TOOL/RESULT/QUEUE: text truncated to width. Pipe to grep.
 from __future__ import annotations

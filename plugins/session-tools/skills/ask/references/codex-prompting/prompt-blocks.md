@@ -1,3 +1,4 @@
+<!-- Source: openai/codex-plugin-cc (Apache-2.0), copied unchanged. -->
 # Prompt Blocks
 
 Use these blocks selectively when composing Codex or GPT-5.4 prompts.

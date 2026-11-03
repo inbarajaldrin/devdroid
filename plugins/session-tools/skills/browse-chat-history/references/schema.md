@@ -51,7 +51,7 @@ ToolCall {
 
 ## kind vs is_sidechain (orthogonal)
 
-`cq` v3 tracks two independent dimensions for "this is auxiliary content":
+`cq` tracks two independent dimensions for "this is auxiliary content":
 
 | Column | Source | Marks |
 |---|---|---|
@@ -80,7 +80,7 @@ CREATE TABLE messages (
   content TEXT,
   timestamp TEXT,
   is_sidechain INTEGER DEFAULT 0,
-  kind TEXT DEFAULT 'main'    # 'main' | 'subagent' — added in schema v3
+  kind TEXT DEFAULT 'main'    # 'main' | 'subagent'
 );
 CREATE VIRTUAL TABLE messages_fts USING fts5(content, content='messages');
 ```
@@ -90,8 +90,8 @@ CREATE TABLE indexed_sessions (
   session_path TEXT PRIMARY KEY,
   mtime REAL,
   msg_count INTEGER,
-  byte_offset INTEGER,        # how far the file has been indexed — v4
-  line_count INTEGER          # next msg_index (0-based JSONL line) — v4
+  byte_offset INTEGER,        # how far the file has been indexed
+  line_count INTEGER          # next msg_index (0-based JSONL line)
 );
 CREATE INDEX idx_messages_session ON messages(session_id, project);
 ```

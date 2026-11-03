@@ -2,8 +2,9 @@
 
 Licensed under [Apache-2.0](LICENSE).
 
-Talk with your agents and other people over WhatsApp. `/text` owns the conversation;
-the engine owns matching, approval and sending; `/ask` owns every agent delivery.
+Talk with your agents and other people over WhatsApp. Each chat has its own rules for
+which agent answers, who may wake it, and whether replies wait for your OK. Agents are
+reached through session-tools `/ask`.
 
 Offline proof (Node 22+, Python 3.10+, and the pinned Baileys test dependency):
 
@@ -27,9 +28,9 @@ The runtime source and dependency lock are in `engine/`. Installed dependencies 
 account state belong only in the runtime destination, never in this plugin.
 See [rules](skills/text/references/rules.md) and [operations](skills/text/references/operations.md).
 
-Failures keep the original message and explain the cause privately. Only proven
-temporary transport non-delivery retries automatically; other work waits for the
-owner's WhatsApp `resend`. `setup.cjs doctor` checks installed source, dependencies,
+Failures keep the original message and tell you the cause privately. Only proven
+temporary transport failures retry on their own. Once the cause of any other failure
+is fixed, the agent sends it again; you can also reply `resend`. `setup.cjs doctor` checks installed source, dependencies,
 the engine and its macOS launchd or Linux systemd user service. `setup.cjs repair`
 preserves customized source while repairing dependencies and staged service files.
 Doctor is read-only. Repair reports held failures privately to the owner, releases

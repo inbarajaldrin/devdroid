@@ -20,8 +20,6 @@ Running list of Safari-specific gotchas that aren't documented anywhere on `deve
 
 In automation, validate before invoking the converter.
 
-**First hit**: gmail-exporter, 2026-05-14.
-
 ---
 
 ## "Allow Unsigned Extensions" resets on every Safari launch
@@ -31,8 +29,6 @@ In automation, validate before invoking the converter.
 **Root cause**: Safari only honours unsigned extensions per-session, as a security measure. The Develop-menu toggle is intentionally non-persistent.
 
 **Fix**: Re-toggle **Safari → Develop → Allow Unsigned Extensions** at the start of every dev session. To skip this permanently, sign the host app with a Mac Developer certificate — local-only, but persists across restarts.
-
-**First hit**: tab-saver, 2026-05.
 
 ---
 
@@ -106,8 +102,6 @@ Pages may not appear under Develop → Web Extension Background Pages until the 
 **Root cause**: `chrome.windows.getCurrent()` returns the most recently active **normal** window in Safari, which is not always the one that owns the popup.
 
 **Fix**: Use `chrome.windows.getLastFocused({ populate: false })` instead. The popup is owned by the focused window, so `getLastFocused` is the click's true origin across normal/private/multi-monitor cases.
-
-**First hit**: tab-saver, 2026-05.
 
 ---
 
