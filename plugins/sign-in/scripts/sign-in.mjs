@@ -77,7 +77,9 @@ export async function main(argv){
     if(cmd==='setup'){
       const r=fs.existsSync(file)?load(file).rulings:{};
       if(!r['setup.sites']||r['setup.sites'].value==='ask'||!r['setup.google']){
-        if(!process.stdin.isTTY){const value=r['setup.sites']?.value,interview=setupInterview({...o,sites:Array.isArray(value)?value.join(',')||'none':value==='ask'?undefined:o.sites});return {...interview,complete:false,saved:false,requiresHuman:true,humanEntrance:'Run setup in your human terminal to answer and save each ruling once.'};}
+        // The person's answers given in chat, passed as flags, are saved like terminal answers.
+        if(!process.stdin.isTTY&&o.sites&&o.google){const interview=await setupChoices(file,{sites:o.sites,google:o.google});if(!interview.complete)return interview;const layer=await import('../lib/setup.mjs');return {...await layer.setup(file,o['accounts-from']),interview};}
+        if(!process.stdin.isTTY){const value=r['setup.sites']?.value,interview=setupInterview({...o,sites:Array.isArray(value)?value.join(',')||'none':value==='ask'?undefined:o.sites});return {...interview,complete:false,saved:false,requiresHuman:true,humanEntrance:'Ask the person each question in chat, then pass their answers as --sites and --google.'};}
       }
       const interview=r['setup.sites']&&r['setup.sites'].value!=='ask'&&r['setup.google']?{complete:true,sites:r['setup.sites'].value,google:r['setup.google'].value,saved:true}:await human(ask=>setupChoices(file,{ask,...o}));if(!interview.complete)return interview;const layer=await import('../lib/setup.mjs');return {...await layer.setup(file,o['accounts-from']),interview};
     }

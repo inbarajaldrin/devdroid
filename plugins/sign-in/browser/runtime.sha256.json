@@ -28,9 +28,9 @@
   "scripts/keeper.mjs": "49191a5d7d9e6d21b8ccc3663cf25e905b0181651e62059adde61db1fc4194d3",
   "scripts/mutation-check.mjs": "cd97d33bb51482c5c57c8664dc5951ce3bb248bdcd9c3bd7150e87704fa0a200",
   "scripts/runtime-check.mjs": "a76715a8a6c05321493a9ba400a6f8417d2445078cb6a3645e24c15e7e626c24",
-  "scripts/sign-in.mjs": "60f985ca1f0993010955198f03a9a7505d388f7f0fa5ad02139739570dc8c499",
+  "scripts/sign-in.mjs": "ac38608e0e01d2b4e789bf6d5c5b57927e6ef484f943ba3f41f6731e6b3a76e9",
   "scripts/test.mjs": "45ed9d9a7d4cec7c755c6f3aa774e5a6980d89234adcb7b7f8e42c9c1576de8b",
-  "skills/sign-in/SKILL.md": "48a93033e21c779357a2cbd3217953e436d1fcf936cd0230ddc58e050905e542",
+  "skills/sign-in/SKILL.md": "2027d48af666d2fe5b403f4a6f4bcfb9dd59b4add9a343fd1f6bd62c6ed02197",
   "skills/sign-in/references/google.md": "9b8af0d336ea92f2506ff8a6675cb04e702da2d10e123f6e5ee7bcfed3a39f8d",
   "skills/sign-in/references/operations.md": "52caf24230e019af04875576cbec4329604c1f860d60f3170c50800bfac9a111"
 }

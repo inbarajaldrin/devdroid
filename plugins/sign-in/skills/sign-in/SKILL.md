@@ -5,7 +5,7 @@ description: Reuse signed-in websites and optional Google API access, prove acco
 
 Once an account is signed in, any agent can use it. Each account has its own persistent Chrome for Testing bridge. The user signs in by hand; never type, paste or store a password or code. Read back the actual identity before acting. A signed-in page alone does not identify its user. Signed out, challenged, mismatched or drive-blocked means stop.
 
-Setup records an interview: sites first, then browser sign-in versus optional Google API control, one question at a time with a recommendation. A ruling is made once: save yes, no and ask-every-time answers, then honour them. The human setup/ruling entrance records the answer; do not ask it again in chat or on a retry. Unknown facts are asked for once. The person can change or remove any ruling later. Never assume an opt-in.
+Setup is an interview: sites first, then browser sign-in versus optional Google API control, one question at a time with a recommendation. Ask the person in chat and pass their answers to setup as --sites and --google; a ruling is made once, so save yes, no and ask-every-time answers and honour them. Never answer for the person. Unknown facts are asked for once. The person can change or remove any ruling later. Never assume an opt-in.
 
 Take the cheapest way in: official API, OpenCLI adapter, then page elements by name, never coordinates. Raw DevTools on the same bridge covers what OpenCLI cannot. Export follows the same identity and permission rules; site-specific work belongs to its own plugin.
 
