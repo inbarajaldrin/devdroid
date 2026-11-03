@@ -9,6 +9,7 @@ test('CLI list/permission are local; QR and free-text grants are not accepted',a
 });
 test('CLI check uses its own random lease, settles identity and releases it',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['check','work']);assert.equal(r.ok,true);assert.equal(r.data.status,'signed-in');assert.equal(JSON.stringify(r).includes('token'),false);
+  assert.ok(f.calls().findIndex(c=>c.args.includes('bridge-up'))<f.calls().findIndex(c=>c.args.includes('browser')));
   const commands=f.calls().filter(c=>c.args.includes('browser'));assert.ok(commands.length>=4);assert.equal(commands.at(-1).args.at(-1),'close');assert.equal(commands.at(-1).ownedCleanup,'1');assert.ok(commands.every(c=>c.args[c.args.indexOf('--session')+1].startsWith('check-')));
 });
 test('signed out refuses without credential actions and closes only its check lease',async t=>{

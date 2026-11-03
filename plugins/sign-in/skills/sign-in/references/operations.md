@@ -6,6 +6,9 @@
 command and selects a different private accounts file. Missing inputs refuse.
 No default accounts file is shipped. The explicit human setup interview may create
 an empty private accounts file to retain its rulings before installing anything.
+Each new login owns one website and one identity in its own profile. `ACCOUNT` in
+the existing command spelling means that login's name; the accounts file retains
+its version and keys so existing single-site records work unchanged.
 
 ```sh
 node <plugin>/scripts/sign-in.mjs machine
@@ -40,7 +43,7 @@ node <plugin>/scripts/sign-in.mjs setup
 # Existing saved answers are honoured on later setup runs.
 node <plugin>/scripts/sign-in.mjs accounts-upgrade
 node <plugin>/scripts/sign-in.mjs doctor
-node <plugin>/scripts/sign-in.mjs bridge jobs
+node <plugin>/scripts/sign-in.mjs overview
 ```
 
 Setup checks the full runtime manifest, pinned npm integrity lock, Chrome archive
@@ -61,8 +64,9 @@ steps in the [Google contract](google.md). Features can be added later on reques
 The browser-only answer never reads a gws configuration or installs gws. Doctor also
 checks a plugin-owned optional gws installation's receipt, without running OAuth.
 
-`bridge ACCOUNT` adopts the exact running profile or launches it. It starts the
-pinned stock daemon if absent. Port 19825 belongs to one compatible CLI version:
+`open`, `check`, `observe`, `enroll` and `drive` start their login's bridge on demand,
+and start the pinned stock daemon if absent. No preparatory bridge command is
+needed. Port 19825 belongs to one compatible CLI version:
 every browser operation refuses a version conflict before stock OpenCLI can
 replace someone else's daemon. The plugin never restarts or kills a foreign
 daemon. Align other callers with the pin before continuing after CLI_CONFLICT or
@@ -76,13 +80,23 @@ dead singleton symlinks are removed; cookies, credentials and session data are
 not copied or scrubbed. Plugin operation locks store stable machine ID, PID,
 start time and token; proven stale locks recover, live/unknown owners refuse.
 
+Each operation leases its physical bridge. A detached keeper retains human sign-in
+and private Google setup leases after the opener exits. After completion or
+cancellation, the last lease starts a two-minute idle grace; successive reads
+reuse the running browser and extend that grace. The keeper closes only an owned
+browser after idle expiry. Acquiring, releasing and closing serialize so one
+operation cannot stop another's leased bridge. Proven-dead callers release their
+leases; uncertain owners and unresolved human hand-offs stay protected.
+
 `show ACCOUNT`, `park ACCOUNT` and `wake ACCOUNT` share the launcher. An offscreen
 bridge is parked after wake and normal bring-up. Sign-in is its explicit temporary
-exception. `bridge-up-all` brings up local accounts sequentially, including a
-drive-blocked browser without driving its website. `overview` reports all holders.
-`bridge-down ACCOUNT` can close only a process actually launched by this plugin,
-with an ownership receipt matching PID, start time and profile. Adopted legacy
-browsers are protected; retiring them requires the user's separate live decision.
+exception. Explicit `bridge` and `bridge-up-all` also expire after idle grace.
+`overview` and `doctor` show running PIDs, lease reasons, watcher health and idle
+deadlines. Neither status command starts a browser.
+`bridge-down ACCOUNT` can close only a positively registered login process, with
+an ownership receipt matching PID, start time, port and profile. On-demand startup
+registers a verified adoption for the same managed lifecycle after proving its
+exact profile, extension and alias. Unverified or unrelated browsers stay protected.
 
 Doctor checks source/installed integrity before executable version checks, then
 reads daemon status over HTTP. It never calls stock doctor, which may spawn or
@@ -104,7 +118,9 @@ node <plugin>/scripts/sign-in.mjs check jobs --site linkedin
 Open starts a separate human sign-in session and a keeper. Read-only heartbeats
 every three seconds keep its ten-minute OpenCLI lease alive, with no navigation
 while the user types. Two successful identity observations complete the hand-off;
-otherwise `finish` checks identity in its own tab. The keeper parks an offscreen
+and automatically record the page's observable identity on first sign-in;
+otherwise `finish` checks and can complete a waiting hand-off in its own tab. No
+identity confirmation is asked in a terminal or chat. The keeper parks an offscreen
 account when complete/cancelled or when attention is needed. It does not close
 the user's sign-in tab. Reopening a live hand-off reuses it. `cancel-sign-in`
 stops its keeper and parks; it does not close the user's tab. A crashed keeper
@@ -131,71 +147,75 @@ Cookie/CSRF values used internally by a stock current-user GET never leave the
 page. Profile links omit query/fragment; errors redact URLs and never dump page
 text, HTML, tokens or arbitrary globals.
 
-Some harness portal checks establish only authentication, not who is signed in.
-They are executable probes, but are not promoted to a personal identity. Use
-`observe ACCOUNT --site SITE` to inspect the restricted identity facts. In a
-human terminal, `enroll ACCOUNT --site SITE` asks the user to confirm the observed
-personal ID/name, then records the expected fields. If the portal exposes no
-personal identity through its probe, PERSONAL_IDENTITY_UNAVAILABLE needs a live
-investigation with the user; an account menu or a public profile alone is not
-accepted as identity. Never invent expected identity values.
+Some portal checks establish only authentication, not who is signed in. Their
+observed authentication facts are recorded with `assurance:authentication-only`
+and `personalIdentityVerified:false`; an account menu never becomes a personal
+identity. `observe` shows the restricted facts. `enroll LOGIN` is optional and
+re-records the currently observable facts without questions, for an intentional
+identity change. Normal sign-in does not need enrollment or `finish` commands.
 
-Any other site can use the generic path. On the account's holder, add just its
-HTTPS origin; no probe, adapter or site code is needed. The account and its
-private browser must already be configured. `add-site` changes only that account's
-site map and refuses an existing site; it does not open a browser or replace a
-named probe. Origins have no path, query, fragment or credentials.
+Create a new login from the website's HTTPS origin. No probe, adapter or site code
+is needed. Its name defaults to the site word; supply a separate name for a second
+identity. Each creation allocates a distinct profile and port and refuses an
+existing login name or profile. Origins have no path, query, fragment or credentials.
+The first login requires `--private-machine`; an existing local private-holder
+ruling is reused. The website's identity-provider sign-in happens in this profile,
+including Continue with Google; it does not borrow another website's login.
 
 ```sh
-node <plugin>/scripts/sign-in.mjs add-site ACCOUNT --site music --origin https://music.example.invalid
-node <plugin>/scripts/sign-in.mjs open ACCOUNT --site music
-# The person signs in by hand in this account's browser.
-node <plugin>/scripts/sign-in.mjs observe ACCOUNT --site music
-# The person runs this in their terminal on the holder:
-node <plugin>/scripts/sign-in.mjs enroll ACCOUNT --site music
-node <plugin>/scripts/sign-in.mjs finish ACCOUNT --site music
-node <plugin>/scripts/sign-in.mjs check ACCOUNT --site music
-node <plugin>/scripts/sign-in.mjs drive ACCOUNT --site music -- browser --session music-read open https://music.example.invalid/
-node <plugin>/scripts/sign-in.mjs drive ACCOUNT --site music -- browser --session music-read extract
-node <plugin>/scripts/sign-in.mjs drive ACCOUNT --site music -- browser --session music-read find 'Recently played'
+node <plugin>/scripts/sign-in.mjs add-site --site music --origin https://music.example.invalid --private-machine
+node <plugin>/scripts/sign-in.mjs open music
+# The person signs in by hand. The keeper records observed identity and finishes.
+node <plugin>/scripts/sign-in.mjs drive music -- browser --session music-read open https://music.example.invalid/
+node <plugin>/scripts/sign-in.mjs drive music -- browser --session music-read extract
+node <plugin>/scripts/sign-in.mjs add-site music-work --site music --origin https://music.example.invalid
+node <plugin>/scripts/sign-in.mjs open music-work
 ```
 
-Enrollment shows the page title and visible account/avatar label candidates.
-The person enters the exact visible name or label they recognize, then confirms
-the observation with `yes`. A rendered text marker also works when the page has
-no labelled account control. If no personal name is exposed, a visible avatar or
-account-control label can mark the session; the human still confirms which account
-they signed into, and the plugin does not claim to identify them. Generic account
-labels must belong to a visible control, not just appear in body text. A page title
-or navigation word such as Home/Menu is insufficient. The marker must be visible
-on a fresh observation page at the configured origin, including after confirmation;
-otherwise enrollment refuses
-without saving it. No selector, script, password, code or session value is asked
-for. `finish` checks in its own background tab and completes the waiting hand-off.
-
-Generic sites store only `kind:generic`, the observation URL and an expected
-`marker`, alongside their sign-in URL. Checks require the same HTTPS origin,
-no recognizable login, signed-out or challenge page, and that exact visible marker.
-Off-origin SSO is fine in the human tab; checks refuse until it returns. Private
-Google Console and Google sign-in pages refuse too. A missing marker settles
-until the check deadline, then refuses; an absent enrollment needs the human step.
-`GENERIC_MARKER_REQUIRED` needs a usable label; `GENERIC_MARKER_UNAVAILABLE` means
-the entered marker was not observed. Never invent a marker to clear a refusal.
+Generic observation returns the page title and visible account/avatar labels.
+The hand-off automatically records an exposed label as its marker, with a
+`recordedAt` date. The person is the owner because they signed in by hand; no
+identity confirmation, selector, script, password, code or session value is asked
+for. Later checks require the same HTTPS origin, no recognizable login, signed-out
+or challenge page, and the recorded marker when one was exposed. Off-origin SSO
+is fine in the human tab; checks refuse until it returns. Private Google Console
+and Google sign-in pages refuse too. A missing recorded marker settles until the
+check deadline, then refuses. A login not yet completed needs `open`, not a terminal
+enrollment interview.
 
 This is lower-assurance page evidence, not a site-specific current-user proof.
 A public page can contain the same name, and a generic classifier cannot recognize
-every site's signed-out UI. The person must confirm the intended signed-in account;
-sites that expose no usable visible marker refuse. `list`, `observe`, `check`,
+every site's signed-out UI. If no account label is exposed, the recorded identity
+is empty and later checks can establish only origin and page state; they cannot
+detect a person change that the page does not expose. Never invent a personal
+identity or use the page title as one. `list`, `observe`, `check`,
 enrollment and generic check/drive errors carry `assurance:generic-lower` and
 `personalIdentityVerified:false`. `list` reports `markerEnrolled` separately from
 `identityEnrolled`; a generic marker never becomes an enrolled personal identity.
-Named probes retain their identity facts and their existing enrollment rules.
+Named probes retain their restricted identity facts.
+
+Single-site records need no profile migration. `accounts-upgrade` preserves them
+and lists legacy multi-site records that need an explicit split choice; `list`
+labels them `legacyMultiSite` and supplies the split command. Nothing splits on
+load or setup. Choose which site retains the original profile:
+
+```sh
+node <plugin>/scripts/sign-in.mjs split old-login --keep music
+```
+
+The kept site retains the old login name, profile, expected identity, alias lineage,
+drive breaker and applicable grants. Each other site becomes `old-login-SITE`,
+with a new empty profile, inherited breaker, no grants and no assumed signed-in
+identity. Open those logins separately. No profile, cookie or session is copied or
+scrubbed. `--names FILE` optionally maps the other site words to chosen login names.
+Conflicts refuse before saving. Finish active work before splitting. A login with
+optional Google API configuration keeps the Google site on the original profile.
 
 Recover infrastructure separately: BRIDGE_NOT_RUNNING, BRIDGE_SLEEPING,
 DAEMON_STOPPED → `bridge ACCOUNT`; BUSY → wait for the live operation (stale owners
 recover automatically); ALIAS_COLLISION → migrate/reserve the existing identity,
 never overwrite it; CLI_CONFLICT/DAEMON_CONFLICT → coordinate caller versions;
-IDENTITY_ENROLLMENT_REQUIRED → human enrollment. SIGNED_OUT, BLOCKED,
+IDENTITY_ENROLLMENT_REQUIRED → open the site for human sign-in. SIGNED_OUT, BLOCKED,
 IDENTITY_MISMATCH → stop and ask the user. Never type or paste credentials.
 
 # Remote holders and phone guidance
@@ -263,8 +283,8 @@ agent has a shell. The user authorizes website writes at that moment unless an
 exact standing grant matches site, action and resource. An absent resource matches
 no grant. `permission ACCOUNT --site SITE --action upload --resource studio`
 returns needsUserOK, advisory:true, driveBlocked and whether the required identity
-or generic marker enrollment exists. It never grants permission, and a false
-identityReady must not be ignored. Generic enrollment does not prove personal identity.
+or generic sign-in recording exists. It never grants permission, and a false
+identityReady must not be ignored. Generic page evidence does not prove personal identity.
 
 `create --from` refuses grants and refuses any existing/nonempty profile or existing
 OpenCLI alias. Migrate an existing profile so its breaker and alias lineage carry
@@ -278,8 +298,8 @@ words and asks them to confirm that exact scope. There is no grantedBy flag,
 free-text permission import through create, wildcard scope or implicit broad grant.
 No program can authenticate a human against a shell-owning agent; this step records
 the user interaction that the skill requires, rather than claiming a security lock.
-For a remote account, enroll/grant in a human terminal on the holding machine
-(using an interactive SSH terminal if needed), then distribute the reviewed account
+For a remote login, optional `enroll` re-records on its holding machine; only
+`grant` requires a human terminal (using interactive SSH if needed). Distribute the reviewed account
 metadata through the platform. These steps never claim to update a remote account
 by changing only a controller's local file.
 

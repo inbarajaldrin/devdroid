@@ -1,7 +1,12 @@
 # sign-in
 
-Sign in once in a private persistent account browser; any agent can then use it
-after identity proof and the user's permission rule. Node 22+, built-ins only;
+Each website and identity has its own named login and persistent private profile.
+Open it, let the person sign in by hand, then any agent can read through it after
+the recorded identity check and the user's permission rule. Identity is recorded
+automatically, without a confirmation interview. Generic sites need only an HTTPS
+origin and clearly report lower-assurance page evidence. Browser processes start
+on demand and close after the last work lease and a two-minute idle grace.
+Node 22+, built-ins only;
 the installed software is the pinned stock OpenCLI/browser layer and, if the person
 opts into direct Google API access, pinned gws on first use.
 
@@ -14,8 +19,12 @@ node sign-in/scripts/mutation-check.mjs
 node sign-in/scripts/runtime-check.mjs
 ```
 
-The example is placeholders. No real accounts are installed until explicit
-migration. The [skill](skills/sign-in/SKILL.md) states the idea; the
+The example is placeholders. `add-site [LOGIN] --site WORD --origin HTTPS_ORIGIN`
+creates a new login; the default name is the site word. A second identity gets a
+second name and profile. Existing single-site accounts keep working; legacy
+multi-site profiles split only through `split ACCOUNT --keep SITE`, preserving
+the chosen site's profile and creating empty profiles for the others.
+The [skill](skills/sign-in/SKILL.md) states the idea; the
 [command contract](skills/sign-in/references/operations.md) covers migration,
 setup, private holders, daemon compatibility, persistent human sign-in, separate
 identity checks, remote driving, expiring tunnels and human-only grants.

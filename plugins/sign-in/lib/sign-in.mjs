@@ -3,11 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
 import { privateHolder } from './daemon.mjs';
+import {worker} from './bridge-lifecycle.mjs';
 
 export const identityExpression=expression;
 export const bridgeOperation=a=>path.join(os.tmpdir(),'devdroid-sign-in',`${a.machine.id}-${a.bridge.port}`);
@@ -23,7 +23,9 @@ export function cleanIdentity(raw={}) {
 export function judge(i,observed) {
   if(i.kind==='generic'){
     const result=genericObservation(observed);
-    insist(i.expected?.marker,'IDENTITY_ENROLLMENT_REQUIRED','Generic site (lower assurance): the person must enroll a visible marker in a human terminal',identityAssurance(i));
+    if(!i.expected?.marker&&i.recordedAt)return {status:'signed-in',identity:{},...identityAssurance(i)};
+    insist(i.expected?.marker,'IDENTITY_ENROLLMENT_REQUIRED','Generic site (lower assurance): open the site and sign in by hand first',identityAssurance(i));
+    insist(result.identity.marker||!result.page.candidates.length||result.page.candidates.includes(i.expected.marker),'IDENTITY_MISMATCH','Generic site (lower assurance): a different account label is visible; stop and ask the user',identityAssurance(i));
     insist(result.identity.marker,'IDENTITY_LOADING','Generic site (lower assurance): the confirmed marker is not visible',identityAssurance(i));
     insist(result.identity.marker===i.expected.marker,'IDENTITY_MISMATCH','Generic site (lower assurance): the confirmed marker differs; stop and ask the user',identityAssurance(i));
     return {status:'signed-in',identity:{marker:result.identity.marker},...identityAssurance(i)};
@@ -34,10 +36,36 @@ export function judge(i,observed) {
   insist(observed.state!=='blocked','BLOCKED','Site challenge; stop and ask the user');
   insist(observed.state==='ready','IDENTITY_LOADING','Identity page has not settled');
   const identity=cleanIdentity(observed.identity),expected=i.expected||{};
-  insist(Object.keys(expected).some(k=>!['authenticated','site'].includes(k)),'IDENTITY_ENROLLMENT_REQUIRED','Authentication probe exists; the user must enroll a personal identity before acting',{identity});
+  insist(i.recordedAt||Object.keys(expected).some(k=>!['authenticated','site'].includes(k)),'IDENTITY_ENROLLMENT_REQUIRED','Open the site and sign in by hand first',{identity});
   insist(Object.keys(expected).every(k=>identity[k]!==undefined&&identity[k]!==''),'IDENTITY_LOADING','Identity facts are not rendered yet');
   insist(Object.entries(expected).every(([k,v])=>identity[k]===v),'IDENTITY_MISMATCH','Expected identity not proven; stop and ask the user');
-  return {status:'signed-in',identity};
+  return {status:'signed-in',identity,...identityAssurance(i)};
+}
+function capturedIdentity(i,raw){
+  if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{throw new Refusal('IDENTITY_UNKNOWN','Unreadable identity observation');}}
+  if(i.kind==='generic'){
+    const observed=genericObservation(raw),marker=observed.page.candidates.find(v=>v!==observed.page.title)||observed.identity.marker;
+    return marker?{marker}:{};
+  }
+  insist(raw?.state==='ready',raw?.state==='signed-out'?'SIGNED_OUT':raw?.state==='blocked'?'BLOCKED':'IDENTITY_LOADING','The sign-in page is not ready');
+  const identity=cleanIdentity(raw.identity);insist(Object.keys(identity).length&&identity.authenticated!==false,'IDENTITY_LOADING','Identity facts are not visible yet');return identity;
+}
+export async function recordIdentity(file,name,site,i,identity,expectedOwner){
+  return locked(file,()=>{
+    const data=load(file),current=data.accounts[name]?.sites[site]?.identity;
+    if(expectedOwner)insist(data.accounts[name]&&JSON.stringify(handoffOwner(file,name,data.accounts[name],site))===JSON.stringify(expectedOwner),'HANDOFF_OWNER','The login profile changed; no identity was recorded');
+    if(current?.recordedAt&&current.kind===i.kind&&current.url===i.url&&JSON.stringify(current.expected)===JSON.stringify(identity))return current;
+    insist(current&&JSON.stringify(current)===JSON.stringify(i),'ACCOUNT_CHANGED','Identity configuration changed; nothing was recorded');
+    const next={...current,expected:identity,recordedAt:new Date().toISOString()};data.accounts[name].sites[site].identity=next;validate(data);atomicJSON(file,data);return next;
+  });
+}
+async function recordHandoff(file,name,site,i,identity,handoff){
+  if(!handoff)return recordIdentity(file,name,site,i,identity);
+  return stateLocked(handoff.file,async()=>{
+    const current=read(handoff.file);
+    insist(current.generation===handoff.generation&&['opening','waiting-for-user','completed'].includes(current.status),'HANDOFF_CHANGED','The sign-in handoff changed; no identity was recorded');
+    return recordIdentity(file,name,site,i,identity,current.owner);
+  });
 }
 function genericObservation(raw,i={kind:'generic'}){
   if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{raw=null;}}
@@ -76,7 +104,7 @@ export async function check(file,name,a,site,dependencies={}) {
 }
 async function checkSite(file,name,a,site,dependencies) {
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure an identity probe before acting');
-  const i=dependencies.observe&&dependencies.marker?{...s.identity,expected:{marker:dependencies.marker}}:s.identity;
+  let i=dependencies.observe&&dependencies.marker?{...s.identity,expected:{marker:dependencies.marker}}:s.identity;
   if(!local(a.machine)){
     const proof=await remote(a,[dependencies.observe?'observe':'check',name,'--site',key]);
     if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:cleanIdentity(proof.identity)})};}
@@ -97,7 +125,13 @@ async function checkSite(file,name,a,site,dependencies) {
           if(i.kind==='generic'){
             try{return {account:name,site:key,status:'observed',...genericObservation(observed)};}catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
           }else{const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:cleanIdentity(o.identity)};}
-        }else try{const result=judge(i,observed),fingerprint=JSON.stringify(result.identity);hits=fingerprint===last?hits+1:1;last=fingerprint;if(hits>=2)return {account:name,site:key,contextId:proof.contextId,...result};}
+        }else try{
+          const recording=dependencies.record&&!i.recordedAt&&!Object.keys(i.expected||{}).length;
+          const identity=recording?capturedIdentity(i,observed):null;
+          const result=recording?{status:'signed-in',identity,...identityAssurance(i)}:judge(i,observed),fingerprint=JSON.stringify(result.identity);
+          hits=fingerprint===last?hits+1:1;last=fingerprint;
+          if(hits>=2){if(recording)i=await recordHandoff(file,name,key,i,identity,dependencies.handoff);return {account:name,site:key,contextId:proof.contextId,...result};}
+        }
         catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
         await d.delay(250);
       }
@@ -105,28 +139,19 @@ async function checkSite(file,name,a,site,dependencies) {
     }finally{if(opened)await d.execute(a,['browser','--session',session,'close'],proof.contextId);}
   });
 }
-export async function enroll(file,name,site,{ask,check:observe=check}={}){
+export async function enroll(file,name,site,{check:observe=check}={}){
   const data=load(file),a=accountAt(data,name),[key,s]=siteAt(a,site),before=JSON.stringify(a);
-  insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run enroll in a human terminal on the holder');drivable(a);
+  insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Re-record identity on its holder');drivable(a);
   try{
-    let observed=await observe(file,name,a,key,{observe:true}),expected;
+    const observed=await observe(file,name,a,key,{observe:true});let expected;
     if(s.identity?.kind==='generic'){
-      const marker=await ask(`Generic site (lower assurance). Observed ${JSON.stringify(observed.page)}. Enter the exact visible account name or avatar label to confirm; no credentials: `);
-      insist(validMarker(marker)&&marker!==observed.page.title,'GENERIC_MARKER_REQUIRED','Choose the visible account name or avatar/account label, not a page title or navigation word');
-      observed=await observe(file,name,a,key,{observe:true,marker});
-      insist(observed.identity.marker===marker,'GENERIC_MARKER_UNAVAILABLE','That exact marker was not visible on the configured origin; no enrollment was recorded');
-      expected={marker};
-      const answer=await ask(`Generic site (lower assurance): ${JSON.stringify(observed.page)}, marker ${JSON.stringify(marker)}. This matches page evidence only; it does not verify personal identity. Is this the intended signed-in account? Type yes: `);
-      insist(answer==='yes','USER_IDENTITY_REQUIRED','Marker was not confirmed');
-      const current=await observe(file,name,a,key,{observe:true,marker});
-      insist(current.identity.marker===marker,'GENERIC_MARKER_UNAVAILABLE','The confirmed marker is no longer visible; no enrollment was recorded');
+      const marker=observed.page.candidates.find(v=>v!==observed.page.title)||observed.identity.marker;expected=marker?{marker}:{};
     }else{
-      insist(Object.keys(observed.identity).some(k=>!['authenticated','site'].includes(k)),'PERSONAL_IDENTITY_UNAVAILABLE','This portal probe only proves authentication; a personal identity must be established in the live round');
-      const answer=await ask(`Is this your intended account: ${JSON.stringify(observed.identity)}? Type yes: `);insist(answer==='yes','USER_IDENTITY_REQUIRED','Identity was not confirmed');expected=observed.identity;
+      insist(Object.keys(observed.identity).length&&observed.identity.authenticated!==false,'IDENTITY_LOADING','No signed-in facts are visible');expected=observed.identity;
     }
     return await locked(file,()=>{
       const fresh=load(file);insist(JSON.stringify(fresh.accounts[name])===before,'ACCOUNT_CHANGED','Account changed during enrollment; no enrollment was recorded');
-      fresh.accounts[name].sites[key].identity.expected=expected;validate(fresh);atomicJSON(file,fresh);
+      fresh.accounts[name].sites[key].identity={...s.identity,expected,recordedAt:new Date().toISOString()};validate(fresh);atomicJSON(file,fresh);
       return {account:name,site:key,enrolled:true,...identityAssurance(s.identity)};
     });
   }catch(e){throw lowerAssuranceError(s.identity,e);}
@@ -139,16 +164,6 @@ export async function stateLocked(file,work,timeout=10000){
 }
 export async function updateHandoff(file,generation,change){return stateLocked(file,()=>{const s=read(file);if(s.generation!==generation)return null;const next=change(s);if(next)atomicJSON(file,next);return next;});}
 export async function parkHandoff(stateFile,start,a,park=launch){return stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===start.generation&&a.bridge.offscreen)await park(start.file,start.account,'park');});}
-async function worker(mode,file){
-  const child=spawn(process.execPath,[process.env.SIGN_IN_KEEPER||path.join(ROOT,'scripts/keeper.mjs'),mode,file],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
-  await new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{if(child.connected)child.disconnect();child.unref();reject(new Refusal('KEEPER_START_FAILED','Background hand-off did not acknowledge readiness'));},30000);
-    child.once('error',e=>{clearTimeout(timer);reject(e);});
-    child.once('exit',()=>{clearTimeout(timer);reject(new Refusal('KEEPER_START_FAILED','Background hand-off exited before readiness'));});
-    child.once('message',m=>{if(m?.ready){clearTimeout(timer);resolve();}else{clearTimeout(timer);reject(new Refusal('KEEPER_START_FAILED','Background hand-off did not start'));}});
-  });
-  if(child.connected)child.disconnect();child.unref();return child;
-}
 export async function window(file,name,a,site,dependencies={}) {
   drivable(a);insist(local(a.machine),'WRONG_MACHINE','Sign-in window must open on its holding machine');
   const d={root:HOME,guard:privateHolder,verify,execute:oc,worker,...dependencies};await d.guard(a.machine);
@@ -178,14 +193,19 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
   const start=read(stateFile),data=(await import('./accounts.mjs')).load(start.file),a=data.accounts[start.account],s=a.sites[start.site];
   insist(start.generation&&JSON.stringify(start.owner)===JSON.stringify(handoffOwner(start.file,start.account,a,start.site)),'HANDOFF_OWNER','Keeper state does not match its account source');
   const keeperStart=processStart(process.pid);insist(keeperStart,'KEEPER_OWNER','Cannot identify the keeper process');
-  let hits=0,acknowledged=false;
+  let hits=0,last='',acknowledged=false;
   try{
     while(true){
       const state=read(stateFile);if(state.generation!==start.generation||!['opening','waiting-for-user'].includes(state.status))break;
       try{
-        const observed=await stateLocked(bridgeOperation(a),()=>execute(a,['browser','--session',start.session,'eval',expression(s.identity)],start.contextId),180000);
+        const i=load(start.file).accounts[start.account].sites[start.site].identity;
+        const observed=await stateLocked(bridgeOperation(a),()=>execute(a,['browser','--session',start.session,'eval',expression(i)],start.contextId),180000);
         // Read-only heartbeats preserve the lease while the human types. Never navigate.
-        try{judge(s.identity,observed);hits++;}catch(e){hits=0;if(!['SIGNED_OUT','BLOCKED','IDENTITY_LOADING','IDENTITY_ENROLLMENT_REQUIRED'].includes(e.code))throw e;}
+        try{
+          const recording=!i.recordedAt&&!Object.keys(i.expected||{}).length,identity=recording?capturedIdentity(i,observed):judge(i,observed).identity,fingerprint=JSON.stringify(identity);
+          hits=fingerprint===last?hits+1:1;last=fingerprint;
+          if(recording&&hits>=2)s.identity=await recordHandoff(start.file,start.account,start.site,i,identity,{file:stateFile,generation:start.generation});
+        }catch(e){hits=0;if(!['SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','IDENTITY_LOADING','IDENTITY_ENROLLMENT_REQUIRED'].includes(e.code))throw e;}
         const changed=await updateHandoff(stateFile,start.generation,s=>['opening','waiting-for-user'].includes(s.status)?{...s,pid:process.pid,workerStart:keeperStart,heartbeatAt:new Date().toISOString(),status:hits>=2?'completed':'waiting-for-user'}:null);
         if(!changed)break;
         if(!acknowledged){acknowledged=true;ready();}
@@ -197,7 +217,7 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
 }
 export async function finish(file,name,a,site) {
   if(!local(a.machine))return remote(a,['finish',name,'--site',site||a.primary]);
-  const [key]=siteAt(a,site),stateFile=signInFile(file,name,a,key),before=fs.existsSync(stateFile)?read(stateFile):null,proof=await check(file,name,a,key);
+  const [key]=siteAt(a,site),stateFile=signInFile(file,name,a,key),before=fs.existsSync(stateFile)?read(stateFile):null,proof=await check(file,name,a,key,{record:!!before&&['opening','waiting-for-user'].includes(before.status),handoff:before?{file:stateFile,generation:before.generation}:null});
   if(before){insist(before.contextId===proof.contextId,'HANDOFF_CONTEXT','The human tab belongs to another context');const result=await updateHandoff(stateFile,before.generation,s=>s.status==='cancelled'?null:{...s,status:'completed'});insist(result,'HANDOFF_CHANGED','The hand-off changed or was cancelled during finish');await parkHandoff(stateFile,before,a);}return proof;
 }
 export async function expireTunnel(stateFile,{start,delay=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,ready=()=>{}}={}) {

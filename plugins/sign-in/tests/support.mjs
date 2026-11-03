@@ -30,7 +30,7 @@ if(process.env.FAIL){console.error('fake failed https://example.invalid/oauth?se
 if(args.includes('--version')){console.log('2.0.2');process.exit(0);}
 if(process.env.PRIVATE_FAILURE){console.error('client_secret=PRIVATE-FAKE-SECRET');process.exit(7);}
 let data={};
-if(process.argv[1].includes('launcher'))data={name:'work',port:Number(process.env.TEST_PORT),contextId:'ctx-work',verified:true};
+if(process.argv[1].includes('launcher')){const file=args[args.indexOf('--accounts')+1],name=args.at(-1),a=JSON.parse(fs.readFileSync(file)).accounts[name];data={name,port:a.bridge.port,contextId:'ctx-work',verified:true};}
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'check'"))data={account:'work',site:'handshake',status:'signed-in',identity:{profile:'https://school.joinhandshake.com/profiles/test-user'}};
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'bridge'"))data={name:'work',port:Number(process.env.TEST_PORT),contextId:'ctx-remote'};
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'window'"))data={account:'work',site:'handshake',status:'waiting-for-user',session:'login-remote'};

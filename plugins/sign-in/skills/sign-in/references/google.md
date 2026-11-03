@@ -101,8 +101,9 @@ Conflicting active projects refuse.
 
 # Console and private human leases
 
-First enroll the actual active Google email using the restricted probe at
-`https://myaccount.google.com/`. A chooser's identifiers or a signed-in menu do
+First open the Google login and let the person sign in. The hand-off records the
+actual active email using the restricted probe at `https://myaccount.google.com/`;
+it asks no identity confirmation. A chooser's identifiers or a signed-in menu do
 not prove the active account. Security Checkup is not itself a challenge. Missing,
 ambiguous or unsupported account controls refuse; current live DOM remains unverified.
 

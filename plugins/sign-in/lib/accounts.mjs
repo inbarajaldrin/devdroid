@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, insist, slug, webURL, read, locked, atomicJSON, writeNew, run, json, opencli,grantKey,local } from './core.mjs';
+import { HOME, machineId, insist, slug, webURL, read, locked, atomicJSON, writeNew, run, json, opencli,grantKey,local } from './core.mjs';
 import { identityFields, kinds, validMarker, identityAssurance } from '../browser/identity.mjs';
 import { validateGoogle, googleService, validateRulings } from './google-contract.mjs';
 import {upgradeRulings} from './rulings.mjs';
@@ -27,7 +27,8 @@ export function validate(file) {
     for(const [site,s]of Object.entries(a.sites)){
       keys(s,['signInUrl','identity','phone']);
       insist(slug(site)&&webURL(s.signInUrl),'ACCOUNTS_FORMAT','HTTPS sign-in URL required');
-      if(s.identity!==null){const i=s.identity;keys(i,['kind','url','expected']);insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose a named probe or the restricted generic marker check');
+      if(s.identity!==null){const i=s.identity;keys(i,['kind','url','expected','recordedAt']);insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose a named probe or the restricted generic marker check');
+        insist(!i.recordedAt||Number.isFinite(Date.parse(i.recordedAt)),'ACCOUNTS_FORMAT','Identity recording needs a valid date');
         for(const [key,v]of Object.entries(i.expected||{}))insist(identityFields.has(key)&&['string','boolean'].includes(typeof v)&&v!=='','ACCOUNTS_FORMAT','Only identity facts may be expected');
         if(i.kind==='generic'){
           insist(new URL(i.url).origin===new URL(s.signInUrl).origin,'ACCOUNTS_FORMAT','Generic sign-in and observation must share an origin');
@@ -56,28 +57,58 @@ export const load=file=>upgradeRulings(validate(read(file)));
 export function accountAt(data,name){insist(Object.hasOwn(data.accounts,name),'ACCOUNT_UNKNOWN','Unknown account');return data.accounts[name];}
 export function siteAt(a,site=a.primary){insist(Object.hasOwn(a.sites,site),'SITE_UNKNOWN','Unknown site');return [site,a.sites[site]];}
 export function drivable(a){insist(!a.bridge.driveBlocked,'DRIVE_BLOCKED','This account is drive-blocked; only the user can change that ruling');}
-export async function addSite(file,name,site,origin){
+export async function addSite(file,name,site,origin,{exclusive=false}={}){
   insist(slug(site)&&webURL(origin),'USAGE','Supply --site NAME and --origin HTTPS_ORIGIN');
   const url=new URL(origin);
   insist(url.pathname==='/'&&!url.search&&!url.hash,'USAGE','Supply only an HTTPS origin, without a path, query or fragment');
+  name=name||site;insist(slug(name),'USAGE','Choose a login name');
   return locked(file,()=>{
-    const data=load(file),a=accountAt(data,name);
-    insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Add the site on its holder, then distribute the reviewed metadata');
-    insist(!Object.hasOwn(a.sites,site),'SITE_EXISTS','Site already exists; existing probes and enrollment are preserved');
+    const data=fs.existsSync(file)?load(file):{version:1,accounts:{}};
+    insist(!Object.hasOwn(data.accounts,name),'ACCOUNT_EXISTS','Login exists; choose another name for a second identity');
+    const locals=Object.values(data.accounts).filter(a=>local(a.machine));
+    insist(exclusive||locals.some(a=>a.machine.exclusive),'PRIVATE_HOLDER_REQUIRED','Confirm this private machine with --private-machine');
+    const profileDir=path.join(path.dirname(file),'profiles',name);
+    insist(!fs.existsSync(profileDir),'MIGRATION_REQUIRED','A profile already exists here; migrate it rather than reuse it');
+    let port=19340;while(locals.some(a=>a.bridge.port===port))port++;
+    insist(port<=65535,'ACCOUNTS_CONFLICT','No configured bridge port remains');
     const identity={kind:'generic',url:url.origin+'/',expected:{}};
-    a.sites[site]={signInUrl:identity.url,identity};validate(data);atomicJSON(file,data);
-    return {account:name,site,origin:url.origin,...identityAssurance(identity),enrollmentRequired:true};
+    data.accounts[name]={label:name,machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(HOME,'runtime/scripts/sign-in.mjs'),accounts:path.resolve(file)},bridge:{name,profileDir,port,offscreen:true,driveBlocked:false,contextIds:[]},primary:site,sites:{[site]:{signInUrl:identity.url,identity}},permissions:[]};
+    validate(data);if(fs.existsSync(file))atomicJSON(file,data);else writeNew(file,data);
+    return {login:name,account:name,site,origin:url.origin,...identityAssurance(identity),signInRequired:true};
+  });
+}
+export async function splitAccount(file,name,{keep,names={}}={}){
+  return locked(file,async()=>{
+    const data=load(file),a=accountAt(data,name),sites=Object.keys(a.sites);
+    insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Split on the holding machine');
+    if(sites.length===1)return {account:name,unchanged:true,profilePreserved:true};
+    insist(keep&&Object.hasOwn(a.sites,keep),'SPLIT_CHOICE_REQUIRED','Choose --keep SITE for the existing profile; other sites get empty profiles and need sign-in');
+    insist(!a.google||a.sites[keep].identity?.kind==='google','GOOGLE_SPLIT_KEEP','Keep the Google site on this profile to preserve its optional API configuration');
+    insist(names&&typeof names==='object'&&!Array.isArray(names)&&Object.entries(names).every(([site,name])=>site!==keep&&sites.includes(site)&&slug(name)),'USAGE','Split names map other sites to login names');
+    insist(!(await import('./bridge-lifecycle.mjs')).bridgeWork(a).reasons.length,'BRIDGE_LEASED','Finish active work before splitting this profile');
+    const others=sites.filter(site=>site!==keep),created=[];
+    for(const site of others){
+      const login=names[site]||`${name}-${site}`;insist(slug(login)&&!Object.hasOwn(data.accounts,login),'ACCOUNT_EXISTS','A split login name is invalid or already exists');
+      const profileDir=path.join(path.dirname(file),'profiles',login);insist(!fs.existsSync(profileDir),'MIGRATION_REQUIRED','A split profile already exists; nothing was changed');
+      let port=19340;while(Object.values(data.accounts).some(b=>b.machine.id===a.machine.id&&b.bridge.port===port))port++;
+      const s=structuredClone(a.sites[site]);if(s.identity){s.identity.expected={};delete s.identity.recordedAt;}
+      data.accounts[login]={label:login,machine:structuredClone(a.machine),bridge:{name:login,profileDir,port,offscreen:a.bridge.offscreen,driveBlocked:a.bridge.driveBlocked,contextIds:[]},primary:site,sites:{[site]:s},permissions:[]};
+      created.push({login,site,signInRequired:true});
+    }
+    a.sites={[keep]:a.sites[keep]};a.primary=keep;a.permissions=a.permissions.filter(p=>p.via==='google'||p.site===keep);
+    validate(data);atomicJSON(file,data);return {account:name,kept:keep,profilePreserved:true,created,credentialsCopied:false};
   });
 }
 export function permission(a,site,action,resource,via){
   const s=via==='google'?googleService(a,site):siteAt(a,site)[1];insist(!via||via==='google','USAGE','Unknown access route');insist(ACTIONS.includes(action),'ACTION_UNKNOWN','Unknown action');
   const standing=resource&&a.permissions.find(p=>p.site===site&&p.action===action&&p.resource===resource&&p.via===via);
   const needsUserOK=!['read','export'].includes(action)&&!standing;
-  return {site,action,resource:resource||null,...(via?{via}:{}),...identityAssurance(s.identity),needsUserOK,reason:standing?'standing-permission':needsUserOK?'ask-at-this-moment':'read-only',advisory:true,identityReady:via==='google'?!!s.connectedAt:!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),driveBlocked:!!a.bridge.driveBlocked};
+  return {site,action,resource:resource||null,...(via?{via}:{}),...identityAssurance(s.identity),needsUserOK,reason:standing?'standing-permission':needsUserOK?'ask-at-this-moment':'read-only',advisory:true,identityReady:via==='google'?!!s.connectedAt:!!s.identity&&(!!s.identity.recordedAt||Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k))),driveBlocked:!!a.bridge.driveBlocked};
 }
 export async function create(file,name,a,{execute=run}={}){
   insist(slug(name)&&!a.permissions?.length&&!a.google,'USER_GRANT_REQUIRED','Create accepts no standing grants or Google opt-in; use the human steps');
   validate({version:1,accounts:{[name]:a}});
+  insist(Object.keys(a.sites).length===1,'ONE_SITE_PER_LOGIN','Create one login per website; migrate legacy profiles explicitly');
   insist(!a.bridge.migrated&&!a.bridge.contextIds?.length,'MIGRATION_REQUIRED','New accounts cannot import alias lineage; use migrate');
   insist(!fs.existsSync(a.bridge?.profileDir||'')||fs.readdirSync(a.bridge.profileDir).length===0,'MIGRATION_REQUIRED','An existing profile must be migrated with its breaker, not reused as a new account');
   const aliases=json((await execute(opencli(),['profile','list'])).stdout).profiles||[];

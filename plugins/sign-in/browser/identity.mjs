@@ -2,7 +2,7 @@
 export const oauthOutcome = `(() => {const code=new URL(location.href).searchParams.get('error');if(['admin_policy_enforced','org_internal'].includes(code))return code;const text=(document.body?.innerText||'').slice(0,6000);return /admin_policy_enforced|org_internal|blocked by.*administrator/i.test(text)?'admin_policy_enforced':'pending';})()`;
 export const identityFields = new Set(['profile', 'name', 'public-id', 'account-id', 'channel-id', 'channel', 'username', 'authenticated', 'site', 'marker']);
 export const kinds = new Set(['handshake', 'youtube', 'linkedin', 'indeed', 'workday', 'meta', 'amazon-jobs', 'instagram', 'tiktok', 'google', 'generic']);
-export const identityAssurance = i => i?.kind==='generic' ? {assurance:'generic-lower',personalIdentityVerified:false} : {};
+export const identityAssurance = i => i?.kind==='generic' ? {assurance:'generic-lower',personalIdentityVerified:false} : i?.recordedAt&&!Object.keys(i.expected||{}).some(k=>!['authenticated','site'].includes(k)) ? {assurance:'authentication-only',personalIdentityVerified:false} : {};
 export const validMarker = value => typeof value==='string' && value===value.trim() && value.length>0 && value.length<=200 && !/[\x00-\x1f\x7f]/.test(value) && !/^(?:menu|settings|home|log ?out|sign out|log ?in|sign in|sign up)$/i.test(value);
 
 // Fixed DOM observation only: no forms, storage, globals, requests or site selectors.
@@ -23,7 +23,8 @@ function genericPage(origin, marker) {
   const controls=[...document.querySelectorAll('button, a, [role="button"], [aria-label], img[alt]')].filter(el=>!['INPUT','TEXTAREA','SELECT'].includes(el.tagName)&&visible(el));
   const labels=el=>[el.getAttribute('aria-label'),el.getAttribute('title'),el.tagName==='IMG'?el.getAttribute('alt'):el.innerText].map(normal).filter(v=>v&&v.length<=200);
   if(controls.some(el=>labels(el).some(v=>/^(?:log ?in|sign in|sign up|register|join now)(?:\s+(?:to|with)\b.*)?$/i.test(v))))return empty('signed-out');
-  const candidates=[...new Set(controls.filter(el=>/account|profile|avatar|user/i.test(labels(el).join(' '))||el.tagName==='IMG'||el.querySelector('img')).flatMap(labels))].filter(v=>!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).slice(0,12);
+  const accountLabel=/\b(?:account|profile|avatar|user)\b/i;
+  const candidates=[...new Set(controls.filter(el=>accountLabel.test(labels(el).join(' '))||['BUTTON'].includes(el.tagName)&&el.querySelector('img')||el.getAttribute('role')==='button'&&el.querySelector('img')).flatMap(el=>[...labels(el),normal(el.querySelector('img')?.getAttribute?.('alt'))]))].filter(v=>v&&v.length<=200&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>Number(accountLabel.test(a))-Number(accountLabel.test(b))).slice(0,12);
   let found=false;
   if(marker){
     found=controls.some(el=>labels(el).includes(marker));

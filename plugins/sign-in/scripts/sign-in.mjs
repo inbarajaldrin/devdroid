@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { insist, read, local, machineId, atomicJSON, locked, safeMessage,processStart } from '../lib/core.mjs';
-import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant,addSite } from '../lib/accounts.mjs';
-import { check, open, bridge, window, propose, drive, finish, launch, signInFile,updateHandoff,parkHandoff,handoffOwner,enroll } from '../lib/sign-in.mjs';
+import { insist, read, local, machineId, atomicJSON, locked, safeMessage,processStart,assertReadable } from '../lib/core.mjs';
+import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant,addSite,splitAccount,drivable } from '../lib/accounts.mjs';
+import { check, open, bridge, window, propose, drive, finish, launch, signInFile,updateHandoff,parkHandoff,handoffOwner,enroll,readCommand } from '../lib/sign-in.mjs';
+import {withBridge} from '../lib/bridge-lifecycle.mjs';
 import {identityAssurance} from '../browser/identity.mjs';
 import { migrate } from '../lib/migrate.mjs';
 import { setupInterview,scopeDenied } from '../lib/google-contract.mjs';
@@ -17,11 +18,12 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
     open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only]
   bridge|show|park|wake|bridge-down ACCOUNT
-  drive ACCOUNT --site SITE -- browser --session TASK COMMAND ...
+  drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
   create ACCOUNT --from ACCOUNT_JSON
-  add-site ACCOUNT --site SITE --origin HTTPS_ORIGIN
+  add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
+  split ACCOUNT --keep SITE [--names JSON_FILE]
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE (human terminal)
-  enroll ACCOUNT --site SITE (human terminal)
+  enroll LOGIN [--site SITE] (optional: re-record observable identity, no questions)
   propose ACCOUNT [--site SITE] [--via google]
   permission ACCOUNT --site SITE --action ACTION [--resource EXACT_RESOURCE] [--via google]
   setup [--sites WORDS|none|ask] [--google yes|no|ask] [--accounts-from FILE]
@@ -52,7 +54,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only']],bridge:[1,[]],window:[1,['site']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],park:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[1,['site','origin']],grant:[1,['site','action','resource','via']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
+    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
@@ -61,15 +63,15 @@ export function parse(argv){
     if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
-  insist(values.length===count,'USAGE',HELP);
+  insist(count===-1?values.length<=1:values.length===count,'USAGE',HELP);
   if(cmd==='google'){
     const allowedRoutes={explain:[], 'opt-in':[],project:['project','client-file'],console:['step','api','field','value','click','expect','finish'],connect:['service','api','scope','replace-scope'],check:['service','expect'],read:['service','expect'],change:['email','client-file','block'],revoke:['service','scope','action','resource'],metadata:[],sync:[]};
     insist(Object.hasOwn(allowedRoutes,values[0])&&Object.keys(options).every(k=>allowedRoutes[values[0]].includes(k))&&(!rest.length||values[0]==='read'),'USAGE','Unknown Google route or option');
   }
   return {cmd,file:accountsPath(file),name:cmd==='google'?values[1]:values[0],route:cmd==='google'?values[0]:undefined,options,onHolder,rest};
 }
-async function human(work){insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Only the user grants or enrolls identity in a human terminal');const terminal=createInterface({input:process.stdin,output:process.stdout});try{return await work(prompt=>terminal.question(prompt));}finally{terminal.close();}}
-export async function main(argv){
+async function human(work){insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','This permission or Google consent step belongs to the person in their terminal');const terminal=createInterface({input:process.stdin,output:process.stdout});try{return await work(prompt=>terminal.question(prompt));}finally{terminal.close();}}
+async function dispatch(argv){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return {usage:HELP};
   const {cmd,file,name,route,options:o,onHolder,rest}=parse(argv);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
@@ -88,7 +90,7 @@ export async function main(argv){
     return (await import('../lib/setup.mjs')).doctor(file);
   }
   if(cmd==='google'&&route==='explain')return (await import('../lib/google.mjs')).explanation;
-  if(cmd==='accounts-upgrade')return locked(file,()=>{const data=load(file);atomicJSON(file,data);return {upgraded:true,accounts:Object.keys(data.accounts),rulingsSaved:true};});
+  if(cmd==='accounts-upgrade')return locked(file,()=>{const data=load(file);atomicJSON(file,data);return {upgraded:true,accounts:Object.keys(data.accounts),rulingsSaved:true,profilesMoved:false,needsSplit:Object.entries(data.accounts).filter(([,a])=>Object.keys(a.sites).length>1).map(([account])=>({account,command:`split ${account} --keep SITE`}))};});
   if(cmd==='ruling'&&!o.value&&!o.remove&&fs.existsSync(file)){const records=load(file).rulings;if(Object.hasOwn(records,name))return {ruling:name,record:records[name]};}
   if(cmd==='ruling')return human(async ask=>{
     const parts=name.split('.'),d=fs.existsSync(file)?load(file):null;
@@ -99,10 +101,12 @@ export async function main(argv){
     return {ruling:name,record:await remember(file,name,value)};
   });
   if(cmd==='create'){insist(o.from,'USAGE','Supply --from');return create(file,name,read(path.resolve(o.from)));}
-  if(cmd==='add-site')return addSite(file,name,o.site,o.origin);
+  if(cmd==='add-site')return addSite(file,name,o.site,o.origin,{exclusive:!!o['private-machine']});
+  if(cmd==='split')return splitAccount(file,name,{keep:o.keep,names:o.names?read(path.resolve(o.names)):{}});
   const data=load(file);
-  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,probeKind:s.identity?.kind||null,...identityAssurance(s.identity),identityEnrolled:s.identity?.kind!=='generic'&&!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),...(s.identity?.kind==='generic'?{markerEnrolled:!!s.identity.expected?.marker}:{})})),...(a.google?{google:{person:a.google.person,identity:a.google.expectedEmail,project:a.google.project,services:a.google.services}}:{}),permissions:a.permissions}));
-  if(cmd==='overview'||cmd==='bridge-up-all')return (await import('../browser/ext-bridge.mjs')).command(file,cmd==='overview'?'state':cmd);
+  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,legacyMultiSite:Object.keys(a.sites).length>1,...(Object.keys(a.sites).length>1?{splitCommand:`split ${account} --keep SITE`}:{}),sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,probeKind:s.identity?.kind||null,...identityAssurance(s.identity),identityRecorded:!!s.identity?.recordedAt,identityEnrolled:s.identity?.kind!=='generic'&&!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),...(s.identity?.kind==='generic'?{markerEnrolled:!!s.identity.expected?.marker}:{})})),...(a.google?{google:{person:a.google.person,identity:a.google.expectedEmail,project:a.google.project,services:a.google.services}}:{}),permissions:a.permissions}));
+  if(cmd==='overview')return (await import('../browser/ext-bridge.mjs')).command(file,'state');
+  if(cmd==='bridge-up-all'){const result=[];for(const [login,a]of Object.entries(data.accounts))if(local(a.machine))result.push(await main(['--accounts',file,'bridge',login]));return result;}
   const a=accountAt(data,name);insist(!onHolder||(local(a.machine)&&machineId()===onHolder),'WRONG_MACHINE','Delegated command reached the wrong stable machine; correct SSH routing');
   if(cmd==='google'){
     const g=await import('../lib/google.mjs');
@@ -137,7 +141,7 @@ export async function main(argv){
   }
   if(cmd==='grant'){insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run grant in a human terminal on the holder');return human(ask=>grant(file,name,{...o,ask,prove:async()=>o.via==='google'?(await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site):check(file,name,a,o.site)}));}
   if(cmd==='revoke')return human(async()=>{insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
-  if(cmd==='enroll'){insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run enroll in a human terminal on the holder');return human(ask=>enroll(file,name,o.site,{ask}));}
+  if(cmd==='enroll')return enroll(file,name,o.site);
   if(cmd==='propose'){insist(!o.via||o.via==='google','USAGE','Unknown access route');const proposals=await import('../lib/sign-in.mjs');if(data.rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return proposals.instructionProposal(name,o.site||a.primary,{},data.rulings);if(o.via==='google'){const proof=await (await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site);return proposals.instructionProposal(name,o.site,proof,data.rulings);}return propose(file,name,a,o.site);}
   if(cmd==='permission'){
     insist(o.site&&o.action,'USAGE','Supply --site and --action');
@@ -146,5 +150,28 @@ export async function main(argv){
     if(o.via==='google'){const rule=data.rulings[`service.${name}.${o.site}`],scopes=data.rulings[`scope.${name}.${o.site}`],blocked=data.rulings[`blocked.${name}`]?.value;const denied=rule?.value==='no'||['admin','unknown'].includes(blocked)||scopeDenied(scopes,a.google?.services[o.site]?.scopes||[]);if(denied)return {account:name,allowed:false,needsUserOK:true,ask:false,reason:'google-service-disabled',advisory:true};if(rule?.value==='ask'||data.rulings['setup.google']?.value==='ask'||scopes?.value==='ask'||!rule)return {account:name,allowed:false,needsUserOK:true,ask:true,reason:'google-human-choice-required',advisory:true};}
     return {account:name,...permission(a,o.site,o.action,o.resource,o.via)};
   }
+}
+export async function main(argv,dependencies={}){
+  if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv);
+  const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
+  const managed=['check','observe','open','window','finish','enroll','drive','bridge','show','park','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
+  if(!managed)return dispatch(argv);
+  insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
+  const a=accountAt(load(file),name);
+  if(['grant','propose'].includes(cmd)&&o.via==='google')return dispatch(argv);
+  if(cmd==='propose'&&load(file).rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return dispatch(argv);
+  if(!local(a.machine))return dispatch(argv);
+  if(!['bridge','show','park','wake'].includes(cmd))drivable(a);
+  if(['check','observe','open','window','finish','enroll','drive','cancel-sign-in'].includes(cmd))siteAt(a,o.site);
+  if(cmd==='drive'){
+    const s=siteAt(a,o.site)[1];insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');
+    const command=readCommand(rest,s);assertReadable(a,command[2]);
+    insist(!o.policy||o.policy==='private-pages-v1','PAGE_POLICY_MISMATCH','Unsupported private-page policy');
+  }
+  // Human-only Google gates refuse before any startup.
+  if(cmd==='google'&&(route==='connect'||o.finish))insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Google consent and private handoff completion belong to the person');
+  if(cmd==='grant')insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Only the person grants standing permission');
+  if(cmd==='open'&&o.device==='phone')return dispatch(argv);
+  return (dependencies.withBridge||withBridge)(file,name,a,cmd==='google'?`google-${route}`:cmd,()=>dispatch(argv));
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).then(data=>console.log(JSON.stringify({ok:true,data:process.argv.includes('--on-holder')?{holdingMachine:machineId(),result:data}:data},null,2))).catch(e=>{console.error(JSON.stringify({ok:false,code:e.code||'SIGN_IN_FAILED',error:safeMessage(e.message),...(e.detail?{detail:e.detail}:{})},null,2));process.exitCode=1;});

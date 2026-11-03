@@ -10,9 +10,9 @@ import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
 import { compatible, privateHolder } from '../lib/daemon.mjs';
 import { browserCDP, ensureExtension, extensionContext } from './opencli-bridge.mjs';
 import { binary, pins } from './settings.mjs';
+import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 
-// Account browsers adopt by exact profile. There is deliberately no stop, restart,
-// cookie-transfer or session-scrubbing operation at this entrance.
+// Login browsers adopt by exact profile; only positively owned processes may stop.
 export async function profilePid(profileDir, execute = run, expectedPort) {
   const { stdout } = await execute('ps', ['-ww', '-axo', 'pid=,command=']);
   for (const line of stdout.split('\n')) {
@@ -153,24 +153,35 @@ export async function up(name, b, dependencies = {}) {
   if(b.offscreen)await d.park(b.port);
   return { name, pid, launched, adopted: !launched, contextId, port: b.port, ...woke };
 }
-export async function command(accountsFile, cmd, name) {
+export async function command(accountsFile, cmd, name, {leaseLocked=false}={}) {
   const data = load(accountsFile);
   const pairs = Object.entries(data.accounts);
   const entry = pairs.find(([account]) => account === name);
-  if(cmd==='bridge-up-all'){const result=[];for(const [key,a]of pairs)if(local(a.machine))result.push(await command(accountsFile,'bridge-up',key));return result;}
-  if (cmd === 'list' || cmd === 'state') return Promise.all(pairs.map(async ([account, a]) => ({ account, ...a.bridge, machine: a.machine.id, local: local(a.machine), pid: local(a.machine) ? await profilePid(a.bridge.profileDir) : null })));
+  if(cmd==='bridge-up-all'){const result=[];for(const [key,a]of pairs)if(local(a.machine))result.push(await (await import('../scripts/sign-in.mjs')).main(['--accounts',accountsFile,'bridge',key]));return result;}
+  if (cmd === 'list' || cmd === 'state') return Promise.all(pairs.map(async ([account, a]) => ({ account, ...a.bridge, machine: a.machine.id, local: local(a.machine), pid: local(a.machine) ? await profilePid(a.bridge.profileDir) : null,...(local(a.machine)?{work:bridgeWork(a)}:{}) })));
   insist(entry, 'BRIDGE_UNKNOWN', `Unknown bridge: ${name}`);
   const [, a] = entry;
   insist(local(a.machine), 'WRONG_MACHINE', 'Run the launcher on the holding machine');
-  if (cmd === 'verify') return verifyBridge(a.bridge);
-  if (cmd === 'bridge-up') {await privateHolder(a.machine);return locked(path.join(HOME, 'locks', a.bridge.name), async()=>{const result=await up(a.bridge.name,a.bridge);await recordContext(accountsFile,name,result.contextId);return result;});}
+  if (cmd === 'verify') {await compatible();return verifyBridge(a.bridge);}
+  if (cmd === 'bridge-up') {await privateHolder(a.machine);return locked(path.join(HOME, 'locks', a.bridge.name), async()=>{
+    const result=await up(a.bridge.name,a.bridge);
+    // A verified adoption enters this login's managed lifecycle too. Preserve the
+    // exact PID/start/profile proof; an arbitrary browser can never be claimed.
+    if(result.adopted){const start=processStart(result.pid);insist(start&&await profilePid(a.bridge.profileDir,run,a.bridge.port)===result.pid,'BRIDGE_OWNERSHIP_UNKNOWN','Adopted bridge could not be positively identified');atomicJSON(path.join(HOME,'owned',name+'.json'),{pid:result.pid,start,profile:a.bridge.profileDir,port:a.bridge.port});}
+    await recordContext(accountsFile,name,result.contextId);return result;
+  });}
   if (cmd === 'show') return show(a.bridge.port);
   if (cmd === 'park') return park(a.bridge.port);
   if (cmd === 'wake') {const result=await wake(a.bridge.port);if(a.bridge.offscreen)await park(a.bridge.port);return result;}
   if(cmd==='bridge-down'){
-    const owned=read(path.join(HOME,'owned',name+'.json')),pid=await profilePid(a.bridge.profileDir,run,a.bridge.port);
-    insist(pid===owned.pid&&owned.start&&processStart(pid)===owned.start&&owned.profile===a.bridge.profileDir,'EXTERNAL_BRIDGE','Only a browser launched by this plugin may be stopped; adopted bridges are protected');
+    const close=async()=>{
+    insist(!bridgeWork(a).reasons.length,'BRIDGE_LEASED','Another operation or human handoff holds this bridge');
+    const pid=await profilePid(a.bridge.profileDir,run,a.bridge.port);if(!pid)return {name,closed:false,alreadyStopped:true};
+    const receipt=path.join(HOME,'owned',name+'.json');insist(fs.existsSync(receipt),'EXTERNAL_BRIDGE','Only a positively registered login browser may stop');
+    const owned=read(receipt);
+    insist(pid===owned.pid&&owned.start&&processStart(pid)===owned.start&&owned.profile===a.bridge.profileDir&&owned.port===a.bridge.port,'EXTERNAL_BRIDGE','The login process is not positively owned; no browser was stopped');
     await browserCDP(a.bridge.port,send=>send('Browser.close'));return {name,closed:true};
+    };return leaseLocked?close():locked(lifecycleFile(a),close);
   }
   throw new Error('Use bridge-up ACCOUNT, verify ACCOUNT, show ACCOUNT, wake ACCOUNT, list, state or serve');
 }
@@ -188,7 +199,9 @@ export function control(socket, accountsFile, execute = command) {
         if (req.cmd === 'list') return socket.end(JSON.stringify({ ok: true, data: Object.keys(load(accountsFile).accounts).flatMap(name => ['up', 'show','park'].map(action => ({ id: `bridge.${name}.${action}`, type: 'action' }))) }) + '\n');
         const id = req.id?.match(/^bridge\.([a-z][a-z0-9-]*)\.(up|show|park)$/);
         const data = req.cmd === 'state' ? await execute(accountsFile, 'state')
-          : req.cmd === 'invoke' && id ? await execute(accountsFile, id[2] === 'up' ? 'bridge-up' : id[2], id[1]) : null;
+          : req.cmd === 'invoke' && id ? execute===command
+            ? await (await import('../scripts/sign-in.mjs')).main(['--accounts',accountsFile,id[2]==='up'?'bridge':id[2],id[1]])
+            : await execute(accountsFile, id[2] === 'up' ? 'bridge-up' : id[2], id[1]) : null;
         insist(data, 'CONTROL_COMMAND', 'Use list, state or invoke bridge.NAME.up|show');
         socket.end(JSON.stringify({ ok: true, data }) + '\n');
       } catch (e) { socket.end(JSON.stringify({ ok: false, code: e.code || 'LAUNCHER_FAILED', error: e.message }) + '\n'); }
