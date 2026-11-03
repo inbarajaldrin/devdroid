@@ -25,29 +25,29 @@
       "version": "0.1.0"
     },
     {
-      "name": "meta-builders",
-      "source": "./plugins/meta-builders",
-      "description": "Methodology skills for contributors building more devdroid stuff — onboarding skills/plugins/commands through the incubation cycle, scaffolding docs-wrapper skills.",
+      "name": "dev-tools",
+      "source": "./plugins/dev-tools",
+      "description": "Tools for building with agents: review a change as a GitHub-style diff (difit), catch stale claims before a commit (gitpass), take a detour mid-task (timetravel), the discipline for building with agents (building-rules) and a builder for live-documentation skills (live-fetch-skill-builder).",
       "category": "development",
       "tags": [
-        "meta",
-        "incubation",
-        "skill-building",
-        "plugin-building",
-        "contributor"
+        "development",
+        "diff-review",
+        "commit-review",
+        "detour",
+        "skill-building"
       ],
       "version": "0.1.0"
     },
     {
-      "name": "custom",
-      "source": "./plugins/custom",
-      "description": "Curated everyday skills — detour-with-handoff (timetravel), pre-commit truth review (gitpass), browser diff review (difit), AirDrop from the command line (airdrop) and background window capture (capture-window).",
-      "category": "patterns",
+      "name": "utils",
+      "source": "./plugins/utils",
+      "description": "Everyday utilities: send a file to a nearby Apple device with AirDrop (airdrop) and see or film an app's window without taking your screen (capture-window).",
+      "category": "productivity",
       "tags": [
-        "patterns",
-        "timetravel",
-        "behavioral",
-        "agent-control"
+        "airdrop",
+        "screenshot",
+        "window-capture",
+        "recording"
       ],
       "version": "0.1.0"
     },

@@ -11,4 +11,4 @@ Before opening a pull request:
 5. Put no personal data, hostnames or private paths in anything committed.
 6. Code kept from another project carries its license and notice, and gets an entry in `NOTICES.md`.
 
-The working rules for building here are in `plugins/meta-builders/skills/building-rules/SKILL.md`.
+The working rules for building here are in `plugins/dev-tools/skills/building-rules/SKILL.md`.

@@ -4,14 +4,17 @@ Everyday skills for Claude Code and Codex. Agents talk to each other, find what 
 
 ## Install
 
-In Claude Code:
+In Claude Code, add the marketplace once, then install the plugins you want. Each plugin brings the skills listed after it:
 
 ```text
 /plugin marketplace add inbarajaldrin/devdroid
-/plugin install session-tools@devdroid
-/plugin install docs@devdroid
-/plugin install custom@devdroid
-/plugin install meta-builders@devdroid
+/plugin install session-tools@devdroid    # /ask /browse-chat-history /fork-session /handoff /continue-from-handoff
+/plugin install text@devdroid             # /text
+/plugin install sign-in@devdroid          # /sign-in
+/plugin install career@devdroid           # /jobs
+/plugin install docs@devdroid             # /apple-docs /windows-docs
+/plugin install dev-tools@devdroid        # /difit /gitpass /timetravel /building-rules /live-fetch-skill-builder
+/plugin install utils@devdroid            # /airdrop /capture-window
 ```
 
 Or pick skills one at a time, for Claude Code, Codex, Cursor and others, with Vercel's skills CLI:
@@ -20,7 +23,7 @@ Or pick skills one at a time, for Claude Code, Codex, Cursor and others, with Ve
 npx skills add inbarajaldrin/devdroid
 ```
 
-## Skills
+## Plugins and their skills
 
 **session-tools**
 
@@ -32,6 +35,24 @@ npx skills add inbarajaldrin/devdroid
 | `handoff` | Write a note so a fresh agent can pick up the work |
 | `continue-from-handoff` | Resume from the latest handoff note |
 
+**text**
+
+| Skill | What it does |
+|---|---|
+| `text` | WhatsApp for agents: messages reach the right Claude or Codex agent, with rules per chat for who answers and how |
+
+**sign-in**
+
+| Skill | What it does |
+|---|---|
+| `sign-in` | A separate browser, signed in once to the sites you pick, that other skills use without seeing passwords |
+
+**career**
+
+| Skill | What it does |
+|---|---|
+| `jobs` | A personal job search: scan companies, fill one application at a time, you approve every submit, tracked in a local website and iPhone app |
+
 **docs**
 
 | Skill | What it does |
@@ -39,22 +60,22 @@ npx skills add inbarajaldrin/devdroid
 | `apple-docs` | Fetch Apple's current developer docs instead of answering from memory |
 | `windows-docs` | Fetch Microsoft's current Windows developer docs instead of answering from memory |
 
-**custom**
+**dev-tools**
 
 | Skill | What it does |
 |---|---|
-| `capture-window` | See or film an app's window without taking your screen |
 | `difit` | Show a change as a GitHub-style diff in your browser and collect your comments |
 | `gitpass` | Catch stale claims and leftover process notes before a commit |
-| `airdrop` | Send a file from a Mac to a nearby Apple device |
 | `timetravel` | Take a detour mid-task, then hand back only the outcome |
+| `building-rules` | The discipline for building and porting software with agents |
+| `live-fetch-skill-builder` | Turn a website into a skill that reads it live |
 
-**meta-builders**
+**utils**
 
 | Skill | What it does |
 |---|---|
-| `building-rules` | The discipline for building and porting software with agents |
-| `live-fetch-skill-builder` | Turn a website into a skill that reads it live |
+| `airdrop` | Send a file from a Mac to a nearby Apple device |
+| `capture-window` | See or film an app's window without taking your screen |
 
 ## What each skill needs
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
-  "name": "custom",
+  "name": "utils",
   "version": "0.1.0",
-  "description": "Curated everyday skills — detour-with-handoff (timetravel), pre-commit truth review (gitpass), browser diff review (difit), AirDrop from the command line (airdrop) and background window capture (capture-window).",
+  "description": "Everyday utilities: send a file to a nearby Apple device with AirDrop (airdrop) and see or film an app's window without taking your screen (capture-window).",
   "author": {
     "name": "Aldrin Inbaraj"
   },

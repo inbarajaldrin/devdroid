@@ -28,7 +28,7 @@ continue from; suggested skills; reference artifacts instead of copying them; re
 and changes where it is saved and what it must capture.
 **Used in:**
 - `plugins/session-tools/skills/handoff/`
-- `plugins/meta-builders/skills/building-rules/`: ideas only, reworded, from `skills/engineering/codebase-design` (deep modules: the interface is everything a caller must know, depth, seams, and the interface as the test surface). No text copied.
+- `plugins/dev-tools/skills/building-rules/`: ideas only, reworded, from `skills/engineering/codebase-design` (deep modules: the interface is everything a caller must know, depth, seams, and the interface as the test surface). No text copied.
 - `plugins/session-tools/skills/continue-from-handoff/` (devdroid's own companion that reads handoffs back)
 
 ---
@@ -64,4 +64,4 @@ When a plugin imports, copies, or adapts code from an upstream project:
 **License:** MIT
 **Scope:** Ideas only, reworded. Its ladder for the smallest complete diff (whether it needs to exist, what already does it, then the smallest change) shaped one paragraph. No text or code copied.
 **Used in:**
-- `plugins/meta-builders/skills/building-rules/`
+- `plugins/dev-tools/skills/building-rules/`
