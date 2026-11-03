@@ -17,7 +17,16 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 /plugin install utils@devdroid            # /airdrop /capture-window
 ```
 
-Or pick skills one at a time, for Claude Code, Codex, Cursor and others, with Vercel's skills CLI:
+In Codex, the same plugins install the same way:
+
+```bash
+codex plugin marketplace add inbarajaldrin/devdroid
+codex plugin add session-tools@devdroid
+codex plugin add text@devdroid
+# … and any other plugin above
+```
+
+For Cursor and other agents, pick single skills with Vercel's skills CLI. It copies only a skill's own folder, so use it for the skills that stand alone; text, sign-in and jobs need their whole plugin, from Claude Code or Codex:
 
 ```bash
 npx skills add inbarajaldrin/devdroid

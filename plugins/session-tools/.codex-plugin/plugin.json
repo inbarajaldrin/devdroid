@@ -1,0 +1,18 @@
+{
+  "name": "session-tools",
+  "version": "0.1.0",
+  "description": "Talk between Claude Code and Codex agents, search session history, fork sessions, and hand work to a fresh agent.",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "repository": "https://github.com/inbarajaldrin/devdroid",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "session-tools",
+    "shortDescription": "Talk between Claude Code and Codex agents, search session history, fork sessions",
+    "developerName": "Aldrin Inbaraj",
+    "category": "Developer Tools"
+  }
+}
