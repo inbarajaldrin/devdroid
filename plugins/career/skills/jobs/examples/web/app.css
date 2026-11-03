@@ -616,7 +616,18 @@ body:has(.pane-detail .composer) .chat-panel { bottom: 214px; height: min(600px,
 .chip.state.accent { background: rgba(10, 102, 216, 0.14); color: var(--accent); }
 .chip.state.green { background: var(--green-fill); color: var(--green); }
 .chip.state.red { background: var(--red-fill); color: var(--red); }
-.applied-row .chips .small { align-self: center; }
+.applied-row .chips .small { align-self: center; flex: 1 1 100%; }
+
+/* ---------- Active | Closed and other two-way switches ---------- */
+.segmented { display: flex; gap: 2px; padding: 2px; margin-bottom: 10px; border-radius: 10px; background: var(--fill); }
+.segmented .seg {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--fg2); font-weight: 600; cursor: pointer;
+}
+.segmented .seg:hover { color: var(--fg); }
+.segmented .seg[aria-pressed="true"] { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.segmented .seg-count { font-size: 12px; font-weight: 600; color: var(--fg3); }
+.segmented .seg[aria-pressed="true"] .seg-count { color: var(--fg2); }
 .timeline-head h2 { margin: 0; flex: 1; }
 .timeline { list-style: none; margin: 4px 0 0 5px; padding: 0 0 0 16px; border-left: 2px solid var(--sep); display: flex; flex-direction: column; align-items: stretch; gap: 10px; text-align: left; }
 .timeline li { position: relative; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 0 10px; font-size: 14px; }

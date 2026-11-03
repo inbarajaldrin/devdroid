@@ -1428,8 +1428,8 @@ class Workflow:
         rec["submission"].update(confirmed_at=now(), confirmation=page["confirmation"], url=page["url"])
         rec.setdefault("materials", {}).update(confirmation_png=f"applications/{rec['id']}/confirmation.png",
                                               confirmation_txt=f"applications/{rec['id']}/confirmation.txt")
-        self.event(rec, "submitted by agent; positive confirmation and snapshot saved" if by == 'agent'
-                   else "person confirmed submission; positive confirmation and snapshot saved")
+        self.event(rec, "Submitted; confirmation saved" if by == 'agent'
+                   else "You confirmed the submission; confirmation saved")
         self.save(rec)
         try:
             self.browser.close()
