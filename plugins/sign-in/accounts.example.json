@@ -2,8 +2,8 @@
   "version": 1,
   "rulings": {},
   "accounts": {
-    "demo": {
-      "label": "Your account (replace placeholders)",
+    "example": {
+      "label": "Example login (replace placeholders)",
       "machine": {
         "id": "0000000000000000000000000000000000000000000000000000000000000000",
         "exclusive": false,
@@ -11,21 +11,21 @@
         "cli": "/ABSOLUTE/PATH/TO/.devdroid/browser/runtime/scripts/sign-in.mjs"
       },
       "bridge": {
-        "name": "demo",
+        "name": "example",
         "profileDir": "/ABSOLUTE/PATH/TO/NEW/PROFILE",
         "port": 19300,
         "offscreen": true,
         "driveBlocked": false,
         "contextIds": []
       },
-      "primary": "handshake",
+      "primary": "example",
       "sites": {
-        "handshake": {
-          "signInUrl": "https://YOUR-SCHOOL.joinhandshake.com/login",
+        "example": {
+          "signInUrl": "https://www.example.org/",
           "identity": {
-            "kind": "handshake",
-            "url": "https://YOUR-SCHOOL.joinhandshake.com/settings",
-            "expected": { "profile": "https://YOUR-SCHOOL.joinhandshake.com/profiles/YOUR_ID" }
+            "kind": "generic",
+            "url": "https://www.example.org/",
+            "expected": {}
           }
         }
       },

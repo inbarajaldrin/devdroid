@@ -79,6 +79,10 @@ export function atomicJSON(file, value) {
   try { writeNew(temp, value); fs.renameSync(temp, file); }
   finally { fs.rmSync(temp, { force: true }); }
 }
+export async function stateLocked(file,work,timeout=10000){
+  const end=Date.now()+timeout;
+  while(true){try{return await locked(file,work);}catch(e){if(e.code!=='BUSY'||Date.now()>=end)throw e;await new Promise(r=>setTimeout(r,20));}}
+}
 export const slug = value => typeof value === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(value);
 export function webURL(value) {
   try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password; } catch { return false; }

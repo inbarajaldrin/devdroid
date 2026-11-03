@@ -3,9 +3,9 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import { validate,create,permission,grant } from '../lib/accounts.mjs';
 import { convert } from '../lib/migrate.mjs';import { machineId,local,read,locked,processStart,writeNew,ROOT } from '../lib/core.mjs';
 import { config,account,temp } from './support.mjs';
-test('examples contain placeholders, named probes reject arbitrary global/token readers',()=>{
-  const data=read(path.join(ROOT,'accounts.example.json'));validate(data);assert.deepEqual(Object.keys(data.accounts),['demo']);
-  const a=data.accounts.demo;a.sites.handshake.identity.read={token:{global:'document.cookie'}};assert.throws(()=>validate(data),{code:'ACCOUNTS_FORMAT'});
+test('examples contain neutral placeholders and reject arbitrary readers',()=>{
+  const data=read(path.join(ROOT,'accounts.example.json'));validate(data);assert.deepEqual(Object.keys(data.accounts),['example']);assert.equal(data.accounts.example.sites.example.signInUrl,'https://www.example.org/');
+  const a=data.accounts.example;a.sites.example.identity.read={token:{global:'document.cookie'}};assert.throws(()=>validate(data),{code:'ACCOUNTS_FORMAT'});
 });
 test('stable machine routing ignores a changed hostname',t=>{const {a}=config(t);a.machine.host='changed-by-network';assert.equal(local(a.machine),true);a.machine.id='f'.repeat(64);assert.equal(local(a.machine),false);});
 test('all five registry bridges convert with aliases, original profiles and driveBlocked',t=>{

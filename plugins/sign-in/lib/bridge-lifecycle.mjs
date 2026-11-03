@@ -10,8 +10,8 @@ const owner=a=>({machine:a.machine.id,profile:canonical(a.bridge.profileDir),por
 export const lifecycleFile=(a,root=HOME)=>path.join(root,'bridge-work',crypto.createHash('sha256').update(JSON.stringify(owner(a))).digest('hex')+'.json');
 const launch=async(file,name,cmd)=>json((await run(process.execPath,[process.env.SIGN_IN_LAUNCHER||path.join(ROOT,'browser/ext-bridge.mjs'),'--accounts',file,cmd,name],{timeout:180000})).stdout);
 async function serial(file,work){const deadline=Date.now()+180000;while(true){try{return await locked(file,work);}catch(e){if(e.code!=='BUSY'||Date.now()>=deadline)throw e;await new Promise(r=>setTimeout(r,20));}}}
-export async function worker(mode,file){
-  const child=spawn(process.execPath,[process.env.SIGN_IN_KEEPER||path.join(ROOT,'scripts/keeper.mjs'),mode,file],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
+export async function worker(mode,file,...extra){
+  const child=spawn(process.execPath,[process.env.SIGN_IN_KEEPER||path.join(ROOT,'scripts/keeper.mjs'),mode,file,...extra],{detached:true,stdio:['ignore','ignore','ignore','ipc']});
   try{await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(new Refusal('KEEPER_START_FAILED','Background keeper did not acknowledge readiness')),30000);
     child.once('error',e=>{clearTimeout(timer);reject(e);});

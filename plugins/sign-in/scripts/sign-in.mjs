@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { insist, read, local, machineId, atomicJSON, locked, safeMessage,processStart,assertReadable } from '../lib/core.mjs';
 import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant,addSite,splitAccount,drivable } from '../lib/accounts.mjs';
-import { check, open, bridge, window, propose, drive, finish, launch, signInFile,updateHandoff,parkHandoff,handoffOwner,enroll,readCommand } from '../lib/sign-in.mjs';
+import { check, open, bridge, window, propose, drive, finish, launch, signInFile,handoffOwner,enroll,readCommand,cancelHandoff } from '../lib/sign-in.mjs';
+import {notificationRequest,validateNotificationRequest} from '../lib/notifications.mjs';
 import {withBridge} from '../lib/bridge-lifecycle.mjs';
 import {identityAssurance} from '../browser/identity.mjs';
 import { migrate } from '../lib/migrate.mjs';
@@ -16,7 +17,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   migrate --registry FILE [--identities FILE] [--sites-from FILE] [--private-machine]
   list | overview | bridge-up-all
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
-    open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only]
+    open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only] [--notify NAME_OR_ID]
   bridge|show|park|wake|bridge-down ACCOUNT
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
   create ACCOUNT --from ACCOUNT_JSON
@@ -52,7 +53,7 @@ export function parse(argv){
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
-    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only']],bridge:[1,[]],window:[1,['site']],finish:[1,['site']],
+    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],park:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
@@ -127,7 +128,7 @@ async function dispatch(argv){
   if(cmd==='check'||cmd==='observe')return check(file,name,a,o.site,{observe:cmd==='observe'});
   if(cmd==='open')return open(file,name,a,o.site,o);
   if(cmd==='bridge')return bridge(file,name,a);
-  if(cmd==='window')return window(file,name,a,o.site);
+  if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
   if(cmd==='drive'){insist(!o.policy||o.policy==='private-pages-v1','PAGE_POLICY_MISMATCH','Unsupported private-page policy');const result=await drive(file,name,a,o.site,rest);return o.policy?{pagePolicy:'private-pages-v1',result}:result;}
   if(['show','park','wake','bridge-down'].includes(cmd)){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,[cmd,name]);return launch(file,name,cmd);}
@@ -135,9 +136,9 @@ async function dispatch(argv){
     if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,[cmd,name,'--site',o.site||a.primary]);
     const [key]=siteAt(a,o.site),stateFile=signInFile(file,name,a,key),state=read(stateFile);
     insist(JSON.stringify(state.owner)===JSON.stringify(handoffOwner(file,name,a,key)),'HANDOFF_OWNER','State belongs to a different account source');
-    if(cmd==='cancel-sign-in'){await updateHandoff(stateFile,state.generation,s=>({...s,status:'cancelled'}));await parkHandoff(stateFile,state,a);}
+    if(cmd==='cancel-sign-in')await cancelHandoff(stateFile,state,a);
     const current=read(stateFile),dead=current.status==='waiting-for-user'&&(!current.workerStart||processStart(current.pid)!==current.workerStart);
-    return {account:name,site:key,status:dead?'attention-required':current.status,code:dead?'KEEPER_STOPPED':current.code,session:current.session};
+    return {account:name,site:key,status:dead?'attention-required':current.status,code:dead?'KEEPER_STOPPED':current.code,session:current.session,opener:current.opener||null,notify:current.notify||null,notification:current.notification||null};
   }
   if(cmd==='grant'){insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run grant in a human terminal on the holder');return human(ask=>grant(file,name,{...o,ask,prove:async()=>o.via==='google'?(await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site):check(file,name,a,o.site)}));}
   if(cmd==='revoke')return human(async()=>{insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
@@ -156,6 +157,7 @@ export async function main(argv,dependencies={}){
   const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
   const managed=['check','observe','open','window','finish','enroll','drive','bridge','show','park','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
   if(!managed)return dispatch(argv);
+  if(cmd==='open'||cmd==='window')notificationRequest(process.env,o.notify);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
   const a=accountAt(load(file),name);
   if(['grant','propose'].includes(cmd)&&o.via==='google')return dispatch(argv);

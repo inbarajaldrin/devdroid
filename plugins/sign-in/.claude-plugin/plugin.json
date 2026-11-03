@@ -1,6 +1,7 @@
 {
   "name": "sign-in",
   "version": "0.1.0",
-  "description": "Sign in once in a persistent account browser, then let any agent use it.",
+  "description": "Sign in to any website once, in its own login; your agents can then work there for you without ever seeing your password.",
+  "author": { "name": "Aldrin Inbaraj" },
   "license": "Apache-2.0"
 }

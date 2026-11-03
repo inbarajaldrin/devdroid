@@ -1,60 +1,64 @@
 # sign-in
 
-Each website and identity has its own named login and persistent private profile.
-Open it, let the person sign in by hand, then any agent can read through it after
-the recorded identity check and the user's permission rule. Identity is recorded
-automatically, without a confirmation interview. Generic sites need only an HTTPS
-origin and clearly report lower-assurance page evidence. Browser processes start
-on demand and close after the last work lease and a two-minute idle grace.
-Node 22+, built-ins only;
-the installed software is the pinned stock OpenCLI/browser layer and, if the person
-opts into direct Google API access, pinned gws on first use.
+Sign in to any website once, in its own login; your agents can then work there
+for you without ever seeing your password.
+
+Each login has its own browser profile. Open the site, sign in by hand, and let
+your agent continue. The plugin records the identity the page exposes without
+asking you to confirm it again. A second identity on the same website gets a
+second login and profile. Your signed-in session stays private on your machine.
+
+From this plugin's folder, replace the example origin with your website:
 
 ```sh
-node sign-in/scripts/sign-in.mjs --help
-node sign-in/scripts/sign-in.mjs machine
-node sign-in/scripts/sign-in.mjs --accounts sign-in/accounts.example.json list
-node sign-in/scripts/test.mjs
-node sign-in/scripts/mutation-check.mjs
-node sign-in/scripts/runtime-check.mjs
+node scripts/sign-in.mjs setup
+node scripts/sign-in.mjs add-site --site example --origin https://www.example.org --private-machine
+node scripts/sign-in.mjs open example
+# Sign in by hand in the window that opens.
+node scripts/sign-in.mjs drive example -- browser --session example-read open https://www.example.org/
+node scripts/sign-in.mjs drive example -- browser --session example-read extract
 ```
 
-The example is placeholders. `add-site [LOGIN] --site WORD --origin HTTPS_ORIGIN`
-creates a new login; the default name is the site word. A second identity gets a
-second name and profile. Existing single-site accounts keep working; legacy
-multi-site profiles split only through `split ACCOUNT --keep SITE`, preserving
-the chosen site's profile and creating empty profiles for the others.
-The [skill](skills/sign-in/SKILL.md) states the idea; the
-[command contract](skills/sign-in/references/operations.md) covers migration,
-setup, private holders, daemon compatibility, persistent human sign-in, separate
-identity checks, remote driving, expiring tunnels and human-only grants.
-Setup first interviews the person about sites and optional Google API control, one
-question at a time with a recommendation. The [Google contract](skills/sign-in/references/google.md)
-covers a person-owned project/Desktop client, exact scopes and isolated account logins.
-The human interview saves yes, no and ask-every-time rulings. Human change/revoke
-routes manage them later. Page and API payloads are labelled untrusted data; private
-client/OAuth leases cannot be read through another browser verb. Unverified Console
-transitions stop pending human review. The test entrance isolates HOME and temporary
-files inside the repository; direct `node --test tests/*.test.mjs` from this
-plugin uses the same isolation and preserves an unresolved temporary path when
-it resolves inside the repository. Login deadlines use an injected clock in tests;
-loopback binding, caller death and tunnel expiry use explicit events. No live
-account or installed browser is needed.
+The calling agent receives a short notice when sign-in completes, fails or is
+cancelled. `open example --notify NAME_OR_ID` chooses another recipient.
+Notifications use the installed session-tools `/ask` script; `ASK_SCRIPT` can
+specify its absolute path. If delivery fails, sign-in still completes and
+`sign-in-status example` shows the notification result. It is never retried
+automatically. No page content or identity values are included in notices.
 
-Pins: OpenCLI 2.0.2 and its complete npm integrity lock; Chrome for Testing
-149.0.7827.22; official extension 1.0.26. Chrome archives use Google's pinned MD5
-object checksum over HTTPS; extension uses SHA-256, npm uses SHA-512 integrity,
-and runtime/installed files use SHA-256. Optional gws 0.22.5 official native release
-archives use pinned SHA-256 and a verified file receipt. An existing byte-identical official
-extension is reused in place. Setup never starts a browser or daemon.
+Browsers start when needed and close after two idle minutes. Work in progress
+keeps its browser open. `overview` shows which logins are running and why;
+`doctor` checks the installation without opening a browser.
 
-Supported holders: macOS arm64/x64 and Linux x64. Display-free Linux uses new
-headless Chrome and the inspect screencast; SSO/native dialogs require live
-validation. Never hold accounts on a machine shared with other people.
+No website-specific code is needed for a generic login. Its identity check uses
+the site's origin, visible account labels and recognizable sign-in states.
+These checks are labelled lower assurance; they do not claim a personal identity
+the page does not expose. Supported named identity checks can read more specific
+account facts. Agents stop on a sign-in page, challenge or identity mismatch.
+Browser reads run in the background. Changes on a website require your permission.
 
-Sources: [OpenCLI release](https://github.com/jackwener/OpenCLI/releases/tag/v2.0.2),
-[Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/),
-[new headless Chrome](https://developer.chrome.com/docs/automation-and-testing/headless).
-Retained published authentication logic is covered by [LICENSE](LICENSE) and
-[NOTICE](NOTICE). No /ask, /text, real credentials or site-task automation is bundled.
-OAuth state created by a person's later consent remains private on their machine.
+Optional Google API access has its own consent and scope choices. Setup asks
+what you want and remembers approvals, refusals and ask-every-time preferences.
+The [skill](skills/sign-in/SKILL.md), [command reference](skills/sign-in/references/operations.md)
+and [Google API guide](skills/sign-in/references/google.md) explain these choices.
+
+## Technical details
+
+Requires Node 22+ on macOS arm64/x64 or Linux x64. Keep logins on a private
+machine; remote access uses SSH. Some native sign-in dialogs require a laptop.
+The browser profile and account data default to `~/.devdroid/browser`.
+
+The verified installation pins OpenCLI 2.0.2, Chrome for Testing 149.0.7827.22
+and the official extension 1.0.26. Optional gws 0.22.5 installs on first API use.
+Setup verifies downloads and runtime checksums, preserves account data, and
+does not start a browser or daemon. License information is in [LICENSE](LICENSE)
+and [NOTICE](NOTICE).
+
+```sh
+node scripts/sign-in.mjs --help
+node scripts/test.mjs
+node scripts/mutation-check.mjs
+node scripts/runtime-check.mjs
+```
+
+Tests use isolated files and fixtures; no signed-in browser is required.

@@ -5,3 +5,5 @@ const inside=file=>{if(!file)return false;let parent=path.resolve(file);const ta
 const home=inside(process.env.HOME)?process.env.HOME:path.join(scratch,'home'),tmp=inside(os.tmpdir())?os.tmpdir():path.join(scratch,'tmp');
 for(const dir of [home,tmp])fs.mkdirSync(dir,{recursive:true,mode:0o700});
 process.env.HOME=home;process.env.TMPDIR=tmp;if(!inside(process.env.SIGN_IN_HOME))process.env.SIGN_IN_HOME=path.join(home,'browser');
+// Fixtures never inherit a live agent address or executable notification override.
+for(const key of ['CLAUDE_CODE_SESSION_ID','CODEX_THREAD_ID','ASK_SCRIPT'])delete process.env[key];

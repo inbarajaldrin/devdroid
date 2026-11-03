@@ -41,7 +41,7 @@ export function googleService(a, service) {
   return s;
 }
 export function setupInterview({sites, google} = {}) {
-  if (sites === undefined) return {complete:false, question:{key:'sites', recommendation:'Choose only the sites you want to sign into now; you can add others later.', text:'Which sites would you like to sign into now?', answer:'--sites youtube,handshake (or --sites none)'}};
+  if (sites === undefined) return {complete:false, question:{key:'sites', recommendation:'Choose only the sites you want to sign into now; you can add others later.', text:'Which sites would you like to sign into now?', answer:'--sites mail,music (any names you choose, or --sites none)'}};
   const chosen = sites === 'none' ? [] : sites.split(',');
   insist(chosen.every(slug) && new Set(chosen).size === chosen.length, 'SETUP_CHOICE', 'Choose comma-separated one-word sites or none');
   if (google === undefined) return {complete:false, sites:chosen, question:{key:'google', recommendation:'Choose browser-only unless you want direct Google API control now; API access can be added later.', text:'Browser sign-in lets agents use signed-in pages. Optional Google API control lets them call chosen Google services directly after you consent to exact scopes. It needs your own Cloud project and Desktop client. Would you like that control now?', answer:'--google yes|no'}};

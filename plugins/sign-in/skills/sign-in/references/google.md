@@ -43,12 +43,10 @@ propose ACCOUNT --via google --site calendar
 
 # Saved rulings and changes
 
-The additive accounts migration retains every existing account, bridge, identity
-and grant. It adds a top-level `rulings` map; `accounts-upgrade` persists it.
-Existing recorded Google opt-in, ownership, Production and connected-service facts
-seed the migration. Unknown choices stay unknown. Removing a ruling is not undone
-on the next load. Imports through setup may contain neither Google authorization
-nor rulings; an agent-authored file cannot manufacture these human answers.
+The accounts file keeps saved choices in a top-level `rulings` map. Unknown choices
+stay unknown; removing a choice does not recreate it on the next load. Imports
+through setup may contain neither Google authorization nor rulings; an
+agent-authored file cannot manufacture the person's answers.
 
 A record has `{value, at}`; service choices also bind `api` and `scopes`.
 Keys include `setup.sites`, `setup.google`, `person`, `email.ACCOUNT`,
@@ -105,10 +103,10 @@ First open the Google login and let the person sign in. The hand-off records the
 actual active email using the restricted probe at `https://myaccount.google.com/`;
 it asks no identity confirmation. A chooser's identifiers or a signed-in menu do
 not prove the active account. Security Checkup is not itself a challenge. Missing,
-ambiguous or unsupported account controls refuse; current live DOM remains unverified.
+ambiguous or unsupported account controls refuse.
 
 The person creates an initial project in their own window. The project step cannot
-mutate before enrollment and refuses a second project once one is recorded.
+mutate before the login identity is recorded and refuses a second project once one is recorded.
 Project-specific steps require the recorded project on the page, plus the intended
 authuser. The agent uses supported accessible names, never coordinates. A different
 project, account, private authorization URL or unknown wizard path refuses.
@@ -120,11 +118,10 @@ them. Only the person's recorded rulings guide setup decisions.
 
 A Console action is marked pending before it runs. An unknown post-action transition
 does not mean the action failed: do not retry it. The person checks the page, then
-`google console ACCOUNT --finish` clears the handoff. Actual wizard paths and labels
-are unverified; no guessed transition is treated as working. Publishing, IAM,
+`google console ACCOUNT --finish` clears the handoff. Unsupported wizard paths and
+labels require the person; never guess that a transition succeeded. Publishing, IAM,
 terms, unsupported controls and secret download remain human gates.
-Finish an existing human handoff before opening another Console step. The bridge
-lock is released before starting the keeper so its first heartbeat can acknowledge.
+Finish an existing human handoff before opening another Console step.
 
 Desktop and OAuth leases are protected before navigation. Every public page-reading
 verb refuses them, independent of session spelling. Generic drive also refuses
@@ -176,8 +173,7 @@ Failure parks an offscreen bridge and leaves the private human tab unread.
 Admin output or a narrowly observed error code stops consent. A silent timeout is
 unresolved, not permission to retry: blocked/unresolved status is saved and every
 later attempt refuses until the person reviews the page and changes that ruling.
-Actual Google's error-page presentation remains unverified. A Service Usage Consumer
-quota-project failure is distinct; the person reviews that exact IAM role rather
+A Service Usage Consumer quota-project failure is distinct; the person reviews that exact IAM role rather
 than granting Owner/Editor. Production removes the External Testing seven-day limit,
 not revocation, inactivity, verification or Workspace policy. Identity-only scopes
 have a Testing exception. Production and ownership are human attestations.
@@ -201,8 +197,8 @@ refuse rather than returning page data. One email cannot have two registered hol
 existing duplicate registrations refuse without deleting either person's data.
 For consent keep a human SSH terminal on the holder; use laptop
 `open ACCOUNT --site google --inspect-only` for its expiring Chrome inspect tunnel.
-The callback belongs on the holder with its browser. Native dialogs/headless consent
-remain live-round checks.
+The callback belongs on the holder with its browser. If a native dialog is unavailable
+in headless mode, use a supported local browser.
 
 Primary references: [pinned gws](https://github.com/googleworkspace/cli/tree/v0.22.5),
 [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app),

@@ -3,11 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession } from './core.mjs';
+import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
 import { privateHolder } from './daemon.mjs';
 import {worker} from './bridge-lifecycle.mjs';
+import {notificationRequest,validateNotificationRequest,notifyHandoff,scheduleNotification} from './notifications.mjs';
+export {stateLocked} from './core.mjs';
 
 export const identityExpression=expression;
 export const bridgeOperation=a=>path.join(os.tmpdir(),'devdroid-sign-in',`${a.machine.id}-${a.bridge.port}`);
@@ -158,15 +160,12 @@ export async function enroll(file,name,site,{check:observe=check}={}){
 }
 export const handoffOwner=(file,name,a,site)=>({file:canonical(file),account:name,site,machine:a.machine.id,profile:canonical(a.bridge.profileDir),port:a.bridge.port});
 export const signInFile=(file,name,a,site,root=HOME)=>path.join(root,'sign-ins',crypto.createHash('sha256').update(JSON.stringify(handoffOwner(file,name,a,site))).digest('hex')+'.json');
-export async function stateLocked(file,work,timeout=10000){
-  const end=Date.now()+timeout;
-  while(true){try{return await locked(file,work);}catch(e){if(e.code!=='BUSY'||Date.now()>=end)throw e;await new Promise(r=>setTimeout(r,20));}}
-}
 export async function updateHandoff(file,generation,change){return stateLocked(file,()=>{const s=read(file);if(s.generation!==generation)return null;const next=change(s);if(next)atomicJSON(file,next);return next;});}
 export async function parkHandoff(stateFile,start,a,park=launch){return stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===start.generation&&a.bridge.offscreen)await park(start.file,start.account,'park');});}
 export async function window(file,name,a,site,dependencies={}) {
   drivable(a);insist(local(a.machine),'WRONG_MACHINE','Sign-in window must open on its holding machine');
-  const d={root:HOME,guard:privateHolder,verify,execute:oc,worker,...dependencies};await d.guard(a.machine);
+  const d={root:HOME,guard:privateHolder,verify,execute:oc,worker,notify:scheduleNotification,...dependencies};await d.guard(a.machine);
+  const request=validateNotificationRequest(d.request||notificationRequest(d.env||process.env,d.notifyTarget));
   const [key,s]=siteAt(a,site),stateFile=signInFile(file,name,a,key,d.root),proof=await d.verify(file,name,a),owner=handoffOwner(file,name,a,key);
   const state=await stateLocked(stateFile,()=>{
     if(fs.existsSync(stateFile)){
@@ -178,7 +177,7 @@ export async function window(file,name,a,site,dependencies={}) {
         throw new Refusal('KEEPER_STOPPED','Inspect the existing human tab and finish, or explicitly cancel before a new sign-in');
       }
     }
-    const next={owner,generation:crypto.randomUUID(),account:name,site:key,file,session:`login-${name}-${crypto.randomUUID()}`,contextId:proof.contextId,status:'opening',createdAt:new Date().toISOString()};atomicJSON(stateFile,next);return next;
+    const next={owner,generation:crypto.randomUUID(),account:name,site:key,file,session:`login-${name}-${crypto.randomUUID()}`,contextId:proof.contextId,status:'opening',createdAt:new Date().toISOString(),origin:new URL(s.identity?.url||s.signInUrl).origin,opener:request.opener,notify:request.recipient,notification:{status:request.recipient?'pending':'skipped',...(!request.recipient?{code:'NO_OPENER'}:{})}};atomicJSON(stateFile,next);return next;
   });
   if(state.reused)return {account:name,site:key,status:state.status,session:state.session,generation:state.generation,reused:true};
   try{
@@ -187,9 +186,9 @@ export async function window(file,name,a,site,dependencies={}) {
     const current=await updateHandoff(stateFile,state.generation,s=>({...s,pid:child.pid,workerStart:s.workerStart||processStart(child.pid),status:s.status==='opening'?'waiting-for-user':s.status}));
     insist(current,'HANDOFF_CHANGED','A different hand-off replaced this request');
     return {account:name,site:key,status:current.status,session:current.session,generation:current.generation,keeperPid:child.pid};
-  }catch(e){await updateHandoff(stateFile,state.generation,s=>({...s,status:'attention-required',code:s.code||e.code||'KEEPER_START_FAILED'}));await parkHandoff(stateFile,state,a);throw e;}
+  }catch(e){await updateHandoff(stateFile,state.generation,s=>['completed','cancelled'].includes(s.status)?s:{...s,status:'attention-required',code:s.code||e.code||'KEEPER_START_FAILED'});try{await parkHandoff(stateFile,state,a);}finally{await d.notify(stateFile,state.generation);}throw e;}
 }
-export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>setTimeout(r,ms)),park=launch,ready=()=>{}}={}) {
+export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>setTimeout(r,ms)),park=launch,ready=()=>{},notify=notifyHandoff}={}) {
   const start=read(stateFile),data=(await import('./accounts.mjs')).load(start.file),a=data.accounts[start.account],s=a.sites[start.site];
   insist(start.generation&&JSON.stringify(start.owner)===JSON.stringify(handoffOwner(start.file,start.account,a,start.site)),'HANDOFF_OWNER','Keeper state does not match its account source');
   const keeperStart=processStart(process.pid);insist(keeperStart,'KEEPER_OWNER','Cannot identify the keeper process');
@@ -213,12 +212,18 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
       }catch(e){await updateHandoff(stateFile,start.generation,s=>['opening','waiting-for-user'].includes(s.status)?{...s,status:'attention-required',code:e.code||'KEEPER_FAILED'}:null);break;}
       await delay(3000);
     }
-  }finally{await parkHandoff(stateFile,start,a,park);}
+  }finally{try{await parkHandoff(stateFile,start,a,park);}finally{await notify(stateFile,start.generation);}}
+}
+export async function cancelHandoff(stateFile,state,a,{park=launch,notify=scheduleNotification}={}){
+  const changed=await updateHandoff(stateFile,state.generation,s=>['completed','cancelled'].includes(s.status)?s:{...s,status:'cancelled'});
+  insist(changed,'HANDOFF_CHANGED','A different handoff replaced this cancellation');
+  try{await parkHandoff(stateFile,state,a,park);}finally{await notify(stateFile,state.generation);}
+  return changed;
 }
 export async function finish(file,name,a,site) {
   if(!local(a.machine))return remote(a,['finish',name,'--site',site||a.primary]);
   const [key]=siteAt(a,site),stateFile=signInFile(file,name,a,key),before=fs.existsSync(stateFile)?read(stateFile):null,proof=await check(file,name,a,key,{record:!!before&&['opening','waiting-for-user'].includes(before.status),handoff:before?{file:stateFile,generation:before.generation}:null});
-  if(before){insist(before.contextId===proof.contextId,'HANDOFF_CONTEXT','The human tab belongs to another context');const result=await updateHandoff(stateFile,before.generation,s=>s.status==='cancelled'?null:{...s,status:'completed'});insist(result,'HANDOFF_CHANGED','The hand-off changed or was cancelled during finish');await parkHandoff(stateFile,before,a);}return proof;
+  if(before){insist(before.contextId===proof.contextId,'HANDOFF_CONTEXT','The human tab belongs to another context');const result=await updateHandoff(stateFile,before.generation,s=>s.status==='cancelled'?null:{...s,status:'completed'});insist(result,'HANDOFF_CHANGED','The hand-off changed or was cancelled during finish');try{await parkHandoff(stateFile,before,a);}finally{await scheduleNotification(stateFile,before.generation);}}return proof;
 }
 export async function expireTunnel(stateFile,{start,delay=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,ready=()=>{}}={}) {
   const state=read(stateFile);
@@ -229,8 +234,9 @@ export async function expireTunnel(stateFile,{start,delay=ms=>new Promise(r=>set
   }finally{await forward.stop();try{atomicJSON(stateFile,{...read(stateFile),status:'expired'});}catch{}}
 }
 async function freePort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});}
-export async function open(file,name,a,site,{device='laptop',approve,ttl='900','inspect-only':inspectOnly=false}={}) {
+export async function open(file,name,a,site,{device='laptop',approve,ttl='900','inspect-only':inspectOnly=false,notify}={}) {
   drivable(a);const [key,s]=siteAt(a,site);
+  const request=notificationRequest(process.env,notify);
   if(device==='phone'){
     insist(s.phone?.kind==='approve'&&approve===true,'LAPTOP_REQUIRED','Only an existing approve-on-phone prompt can be handed to a phone; passwords and QR require a laptop/second screen');
     return {account:name,site:key,status:'waiting-for-user',method:'approve-on-phone',note:'Approve the site prompt already on your phone; never give an agent its code. Then use finish.'};
@@ -238,7 +244,7 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
   insist(device==='laptop','DEVICE_UNKNOWN','Choose laptop or phone');
   await bridge(file,name,a);
   if(local(a.machine)&&inspectOnly){const inspect='chrome://inspect/#devices';await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);return {account:name,inspect,target:`localhost:${a.bridge.port}`,newSignInTab:false};}
-  if(local(a.machine)){const result=await window(file,name,a,key),stateFile=signInFile(file,name,a,key);await stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===result.generation&&current.status==='waiting-for-user')await launch(file,name,'show');});return result;}
+  if(local(a.machine)){const result=await window(file,name,a,key,{request}),stateFile=signInFile(file,name,a,key);await stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===result.generation&&current.status==='waiting-for-user')await launch(file,name,'show');});return result;}
   const seconds=Number(ttl);insist(Number.isInteger(seconds)&&seconds>=60&&seconds<=3600,'TUNNEL_TTL','Tunnel lifetime must be 60–3600 seconds');
   const port=await freePort(),dir=path.join(HOME,'tunnels');privateDir(dir);
   const token=crypto.randomBytes(6).toString('hex'),control=path.join(dir,token+'.sock'),ssh=process.env.SSH_BIN||'ssh';
@@ -248,7 +254,7 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
   atomicJSON(stateFile,{open,close,expiresAt,status:'opening'});
   try{
     await worker('tunnel',stateFile);
-    const result=inspectOnly?{account:name,newSignInTab:false}:await remote(a,['window',name,'--site',key]);
+    const result=inspectOnly?{account:name,newSignInTab:false}:await remote(a,['window',name,'--site',key,'--notification-request',JSON.stringify(request)]);
     const inspect='chrome://inspect/#devices';await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);
     return {...result,inspect,target:`localhost:${port}`,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'Configure this localhost target, inspect the sign-in target; select popup targets too. Native passkey dialogs require another supported sign-in method. The tunnel expires automatically.'};
   }catch(e){atomicJSON(stateFile,{...read(stateFile),status:'closed'});throw e;}
