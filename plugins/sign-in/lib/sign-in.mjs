@@ -5,8 +5,8 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession } from './core.mjs';
-import { siteAt, drivable, canonical } from './accounts.mjs';
-import { expression, identityFields } from '../browser/identity.mjs';
+import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
+import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
 import { privateHolder } from './daemon.mjs';
 
 export const identityExpression=expression;
@@ -21,6 +21,13 @@ export function cleanIdentity(raw={}) {
   return result;
 }
 export function judge(i,observed) {
+  if(i.kind==='generic'){
+    const result=genericObservation(observed);
+    insist(i.expected?.marker,'IDENTITY_ENROLLMENT_REQUIRED','Generic site (lower assurance): the person must enroll a visible marker in a human terminal',identityAssurance(i));
+    insist(result.identity.marker,'IDENTITY_LOADING','Generic site (lower assurance): the confirmed marker is not visible',identityAssurance(i));
+    insist(result.identity.marker===i.expected.marker,'IDENTITY_MISMATCH','Generic site (lower assurance): the confirmed marker differs; stop and ask the user',identityAssurance(i));
+    return {status:'signed-in',identity:{marker:result.identity.marker},...identityAssurance(i)};
+  }
   if(typeof observed==='string'){try{observed=JSON.parse(observed);}catch{throw new Refusal('IDENTITY_UNKNOWN','Unreadable identity result');}}
   insist(observed&&['ready','loading','signed-out','blocked','unknown'].includes(observed.state),'IDENTITY_UNKNOWN','Incomplete identity result');
   insist(observed.state!=='signed-out','SIGNED_OUT','Signed out; stop and ask the user');
@@ -31,6 +38,20 @@ export function judge(i,observed) {
   insist(Object.keys(expected).every(k=>identity[k]!==undefined&&identity[k]!==''),'IDENTITY_LOADING','Identity facts are not rendered yet');
   insist(Object.entries(expected).every(([k,v])=>identity[k]===v),'IDENTITY_MISMATCH','Expected identity not proven; stop and ask the user');
   return {status:'signed-in',identity};
+}
+function genericObservation(raw,i={kind:'generic'}){
+  if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{raw=null;}}
+  const detail=identityAssurance(i),state=raw?.state;
+  const codes={'signed-out':'SIGNED_OUT',blocked:'BLOCKED',private:'SENSITIVE_SESSION',loading:'IDENTITY_LOADING'};
+  insist(state==='ready',codes[state]||'IDENTITY_UNKNOWN',(i.kind==='generic'?'Generic site (lower assurance): ':'Task ')+'page is '+(Object.hasOwn(codes,state)?state:'unrecognized')+'; stop and ask the user',detail);
+  return {identity:raw.identity?.marker&&validMarker(raw.identity.marker)?{marker:raw.identity.marker}:{},page:{title:typeof raw.page?.title==='string'?raw.page.title.replace(/[\r\n\t]/g,' ').slice(0,200):'',candidates:Array.isArray(raw.page?.candidates)?raw.page.candidates.filter(validMarker).slice(0,12):[]},...detail};
+}
+function lowerAssuranceError(i,e){
+  if(i?.kind==='generic'){
+    e.detail={...e.detail,...identityAssurance(i)};
+    if(!e.message.startsWith('Generic site (lower assurance):'))e.message='Generic site (lower assurance): '+e.message;
+  }
+  return e;
 }
 export async function launch(file,name,cmd='bridge-up') {
   const script=process.env.SIGN_IN_LAUNCHER||path.join(ROOT,'browser/ext-bridge.mjs');
@@ -51,10 +72,14 @@ export async function navigate(a,args,url,context,execute=oc) {
   }
 }
 export async function check(file,name,a,site,dependencies={}) {
+  try{return await checkSite(file,name,a,site,dependencies);}catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
+}
+async function checkSite(file,name,a,site,dependencies) {
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure an identity probe before acting');
+  const i=dependencies.observe&&dependencies.marker?{...s.identity,expected:{marker:dependencies.marker}}:s.identity;
   if(!local(a.machine)){
     const proof=await remote(a,[dependencies.observe?'observe':'check',name,'--site',key]);
-    if(dependencies.observe)return {account:name,site:key,status:'observed',identity:cleanIdentity(proof.identity)};
+    if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:cleanIdentity(proof.identity)})};}
     insist(proof.account===name&&proof.site===key&&proof.status==='signed-in','REMOTE_IDENTITY_UNKNOWN','Remote identity is not proven');
     return {account:name,site:key,holdingMachine:a.machine.id,...judge(s.identity,{state:'ready',identity:proof.identity})};
   }
@@ -64,18 +89,47 @@ export async function check(file,name,a,site,dependencies={}) {
     const proof=await d.verify(file,name,a),session=`check-${name}-${crypto.randomUUID()}`;
     const args=['browser','--session',session,'--window','background'];let opened=false;
     try{
-      opened=true;await navigate(a,args,s.identity.url,proof.contextId,d.execute);
+      opened=true;await navigate(a,args,i.url,proof.contextId,d.execute);
       const deadline=d.now()+8000;let last='',hits=0;
       while(d.now()<deadline){
-        const observed=await d.execute(a,[...args,'eval',expression(s.identity)],proof.contextId);
-        if(dependencies.observe){const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:cleanIdentity(o.identity)};}
-        try{const result=judge(s.identity,observed),fingerprint=JSON.stringify(result.identity);hits=fingerprint===last?hits+1:1;last=fingerprint;if(hits>=2)return {account:name,site:key,contextId:proof.contextId,...result};}
+        const observed=await d.execute(a,[...args,'eval',expression(i)],proof.contextId);
+        if(dependencies.observe){
+          if(i.kind==='generic'){
+            try{return {account:name,site:key,status:'observed',...genericObservation(observed)};}catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
+          }else{const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:cleanIdentity(o.identity)};}
+        }else try{const result=judge(i,observed),fingerprint=JSON.stringify(result.identity);hits=fingerprint===last?hits+1:1;last=fingerprint;if(hits>=2)return {account:name,site:key,contextId:proof.contextId,...result};}
         catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
         await d.delay(250);
       }
       throw new Refusal('IDENTITY_UNSETTLED','Identity did not settle; no action was taken');
     }finally{if(opened)await d.execute(a,['browser','--session',session,'close'],proof.contextId);}
   });
+}
+export async function enroll(file,name,site,{ask,check:observe=check}={}){
+  const data=load(file),a=accountAt(data,name),[key,s]=siteAt(a,site),before=JSON.stringify(a);
+  insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run enroll in a human terminal on the holder');drivable(a);
+  try{
+    let observed=await observe(file,name,a,key,{observe:true}),expected;
+    if(s.identity?.kind==='generic'){
+      const marker=await ask(`Generic site (lower assurance). Observed ${JSON.stringify(observed.page)}. Enter the exact visible account name or avatar label to confirm; no credentials: `);
+      insist(validMarker(marker)&&marker!==observed.page.title,'GENERIC_MARKER_REQUIRED','Choose the visible account name or avatar/account label, not a page title or navigation word');
+      observed=await observe(file,name,a,key,{observe:true,marker});
+      insist(observed.identity.marker===marker,'GENERIC_MARKER_UNAVAILABLE','That exact marker was not visible on the configured origin; no enrollment was recorded');
+      expected={marker};
+      const answer=await ask(`Generic site (lower assurance): ${JSON.stringify(observed.page)}, marker ${JSON.stringify(marker)}. This matches page evidence only; it does not verify personal identity. Is this the intended signed-in account? Type yes: `);
+      insist(answer==='yes','USER_IDENTITY_REQUIRED','Marker was not confirmed');
+      const current=await observe(file,name,a,key,{observe:true,marker});
+      insist(current.identity.marker===marker,'GENERIC_MARKER_UNAVAILABLE','The confirmed marker is no longer visible; no enrollment was recorded');
+    }else{
+      insist(Object.keys(observed.identity).some(k=>!['authenticated','site'].includes(k)),'PERSONAL_IDENTITY_UNAVAILABLE','This portal probe only proves authentication; a personal identity must be established in the live round');
+      const answer=await ask(`Is this your intended account: ${JSON.stringify(observed.identity)}? Type yes: `);insist(answer==='yes','USER_IDENTITY_REQUIRED','Identity was not confirmed');expected=observed.identity;
+    }
+    return await locked(file,()=>{
+      const fresh=load(file);insist(JSON.stringify(fresh.accounts[name])===before,'ACCOUNT_CHANGED','Account changed during enrollment; no enrollment was recorded');
+      fresh.accounts[name].sites[key].identity.expected=expected;validate(fresh);atomicJSON(file,fresh);
+      return {account:name,site:key,enrolled:true,...identityAssurance(s.identity)};
+    });
+  }catch(e){throw lowerAssuranceError(s.identity,e);}
 }
 export const handoffOwner=(file,name,a,site)=>({file:canonical(file),account:name,site,machine:a.machine.id,profile:canonical(a.bridge.profileDir),port:a.bridge.port});
 export const signInFile=(file,name,a,site,root=HOME)=>path.join(root,'sign-ins',crypto.createHash('sha256').update(JSON.stringify(handoffOwner(file,name,a,site))).digest('hex')+'.json');
@@ -195,19 +249,25 @@ export function readCommand(args,site){
   return ['browser','--session',session,'--window','background',op,...rest];
 }
 export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc}={}){
+  try{return await driveSite(file,name,a,site,args,{root,prove,execute});}catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
+}
+async function driveSite(file,name,a,site,args,{root,prove,execute}){
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');const command=readCommand(args,s);
   assertReadable(a,command[command.indexOf('--session')+1],root);
   if(!local(a.machine)){const proof=await remote(a,['drive',name,'--site',key,'--policy','private-pages-v1','--',...command]);insist(proof?.pagePolicy==='private-pages-v1'&&Object.hasOwn(proof,'result'),'PAGE_POLICY_MISMATCH','The holder does not prove private-page read protection; align plugin versions');return untrusted(proof.result,'remote-browser-page');}
   const proof=await prove(file,name,a,key);
   return stateLocked(bridgeOperation(a),async()=>{
-    const session=command[command.indexOf('--session')+1];
+    const session=command[command.indexOf('--session')+1],task=['browser','--session',session,'--window','background'],opening=command[5]==='open';
     const location=raw=>{let url;try{url=new URL(raw);}catch{}
     insist(url,'PAGE_LOCATION_UNKNOWN','Cannot establish the task page location; no content was read');
     insist(url.protocol==='https:'||url.href==='about:blank','PAGE_LOCATION_UNKNOWN','Unsupported page location; no content was read');
     if(url.hostname==='console.cloud.google.com'||url.hostname==='accounts.google.com'){protectSession(a,session,'private-google',root);throw new Refusal('SENSITIVE_SESSION','This Google control lease is private; no content was read');}
     insist(url.href==='about:blank'||url.origin===new URL(s.identity.url).origin,'PAGE_LOCATION_UNKNOWN','Task navigation left the verified site; no content was read');return url;};
-    location(command.includes('open')?command.at(-1):await execute(a,['browser','--session',session,'get','url'],proof.contextId));
-    if(command.includes('open')){try{await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_NAVIGATION_FAILED','Task navigation failed; page payload and upstream error withheld');}location(await execute(a,['browser','--session',session,'get','url'],proof.contextId));return untrusted({opened:true},'browser-navigation');}
+    location(opening?command.at(-1):await execute(a,[...task,'get','url'],proof.contextId));
+    if(opening){try{await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_NAVIGATION_FAILED','Task navigation failed; page payload and upstream error withheld');}location(await execute(a,[...task,'get','url'],proof.contextId));}
+    const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
+    if(s.identity.kind==='generic')judge(s.identity,page);else genericObservation(page,s.identity);
+    if(opening)return untrusted({opened:true},'browser-navigation');
     return untrusted(await execute(a,command,proof.contextId),'browser-page');
   },180000);
 }

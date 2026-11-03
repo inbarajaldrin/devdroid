@@ -48,7 +48,7 @@ test('alias collision refuses before a new browser launch',async()=>{
 });
 test('all probes parse and reject login URLs without returning token/cookie fields',async()=>{
   for(const kind of kinds){const js=expression({kind,url:'https://example.invalid/'});new Function('return '+js);
-    const result=await vm.runInNewContext(js,{location:{href:'https://example.invalid/login?token=secret',origin:'https://example.invalid'},document:{title:'',readyState:'complete',body:{innerText:''},cookie:'secret cookie',querySelector:()=>null}});
+    const result=await vm.runInNewContext(js,{location:{href:'https://example.invalid/login?token=secret',origin:'https://example.invalid',hostname:'example.invalid',pathname:'/login'},document:{title:'',readyState:'complete',body:{innerText:''},cookie:'secret cookie',querySelector:()=>null}});
     assert.equal(result.state,'signed-out');assert.equal(JSON.stringify(result).includes('secret'),false);
   }
 });

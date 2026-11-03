@@ -1,8 +1,39 @@
 // Authentication checks only. No form interaction or site-task automation.
 export const oauthOutcome = `(() => {const code=new URL(location.href).searchParams.get('error');if(['admin_policy_enforced','org_internal'].includes(code))return code;const text=(document.body?.innerText||'').slice(0,6000);return /admin_policy_enforced|org_internal|blocked by.*administrator/i.test(text)?'admin_policy_enforced':'pending';})()`;
-export const identityFields = new Set(['profile', 'name', 'public-id', 'account-id', 'channel-id', 'channel', 'username', 'authenticated', 'site']);
-export const kinds = new Set(['handshake', 'youtube', 'linkedin', 'indeed', 'workday', 'meta', 'amazon-jobs', 'instagram', 'tiktok', 'google']);
+export const identityFields = new Set(['profile', 'name', 'public-id', 'account-id', 'channel-id', 'channel', 'username', 'authenticated', 'site', 'marker']);
+export const kinds = new Set(['handshake', 'youtube', 'linkedin', 'indeed', 'workday', 'meta', 'amazon-jobs', 'instagram', 'tiktok', 'google', 'generic']);
+export const identityAssurance = i => i?.kind==='generic' ? {assurance:'generic-lower',personalIdentityVerified:false} : {};
+export const validMarker = value => typeof value==='string' && value===value.trim() && value.length>0 && value.length<=200 && !/[\x00-\x1f\x7f]/.test(value) && !/^(?:menu|settings|home|log ?out|sign out|log ?in|sign in|sign up)$/i.test(value);
+
+// Fixed DOM observation only: no forms, storage, globals, requests or site selectors.
+function genericPage(origin, marker) {
+  const empty=state=>({state,identity:{}}), normal=value=>(value||'').replace(/\s+/g,' ').trim();
+  if(location.href==='about:blank'||document.readyState==='loading')return empty('loading');
+  if(['console.cloud.google.com','accounts.google.com'].includes(location.hostname))return empty('private');
+  if(location.origin!==origin)return empty('signed-out');
+  const title=normal(document.title), text=(document.body?.innerText||'').slice(0,16000);
+  if(/captcha|verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|captcha|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked');
+  const visible=el=>{
+    if(el.closest('[hidden], [aria-hidden="true"], [inert]')||!el.getClientRects().length)return false;
+    for(let node=el;node;node=node.parentElement){const style=getComputedStyle(node);if(['hidden','collapse'].includes(style.visibility)||style.display==='none'||style.opacity==='0')return false;}
+    return true;
+  };
+  if(/\/(?:login|signin|sign-in|sign_in|auth|oauth|authorize|saml|sso)(?:\/|$)/i.test(location.pathname) || /sign in|log in|login|sign up/i.test(title) || /you (?:are|have been) (?:signed|logged) out|(?:sign|log) in to (?:continue|access)|session (?:has )?expired/i.test(text))return empty('signed-out');
+  if([...document.querySelectorAll('input[type="password"], input[autocomplete="one-time-code"]')].some(visible))return empty('signed-out');
+  const controls=[...document.querySelectorAll('button, a, [role="button"], [aria-label], img[alt]')].filter(el=>!['INPUT','TEXTAREA','SELECT'].includes(el.tagName)&&visible(el));
+  const labels=el=>[el.getAttribute('aria-label'),el.getAttribute('title'),el.tagName==='IMG'?el.getAttribute('alt'):el.innerText].map(normal).filter(v=>v&&v.length<=200);
+  if(controls.some(el=>labels(el).some(v=>/^(?:log ?in|sign in|sign up|register|join now)(?:\s+(?:to|with)\b.*)?$/i.test(v))))return empty('signed-out');
+  const candidates=[...new Set(controls.filter(el=>/account|profile|avatar|user/i.test(labels(el).join(' '))||el.tagName==='IMG'||el.querySelector('img')).flatMap(labels))].filter(v=>!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).slice(0,12);
+  let found=false;
+  if(marker){
+    found=controls.some(el=>labels(el).includes(marker));
+    // Generic account labels must belong to a control; names can also be rendered text.
+    if(!found&&!/^(?:(?:open |your |my )?(?:account|profile|avatar|user)(?: menu)?)$/i.test(marker))found=[...document.querySelectorAll('body *:not(script):not(style):not(input):not(textarea):not(select)')].some(el=>visible(el)&&normal(el.innerText)===marker);
+  }
+  return {state:'ready',identity:found?{marker}:{},page:{title:title.slice(0,200),candidates}};
+}
 export function expression(i) {
+  if(i.kind==='generic')return `(${genericPage.toString()})(${JSON.stringify(new URL(i.url).origin)},${JSON.stringify(i.expected?.marker||'')})`;
   return String.raw`(async () => {
     const kind = ${JSON.stringify(i.kind)}, expectedOrigin = ${JSON.stringify(new URL(i.url).origin)};
     const href = location.href, title = document.title.toLowerCase();

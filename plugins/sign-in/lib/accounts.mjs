@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME, insist, slug, webURL, read, locked, atomicJSON, writeNew, run, json, opencli,grantKey } from './core.mjs';
-import { identityFields, kinds } from '../browser/identity.mjs';
+import { HOME, insist, slug, webURL, read, locked, atomicJSON, writeNew, run, json, opencli,grantKey,local } from './core.mjs';
+import { identityFields, kinds, validMarker, identityAssurance } from '../browser/identity.mjs';
 import { validateGoogle, googleService, validateRulings } from './google-contract.mjs';
 import {upgradeRulings} from './rulings.mjs';
 export const ACTIONS = ['read', 'export', 'edit', 'fill', 'post', 'submit', 'send', 'delete', 'follow', 'buy', 'upload'];
@@ -27,8 +27,13 @@ export function validate(file) {
     for(const [site,s]of Object.entries(a.sites)){
       keys(s,['signInUrl','identity','phone']);
       insist(slug(site)&&webURL(s.signInUrl),'ACCOUNTS_FORMAT','HTTPS sign-in URL required');
-      if(s.identity!==null){const i=s.identity;keys(i,['kind','url','expected']);insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose a named, restricted identity probe');
-        for(const [key,v]of Object.entries(i.expected||{}))insist(identityFields.has(key)&&['string','boolean'].includes(typeof v)&&v!=='','ACCOUNTS_FORMAT','Only identity facts may be expected');}
+      if(s.identity!==null){const i=s.identity;keys(i,['kind','url','expected']);insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose a named probe or the restricted generic marker check');
+        for(const [key,v]of Object.entries(i.expected||{}))insist(identityFields.has(key)&&['string','boolean'].includes(typeof v)&&v!=='','ACCOUNTS_FORMAT','Only identity facts may be expected');
+        if(i.kind==='generic'){
+          insist(new URL(i.url).origin===new URL(s.signInUrl).origin,'ACCOUNTS_FORMAT','Generic sign-in and observation must share an origin');
+          insist(i.expected===undefined||i.expected&&typeof i.expected==='object'&&!Array.isArray(i.expected),'ACCOUNTS_FORMAT','Generic expected facts must be a marker object');
+          insist(Object.keys(i.expected||{}).every(k=>k==='marker')&&(!Object.hasOwn(i.expected||{},'marker')||validMarker(i.expected.marker)),'ACCOUNTS_FORMAT','Generic lower-assurance sites expect only a person-confirmed visible marker');
+        }else insist(!Object.hasOwn(i.expected||{},'marker'),'ACCOUNTS_FORMAT','Named probes cannot use a generic marker');}
       for(const url of [s.signInUrl,s.identity?.url,s.identity?.expected?.profile].filter(Boolean)){
         insist(webURL(url),'ACCOUNTS_FORMAT','Identity links must be HTTPS without credentials');const u=new URL(url);
         insist(![...u.searchParams.keys()].some(k=>/token|password|passcode|secret|session|authorization|^code$/i.test(k)),'ACCOUNTS_FORMAT','Ephemeral authentication values cannot be stored in account URLs');
@@ -51,11 +56,24 @@ export const load=file=>upgradeRulings(validate(read(file)));
 export function accountAt(data,name){insist(Object.hasOwn(data.accounts,name),'ACCOUNT_UNKNOWN','Unknown account');return data.accounts[name];}
 export function siteAt(a,site=a.primary){insist(Object.hasOwn(a.sites,site),'SITE_UNKNOWN','Unknown site');return [site,a.sites[site]];}
 export function drivable(a){insist(!a.bridge.driveBlocked,'DRIVE_BLOCKED','This account is drive-blocked; only the user can change that ruling');}
+export async function addSite(file,name,site,origin){
+  insist(slug(site)&&webURL(origin),'USAGE','Supply --site NAME and --origin HTTPS_ORIGIN');
+  const url=new URL(origin);
+  insist(url.pathname==='/'&&!url.search&&!url.hash,'USAGE','Supply only an HTTPS origin, without a path, query or fragment');
+  return locked(file,()=>{
+    const data=load(file),a=accountAt(data,name);
+    insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Add the site on its holder, then distribute the reviewed metadata');
+    insist(!Object.hasOwn(a.sites,site),'SITE_EXISTS','Site already exists; existing probes and enrollment are preserved');
+    const identity={kind:'generic',url:url.origin+'/',expected:{}};
+    a.sites[site]={signInUrl:identity.url,identity};validate(data);atomicJSON(file,data);
+    return {account:name,site,origin:url.origin,...identityAssurance(identity),enrollmentRequired:true};
+  });
+}
 export function permission(a,site,action,resource,via){
   const s=via==='google'?googleService(a,site):siteAt(a,site)[1];insist(!via||via==='google','USAGE','Unknown access route');insist(ACTIONS.includes(action),'ACTION_UNKNOWN','Unknown action');
   const standing=resource&&a.permissions.find(p=>p.site===site&&p.action===action&&p.resource===resource&&p.via===via);
   const needsUserOK=!['read','export'].includes(action)&&!standing;
-  return {site,action,resource:resource||null,...(via?{via}:{}),needsUserOK,reason:standing?'standing-permission':needsUserOK?'ask-at-this-moment':'read-only',advisory:true,identityReady:via==='google'?!!s.connectedAt:!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),driveBlocked:!!a.bridge.driveBlocked};
+  return {site,action,resource:resource||null,...(via?{via}:{}),...identityAssurance(s.identity),needsUserOK,reason:standing?'standing-permission':needsUserOK?'ask-at-this-moment':'read-only',advisory:true,identityReady:via==='google'?!!s.connectedAt:!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),driveBlocked:!!a.bridge.driveBlocked};
 }
 export async function create(file,name,a,{execute=run}={}){
   insist(slug(name)&&!a.permissions?.length&&!a.google,'USER_GRANT_REQUIRED','Create accepts no standing grants or Google opt-in; use the human steps');

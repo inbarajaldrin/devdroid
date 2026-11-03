@@ -4,8 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { insist, read, local, machineId, atomicJSON, locked, safeMessage,processStart } from '../lib/core.mjs';
-import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant } from '../lib/accounts.mjs';
-import { check, open, bridge, window, propose, drive, finish, launch, signInFile,updateHandoff,parkHandoff,handoffOwner } from '../lib/sign-in.mjs';
+import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant,addSite } from '../lib/accounts.mjs';
+import { check, open, bridge, window, propose, drive, finish, launch, signInFile,updateHandoff,parkHandoff,handoffOwner,enroll } from '../lib/sign-in.mjs';
+import {identityAssurance} from '../browser/identity.mjs';
 import { migrate } from '../lib/migrate.mjs';
 import { setupInterview,scopeDenied } from '../lib/google-contract.mjs';
 import {setupChoices,remember} from '../lib/rulings.mjs';
@@ -18,6 +19,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   bridge|show|park|wake|bridge-down ACCOUNT
   drive ACCOUNT --site SITE -- browser --session TASK COMMAND ...
   create ACCOUNT --from ACCOUNT_JSON
+  add-site ACCOUNT --site SITE --origin HTTPS_ORIGIN
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE (human terminal)
   enroll ACCOUNT --site SITE (human terminal)
   propose ACCOUNT [--site SITE] [--via google]
@@ -50,7 +52,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only']],bridge:[1,[]],window:[1,['site']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],park:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],grant:[1,['site','action','resource','via']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
+    create:[1,['from']],'add-site':[1,['site','origin']],grant:[1,['site','action','resource','via']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
@@ -97,8 +99,9 @@ export async function main(argv){
     return {ruling:name,record:await remember(file,name,value)};
   });
   if(cmd==='create'){insist(o.from,'USAGE','Supply --from');return create(file,name,read(path.resolve(o.from)));}
+  if(cmd==='add-site')return addSite(file,name,o.site,o.origin);
   const data=load(file);
-  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,identityEnrolled:!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k))})),...(a.google?{google:{person:a.google.person,identity:a.google.expectedEmail,project:a.google.project,services:a.google.services}}:{}),permissions:a.permissions}));
+  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,probeKind:s.identity?.kind||null,...identityAssurance(s.identity),identityEnrolled:s.identity?.kind!=='generic'&&!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),...(s.identity?.kind==='generic'?{markerEnrolled:!!s.identity.expected?.marker}:{})})),...(a.google?{google:{person:a.google.person,identity:a.google.expectedEmail,project:a.google.project,services:a.google.services}}:{}),permissions:a.permissions}));
   if(cmd==='overview'||cmd==='bridge-up-all')return (await import('../browser/ext-bridge.mjs')).command(file,cmd==='overview'?'state':cmd);
   const a=accountAt(data,name);insist(!onHolder||(local(a.machine)&&machineId()===onHolder),'WRONG_MACHINE','Delegated command reached the wrong stable machine; correct SSH routing');
   if(cmd==='google'){
@@ -134,12 +137,7 @@ export async function main(argv){
   }
   if(cmd==='grant'){insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run grant in a human terminal on the holder');return human(ask=>grant(file,name,{...o,ask,prove:async()=>o.via==='google'?(await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site):check(file,name,a,o.site)}));}
   if(cmd==='revoke')return human(async()=>{insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
-  if(cmd==='enroll'){insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run enroll in a human terminal on the holder');return human(async ask=>{
-    const [key]=siteAt(a,o.site),observed=await check(file,name,a,key,{observe:true});
-    insist(Object.keys(observed.identity).some(k=>!['authenticated','site'].includes(k)),'PERSONAL_IDENTITY_UNAVAILABLE','This portal probe only proves authentication; a personal identity must be established in the live round');
-    const answer=await ask(`Is this your intended account: ${JSON.stringify(observed.identity)}? Type yes: `);insist(answer==='yes','USER_IDENTITY_REQUIRED','Identity was not confirmed');
-    return locked(file,async()=>{const fresh=load(file);fresh.accounts[name].sites[key].identity.expected=observed.identity;validate(fresh);atomicJSON(file,fresh);return {account:name,site:key,enrolled:true};});
-  });}
+  if(cmd==='enroll'){insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run enroll in a human terminal on the holder');return human(ask=>enroll(file,name,o.site,{ask}));}
   if(cmd==='propose'){insist(!o.via||o.via==='google','USAGE','Unknown access route');const proposals=await import('../lib/sign-in.mjs');if(data.rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return proposals.instructionProposal(name,o.site||a.primary,{},data.rulings);if(o.via==='google'){const proof=await (await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site);return proposals.instructionProposal(name,o.site,proof,data.rulings);}return propose(file,name,a,o.site);}
   if(cmd==='permission'){
     insist(o.site&&o.action,'USAGE','Supply --site and --action');
