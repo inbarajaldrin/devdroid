@@ -38,7 +38,7 @@ sharp; video/GIF conversion needs ffmpeg. MIME matching is case insensitive. SSH
 transfers bytes and all options. Audio/stickers get a separate text message. Both
 message IDs must receive a server acknowledgement. A partial publication is uncertain.
 
-`--account us` selects `<TEXT_HOME>/accounts/us`; main uses the base directory.
+`--account us` selects `<TEXT_HOME>/accounts/us`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the number other people know: `send` to anyone but the owner goes from it automatically, unless `--account` is given, the chat has a rule on the agent account, the message replies to one received on the agent number, or that account has never seen the recipient. The receipt names the sending account.
 The installed account copy selects itself without nesting accounts twice. `--via HOST`
 uses the same JSON entrance over SSH. Normally an agent calls its local owning engine;
 `linkedVia` delegates only the WhatsApp transport. `index`, `find`, `resolve`, `members`

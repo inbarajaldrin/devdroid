@@ -72,11 +72,34 @@ async function main(argv = process.argv.slice(2)) {
       parsed.account=parsed.payload.account;directory = runtimeDirectory(base, parsed.account, installedDirectory);
     }
   }
+  let routed = null;
+  if (!argv.includes('--account') && !process.env.TEXT_ACCOUNT && argv[0] !== 'request') {
+    const choice = othersAccount(parsed.payload, config, directory, base, installedDirectory);
+    if (choice) { routed = choice; parsed.account = choice.account; directory = choice.directory; }
+  }
   if (parsed.account !== 'main') parsed.payload.account = parsed.account;
   const via = parsed.via;
   // Responses and local rule edits always enter the engine that owns the agent.
   const result = via ? await remote(via, parsed.payload) : await request(path.join(directory, 'engine.sock'), parsed.payload);
+  if (routed && result.ok) result.account = routed.account;
   console.log(JSON.stringify(result)); if (!result.ok) process.exitCode = 1;
+}
+// With two numbers, messages to other people go from the number they know (config.othersAccount),
+// and the agent's own number keeps texting the owner. A chat this engine has a rule for, a reply to a
+// received message, or a recipient the other account has never seen stays on this account.
+function othersAccount(payload, config, directory, base, installedDirectory) {
+  const other = config.othersAccount;
+  if (payload.cmd !== 'send' || !other || other === (config.account || 'main') || payload.replyTo) return null;
+  const chat = String(payload.chat || '');
+  if (!chat || chat === 'me' || chat === config.ownerChat || chat === config.noticeChat || chat === config.userChat) return null;
+  const rules = read(path.join(directory, 'rules.json'), { rules: [] });
+  if ((rules.rules || []).some(rule => rule.chat === chat)) return null;
+  const otherDirectory = runtimeDirectory(base, other, installedDirectory);
+  const known = read(path.join(otherDirectory, 'contacts.json'), {});
+  const bare = value => String(value).split('@')[0].split(':')[0];
+  const seen = Object.keys(known).some(id => id === chat || bare(id) === bare(chat)) ||
+    (!chat.includes('@') && Object.values(known).some(name => String(name).toLowerCase() === chat.toLowerCase()));
+  return seen ? { account: other, directory: otherDirectory } : null;
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'CLIENT_FAILED', error: e.message })); process.exitCode = 1; });
 function responseFromStdin(payload,text){
