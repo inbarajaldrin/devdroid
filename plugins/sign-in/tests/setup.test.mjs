@@ -35,3 +35,13 @@ test('real downloader checks fake response bytes before writing archive',async t
 test('concurrent account creation during setup is preserved before publication',async t=>{
   const f=layer(t);let raced=false;await assert.rejects(setup(f.file,f.source,{...f.deps,download:async(...args)=>{await f.deps.download(...args);if(!raced){raced=true;fs.writeFileSync(f.file,JSON.stringify({version:1,accounts:{}}));}}}),{code:'ACCOUNTS_EXISTS'});assert.deepEqual(read(f.file),{version:1,accounts:{}});assert.equal(fs.existsSync(path.join(f.root,'opencli')),false);
 });
+test('a newer plugin upgrades only the installed runtime folder and keeps the old one',async t=>{
+  const f=layer(t);await setup(f.file,f.source,f.deps);
+  const manifest=path.join(f.root,'runtime/browser/runtime.sha256.json');fs.writeFileSync(manifest,'{"older":"runtime"}');
+  const opencli=fileHashes(path.join(f.root,'opencli'));
+  const r=await setup(f.file,null,f.deps);
+  assert.ok(r.runtimeUpgraded&&r.runtimeUpgraded.backup&&fs.existsSync(r.runtimeUpgraded.backup));
+  assert.deepEqual(read(manifest),read(path.join(ROOT,'browser/runtime.sha256.json')));
+  assert.deepEqual(fileHashes(path.join(f.root,'opencli')),opencli);
+  assert.equal((await setup(f.file,null,f.deps)).runtimeUpgraded,undefined);
+});

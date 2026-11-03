@@ -67,7 +67,9 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const receiptFile = path.join(d.root, 'install.json');
   if (fs.existsSync(receiptFile)) {
     insist(!imported, 'ALREADY_INSTALLED', 'Use create for a new account on an installed browser layer');
-    return doctor(accountsFile, { ...d, connectivity: false });
+    const upgraded = await upgradeRuntime(d, receiptFile);
+    const report = await doctor(accountsFile, { ...d, connectivity: false });
+    return upgraded ? { ...report, runtimeUpgraded: upgraded } : report;
   }
   return locked(path.join(d.root, 'setup'), async () => {
     const relative = components();
@@ -118,6 +120,32 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       };
       if (imported) await locked(accountsFile, publish); else publish();
       return { installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins };
+    } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  });
+}
+// A newer plugin replaces only the installed runtime folder, after verifying it; the pinned browser, OpenCLI,
+// extension, accounts and profiles are never touched. The previous runtime is kept beside it.
+async function upgradeRuntime(d, receiptFile) {
+  const receipt = read(receiptFile);
+  insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no upgrade was attempted');
+  const installed = path.join(d.root, 'runtime');
+  const source = JSON.stringify(read(path.join(ROOT, 'browser/runtime.sha256.json')));
+  let current = null;
+  try { current = JSON.stringify(read(path.join(installed, 'browser/runtime.sha256.json'))); } catch { /* absent runtime is repaired by doctor's report */ }
+  if (current === source) return null;
+  return locked(path.join(d.root, 'setup'), async () => {
+    const stage = fs.mkdtempSync(path.join(d.root, '.upgrade-'));
+    fs.chmodSync(stage, 0o700);
+    try {
+      const runtime = path.join(stage, 'runtime'); privateDir(runtime);
+      for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
+      for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE']) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
+      verifyRuntime(runtime);
+      const backup = path.join(d.root, 'runtime-backup-' + Date.now());
+      if (fs.existsSync(installed)) fs.renameSync(installed, backup);
+      fs.renameSync(runtime, installed);
+      atomicJSON(receiptFile, { ...receipt, files: { ...receipt.files, runtime: fileHashes(installed) } });
+      return { from: current ? 'older runtime' : 'missing runtime', backup: fs.existsSync(backup) ? backup : null };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }
