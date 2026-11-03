@@ -1,7 +1,7 @@
 {
   "name": "text",
   "version": "0.1.0",
-  "description": "Talk with your agents and other people over WhatsApp, with rules for each chat. Needs session-tools.",
+  "description": "Talk with your agents over WhatsApp, and choose for each chat who answers and who may wake them.",
   "license": "Apache-2.0",
   "author": {
     "name": "Aldrin Inbaraj"
@@ -10,7 +10,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "text",
-    "shortDescription": "Talk with your agents and other people over WhatsApp, with rules for each chat",
+    "shortDescription": "Talk with your agents over WhatsApp, and choose for each chat who answers and who may wake them",
     "developerName": "Aldrin Inbaraj",
     "category": "Productivity"
   }

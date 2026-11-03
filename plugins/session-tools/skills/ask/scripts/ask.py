@@ -534,7 +534,7 @@ def _main():
                         "waiting until it finishes")
     p.add_argument("--codex", action="store_true", help="Target Codex threads on the managed app-server")
     p.add_argument("--find", default=None, help="With --codex, search threads for this text")
-    p.add_argument("--start", action="store_true", help="With --codex, start a new headless thread")
+    p.add_argument("--start", action="store_true", help="Start a new headless worker: a Codex thread with --codex, otherwise Claude")
     p.add_argument("--steer", action="store_true", help="With --codex, add input to the active turn")
     p.add_argument("--auto", action="store_true", help="With --codex, inspect status then start or steer exactly once")
     p.add_argument("--mid-turn", action="store_true", help="With --codex --exact, deliver into an active turn without interrupting")
@@ -542,7 +542,7 @@ def _main():
     p.add_argument("--exact", action="store_true", help="Require an exact Claude session UUID")
     p.add_argument("--inspect", action="store_true", help="Describe a Claude session and its current continuation without delivering")
     p.add_argument("--ensure", action="store_true", help="Resume an exact Claude name/UUID if it is not running")
-    p.add_argument("--cwd", default=None, help="With --codex, working directory for start/resume")
+    p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
     p.add_argument("--model", default=None, help="With --codex, model override")
     p.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"),
                    help="With --codex, sandbox override")

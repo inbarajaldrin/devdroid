@@ -1,4 +1,4 @@
-# Verification
+# Running the tests
 
 From the directory containing the skill:
 

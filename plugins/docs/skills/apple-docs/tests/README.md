@@ -1,4 +1,4 @@
-# Portable verification
+# Running the tests
 
 The automated checks need Python 3, curl and public internet access. They use
 only paths relative to this skill: no Xcode, Apple login, API key, third-party
@@ -15,7 +15,7 @@ From another directory, supply the checkout-relative or absolute path to `tests`
 as `-s`. Network errors, non-200 responses, unexpected representations and
 unreadable content fail the checks rather than being silently skipped.
 
-## Pass 1: transport and content
+## What the automated checks cover
 
 The five automated checks cover:
 
@@ -34,7 +34,7 @@ Each GET prints final status, MIME type, byte count and effective URL. Inspect
 failures as possible Apple changes; do not “fix” them by relaxing content checks
 to accept an HTML shell or hardcoding whichever release was newest at build time.
 
-## Pass 2: agent behavior and activation
+## Checking the skill in an agent
 
 The HTTP suite cannot prove that a model selects a skill or that its web tool
 accepts a MIME type. Repeat this pass in the agent that will use the skill.

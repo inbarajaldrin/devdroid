@@ -1,45 +1,48 @@
 # text
 
-Licensed under [Apache-2.0](LICENSE).
+Talk with your agents over WhatsApp: message them from any chat, hear back when long work
+finishes, let an agent answer a chat for you, and add commands that run your own scripts.
+You choose for each chat who answers, who may wake it, and whether replies wait for your OK.
 
-Talk with your agents and other people over WhatsApp. Each chat has its own rules for
-which agent answers, who may wake it, and whether replies wait for your OK. Agents are
-reached through session-tools `/ask`.
+/text reaches your agents through `/ask`, so install session-tools as well. The
+[rules](skills/text/references/rules.md) and [operations](skills/text/references/operations.md)
+references describe chat rules, commands and setup.
 
-Offline proof (Node 22+, Python 3.10+, and the pinned Baileys test dependency):
+If a message cannot be delivered, you keep the original and get the reason privately.
+Brief network drops retry on their own; once anything else is fixed, your agent sends the
+message again, and you can also reply `resend`.
+
+## Technical details
+
+Requires Node 22+ and Python 3.10+. The runtime source and its dependency lock are in
+`engine/`; setup installs dependencies and keeps account state in the runtime folder,
+`~/.devdroid/text`. `/ask` is found through `ASK_SCRIPT`, a sibling ask skill,
+`CLAUDE_PLUGIN_ROOT`, user skills, then the session-tools plugin registry or enclosing
+marketplace catalog; setup records the path it finds.
+
+`setup.cjs doctor` checks the installed source, dependencies, the engine and its macOS
+launchd or Linux systemd user service without changing anything. `setup.cjs repair` keeps
+your customized source while repairing dependencies and staged service files; it reports
+held failures to you and starts no service.
+
+## Running the tests
+
+The tests use no network, WhatsApp account or phone. Prepare the pinned Baileys test
+dependency once (this step needs the network):
 
 ```sh
-# Prepare once outside the distributable (npm preparation needs network):
 mkdir -p .scratchpad/sdk
 cp text/engine/baileys/package*.json .scratchpad/sdk/
 npm ci --prefix .scratchpad/sdk --ignore-scripts --no-audit --no-fund
-# Tests themselves use no network, WhatsApp or phone:
 node --test text/tests/*.test.cjs
 ```
 
-Install session-tools `/ask` separately. The engine uses its documented lookup:
-`ASK_SCRIPT`, a sibling ask skill, `CLAUDE_PLUGIN_ROOT`, user skills, then the
-session-tools plugin registry or enclosing marketplace catalog. Setup
-requires that dependency and records its path for the runtime; no `/ask` source is
-copied into the plugin or runtime. `/ask` tests live beside that skill and run with
+`TEXT_BAILEYS_PACKAGE` can point to an already prepared Baileys package instead. `/ask`
+tests live beside that skill:
 `python3 -m unittest discover -s <session-tools>/skills/ask/tests -p 'test_*.py'`.
 
-The runtime source and dependency lock are in `engine/`. Installed dependencies and
-account state belong only in the runtime destination, never in this plugin.
-See [rules](skills/text/references/rules.md) and [operations](skills/text/references/operations.md).
+## License
 
-Failures keep the original message and tell you the cause privately. Only proven
-temporary transport failures retry on their own. Once the cause of any other failure
-is fixed, the agent sends it again; you can also reply `resend`. `setup.cjs doctor` checks installed source, dependencies,
-the engine and its macOS launchd or Linux systemd user service. `setup.cjs repair`
-preserves customized source while repairing dependencies and staged service files.
-Doctor is read-only. Repair reports held failures privately to the owner, releases
-no held work, and activates no service.
-
-Baileys is provided as an npm dependency under its MIT license:
-[WhiskeySockets/Baileys](https://github.com/WhiskeySockets/Baileys).
-Other dependencies carry their own licenses in their distributions. No third-party
-implementation source is vendored in this plugin.
-
-Tests call the real pinned Baileys ID generator. `TEXT_BAILEYS_PACKAGE` can point to
-an already prepared Baileys package; no dependency is installed into the plugin.
+Apache-2.0, see [LICENSE](LICENSE). Baileys is an npm dependency under its MIT license:
+[WhiskeySockets/Baileys](https://github.com/WhiskeySockets/Baileys). Other dependencies carry
+their own licenses in their distributions.

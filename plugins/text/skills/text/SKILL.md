@@ -1,6 +1,6 @@
 ---
 name: text
-description: Talk with the user and other people over WhatsApp, and let their messages reach the right Claude or Codex agent. Use when the user says /text, text me, WhatsApp Mom, notify me when done, change who answers a chat, add a chat command, set up WhatsApp for agents, or fix /text.
+description: Talk with the user and other people over WhatsApp, and let their messages reach the right Claude or Codex agent. Use when the user says /text, text me, WhatsApp a contact, notify me when done, change who answers a chat, add a chat command, set up WhatsApp for agents, or fix /text.
 ---
 
 WhatsApp is a conversation with a return address. Put the agent’s readable name on a

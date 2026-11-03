@@ -1,6 +1,6 @@
 ---
 name: jobs
-description: "Run a personal job search: set up from a resume, scan company postings, prepare and review applications, track outcomes, or customize the local website and iPhone app. The career plugin owns this skill."
+description: "Run a personal job search: set up from a resume, scan company postings, prepare and review applications, track outcomes, or customize the local website and iPhone app."
 ---
 
 Build the person's search in their own workspace. Read their resume, propose a profile and target companies in chat, save their corrections once, and start with the core. Find the matching row below, copy its example to the workspace and adapt it when asked. Do not interview them about a feature list. Chat answers count; Questions is another place to answer. Saved answers, including **Ask me every time**, stay changeable.
@@ -14,7 +14,7 @@ Build the person's search in their own workspace. Read their resume, propose a p
 - When a site needs an account, open it with **/sign-in** so the person signs in there by hand, one login per site; then work on that login's context with stock OpenCLI. Career owns form writes. Never attach a different login's context, ask for a password, or connect the person's email account.
 - After each scan, run `tools/posting_guard.py records --write` on new postings, then the coordinator writes each one's `summary_ai` (text, fit, fit_reasons, flags) and `company_info` (what_they_do, recent, sources) from the guarded description and public sources, labelled as AI-written. The scanner already saves the description and dates. Never ask the person for these. The coordinator also curates Today: pick an ordered review batch and a one-line why for each posting with `career.py batch set --why-file FILE` (JSON or TSV); use `batch add`, `show` or `clear` to maintain it. Never hand-edit batch storage or treat selection as approval.
 - Ask once for separate `drafter` and `reviewer` choices, each `{agent, model}`, regardless of the coordinator. Offer `career.py models` choices; recommend Claude Opus for drafting and Sonnet for review. Save chat answers; never choose for the person.
-- WhatsApp is optional: ask yes/no once. Yes creates a career-only **/text** group and adds the owner accounts read from /text. Send only there, never `me`, the owner chat or /text’s notice group. Off or absent /text sends nothing. Keep failures visible in the app. Agent work uses **/ask**; queued does not mean read.
+- WhatsApp updates: ask yes/no once. Yes creates a career-only **/text** group and adds the owner accounts read from /text. Send only there, never `me`, the owner chat or /text’s notice group. Off or absent /text sends nothing. Keep failures visible in the app. Agent work uses **/ask**; queued does not mean read.
 - The core is the company scanner, local server, website, iPhone app and deploy-when-away; keep all of it working. Configure Apple signing and the paired phone in the workspace. Stage services inactive; activate what the person asks to run. Add other features only when asked.
 
 | The person asks for | What it is | See example |

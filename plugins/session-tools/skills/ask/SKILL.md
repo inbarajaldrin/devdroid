@@ -1,6 +1,6 @@
 ---
 name: ask
-description: "Ask another agent: message any running Claude Code session or Codex thread, or hand work to a fresh Claude or Codex (GPT) worker, in any direction (Claude to Claude, Claude to Codex, Codex to Claude, Codex to Codex), on this machine or another over ssh. Use when the user says ask/tell/message/ping another session or agent, ask GPT or Codex or Claude, get a second opinion, delegate or hand off a task, run a code review or adversarial review with GPT, analyse or generate an image with GPT, start or steer a background Codex job, or reply to an inter-agent message. Other skills (/text) build on it."
+description: "Ask another agent: message any running Claude Code session or Codex thread, or hand work to a fresh Claude or Codex worker, in any direction (Claude to Claude, Claude to Codex, Codex to Claude, Codex to Codex), on this machine or another over ssh. Use when the user says ask/tell/message/ping another session or agent, ask Claude, Codex or GPT, get a second opinion, delegate or hand off a task, run a code review or adversarial review with another agent, analyse an image or generate one with Codex, start or steer a background worker, or reply to an inter-agent message. Other skills (/text) build on it."
 ---
 
 # ask
@@ -15,10 +15,10 @@ ASK=${CLAUDE_PLUGIN_ROOT}/skills/ask/scripts/ask.py   # outside a plugin, see "F
 
 | from → to | existing agent | fresh worker |
 |---|---|---|
-| Claude → Claude | `python3 $ASK --session <name> --message …` (or the SendMessage tool) | `claude -p` |
+| Claude → Claude | `python3 $ASK --session <name> --message …` (or the SendMessage tool) | `claude -p` (one-shot) or `ask.py --start` (steerable) |
 | Claude → Codex | `python3 $ASK --codex --session <thread> --message …` / `--steer` | `codex exec` (one-shot) or `ask.py --codex --start` (steerable) |
-| Codex → Claude | `python3 $ASK --session <name> --message …` | `claude -p` |
-| Codex → Codex | `python3 $ASK --codex …` or `codex queue` | `codex exec` |
+| Codex → Claude | `python3 $ASK --session <name> --message …` | `claude -p` (one-shot) or `ask.py --start` (steerable) |
+| Codex → Codex | `python3 $ASK --codex …` or `codex queue` | `codex exec` (one-shot) or `ask.py --codex --start` (steerable) |
 
 ## Operating rules (read first)
 
@@ -33,9 +33,9 @@ ASK=${CLAUDE_PLUGIN_ROOT}/skills/ask/scripts/ask.py   # outside a plugin, see "F
 4. **Never retry a failed call**, except once after `/ask` fixes a stale Codex daemon following an
    auth failure before any work: a newer login, no active turns, locked restart, then health check.
    The retry is justified because the cause was fixed first. Quota, 429 and connection failures stop.
-5. **A GPT agent is a peer with full access.** Every Codex worker and every resumed thread runs with
-   `danger-full-access`, like any session in the workspace, so it can run, commit and verify its own
-   work. Full access widens what it can do, never what the brief allows: a review-only brief says
+5. **Every worker is a peer with full access.** Claude workers run with `--permission-mode
+   bypassPermissions` and Codex workers and resumed threads with `danger-full-access`, like any session
+   in the workspace, so each can run, commit and verify its own work. Full access widens what it can do, never what the brief allows: a review-only brief says
    "do not edit any file", and the workspace's rules bind it as they bind you. "My access is
    restricted" about a file that does not exist is a confabulation: check the path first. macOS
    screenshot names contain a narrow no-break space (U+202F) before AM/PM, so a pasted path with a
@@ -85,7 +85,21 @@ not recall it. `codex queue` also queues a message for an existing Codex session
 
 ## Start a fresh worker
 
-**Codex / GPT, one-shot** (questions, analysis, implementation, images):
+Either agent can start either kind of worker. One-shot workers answer once; steerable workers keep
+running so you can add input mid-task. Both kinds accept image input.
+
+**Claude, one-shot:**
+
+```bash
+claude -p --output-format json --permission-mode bypassPermissions < /tmp/ask-prompt-123.txt > /tmp/ask-out-123.json
+claude -p --permission-mode bypassPermissions "Describe what is wrong with the layout in ./screenshot.png"   # image in (read by path)
+claude -p --resume <session-id> "follow-up"        # continue it; add --fork-session to branch
+```
+
+`--model` and `--effort` pick the model and effort; `-n <name>` names the worker so it shows up (and
+can be messaged) in `claude agents`; `--append-system-prompt` adds a role.
+
+**Codex, one-shot:**
 
 ```bash
 codex exec -C "$PWD" -s danger-full-access -o /tmp/ask-out-123.txt - < /tmp/ask-prompt-123.txt
@@ -94,33 +108,38 @@ codex exec -s danger-full-access -C "$PWD" "Generate an icon for … and copy it
 codex exec resume --last "follow-up question"                         # continue the last run
 ```
 
-`-o` writes the final answer; `--json` streams events; `-m` picks a model. Image analysis (`-i`)
-and image generation are built into Codex (features `view_image`, `image_generation`); generated
-images land in `~/.codex/generated_images/` unless the prompt asks Codex to copy them elsewhere.
+`-o` writes the final answer; `--json` streams events; `-m` picks a model. Codex can also generate
+images (feature `image_generation`); they land in `~/.codex/generated_images/` unless the prompt asks
+Codex to copy them elsewhere.
 
-**Codex, steerable** (long jobs you may need to redirect mid-turn, visible in Codex's own app):
+**Steerable, either agent** (long jobs you may need to redirect mid-task):
 
 ```bash
+# Claude: keeps one input stream open; --worker-input adds a message to that exact worker
+python3 $ASK --start --no-wait --worker-stream --worker-receipt /tmp/ask-worker-123.json --output /tmp/ask-out-123.txt \
+  --permission-mode bypassPermissions --cwd "$PWD" --prompt-file /tmp/ask-prompt-123.txt
+python3 $ASK --worker-input /tmp/ask-worker-123.json --worker-receipt /tmp/ask-worker-124.json --message "<more>"
+
+# Codex: a thread in Codex's own app; --steer adds input to the running turn
 python3 $ASK --codex --start --raw --cwd "$PWD" --sandbox danger-full-access --approval-policy never \
   --prompt-file /tmp/ask-prompt-123.txt --output /tmp/ask-out-123.txt --metadata /tmp/ask-thread-123.json
 ```
 
-Run it with `run_in_background: true`. `--metadata` records the thread id for `--steer`. The worker
-is told your session name, so it can message you questions or status with `ask.py`; answer by steering.
-
-**Claude, one-shot** (another Claude on a sub-task, or Codex asking Claude):
-
-```bash
-claude -p --output-format json --permission-mode bypassPermissions < /tmp/ask-prompt-123.txt > /tmp/ask-out-123.json
-claude -p --resume <session-id> "follow-up"        # continue it; add --fork-session to branch
-```
-
-`-n <name>` names the worker so it shows up (and can be messaged) in `claude agents`.
+Run the Codex start with `run_in_background: true`; `--metadata` records the thread id for `--steer`.
+A Codex worker is told your session name; put yours (`python3 $ASK --whoami`) in a Claude worker's
+brief. Either can then message you questions or status with `ask.py`; answer with `--worker-input`
+or `--steer`.
 
 ## Reviews
 
+Either agent can review. Write a review brief (what changed, what to focus on, and "do not edit any
+file") or use the adversarial prompt in `prompts/adversarial-review.md`:
+
 ```bash
-codex review --uncommitted                     # built-in reviewer on local, uncommitted changes
+claude -p --permission-mode bypassPermissions < /tmp/ask-review-prompt-123.txt > /tmp/ask-review-123.txt
+claude -p --permission-mode bypassPermissions --output-format json \
+  --json-schema "$(cat <skill>/schemas/review-output.schema.json)" < <skill>/prompts/adversarial-review.md   # adversarial, JSON out
+codex review --uncommitted                     # Codex's built-in reviewer on uncommitted changes
 codex review --base main "Focus on concurrency and error handling"   # changes against a branch
 codex review --commit <sha>                    # one commit
 codex exec -s danger-full-access --output-schema <skill>/schemas/review-output.schema.json \
@@ -128,7 +147,8 @@ codex exec -s danger-full-access --output-schema <skill>/schemas/review-output.s
 ```
 
 Present adversarial results as the findings list (severity, file, why it breaks), not a summary.
-Prompt-writing guidance for GPT: `references/codex-prompting/` (start with `gpt-prompting-guide.md`).
+Prompt-writing guidance: `references/prompting/` (`claude-prompting-guide.md` for Claude,
+`gpt-prompting-guide.md` for GPT and Codex, `result-handling-guide.md` for presenting the answer).
 
 ## When you are the one asked
 

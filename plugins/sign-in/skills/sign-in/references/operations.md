@@ -22,10 +22,10 @@ macOS arm64/x64 and Linux x64. Use a private machine. Other local people can
 reach a browser's loopback control port; a private directory alone does not
 isolate it. Configure private network access and SSH before using a remote holder.
 
-Setup asks which sites and whether optional Google API access is wanted, one
+Setup asks which sites and whether Google Workspace access is wanted, one
 question at a time. Save the person's answers and reuse them. Setup choices do
 not grant permission to change website data. `ruling KEY` changes or removes a
-saved answer. The [Google API guide](google.md) covers that separate opt-in.
+saved answer. The [Google Workspace guide](google.md) covers that feature and its consent rules.
 
 Setup verifies downloads, pinned dependency integrity and runtime checksums
 before installation. An identical installed extension is reused; changed bytes
@@ -188,7 +188,7 @@ The chosen site keeps the original login name, profile, identity, alias lineage,
 drive-blocking choice and applicable grants. Other sites get `old-login-SITE`
 names, empty profiles, no grants and no assumed identity. Sign in to each separately.
 `--names FILE` can map those site words to chosen login names. Conflicts refuse
-before saving; finish active work before splitting. Optional Google API settings
+before saving; finish active work before splitting. Google Workspace settings
 stay with the Google site on the original profile. No session is copied or scrubbed.
 
 Remote logins record a stable holding-machine ID, SSH alias and absolute installed
@@ -216,7 +216,7 @@ and identity readiness; it never grants access. A drive-blocking choice override
 every grant.
 
 `create --from` accepts a single-site login with a fresh profile and no imported
-grants or optional API authorization. It refuses existing profiles or aliases.
+grants or Google Workspace authorization. It refuses existing profiles or aliases.
 Accounts must have distinct profiles, ports and names.
 
 `propose` checks identity and returns a suggested `Signed-in sites (use /sign-in):`

@@ -36,7 +36,7 @@ codex plugin add utils@devdroid
 
 | Skill | What it does |
 |---|---|
-| `ask` | Message any Claude Code or Codex agent, across providers and your connected machines: dispatch work, review changes, get a second opinion. It uses each tool's own sessions, with no extra server |
+| `ask` | Message any Claude Code or Codex agent, across providers and your connected machines: dispatch work, review changes, get a second opinion |
 | `browse-chat-history` | Search past sessions, and trace who wrote a file and why |
 | `fork-session` | Branch a Claude Code or Codex session at any turn, leaving the original alone |
 | `handoff` | Write a note so a fresh agent can pick up the work |
@@ -46,19 +46,19 @@ codex plugin add utils@devdroid
 
 | Skill | What it does |
 |---|---|
-| `text` | Run your agents from WhatsApp: a project group whose agent answers you, a message when long work finishes, an agent that looks after a family chat, commands like `/usage` that reply with a picture. You choose per chat who answers and who may wake it |
+| `text` | Talk with your agents over WhatsApp: message them from any chat, hear back when long work finishes, let an agent answer a chat for you, and add commands that run your own scripts. You choose for each chat who answers and who may wake it |
 
 **sign-in**
 
 | Skill | What it does |
 |---|---|
-| `sign-in` | Sign in to any website once to automate work there with your agent, which never sees your password |
+| `sign-in` | Sign in to any website once to automate work there with your agent |
 
 **career**
 
 | Skill | What it does |
 |---|---|
-| `jobs` | A personal job search: scan companies, fill one application at a time, you approve every submit, tracked in a local website and iPhone app |
+| `jobs` | A personal job search: scan the companies you choose, prepare one application at a time for your approval, and track it all in a local website and iPhone app |
 
 **docs**
 

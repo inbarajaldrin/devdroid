@@ -72,14 +72,14 @@
     {
       "name": "text",
       "source": "./plugins/text",
-      "description": "Talk with your agents and other people over WhatsApp, with rules for each chat. Needs session-tools.",
+      "description": "Talk with your agents over WhatsApp, and choose for each chat who answers and who may wake them.",
       "category": "productivity",
       "version": "0.1.0"
     },
     {
       "name": "sign-in",
       "source": "./plugins/sign-in",
-      "description": "Sign in to any website once to automate work there with your agent, which never sees your password.",
+      "description": "Sign in to any website once to automate work there with your agent.",
       "category": "productivity",
       "version": "0.1.0"
     },

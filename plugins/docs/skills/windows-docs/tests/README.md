@@ -1,4 +1,4 @@
-# Portable verification
+# Running the tests
 
 From the skill directory, run:
 
@@ -29,7 +29,7 @@ directory: supply the path to this `tests` directory as unittest's `-s` argument
 No Microsoft login, API key, third-party Python package, installed skill or
 particular agent CLI is required.
 
-## Agent activation and fetch behavior
+## Checking the skill in an agent
 
 HTTP tests do not prove skill selection or a particular tool's MIME support.
 Make the skill available through the consuming agent's normal discovery

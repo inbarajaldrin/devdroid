@@ -39,7 +39,7 @@ Prompt GPT like an operator, not a collaborator. Keep prompts compact and block-
 ## Working Rules
 
 - Prefer explicit prompt contracts over vague nudges.
-- Use stable XML tag names that match the block names from `references/prompt-blocks.md`.
+- Use stable XML tag names that match the block names from `references/prompting/prompt-blocks.md`.
 - Do not raise reasoning or complexity first. Tighten the prompt and verification rules before escalating.
 - Ask GPT for brief, outcome-based progress updates only when the task is long-running or tool-heavy.
 - Keep claims anchored to observed evidence. If something is a hypothesis, say so.
@@ -54,6 +54,6 @@ Prompt GPT like an operator, not a collaborator. Keep prompts compact and block-
 
 ## Reference Files
 
-- Reusable blocks: `references/prompt-blocks.md`
-- End-to-end templates: `references/prompt-recipes.md`
-- Common failure modes to avoid: `references/prompt-antipatterns.md`
+- Reusable blocks: `references/prompting/prompt-blocks.md`
+- End-to-end templates: `references/prompting/prompt-recipes.md`
+- Common failure modes to avoid: `references/prompting/prompt-antipatterns.md`

@@ -1,6 +1,6 @@
 # dev-tools
 
-Tools for building with agents: diff review, commit review, detours, the discipline for building, and live-documentation skill building.
+Tools for building software with agents, from reviewing a change to checking it before you commit.
 
 ## Install
 

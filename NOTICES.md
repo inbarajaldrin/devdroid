@@ -40,7 +40,7 @@ unchanged. The prompting guide, prompt recipes, result-handling guide and advers
 its `gpt-5-4-prompting` and `codex-result-handling` skills and `prompts/adversarial-review.md`; each adapted file says
 so in its first line.
 **Used in:**
-- `plugins/session-tools/skills/ask/references/codex-prompting/`
+- `plugins/session-tools/skills/ask/references/prompting/` (all files except `claude-prompting-guide.md`, which is devdroid's own)
 - `plugins/session-tools/skills/ask/prompts/adversarial-review.md`
 - `plugins/session-tools/skills/ask/schemas/review-output.schema.json`
 

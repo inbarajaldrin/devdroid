@@ -1,8 +1,8 @@
 {
-  ".claude-plugin/plugin.json": "ee0a970510a8f4428ac91137eee2bd7b064126c84c18c5f0209adbcd222c33d2",
+  ".claude-plugin/plugin.json": "ceb5262dd8ba63b79d7929682a8549f8a6dc29cea4f663ad76ffae560bce8247",
   "LICENSE": "0210b8b66cf00358242cb921ba2be3a46dfe0190159b1b952388a3880ce1ff54",
   "NOTICE": "8ca32a9d5cb11994b4a8269f83de444e7d2d326aa201d9521646e573c5378ea6",
-  "README.md": "c0d30c36b6704453512db5fe5616314fd1892a76491fa1c5758ba79bd5e38050",
+  "README.md": "48d6c52229ff71ff19017c658dc084f65cb6e0a5e0bc2c79aeabaa697672dade",
   "accounts.example.json": "daf4530cbfc20579779d0a6aba4e9aa7f75404631d3d37c0fa7af5eb9ab9fbaa",
   "browser/ext-bridge.mjs": "cde435954415634a76a426806ef3ca0c5d2d303943684e4afa8763b991c08b19",
   "browser/extctl": "decc2528b58b4c2b292908fc07682ae2862bbbc1cfaea5ec6f24b23806f598e2",
@@ -32,7 +32,7 @@
   "scripts/runtime-check.mjs": "a76715a8a6c05321493a9ba400a6f8417d2445078cb6a3645e24c15e7e626c24",
   "scripts/sign-in.mjs": "66c2d4813f4a3992dff185a44bcb021a848a30c8bc628af6cbba94d32542272b",
   "scripts/test.mjs": "45ed9d9a7d4cec7c755c6f3aa774e5a6980d89234adcb7b7f8e42c9c1576de8b",
-  "skills/sign-in/SKILL.md": "20b459d76a7515a6dbaf3b287b879fcbaf6a8277fd0a27e9442f7e237a09aff4",
-  "skills/sign-in/references/google.md": "a07b9da97815c84eb420411fad504cb5409073112b6ee1f59ee8c809f8523c9b",
-  "skills/sign-in/references/operations.md": "eae4cd860aab7654ccab02cb30c422caab1f098c1f291af6fcb5b0dd2c39d36d"
+  "skills/sign-in/SKILL.md": "4adb9fb040038a0dd5f09e6ad8b2426f2c2478be85de892e0eb03db8e73c7ed5",
+  "skills/sign-in/references/google.md": "c7cc1adf1c13529aae54a76addcad9fa740ee814f71fa1954155872655a4e80d",
+  "skills/sign-in/references/operations.md": "19271575b2f99d786de4cb6b7ef6d25e8a228dab168decec14326723104aad0f"
 }

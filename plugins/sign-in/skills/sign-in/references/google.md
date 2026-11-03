@@ -1,8 +1,9 @@
-# Google API control, by choice
+# Google Workspace access
 
-Setup records the person's answers once: sites first, then browser access versus
-optional Google API control, with recommendations. Browser sign-in reuses pages;
-API control calls chosen services through a person-owned project and Desktop client.
+Google Workspace access reaches Gmail, Drive, Calendar and other Google services
+through Google's API. Setup records the person's answers once: sites first, then
+whether to add Google Workspace access, with recommendations. Browser sign-in reuses
+pages; API access calls chosen services through a person-owned project and Desktop client.
 A yes permits setup, not writes. No stays no. Ask-every-time stays a saved policy.
 The human `setup` / `ruling` entrance owns the interview; do not ask the same choice
 in chat and then ask it again in a terminal. Noninteractive setup reports the next
