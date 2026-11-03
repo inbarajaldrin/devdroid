@@ -46,7 +46,7 @@ codex plugin add utils@devdroid
 
 | Skill | What it does |
 |---|---|
-| `text` | Talk with your agents over WhatsApp: message them from any chat, hear back when long work finishes, let an agent answer a chat for you, and add commands that run your own scripts. You choose for each chat who answers and who may wake it |
+| `text` | Talk with your agents over WhatsApp: message them from any chat, hear back when long work finishes, and add commands that run your own scripts. Choose for each chat who answers and who may wake them, set each agent's role and the permissions it holds for the work you hand it, and give an agent temporary access to answer or work with anyone in your contacts |
 
 **sign-in**
 

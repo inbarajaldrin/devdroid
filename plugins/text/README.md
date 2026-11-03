@@ -1,8 +1,10 @@
 # text
 
 Talk with your agents over WhatsApp: message them from any chat, hear back when long work
-finishes, let an agent answer a chat for you, and add commands that run your own scripts.
-You choose for each chat who answers, who may wake it, and whether replies wait for your OK.
+finishes, and add commands that run your own scripts. Choose for each chat who answers, who
+may wake them and whether replies wait for your OK; set each agent's role and the permissions
+it holds for the work you hand it; and give an agent temporary access to answer or work with
+anyone in your contacts.
 
 /text reaches your agents through `/ask`, so install session-tools as well. The
 [rules](skills/text/references/rules.md) and [operations](skills/text/references/operations.md)
