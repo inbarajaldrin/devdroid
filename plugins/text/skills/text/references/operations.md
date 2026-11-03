@@ -175,15 +175,14 @@ A minimal valid `config.json` for one machine is:
   "homeHost": "local.invalid",
   "machines": ["local.invalid"],
   "ownerChat": "owner@lid",
-  "owners": ["owner@lid"],
-  "aiPrefix": "AI: "
+  "owners": ["owner@lid"]
 }
 ~~~
 
 Replace the invented aliases and JIDs with resolved choices. `host` is this machine's
 SSH alias; `homeHost` owns unmatched owner controls; `machines` contains every chosen
 engine, including this host. `ownerChat` is the owner's DM, and `owners` lists the
-owner's resolved identities. `aiPrefix` must be visible text. Optional `userChat` is
+owner's resolved identities. `aiPrefix` labels plain messages, `devdroid — ` unless the owner chooses other visible text. Optional `userChat` is
 the notification destination; `mode:"single"` and `agentTag` select one-number marking.
 `account` defaults to main. `linkedVia` and `proxyReceivers` select SSH delegation;
 `pairCodeVia` selects a linked sender for owner-only pairing-code notifications.

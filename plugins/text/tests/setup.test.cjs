@@ -88,3 +88,9 @@ test('link accepts --window and refuses it with --phone-stdin', () => {
   assert.doesNotMatch(run(['--window']).stderr,/OPTION_NOT_APPLICABLE/);
   assert.match(run(['--window','--phone-stdin']).stderr,/PAIR_ARGUMENT/);
 });
+
+test('a config without a label gets the platform label',()=>{
+  const {configOK}=require('../scripts/setup.cjs');
+  const c=configOK({host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid']});assert.equal(c.aiPrefix,'devdroid — ');
+  assert.equal(configOK({host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'Mine: '}).aiPrefix,'Mine: ');
+});
