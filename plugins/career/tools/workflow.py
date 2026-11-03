@@ -50,6 +50,9 @@ def normalize(value):
 def profile_node(profile, key):
     node = profile
     for part in key.split("."):
+        if isinstance(node,list) and part.isdigit():
+            node = node[int(part)] if int(part)<len(node) else None
+            continue
         if not isinstance(node, dict):
             return None
         node = node.get(part)
@@ -69,6 +72,7 @@ STANDARD = {
     "full name": "name.full_name", "name": "name.full_name",
     "email": "contact.email", "email address": "contact.email", "phone": "contact.phone",
     "phone number": "contact.phone", "city": "location.city", "country": "location.country",
+    "phone country": "contact.phone_country",
     "website": "contact.website", "linkedin": "contact.linkedin", "github": "contact.github",
 }
 ACCOUNT_CONTROL = re.compile(r"\b(?:create|register|sign\s*up|enroll)\b|\b(?:consent|terms|agree|accept|acknowledge|certify)\b", re.I)
@@ -633,6 +637,16 @@ class Workflow:
             foreign_section = bool(re.search(r"\b(?:reference|referee|emergency contact|previous employer)\b", name + " " + field.get("section", ""), re.I))
             key = None if foreign_section else STANDARD.get(normalize(answer_name))
             value = profile_value(material["profile"], key) if key else None
+            education = field.get('education')
+            if education and isinstance(material['profile'].get('education'),list):
+                index = education['index']
+                entries = material['profile']['education']
+                if 0 <= index < len(entries) and isinstance(entries[index],dict):
+                    value = profile_value(entries[index],education['key'])
+                    if value is not None: key = 'education.'+str(index)+'.'+education['key']
+            if field.get('choice',{}).get('phone_country') and isinstance(value,str):
+                matches=[option for option in field.get('options',[]) if normalize(re.sub(r'\s*\+\d+\s*$','',option))==normalize(value)]
+                if len(matches)==1: value=matches[0]
             upload_label = field.get("visible_name") or answer_name
             if not foreign_section and field.get("type") == "file" and re.fullmatch(r"(?:(?:upload|attach)\s+)?(?:resume|résumé|cv)(?:\s*/\s*(?:resume|cv))?(?:\s*\(required\))?", normalize(upload_label)):
                 tailored = self.settings.get("resume_mode") == "tailored per application"
@@ -682,7 +696,8 @@ class Workflow:
                                                 excerpt not in material["resume"] + json.dumps(material["profile"], ensure_ascii=False, default=date_scalar)
                                                 for excerpt in evidence)):
                     raise Refused("UNSUPPORTED_DRAFT", f"No supporting material for {name}.")
-            if value is None and not field.get("required") and (field.get("options") or field.get("type") in ("color", "range")):
+            phone_country_missing = bool(field.get('choice',{}).get('phone_country') and value is None and profile_value(material['profile'],'contact.phone'))
+            if value is None and not phone_country_missing and not field.get("required") and (field.get("options") or field.get("type") in ("color", "range")):
                 value, source = field.get("value", ""), "existing optional"
             if field.get('type') == 'multiselect' and value is not None:
                 from field_policy import multiselect_value
@@ -700,7 +715,7 @@ class Workflow:
                 raise Refused("PROFILE_VALUE", "A field needs a scalar confirmed value, not profile metadata.")
             missing = value is None or (field.get("required") and isinstance(value, str) and not value.strip())
             if missing:
-                value, source = "", "missing" if field.get("required") else "empty optional"
+                value, source = "", "missing" if field.get("required") or phone_country_missing else "empty optional"
             if field.get("type") != "multiselect" and field.get("options") and value not in field["options"] and not (missing and field.get("required")):
                 if not (value == "" and not field.get("required")):
                     node = ((material["profile"].get("standard_answers") or {}).get(answer_name)
@@ -726,7 +741,7 @@ class Workflow:
             planned[name] = row
             write_json(plan_path, {"rows": list(planned.values()), "material_digest":current_material})
         for row in rows:
-            empty_choice = row["type"] != "multiselect" and row.get("options") and row["value"] == "" and not row["required"]
+            empty_choice = row["type"] not in ("multiselect","combobox") and row.get("options") and row["value"] == "" and not row["required"]
             if not row.get("missing") and not row.get("human_completed") and row.get("source") != "existing optional" and not empty_choice and (row["type"] != "file" or row["value"]):
                 if row["type"] == "file":
                     row["upload_name"] = Path(row["value"]).name
@@ -1094,7 +1109,6 @@ class Workflow:
             raise Refused("BLOCKED_BOX", "Edit the blocked answer before approval.")
         box.update(state="approved", approved_by=by, requires_person=False)
         box['intentional_empty'] = not box['required'] and box['value'] == ''
-        self.invalidate(rec)
         write_json(self.adir(rec["id"]) / "review.json", review)
         if not box.get("removed"):
             self.remember_answer(rec["id"], name, box["value"], by, box, personal=box.get("source") in ("person answer","user edit","prior edit"))
@@ -1120,6 +1134,7 @@ class Workflow:
             elif target.get('form_question') and target['form_question'] in (name, box.get('field_name')) and box['value']:
                 questions.answer(paths,question['id'],box['value'],by=by)
         rec = self.record(rec['id'])
+        self.invalidate(rec)
         self.event(rec, f"{decision} box: {name}")
         self.save(rec)
         return review

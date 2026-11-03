@@ -326,9 +326,94 @@ class OpenCLIBrowser:
         self.state = state
         self.read()  # Explicit --tab validation refuses a dropped tab instead of choosing another one.
 
-    def read(self, *, transition=False):
+    def _raw_read(self):
+        if self.state is None:
+            raise Refused('NO_ACTIVE_FORM','Attach the saved career application first.')
+        reader = (CODE / 'tools/form-page.js').read_text().strip()[:-2]
+        return self._command('eval', reader+'(true,'+json.dumps(self.state.get('choice_catalog',{}))+')')
+
+    def _inspect_choice(self, field, *, choose=None):
+        """Inspect the rendered list with stock clicks/keys; a search buffer is never an answer."""
+        selector = field['selector']
+        if field['choice']['search']:
+            raise Refused('FORM_UNREADABLE', 'Finish or clear the active dropdown search before resuming: '+field['name'])
+        before = field['value']
+        if not field['choice']['expanded']:
+            self._command('click', field['choice']['open_selector'])
+        options = {}
+        deadline = time.monotonic()+15
+        previous = None
+        stable = None
+        try:
+            while time.monotonic()<deadline:
+                page = self._raw_read()
+                if page.get('url') != self.state.get('choice_url'):
+                    raise Refused('IDENTITY_OR_PAGE','The application moved while inspecting its options.')
+                self._safe(page)
+                current = next((f for f in page['fields'] if f.get('selector') == selector),None)
+                if not current or current.get('type') != 'combobox' or current['name'] != field['name']:
+                    raise Refused('FORM_CHANGED','The dropdown changed during inspection.')
+                choice = current['choice']
+                for option in choice['live']:
+                    label = option['label']
+                    if not label or label in options and options[label] != option:
+                        raise Refused('FORM_UNREADABLE','Dropdown option labels must be unique: '+field['name'])
+                    options[label] = option
+                if choice['ready'] and not choice['loading']:
+                    if previous != len(options):
+                        previous = len(options)
+                        stable = time.monotonic()
+                        self._command('keys','End')  # Exposes the next page in an async list without selecting anything.
+                    elif stable is None:
+                        stable = time.monotonic()
+                    elif stable is not None and time.monotonic()-stable >= .5:
+                        break
+                else:
+                    stable = None
+                time.sleep(.05)
+            else:
+                raise Refused('FORM_UNREADABLE','Dropdown options did not finish loading: '+field['name'])
+            if not options:
+                raise Refused('FORM_UNREADABLE','The dropdown reported no selectable options: '+field['name'])
+            self.state.setdefault('choice_catalog',{})[selector] = {'label':field['choice']['label'],'options':list(options.values())}
+            self._safe(self._raw_read())  # Apply the human-action policy to the newly inspected options too.
+            if choose is not None:
+                if choose not in options:
+                    raise Refused('OPTION_MISMATCH','Choose an exact dropdown option: '+field['name'])
+                self._command('click',options[choose]['selector'])
+            else:
+                self._command('keys','Escape')
+            actual = next(f for f in self._raw_read()['fields'] if f['selector'] == selector)
+            # Country display can contain only a dial code; the flag ties it to an exact list entry.
+            expected = choose if choose is not None else next((o['label'] for o in options.values() if o.get('key') and o['key']==field['choice'].get('selected_key')),before)
+            if actual['value'] != expected or actual['choice']['search']:
+                raise Refused('READBACK_MISMATCH','The dropdown did not retain the selected option: '+field['name'])
+            write_json(self._path(self.state['handle']),self.state)
+        finally:
+            # Close only this inspected menu, including a refused or interrupted selection.
+            page = self._raw_read()
+            current = next((f for f in page.get('fields',[]) if f.get('selector')==selector),None)
+            safe = page.get('url') == self.state.get('choice_url')
+            try:
+                self._safe(page)
+            except Refused:
+                safe = False
+            if safe and current and current.get('choice',{}).get('expanded'):
+                self._command('keys','Escape')
+
+    def read(self, *, transition=False, refresh_choices=False):
         from runtime import company_url
-        page = self._command("eval", (CODE / "tools/form-page.js").read_text())
+        page = self._raw_read()
+        same_origin = isinstance(page,dict) and urlsplit(page.get('url','')).scheme=='https' and urlsplit(page.get('url','')).netloc==urlsplit(self.state['origin']).netloc
+        if same_origin:
+            if self.state.get('choice_url') != page['url']:
+                self.state.update(choice_url=page['url'],choice_catalog={})
+                page = self._raw_read()
+            for field in page.get('fields',[]):
+                if field.get('choice') and (refresh_choices or not field['choice']['inspected']):
+                    self._safe(page)
+                    self._inspect_choice(field)
+            page = self._raw_read() if any(f.get('choice') for f in page.get('fields',[])) else page
         if transition:
             if not isinstance(page, dict):
                 raise Refused("BROWSER_PROTOCOL", "The navigation returned no readable outcome.")
@@ -361,7 +446,9 @@ class OpenCLIBrowser:
     def _safe(page):
         from workflow import personal_control, ACCOUNT_CONTROL
         if page.get("unreadable"):
-            raise Refused("FORM_UNREADABLE", "The reader cannot account for every application control.")
+            reasons = page["unreadable"] if isinstance(page["unreadable"], list) else []
+            raise Refused("FORM_UNREADABLE", "The reader cannot account for every application control"
+                          + (": " + "; ".join(dict.fromkeys(str(r)[:160] for r in reasons[:6])) if reasons else "."))
         if page.get("challenge") or page.get("signed_out") or page.get("blocked"):
             raise Refused("HUMAN_SIGN_IN", "The person must handle the challenge or sign-in.")
         if page.get("account_creation"):
@@ -396,6 +483,19 @@ class OpenCLIBrowser:
             if value not in field.get("options", []):
                 raise Refused("OPTION_MISMATCH", "Choose an exact visible option.")
             self._command("select", selector, value)
+        elif kind == 'combobox':
+            if field.get('choice',{}).get('search'):
+                raise Refused('FORM_UNREADABLE','Finish or clear the active dropdown search before resuming: '+name)
+            if value=='' and not field.get('required') and field.get('choice'):
+                if field['value']:
+                    target=field['choice'].get('clear_selector')
+                    if not target:
+                        raise Refused('OPTION_MISMATCH','This dropdown does not expose a clear selection control.')
+                    self._command('click',target)
+            elif not field.get('choice') or value not in field.get('options',[]):
+                raise Refused('OPTION_MISMATCH','Choose an exact inspected dropdown option.')
+            else:
+                self._inspect_choice(field,choose=value)
         elif kind in ("date", "month", "number", "time", "datetime-local", "week", "color", "range"):
             self._command("type", selector, str(value))
         elif kind == "radio":
@@ -487,6 +587,8 @@ class OpenCLIBrowser:
         if approved is None:
             raise Refused("GATE", "Submission requires the approved rows, not just a button name.")
         rows, prefix, url, contract = approved
+        if dry_run and any(row.get('type')=='combobox' for row in rows):
+            self.read(refresh_choices=True)
         if name != (contract.get("submit_control") or {}).get("name"):
             raise Refused("SUBMIT_CONTROL", "The approved submit control changed.")
         # Only comparison data enters page context; local paths and evidence stay on disk.
@@ -497,6 +599,8 @@ class OpenCLIBrowser:
         payload["nonce"] = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
         payload["dry_run"] = dry_run
         reader = (CODE / "tools/form-page.js").read_text().strip()[:-2]
+        catalog = json.dumps(self.state.get('choice_catalog',{}))
+        reader = '(hashFiles => '+reader+'(hashFiles,'+catalog+'))'
         expression = (CODE / "tools/submit-page.js").read_text().replace("__READER__", reader).replace("__APPROVED__", json.dumps(payload,ensure_ascii=False))
         receipt = self._command("eval", expression)
         if dry_run and isinstance(receipt, dict) and receipt.get("career_preflight") is True and receipt.get("nonce") == payload["nonce"]:

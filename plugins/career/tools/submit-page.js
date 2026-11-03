@@ -15,7 +15,9 @@
   const hashed=await readForm(true);
   const page=await readForm(false);
   if (page.url!==careerApproved.url || page.unreadable.length || page.challenge || page.signed_out || page.blocked || page.account_creation || page.confirmation) return refuse();
-  if (page.errors.length || initialControl.form?.querySelector('input:invalid,select:invalid,textarea:invalid')) return refuse('FORM_ERRORS');
+  const invalid=Array.from(initialControl.form?.querySelectorAll('input:invalid,select:invalid,textarea:invalid') || []).filter(el=>!
+    page.fields.some(f=>f.type==='multiselect' && f.value && Object.values(f.option_selectors).some(s=>document.querySelector(s)===el)));
+  if (page.errors.length || invalid.length) return refuse('FORM_ERRORS');
   const contract=careerApproved.contract;
   if (!same(page.submit_control,contract.submit_control) || page.heading!==contract.heading || page.submission_terms!==(contract.submission_terms || '')) return refuse();
   if (page.fields.length!==careerApproved.rows.length) return refuse();
@@ -27,6 +29,7 @@
     const el=document.querySelector(field.selector);
     if (!el || el.disabled) return refuse();
     let value=el.value || '';
+    if (field.type==='combobox') value=field.value;
     if (field.type==='select') value=el.value ? (el.selectedOptions[0]?.textContent || '').replace(/\s+/g,' ').trim() : '';
     if (field.type==='radio') value=Object.entries(field.option_selectors).find(([,selector])=>document.querySelector(selector)?.checked)?.[0] || '';
     if (field.type==='multiselect') value=Object.entries(field.option_selectors).filter(([,selector])=>document.querySelector(selector)?.checked).map(([option])=>option).join('; ');
