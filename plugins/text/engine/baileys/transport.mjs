@@ -15,7 +15,9 @@ const { insist } = errors;
 export async function transport({ directory, config, login = false, phone, onMessage, onBatch, onCode, onQr, onReady, onError, onExit = () => {}, dependencies }) {
   const deps = dependencies || { ...(await import('baileys')), pino: (await import('pino')).default, qrcode: (await import('qrcode-terminal')).default };
   const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, downloadMediaMessage, pino, qrcode } = deps;
-  const guard = inbound.createInboundGuard(new Set(config.ownerNumbers || []));
+  // Every account under one runtime root shares this list of sent message ids.
+  const root = path.basename(path.dirname(directory)) === 'accounts' ? path.dirname(path.dirname(directory)) : directory;
+  const guard = inbound.createInboundGuard(new Set(config.ownerNumbers || []), path.join(root, 'engine-sends.log'));
   let sock, ready = false, closed = false, retry = 1000, retryTimer;
   let intake = Promise.resolve();
   const acknowledgements=new Map();
