@@ -725,11 +725,13 @@ class Workflow:
             retry_contract = bool(prior_plan and prior_plan.get('missing') and motivation_question(field))
             if (value is None and (prior_plan is None or retry_contract) and key is None and not PERSON_FACT.search(normalize(name)) and
                     not ask_each_job and not foreign_section and not office_question(field) and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or motivation_question(field) or re.search(r"\b(?:describe|explain|how did|tell us|cover letter|essay|additional information)\b", answer_name, re.I))):
-                draft = self.agents.task("drafter", dict(material, field=field, **({"guidance": guidance} if guidance else {})))
+                # The drafter writes from the material, never from text already typed in the live form.
+                blank = {k: v for k, v in field.items() if k != "value"}
+                draft = self.agents.task("drafter", dict(material, field=blank, **({"guidance": guidance} if guidance else {})))
                 draft_attempted = True
                 source = 'draft'
                 if not draft_supported(draft,material,field) and mixed_evidence(draft,material,field):
-                    draft = self.agents.task('drafter', dict(material, field=field, revision={
+                    draft = self.agents.task('drafter', dict(material, field=blank, revision={
                         'draft':draft, 'reason':'Attribute every claim to person or role, using exact excerpts from that source. Return ordered claims composing value. Do not add personal facts.'}))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
                 if value and not draft_supported(draft,material,field):
