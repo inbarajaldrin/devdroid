@@ -910,6 +910,10 @@ class Workflow:
         reviewed_steps = set(old_review.get("reviewed_steps", []))
         unseen_steps = [step for step in steps if step["id"] not in reviewed_steps]
         unseen_names = {row["name"] for step in unseen_steps for row in step["rows"]}
+        # One review per application: a box whose value or missing state changed since it keeps no stale reviewer
+        # flags; it goes to the person as changed instead.
+        stale = {row["name"] for row in rows if (box := old_boxes.get(row["name"])) is not None and
+                 (box.get("value") != row["value"] or bool(box.get("missing")) != bool(row.get("missing")))}
         unseen = [row for row in rows if row["name"] in unseen_names]
         if old_review.get("agent_reviewed_at") and not unseen_steps:
             flags = {name: box.get("flags", []) for name, box in old_boxes.items() if name in fields}
@@ -942,6 +946,8 @@ class Workflow:
                 raise Refused("REVIEW_OUTPUT", "Invalid reviewer flags.")
             if old_review.get("agent_reviewed_at"):
                 field_flags = [flag for flag in field_flags if flag.get("source") != "workflow"]
+                if row["name"] in stale and row["name"] not in unseen_names:
+                    field_flags = []
             else:
                 field_flags = [{"severity":flag["severity"], "text":flag["text"]} for flag in field_flags]
             old = old_boxes.get(row["name"])
