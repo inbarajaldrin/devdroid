@@ -48,7 +48,7 @@ function detectApi(c) {
     (url.includes('greenhouse.io') ? 'greenhouse' : url.includes('ashbyhq.com') ? 'ashby' : url.includes('lever.co') ? 'lever' : '');
 
   switch (type) {
-    case 'greenhouse': return { type, url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs` };
+    case 'greenhouse': return { type, url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true` };
     case 'ashby':      return { type, url: `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true` };
     case 'lever':      return { type, url: `https://api.lever.co/v0/postings/${slug}?mode=json` };
     case 'gem':        return { type, url: `https://api.gem.com/job_board/v0/${slug}/job_posts/` };
@@ -64,15 +64,27 @@ export function countryFromLocation(location) {
   return matches.length===1 ? matches[0][0] : null;
 }
 
+// Board APIs return the description as HTML (Greenhouse escapes it once more); records keep readable text.
+export function htmlToText(html) {
+  if (!html) return null;
+  const entities = s => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, e) =>
+    e[0] === '#' ? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : +e.slice(1))
+      : ({amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' '})[e.toLowerCase()]);
+  let text = /&lt;[a-z/]/i.test(html) ? entities(html) : html;
+  text = text.replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi, '\n').replace(/<li[^>]*>/gi, '- ').replace(/<[^>]+>/g, '');
+  return entities(text).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim() || null;
+}
+
 const PARSERS = {
   greenhouse: (json) => (json.jobs || []).map(j => ({
-    title: j.title || '', url: j.absolute_url || '', location: j.location?.name || '', description: j.content || j.description || null,
+    title: j.title || '', url: j.absolute_url || '', location: j.location?.name || '', description: htmlToText(j.content || j.description),
+    posted_on: (j.first_published || '').slice(0, 10) || null, updated_on: (j.updated_at || '').slice(0, 10) || null,
   })),
   ashby: (json) => (json.jobs || []).map(j => ({
-    title: j.title || '', url: j.jobUrl || '', location: j.location || '', country: j.address?.postalAddress?.addressCountry || j.country || null, description: j.descriptionPlain || j.descriptionHtml || null,
+    title: j.title || '', url: j.jobUrl || '', location: j.location || '', country: j.address?.postalAddress?.addressCountry || j.country || null, description: j.descriptionPlain || htmlToText(j.descriptionHtml),
   })),
   lever: (json) => (Array.isArray(json) ? json : []).map(j => ({
-    title: j.text || '', url: j.hostedUrl || j.applyUrl || '', location: j.categories?.location || '', country:j.country || null, description: j.descriptionPlain || j.description || null,
+    title: j.text || '', url: j.hostedUrl || j.applyUrl || '', location: j.categories?.location || '', country:j.country || null, description: j.descriptionPlain || htmlToText(j.description),
   })),
   // Gem (api.gem.com) is Greenhouse-shaped; accept either key name.
   gem: (json) => (json.jobs || json.job_posts || (Array.isArray(json) ? json : [])).map(j => ({
@@ -220,6 +232,10 @@ async function parallel(tasks, limit) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log('Usage: node tools/scan.mjs [--dry-run] [--all-titles] [--company NAME]\nScans the public feeds of enabled companies in companies.yml and writes new postings to the inbox.');
+    return;
+  }
   const dryRun = args.includes('--dry-run');
   const allTitles = args.includes('--all-titles');
   const ci = args.indexOf('--company');
@@ -265,7 +281,7 @@ async function main() {
         row.matched++;
         const loc = locationFilter(j.location);
         if (!loc.pass) { row.abroad++; continue; }
-        if (seen.has(j.url)) continue;
+        if (seen.has(j.url)) { if (!dryRun) backfillPosting(j); continue; }
         seen.add(j.url);
         row.added++;
         const k = variantKey(c.name, j.title);
@@ -317,6 +333,19 @@ function parseCustom(json, api) {
   if (!Array.isArray(rows) || !api.title || !api.link) throw new Error('custom feed needs items, title and link mappings');
   return rows.map(row => ({title: at(row, api.title) || '', url: at(row, api.link) || '', location: at(row, api.location) || ''}));
 }
+// A posting saved before its feed details were kept gains them on the next scan; nothing else changes.
+function backfillPosting(job) {
+  const path = resolve(DATA_DIR, 'postings', 'job-' + createHash('sha256').update(job.url).digest('hex').slice(0, 24) + '.json');
+  if (!existsSync(path)) return;
+  const rec = JSON.parse(readFileSync(path, 'utf-8'));
+  const posting = rec.posting || {};
+  let changed = false;
+  for (const key of ['description', 'posted_on', 'updated_on']) {
+    if (posting[key] == null && job[key]) { posting[key] = job[key]; changed = true; }
+  }
+  if (changed) writeFileSync(path, JSON.stringify({...rec, posting}, null, 2) + '\n', {mode: 0o600});
+}
+
 function savePostings(offers, date) {
   const postings = resolve(DATA_DIR, 'postings');
   mkdirSync(postings, {recursive: true});
@@ -326,7 +355,7 @@ function savePostings(offers, date) {
     if (existsSync(path)) continue;
     const rec = {id, kind: 'job', company: offer.company, title: offer.title, url: offer.url,
       status: 'new', ats:offer.ats, site:offer.site || null, country:offer.country || null, source: offer.source, first_seen: date, location: offer.location,
-      posting: {apply_url: offer.url, description: offer.description || null}, variant_of: offer.variantOf || null, ruling: {decision: null}, history: []};
+      posting: {apply_url: offer.url, description: offer.description || null, posted_on: offer.posted_on || null, updated_on: offer.updated_on || null}, variant_of: offer.variantOf || null, ruling: {decision: null}, history: []};
     writeFileSync(path, JSON.stringify(rec, null, 2) + '\n', {flag:'wx', mode:0o600});
   }
 }

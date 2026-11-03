@@ -30,7 +30,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-POSTINGS = Path(os.environ.get("WORKSPACE_POSTINGS_DIR") or HERE.parent / "data" / "postings")
+sys.path.insert(0, str(HERE))
+from runtime import HOME  # noqa: E402  the person's workspace, never the installed plugin
+
+POSTINGS = Path(os.environ.get("WORKSPACE_POSTINGS_DIR") or HOME / "data" / "postings")
 _spec = importlib.util.spec_from_file_location(
     "ai_job_search_posting_guard", HERE / "vendor" / "ai_job_search" / "tools" / "posting_guard.py")
 upstream = importlib.util.module_from_spec(_spec)

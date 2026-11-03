@@ -144,3 +144,10 @@ test('country and public-form identity metadata stay explicit', async () => {
   assert.equal(countryFromLocation('Remote'),null);
   assert.equal(PARSERS.ashby({jobs:[{title:'Synthetic role',country:'DE'}]})[0].country,'DE');
 });
+
+test('Greenhouse descriptions arrive as readable text with their dates', async () => {
+  const { htmlToText, PARSERS } = await import('./scan.mjs');
+  assert.equal(htmlToText('&lt;p&gt;Build robots&amp;amp; models&lt;/p&gt;&lt;ul&gt;&lt;li&gt;RL&lt;/li&gt;&lt;/ul&gt;'), 'Build robots& models\n- RL');
+  const [job] = PARSERS.greenhouse({ jobs: [{ title: 'T', absolute_url: 'u', content: '&lt;p&gt;Hi&lt;/p&gt;', first_published: '2024-09-18T00:00:00Z', updated_at: '2026-04-15T00:00:00Z' }] });
+  assert.deepEqual([job.description, job.posted_on, job.updated_on], ['Hi', '2024-09-18', '2026-04-15']);
+});
