@@ -638,6 +638,11 @@ class Workflow:
             if field.get('choice',{}).get('phone_country'):
                 value=phone_country(material['profile'],field.get('options',[]))
                 key='contact.phone_country'
+            if key == 'contact.phone' and any(f.get('choice',{}).get('phone_country') for f in fields.values()):
+                # The country picker carries the code, so the number box takes the national number.
+                national = profile_value(material['profile'],'contact.phone_national')
+                if national:
+                    value, key = national, 'contact.phone_national'
             if education and education['key']=='degree' and field.get('options'):
                 matched,degree_source=degree_answer(material['profile'],education['index'],field['options'])
                 if matched is not None:value,key=matched,degree_source

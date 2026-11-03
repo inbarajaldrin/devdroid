@@ -496,3 +496,9 @@ def test_a_box_changed_after_the_one_review_keeps_no_stale_flags(system):
     box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')
     assert not any(f['text']=='Required and empty.' for f in box['flags'])
     assert [r for r,_ in system.agents.tasks].count('reviewer')<=1
+
+
+def test_with_a_country_picker_the_phone_box_takes_the_national_number():
+    from answer_fields import profile_value
+    profile={'contact':{'phone':'+1 555 010 0000','phone_national':'555 010 0000'}}
+    assert profile_value(profile,'contact.phone_national')=='555 010 0000'
