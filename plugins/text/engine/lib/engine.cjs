@@ -314,6 +314,21 @@ class Engine {
         insist(rule, 'UNKNOWN_CHAT', 'No rule for that chat');
         return this.propose('send', { chat: rule.chat, text: this.config.aiPrefix + help(rule, { shared: true }) }, 'Post this explanation in ' + this.label(rule.chat) + ':\n' + help(rule, { shared: true }), 'send');
       }
+      case 'draft-send':
+      case 'draft-discard': {
+        // A draft held only because no send permission was saved goes out once the owner allows it, or is closed with a reason.
+        const d = this.state.drafts[req.draftId]; insist(d?.status === 'held', 'DRAFT_REQUIRED', 'Expected a held draft');
+        if (req.cmd === 'draft-discard') {
+          insist(typeof req.reason === 'string' && req.reason.trim().length >= 8, 'REASON_REQUIRED', 'Say why the draft is no longer needed');
+          d.status = 'discarded'; d.discardReason = req.reason.trim(); if (d.mediaRef) fs.rmSync(d.mediaRef, { force: true }); this.save(); return { ok: true, discarded: d.id };
+        }
+        const rule = this.rules().rules.find(r => r.chat === d.chat);
+        insist(rule?.answerMode !== 'draft', 'DRAFT_MODE', 'This chat is in draft mode; only the owner releases its drafts');
+        insist((this.permission(d.chat,'send') ?? this.config.defaultSend) === 'allow', 'CONFIRM_REQUIRED', 'Sending to this chat is not allowed yet');
+        const media = d.mediaRef ? read(d.mediaRef, null) : null;
+        const result = await this.post(d.chat, this.format(d.message, d.style, d.target), d.replyTo, media, d.target, { kind: 'saved-permission', itemId: d.id });
+        d.status = 'sent'; this.save(); return result;
+      }
       case 'draft-revise': {
         const d = this.state.drafts[req.draftId]; insist(d?.status === 'held', 'DRAFT_REQUIRED', 'Expected a held draft');
         const media = req.media || (d.mediaRef ? read(d.mediaRef, null) : null);
@@ -359,7 +374,8 @@ class Engine {
             replyTo: req.replyTo, rule, own: false }, req.message, req.media);
         }
         if (['listen','tell-me'].includes(rule?.answerMode)) insist(false, 'CONTEXT_ONLY', 'This chat does not allow outward replies');
-        const permission=this.permission(chat,'send');
+        // A chat's own saved choice wins; otherwise the owner's saved default applies.
+        const permission=this.permission(chat,'send') ?? this.config.defaultSend;
         insist(personal || permission!=='deny','CONFIRM_REQUIRED','The user has disabled proactive sends to this chat');
         let target = req.target;
         if (target?.kind === 'live') target = this.state.origins[target.agent+':'+target.id] || target;

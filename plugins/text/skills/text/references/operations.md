@@ -186,7 +186,7 @@ owner's resolved identities. `aiPrefix` labels plain messages, `devdroid — ` u
 the notification destination; `mode:"single"` and `agentTag` select one-number marking.
 `account` defaults to main. `linkedVia` and `proxyReceivers` select SSH delegation;
 `pairCodeVia` selects a linked sender for owner-only pairing-code notifications.
-`confirmRuleChanges:false` applies every rule change at once and tells the owner afterwards; setup recommends keeping the confirm, which chats holding only the owner's numbers skip anyway. `linger` saves the Linux logout choice. `askScript` is normally discovered by setup.
+`defaultSend:"allow"` lets agents send where asked unless a chat saves its own choice; a draft-mode chat still holds every reply. `confirmRuleChanges:false` applies every rule change at once and tells the owner afterwards; setup recommends keeping the confirm, which chats holding only the owner's numbers skip anyway. `linger` saves the Linux logout choice. `askScript` is normally discovered by setup.
 `deliveryConcurrency`/`deliveryCapacity` bound agent work; `sendTimeoutMs` is 1–60000
 (default 30000). Rules and permissions live in the separate rule bundle.
 

@@ -347,3 +347,14 @@ test('a note to the owner from a person agent says whose chat it is about',async
  await f.e.request({cmd:'send',chat:'owner@lid',message:'He asked for a picture.',target:{kind:'live',agent:'codex',host:'local.invalid',id},style:'stamped'});
  assert.match(f.sends.at(-1).text,/^`Codex · Helper chat`/);
 });
+
+test('a saved default lets agents send where asked, and a held draft can then go out; draft mode still holds',async t=>{
+ const f=fixture(t,{answerMode:'answer',private:false});
+ const held=await f.e.request({cmd:'send',chat:f.rule.chat,message:'update',target:f.target,style:'plain'});assert.equal(held.held,true);
+ f.config.defaultSend='allow';
+ const sent=await f.e.request({cmd:'send',chat:f.rule.chat,message:'update 2',target:f.target,style:'plain'});assert.ok(!sent.held);
+ await f.e.request({cmd:'draft-send',draftId:held.draftId});assert.equal(f.e.state.drafts[held.draftId].status,'sent');
+ const g=fixture(t,{answerMode:'draft'});g.config.defaultSend='allow';
+ const kept=await g.e.request({cmd:'send',chat:g.rule.chat,message:'x',target:g.target,style:'plain'});assert.equal(kept.held,true);
+ await assert.rejects(g.e.request({cmd:'draft-send',draftId:kept.draftId}),{code:'DRAFT_MODE'});
+});
