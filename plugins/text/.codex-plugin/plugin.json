@@ -6,6 +6,9 @@
     "name": "Aldrin Inbaraj"
   },
   "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "dependencies": [
+    "session-tools"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "text",

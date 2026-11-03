@@ -17,6 +17,8 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 /plugin install utils@devdroid            # /airdrop /capture-window
 ```
 
+In Claude Code, installing a plugin also installs the plugins it needs: text brings session-tools, and career brings sign-in, session-tools and docs. Codex installs only the plugin you name, so add those alongside.
+
 In Codex, the same plugins install the same way:
 
 ```bash
