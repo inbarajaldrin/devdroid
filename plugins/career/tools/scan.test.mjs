@@ -151,3 +151,11 @@ test('Greenhouse descriptions arrive as readable text with their dates', async (
   const [job] = PARSERS.greenhouse({ jobs: [{ title: 'T', absolute_url: 'u', content: '&lt;p&gt;Hi&lt;/p&gt;', first_published: '2024-09-18T00:00:00Z', updated_at: '2026-04-15T00:00:00Z' }] });
   assert.deepEqual([job.description, job.posted_on, job.updated_on], ['Hi', '2024-09-18', '2026-04-15']);
 });
+
+test('Greenhouse pay ranges become the posting pay', async () => {
+  const { greenhousePay, PARSERS } = await import('./scan.mjs');
+  assert.equal(greenhousePay([{ min_cents: 10000000, max_cents: 30000000, currency_type: 'USD', title: 'Base Salary Range' }]), '$100,000 - $300,000 USD Base Salary Range');
+  assert.equal(greenhousePay([{ min_cents: 1, max_cents: 2, currency_type: 'EUR' }]), null);
+  const [job] = PARSERS.greenhouse({ jobs: [{ title: 'T', absolute_url: 'u', pay_input_ranges: [{ min_cents: 5000000, max_cents: 7000000, currency_type: 'USD', title: 'Salary' }] }] });
+  assert.equal(job.pay, '$50,000 - $70,000 USD Salary');
+});

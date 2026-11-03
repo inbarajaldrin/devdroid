@@ -49,7 +49,7 @@ function detectApi(c) {
     (url.includes('greenhouse.io') ? 'greenhouse' : url.includes('ashbyhq.com') ? 'ashby' : url.includes('lever.co') ? 'lever' : '');
 
   switch (type) {
-    case 'greenhouse': return { type, url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true` };
+    case 'greenhouse': return { type, url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true&pay_transparency=true` };
     case 'ashby':      return { type, url: `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true` };
     case 'lever':      return { type, url: `https://api.lever.co/v0/postings/${slug}?mode=json` };
     case 'gem':        return { type, url: `https://api.gem.com/job_board/v0/${slug}/job_posts/` };
@@ -76,10 +76,18 @@ export function htmlToText(html) {
   return entities(text).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim() || null;
 }
 
+// Greenhouse states pay ranges in a separate field, in cents; the description often omits them.
+export function greenhousePay(ranges) {
+  const usd = (ranges || []).filter(r => r && r.currency_type === 'USD' && r.min_cents && r.max_cents);
+  const dollars = cents => '$' + Math.round(cents / 100).toLocaleString('en-US');
+  return usd.length ? usd.map(r => `${dollars(r.min_cents)} - ${dollars(r.max_cents)} USD ${r.title || 'salary'}`).join('; ') : null;
+}
+
 const PARSERS = {
   greenhouse: (json) => (json.jobs || []).map(j => ({
     title: j.title || '', url: j.absolute_url || '', location: j.location?.name || '', description: htmlToText(j.content || j.description),
     posted_on: (j.first_published || '').slice(0, 10) || null, updated_on: (j.updated_at || '').slice(0, 10) || null,
+    pay: greenhousePay(j.pay_input_ranges),
   })),
   ashby: (json) => (json.jobs || []).map(j => ({
     title: j.title || '', url: j.jobUrl || '', location: j.location || '', country: j.address?.postalAddress?.addressCountry || j.country || null, description: j.descriptionPlain || htmlToText(j.descriptionHtml),
@@ -341,7 +349,7 @@ function backfillPosting(job) {
   const rec = JSON.parse(readFileSync(path, 'utf-8'));
   const posting = rec.posting || {};
   let changed = false;
-  for (const key of ['description', 'posted_on', 'updated_on']) {
+  for (const key of ['description', 'posted_on', 'updated_on', 'pay']) {
     if (posting[key] == null && job[key]) { posting[key] = job[key]; changed = true; }
   }
   const pay = payFields(posting);
@@ -360,7 +368,7 @@ function savePostings(offers, date) {
     if (existsSync(path)) continue;
     const rec = {id, kind: 'job', company: offer.company, title: offer.title, url: offer.url,
       status: 'new', ats:offer.ats, site:offer.site || null, country:offer.country || null, source: offer.source, first_seen: date, location: offer.location,
-      posting: {apply_url: offer.url, description: offer.description || null, posted_on: offer.posted_on || null, updated_on: offer.updated_on || null}, variant_of: offer.variantOf || null, ruling: {decision: null}, history: []};
+      posting: {apply_url: offer.url, description: offer.description || null, posted_on: offer.posted_on || null, updated_on: offer.updated_on || null, pay: offer.pay || null}, variant_of: offer.variantOf || null, ruling: {decision: null}, history: []};
     Object.assign(rec.posting, payFields(rec.posting));
     writeFileSync(path, JSON.stringify(rec, null, 2) + '\n', {flag:'wx', mode:0o600});
   }
