@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Career web app: the phone app's Inbox and Questions for a laptop browser.
+<!-- Career web app: the phone app's Today, Listings, Questions and Applied for a laptop browser.
      Served by workspace/tools/serve.py at /web/ with no token (static files only, no data in them).
      Every data call goes to /web/api/... on the same origin with `Authorization: Bearer <token>`; the token is kept
      in this browser's localStorage after a one-time paste on the Pair screen and never travels in a URL.
@@ -22,9 +22,10 @@
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#/inbox" aria-label="Career, Inbox"><svg xmlns="http://www.w3.org/2000/svg" viewBox="160 160 704 704" width="22" height="22" class="brand-mark" focusable="false" aria-hidden="true"><path d="M262 582 A180 180 0 0 1 442 762" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="40" stroke-linecap="round"/><path d="M262 422 A340 340 0 0 1 602 762" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="40" stroke-linecap="round"/><path d="M262 262 A500 500 0 0 1 762 762" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="40" stroke-linecap="round"/><line x1="262" y1="762" x2="583.4" y2="379.0" stroke="currentColor" stroke-width="44" stroke-linecap="round"/><circle cx="262" cy="762" r="44" fill="currentColor"/><circle cx="577.2" cy="634.6" r="58" class="blip" fill="#0A66D8"/></svg><span>Career</span></a>
+  <a class="brand" href="#/today" aria-label="Career, Today"><svg xmlns="http://www.w3.org/2000/svg" viewBox="160 160 704 704" width="22" height="22" class="brand-mark" focusable="false" aria-hidden="true"><path d="M262 582 A180 180 0 0 1 442 762" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="40" stroke-linecap="round"/><path d="M262 422 A340 340 0 0 1 602 762" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="40" stroke-linecap="round"/><path d="M262 262 A500 500 0 0 1 762 762" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="40" stroke-linecap="round"/><line x1="262" y1="762" x2="583.4" y2="379.0" stroke="currentColor" stroke-width="44" stroke-linecap="round"/><circle cx="262" cy="762" r="44" fill="currentColor"/><circle cx="577.2" cy="634.6" r="58" class="blip" fill="#0A66D8"/></svg><span>Career</span></a>
   <nav class="tabs" aria-label="Sections">
-    <a href="#/inbox" data-tab="inbox" id="tab-inbox">Inbox</a>
+    <a href="#/today" data-tab="today" id="tab-today">Today <span class="count" id="tbadge" hidden></span></a>
+    <a href="#/inbox" data-tab="inbox" id="tab-inbox">Listings</a>
     <a href="#/questions" data-tab="questions" id="tab-questions">Questions <span class="count" id="qbadge" hidden></span></a>
     <a href="#/applied" data-tab="applied">Applied</a>
     <a href="chat.html">Chat</a>

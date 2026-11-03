@@ -526,10 +526,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "postings": len(self.store.list()), "version": "1",
                                         "questions_open": len(ask.list_q(self.qpaths, "open"))})
             if parts == ["stamp"]:
+                from runtime import read_json
                 root = self.store.dir.parent
                 workspace = root.parent
                 files = [*self.store.dir.glob('*.json'), *self.qpaths.questions.glob('*.json'),
                          *self.store.applications.rglob('*.json'), root / 'chat.json', root / 'answers.json',
+                         root / 'batch.json', root / 'ota/info.json', root / 'ota/Career.ipa', workspace / '.private/ota_token',
                          workspace / 'profile.yml', workspace / 'settings.json', workspace / 'WRITING.md']
                 def fingerprint(paths):
                     values = []
@@ -538,7 +540,21 @@ class Handler(BaseHTTPRequestHandler):
                             st = path.stat()
                             values.append(f'{path.name}:{st.st_mtime_ns}:{st.st_size}')
                     return hashlib.sha256('|'.join(values).encode()).hexdigest()
-                return self._json(200, {'stamp':fingerprint(files), 'web':fingerprint(WEB_ROOT.glob('*'))})
+                out = {'stamp':fingerprint(files), 'web':fingerprint(WEB_ROOT.glob('*'))}
+                import ota
+                inf = ota.info(root / 'ota')
+                token_path = workspace / '.private/ota_token'
+                base = read_json(workspace / 'settings.json', {}).get('ota_base') or ota.FUNNEL_BASE
+                if inf and token_path.is_file():
+                    install_token = token_path.read_text().strip()
+                    if install_token and str(inf.get('build', '')).isdigit():
+                        try:
+                            out.update(build=str(inf['build']), install=ota.install_link(install_token, base))
+                        except Refused:
+                            pass  # No install link until a reachable HTTPS origin is configured.
+                return self._json(200, out)
+            if parts == ["batch"]:
+                return self._json(200, self.store.workflow().batch())
             if parts == ["answers"]:
                 return self._json(200, self.store.workflow().answers())
             if parts == ["questions"]:

@@ -28,6 +28,7 @@ enum APIError: LocalizedError {
 /// Closure-based client (see apple-dev-docs guides/swiftui/components/lightweight-clients.md):
 /// URL building and decoding live here, state lives in AppStore.
 struct APIClient {
+    var batch: @Sendable () async throws -> Batch
     var stamp: @Sendable () async throws -> DataStamp
     var preview: @Sendable (_ id: String) async throws -> PreviewDocument
     var comment: @Sendable (_ text: String, _ postingId: String, _ fieldName: String?) async throws -> ChatMessage
@@ -196,6 +197,7 @@ extension APIClient {
         let images = ImageCache()
 
         return APIClient(
+            batch: { try decode(Batch.self, try await send(try request("batch"))) },
             stamp: { try decode(DataStamp.self, try await send(try request("stamp"))) },
             preview: { id in try decode(PreviewDocument.self, try await send(try request("postings/\(id)/preview"))) },
             comment: { text, id, name in try decode(ChatMessage.self, try await send(try request("chat", method:"POST", body:["text":text,"posting_id":id,"field_name":name,"by":"phone"]))) },

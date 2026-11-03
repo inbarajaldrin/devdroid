@@ -12,6 +12,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
     commands = parser.add_subparsers(dest="action", required=True)
+    command = commands.add_parser("batch", help="Curate Today without changing posting rulings")
+    batches = command.add_subparsers(dest="operation", required=True)
+    for operation in ("set", "add"):
+        batch = batches.add_parser(operation)
+        batch.add_argument("ids", nargs="*")
+        batch.add_argument("--why-file", type=Path, required=True, help="JSON or TSV posting ids and one-line reasons")
+        batch.add_argument("--note")
+    batches.add_parser("show")
+    batches.add_parser("clear")
     for action in ("fill", "apply-edits", "approve-submit", "submit", "confirm", "release", "gate", "review", "preview"):
         command = commands.add_parser(action)
         command.add_argument("id")
@@ -64,6 +73,9 @@ def main(argv=None):
     from workflow import Workflow
     from questions import AskError
     workflow = Workflow(root)
+    if action == "batch" and "why_file" in args:
+        from batch import cli_items
+        args["items"] = cli_items(args.pop("ids"), args.pop("why_file"))
     if "value_file" in args:
         path = args.pop("value_file")
         args["value"] = path.read_text() if path else None

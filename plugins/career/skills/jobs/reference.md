@@ -104,19 +104,30 @@ Tests use invented workspace data, fake dependency outputs and loopback servers.
 
 ## Client views and freshness
 
-The website and iPhone app use the same authenticated API and workflow. Listings holds discovery; Questions shows open questions and application replies, then Ready to submit, then On hold. A current submit approval moves an application into Applied immediately. A new comment or edit revokes approval and returns it to On hold. Submitted, interview, offer, rejected and closed records retain their timeline in Applied.
+The website and iPhone app use the same authenticated API and workflow. Today is first and shows the coordinator’s curated review batch, with cleared rows under a toggle. Today and Listings begin with Ready to submit (including an Approve submit row button), Needs your answer and On hold. Row approval opens the current read-back and confirmation, bound to that displayed digest. Listings holds discovery; Questions shows open questions and application replies, then Ready to submit, then On hold. A current submit approval moves an application into Applied immediately. A new comment or edit revokes approval and returns it to On hold. Submitted, interview, offer, rejected and closed records retain their timeline in Applied.
 
 | Route | Contract |
 |---|---|
-| `GET /stamp` | Opaque data and website revisions. Includes posting, question, application, chat, answer, profile and settings changes; exposes no paths or tokens. |
+| `GET /stamp` | Opaque data and website revisions. Includes posting, question, application, batch, chat, answer, profile, settings and published-build changes. It returns optional `build` and `install` fields for a published IPA with a configured HTTPS origin and existing scoped install capability; never includes the API token. |
+| `GET /batch` | `{created_at, note, items: [{why, record}], open, cleared, missing}`. Current records are resolved on every read: `new` and `enriched` are open, all other states are cleared. Open items come first, retaining batch order within each group. Missing or malformed postings are reported by id. |
 | `GET /postings/ID/preview` | All read-back fields, proposed edits separately, destinations, submission terms, open comments and the current gate/action. File values contain their filename. |
 | `POST /postings/ID/review` | Existing box entrance: Edit / Use my text preserves the person's exact value and holds submission until the working agent reads it back. Optional deliberate blanks persist across refills. Required facts supplied here also resolve their existing Questions batch once complete. |
 | `POST /chat` | Optional `posting_id` and `field_name` attach an application or field comment. Every unresolved application comment holds submission. The agent resolves it through the existing CLI chat entrance. |
 | `POST /postings/ID/approve-submit` | Requires the exact `fill_digest` displayed in the preview. Client refresh must never substitute an unseen digest while the confirmation is open. |
 
+The coordinator writes Today through the CLI, never by editing `data/batch.json`. `batch set` replaces the selection; `add` appends new ids and updates supplied reasons without reordering existing items; `show` returns the same resolved JSON as HTTP; `clear` empties it. Unknown ids, duplicate ids and missing reasons refuse before writing. Selection grants no application approval.
+
+```sh
+# reasons.json: {"example-role": "A relevant role with a stated deadline."}
+python tools/career.py batch set --why-file reasons.json --note "Review these first."
+python tools/career.py batch add --why-file more-reasons.tsv
+python tools/career.py batch show
+python tools/career.py batch clear
+```
+
 `career.py preview ID` exposes the same preview to the coordinating agent. Client rows open the application without navigating back to Listings. Both clients show a copyable job reference, the company website and stated pay. The scanner extracts compensation prose into `posting.pay` and normalizes recognized USD figures into `pay_normalized`; hourly/yearly conversions assume 40 hours/week and 52 weeks/year. Other currencies retain their stated text without a USD conversion. Missing compensation stays unknown.
 
-Foreground clients poll the revision endpoint every four seconds. They refresh changed data and preserve an open editor or comment draft. The website can reload changed assets once no draft is open; native app binaries still use the separate build/deploy path. Failed data refreshes do not advance the saved revision. Enter sends and Shift+Enter inserts a newline; on iPhone the hardware keyboard follows that rule and the on-screen keyboard retains its normal multiline behavior with an explicit Send button.
+Foreground clients poll the revision endpoint every four seconds. They refresh changed data and preserve an open editor or comment draft. The website can reload changed assets once no draft is open; the iPhone shows “Update available (build N)” when the published build is newer than its running binary. Tapping opens the existing OTA installer; dismissing hides that build for this paired server until a newer build is published. Installing that build removes the offer. Foreground polling checks build metadata even when application data has not changed. Failed data refreshes do not advance the saved revision. Enter sends and Shift+Enter inserts a newline; on iPhone the hardware keyboard follows that rule and the on-screen keyboard retains its normal multiline behavior with an explicit Send button.
 
 `career open` keeps its local one-time code exchange at `POST /web/open`. Phone pairing URLs also carry a single-use code, valid for five minutes, redeemed in the body of `POST /pair` (or `/api/pair`). The response carries the API token; generated URLs never carry it. Existing Keychain pairing continues to work. This does not grant automatic access based on a tailnet identity or browser cookies.
 

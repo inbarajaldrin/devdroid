@@ -1,4 +1,4 @@
-// Career web app: Inbox, posting detail, Questions and Pair, for a laptop (or phone) browser.
+// Career web app: Today, Listings, Questions, Applied and Pair, for a laptop or phone browser.
 // Reference: icon paths "settings" and "rotate-cw" from Feather icons, https://github.com/feathericons/feather (MIT).
 //
 // Talks only to its own origin: GET/POST /web/api/<endpoint> with `Authorization: Bearer <token>` (serve.py strips
@@ -22,7 +22,8 @@
     authRefused: false,
     postings: [], byId: new Map(),
     questions: [], qById: new Map(),
-    loaded: { postings: false, questions: false },
+    batch: null, showCleared: false,
+    loaded: { postings: false, questions: false, batch: false },
     errors: { postings: null, questions: null },
     loading: false,
     lastRefreshed: null,
@@ -34,8 +35,8 @@
     drafts: new Map(),            // question id -> {draft, comment, choice, editing, changing, contextOpen}
     reviews: new Map(),           // posting id -> {key, data|null, loading}
     previews: new Map(),          // "<posting id>|<path>" -> true when the inline preview is open
-    route: { tab: 'inbox', id: null },
-    view: null,                   // which list the split view shows: 'inbox' | 'questions'
+    route: { tab: 'today', id: null },
+    view: null,                   // the list currently shown in the split view
     detailSig: null,
     busy: false,
     revealPending: false,
@@ -232,7 +233,9 @@
     if (!S.token || S.loading || S.authRefused || S.blockedUntil > Date.now()) return;
     S.loading = true;
     spin(true);
-    const [p, q] = await Promise.allSettled([api('/postings'), api('/questions')]);
+    const [p, q, b] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch')]);
+    if (b.status === 'fulfilled') { S.batch = b.value; S.loaded.batch = true; S.errors.batch = null; }
+    else S.errors.batch = b.reason.message;
     if (p.status === 'fulfilled') { setPostings(p.value); S.loaded.postings = true; S.errors.postings = null; }
     else S.errors.postings = p.reason.message;
     if (q.status === 'fulfilled') { setQuestions(q.value); S.loaded.questions = true; S.errors.questions = null; }
@@ -242,7 +245,6 @@
       S.authRefused = false;
       // Each refresh can change answers, comments or read-back fields on the same posting.
       S.reviews.clear();
-      for (const [id, r] of S.reviews) { if (!S.byId.has(id) || r.key !== reviewKey(S.byId.get(id))) S.reviews.delete(id); }
     }
     S.loading = false;
     spin(false);
@@ -251,7 +253,7 @@
       else toast('Refreshed');
     }
     render({ data: true });
-    return p.status === 'fulfilled' && q.status === 'fulfilled';
+    return p.status === 'fulfilled' && q.status === 'fulfilled' && b.status === 'fulfilled';
   }
 
   function spin(on) { const b = $('#btn-refresh'); if (b) b.classList.toggle('spin', on); }
@@ -575,7 +577,7 @@
 
   function showKeys() {
     const rows = [
-      ['1', 'Inbox'], ['2', 'Questions'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
+      ['1', 'Today'], ['2', 'Listings'], ['3', 'Questions'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
       ['/', 'Search the inbox'], ['Esc', 'Back to the list, or leave a text box'], ['r', 'Refresh'],
       ['a / s', 'Approve / Skip the open posting'], ['y / n', 'Yes / No on a yes-no question'],
       ['c', 'Write a comment on the open question'], ['Ctrl or Cmd + Enter', 'Send from a text box'],
@@ -623,12 +625,14 @@
   function parseRoute() {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const id = parts[1] && ID_RE.test(parts[1]) ? parts[1] : null;
+    if (parts[0] === 'today') return {tab:'today', id};
+    if (parts[0] === 'inbox') return {tab:'inbox', id};
     if (parts[0] === 'applied') return {tab:'applied', id};
     if (parts[0] === 'application') return {tab:'questions', id, application:true};
     if (parts[0] === 'questions') return { tab: 'questions', id };
     if (parts[0] === 'posting') return { tab: 'inbox', id };
     if (parts[0] === 'pair') return { tab: 'pair', id: null };
-    return { tab: 'inbox', id: null };
+    return { tab: 'today', id: null };
   }
   const go = (hash) => { if (location.hash !== hash) location.hash = hash; else render(); };
   const postingHash = (id) => '#/application/' + encodeURIComponent(id);
@@ -664,16 +668,16 @@
     split.classList.toggle('has-detail', !!S.route.id);
     const list = $('.pane-list', split), detail = $('.pane-detail', split);
     if (fresh || opts.data || opts.list) {
-      if (kind === 'inbox') renderInbox(list); else if (kind === 'applied') renderApplied(list); else renderQuestionList(list);
+      if (kind === 'today') renderToday(list); else if (kind === 'inbox') renderInbox(list); else if (kind === 'applied') renderApplied(list); else renderQuestionList(list);
     }
     if (routeChanged) S.revealPending = !!S.route.id;
-    if (S.revealPending && S.route.id && !S.route.application) revealCurrent(list, kind);
+    if (S.revealPending && S.route.id && !S.route.application && kind !== 'today') revealCurrent(list, kind);
     markCurrent(list);
     const sig = detailSignature(kind, S.route.id);
     if (fresh || opts.detail || sig !== S.detailSig || routeChanged) {
       S.detailSig = sig;
       const scroll = routeChanged ? 0 : (WIDE.matches ? detail.scrollTop : window.scrollY);
-      if (kind === 'inbox' || kind === 'applied' || S.route.application) renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
+      if (kind === 'today' || kind === 'inbox' || kind === 'applied' || S.route.application) renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
       // A thread opens at its end (the latest ask, its controls and the composer), like any chat; so does a fresh reply.
       const toEnd = kind === 'questions' && !S.route.application && S.route.id && (routeChanged || S.scrollThreadEnd);
       S.scrollThreadEnd = false;
@@ -684,7 +688,7 @@
 
   function detailSignature(kind, id) {
     if (!id) return `${kind}|none|${S.loaded.postings}|${S.loaded.questions}`;
-    const rec = kind === 'inbox' || kind === 'applied' || S.route.application ? S.byId.get(id) : S.qById.get(id);
+    const rec = kind === 'today' || kind === 'inbox' || kind === 'applied' || S.route.application ? S.byId.get(id) : S.qById.get(id);
     const extra = kind === 'questions' && !S.route.application && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
     const rv = S.reviews.get(id);
     return `${kind}|${id}|${rec ? JSON.stringify(rec) : 'missing'}|${extra}|${rv ? (rv.data ? 'r' : 'l') : ''}|${S.loaded.postings}|${S.loaded.questions}`;
@@ -697,6 +701,8 @@
     if (cur) cur.setAttribute('aria-current', 'page');
     const open = visibleQuestions().filter((q) => q.status === 'open').length +
       S.postings.filter(p=>!p.application && ['answer','submit'].includes(p.review_summary?.action)).length;
+    const todayBadge = $('#tbadge'), todayOpen = todayItems().filter(item=>openForBatch(item.record)).length;
+    todayBadge.hidden = !todayOpen; todayBadge.textContent = String(todayOpen);
     const badge = $('#qbadge');
     badge.hidden = !open;
     badge.textContent = String(open);
@@ -710,7 +716,7 @@
 
   // Deep links (WhatsApp, j/k) can land on a row inside a closed group: open that group so the row shows.
   function revealCurrent(list, kind) {
-    if (kind === 'inbox' || kind === 'applied' || S.route.application) {
+    if (kind === 'today' || kind === 'inbox' || kind === 'applied' || S.route.application) {
       const p = S.byId.get(S.route.id);
       if (!p) return;                         // not loaded yet: try again when the data arrives
       S.revealPending = false;
@@ -786,9 +792,9 @@
     const match = (p) => String(p.company).toLowerCase().includes(q) || String(p.title).toLowerCase().includes(q);
     const filtered = q ? all.filter(match) : all;
     const mine = filtered;
-    const out = [];
+    const out = actionSections(q ? S.postings.filter(match) : S.postings);
 
-    if (!all.length) {
+    if (!all.length && !out.length) {
       out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No postings yet'), 'The career agent has not found anything to review.'));
     }
     if (!mine.length && all.length) out.push(h('div', {class:'empty'}, 'No matching postings.'));
@@ -903,14 +909,14 @@
     }
     const p = S.byId.get(id);
     if (!p) {
-      return pane.replaceChildren(backButton('#/inbox', 'Inbox'),
+      return pane.replaceChildren(backButton(S.route.tab === 'today' ? '#/today' : '#/inbox', S.route.tab === 'today' ? 'Today' : 'Listings'),
         S.loaded.postings ? h('div', { class: 'empty' }, h('div', { class: 'big' }, 'Posting not found'), id) : h('div', { class: 'empty' }, 'Loading…'));
     }
     const images = (Array.isArray(p.company_info && p.company_info.images) ? p.company_info.images : []).filter((x) => x && str(x.file));
     const showReview = showsReview(p);
     const review = showReview ? reviewFor(p) : null;
     const inner = h('div', { class: 'detail-inner stack' },
-      h('div', null, backButton('#/inbox', 'Inbox'), postingHeader(p), refButton(p), payLine(p)),
+      h('div', null, backButton(S.route.tab === 'today' ? '#/today' : '#/inbox', S.route.tab === 'today' ? 'Today' : 'Listings'), postingHeader(p), refButton(p), payLine(p)),
       showReview ? reviewCard(p, review) : null,
       images.length ? imageGrid(images) : null,
       p.summary_ai ? summaryCard(p.summary_ai) : pendingCard('Summary not generated yet'),
@@ -1195,6 +1201,59 @@
     return field;
   }
 
+  function actionSections(rows = S.postings) {
+    const out = [];
+    for (const [action, title] of [['submit','Ready to submit'],['answer','Needs your answer'],['hold','On hold']]) {
+      const matches = rows.filter(p => !p.application && p.review_summary?.action === action);
+      if (!matches.length) continue;
+      out.push(h('h2', {class:'sec-head'}, title), h('div', {class:'group review-actions'}, matches.map(p =>
+        h('div', {class:'review-action'},
+          h('a', {class:'row', href:postingHash(p.id), 'data-id':p.id}, h('span', {class:'body'},
+            h('strong',null,p.title), h('p',null,p.company), h('span',{class:'small muted'},p.review_summary.why))),
+          action === 'submit' ? h('button',{type:'button',class:'btn primary',onclick:()=>approveFromRow(p)},'Approve submit') : null))));
+    }
+    return out;
+  }
+
+  async function approveFromRow(p) {
+    const doc = await loadReview(p);
+    S.reviews.set(p.id,{key:reviewKey(p),data:doc});
+    history.replaceState(null,'',postingHash(p.id));
+    render({data:true,detail:true});
+    if (doc.can_submit) await approveSubmit(p,doc.fill_digest);
+    else toast(doc.status_line || doc.error || 'The application needs attention.','error');
+  }
+
+  const openForBatch = p => ['new','enriched'].includes(p.status);
+  function todayItems() {
+    return (Array.isArray(S.batch?.items) ? S.batch.items : []).filter(it=>it?.record?.id).map(it=>({
+      why:it.why, record:S.byId.get(it.record.id) || it.record
+    }));
+  }
+  function todayRow(item) {
+    const p=item.record;
+    return h('a',{class:'row'+(openForBatch(p)?'':' cleared'),href:'#/today/'+encodeURIComponent(p.id),'data-id':p.id},
+      logoView(logoOf(p),p.company,28,6),h('span',{class:'body'},h('strong',null,p.title),h('p',null,p.company),
+        item.why ? h('p',{class:'today-why'},item.why):null,h('span',{class:'small muted'},p.status)));
+  }
+  function renderToday(pane) {
+    const out=actionSections();
+    const state=loadState('batch','the batch');
+    if(state)return pane.replaceChildren(...out,state);
+    const items=todayItems(), open=items.filter(it=>openForBatch(it.record)), cleared=items.filter(it=>!openForBatch(it.record));
+    if(items.length) {
+      out.push(h('div',{class:'card today-progress'},h('strong',null,`${cleared.length} of ${items.length} cleared`),
+        h('progress',{max:items.length,value:cleared.length,'aria-label':'Batch cleared'}),S.batch.note ? h('p',null,S.batch.note):null));
+      if(open.length)out.push(h('h2',{class:'sec-head'},`To clear · ${open.length}`),h('div',{class:'group'},open.map(todayRow)));
+      else out.push(h('p',{class:'card'},'Batch cleared. Ask your agent for the next batch.'));
+      if(cleared.length)out.push(h('button',{type:'button',class:'company cleared-toggle','aria-expanded':String(S.showCleared),onclick:()=>{
+        S.showCleared=!S.showCleared;renderToday(pane);markCurrent(pane);
+      }},`${S.showCleared?'Hide':'Show'} cleared · ${cleared.length}`),S.showCleared?h('div',{class:'group'},cleared.map(todayRow)):null);
+    } else out.push(h('p',{class:'empty'},'No batch. Ask your agent for the next batch.'));
+    if(S.batch?.missing?.length)out.push(h('p',{class:'warn'},'Missing postings: '+S.batch.missing.join(', ')));
+    pane.replaceChildren(...out);
+  }
+
   function renderApplied(pane) {
     const all=S.postings.filter(p=>p.application);
     const filter=h('select',{'aria-label':'Application filter',onchange:e=>{S.appliedFilter=e.target.value;renderApplied(pane);}},
@@ -1244,6 +1303,11 @@
       const rec = await api(`/postings/${encodeURIComponent(p.id)}/ruling`, { method: 'POST', body: { decision, reason: res.value || null, by: BY } });
       upsertPosting(rec);
       toast(skip ? `Skipped: ${p.title}` : `Approved: ${p.title}`);
+      if (S.route.tab === 'today') {
+        const ordered = todayItems(), index = ordered.findIndex(it=>it.record.id===p.id);
+        const next = [...ordered.slice(index+1),...ordered.slice(0,index)].find(it=>openForBatch(it.record));
+        go(next ? '#/today/'+encodeURIComponent(next.record.id) : '#/today');
+      }
       render({ data: true });
     } catch (e) { toast(e.message, 'error'); }
   }
@@ -1732,7 +1796,7 @@
         if (!saveToken(token)) toast('This browser blocks local storage; the pairing lasts until the tab closes.', 'error');
         ta.value = '';
         toast(`Paired: ${health.postings} postings, ${health.questions_open || 0} open questions`);
-        if (location.hash === '#/pair' || !location.hash) location.hash = '#/inbox';
+        if (location.hash === '#/pair' || !location.hash) location.hash = '#/today';
         else render();
         refreshAll();
       } catch (e) {
@@ -1747,7 +1811,8 @@
       S.authRefused = false;
       dropBlobs();
       setPostings([]); setQuestions([]);
-      S.loaded = { postings: false, questions: false };
+      S.batch = null; S.showCleared = false;
+      S.loaded = { postings: false, questions: false, batch: false };
       S.reviews.clear();
       toast('This browser forgot the token.');
       render();
@@ -1761,7 +1826,7 @@
     main.replaceChildren(h('div', { class: 'single stack' },
       h('h1', { class: 'd-title' }, paired ? 'Pairing' : 'Pair this browser'),
       paired ? h('div', { class: 'card' }, h('div', { class: 'pair-status' }, icon('checkCircle'), 'This browser is paired.'), conn,
-        h('div', { class: 'btn-row' }, h('a', { class: 'btn primary', href: '#/inbox' }, 'Go to the Inbox'), forget)) : null,
+        h('div', { class: 'btn-row' }, h('a', { class: 'btn primary', href: '#/today' }, 'Go to Today'), forget)) : null,
       S.authRefused ? h('div', { class: 'card warn-line' }, icon('alert'), 'The server refused the saved token. It was probably rotated. Paste a new pairing link below.') : null,
       h('div', { class: 'card' },
         h('h2', null, paired ? 'Pair again' : 'Paste the pairing link'),
@@ -1774,7 +1839,7 @@
         h('div', { class: 'hint' }, 'The token stays in this browser’s local storage and is sent only to this page’s own server. It never goes into a URL. Forget removes it.')),
       h('div', { class: 'card small muted' },
         h('div', { class: 'sub-head', style: 'margin-top:0' }, 'About this page'),
-        h('p', null, 'The Career web app: the same Inbox and Questions as the phone app, writing through the same server.'),
+        h('p', null, 'The Career web app: Today, Listings, Questions and Applied, using the same server as the phone app.'),
         h('ul', { class: 'bullets' },
           h('li', null, h('strong', null, 'Main address: '), extLink(PUBLIC_WEB, PUBLIC_WEB.replace('https://', '')),
             '. Works from any network, no VPN (Tailscale Funnel).'),
@@ -1808,8 +1873,9 @@
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const detailKey = (k) => { const b = $(`.pane-detail [data-key="${k}"]`); if (b && !b.disabled) { e.preventDefault(); b.click(); return true; } return false; };
     switch (e.key) {
-      case '1': e.preventDefault(); go('#/inbox'); break;
-      case '2': e.preventDefault(); go('#/questions'); break;
+      case '1': e.preventDefault(); go('#/today'); break;
+      case '2': e.preventDefault(); go('#/inbox'); break;
+      case '3': e.preventDefault(); go('#/questions'); break;
       case '/': { const s = $('input.search'); if (s) { e.preventDefault(); if (S.route.id && !WIDE.matches) go('#/inbox'); s.focus(); s.select(); } break; }
       case 'r': e.preventDefault(); refreshAll({ announce: true }); break;
       case 'j': e.preventDefault(); moveRow(1); break;
@@ -1818,7 +1884,7 @@
       case 'c': { const c = $('.pane-detail .comment-field'); if (c) { e.preventDefault(); c.focus(); } break; }
       case 'a': case 's': case 'y': case 'n': detailKey(e.key); break;
       case 'Escape':
-        if (S.route.id) { e.preventDefault(); go(S.route.tab === 'questions' ? '#/questions' : '#/inbox'); }
+        if (S.route.id) { e.preventDefault(); go('#/'+S.route.tab); }
         break;
       default: break;
     }
@@ -1858,7 +1924,7 @@
 
   // `career.py open` hands this page a one-time code; trade it for the token so nothing is pasted.
   async function openWithCode(code) {
-    history.replaceState(null, '', location.pathname + '#/inbox');
+    history.replaceState(null, '', location.pathname + '#/today');
     try {
       const res = await fetch('/web/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                              body: JSON.stringify({ code }) });

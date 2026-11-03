@@ -42,21 +42,7 @@ struct QuestionsView: View {
                         Label("\(topic.title) · \(rows.count)", systemImage: topic.symbol)
                     }
                 }
-                ForEach(["answer","submit","hold"], id: \.self) { action in
-                    let rows = store.postings.filter { $0.application == nil && $0.reviewSummary?.action == action }
-                    if !rows.isEmpty {
-                        Section(action == "submit" ? "Ready to submit" : action == "hold" ? "On hold" : "Application replies") {
-                            ForEach(rows) { p in
-                                HStack {
-                                    Button { store.openPreview(p.id) } label: {
-                                        VStack(alignment:.leading) { Text(p.title); Text(p.reviewSummary?.why ?? "").font(.caption).foregroundStyle(.secondary) }
-                                    }.buttonStyle(.plain)
-                                    CopyRefButton(text:p.ref)
-                                }
-                            }
-                        }
-                    }
-                }
+                ReviewActionSections(order:["answer","submit","hold"])
                 NavigationLink("Saved answers") { SavedAnswersView() }
                 if !closed.isEmpty {
                     Section {

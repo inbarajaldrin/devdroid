@@ -159,6 +159,10 @@ class Workflow:
         from presentation import preview
         return preview(self, pid)
 
+    def batch(self, operation='show', items=None, note=None):
+        from batch import change
+        return change(self, operation, items, note)
+
     def event(self, rec, event):
         rec.setdefault("history", []).append({"at": now(), "event": event})
 
@@ -286,6 +290,9 @@ class Workflow:
         return saved["value"] if edited >= answered else None
 
     def dispatch(self, action, pid=None, **body):
+        if action == "batch":
+            with locked(self.root, blocking=False):
+                return self.batch(**body)
         if action == "setup":
             with locked(self.root / ".setup"):
                 return self.setup(**body)

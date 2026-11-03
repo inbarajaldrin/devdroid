@@ -59,6 +59,7 @@ struct PreviewDocument: Decodable {
 struct ApplicationPreviewView: View {
     @Environment(AppStore.self) private var store
     let posting: Posting
+    var confirmOnLoad = false
     @State private var doc: PreviewDocument?
     @State private var editing: ReviewBox?
     @State private var commenting: CommentTarget?
@@ -155,7 +156,7 @@ struct ApplicationPreviewView: View {
             } else { ProgressView("Loading the application…") }
         }
         .navigationTitle(doc?.submitted == true ? "What was sent" : "Application preview")
-        .task { await load() }
+        .task { await load();if confirmOnLoad && doc?.canSubmit == true { confirm = true } }
         .onChange(of:store.dataGeneration) { if editing == nil && commenting == nil && !confirm && !busy { Task { await load() } } }
         .refreshable { if editing == nil && commenting == nil && !confirm && !busy { await load() } }
         .sheet(item:$editing,onDismiss:{Task{await load()}}) { box in

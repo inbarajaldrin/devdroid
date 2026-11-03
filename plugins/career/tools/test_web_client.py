@@ -4,7 +4,7 @@ import time
 
 from runtime import CODE
 from test_form_reader import reader
-from test_workflow import api, system, ready
+from test_workflow import api, system, ready, seed
 
 
 def test_job_inbox_detail_and_questions_render_without_feature_dependencies(reader):
@@ -15,6 +15,7 @@ def test_job_inbox_detail_and_questions_render_without_feature_dependencies(read
     window.__errors = [];
     window.addEventListener('error', e => window.__errors.push(e.message));
     window.addEventListener('unhandledrejection', e => window.__errors.push(String(e.reason)));
+    location.hash='#/inbox';
     localStorage.setItem('careerapp.token', 'synthetic-token');
     window.fetch = async path => new Response(JSON.stringify(
       path.endsWith('/postings') ? [POSTING] : []
@@ -102,6 +103,67 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         wait("document.querySelector('.pane-list').innerText.includes('Submitting')")
         system.dispatch('submit','job-one')
         wait("document.querySelector('.pane-list').innerText.includes('Submitted')")
+    finally:
+        reader.command('open','about:blank')
+        server.shutdown();server.server_close();thread.join()
+
+
+def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(reader, system, api):
+    import threading
+    from http.server import ThreadingHTTPServer
+    import serve
+    seed(system,'job-two')
+    seed(system,'job-three')
+    system.dispatch('batch',operation='set',note='A small review batch.',items=[
+        {'id':'job-two','why':'A close match.'},{'id':'job-three','why':'Another relevant team.'}])
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    server=ThreadingHTTPServer(('127.0.0.1',0),serve.Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    def evaluate(script):return reader.command('eval',script)
+    def wait(script):
+        until=time.monotonic()+15
+        while time.monotonic()<until:
+            value=evaluate(script)
+            if value:return value
+            time.sleep(.05)
+        raise AssertionError([script,evaluate('document.body.innerText')])
+    def click(text,root='document'):
+        evaluate(f"[...{root}.querySelectorAll('button,a')].find(x=>x.textContent.trim()=={json.dumps(text)}).click();true")
+    try:
+        reader.command('open',f'http://127.0.0.1:{server.server_port}/web/')
+        evaluate("localStorage.setItem('careerapp.token','synthetic-api-token');location.hash='';location.reload();true")
+        wait("document.querySelector('.today-progress')?.textContent.includes('0 of 2 cleared')")
+        assert evaluate("document.querySelector('.tabs a').dataset.tab")=='today'
+        assert evaluate("document.querySelector('#tbadge').textContent")=='2'
+        assert evaluate("document.querySelector('.pane-list').innerText.includes('Needs your answer')")
+        assert evaluate("document.querySelector('.pane-list').innerText.includes('A close match.')")
+        evaluate("document.querySelector('a[href=\"#/today/job-two\"]').click();true")
+        wait("!!document.querySelector('.pane-detail button[data-key=a]')")
+        evaluate("document.querySelector('.pane-detail button[data-key=a]').click();true")
+        wait("document.querySelector('#dialog').open")
+        click('Approve',"document.querySelector('#dialog')")
+        wait("location.hash==='#/today/job-three'")
+        wait("document.querySelector('.today-progress').innerText.includes('1 of 2 cleared')")
+        assert evaluate("document.querySelector('#tbadge').textContent")=='1'
+        assert not evaluate("!!document.querySelector('.pane-list a[href=\"#/today/job-two\"]')")
+        evaluate("document.querySelector('.cleared-toggle').click();true")
+        assert evaluate("!!document.querySelector('.pane-list a.cleared[href=\"#/today/job-two\"]')")
+        system.dispatch('box','job-one',name='Why this role?',decision='approve')
+        wait("document.querySelector('.pane-list').innerText.includes('Ready to submit')")
+        message=system.dispatch('chat',text='Please verify the wording.',posting_id='job-one')
+        wait("document.querySelector('.pane-list').innerText.includes('On hold')")
+        click('Listings')
+        wait("document.querySelector('.pane-list').innerText.includes('On hold')")
+        system.dispatch('chat',text='Verified.',reply=True,resolve=message['n'],posting_id='job-one')
+        wait("!!document.querySelector('.review-actions button')")
+        click('Approve submit',"document.querySelector('.review-actions')")
+        wait("document.querySelector('#dialog').open && !!document.querySelector('.application-preview .preview-field')")
+        assert not system.record('job-one')['ruling'].get('submit_approved_at')
+        click('Approve submit',"document.querySelector('#dialog')")
+        wait("document.querySelector('.application-preview').innerText.includes('Your agent is submitting')")
+        assert system.record('job-one')['ruling']['submit_digest']==system.review('job-one')['fill_digest']
+        assert system.browser.clicks==[]
     finally:
         reader.command('open','about:blank')
         server.shutdown();server.server_close();thread.join()

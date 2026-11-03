@@ -53,6 +53,7 @@ struct InboxView: View {
         @Bindable var store = store
         NavigationStack(path: $path) {
             List {
+                ReviewActionSections()
                 jobsContent
             }
             .listStyle(.insetGrouped)
@@ -158,11 +159,11 @@ struct InboxView: View {
                 Button("Retry") { Task { await store.refresh() } }
                 Button("Pairing") { store.showPairing = true }
             }
-        case .loaded where filtered.isEmpty && !searching:
+        case .loaded where filtered.isEmpty && !searching && !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }):
             ContentUnavailableView("No postings yet",
                                    systemImage: "tray",
                                    description: Text("The career agent has not found anything to review."))
-        case .loaded where filtered.isEmpty:
+        case .loaded where filtered.isEmpty && searching && !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }):
             ContentUnavailableView.search(text: query)
         default:
             EmptyView()

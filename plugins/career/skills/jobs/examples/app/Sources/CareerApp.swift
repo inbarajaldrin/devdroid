@@ -24,6 +24,11 @@ struct RootView: View {
                 NavigationStack { PairingView() }
             } else {
                 TabView(selection: $store.tab) {
+                    TodayView()
+                        .tabItem { Label("Today",systemImage:"checklist") }
+                        .tag(AppStore.Tab.today)
+                        .badge(store.todayOpenCount)
+                        .accessibilityIdentifier("tab.today")
                     InboxView()
                         .tabItem { Label("Listings", systemImage: "tray") }
                         .tag(AppStore.Tab.inbox)
@@ -40,11 +45,14 @@ struct RootView: View {
                         .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                         .tag(AppStore.Tab.chat)
                 }
+                .safeAreaInset(edge:.top,spacing:0) {
+                    if let update = store.update { UpdateBanner(update:update) }
+                }
                 .sheet(isPresented: $store.showPairing) {
                     NavigationStack { PairingView() }
                 }
                 .sheet(item: $store.previewPosting) { posting in
-                    NavigationStack { ApplicationPreviewView(posting: posting) }
+                    NavigationStack { ApplicationPreviewView(posting: posting,confirmOnLoad:store.previewApprovalRequested) }
                 }
                 .task(id: scenePhase) {
                     while scenePhase == .active && !Task.isCancelled {

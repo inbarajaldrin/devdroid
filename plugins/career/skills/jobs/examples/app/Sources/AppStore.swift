@@ -19,14 +19,31 @@ final class AppStore {
     var postings: [Posting] = []
     var loadState: LoadState = .idle
 
-    enum Tab: Hashable { case inbox, questions, applied, chat }
-    var tab: Tab = .inbox
+    enum Tab: Hashable { case today, inbox, questions, applied, chat }
+    var tab: Tab = .today
+    var batch: Batch?
+    var batchState: LoadState = .idle
+    var todayOpenCount: Int { (batch?.items ?? []).filter { (posting($0.record.id) ?? $0.record).isOpenForBatch }.count }
+    var update: AppUpdate?
+    private var updateKey: String { "update.dismissed."+(pairing?.host ?? "") }
+    private let ownBuild = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+    func dismissUpdate() {
+        if let update { UserDefaults.standard.set(update.build,forKey:updateKey) }
+        update = nil
+    }
+    func refreshBatch() async {
+        guard let client else { return }
+        batchState = .loading
+        do { batch = try await client.batch();batchState = .loaded }
+        catch { batchState = .failed(error.localizedDescription) }
+    }
     var previewPosting: Posting?
+    var previewApprovalRequested = false
     var dataGeneration = 0
     private var lastStamp: String?
     private var checkingFresh = false
     var applications: [Posting] { postings.filter { $0.application != nil } }
-    func openPreview(_ id: String) { previewPosting = posting(id) }
+    func openPreview(_ id: String, approve: Bool = false) { previewApprovalRequested = approve;previewPosting = posting(id) }
     func preview(_ id: String) async throws -> PreviewDocument {
         guard let client else { throw APIError.notPaired }
         return try await client.preview(id)
@@ -43,11 +60,14 @@ final class AppStore {
         defer { checkingFresh = false }
         do {
             let version = try await client.stamp()
+            update = AppUpdate.available(build:version.build,install:version.install,ownBuild:ownBuild,
+                                         dismissedBuild:UserDefaults.standard.integer(forKey:updateKey))
             guard version.stamp != lastStamp else { return }
             async let p: Void = refresh()
             async let q: Void = refreshQuestions()
-            _ = await (p,q)
-            if loadState == .loaded && questionsState == .loaded { lastStamp = version.stamp }
+            async let b: Void = refreshBatch()
+            _ = await (p,q,b)
+            if loadState == .loaded && questionsState == .loaded && batchState == .loaded { lastStamp = version.stamp }
             dataGeneration += 1
         } catch { /* AuthGate stops invalid-token retries; foreground polling checks transport recovery. */ }
     }
@@ -97,9 +117,12 @@ final class AppStore {
         authProblem = nil
         pairing = p
         client = makeClient(p)
-        lastStamp = nil
         previewPosting = nil
         postings = []
+        batch = nil
+        batchState = .idle
+        update = nil
+        lastStamp = nil
         loadState = .idle
         questions = []
         questionsState = .idle
@@ -120,6 +143,10 @@ final class AppStore {
         pairing = nil
         client = nil
         postings = []
+        batch = nil
+        batchState = .idle
+        update = nil
+        lastStamp = nil
         loadState = .idle
         questions = []
         questionsState = .idle
@@ -179,7 +206,7 @@ final class AppStore {
 
     // MARK: data
 
-    func posting(_ id: String) -> Posting? { postings.first { $0.id == id } }
+    func posting(_ id: String) -> Posting? { postings.first { $0.id == id } ?? batch?.items.first { $0.id == id }?.record }
 
     func refresh() async {
         guard let client else { loadState = .failed(APIError.notPaired.localizedDescription); return }

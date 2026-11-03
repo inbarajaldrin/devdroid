@@ -596,4 +596,21 @@ struct PayNormalized: Codable, Hashable {
                (unit == "year" ? "" : "≈") + range(yearly, "/yr")
     }
 }
-struct DataStamp: Decodable { var stamp: String; var web: String }
+struct DataStamp: Decodable { var stamp: String; var web: String; var build: String?; var install: String? }
+
+struct Batch: Decodable {
+    var createdAt: String?
+    var note: String?
+    var items: [Item]
+    var open: Int
+    var cleared: Int
+    var missing: [String]
+    struct Item: Decodable, Identifiable {
+        var why: String?
+        var record: Posting
+        var id: String { record.id }
+    }
+}
+extension Posting {
+    var isOpenForBatch: Bool { status == "new" || status == "enriched" }
+}
