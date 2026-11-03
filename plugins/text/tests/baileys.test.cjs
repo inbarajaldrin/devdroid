@@ -153,3 +153,9 @@ test('adding a member reports WhatsApp refusals',async t=>{
   assert.deepEqual(await f.wa.addToGroup('project@g.us','123@s.whatsapp.net'),{chat:'project@g.us',added:'123@s.whatsapp.net'});
   status='403';await assert.rejects(f.wa.addToGroup('project@g.us','123@s.whatsapp.net'),{code:'GROUP_ADD_FAILED'});
 });
+test('a new group holds the account the owner reads and never lists the sending account itself',async t=>{
+  const f=await fixture(t);const calls=[];
+  f.sock.groupCreate=async(subject,participants)=>{calls.push(participants);return {id:'g2@g.us',subject};};
+  await f.wa.createGroup('paper',['reader@s.whatsapp.net','100@s.whatsapp.net','200@lid']);
+  assert.deepEqual(calls,[['reader@s.whatsapp.net']]);
+});

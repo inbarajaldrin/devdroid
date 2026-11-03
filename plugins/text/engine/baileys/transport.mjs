@@ -141,7 +141,9 @@ export async function transport({ directory, config, login = false, phone, onMes
     async markRead(key) { requireReady(); await sock.readMessages([key]); },
     async createGroup(subject, participants = []) {
       requireReady();
-      const g = await sock.groupCreate(subject, participants);
+      const own = String(sock.user?.id || '').split('@')[0].split(':')[0], ownLid = String(sock.user?.lid || '').split('@')[0].split(':')[0];
+      const others = participants.filter(p => { const n = String(p).split('@')[0].split(':')[0]; return n && n !== own && n !== ownLid; });
+      const g = await sock.groupCreate(subject, others);
       contacts[g.id] = g.subject; groups.set(g.id, g); store.write(contactsFile, contacts);
       return { id: g.id, name: g.subject };
     },

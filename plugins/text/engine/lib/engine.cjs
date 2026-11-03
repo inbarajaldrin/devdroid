@@ -278,7 +278,9 @@ class Engine {
       case 'group-create': {
         insist(typeof req.subject === 'string' && req.subject.trim(), 'INVALID_REQUEST', 'Name the new group');
         insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
-        return { ok: true, group: await this.wa.createGroup(req.subject.trim(), []) };
+        // A new group starts with the account the owner reads (ownerChat), so an agent never posts into a group
+        // that holds only its own number. The transport drops the sending account itself from the list.
+        return { ok: true, group: await this.wa.createGroup(req.subject.trim(), [this.config.ownerChat]) };
       }
       case 'resolve': return { ok: true, chat: await this.wa.resolve(req.chat) };
       case 'aliases': return { ok: true, aliases: this.wa.aliases ? await this.wa.aliases(req.chat) : [req.chat] };

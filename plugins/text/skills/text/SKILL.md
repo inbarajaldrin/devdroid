@@ -33,7 +33,8 @@ and check again. Inspect unclear acceptance first. Preserve the user’s changes
 After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; if it was handled another way, close it with failure-discard and the reason. Never ask the user to resend or discard.
 
 Setup is a short conversation, one question at a time with a recommendation: one number
-or two (prefer two); where to reach the user; where devdroid's own notices and approvals go (recommend a
+or two (prefer two); with two, which account sends as the agent and which one the user reads (saved as that engine's
+`ownerChat`; every group an agent creates includes it, so nothing lands in a group only the agent's number can see); where to reach the user; where devdroid's own notices and approvals go (recommend a
 private group made with `group-create`, saved as `noticeChat`, so nothing lands in the user's own chat); which chats and wake words; whether and how
 to speak to other people; which machines and accounts to link. On Linux, ask whether
 the engine should keep running after logout and save the choice.

@@ -217,3 +217,8 @@ test('the owner\'s own sessions are stamped with their name; a home agent shows 
   assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi',{},'Family (US)').startsWith('`Codex · Family (US)`\n'));
   assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi').startsWith('`Codex`\n'));
 });
+test('group-create starts the group with the owner\'s reading account',async t=>{
+  const f=fixture(t);const made=[];f.wa.createGroup=async(subject,people)=>{made.push(people);return {id:'g@g.us',name:subject};};
+  await f.engine.request({cmd:'group-create',subject:'Paper'});
+  assert.deepEqual(made,[[f.config.ownerChat]]);
+});
