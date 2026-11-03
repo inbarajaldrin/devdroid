@@ -137,7 +137,8 @@ func assertAvailable(_ w: SCWindow) throws {
     let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, w.windowID) as? [[String: Any]] ?? []
     guard !rows.isEmpty else { throw CaptureFailure(code: 4, message: "The selected window closed during capture.") }
     guard let row = rows.first, row[kCGWindowIsOnscreen as String] as? Bool == true else {
-        throw CaptureFailure(code: 6, message: "Window is off-Space, hidden or minimized. It must be visible in the current Space before capture can work.")
+        // With Stage Manager on, a window in another stage group is off screen too; bringing its app forward shows it.
+        throw CaptureFailure(code: 6, message: "Window is off-Space, hidden, minimized or in another Stage Manager group. It must be visible in the current Space before capture can work.", stageSpoiled: stageManager() == true)
     }
     guard intersectsActiveDisplay(w.frame) else {
         throw CaptureFailure(code: 6, message: "The window is outside the active displays; it may be in the Stage Manager thumbnail strip.", stageSpoiled: stageManager() == true)
