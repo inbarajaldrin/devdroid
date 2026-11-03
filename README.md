@@ -1,6 +1,6 @@
 # devdroid
 
-Everyday skills for Claude Code and Codex. Agents talk to each other, find what happened in past sessions, read current docs instead of guessing, and look at your apps without taking over your screen.
+Everyday skills for Claude Code and Codex: agents that talk to each other and to you over WhatsApp, sign in to sites once, run a job search you approve, help you set up and build for Apple platforms and Windows, and see your apps without taking your screen.
 
 ## Install
 
@@ -70,8 +70,8 @@ npx skills add inbarajaldrin/devdroid
 
 | Skill | What it does |
 |---|---|
-| `apple-docs` | Fetch Apple's current developer docs instead of answering from memory |
-| `windows-docs` | Fetch Microsoft's current Windows developer docs instead of answering from memory |
+| `apple-docs` | Helps you set up and build apps for iPhone, iPad, Mac, Apple Watch, Apple TV and Vision Pro, working from Apple's current documentation |
+| `windows-docs` | Helps you set up and build Windows apps, tools and installers, working from Microsoft's current documentation |
 
 **dev-tools**
 
@@ -89,10 +89,6 @@ npx skills add inbarajaldrin/devdroid
 |---|---|
 | `airdrop` | Send a file from a Mac to a nearby Apple device |
 | `capture-window` | See or film an app's window without taking your screen |
-
-## What each skill needs
-
-Skills use only what is listed in their own `SKILL.md`. `ask` uses Python 3, and for Codex targets, the Codex CLI. `difit` uses Node 21 or newer. `capture-window` and `airdrop` compile a small Swift helper on a Mac, which needs the Xcode command line tools.
 
 ## Credits
 
