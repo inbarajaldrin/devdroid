@@ -695,7 +695,8 @@ class Workflow:
                 if value and (not evidence or any(not isinstance(excerpt, str) or len(excerpt.strip()) < 12 or
                                                 excerpt not in material["resume"] + json.dumps(material["profile"], ensure_ascii=False, default=date_scalar)
                                                 for excerpt in evidence)):
-                    raise Refused("UNSUPPORTED_DRAFT", f"No supporting material for {name}.")
+                    # A draft the material does not support is no answer: the fact goes to the person in Questions.
+                    value, evidence = None, []
             phone_country_missing = bool(field.get('choice',{}).get('phone_country') and value is None and profile_value(material['profile'],'contact.phone'))
             if value is None and not phone_country_missing and not field.get("required") and (field.get("options") or field.get("type") in ("color", "range")):
                 value, source = field.get("value", ""), "existing optional"
