@@ -1,7 +1,9 @@
 {
   "name": "sign-in",
   "version": "0.1.0",
-  "description": "Sign in to any website once, in its own login; your agents can then work there for you without ever seeing your password.",
-  "author": { "name": "Aldrin Inbaraj" },
+  "description": "Sign in to any website once to automate work there with your agent, which never sees your password.",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
   "license": "Apache-2.0"
 }

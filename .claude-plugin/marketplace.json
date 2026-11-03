@@ -41,7 +41,7 @@
     {
       "name": "utils",
       "source": "./plugins/utils",
-      "description": "Send a file to your iPhone or iPad with AirDrop, and screenshot or record an app window in the background while you keep working.",
+      "description": "Send a file to your iPhone or iPad with AirDrop, and screenshot or record an app window in the background.",
       "category": "productivity",
       "tags": [
         "airdrop",
@@ -79,7 +79,7 @@
     {
       "name": "sign-in",
       "source": "./plugins/sign-in",
-      "description": "Sign in to any website once, in its own login; your agents can then work there for you without ever seeing your password.",
+      "description": "Sign in to any website once to automate work there with your agent, which never sees your password.",
       "category": "productivity",
       "version": "0.1.0"
     },

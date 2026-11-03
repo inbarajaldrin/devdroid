@@ -36,7 +36,7 @@ codex plugin add utils@devdroid
 
 | Skill | What it does |
 |---|---|
-| `ask` | Message a running Claude Code or Codex session, or start a fresh one to take on work, review a change or give a second opinion, on this machine or another over ssh |
+| `ask` | Message any Claude Code or Codex agent, across providers and your connected machines: dispatch work, review changes, get a second opinion. It uses each tool's own sessions, with no extra server |
 | `browse-chat-history` | Search past sessions, and trace who wrote a file and why |
 | `fork-session` | Branch a Claude Code or Codex session at any turn, leaving the original alone |
 | `handoff` | Write a note so a fresh agent can pick up the work |
@@ -46,13 +46,13 @@ codex plugin add utils@devdroid
 
 | Skill | What it does |
 |---|---|
-| `text` | WhatsApp for agents: messages reach the right Claude or Codex agent, with rules per chat for who answers and how |
+| `text` | Run your agents from WhatsApp: a project group whose agent answers you, a message when long work finishes, an agent that looks after a family chat, commands like `/usage` that reply with a picture. You choose per chat who answers and who may wake it |
 
 **sign-in**
 
 | Skill | What it does |
 |---|---|
-| `sign-in` | Sign in to any website once, in its own login; your agents can then work there for you without ever seeing your password |
+| `sign-in` | Sign in to any website once to automate work there with your agent, which never sees your password |
 
 **career**
 
@@ -82,7 +82,7 @@ codex plugin add utils@devdroid
 | Skill | What it does |
 |---|---|
 | `airdrop` | Send a file from a Mac to a nearby Apple device |
-| `capture-window` | Screenshot or record an app window in the background, so you keep using your screen |
+| `capture-window` | Screenshot or record an app window in the background |
 
 ## Credits
 
