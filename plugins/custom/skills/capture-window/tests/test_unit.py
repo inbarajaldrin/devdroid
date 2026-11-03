@@ -209,3 +209,23 @@ class Unit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BringForward(unittest.TestCase):
+    def test_brings_the_app_forward_captures_and_returns(self):
+        calls, attempts = [], []
+        class Backend:
+            def front(self): return {"app": "Editor", "id": "11"}
+            def bring_forward(self, pid): calls.append(pid)
+        def action():
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise c.Failure(c.BLANK, "shrunk", {"stage_manager_spoiled": True})
+            return {"pixel_size": [1800, 1200]}
+        result = {"process_identity": "42:0", "app": "Slicer", "warnings": []}
+        args = type("Args", (), {"decision": ["stage_manager=bring-forward"]})()
+        self.assertEqual(c.with_stage_policy(action, Backend(), args, result), {"pixel_size": [1800, 1200]})
+        self.assertEqual(calls, [42, 11])
+        self.assertTrue(result["brought_forward"])
+        self.assertIn("No setting was changed", result["warnings"][-1])
+

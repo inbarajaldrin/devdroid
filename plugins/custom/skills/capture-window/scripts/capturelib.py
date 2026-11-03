@@ -209,16 +209,41 @@ def ruling(feature, args, required=False):
     return value
 
 
+def bring_forward(action, backend, result):
+    """Bring the shrunk app forward for the shot, then return to the app that was in front."""
+    before = backend.front() or {}
+    pid = int(str(result.get("process_identity") or "0:").split(":")[0] or 0)
+    if not pid:
+        raise Failure(BLANK, "Stage Manager shrank the window and its app could not be identified.")
+    backend.bring_forward(pid)
+    result["brought_forward"] = True
+    try:
+        deadline = time.monotonic() + 6
+        while True:
+            try:
+                return action()
+            except Failure as retry:
+                if not retry.details.get("stage_manager_spoiled") or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)  # Stage Manager animates the window back to full size.
+    finally:
+        if before.get("id"):
+            backend.bring_forward(int(before["id"]))
+        result["warnings"].append(f"Brought {result.get('app') or 'the app'} forward for about a second for a full-size shot, then returned to {before.get('app') or 'your app'}. No setting was changed.")
+
+
 def with_stage_policy(action, backend, args, result):
     try:
         return action()
     except Failure as error:
         if not error.details.get("stage_manager_spoiled"):
             raise
-        choice = ruling("stage_manager", args, required=True)
+        choice = ruling("stage_manager", args) or "bring-forward"
         result["stage_manager_ruling"] = choice
         if choice == "report":
             raise
+        if choice == "bring-forward" and hasattr(backend, "bring_forward"):
+            return bring_forward(action, backend, result)
         print("For this run, switch Stage Manager off in Control Centre → Stage Manager, or in your own terminal use: capture film-session -- <command>; capture resumes automatically when it is off.", file=sys.stderr)
         result["stage_manager_waited"] = True
         deadline = time.monotonic() + getattr(args, "stage_timeout", 60)
@@ -326,6 +351,11 @@ class Mac:
 
     def front(self):
         return normalize_front(self.call("front")["front"])
+
+    def bring_forward(self, pid):
+        # LaunchServices brings the app's windows into the current stage; no Accessibility or setting needed.
+        path = self.call("bundle", pid)["bundle"]
+        subprocess.run(["open", path], check=True, timeout=15)
 
     def shot(self, window, output):
         return self.call("shot", window["id"], output)

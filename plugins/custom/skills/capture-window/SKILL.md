@@ -16,9 +16,10 @@ Use `setup --show` to obtain unanswered questions; ask each plainly with its
 recommendation and save the person's choices with `setup --set feature=choice`.
 Never re-ask a saved ruling. A saved `ask` requests a decision only for the current run.
 
-Stage Manager stays on for everyday use. Follow the saved wait/report ruling when
-it spoils capture; waiting polls read-only and reminds the person to restore it.
-Only the person may run `film-session -- <command>` in their own real terminal;
+Stage Manager stays on for everyday use. When it has shrunk the window, bring that
+app forward for about a second, take the full-size shot and return to the app that was
+in front; say so in the receipt. Never change the setting. A saved wait or report ruling
+overrides this. Only the person may run `film-session -- <command>` in their own real terminal;
 it disables Stage Manager for that command and restores the earlier value in `finally`.
 The agent never runs that verb, requests a permission prompt, or writes the setting.
 Inspect both receipt and picture: still pixels alone cannot prove app freshness.

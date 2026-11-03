@@ -9,7 +9,7 @@ FEATURES = {
     "mac_permission": ("Mac Screen Recording: you grant access in System Settings; recommend granting it to the invoking terminal before capture.", ("person_grants", "unavailable", "ask")),
     "linux_packages": ("Linux packages: you install X11 tools, ImageMagick and ffmpeg; recommend installing them before capture.", ("person_installs", "unavailable", "ask")),
     "private_display": ("Private Linux display: recommend an owned Xvfb/Xephyr display to keep capture away from your desktop.", ("prefer", "require", "shared", "ask")),
-    "stage_manager": ("Stage Manager spoils a capture: recommend waiting while you switch it off in Control Centre, then reminding you to restore it.", ("wait", "report", "ask")),
+    "stage_manager": ("Stage Manager shrinks a background window: recommend bringing that app forward for about a second, capturing it full size and returning to your app; no setting changes.", ("bring-forward", "wait", "report", "ask")),
 }
 
 
