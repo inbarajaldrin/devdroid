@@ -124,3 +124,26 @@ test('reconnecting is proven non-delivery; expired login and socket acceptance e
   await f.handlers['connection.update']({connection:'close',lastDisconnect:{error:{output:{statusCode:401}}}});
   await assert.rejects(f.wa.send('owner@lid','held',{id:'C'}),e=>e.code==='LOGIN_EXPIRED'&&e.notDelivered===true);
 });
+test('status posts and channels never reach an agent',async t=>{
+  const f=await fixture(t);
+  f.handlers['messages.upsert']({messages:[
+    {key:{id:'status',remoteJid:'status@broadcast',remoteJidAlt:'friend@s.whatsapp.net',participant:'friend@lid'},message:{conversation:'my status'}},
+    {key:{id:'channel',remoteJid:'news@newsletter'},message:{conversation:'channel post'}},
+    {key:{id:'chat',remoteJid:'project@g.us',participant:'friend@lid'},message:{conversation:'hello'}}]});
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual(f.delivered.map(m=>m.id),['chat']);
+});
+test('find reuses the group list for a while and survives a WhatsApp rate limit',async t=>{
+  const f=await fixture(t);let fetches=0;
+  f.sock.groupFetchAllParticipating=async()=>{fetches++;if(fetches>1)throw new Error('rate-overlimit');return {'project@g.us':{subject:'Project'}};};
+  assert.ok((await f.wa.find('Project')).some(c=>c.id==='project@g.us'));
+  assert.ok((await f.wa.find('proj')).some(c=>c.id==='project@g.us'));
+  assert.equal(fetches,1);
+});
+test('a new group is created with only the owner and becomes findable',async t=>{
+  const f=await fixture(t);const calls=[];
+  f.sock.groupCreate=async(subject,participants)=>{calls.push([subject,participants]);return {id:'new@g.us',subject};};
+  assert.deepEqual(await f.wa.createGroup('devdroid'),{id:'new@g.us',name:'devdroid'});
+  assert.deepEqual(calls,[['devdroid',[]]]);
+  assert.ok((await f.wa.find('devdroid')).some(c=>c.id==='new@g.us'));
+});

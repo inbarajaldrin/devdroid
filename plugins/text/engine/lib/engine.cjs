@@ -258,6 +258,11 @@ class Engine {
       case 'index': return { ok: true, matches: await this.wa.find('') };
       case 'roster': return { ok: true, agents: this.state.origins };
       case 'find': return { ok: true, matches: await this.wa.find(req.query || '') };
+      case 'group-create': {
+        insist(typeof req.subject === 'string' && req.subject.trim(), 'INVALID_REQUEST', 'Name the new group');
+        insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
+        return { ok: true, group: await this.wa.createGroup(req.subject.trim(), []) };
+      }
       case 'resolve': return { ok: true, chat: await this.wa.resolve(req.chat) };
       case 'aliases': return { ok: true, aliases: this.wa.aliases ? await this.wa.aliases(req.chat) : [req.chat] };
       case 'members': return { ok: true, ...(await this.wa.members(await this.wa.resolve(req.chat))) };

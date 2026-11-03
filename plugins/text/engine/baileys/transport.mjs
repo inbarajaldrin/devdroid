@@ -31,6 +31,7 @@ export async function transport({ directory, config, login = false, phone, onMes
   }
   const contactsFile = path.join(directory, 'contacts.json');
   const contacts = store.read(contactsFile, {}), groups = new Map();
+  const GROUP_LIST_TTL = 5 * 60 * 1000; let groupsFetchedAt = 0;
   const linked = [];
   function requireReady() {
     if (ready) return;
@@ -94,7 +95,8 @@ export async function transport({ directory, config, login = false, phone, onMes
     sock.ev.on('group-participants.update', ({ id }) => groups.delete(id));
     sock.ev.on('messages.upsert', ({ messages }) => {
       if(login)return;
-      const batch=messages.filter(m=>m.message && !guard.consumeDaemonSend(m.key?.id)).map(raw=>({raw,file:intakeFiles.retain(path.join(directory,'intake'),normalization.normalize(raw,linked)).file}));
+      // Status posts and channels are broadcasts, never a chat anyone wrote to; they reach no agent.
+      const batch=messages.filter(m=>m.message && !/@(broadcast|newsletter)$/.test(m.key?.remoteJid||'') && !guard.consumeDaemonSend(m.key?.id)).map(raw=>({raw,file:intakeFiles.retain(path.join(directory,'intake'),normalization.normalize(raw,linked)).file}));
       if(onBatch){intake=intake.then(async()=>{if(closed)return;const results=await onBatch(batch.map(m=>m.raw),linked);for(let i=0;i<batch.length;i++)if(results?.[i]?.status!=='rejected')fs.rmSync(batch[i].file,{force:true});}).catch(onError);return;}
       // Baileys flushes its offline backlog in bursts. Bound work across batches too.
       for(let i=0;i<batch.length;i+=4){const items=batch.slice(i,i+4);
@@ -114,9 +116,15 @@ export async function transport({ directory, config, login = false, phone, onMes
     status: async () => ({ ready, linked: linked.length > 0 }),
     async find(query) {
       requireReady();
-      const gs = await sock.groupFetchAllParticipating();
-      for (const [id, g] of Object.entries(gs)) { contacts[id] = g.subject; groups.set(id, g); }
-      store.write(contactsFile, contacts);
+      // WhatsApp rate-limits the full group list, so fetch it at most every few minutes and fall back to the saved names.
+      if (Date.now() - groupsFetchedAt > GROUP_LIST_TTL) {
+        try {
+          const gs = await sock.groupFetchAllParticipating();
+          for (const [id, g] of Object.entries(gs)) { contacts[id] = g.subject; groups.set(id, g); }
+          store.write(contactsFile, contacts);
+          groupsFetchedAt = Date.now();
+        } catch (e) { if (!/rate-overlimit/.test(e?.message || '')) throw e; }
+      }
       return Object.entries(contacts).filter(([, n]) => n.toLowerCase().includes(query.toLowerCase())).map(([id, name]) => ({ id, name }));
     },
     async resolve(name) {
@@ -129,6 +137,12 @@ export async function transport({ directory, config, login = false, phone, onMes
     },
     // Read ticks are the owner's sign that an agent accepted the message.
     async markRead(key) { requireReady(); await sock.readMessages([key]); },
+    async createGroup(subject, participants = []) {
+      requireReady();
+      const g = await sock.groupCreate(subject, participants);
+      contacts[g.id] = g.subject; groups.set(g.id, g); store.write(contactsFile, contacts);
+      return { id: g.id, name: g.subject };
+    },
     async members(jid) { requireReady(); const g = await sock.groupMetadata(jid); return { subject: g.subject, participants: (g.participants || []).map(p => ({ ...p, lid: p.lid || (p.id.endsWith('@lid') ? p.id : null), phoneNumber: p.phoneNumber || (!p.id.endsWith('@lid') ? p.id : null), name: contacts[p.phoneNumber] || contacts[p.id] || null })) }; },
     async send(chat, text, { id, quoted, media }) {
       requireReady();
