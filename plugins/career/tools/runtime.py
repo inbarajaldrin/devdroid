@@ -90,8 +90,6 @@ def locked(root, *, blocking=True):
 def company_url(url):
     parsed = urlsplit(url)
     host = (parsed.hostname or "").lower()
-    forbidden = ("linkedin.com", "lnkd.in", "indeed.com", "joinhandshake.com", "handshake.com")
-    if parsed.scheme != "https" or not host or parsed.username or parsed.password or set(host.split(".")) & {"indeed", "linkedin", "handshake", "joinhandshake"} or any(
-            host == domain or host.endswith("." + domain) for domain in forbidden):
+    if parsed.scheme != "https" or not host or parsed.username or parsed.password:
         raise Refused("COMPANY_SITE_REQUIRED", "Choose an HTTPS application on a company career site.")
     return host

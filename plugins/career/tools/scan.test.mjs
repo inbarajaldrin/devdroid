@@ -56,15 +56,15 @@ test('public Greenhouse, Lever, Ashby, Workday and custom feeds reach the inbox 
   }
 });
 
-test('excluded boards and redirects refuse without a request to their host', async () => {
+test('feeds must be plain HTTPS without credentials, on any host, including after redirects', async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async url => {
     calls.push(url);
-    return new Response('', {status:302,headers:{location:'https://www.linkedin.com/jobs/1'}});
+    return new Response('', {status:302,headers:{location:'http://careers.example.org/insecure'}});
   };
   try {
-    for (const url of ['https://www.linkedin.com/jobs/1','https://uk.indeed.com/1','https://demo.joinhandshake.com/1']) {
+    for (const url of ['http://careers.example.org/feed','https://user:secret@careers.example.org/feed']) {
       await assert.rejects(publicFetch(url), /public company/);
     }
     assert.equal(calls.length,0);

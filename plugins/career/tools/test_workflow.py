@@ -457,8 +457,8 @@ def test_recipe_is_an_unloaded_adapter_in_persons_folder(system):
     with pytest.raises(Refused): system.dispatch("recipe", "job-one", system="example-system")
 
 
-@pytest.mark.parametrize("url", ["https://www.linkedin.com/jobs/1", "https://uk.indeed.com/job/1", "https://school.joinhandshake.com/1"])
-def test_no_signed_in_board_applications(system, url):
+@pytest.mark.parametrize("url", ["http://careers.example.org/jobs/1", "https://user:secret@careers.example.org/jobs/1"])
+def test_applications_need_plain_https_without_credentials(system, url):
     rec = system.record("job-one")
     rec["url"] = url
     write_json(system.root / "data/postings/job-one.json", rec)

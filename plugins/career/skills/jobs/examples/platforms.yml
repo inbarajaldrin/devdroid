@@ -9,10 +9,6 @@ platforms:
     method: company-feed
     url: https://careers.example.org/jobs.json
     action: Add an explicit custom feed mapping to companies.yml after inspecting its schema.
-excluded:
-  - LinkedIn
-  - Indeed
-  - signed-in job boards
 cadence:
   company_feeds: daily
   failed_scan_retry: next-hourly-wake
