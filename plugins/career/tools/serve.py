@@ -99,6 +99,45 @@ def load_or_create_token() -> str:
     return tok
 
 
+# Opening the web app on this machine: a one-time code in the link's fragment is traded for the token, so the
+# person never pastes it and the token never sits in a URL or browser history.
+OPEN_CODE_PATH = TOKEN_PATH.parent / "web_open_code.json"
+SERVER_PATH = TOKEN_PATH.parent / "server.json"
+OPEN_CODE_TTL = 60
+
+
+def _write_private(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+
+
+def take_open_code(given: str) -> bool:
+    """True once for the current unexpired code; any attempt consumes it."""
+    try:
+        saved = json.loads(OPEN_CODE_PATH.read_text())
+        OPEN_CODE_PATH.unlink()
+    except (OSError, ValueError):
+        return False
+    return (bool(given) and time.time() < saved.get("expires", 0)
+            and secrets.compare_digest(str(saved.get("code", "")).encode(), given.encode()))
+
+
+def open_web() -> str:
+    """Open the running server's web app in the default browser, already paired. Returns the page without the code."""
+    try:
+        server = json.loads(SERVER_PATH.read_text())
+    except (OSError, ValueError):
+        raise Refused("SERVER_NOT_RUNNING", "Start the server first: python tools/serve.py")
+    code = secrets.token_urlsafe(18)
+    _write_private(OPEN_CODE_PATH, {"code": code, "expires": time.time() + OPEN_CODE_TTL})
+    page = f"http://{server['host']}:{server['port']}/web/"
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    subprocess.run([opener, f"{page}#/open/{code}"], check=True, timeout=15)
+    return page
+
+
 def pairing_url(host: str, port: int | None, token: str) -> str:
     """`host` is "100.x:7490"-style (tailnet) or a full base URL such as FUNNEL_BASE + API_PREFIX."""
     q = urllib.parse.urlencode({"host": f"{host}:{port}" if port else host, "token": token})
@@ -521,7 +560,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def _web_open(self) -> None:
+        """POST /web/open {code}: only a browser on this machine, never through a proxy, may trade the code."""
+        ip = self.client_ip()
+        peer = self.client_address[0] if self.client_address else ""
+        if self.headers.get("X-Forwarded-For") or peer not in ("127.0.0.1", "::1", self.server.server_address[0]):
+            return self._error(404, "not found")
+        if self._auth_blocked(ip):
+            return self._error(429, "too many failed attempts")
+        try:
+            code = str(self._read_body().get("code") or "")
+        except (ValueError, UnicodeDecodeError) as error:
+            return self._error(400, str(error))
+        if not take_open_code(code):
+            self._note_auth_fail(ip)
+            return self._error(401, "this link has expired; open the app again")
+        return self._json(200, {"token": self.token})
+
     def do_POST(self):
+        if urllib.parse.urlsplit(self.path).path == "/web/open":
+            return self._web_open()
         if self._web_route(self.path) == "api":
             self._strip_web_api()
         elif self._is_api_prefixed(self.path):
@@ -765,12 +823,15 @@ def main(argv=None) -> int:
     if link_srv:
         print(f"  link page: http://{args.link_bind}:{args.port}/app/  + web app /web/ (API at /web/api/, token)"
               "  for `tailscale serve`")
+    print("  open:      python tools/career.py open  (opens the web app here, already paired)")
     print("  stop:      Ctrl-C")
+    _write_private(SERVER_PATH, {"host": host, "port": args.port, "pid": os.getpid()})
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped")
     finally:
+        SERVER_PATH.unlink(missing_ok=True)
         srv.server_close()
         if link_srv:
             link_srv.shutdown()

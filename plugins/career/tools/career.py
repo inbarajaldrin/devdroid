@@ -31,6 +31,7 @@ def main(argv=None):
     command = commands.add_parser("save", help="Save the person's chat answer; proposals stay in chat until ruled on")
     command.add_argument("--target", type=json.loads, required=True, help='For example: {"setting":"resume_pdf"}')
     command.add_argument("--value-file", type=Path, required=True)
+    commands.add_parser("open", help="Open the running web app in this machine's browser, already paired")
     command = commands.add_parser("check", aliases=["doctor"], help="Report broken capabilities")
     command.add_argument("--offline", action="store_true", help="Do not contact sign-in or company feeds; report those as unverified")
     command = commands.add_parser("chat")
@@ -51,6 +52,10 @@ def main(argv=None):
     args = vars(parser.parse_args(argv))
     root = args.pop("home")
     action, pid = args.pop("action"), args.pop("id", None)
+    if action == "open":
+        from serve import open_web
+        print(json.dumps({"opened": open_web()}))
+        return 0
     if action in ("check", "doctor"):
         from doctor import inspect
         result = inspect(root, **args)

@@ -220,3 +220,47 @@ def test_page_links_the_icons_and_manifest():
     for icon in manifest["icons"]:                       # flat names: serve.py serves no subfolders under /web/
         assert "/" not in icon["src"] and (S.WEB_ROOT / icon["src"]).is_file(), icon["src"]
     assert 'class="blip"' in html and "style=" not in html  # the inline mark is coloured from app.css (CSP: no inline styles)
+
+
+# ── career open: a one-time code in the link's fragment is traded for the token ──
+
+def test_open_code_is_traded_once_for_the_token(paths, monkeypatch, tmp_path):
+    monkeypatch.setattr(S, "OPEN_CODE_PATH", tmp_path / "web_open_code.json")
+    S._write_private(S.OPEN_CODE_PATH, {"code": "one-time-code", "expires": S.time.time() + 60})
+    s = _server(S.Handler, paths, monkeypatch)
+    try:
+        status, _, body = _req(s, "POST", "/web/open", body={"code": "one-time-code"})
+        assert status == 200 and json.loads(body)["token"] == TOKEN
+        status, _, _ = _req(s, "POST", "/web/open", body={"code": "one-time-code"})
+        assert status == 401
+    finally:
+        s.shutdown(); s.server_close()
+
+
+def test_open_code_refuses_a_wrong_or_expired_code_and_any_proxy(paths, monkeypatch, tmp_path):
+    monkeypatch.setattr(S, "OPEN_CODE_PATH", tmp_path / "web_open_code.json")
+    s = _server(S.Handler, paths, monkeypatch)
+    try:
+        S._write_private(S.OPEN_CODE_PATH, {"code": "right", "expires": S.time.time() + 60})
+        assert _req(s, "POST", "/web/open", body={"code": "wrong"})[0] == 401
+        assert not S.OPEN_CODE_PATH.exists()  # a wrong guess burns the code
+        S._write_private(S.OPEN_CODE_PATH, {"code": "old", "expires": S.time.time() - 1})
+        assert _req(s, "POST", "/web/open", body={"code": "old"})[0] == 401
+        S._write_private(S.OPEN_CODE_PATH, {"code": "proxied", "expires": S.time.time() + 60})
+        c = http.client.HTTPConnection("127.0.0.1", s.server_address[1], timeout=5)
+        c.request("POST", "/web/open", json.dumps({"code": "proxied"}),
+                  {"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.9"})
+        assert c.getresponse().status == 404
+    finally:
+        s.shutdown(); s.server_close()
+
+
+def test_open_web_puts_the_code_only_in_the_fragment(monkeypatch, tmp_path):
+    monkeypatch.setattr(S, "OPEN_CODE_PATH", tmp_path / "web_open_code.json")
+    monkeypatch.setattr(S, "SERVER_PATH", tmp_path / "server.json")
+    S._write_private(S.SERVER_PATH, {"host": "127.0.0.1", "port": 7490})
+    opened = []
+    monkeypatch.setattr(S.subprocess, "run", lambda cmd, **kw: opened.append(cmd[-1]))
+    assert S.open_web() == "http://127.0.0.1:7490/web/"
+    code = json.loads(S.OPEN_CODE_PATH.read_text())["code"]
+    assert opened == [f"http://127.0.0.1:7490/web/#/open/{code}"] and TOKEN not in opened[0]

@@ -1866,6 +1866,29 @@
       if (document.visibilityState === 'visible' && S.lastRefreshed && Date.now() - S.lastRefreshed > 30000) refreshAll();
     });
     setInterval(() => { if (document.visibilityState === 'visible' && S.token && !S.authRefused) refreshAll(); }, 120000);
+    const opening = location.hash.match(/^#\/open\/([A-Za-z0-9_-]+)$/);
+    if (opening) return openWithCode(opening[1]);
+    render();
+    if (S.token) refreshAll();
+  }
+
+  // `career.py open` hands this page a one-time code; trade it for the token so nothing is pasted.
+  async function openWithCode(code) {
+    history.replaceState(null, '', location.pathname + '#/inbox');
+    try {
+      const res = await fetch('/web/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                             body: JSON.stringify({ code }) });
+      const data = res.ok ? await res.json() : null;
+      if (data && data.token) {
+        S.token = data.token;
+        S.authRefused = false;
+        if (!saveToken(data.token)) toast('This browser blocks local storage; the pairing lasts until the tab closes.', 'error');
+      } else {
+        toast('This link has expired. Run career open again.', 'error');
+      }
+    } catch {
+      toast('Could not reach the career server.', 'error');
+    }
     render();
     if (S.token) refreshAll();
   }
