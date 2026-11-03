@@ -147,6 +147,20 @@ class Engine {
     }
     return true;
   }
+  // Which chat an agent looks after, so a note to the owner says whose chat it is about.
+  chatOf(target) {
+    const id = target?.id; if (!id) return undefined;
+    const own = path.dirname(this.stateFile), base = /\/accounts\/[^/]+$/.test(own) ? path.dirname(path.dirname(own)) : own;
+    let dirs = [base]; try { dirs = dirs.concat(fs.readdirSync(path.join(base, 'accounts')).map(a => path.join(base, 'accounts', a))); } catch {}
+    for (const dir of dirs) {
+      const rules = read(path.join(dir, 'rules.json'), { rules: [] }).rules || [], homes = read(path.join(dir, 'state.json'), {}).homes || {};
+      for (const rule of rules) for (const t of [rule.target, ...Object.values(rule.named || {})]) {
+        const thread = t.kind === 'home' ? homes[homeStoreKey(t)] : t.id;
+        if (thread === id && rule.chat !== this.config.ownerChat && !rule.private) return (rule.label || 'a chat') + (dir === base ? '' : ' (' + path.basename(dir).toUpperCase() + ')');
+      }
+    }
+    return undefined;
+  }
   async agentNames(changes){
     const names={};
     for(const change of changes)for(const rule of [change.before,change.after])for(const target of rule?[rule.target,...Object.values(rule.named||{})]:[]){
@@ -351,12 +365,12 @@ class Engine {
         if (target?.kind === 'live') target = this.state.origins[target.agent+':'+target.id] || target;
         const style = req.style || rule?.style || (personal || rule?.private ? 'stamped' : 'plain');
         if(!personal && permission!=='allow')return this.hold({chat,target,style,replyTo:req.replyTo,rule,own:false},req.message,req.media);
-        return this.post(chat, this.format(req.message, style, target, req.name), req.replyTo, req.media, target, { kind: 'explicit-send' });
+        return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined), req.replyTo, req.media, target, { kind: 'explicit-send' });
       }
       default: insist(false, 'UNKNOWN_COMMAND', 'Unknown engine command ' + req.cmd);
     }
   }
-  format(text, style, target, name) {
+  format(text, style, target, name, about) {
     insist(typeof text === 'string', 'MESSAGE_REQUIRED', 'Expected message text');
     insist(['plain','stamped'].includes(style), 'INVALID_STYLE', 'Expected plain or stamped');
     if (style === 'plain') return text.startsWith(this.config.aiPrefix) ? text : this.config.aiPrefix + text;
@@ -364,9 +378,9 @@ class Engine {
     if (target.kind === 'home') {
       // A fresh agent is named by its saved key and identified by its thread, like any other agent.
       const thread = this.state.homes?.[homeStoreKey(target)];
-      return stamp({ ...target, id: typeof thread === 'string' ? thread : undefined }, name || target.homeKey, text, this.config);
+      return stamp({ ...target, id: typeof thread === 'string' ? thread : undefined }, name || target.homeKey, text, this.config, about);
     }
-    return stamp(target, name || identity(target), text, this.config);
+    return stamp(target, name || identity(target), text, this.config, about);
   }
   async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false) {
     insist(chat === this.config.ownerChat || authorization, 'CONFIRM_REQUIRED', 'No confirmed authority to send to this chat');

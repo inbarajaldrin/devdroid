@@ -340,3 +340,10 @@ test('whoever handled a held message another way can close it, with a reason',as
  await f.e.request({cmd:'failure-discard',id:failure.id,reason:'sent another way already'});
  assert.equal(f.e.state.failures[failure.id].status,'discarded');assert.equal(f.e.state.failures[failure.id].discardReason,'sent another way already');
 });
+
+test('a note to the owner from a person agent says whose chat it is about',async t=>{
+ const f=fixture(t,{label:'Helper chat'});const id='33333333-3333-4333-8333-333333333333';f.rule.target.id;
+ const bundle=JSON.parse(fs.readFileSync(f.rulesFile));bundle.rules[0].target={kind:'live',agent:'codex',host:'local.invalid',id};write(f.rulesFile,bundle);
+ await f.e.request({cmd:'send',chat:'owner@lid',message:'He asked for a picture.',target:{kind:'live',agent:'codex',host:'local.invalid',id},style:'stamped'});
+ assert.match(f.sends.at(-1).text,/^`Codex · Helper chat`/);
+});

@@ -64,13 +64,13 @@ function validateWiring(config,bundle){
 }
 function allowed(list, m) { return [...(m.senders || []), m.sender].some(j => (list || []).map(bare).includes(bare(j)) && !!bare(j)); }
 function answerMode(rule) { return rule?.answerMode || (rule?.private ? 'answer' : null); }
-function stamp(target, name, body, config = {}) {
+function stamp(target, name, body, config = {}, about) {
   const label = String(name || target.name || (target.kind === 'standing' ? target.id : target.agent)).replace(/[`\n]/g, '');
   const id = /^[0-9a-f-]{36}$/i.test(target.id || '') ? target.id : '';
   const marker = config.mode === 'single' ? (config.agentTag || '[agent]') + '\n' : '';
   // The agent kind and its id identify the sender; a name is added only when there is no id.
   const kind = target.agent === 'codex' ? 'Codex' : 'Claude';
-  return marker + '`' + (id ? kind : kind + ' · ' + label + '@' + target.host) + '`\n\n' + body + (id ? '\n\n_' + id + '_' : '');
+  return marker + '`' + (id ? kind + (about ? ' · ' + String(about).replace(/[`\n]/g, '') : '') : kind + ' · ' + label + '@' + target.host) + '`\n\n' + body + (id ? '\n\n_' + id + '_' : '');
 }
 function legacyRoute(text, config) {
   // Recognize UUID-addressed name-first / UUID-last frames.
