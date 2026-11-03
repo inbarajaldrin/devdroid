@@ -916,6 +916,9 @@
     pane.replaceChildren(inner, actionBar(p, review));
   }
 
+  // Company homepage from the agent's company research, shown under the title.
+  const websiteOf = (p) => safeUrl(p && p.company_info && p.company_info.website);
+
   function postingHeader(p) {
     const d = datesOf(p);
     const line = detailLine(d);
@@ -924,6 +927,7 @@
     return h('div', null,
       h('div', { class: 'd-company' }, logoView(logoOf(p), p.company, 28, 6), p.company),
       h('h1', { class: 'd-title' }, p.title),
+      websiteOf(p) ? h('div', { class: 'line website' }, icon('globe'), extLink(websiteOf(p))) : null,
       str(p.location) ? h('div', { class: 'line' }, icon('pin'), p.location) : null,
       (line || d.note) ? h('div', { class: `datebox ${line && line.hard ? d.level : ''}` },
         line ? h('div', { class: `main ${line.hard ? 'hard' : 'soft'}` }, icon(levelIcon(d.level)), line.text) : null,
