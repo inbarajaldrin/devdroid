@@ -23,10 +23,14 @@ In Codex, the same plugins install the same way:
 codex plugin marketplace add inbarajaldrin/devdroid
 codex plugin add session-tools@devdroid
 codex plugin add text@devdroid
-# … and any other plugin above
+codex plugin add sign-in@devdroid
+codex plugin add career@devdroid
+codex plugin add docs@devdroid
+codex plugin add dev-tools@devdroid
+codex plugin add utils@devdroid
 ```
 
-For Cursor and other agents, pick single skills with Vercel's skills CLI. It copies only a skill's own folder, so use it for the skills that stand alone; text, sign-in and jobs need their whole plugin, from Claude Code or Codex:
+For Cursor and other agents, Vercel's skills CLI installs single skills. It copies only the skill's own folder. That is the whole skill for everything except `text`, `sign-in` and `jobs`, whose WhatsApp engine, browser runtime and job-search tools live in their plugin, so install those three from Claude Code or Codex:
 
 ```bash
 npx skills add inbarajaldrin/devdroid
