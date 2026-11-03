@@ -267,6 +267,25 @@ def test_exact_custom_answer_threshold(system, words, pending):
     assert (answer["state"] == "pending") is pending
 
 
+@pytest.mark.parametrize('evidence',[[],['Invented evidence absent from the supplied material.'],['short'],[42]])
+def test_unsupported_draft_becomes_a_missing_fact_without_writing_or_caching_it(system,evidence):
+    original=system.agents.task
+    rejected='An unsupported custom answer.'
+    system.agents.task=lambda role,context:({'value':rejected,'evidence':evidence} if role=='drafter' else original(role,context))
+    system.dispatch('pick','job-one',decision='approved')
+    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+    assert error.value.code=='MISSING_FACT'
+    row=next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?')
+    assert row['missing'] and row['value']=='' and row['evidence']==[]
+    assert not any(write[0]=='Why this role?' for write in system.browser.writes)
+    assert not any(row.get('value')==rejected for row in read_json(system.root/'data/answers.json',{}).values())
+    questions_open=list((system.root/'data/questions').glob('*.json'))
+    assert any(read_json(path).get('status')=='open' and 'Why this role?' in read_json(path).get('context','') for path in questions_open)
+    system.dispatch('box','job-one',name='Why this role?',decision='edit',value='The person supplied this exact answer.')
+    system.dispatch('apply-edits','job-one')
+    assert next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?')['value']=='The person supplied this exact answer.'
+
+
 def test_snapshot_and_delivery_failure_are_explicit(system):
     ready(system)
     system.browser.snapshot = lambda: b"not-an-image"

@@ -51,6 +51,49 @@
   const formKey = el => formOf(el) ? selector(formOf(el)) : null;
   const uploadGroup = el => el.type==='file' && el.closest('[role=group][aria-labelledby]');
   const nativeUpload = el => el.type==='file' && formOf(el)===activeForm && !el.disabled && !el.parentElement.closest('[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label') || uploadGroup(el));
+  const uploadKey=Symbol.for('devdroid.career.uploads');
+  const uploads=window[uploadKey] ||= {bindings:new WeakMap(),files:new WeakMap(),serial:0};
+  if (!uploads.listening) {
+    document.addEventListener('change',event=>{
+      const input=event.target, group=uploads.bindings.get(input);
+      if (group && input.files?.length===1) uploads.files.set(group,{file:input.files[0],id:++uploads.serial});
+      else if (group) uploads.files.delete(group);
+    },true);
+    uploads.listening=true;
+  }
+  for (const group of (activeForm || document).querySelectorAll('.file-upload[role=group][aria-labelledby]')) {
+    const inputs=group.querySelectorAll('input[type=file]');
+    if (inputs.length===1 && nativeUpload(inputs[0])) {
+      const input=inputs[0];uploads.bindings.set(input,group);
+      if (input.files?.length===1 && uploads.files.get(group)?.file!==input.files[0]) uploads.files.set(group,{file:input.files[0],id:++uploads.serial});
+      else if (!input.files?.length) uploads.files.delete(group);
+    }
+  }
+  const ownedUpload = el => {
+    const group=el.closest('.file-upload[role=group][aria-labelledby]');
+    const inputs=Array.from(group?.querySelectorAll('input[type=file]') || []);
+    if (inputs.length===1 && nativeUpload(inputs[0])) return {group,input:inputs[0]};
+    return group && !inputs.length && group.querySelector('.file-upload__filename,.file-upload__progressbar') ? {group,input:null} : null;
+  };
+  const uploadMetadata = el => {
+    const upload=ownedUpload(el);
+    return !!upload && (el===upload.group || (upload.group.getAttribute('aria-labelledby') || '').split(/\s+/).includes(el.id) ||
+      Array.from(upload.input?.labels || []).includes(el) || (upload.input && el.tagName==='LABEL' && el.htmlFor===upload.input.id+'_text'));
+  };
+  const uploadEvidence = async (input,group) => {
+    const record=group && uploads.files.get(group), file=input?.files?.[0] || record?.file;
+    const caption=group?.querySelector('.file-upload__filename')?.cloneNode(true);
+    caption?.querySelectorAll('button,[role=button],svg').forEach(el=>el.remove());
+    const value=input ? input.files?.[0]?.name || '' : caption?.textContent.trim() || '';
+    const evidence={value,upload_native:!!input,upload_id:record?.id,upload_pending:!!group?.querySelector('.file-upload__progressbar')};
+    if (group) {
+      const removes=Array.from(group.querySelectorAll('button')).filter(el=>/^remove file$/i.test(el.getAttribute('aria-label') || text(el)));
+      if (removes.length===1) evidence.upload_remove_selector=selector(removes[0]);
+    }
+    if (hashFiles && file && (!input || input.files.length===1) && file.name===value && !evidence.upload_pending) evidence.sha256=
+      Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).map(b=>b.toString(16).padStart(2,'0')).join('');
+    return evidence;
+  };
   // React Select owns its search input and hidden validity proxy; only the named selection is an answer.
   const selectShell = el => el.matches('input[role=combobox].select__input') && el.id &&
     el.closest('.select-shell')?.querySelectorAll('input[role=combobox].select__input').length===1 &&
@@ -58,6 +101,9 @@
   const selectInput = el => el.closest('.select-shell')?.querySelector('input[role=combobox].select__input');
   const captchaResponse = el => el.tagName==='TEXTAREA' && /^(?:g-recaptcha-response(?:-\d+)?|h-captcha-response)$/.test(el.name || el.id);
   const widgetHelper = el => {
+    const upload=ownedUpload(el);
+    if (upload?.input && el.tagName==='TEXTAREA' && el.id===upload.input.id+'_text' && !visible(el) &&
+        Array.from(upload.group.querySelectorAll('label')).some(label=>label.htmlFor===el.id)) return true;
     const primary=selectInput(el);
     if (primary && primary!==el && selectShell(primary) && el.parentElement===selectShell(primary) && el.tagName==='INPUT' && el.required && el.getAttribute('aria-hidden')==='true' && el.tabIndex===-1 && !visible(el) && !name(el)) return true;
     return el.matches('input.iti__search-input') && !visible(el) &&
@@ -81,7 +127,7 @@
   };
   const unreadable = [];
   for (const el of document.querySelectorAll('input[type=file], [role=combobox], [role=listbox], [role=checkbox], [role=switch], [role=textbox], [role=searchbox], [role=radio], [role=slider], [role=spinbutton], [contenteditable], [aria-required=true]')) {
-    if (!belongs(el) || widgetHelper(el) || captchaResponse(el) || (el.hasAttribute('contenteditable') && !el.isContentEditable)) continue;
+    if (!belongs(el) || uploadMetadata(el) || widgetHelper(el) || captchaResponse(el) || (el.hasAttribute('contenteditable') && !el.isContentEditable)) continue;
     const ownedMenu=el.getAttribute('role')==='listbox' && el.closest('.select-shell')?.querySelector('input[role=combobox].select__input');
     if ((el.type === 'file' && (el.disabled || (!visible(el) && !nativeUpload(el))) && !(el.files?.length === 1 && el.parentElement.closest('[hidden],[aria-hidden=true]'))) || (visible(el) && el.getAttribute('role') === 'combobox' && el.tagName !== 'SELECT' && !selectShell(el)) || (visible(el) && !ownedMenu && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea'))) unreadable.push(name(el) || 'Unnamed widget');
   }
@@ -154,14 +200,19 @@
     if (type === 'checkbox') field.value = el.checked ? 'Yes' : 'No';
     if (type === 'select') { field.options = Array.from(el.options).map(text); field.value = el.value ? text(el.selectedOptions[0]) : ''; }
     if (type === 'file') {
-      field.value = el.files?.[0]?.name || '';
-      if (hashFiles && el.files?.length === 1) {
-        field.sha256 = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await el.files[0].arrayBuffer())))
-          .map(b => b.toString(16).padStart(2, '0')).join('');
-      }
+      Object.assign(field,await uploadEvidence(el,uploadGroup(el)));
     }
     fields.push(field);
   }
+  for (const group of (activeForm || document).querySelectorAll('.file-upload[role=group][aria-labelledby]')) {
+    if (!visible(group) || group.querySelector('input[type=file]') || !ownedUpload(group)) continue;
+    fields.push({name:name(group),visible_name:name(group),context:name(group),form:formKey(group),selector:selector(group),type:'file',
+      required:group.getAttribute('aria-required')==='true',human_only:false,...await uploadEvidence(null,group)});
+  }
+  fields.sort((a,b)=>{
+    const left=document.querySelector(a.selector),right=document.querySelector(b.selector);
+    return left===right?0:left.compareDocumentPosition(right)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1;
+  });
   const sectionFor = el => {
     const education=el.closest('.education--form');
     if (education) return 'Education '+(Array.from((activeForm || document).querySelectorAll('.education--form')).indexOf(education)+1);

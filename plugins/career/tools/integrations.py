@@ -472,10 +472,28 @@ class OpenCLIBrowser:
         if kind == "file":
             path = Path(value).expanduser().resolve()
             before = hashlib.sha256(path.read_bytes()).hexdigest()
+            deadline=time.monotonic()+20
+            while field.get('upload_pending') and time.monotonic()<deadline:
+                time.sleep(.05);field=self._field(name)
+            if field.get('upload_pending'):
+                raise Refused('UPLOAD_RECEIPT','The attachment is still processing; no upload was repeated.')
+            if field.get('upload_native') is False:
+                if field.get('value')==path.name and field.get('sha256')==before:
+                    return {'name':path.name,'sha256':before}
+                remove=field.get('upload_remove_selector')
+                if not remove:
+                    raise Refused('UPLOAD_REQUIRED','The existing attachment cannot be verified or replaced through its own control.')
+                self._command('click',remove)
+                field=self._field(name)
+                if field.get('upload_native') is not True or field.get('value'):
+                    raise Refused('UPLOAD_RECEIPT','Remove file did not restore the named native upload input.')
+                selector=field['selector']
             result = self._command("upload", selector, str(path))
             if not isinstance(result, dict) or result.get("uploaded") is not True or result.get("file_names") != [path.name]:
                 raise Refused("UPLOAD_RECEIPT", "OpenCLI did not verify the chosen attached file.")
             actual = self._field(name)
+            while actual.get('upload_pending') and time.monotonic()<deadline:
+                time.sleep(.05);actual=self._field(name)
             if actual.get("value") != path.name or actual.get("sha256") != before:
                 raise Refused("UPLOAD_RECEIPT", "The attached browser file does not match the chosen resume bytes.")
             return {"name":path.name, "sha256":before}

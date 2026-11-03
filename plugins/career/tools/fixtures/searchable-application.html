@@ -38,9 +38,35 @@ label { display:block; margin-top:12px; }
     </div>
   </fieldset>
   <div role="group" aria-labelledby="upload-label-resume" aria-required="true" class="file-upload">
-    <div id="upload-label-resume">Resume/CV<span>*</span></div>
-    <button type="button">Attach</button><label class="visually-hidden" for="resume">Attach</label>
-    <input id="resume" class="visually-hidden" type="file" accept=".pdf">
+    <div id="upload-label-resume" class="label upload-label">Resume/CV<span class="required">*</span></div>
+    <div class="file-upload__wrapper"><div class="button-container">
+      <div class="secondary-button"><div>
+        <button type="button" class="btn btn--pill">Attach</button><label class="visually-hidden" for="resume">Attach</label>
+        <input id="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+      </div></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill" data-testid="resume-dropbox">Dropbox</button></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill">Google Drive</button></div>
+      <div class="secondary-button"><div>
+        <button type="button" class="btn btn--pill" data-testid="resume-text">Enter manually</button><label class="visually-hidden" for="resume_text">Enter manually</label>
+        <textarea id="resume_text" style="display:none"></textarea>
+      </div></div>
+      <p class="file-upload__filetypes">Accepted file types: pdf, doc, docx, txt, rtf</p>
+    </div></div>
+  </div>
+  <div role="group" aria-labelledby="upload-label-cover" aria-required="false" class="file-upload">
+    <div id="upload-label-cover" class="label upload-label">Cover letter</div>
+    <div class="file-upload__wrapper"><div class="button-container">
+      <div class="secondary-button"><div>
+        <button type="button" class="btn btn--pill">Attach</button><label class="visually-hidden" for="cover">Attach</label>
+        <input id="cover" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+      </div></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill">Dropbox</button></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill">Google Drive</button></div>
+      <div class="secondary-button"><div>
+        <button type="button" class="btn btn--pill" data-testid="cover-text">Enter manually</button><label class="visually-hidden" for="cover_text">Enter manually</label>
+        <textarea id="cover_text" style="display:none"></textarea>
+      </div></div>
+    </div></div>
   </div>
   <div class="education--form">
     <div class="education--header"><p>Education</p></div>
@@ -65,7 +91,29 @@ label { display:block; margin-top:12px; }
   <button type="submit">Submit application</button>
 </form>
 <script>
-window.unexpectedSubmits=0; window.freeEntryAttempts=0; window.choiceClicks=[];
+window.unexpectedSubmits=0; window.freeEntryAttempts=0; window.choiceClicks=[]; window.uploadAlternatives=[];
+document.addEventListener('click',event=>{const button=event.target.closest('.file-upload button');if(button && button.getAttribute('aria-label')!=='Remove file')window.uploadAlternatives.push(button.textContent);});
+</script>
+<script id="upload-widget-fixture">
+// The attached view keeps the group and replaces its input/buttons with filename and Remove.
+for (const group of document.querySelectorAll('.file-upload')) {
+  const wrapper=group.querySelector('.file-upload__wrapper');
+  if (!wrapper) continue;
+  const empty=wrapper.innerHTML;
+  const bind=()=>group.querySelector('input[type=file]').onchange=event=>{
+    const file=event.target.files[0];if(!file)return;
+    wrapper.innerHTML='<div class="file-upload__progressbar" role="progressbar" aria-valuenow="50"></div>';
+    window.finishUpload=()=>{
+      wrapper.innerHTML='<div class="file-upload__filename"><p></p><button type="button" aria-label="Remove file">Remove file</button></div>';
+      wrapper.querySelector('p').textContent=file.name;
+      wrapper.querySelector('button').onclick=()=>{wrapper.innerHTML=empty;bind();};
+    };
+    if (!window.holdUpload) setTimeout(window.finishUpload,80);
+  };
+  bind();
+}
+</script>
+<script>
 document.querySelector('button[type=submit]').addEventListener('click',()=>window.unexpectedSubmits++);
 window.choiceData={
   country:{label:'Country',required:false,items:[['Fictionland +999','zz'],['Northland +999','zy'],['Elsewhere +998','zx']]},

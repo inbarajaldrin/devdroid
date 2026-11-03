@@ -655,9 +655,15 @@ class Workflow:
                     raise Refused("UPLOAD_REQUIRED", "Provide the chosen resume PDF; tailored mode requires this application's PDF.")
                 value, key = str(Path(resume).expanduser().resolve()), "resume"
             elif field.get("type") == "file":
-                if field.get("required"):
+                upload = profile_value({'upload':(material['profile'].get('standard_answers') or {}).get(answer_name)},'upload')
+                if upload is not None:
+                    if not isinstance(upload,str) or not Path(upload).expanduser().is_file():
+                        raise Refused('UPLOAD_REQUIRED','The supplied upload must name a readable local file: '+name)
+                    value, key = str(Path(upload).expanduser().resolve()), 'standard_answers.'+answer_name
+                elif field.get("required"):
                     raise Refused("UPLOAD_REQUIRED", "Prepare and choose the required upload in the person's application material first.")
-                value, key = "", "optional upload"
+                else:
+                    value, key = "", "optional upload"
             if value is None:
                 node = None if foreign_section else (material["profile"].get("standard_answers") or {}).get(answer_name)
                 value = profile_value({"answer": node}, "answer")

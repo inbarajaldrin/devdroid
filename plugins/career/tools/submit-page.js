@@ -22,6 +22,7 @@
   if (!same(page.submit_control,contract.submit_control) || page.heading!==contract.heading || page.submission_terms!==(contract.submission_terms || '')) return refuse();
   if (page.fields.length!==careerApproved.rows.length) return refuse();
   const hashes=new Map(hashed.fields.map(field=>[field.name,field.sha256]));
+  const uploadIds=new Map(hashed.fields.map(field=>[field.name,field.upload_id]));
   for (const field of page.fields) {
     const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
     if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
@@ -35,8 +36,9 @@
     if (field.type==='multiselect') value=Object.entries(field.option_selectors).filter(([,selector])=>document.querySelector(selector)?.checked).map(([option])=>option).join('; ');
     if (field.type==='checkbox') value=el.checked ? 'Yes' : 'No';
     if (field.type==='file') {
-      value=el.files?.[0]?.name || '';
-      if (el.files?.[0]!==files.get(el) || hashes.get(field.name)!==row.upload_sha256) return refuse();
+      value=field.value;
+      if (field.upload_pending || (field.upload_native!==false && el.files?.[0]!==files.get(el)) ||
+          uploadIds.get(field.name)!==field.upload_id || hashes.get(field.name)!==row.upload_sha256) return refuse();
     }
     if (value!==(field.type==='file' ? row.upload_name || '' : row.value)) return refuse();
   }
