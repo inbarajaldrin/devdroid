@@ -373,6 +373,9 @@ class Workflow:
         # Setup accepts agent-extracted UTF-8 resume material. Uploaded PDFs are separate profile facts.
         text = resume.read_text()
         material = {"profile": confirmed_material(profile), "resume": text, "posting": rec}
+        earlier = self.earlier_answers()
+        if earlier:
+            material["earlier_answers"] = earlier
         writing = self.root / "WRITING.md"
         if writing.is_file():
             material["writing_rules"] = writing.read_text()
@@ -456,6 +459,26 @@ class Workflow:
             version = "personal answer" if personal else self.material_digest(rec)
         meaning = FACT_MEANINGS.get(normalize(name), normalize(name))
         return digest([meaning, scope, version])
+
+    def earlier_answers(self, limit=15):
+        """The person's submitted and approved custom answers, newest first, for the drafter to reuse."""
+        entries = read_json(self.root / "data/earlier_answers.json", {}).get("entries", [])
+        keep = [e for e in entries if isinstance(e, dict) and e.get("status") in ("submitted", "approved") and e.get("answer")]
+        keep.sort(key=lambda e: str(e.get("date") or ""), reverse=True)
+        return [{k: e.get(k) for k in ("type", "status", "company", "role", "question", "answer")} for e in keep[:limit]]
+
+    def add_earlier_answer(self, pid, name, value, by):
+        """A custom answer the person approved joins the earlier answers the drafter reuses."""
+        if by not in ("phone", "web", "terminal-person") or len(str(value or "").split()) < self.threshold():
+            return
+        rec = self.record(pid)
+        path = self.root / "data/earlier_answers.json"
+        with locked(self.root / ".answers"):
+            data = read_json(path, {"entries": []})
+            entries = [e for e in data.get("entries", []) if not (e.get("posting_id") == pid and e.get("question") == name)]
+            entries.append({"type": "other", "status": "approved", "company": rec.get("company"), "role": rec.get("title"),
+                            "date": now()[:10], "question": name, "answer": value, "posting_id": pid})
+            write_json(path, {"entries": entries})
 
     def remember_answer(self, pid, name, value, by, field=None, *, personal=True):
         if personal_control(field or {"name":name}):
@@ -933,8 +956,24 @@ class Workflow:
                 raise Refused('REVIEW_OUTPUT','Reviewer notes need a label and text.')
             info_notes = [*info_notes,*notes]
             flags = result.get("flags")
-            if not isinstance(flags, dict) or set(flags) - {row["name"] for row in review_fill["rows"]}:
-                raise Refused("REVIEW_OUTPUT", "The reviewer must return flags keyed by the exact fields it reviewed.")
+            if not isinstance(flags, dict):
+                raise Refused("REVIEW_OUTPUT", "The reviewer must return flags keyed by the fields it reviewed.")
+            # A reviewer may key a flag by the visible label or a shortened name; match those to the exact field.
+            known = {row["name"] for row in review_fill["rows"]}
+            aliases = {}
+            for row in review_fill["rows"]:
+                for label in (row["name"], row.get("label"), row["name"].split(" / ")[-1]):
+                    if isinstance(label, str) and label.strip():
+                        aliases.setdefault(normalize(label.rstrip("* ")), row["name"])
+            matched = {}
+            for name, value in flags.items():
+                exact = name if name in known else aliases.get(normalize(str(name).rstrip("* ")))
+                if exact is None:
+                    raise Refused("REVIEW_OUTPUT", "The reviewer flagged a field that is not on the form: " + str(name)[:80])
+                if not isinstance(value, list):
+                    raise Refused("REVIEW_OUTPUT", "Invalid reviewer flags.")
+                matched[exact] = matched.get(exact, []) + value
+            flags = matched
             if partial:
                 flags = {**{name: box.get("flags", []) for name, box in old_boxes.items() if name in fields}, **flags}
             reviewed_steps.update(step["id"] for step in review_fill["steps"])
@@ -1178,6 +1217,8 @@ class Workflow:
         write_json(self.adir(rec["id"]) / "review.json", review)
         if not box.get("removed"):
             self.remember_answer(rec["id"], name, box["value"], by, box, personal=box.get("source") in ("person answer","user edit","prior edit"))
+            if box.get("custom"):
+                self.add_earlier_answer(rec["id"], name, box["value"], by)
         # A preview edit is also the person's answer to the engine's missing-facts thread.
         # Resolve a batch only when every requested fact has a personal decision.
         import questions

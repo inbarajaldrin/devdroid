@@ -502,3 +502,22 @@ def test_with_a_country_picker_the_phone_box_takes_the_national_number():
     from answer_fields import profile_value
     profile={'contact':{'phone':'+1 555 010 0000','phone_national':'555 010 0000'}}
     assert profile_value(profile,'contact.phone_national')=='555 010 0000'
+
+
+def test_the_drafter_reuses_earlier_answers_and_approvals_join_them(system):
+    from runtime import write_json
+    write_json(system.root/'data/earlier_answers.json',{'entries':[{'type':'accomplishments','status':'submitted','company':'Prior Co','question':'Projects you are proud of','answer':'An earlier approved answer about the bench rig.','date':'2026-10-01'},
+                                                                    {'type':'other','status':'drafted','company':'X','question':'Q','answer':'not approved yet','date':'2026-10-02'}]})
+    seen=[]
+    original=system.agents.task
+    system.agents.task=lambda role,context:(seen.append(context.get('earlier_answers')) or original(role,context))
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    assert any(e and e[0]['answer'].startswith('An earlier approved answer') and len(e)==1 for e in seen)
+    long_answer=' '.join(['word']*40)
+    system.dispatch('box','job-one',name='Why this role?',decision='edit',value=long_answer)
+    system.dispatch('apply-edits','job-one')
+    box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')
+    system.dispatch('box','job-one',name='Why this role?',decision='approve')
+    entries=read_json(system.root/'data/earlier_answers.json',{})['entries']
+    assert any(e['answer']==long_answer and e['status']=='approved' for e in entries)
