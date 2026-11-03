@@ -132,9 +132,17 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
             raise Refused('NOTIFICATION_GROUP','Career needs its own group, separate from /text notices and owner chats.')
         members = self.request({'cmd':'members','chat':group})
         present = self.member_ids(members)
+        # `owners` mixes the owner's accounts with aliases of one account (phone, LID); WhatsApp refuses an alias
+        # whose account is already in, so a refusal only matters when no owner id ends up a member.
+        last = None
         for owner in dict.fromkeys(config['owners']):
             if owner not in present:
-                self.request({'cmd':'group-add','chat':group,'participant':owner})
+                try:
+                    self.request({'cmd':'group-add','chat':group,'participant':owner})
+                except Refused as error:
+                    last = error
+        if last and not self.member_ids(self.request({'cmd':'members','chat':group})).intersection(config['owners']):
+            raise last
         return self.check_group(group)
 
     def create_group(self, name):
@@ -150,11 +158,13 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
             raise Refused('NOTIFICATION_GROUP','Career never sends to the owner chat or /text notice group.')
         receipt = self.request({"cmd":"members", "chat":group})
         participants = receipt.get('participants')
+        # Members are the engine's own account, which created the group (its superadmin), and the owner's accounts.
         if not isinstance(participants,list) or not participants or any(
-                not self.member_ids({'participants':[row]}) & set(config['owners']) for row in participants):
+                not (self.member_ids({'participants':[row]}) & set(config['owners']) or row.get('admin') == 'superadmin')
+                for row in participants if isinstance(row,dict)):
             raise Refused("NOTIFICATION_GROUP", "The dedicated career group must contain only the owner's accounts.")
-        if not set(config['owners']).issubset(self.member_ids(receipt)):
-            raise Refused('NOTIFICATION_GROUP',"An owner's other WhatsApp account is missing from the career group.")
+        if not set(config['owners']) & self.member_ids(receipt):
+            raise Refused('NOTIFICATION_GROUP',"The owner's WhatsApp account is missing from the career group.")
         return receipt
 
     def send(self, message, *, group=None):

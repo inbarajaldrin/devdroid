@@ -115,3 +115,17 @@ def test_question_ping_is_local_when_notifications_are_off(system, monkeypatch):
     monkeypatch.setattr(Text,'send',lambda *a,**k:pytest.fail('No transport is allowed while off'))
     assert questions.notify('Question waiting.',root=system.root)
     assert read_json(system.root/'data/notifications.json')[-1]['state']=='disabled'
+
+
+def test_an_alias_whatsapp_refuses_does_not_fail_once_the_owner_is_in(transport, monkeypatch):
+    monkeypatch.setattr(Text,'configuration',lambda self:{'owners':['owner-two@lid','alias-of-two@s.whatsapp.net'],
+                                                           'noticeChat':'dev-notices@g.us','ownerChat':'owner-two@lid'})
+    original=integrations.run
+    def run(argv, **kwargs):
+        if argv[2]=='request' and json.loads(kwargs['input']).get('participant')=='alias-of-two@s.whatsapp.net':
+            raise Refused('GROUP_ADD_FAILED','WhatsApp refused to add that member (400)')
+        return original(argv, **kwargs)
+    monkeypatch.setattr(integrations,'run',run)
+    transport['members'][0]['admin']='superadmin'  # the engine's own account created the group
+    Text().add_owners('career-only@g.us')
+    assert {'id':'owner-two@lid'} in transport['members']
