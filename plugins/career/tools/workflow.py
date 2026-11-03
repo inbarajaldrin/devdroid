@@ -18,7 +18,7 @@ from PIL import Image
 
 from integrations import Agents, OpenCLIBrowser, Text
 from field_policy import personal_control
-from answer_fields import profile_node, profile_value, phone_country, degree_answer, draft_supported, office_question, motivation_question, mixed_evidence, DRAFT_CONTRACT
+from answer_fields import profile_node, profile_value, phone_country, degree_answer, draft_supported, office_question, motivation_question, mixed_evidence, DRAFT_CONTRACT, free_text, instruction_only
 from runtime import company_url, HOME, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
 
 
@@ -621,6 +621,7 @@ class Workflow:
         rows = []
         for name, field in fields.items():
             draft_attempted = False
+            draft_note = None
             answer_name = field.get("field_name", name)
             if personal_control(field) and not field.get("human_completed"):
                 raise Refused("SENSITIVE_FIELD", f"The person must handle {name}.")
@@ -674,8 +675,13 @@ class Workflow:
                 value = None
             evidence = []
             source = "profile" if key else "draft"
+            guidance = None
             if normalize(name) in answers and answers[normalize(name)] is not None:
                 value, source = answers[normalize(name)], "person answer"
+            if source == "person answer" and free_text(field) and motivation_question(field):
+                # A reply in Questions is read, never pasted: for a drafted answer it is guidance for the drafter.
+                guidance = None if instruction_only(value) else value
+                value, source = None, "draft"
             prior = previous.get(name) if not AUTH_FACT.search(name) or old_country == self.country(rec) else None
             if prior and prior.get("options", []) == field.get("options", []):
                 value, source = prior["value"], "prior edit"
@@ -687,10 +693,10 @@ class Workflow:
                 source, evidence = prior_plan["source"], prior_plan.get("evidence", [])
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
-            retry_contract = bool(prior_plan and prior_plan.get('missing') and motivation_question(field) and prior_plan.get('draft_contract') != DRAFT_CONTRACT)
+            retry_contract = bool(prior_plan and prior_plan.get('missing') and motivation_question(field) and (prior_plan.get('draft_contract') != DRAFT_CONTRACT or guidance is not None or source == 'draft'))
             if (value is None and (prior_plan is None or retry_contract) and key is None and not PERSON_FACT.search(normalize(name)) and
                     not ask_each_job and not foreign_section and not office_question(field) and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or motivation_question(field) or re.search(r"\b(?:describe|explain|how did|tell us|cover letter|essay|additional information)\b", answer_name, re.I))):
-                draft = self.agents.task("drafter", dict(material, field=field))
+                draft = self.agents.task("drafter", dict(material, field=field, **({"guidance": guidance} if guidance else {})))
                 draft_attempted = True
                 source = 'draft'
                 if not draft_supported(draft,material,field) and mixed_evidence(draft,material,field):
@@ -698,8 +704,9 @@ class Workflow:
                         'draft':draft, 'reason':'Attribute every claim to person or role, using exact excerpts from that source. Return ordered claims composing value. Do not add personal facts.'}))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
                 if value and not draft_supported(draft,material,field):
-                    # A draft the material does not support is no answer: the fact goes to the person in Questions.
-                    value, evidence = None, []
+                    # Propose, never ask: the draft stays a proposal; the reviewer and the person check its claims.
+                    draft_note = "Some claims are not quoted from your résumé or profile; check them before approving."
+                    evidence = [q for claim in draft.get('claims') or [] for q in claim.get('evidence') or []] or evidence
                 elif value and draft.get('claims'):
                     evidence=[q for claim in draft['claims'] for q in claim['evidence']]
             phone_country_missing = bool(field.get('choice',{}).get('phone_country') and value is None and profile_value(material['profile'],'contact.phone'))
@@ -737,7 +744,7 @@ class Workflow:
                         value, source, missing = "", "missing", True
             row = {"name": name, "label": field.get("visible_name") or field.get("field_name",name), "type": field.get("type", "text"),
                    "required": bool(field.get("required")), "options": field.get("options", []),
-                   "value": value, "source": source, "custom": not bool(key), "evidence": evidence,
+                   "value": value, "source": source, "custom": not bool(key), "evidence": evidence, **({"draft_note": draft_note} if draft_note else {}),
                    "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing")}
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
             elif prior_plan and prior_plan.get('draft_contract'):row['draft_contract'] = prior_plan['draft_contract']
@@ -945,7 +952,7 @@ class Workflow:
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "This box changed since the agent review; the person must review it."}]
             if (row["source"] == "prior edit" and not row.get('intentional_empty')) or (row["source"] == "draft" and row["options"]):
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "Confirm this proposed fact or retained edit."}]
-            needs = bool(field_flags) or (row["custom"] and row["source"] not in ("reused", "person answer") and len(str(row["value"]).split()) >= threshold)
+            needs = bool(field_flags) or bool(row.get("draft_note")) or (row["custom"] and row["source"] not in ("reused", "person answer") and len(str(row["value"]).split()) >= threshold)
             approved = (old and not changed and old.get("value") == row["value"] and
                         old.get("approved_by") in ("phone", "web", "terminal-person") and not old.get("needs_apply"))
             boxes.append(dict(row, requires_person=bool(changed), flags=field_flags, state="approved" if approved or not needs else "pending",

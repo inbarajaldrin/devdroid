@@ -123,10 +123,11 @@ def test_mixed_evidence_repair_is_bounded_and_never_accepts_role_quotes_for_pers
         return {'value':'I have a doctoral degree.','evidence':[MATERIAL.strip(),rec['company_info']['text']]}
     system.agents.task=draft
     system.dispatch('pick','job-one',decision='approved')
-    for _ in range(2):
-        with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
-        assert error.value.code=='MISSING_FACT'
-    assert len(calls)==2 and system.review('job-one')['boxes'][0]['missing']
+    system.dispatch('fill','job-one')
+    box=system.review('job-one')['boxes'][0]
+    # One repair at most; a person claim backed only by a role quote stays a proposal the person must check.
+    assert len(calls)==2 and not box.get('missing') and box['state']=='pending'
+    assert next(row for row in system.fill('job-one')['rows'] if row['name']==name).get('draft_note')
 
 
 @pytest.mark.skipif(sys.platform != 'darwin', reason='Native Foundation decoding requires macOS')

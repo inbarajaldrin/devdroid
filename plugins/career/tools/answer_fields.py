@@ -130,3 +130,16 @@ def draft_supported(draft, material, field):
             if personal_claim.search(claim['text']) or not quotes(claim.get('evidence'),role):return False
         else:return False
     return True
+
+
+def free_text(field):
+    """A field the person writes in, not one chosen from a list."""
+    return field.get("type", "text") in ("text", "textarea") and not field.get("options")
+
+
+INSTRUCTION = re.compile(r"^\s*(?:please\s+)?(?:you\s+)?(?:can\s+you\s+)?(?:fill|draft|write|propose|answer|do)(?:\s+(?:it|this|that|one))?(?:\s+for\s+me)?(?:\s+yourself)?\s*[.!]?\s*$|^\s*(?:you\s+decide|your\s+call|up\s+to\s+you)\s*[.!]?\s*$", re.I)
+
+
+def instruction_only(answer):
+    """A reply that tells the agent to write the answer ("fill it") rather than giving its content."""
+    return isinstance(answer, str) and bool(INSTRUCTION.match(answer))
