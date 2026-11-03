@@ -240,7 +240,8 @@
     if (p.status === 'fulfilled' || q.status === 'fulfilled') {
       S.lastRefreshed = new Date();
       S.authRefused = false;
-      // A re-fill or a new status changes the review; reload it on the next render.
+      // Each refresh can change answers, comments or read-back fields on the same posting.
+      S.reviews.clear();
       for (const [id, r] of S.reviews) { if (!S.byId.has(id) || r.key !== reviewKey(S.byId.get(id))) S.reviews.delete(id); }
     }
     S.loading = false;
@@ -250,6 +251,7 @@
       else toast('Refreshed');
     }
     render({ data: true });
+    return p.status === 'fulfilled' && q.status === 'fulfilled';
   }
 
   function spin(on) { const b = $('#btn-refresh'); if (b) b.classList.toggle('spin', on); }
@@ -621,13 +623,15 @@
   function parseRoute() {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     const id = parts[1] && ID_RE.test(parts[1]) ? parts[1] : null;
+    if (parts[0] === 'applied') return {tab:'applied', id};
+    if (parts[0] === 'application') return {tab:'questions', id, application:true};
     if (parts[0] === 'questions') return { tab: 'questions', id };
     if (parts[0] === 'posting') return { tab: 'inbox', id };
     if (parts[0] === 'pair') return { tab: 'pair', id: null };
     return { tab: 'inbox', id: null };
   }
   const go = (hash) => { if (location.hash !== hash) location.hash = hash; else render(); };
-  const postingHash = (id) => '#/posting/' + encodeURIComponent(id);
+  const postingHash = (id) => '#/application/' + encodeURIComponent(id);
   const questionHash = (id) => '#/questions/' + encodeURIComponent(id);
 
   // ---------- render ----------
@@ -660,18 +664,18 @@
     split.classList.toggle('has-detail', !!S.route.id);
     const list = $('.pane-list', split), detail = $('.pane-detail', split);
     if (fresh || opts.data || opts.list) {
-      if (kind === 'inbox') renderInbox(list); else renderQuestionList(list);
+      if (kind === 'inbox') renderInbox(list); else if (kind === 'applied') renderApplied(list); else renderQuestionList(list);
     }
     if (routeChanged) S.revealPending = !!S.route.id;
-    if (S.revealPending && S.route.id) revealCurrent(list, kind);
+    if (S.revealPending && S.route.id && !S.route.application) revealCurrent(list, kind);
     markCurrent(list);
     const sig = detailSignature(kind, S.route.id);
     if (fresh || opts.detail || sig !== S.detailSig || routeChanged) {
       S.detailSig = sig;
       const scroll = routeChanged ? 0 : (WIDE.matches ? detail.scrollTop : window.scrollY);
-      if (kind === 'inbox') renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
+      if (kind === 'inbox' || kind === 'applied' || S.route.application) renderPostingDetail(detail, S.route.id); else renderQuestionDetail(detail, S.route.id);
       // A thread opens at its end (the latest ask, its controls and the composer), like any chat; so does a fresh reply.
-      const toEnd = kind === 'questions' && S.route.id && (routeChanged || S.scrollThreadEnd);
+      const toEnd = kind === 'questions' && !S.route.application && S.route.id && (routeChanged || S.scrollThreadEnd);
       S.scrollThreadEnd = false;
       if (toEnd) { if (WIDE.matches) detail.scrollTop = detail.scrollHeight; else window.scrollTo(0, document.documentElement.scrollHeight); }
       else if (WIDE.matches) detail.scrollTop = scroll; else if (routeChanged) window.scrollTo(0, 0);
@@ -680,9 +684,9 @@
 
   function detailSignature(kind, id) {
     if (!id) return `${kind}|none|${S.loaded.postings}|${S.loaded.questions}`;
-    const rec = kind === 'inbox' ? S.byId.get(id) : S.qById.get(id);
-    const extra = kind === 'questions' && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
-    const rv = kind === 'inbox' && S.reviews.get(id);
+    const rec = kind === 'inbox' || kind === 'applied' || S.route.application ? S.byId.get(id) : S.qById.get(id);
+    const extra = kind === 'questions' && !S.route.application && rec ? JSON.stringify([conversation(rec).turns, rec.posting_id && S.byId.has(rec.posting_id)]) : '';
+    const rv = S.reviews.get(id);
     return `${kind}|${id}|${rec ? JSON.stringify(rec) : 'missing'}|${extra}|${rv ? (rv.data ? 'r' : 'l') : ''}|${S.loaded.postings}|${S.loaded.questions}`;
   }
 
@@ -691,7 +695,8 @@
     for (const a of $$('.tabs a')) a.toggleAttribute('aria-current', false);
     const cur = $(`.tabs a[data-tab="${tab}"]`);
     if (cur) cur.setAttribute('aria-current', 'page');
-    const open = visibleQuestions().filter((q) => q.status === 'open').length;
+    const open = visibleQuestions().filter((q) => q.status === 'open').length +
+      S.postings.filter(p=>!p.application && ['answer','submit'].includes(p.review_summary?.action)).length;
     const badge = $('#qbadge');
     badge.hidden = !open;
     badge.textContent = String(open);
@@ -705,7 +710,7 @@
 
   // Deep links (WhatsApp, j/k) can land on a row inside a closed group: open that group so the row shows.
   function revealCurrent(list, kind) {
-    if (kind === 'inbox') {
+    if (kind === 'inbox' || kind === 'applied' || S.route.application) {
       const p = S.byId.get(S.route.id);
       if (!p) return;                         // not loaded yet: try again when the data arrives
       S.revealPending = false;
@@ -773,7 +778,7 @@
       pane.replaceChildren(search, body);
     }
     const state = loadState('postings', 'postings');
-    const all = S.postings.filter((p) => p.status !== 'variant');
+    const all = S.postings.filter((p) => p.status !== 'variant' && !p.application && p.status !== 'ready');
     if (state) return body.replaceChildren(state);
 
     const q = S.query.trim().toLowerCase();
@@ -905,12 +910,12 @@
     const showReview = showsReview(p);
     const review = showReview ? reviewFor(p) : null;
     const inner = h('div', { class: 'detail-inner stack' },
-      h('div', null, backButton('#/inbox', 'Inbox'), postingHeader(p)),
+      h('div', null, backButton('#/inbox', 'Inbox'), postingHeader(p), refButton(p), payLine(p)),
       showReview ? reviewCard(p, review) : null,
       images.length ? imageGrid(images) : null,
       p.summary_ai ? summaryCard(p.summary_ai) : pendingCard('Summary not generated yet'),
-      p.company_info ? companyCard(p.company_info, p.company) : pendingCard('Company research not generated yet'),
       postingCard(p),
+      p.company_info ? companyCard(p.company_info, p.company) : pendingCard('Company research not generated yet'),
       materialsCard(p),
       Array.isArray(p.history) && p.history.length ? historyCard(p.history) : null);
     pane.replaceChildren(inner, actionBar(p, review));
@@ -919,6 +924,13 @@
   // Company homepage from the agent's company research, shown under the title.
   const websiteOf = (p) => safeUrl(p && p.company_info && p.company_info.website);
 
+  function payLine(p) {
+    const n=p.posting?.pay_normalized;
+    if(!n)return p.posting?.pay ? h('p',null,p.posting.pay) : null;
+    const span=(a,suffix)=>a[0]===a[1]?'$'+a[0]+suffix:'$'+a[0]+'-$'+a[1]+suffix;
+    return h('p',{class:'pay'},(n.unit==='hour'?'':'≈')+span(n.hourly,'/hr')+' · '+(n.unit==='year'?'':'≈')+span(n.yearly,'/yr'),
+      h('small',null,' · conversion assumes 40 h/week, 52 weeks/year'));
+  }
   function postingHeader(p) {
     const d = datesOf(p);
     const line = detailLine(d);
@@ -1000,7 +1012,7 @@
     } else {
       inside = [h('div', { class: 'muted' }, 'Posting text not fetched yet.')];
     }
-    return h('div', { class: 'card' }, h('details', null,
+    return h('div', { class: 'card' }, h('details', {open:true},
       h('summary', null, icon('doc', 'inline-icon'), 'Posting text (from the company site)', icon('chevron', 'chev')),
       h('div', { class: 'inside' }, inside)));
   }
@@ -1085,7 +1097,7 @@
 
   // ---------- review card (port of ApplicationReview.swift) ----------
   function showsReview(p) {
-    if (p.status === 'ready') return true;
+    if (p.status === 'ready' || p.application) return true;
     const m = p.materials || {};
     return sectionOf(p.status) === 'applied' && !!(m.confirmation_png || m.confirmation_txt || p.submission);
   }
@@ -1100,146 +1112,98 @@
     loadReview(p).then((data) => {
       if (S.reviews.get(p.id) !== entry) return;
       entry.data = data;
-      if (S.route.tab === 'inbox' && S.route.id === p.id) render({ detail: true });
+      if (S.route.id === p.id) render({ detail: true });
     });
     return null;
   }
 
   async function loadReview(p) {
-    const r = { fill: null, gate: null, confirmationText: null, reviewText: null, boxes: [], error: null };
-    const m = p.materials || {};
-    if (p.status === 'ready') {
-      try { const review = await api(`/postings/${encodeURIComponent(p.id)}/review`); r.boxes = review.boxes || []; r.fillDigest = review.fill_digest; } catch (e) { r.error = e.message; }
-      try { r.fill = await api(`/postings/${encodeURIComponent(p.id)}/fill`); } catch (e) { r.error = e.message; }
-      try { r.gate = await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`); } catch { r.gate = {allowed:false, missing:['The server gate is unavailable. Refresh before approval.']}; }
-      if (str(m.review_txt)) { try { r.reviewText = (await fileText(m.review_txt)).trim(); } catch { /* optional */ } }
+    try {
+      const doc = await api('/postings/'+encodeURIComponent(p.id)+'/preview');
+      return {...doc, fillDigest:doc.fill_digest, gate:{allowed:doc.can_submit,missing:doc.gate}, fill:{steps:doc.destinations || [],submission_terms:doc.submission_terms}};
+    } catch(e) { return {boxes:[], gate:{allowed:false,missing:[e.message]},error:e.message}; }
+  }
+
+  function refButton(p) {
+    return h('button',{type:'button',class:'btn small',onclick:e=>{e.preventDefault();e.stopPropagation();copyText(p.ref || 'job: '+p.id+' · '+p.company+' · '+p.title);}},'Copy job reference');
+  }
+
+  async function refreshApplication(p) {
+    upsertPosting(await api('/postings/'+encodeURIComponent(p.id)));
+    S.reviews.delete(p.id); render({data:true,detail:true});
+  }
+
+  function enterSends(input, send) {
+    input.addEventListener('keydown', e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}});
+  }
+
+  function reviewCard(p, doc) {
+    const card=h('section',{class:'card application-preview','aria-label':'Application preview'},h('h2',null,doc?.submitted ? 'What was sent' : 'Application preview'),refButton(p));
+    if(!doc) {card.append(h('p',null,'Loading the application…'));return card;}
+    if(doc.error){card.append(h('p',{class:'warn'},doc.error));return card;}
+    card.append(h('p',{class:doc.action==='hold'?'warn':'muted',role:'status'},doc.status_line));
+    for(const step of doc.destinations || []) card.append(h('p',null,step.heading),extLink(step.url,step.url));
+    let step;
+    for(const box of doc.boxes || []) {
+      if(box.step_id && box.step_id!==step){step=box.step_id;card.append(h('h3',null,step));}
+      card.append(reviewBox(p,box,doc));
     }
-    if (str(m.confirmation_txt)) { try { r.confirmationText = (await fileText(m.confirmation_txt)).trim(); } catch { /* optional */ } }
-    return r;
-  }
-
-  const needsUser = (row) => String((row && row.status) || '').includes('needs user');
-  const fillRows = (fill) => (fill && Array.isArray(fill.rows) ? fill.rows.filter((x) => x && typeof x === 'object') : []);
-
-  function approval(p, review) {
-    const at = (p.ruling || {}).submit_approved_at;
-    if (at) {
-      const filled = review && review.fill && review.fill.filled_at;
-      if (!(filled && at < filled)) return { kind: 'approved', at, by: (p.ruling || {}).submit_approved_by };
+    if(doc.submission_terms)card.append(h('p',null,doc.submission_terms));
+    for(const comment of doc.open_comments || [])card.append(h('blockquote',null,(comment.field_name ? comment.field_name+': ' : '')+comment.text));
+    if(!doc.read_only) {
+      card.append(commentComposer(p,null));
+      const submit=h('button',{type:'button',class:'btn primary',disabled:!doc.can_submit,onclick:()=>approveSubmit(p,doc.fill_digest)},'Approve submit');
+      card.append(submit);
     }
-    if (!review || !review.gate) return { kind: 'loading' };
-    if (review.gate.allowed) return { kind: 'allowed' };
-    const missing = Array.isArray(review.gate.missing) ? review.gate.missing : [];
-    return { kind: 'blocked', reason: missing.length ? missing[0] + (missing.length > 1 ? ` (+${missing.length - 1} more)` : '') : 'The server refused the approval.', missing };
-  }
-
-  function sourceText(row) {
-    if (needsUser(row)) return row.question ? 'answer in Questions' : 'needs user';
-    const s = str(row.source);
-    if (!s) return 'none';
-    const i = s.indexOf(': ');
-    if (i < 0) return s;
-    const key = s.slice(i + 2).split('.').pop() || '';
-    return `${s.slice(0, i)} · ${key.replace(/_/g, ' ')}`;
-  }
-
-  function fieldValue(row) {
-    if (needsUser(row)) return h('span', { class: 'warn' }, '● ', row.value != null && row.value !== '' ? String(row.value) : 'needs you');
-    let v = row.value;
-    if (typeof v === 'boolean') v = v ? 'Yes' : 'No';
-    if (v == null || v === '') return h('span', { class: 'faint' }, 'blank');
-    v = String(v);
-    if (row.type === 'file') v = v.split('/').pop();
-    return [v, row.verified ? h('span', { class: 'ok', title: 'verified on the page', 'aria-label': 'verified on the page' }, ' ✓') : null];
-  }
-
-  function reviewCard(p, review) {
-    const m = p.materials || {};
-    const card = h('div', { class: 'card' });
-    if (p.status === 'ready') {
-      if (review && review.boxes) {
-        card.append(h('h2', null, 'Your replies'));
-        const pending = review.boxes.filter(box => box.state !== 'approved' || box.needs_apply || (box.flags || []).length);
-        if (!pending.length) card.append(h('p', {class:'muted'}, 'Replies reviewed. Standard fields were approved automatically.'));
-        for (const box of pending) card.append(reviewBox(p, box));
-        const standards = review.boxes.filter(box => !pending.includes(box));
-        if (standards.length) card.append(h('div', null, h('h3', null, `${standards.length} approved fields`),
-          ...standards.map(box => reviewBox(p, box))));
-      }
-
-      const comment = h('textarea', {'aria-label':'Comment on this application', rows:2});
-      card.append(h('label', null, 'Comment on this application', comment), h('button', {type:'button', class:'btn', onclick:async()=>{
-        try { await api('/chat',{method:'POST',body:{text:comment.value,posting_id:p.id,by:BY}}); comment.value=''; S.reviews.delete(p.id); render({detail:true}); toast('Saved. Submission is on hold until your agent resolves the comment.'); }
-        catch(e){toast(e.message,'error');}
-      }},'Send to my agent'));
-      const r = p.ruling || {};
-      card.append(h('h2', { class: 'hstack' }, icon('doc', 'inline-icon'), 'Review application'),
-        h('p', { class: 'small muted' }, 'Your agent reviewed the filled form. Review your replies, then approve this application below.'));
-      if (r.submit_approved_at) card.append(h('div', { class: 'ok-line' }, icon('seal'), `Submit approved ${stamp(r.submit_approved_at)}` + (r.submit_approved_by ? ` by ${r.submit_approved_by}` : '')));
-      const shotRel = str(m.form_screenshot) || (review && review.fill && str(review.fill.screenshot));
-      if (shotRel) {
-        card.append(h('button', { type: 'button', class: 'shot', 'aria-label': 'Filled form, open full size', onclick: () => openViewer([{ rel: shotRel, caption: 'Filled form: Submit not pressed' }], 0, { tall: true, fresh: true, title: 'Filled form' }) },
-          remoteImg(shotRel, '', '', true), h('span', { class: 'badge' }, 'Full size')),
-        h('div', { class: 'small muted' }, 'Filled form: Submit not pressed'));
-      }
-      if (review && review.reviewText) {
-        card.append(h('details', null, h('summary', null, 'Review page text (what will be sent)', icon('chevron', 'chev')),
-          h('div', { class: 'inside' }, h('div', { class: 'txt mono small muted pre' }, review.reviewText))));
-      }
-      if (!review) card.append(h('div', { class: 'small muted' }, 'Loading the field list…'));
-      else {
-        if (review.fill) {
-          const f = review.fill;
-          const meta = [f.filled_at && `filled ${stamp(f.filled_at)}`, f.submit_control && f.submit_control.text && `stops before “${f.submit_control.text}”`].filter(Boolean);
-          if (meta.length) card.append(h('div', { class: 'small muted' }, meta.join(' · ')));
-          const rows = fillRows(f);
-          const nu = rows.filter(needsUser).length;
-          card.append(h('details', null, h('summary', null, 'All read-back fields'), h('div', { class: 'hstack' }, h('h2', null, 'Fields'), h('span', { class: 'grow' }),
-            h('span', { class: nu ? 'small warn' : 'small muted' }, nu ? `${nu} of ${rows.length} need you` : `${rows.length} filled`)),
-          h('table', { class: 'fields' },
-            h('thead', null, h('tr', null, h('th', null, 'Field'), h('th', null, 'Value'), h('th', null, 'Source'))),
-            h('tbody', null, rows.map((row) => h('tr', { class: needsUser(row) ? 'needs' : '' },
-              h('td', { class: 'label' }, row.label || 'Field'), h('td', null, fieldValue(row)), h('td', { class: 'src' }, sourceText(row))))))));
-        } else if (review.error) card.append(h('div', { class: 'warn-line' }, icon('alert'), `Could not load the field list: ${review.error}`));
-        else card.append(h('div', { class: 'small muted' }, 'No form_fill.json for this posting yet.'));
-
-      }
-    } else {
-      const s = p.submission || {};
-      card.append(h('h2', { class: 'hstack' }, icon('plane', 'inline-icon'), 'Application submitted'));
-      const when = s.confirmed_at || s.submitted_at || s.clicked_at;
-      if (when) card.append(h('div', { class: 'small muted' }, `Submitted by the career agent ${stamp(when)}`));
-      const line = str(s.confirmation) || str(s.confirmation_text);
-      if (line) card.append(h('blockquote', { class: 'quote' }, `“${line}”`));
-      if (str(m.confirmation_png)) {
-        card.append(h('button', { type: 'button', class: 'shot', 'aria-label': 'Confirmation page, open full size', onclick: () => openViewer([{ rel: m.confirmation_png, caption: 'Confirmation page' }], 0, { tall: true, fresh: true, title: 'Confirmation' }) },
-          remoteImg(m.confirmation_png, '', '', true), h('span', { class: 'badge' }, 'Full size')));
-      }
-      if (review && review.confirmationText) {
-        card.append(h('details', null, h('summary', null, 'Confirmation page text', icon('chevron', 'chev')),
-          h('div', { class: 'inside' }, h('div', { class: 'txt mono small muted pre' }, review.confirmationText))));
-      }
-    }
+    if(p.submission?.confirmation) card.append(h('p',null,p.submission.confirmation));
+    const confirmation=p.materials?.confirmation_png;
+    if(confirmation)card.append(h('button',{type:'button',class:'btn',onclick:()=>openViewer([{rel:confirmation,caption:'Confirmation'}],0,{fresh:true})},'View confirmation'));
     return card;
   }
 
-  function reviewBox(p, box) {
-    const input = h('textarea', {'aria-label': box.label, rows: Math.min(12, Math.max(3, String(box.value || '').length / 80))});
-    input.value = String(box.value ?? '');
-    const error = h('p', {class:'warn', role:'status'});
-    const save = async decision => {
-      try {
-        await api(`/postings/${encodeURIComponent(p.id)}/review`, {method:'POST', body:{name:box.name, decision, value:input.value, by:BY}});
-        S.reviews.delete(p.id);
-        upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}`));
-        render({data:true, detail:true});
-      } catch (e) { error.textContent = e.message; }
+  function commentComposer(p,box) {
+    const area=h('textarea',{'aria-label':box?'Comment on '+box.label:'Comment on this application',rows:2});
+    const send=async()=>{
+      if(!area.value.trim())return;
+      try{await api('/chat',{method:'POST',body:{text:area.value,posting_id:p.id,field_name:box?.name,by:BY}});area.value='';await refreshApplication(p);}
+      catch(e){toast(e.message,'error');}
     };
-    return h('section', {class:'review-box'}, h('h3', null, box.label),
-      ...(box.flags || []).map(flag => h('p', {class:'warn'}, `${flag.severity}: ${flag.text}`)), input,
-      box.needs_apply ? h('p', {class:'muted'}, 'Your agent must apply this edit and read it back before submission.') : null,
-      h('div', {class:'btns'}, h('button', {type:'button', class:'btn', onclick:()=>save('edit')}, 'Use my edit'),
-        h('button', {type:'button', class:'btn primary', disabled:box.needs_apply, onclick:()=>save('approve')}, 'Approve reply')), error);
+    enterSends(area,send);
+    return h('details',{class:'application-comment'},h('summary',null,box?'Comment on '+box.label:'Comment on this application'),area,
+      h('p',{class:'small muted'},'Enter sends. Shift+Enter starts a new line.'),h('button',{type:'button',class:'btn',onclick:send},'Send to your agent'));
+  }
+
+  function reviewBox(p,box,doc) {
+    const field=h('section',{class:'preview-field '+(box.state==='pending'?'needs':'')},h('h3',null,box.label+(box.required?' *':'')),
+      h('div',{class:'preview-value'},String(box.value ?? '') || (box.intentional_empty?'Left empty on purpose':'Empty')));
+    for(const flag of box.flags || [])field.append(h('p',{class:'warn'},flag.text));
+    if(box.needs_apply)field.append(h('p',{class:'muted'},'Your agent is applying your text; the read-back value above has not changed yet.'));
+    if(doc.read_only)return field;
+    const editor=h('div',{hidden:true,class:'field-editor'});
+    const input=box.options?.length ? h('select',{'aria-label':'Edit '+box.label},(!box.required?['',...box.options]:box.options).map(v=>h('option',{value:v},v || 'Leave empty'))) : h('textarea',{'aria-label':'Edit '+box.label,rows:4});
+    input.value=String(box.edit_value ?? box.value ?? '');
+    const save=async decision=>{
+      try{await api('/postings/'+encodeURIComponent(p.id)+'/review',{method:'POST',body:{name:box.name,decision,value:input.value,by:BY}});await refreshApplication(p);}
+      catch(e){toast(e.message,'error');}
+    };
+    enterSends(input,()=>save('edit'));
+    editor.append(input,h('button',{type:'button',class:'btn primary',onclick:()=>save('edit')},'Use my text'));
+    field.append(h('div',{class:'btn-row'},
+      !['file','password','checkbox'].includes(box.type)&&!box.human_completed ? h('button',{type:'button',class:'btn',onclick:()=>{editor.hidden=!editor.hidden;if(!editor.hidden)input.focus();}},'Edit') : null,
+      h('button',{type:'button',class:'btn','aria-label':'Comment on '+box.label,onclick:()=>{const d=field.querySelector('details');d.open=true;d.querySelector('textarea').focus();}},icon('bubble'),'Comment'),
+      box.state!=='approved' ? h('button',{type:'button',class:'btn',disabled:box.needs_apply,onclick:()=>save('approve')},'Approve reply') : null),editor,commentComposer(p,box));
+    return field;
+  }
+
+  function renderApplied(pane) {
+    const all=S.postings.filter(p=>p.application);
+    const filter=h('select',{'aria-label':'Application filter',onchange:e=>{S.appliedFilter=e.target.value;renderApplied(pane);}},
+      h('option',{value:'active'},'Active'),h('option',{value:'closed'},'Closed'));
+    filter.value=S.appliedFilter || 'active';
+    const rows=all.filter(p=>p.application.active === (filter.value==='active'));
+    pane.replaceChildren(h('h2',null,'Applied'),filter,...rows.map(p=>h('div',{class:'group'},h('a',{class:'row',href:'#/applied/'+encodeURIComponent(p.id),'data-id':p.id},
+      h('span',null,h('strong',null,p.title),h('p',null,p.company+' · '+p.application.label))),refButton(p))));
+    if(!rows.length)pane.append(h('p',null,'No applications here yet.'));
   }
 
   // ---------- action bar ----------
@@ -1260,14 +1224,7 @@
         try{upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/resolve-uncertain`,{method:'POST',body:{reason:choice.value,by:BY}}));render({data:true});}catch(e){toast(e.message,'error');}
       }},'Release uncertain form'));
     } else if (st === 'ready') {
-      const a = approval(p, review);
-      for (const step of review?.fill?.steps || []) inner.append(h('p',{class:'small'},`${step.heading || step.label}: ${step.url}`));
-      if(review?.fill?.submission_terms)inner.append(h('p',null,review.fill.submission_terms));
-      if (a.kind === 'blocked') inner.append(h('div', { class: 'warn-line gate', title: a.missing.join('\n') }, icon('alert'), a.reason));
-      if (a.kind === 'approved') inner.append(h('div', { class: 'ok-line gate' }, icon('seal'), `Approved ${stamp(a.at)}: approval saved`));
-      inner.append(h('div', { class: 'btns' },
-        h('button', { type: 'button', class: 'btn primary', 'data-key': 'a', disabled: a.kind !== 'allowed' || S.busy, onclick: () => approveSubmit(p) },
-          icon('seal'), a.kind === 'loading' ? 'Checking…' : a.kind === 'approved' ? 'Submit approved' : 'Approve submit')));
+      inner.append(h('p',null,'Review every field in the Application preview above.'));
     } else {
       inner.append(h('div', { class: 'status' }, `Status: ${st}`));
     }
@@ -1291,12 +1248,12 @@
     } catch (e) { toast(e.message, 'error'); }
   }
 
-  async function approveSubmit(p) {
-    const res = await ask({ title: `Submit the application to ${p.company}?`, message: 'The career agent will press Submit.', confirm: 'Approve submit' });
+  async function approveSubmit(p, displayedDigest) {
+    const res = await ask({ title: `Submit the application to ${p.company}?`, message: 'Your agent will press Submit.', confirm: 'Approve submit' });
     if (!res.ok) return;
     S.busy = true;
     try {
-      upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`, { method: 'POST', body: { by: BY, fill_digest: S.reviews.get(p.id)?.data?.fillDigest } }));
+      upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`, { method: 'POST', body: { by: BY, fill_digest: displayedDigest } }));
       S.reviews.delete(p.id);
       toast('Submit approval saved. Coordinator delivery is recorded locally.');
     } catch (e) {
@@ -1433,9 +1390,11 @@
         }));
       }catch(e){answers.textContent=e.message;}
     }},'Saved answers'),answers));
-    if (!shown.length) {
+    const savedAnswers = out.pop();
+    const pendingApplications = S.postings.some(p=>!p.application && p.review_summary);
+    if (!shown.length && !pendingApplications) {
       out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No questions'), 'Nothing from the career agent is waiting on you.'));
-    } else if (!open.length) {
+    } else if (!open.length && !pendingApplications) {
       out.push(h('div', { class: 'card muted hstack', style: 'margin-top:12px' }, icon('checkCircle', 'inline-icon'), 'Nothing is waiting on you.'));
     }
     for (const [key, title, ic] of TOPICS) {
@@ -1444,6 +1403,12 @@
       out.push(h('div', { class: 'sec-head' }, icon(ic), `${title} · ${rows.length}`),
         h('div', { class: 'group' }, rows.map((q) => questionRow(q, false))));
     }
+    for(const [action,title] of [['answer','Application replies'],['submit','Ready to submit'],['hold','On hold']]) {
+      const rows=S.postings.filter(p=>!p.application&&p.review_summary?.action===action);
+      if(rows.length)out.push(h('div',{class:'sec-head'},title),h('div',{class:'group'},...rows.map(p=>h('div',null,
+        h('a',{class:'row',href:postingHash(p.id),'data-id':p.id},h('span',null,h('strong',null,p.title),h('p',null,p.company+' · '+p.review_summary.why))),refButton(p)))));
+    }
+    out.push(savedAnswers);
     if (closed.length) {
       const toggle = h('button', { type: 'button', class: 'company answered-toggle', 'aria-expanded': String(S.showAnswered),
         onclick: () => { S.showAnswered = !S.showAnswered; renderQuestionList(pane); markCurrent(pane); const t = $('.answered-toggle', pane); if (t) t.focus(); },
@@ -1613,14 +1578,14 @@
       if (d.editing) {
         const ta = h('textarea', { class: 'answer-field', rows: 5, 'aria-label': 'Edit the answer' });
         ta.value = d.draft;
-        const send = h('button', { type: 'button', class: 'btn primary', disabled: !d.draft.trim(), onclick: () => sendAnswer(c.target, d.draft) }, icon('plane'), 'Send the edited answer');
+        const send = h('button', { type: 'button', class: 'btn primary', disabled: !d.draft.trim(), onclick: () => sendAnswer(c.target, d.draft) }, icon('plane'), 'Use my text');
         ta.addEventListener('input', () => { d.draft = ta.value; send.disabled = !ta.value.trim(); });
-        ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ta.value.trim()) { e.preventDefault(); sendAnswer(c.target, ta.value); } });
+        ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && ta.value.trim()) { e.preventDefault(); sendAnswer(c.target, ta.value); } });
         panel.append(ta, h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn', onclick: () => { d.editing = false; render({ detail: true }); } }, 'Cancel edit'), send));
       } else {
         panel.append(h('div', { class: 'btn-row stack-narrow' },
           h('button', { type: 'button', class: 'btn primary', 'data-key': 'y', onclick: () => sendAnswer(c.target, 'Confirmed') }, icon('seal'), 'Confirm ', kbd('y')),
-          h('button', { type: 'button', class: 'btn', onclick: () => { d.draft = ask.context || ''; d.editing = true; render({ detail: true }); focusField('.answer-field'); } }, icon('pencil'), 'Edit first')));
+          h('button', { type: 'button', class: 'btn', onclick: () => { d.draft = ask.context || ''; d.editing = true; render({ detail: true }); focusField('.answer-field'); } }, icon('pencil'), 'Edit')));
       }
     } else {
       panel.append(h('div', { class: 'small muted' }, 'Write your answer in the box below.'));
@@ -1667,11 +1632,9 @@
     const btn = h('button', { type: 'button', class: 'btn primary', disabled: !d.comment.trim(), onclick: send }, icon('plane'), label);
     const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 320) + 'px'; };
     ta.addEventListener('input', () => { d.comment = ta.value; btn.disabled = !ta.value.trim(); grow(); });
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ta.value.trim()) { e.preventDefault(); send(); } });
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && ta.value.trim()) { e.preventDefault(); send(); } });
     setTimeout(grow, 0);
-    const hint = textAnswer ? 'Ctrl or Cmd + Enter sends.'
-      : open ? 'Goes with the answer you pick above, or alone. Ctrl or Cmd + Enter sends it alone.'
-        : 'Your answer stays as it is. Ctrl or Cmd + Enter sends.';
+    const hint = 'Enter sends. Shift+Enter starts a new line.';
     return h('div', { class: `composer ${S.busy ? 'busy' : ''}` }, ta,
       h('div', { class: 'composer-foot' }, h('span', { class: 'hint' }, kbd('c'), ' ', hint), btn));
   }
@@ -1736,28 +1699,33 @@
     const t = String(text || '').trim();
     if (!t) return null;
     if (/^careerapp:/i.test(t) || /[?&]token=/.test(t)) {
+      try {
+        const code = new URL(t).searchParams.get('code');
+        if (code && /^[A-Za-z0-9_.~-]{16,200}$/.test(code)) return { code };
+      } catch { /* legacy input below */ }
       let token = null;
       try { token = new URL(t).searchParams.get('token'); } catch { /* fall back to the regex */ }
       if (!token) { const m = /[?&]token=([^&\s#]+)/.exec(t); token = m ? decodeURIComponent(m[1]) : null; }
-      return token && /^[A-Za-z0-9_.~-]{16,200}$/.test(token) ? token : null;
+      return token && /^[A-Za-z0-9_.~-]{16,200}$/.test(token) ? { token } : null;
     }
-    return /^[A-Za-z0-9_.~-]{16,200}$/.test(t) ? t : null;
+    return /^[A-Za-z0-9_.~-]{16,200}$/.test(t) ? { token: t } : null;
   }
 
   function renderPair(main) {
     const paired = !!S.token && !S.authRefused;
     const status = h('div', { class: 'small muted' });
-    const ta = h('textarea', { rows: 3, placeholder: 'careerapp://pair?host=…&token=…  or the token alone', 'aria-label': 'Pairing link or token', autocomplete: 'off', spellcheck: 'false' });
+    const ta = h('textarea', { rows: 3, placeholder: 'careerapp://pair?host=…&code=…  or the token alone', 'aria-label': 'Pairing link or token', autocomplete: 'off', spellcheck: 'false' });
     const pairBtn = h('button', { type: 'button', class: 'btn primary', disabled: true }, icon('link'), 'Pair');
     ta.addEventListener('input', () => { pairBtn.disabled = !ta.value.trim(); status.textContent = ''; });
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!pairBtn.disabled) pairBtn.click(); } });
     pairBtn.addEventListener('click', async () => {
-      const token = parsePairing(ta.value);
-      if (!token) { status.className = 'warn-line'; status.replaceChildren(icon('alert'), 'That is not a pairing link or a token.'); return; }
+      const pairing = parsePairing(ta.value);
+      if (!pairing) { status.className = 'warn-line'; status.replaceChildren(icon('alert'), 'That is not a pairing link or a token.'); return; }
       pairBtn.disabled = true;
       status.className = 'small muted';
       status.textContent = 'Testing the connection…';
       try {
+        const token = pairing.code ? (await api('/pair', { method: 'POST', token: pairing.code, body: { code: pairing.code } })).token : pairing.token;
         const health = await api('/health', { token });
         S.token = token;
         S.authRefused = false;
@@ -1865,11 +1833,23 @@
     $('#btn-keys').addEventListener('click', showKeys);
     window.addEventListener('hashchange', () => render());
     WIDE.addEventListener('change', () => render({ data: true, detail: true }));
-    // Stay current without a manual refresh: on return to the tab, and every two minutes while it is visible.
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && S.lastRefreshed && Date.now() - S.lastRefreshed > 30000) refreshAll();
-    });
-    setInterval(() => { if (document.visibilityState === 'visible' && S.token && !S.authRefused) refreshAll(); }, 120000);
+    // Refresh foreground data and assets while preserving an open editor or draft.
+    let lastStamp, webStamp, polling=false;
+    setInterval(async()=>{
+      if(polling||document.visibilityState!=='visible'||!S.token||S.authRefused)return;
+      polling=true;
+      try{
+        const version=await api('/stamp');
+        const editing=document.activeElement?.matches('textarea,input,select') || $('#dialog').open ||
+          !!document.querySelector('.field-editor:not([hidden]),details.application-comment[open]') ||
+          [...S.drafts.values()].some(d=>d.comment || d.draft || d.editing);
+        if(webStamp && version.web!==webStamp && !editing){location.reload();return;}
+        if(!editing && (lastStamp!==version.stamp || webStamp!==version.web)){
+          if(await refreshAll()){lastStamp=version.stamp;webStamp=version.web;}
+        }
+      }catch{/* Api's auth gate retains refusals; transport failures are checked at the next poll. */}
+      finally{polling=false;}
+    },4000);
     const opening = location.hash.match(/^#\/open\/([A-Za-z0-9_-]+)$/);
     if (opening) return openWithCode(opening[1]);
     render();

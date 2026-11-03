@@ -6,7 +6,7 @@ struct DetailView: View {
     let id: String
 
     @State private var sheet: RulingSheet?
-    @State private var showPostingText = false
+    @State private var showPostingText = true
     @State private var showMoreCompany = false
     @State private var pager: PagerSelection?
     @State private var preview: PreviewItem?
@@ -15,8 +15,6 @@ struct DetailView: View {
     @State private var fullScreen: PreviewItem?
     @State private var resolveUncertain = false
     @State private var resolutionReason = ""
-    @State private var confirmSubmit = false
-    @State private var approving = false
 
     enum RulingSheet: String, Identifiable { case approve, skip; var id: String { rawValue } }
 
@@ -35,6 +33,8 @@ struct DetailView: View {
                 if (p.coordinationPending ?? 0) > 0 {
                     Text("Saved; delivery to your agent is pending. Ask your agent to inspect career.py events and read this application.").font(.footnote).foregroundStyle(.orange)
                 }
+                if let application = p.application { ApplicationTimelineCard(application: application) }
+                Button { store.openPreview(p.id) } label: { Label(["applied","interview","offer","rejected","closed"].contains(p.status) ? "What was sent" : "Application preview", systemImage:"doc.text") }
                 if Self.showsReview(p) {
                     ApplicationReviewCard(posting: p, review: review) { rel, title in
                         Task { await openFullScreen(rel, title: title) }
@@ -44,9 +44,9 @@ struct DetailView: View {
                     ImageStrip(images: p.images) { pager = PagerSelection(images: p.images, start: $0) }
                 }
                 if let s = p.summaryAi { summaryCard(s) } else { pendingCard("Summary not generated yet") }
+                postingCard(p)
                 if let c = p.companyInfo { companyCard(c, company: p.company) } else { pendingCard("Company research not generated yet") }
                 Group {
-                    postingCard(p)
                     materialsCard(p)
                     NavigationLink("Comment on this application") { ChatView(postingID: p.id) }
                 }
@@ -97,11 +97,17 @@ struct DetailView: View {
             Text(p.title)
                 .font(.title3.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
+            if let website = p.companyInfo?.website, let url = URL(string:website), ["https","http"].contains(url.scheme ?? "") { Link(website,destination:url) }
             if let loc = p.location, !loc.isEmpty {
                 Label(loc, systemImage: "mappin.and.ellipse")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            CopyRefButton(text:p.ref)
+            if let pay = p.posting?.payNormalized {
+                Text(pay.label).font(.subheadline.weight(.semibold))
+                Text("Conversions assume 40 hours/week and 52 weeks/year.").font(.caption).foregroundStyle(.secondary)
+            } else if let pay = p.posting?.pay { Text(pay) }
             dateLine(PostingDates(p))
             if let line = Self.variantsLine(p.variants ?? []) {
                 Text(line)
@@ -384,7 +390,7 @@ struct DetailView: View {
     @ViewBuilder
     private func readyBar(_ p: Posting) -> some View {
         NavigationLink {
-            ReviewBoxesView(posting: p)
+            ApplicationPreviewView(posting: p)
         } label: {
             Label("Review replies and approve", systemImage: "checkmark.shield")
                 .frame(maxWidth: .infinity)

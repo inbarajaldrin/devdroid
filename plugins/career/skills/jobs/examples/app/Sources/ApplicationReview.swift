@@ -1,64 +1,24 @@
 import SwiftUI
 
-/// Everything the "Review application" card shows, loaded together for a `ready` (or `applied`) record:
-/// the Apply stage's form_fill.json (`/postings/<id>/fill`), the submit gate (`/postings/<id>/approve-submit`),
-/// and the confirmation text after submission.
+/// Confirmation evidence for the posting detail card. Field review lives in ApplicationPreviewView.
 struct ApplicationReview: Equatable {
-    var fill: FormFill?
-    var gate: SubmitGate?
     var confirmationText: String?
-    var reviewText: String?
-    var error: String?
 
     static func load(_ p: Posting, store: AppStore) async -> ApplicationReview {
         var r = ApplicationReview()
         let m = p.materials ?? Materials()
-        if p.status == "ready" {
-            do { r.fill = try await store.fill(p.id) } catch { r.error = error.localizedDescription }
-            // The server owns the gate; fall back to what the phone can see when it cannot answer.
-            r.gate = (try? await store.submitGate(p.id)) ?? localGate(p, fill: r.fill)
-            if let rel = m.reviewTxt, let data = try? await store.data(rel) {
-                r.reviewText = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
         if let rel = m.confirmationTxt, let data = try? await store.data(rel) {
             r.confirmationText = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return r
     }
 
-    static func localGate(_ p: Posting, fill: FormFill?) -> SubmitGate {
-        SubmitGate(allowed: false, missing: ["The server gate is unavailable. Refresh before approval."])
-    }
-
-    /// Where the "Approve submit" button stands.
-    enum Approval: Equatable {
-        case loading
-        case blocked(String)
-        case approved(at: String, by: String?)
-        case allowed
-    }
-
-    func approval(_ p: Posting) -> Approval {
-        if let at = p.ruling?.submitApprovedAt, !at.isEmpty {
-            // An approval older than the current fill does not cover it (career.py re-asks after a re-fill).
-            if let filled = fill?.filledAt, at < filled {
-                // fall through to the gate: the user approves the new fill
-            } else {
-                return .approved(at: at, by: p.ruling?.submitApprovedBy)
-            }
-        }
-        guard let gate else { return .loading }
-        if gate.allowed { return .allowed }
-        return .blocked(gate.missing.first.map { first in
-            gate.missing.count > 1 ? "\(first) (+\(gate.missing.count - 1) more)" : first
-        } ?? "The server refused the approval.")
-    }
 }
 
 /// The "Review application" card on a `ready` record, or the "Submitted" card once the career agent has
 /// pressed Submit (`applied` with a confirmation).
 struct ApplicationReviewCard: View {
+    @Environment(AppStore.self) private var store
     let posting: Posting
     let review: ApplicationReview?
     /// Opens `/files/<rel>` full screen.
@@ -80,61 +40,12 @@ struct ApplicationReviewCard: View {
 
     // MARK: ready
 
-    @ViewBuilder
     private var readyContent: some View {
-        Label("Review application", systemImage: "doc.text.magnifyingglass")
-            .font(.headline)
-        Text("The career agent filled the form and stopped before Submit. Check it, then approve the submit below.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        approvalLine
-        if let rel = materials.formScreenshot ?? review?.fill?.screenshot {
-            ScreenshotThumb(rel: rel, caption: "Filled form — Submit not pressed") {
-                onOpen(rel, "Filled form")
-            }
-            .accessibilityIdentifier("review.screenshot")
-        }
-        if let text = review?.reviewText, !text.isEmpty {
-            ConfirmationText(text: text, title: "Review page text (what will be sent)")
-                .accessibilityIdentifier("review.reviewText")
-        }
-        if let review {
-            if let fill = review.fill {
-                fillMeta(fill)
-                FieldTable(rows: fill.rows)
-                    .accessibilityIdentifier("review.fields")
-            } else if let e = review.error {
-                Text("Could not load the field list: \(e)").font(.footnote).foregroundStyle(.orange)
-            } else {
-                Text("No form_fill.json for this posting yet.").font(.footnote).foregroundStyle(.secondary)
-            }
-        } else {
-            ProgressView().frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private var approvalLine: some View {
-        if let at = posting.ruling?.submitApprovedAt, !at.isEmpty {
-            Label {
-                Text("Submit approved \(Self.short(at))" + (posting.ruling?.submitApprovedBy.map { " by \($0)" } ?? ""))
-            } icon: {
-                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
-            }
-            .font(.subheadline.weight(.semibold))
-            .accessibilityIdentifier("review.approvedAt")
-        }
-    }
-
-    private func fillMeta(_ fill: FormFill) -> some View {
-        let parts = [fill.filledAt.map { "filled \(Self.short($0))" },
-                     fill.submitControl?.text.map { "stops before “\($0)”" }].compactMap { $0 }
-        return VStack(alignment: .leading, spacing: 4) {
-            if !parts.isEmpty {
-                Text(parts.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-            }
-
+        VStack(alignment:.leading,spacing:8) {
+            Text(posting.reviewSummary?.why ?? "Application preview").font(.subheadline)
+            Button { store.openPreview(posting.id) } label: {
+                Label("Open application preview",systemImage:"doc.text.magnifyingglass")
+            }.buttonStyle(.bordered)
         }
     }
 
@@ -227,93 +138,7 @@ private struct ScreenshotThumb: View {
     }
 }
 
-/// form_fill.json as a table: label | value | source. Rows the career agent could not fill are orange.
-private struct FieldTable: View {
-    let rows: [FormFillRow]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            let nu = rows.filter(\.needsUser).count
-            HStack {
-                Text("Fields").font(.subheadline.weight(.semibold))
-                Spacer()
-                Text(nu == 0 ? "\(rows.count) filled" : "\(nu) of \(rows.count) need you")
-                    .font(.caption.weight(nu == 0 ? .regular : .semibold))
-                    .foregroundStyle(nu == 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-            }
-            Grid(alignment: .topLeading, horizontalSpacing: 8, verticalSpacing: 7) {
-                GridRow {
-                    Text("Field")
-                    Text("Value")
-                    Text("Source")
-                }
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-                Divider().gridCellUnsizedAxes(.horizontal)
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        Text(row.label ?? "—")
-                            .font(.caption.weight(.medium))
-                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        valueCell(row)
-                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        Text(Self.source(row))
-                            .font(.caption2)
-                            .foregroundStyle(row.needsUser ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                            .frame(width: 84, alignment: .leading)
-                    }
-                    .foregroundStyle(row.needsUser ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(Self.a11y(row))
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func valueCell(_ row: FormFillRow) -> some View {
-        if row.needsUser {
-            Label(row.value ?? "needs you", systemImage: "exclamationmark.circle.fill")
-                .font(.caption.weight(.semibold))
-                .labelStyle(TightLabel())
-        } else if let v = row.value, !v.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(row.type == "file" ? (v as NSString).lastPathComponent : v).font(.caption)
-                if row.verified == true {
-                    Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(.green)
-                        .accessibilityLabel("verified on the page")
-                }
-            }
-        } else {
-            Text("blank").font(.caption).foregroundStyle(.tertiary)
-        }
-    }
-
-    /// "profile: answers.requires_sponsorship" → "profile · requires sponsorship" (wraps on spaces in the narrow
-    /// column); a needs-user row says where to fix it.
-    static func source(_ row: FormFillRow) -> String {
-        if row.needsUser { return row.question == true ? "answer in Questions" : "needs user" }
-        guard let s = row.source, !s.isEmpty else { return "—" }
-        guard let colon = s.range(of: ": ") else { return s }
-        let kind = s[..<colon.lowerBound]
-        let key = s[colon.upperBound...].split(separator: ".").last.map(String.init) ?? ""
-        return "\(kind) · " + key.replacingOccurrences(of: "_", with: " ")
-    }
-
-    static func a11y(_ row: FormFillRow) -> String {
-        let v = row.needsUser ? "needs you" : (row.value ?? "blank")
-        return "\(row.label ?? "Field"): \(v). Source \(row.needsUser ? source(row) : (row.source ?? "none"))."
-    }
-}
-
-private struct TightLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) { configuration.icon; configuration.title }
-    }
-}
-
+/// Readable confirmation evidence saved after submission.
 private struct ConfirmationText: View {
     let text: String
     var title = "Confirmation page text"

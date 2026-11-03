@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import mimetypes
 import os
 import re
@@ -104,6 +105,7 @@ def load_or_create_token() -> str:
 OPEN_CODE_PATH = TOKEN_PATH.parent / "web_open_code.json"
 SERVER_PATH = TOKEN_PATH.parent / "server.json"
 OPEN_CODE_TTL = 60
+PHONE_CODE_PATH = TOKEN_PATH.parent / "phone_pair_code.json"
 
 
 def _write_private(path: Path, data: dict) -> None:
@@ -138,15 +140,17 @@ def open_web() -> str:
     return page
 
 
-def pairing_url(host: str, port: int | None, token: str) -> str:
+def pairing_url(host: str, port: int | None, code: str) -> str:
     """`host` is "100.x:7490"-style (tailnet) or a full base URL such as FUNNEL_BASE + API_PREFIX."""
-    q = urllib.parse.urlencode({"host": f"{host}:{port}" if port else host, "token": token})
+    q = urllib.parse.urlencode({"host": f"{host}:{port}" if port else host, "code": code})
     return f"careerapp://pair?{q}"
 
 
 def print_pairing(host: str, port: int | None, token: str) -> None:
-    url = pairing_url(host, port, token)
-    print("Pairing URL (contains the token — share only with your own phone):")
+    code = secrets.token_urlsafe(24)
+    _write_private(PHONE_CODE_PATH, {"code":code,"expires":time.time()+300})
+    url = pairing_url(host, port, code)
+    print("One-time phone pairing URL (expires in five minutes):")
     print("  " + url)
     try:
         import qrcode  # optional: `uv run --with qrcode python3 serve.py --pair`
@@ -182,7 +186,8 @@ class Store:
         pending = [event for event in self.workflow().deliveries()["events"]
                    if event.get("posting_id") == rec["id"] and not (event.get("receipt") or {}).get("ok")]
         rec["coordination_pending"] = len(pending)
-        return rec
+        from presentation import posting
+        return posting(self.workflow(), rec)
 
     def list(self, status: str | None = None) -> list[dict]:
         out = []
@@ -520,6 +525,20 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["health"]:
                 return self._json(200, {"ok": True, "postings": len(self.store.list()), "version": "1",
                                         "questions_open": len(ask.list_q(self.qpaths, "open"))})
+            if parts == ["stamp"]:
+                root = self.store.dir.parent
+                workspace = root.parent
+                files = [*self.store.dir.glob('*.json'), *self.qpaths.questions.glob('*.json'),
+                         *self.store.applications.rglob('*.json'), root / 'chat.json', root / 'answers.json',
+                         workspace / 'profile.yml', workspace / 'settings.json', workspace / 'WRITING.md']
+                def fingerprint(paths):
+                    values = []
+                    for path in sorted(paths):
+                        if path.is_file():
+                            st = path.stat()
+                            values.append(f'{path.name}:{st.st_mtime_ns}:{st.st_size}')
+                    return hashlib.sha256('|'.join(values).encode()).hexdigest()
+                return self._json(200, {'stamp':fingerprint(files), 'web':fingerprint(WEB_ROOT.glob('*'))})
             if parts == ["answers"]:
                 return self._json(200, self.store.workflow().answers())
             if parts == ["questions"]:
@@ -533,6 +552,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 3 and parts[0] == "postings" and parts[2] == "review":
                 self.store.read(parts[1])
                 return self._json(200, self.store.workflow().review(parts[1]))
+            if len(parts) == 3 and parts[0] == "postings" and parts[2] == "preview":
+                return self._json(200, self.store.workflow().preview(parts[1]))
             if parts == ["postings"]:
                 return self._json(200, self.store.list(status=(qs.get("status") or [None])[0]))
             if len(parts) == 2 and parts[0] == "postings":
@@ -587,6 +608,22 @@ class Handler(BaseHTTPRequestHandler):
         return self._api_post()
 
     def _api_post(self):
+        parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if parts == ["pair"]:
+            if self._auth_blocked(self.client_ip()):
+                return self._error(429,"too many failed attempts")
+            try:
+                given = self._read_body().get('code')
+                path = self.files_root / '.private/phone_pair_code.json'
+                saved = json.loads(path.read_text())
+                path.unlink()
+                valid = isinstance(given,str) and bool(given) and time.time()<saved.get('expires',0) and secrets.compare_digest(str(saved.get('code','')).encode(),given.encode())
+            except (OSError, ValueError):
+                valid = False
+            if not valid:
+                self._note_auth_fail(self.client_ip())
+                return self._error(401,'Pairing link expired; ask your agent for another code.')
+            return self._json(200,{'token':self.token})
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
@@ -605,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
                 if parts == ["chat"]:
                     # App callers write user messages. Agent replies use the CLI.
                     result = self.store.workflow().dispatch("chat", text=body.get("text"), by=body.get("by", "web"),
-                                                            posting_id=body.get("posting_id"))
+                                                            posting_id=body.get("posting_id"), field_name=body.get("field_name"))
                 else:
                     result = self.store.workflow().dispatch("box", parts[1], name=body.get("name"),
                         decision=body.get("decision"), value=body.get("value"), by=body.get("by", "web"))

@@ -15,7 +15,7 @@ struct InboxView: View {
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// Folded variant records (`status: variant`) never appear in the inbox or its counts.
-    private var visible: [Posting] { store.postings.filter { !$0.isVariant } }
+    private var visible: [Posting] { store.postings.filter { !$0.isVariant && $0.application == nil && $0.status != "ready" } }
 
     private var filtered: [Posting] {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -61,7 +61,7 @@ struct InboxView: View {
                         prompt: "Company or title")
             .onChange(of: query) { searchCollapsed = [] }
             .refreshable { await store.refresh() }
-            .navigationTitle("Inbox")
+            .navigationTitle("Listings")
             .navigationDestination(for: String.self) { id in DetailView(id: id) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

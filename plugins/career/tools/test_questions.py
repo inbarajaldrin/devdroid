@@ -641,8 +641,8 @@ def test_pairing_url_forms():
     import serve as S
     funnel = S.pairing_url("https://phone.example.org:8443/api", None, "tok")
     assert funnel == ("careerapp://pair?host=https%3A%2F%2Fphone.example.org%3A8443%2Fapi"
-                      "&token=tok")
-    assert S.pairing_url("192.0.2.10", 7490, "tok") == "careerapp://pair?host=192.0.2.10%3A7490&token=tok"
+                      "&code=tok")
+    assert S.pairing_url("192.0.2.10", 7490, "tok") == "careerapp://pair?host=192.0.2.10%3A7490&code=tok"
 
 
 def test_posting_questions_carry_links(paths):

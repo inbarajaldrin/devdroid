@@ -45,4 +45,11 @@ document.querySelector('#compose').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 document.querySelector('#refresh').addEventListener('click', refresh);
+document.querySelector('#text').addEventListener('keydown', event => {
+  if(event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if(!document.querySelector('#compose [type=submit]').disabled) document.querySelector('#compose').requestSubmit();
+  }
+});
+setInterval(()=>{if(document.visibilityState==='visible'&&!blocked)refresh();},4000);
 refresh();

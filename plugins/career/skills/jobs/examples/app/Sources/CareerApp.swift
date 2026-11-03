@@ -25,7 +25,7 @@ struct RootView: View {
             } else {
                 TabView(selection: $store.tab) {
                     InboxView()
-                        .tabItem { Label("Inbox", systemImage: "tray") }
+                        .tabItem { Label("Listings", systemImage: "tray") }
                         .tag(AppStore.Tab.inbox)
                         .accessibilityIdentifier("tab.inbox")
                     QuestionsView()
@@ -33,6 +33,9 @@ struct RootView: View {
                         .tag(AppStore.Tab.questions)
                         .badge(store.openQuestionCount)
                         .accessibilityIdentifier("tab.questions")
+                    AppliedView()
+                        .tabItem { Label("Applied", systemImage:"paperplane") }
+                        .tag(AppStore.Tab.applied)
                     NavigationStack { ChatView() }
                         .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
                         .tag(AppStore.Tab.chat)
@@ -40,9 +43,18 @@ struct RootView: View {
                 .sheet(isPresented: $store.showPairing) {
                     NavigationStack { PairingView() }
                 }
+                .sheet(item: $store.previewPosting) { posting in
+                    NavigationStack { ApplicationPreviewView(posting: posting) }
+                }
+                .task(id: scenePhase) {
+                    while scenePhase == .active && !Task.isCancelled {
+                        await store.checkFresh()
+                        try? await Task.sleep(for:.seconds(4))
+                    }
+                }
                 // The badge is the point of the tab: keep the count fresh whenever the app comes forward.
                 .task {
-                    await store.refreshQuestions()
+                    await store.checkFresh()
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await store.refreshQuestions() } }

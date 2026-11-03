@@ -6,7 +6,7 @@ enum QuestionRoute: Hashable {
     case posting(String)
 }
 
-/// The Questions tab: open questions grouped by topic, then a collapsed "Answered" section.
+/// Open questions and application replies, then Ready to submit and On hold.
 struct QuestionsView: View {
     @Environment(AppStore.self) private var store
     @State private var path: [QuestionRoute] = []
@@ -25,8 +25,8 @@ struct QuestionsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                NavigationLink("Saved answers") { SavedAnswersView() }
-                if open.isEmpty, !closed.isEmpty {
+
+                if open.isEmpty, !closed.isEmpty, !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }) {
                     Section {
                         Label("Nothing is waiting on you.", systemImage: "checkmark.circle")
                             .foregroundStyle(.secondary)
@@ -42,6 +42,22 @@ struct QuestionsView: View {
                         Label("\(topic.title) · \(rows.count)", systemImage: topic.symbol)
                     }
                 }
+                ForEach(["answer","submit","hold"], id: \.self) { action in
+                    let rows = store.postings.filter { $0.application == nil && $0.reviewSummary?.action == action }
+                    if !rows.isEmpty {
+                        Section(action == "submit" ? "Ready to submit" : action == "hold" ? "On hold" : "Application replies") {
+                            ForEach(rows) { p in
+                                HStack {
+                                    Button { store.openPreview(p.id) } label: {
+                                        VStack(alignment:.leading) { Text(p.title); Text(p.reviewSummary?.why ?? "").font(.caption).foregroundStyle(.secondary) }
+                                    }.buttonStyle(.plain)
+                                    CopyRefButton(text:p.ref)
+                                }
+                            }
+                        }
+                    }
+                }
+                NavigationLink("Saved answers") { SavedAnswersView() }
                 if !closed.isEmpty {
                     Section {
                         Button {
@@ -80,7 +96,8 @@ struct QuestionsView: View {
             .navigationDestination(for: QuestionRoute.self) { route in
                 switch route {
                 case .question(let id): QuestionDetailView(id: id)
-                case .posting(let id): DetailView(id: id)
+                case .posting(let id):
+                    if let p = store.posting(id) { ApplicationPreviewView(posting:p) }
                 }
             }
             .toolbar {
@@ -118,7 +135,7 @@ struct QuestionsView: View {
             } actions: {
                 Button("Retry") { Task { await store.refreshQuestions() } }
             }
-        case .loaded where store.questions.isEmpty:
+        case .loaded where store.questions.isEmpty && !store.postings.contains(where: { $0.application == nil && $0.reviewSummary != nil }):
             ContentUnavailableView("No questions", systemImage: "checkmark.bubble",
                                    description: Text("Nothing from the career agent is waiting on you."))
         default:
@@ -553,9 +570,10 @@ struct QuestionDetailView: View {
                 .focused($fieldFocused)
                 .padding(10)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .returnSends { send(draft) }
                 .accessibilityIdentifier("question.field")
             Button { send(draft) } label: {
-                Label("Send", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
+                Label(editing ? "Use my text" : "Send", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -576,6 +594,7 @@ struct QuestionDetailView: View {
                 .focused($commentFocused)
                 .padding(10)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .returnSends { sendCommentOnly() }
                 .accessibilityIdentifier("question.comment")
             let alreadyAnswered = q.status == "answered"
             Button { sendCommentOnly() } label: {
@@ -602,7 +621,7 @@ struct QuestionDetailView: View {
                 editing = true
                 fieldFocused = true
             } label: {
-                Label("Edit first", systemImage: "pencil").frame(maxWidth: .infinity)
+                Label("Edit", systemImage: "pencil").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .accessibilityIdentifier("question.edit")

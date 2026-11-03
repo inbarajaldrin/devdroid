@@ -125,7 +125,7 @@ class Workflow:
             intent = read_json(self.adir(rec["id"]) / "submit-intent.json", {})
             if latest.get("submission", {}).get("attempted_at") or intent.get("attempted_at"):
                 rec["submission"] = {**latest.get("submission", {}), **rec.get("submission", {}), **intent}
-                if rec.get("status") != "applied":
+                if rec.get("status") not in ("applied", "interview", "offer", "rejected", "closed"):
                     rec["status"] = latest.get("status") if latest.get("status") == "applied" else "submission_unconfirmed"
             write_json(path, rec)
         self.tracker()
@@ -154,6 +154,10 @@ class Workflow:
 
     def review(self, pid):
         return read_json(self.adir(pid) / "review.json", {"boxes": []})
+
+    def preview(self, pid):
+        from presentation import preview
+        return preview(self, pid)
 
     def event(self, rec, event):
         rec.setdefault("history", []).append({"at": now(), "event": event})
@@ -700,6 +704,7 @@ class Workflow:
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence,
                    "context":field.get("context", ""), "material_dependent":source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing")}
             row["step_id"] = self.step(page)["id"]
+            row['intentional_empty'] = bool(prior and prior.get('intentional_empty') and not field.get('required') and value == '')
             if prefix:
                 row.update(field_name=answer_name)
             rows.append(row)
@@ -879,7 +884,7 @@ class Workflow:
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "A fact is missing; answer the job's Questions batch."}]
             if changed:
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "This box changed since the agent review; the person must review it."}]
-            if row["source"] == "prior edit" or (row["source"] == "draft" and row["options"]):
+            if (row["source"] == "prior edit" and not row.get('intentional_empty')) or (row["source"] == "draft" and row["options"]):
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "Confirm this proposed fact or retained edit."}]
             needs = bool(field_flags) or (row["custom"] and row["source"] not in ("reused", "person answer") and len(str(row["value"]).split()) >= threshold)
             approved = (old and not changed and old.get("value") == row["value"] and
@@ -1043,16 +1048,39 @@ class Workflow:
                 raise Refused("UPLOAD_REQUIRED", "Choose upload material in the profile or application and rebuild the fill.")
             if not isinstance(value, str) or (box["required"] and not value.strip()):
                 raise Refused("BAD_VALUE", "Supply a nonempty answer for a required field.")
-            if box["options"] and value not in box["options"]:
+            if box["options"] and value not in box["options"] and not (value == '' and not box['required']):
                 raise Refused("OPTION_MISMATCH", "Choose an exact option.")
             box.update(value=value, needs_apply=True, flags=[], source="user edit")
         elif any(flag["severity"] == "block" for flag in box["flags"]):
             raise Refused("BLOCKED_BOX", "Edit the blocked answer before approval.")
         box.update(state="approved", approved_by=by, requires_person=False)
+        box['intentional_empty'] = not box['required'] and box['value'] == ''
         self.invalidate(rec)
         write_json(self.adir(rec["id"]) / "review.json", review)
         if not box.get("removed"):
             self.remember_answer(rec["id"], name, box["value"], by, box, personal=box.get("source") in ("person answer","user edit","prior edit"))
+        # A preview edit is also the person's answer to the engine's missing-facts thread.
+        # Resolve a batch only when every requested fact has a personal decision.
+        import questions
+        paths = questions.Paths(questions=self.root / 'data/questions', postings=self.root / 'data/postings',
+                                profile=self.root / 'profile.yml', applications=self.root / 'data/applications')
+        for question in questions.list_q(paths, 'open'):
+            target = question.get('applies_to') or {}
+            if (question.get('posting_id') or target.get('posting_id')) != rec['id']:
+                continue
+            if target.get('form_facts'):
+                try:
+                    requested, _ = json.JSONDecoder().raw_decode((question.get('context') or '{}').lstrip())
+                except ValueError:
+                    continue
+                current = {b['name']:b for b in review['boxes']}
+                if isinstance(requested,dict) and requested and name in requested and all(
+                    key in current and current[key].get('approved_by') in PERSON_BY and
+                    isinstance(current[key].get('value'),str) and current[key]['value'].strip() for key in requested):
+                    questions.answer(paths,question['id'],json.dumps({key:current[key]['value'] for key in requested}),by=by)
+            elif target.get('form_question') and target['form_question'] in (name, box.get('field_name')) and box['value']:
+                questions.answer(paths,question['id'],box['value'],by=by)
+        rec = self.record(rec['id'])
         self.event(rec, f"{decision} box: {name}")
         self.save(rec)
         return review
@@ -1330,15 +1358,18 @@ class Workflow:
             os.replace(staged, path)
         return {"path": str(path / "index.js"), "loaded": False, "syntax_verified": True}
 
-    def chat(self, text=None, by="web", reply=False, resolve=None, posting_id=None):
+    def chat(self, text=None, by="web", reply=False, resolve=None, posting_id=None, field_name=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise Refused("CHAT_TEXT", "Write a message of 1 to 8000 characters.")
         if posting_id:
             self.record(posting_id)
+        if field_name is not None:
+            if not isinstance(field_name,str) or not field_name or not posting_id or field_name not in {b['name'] for b in self.review(posting_id)['boxes']}:
+                raise Refused("BAD_BOX", "Choose a field from this application's preview.")
         path = self.root / "data/chat.json"
         messages = read_json(path, [])
         message = {"n": len(messages) + 1, "at": now(), "from": "agent" if reply else "user",
-                   "text": text, "by": by, "posting_id": posting_id}
+                   "text": text, "by": by, "posting_id": posting_id, "field_name": field_name}
         if resolve is not None:
             previous = next((item for item in messages if item["n"] == resolve), None)
             if not reply or not previous or previous["from"] != "user":
@@ -1354,7 +1385,7 @@ class Workflow:
 
     def deliver_chat(self, message):
         try:
-            receipt = self.agents.message(f"[Career app message {message['n']}] {message['text']}\n"
+            receipt = self.agents.message(f"[Career app message {message['n']}] {message['text']}\nField: {message.get('field_name') or 'application'}\n"
                 f"Application: {message.get('posting_id') or 'general'}. Reply with the career chat command.")
             fields = {"delivery": receipt}
         except Refused as error:

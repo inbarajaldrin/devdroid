@@ -483,7 +483,16 @@ dialog.viewer {
 .composer-foot .btn { flex: none; }
 @media (max-width: 560px) { .composer-foot { flex-wrap: wrap; } .composer-foot .btn { flex: 1; } .turn { max-width: 94%; } }
 
-/* Review and chat extend the inbox's existing type, colors and controls. */
+/* Application previews and chat share the inbox's type, colors and controls. */
+.tabs { min-width: 0; overflow-x: auto; }
+.topbar { max-width: 100vw; box-sizing: border-box; }
+.brand { flex-shrink: 0; }
+.preview-field { margin-block: 20px; padding-block: 8px; }
+.preview-value { border: 1px solid var(--border); border-radius: 8px; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.preview-field.needs { border-left: 3px solid var(--accent); padding-left: 12px; }
+.preview-field select, .preview-field textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.application-comment { margin-block: 16px; }
+.pay small { display: block; opacity: .7; }
 .review-box { margin-block: 18px; padding-block: 12px; border-bottom: 1px solid var(--border, #bbb); }
 .review-box textarea, #compose textarea { display: block; width: 100%; margin-block: 8px; font: inherit; color: inherit; background: transparent; padding: 10px; border: 1px solid var(--border, #999); border-radius: 6px; }
 .chat-workspace { display: block !important; max-width: 760px; margin: 32px auto; padding: 20px; overflow: auto; }

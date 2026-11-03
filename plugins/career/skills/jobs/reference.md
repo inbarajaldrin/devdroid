@@ -102,6 +102,24 @@ node --test tools/*.test.mjs
 ```
 Tests use invented workspace data, fake dependency outputs and loopback servers. Optional DOM tests use a dedicated temporary headless Chrome with external routing blocked and stock parser/backend. Set `CAREER_TEST_CHROME` and `CAREER_TEST_OPENCLI` to run those; they never attach to the person's bridge. No test requires live sign-in, messages, applications or phone deployment.
 
+## Client views and freshness
+
+The website and iPhone app use the same authenticated API and workflow. Listings holds discovery; Questions shows open questions and application replies, then Ready to submit, then On hold. A current submit approval moves an application into Applied immediately. A new comment or edit revokes approval and returns it to On hold. Submitted, interview, offer, rejected and closed records retain their timeline in Applied.
+
+| Route | Contract |
+|---|---|
+| `GET /stamp` | Opaque data and website revisions. Includes posting, question, application, chat, answer, profile and settings changes; exposes no paths or tokens. |
+| `GET /postings/ID/preview` | All read-back fields, proposed edits separately, destinations, submission terms, open comments and the current gate/action. File values contain their filename. |
+| `POST /postings/ID/review` | Existing box entrance: Edit / Use my text preserves the person's exact value and holds submission until the working agent reads it back. Optional deliberate blanks persist across refills. Required facts supplied here also resolve their existing Questions batch once complete. |
+| `POST /chat` | Optional `posting_id` and `field_name` attach an application or field comment. Every unresolved application comment holds submission. The agent resolves it through the existing CLI chat entrance. |
+| `POST /postings/ID/approve-submit` | Requires the exact `fill_digest` displayed in the preview. Client refresh must never substitute an unseen digest while the confirmation is open. |
+
+`career.py preview ID` exposes the same preview to the coordinating agent. Client rows open the application without navigating back to Listings. Both clients show a copyable job reference, the company website and stated pay. The scanner extracts compensation prose into `posting.pay` and normalizes recognized USD figures into `pay_normalized`; hourly/yearly conversions assume 40 hours/week and 52 weeks/year. Other currencies retain their stated text without a USD conversion. Missing compensation stays unknown.
+
+Foreground clients poll the revision endpoint every four seconds. They refresh changed data and preserve an open editor or comment draft. The website can reload changed assets once no draft is open; native app binaries still use the separate build/deploy path. Failed data refreshes do not advance the saved revision. Enter sends and Shift+Enter inserts a newline; on iPhone the hardware keyboard follows that rule and the on-screen keyboard retains its normal multiline behavior with an explicit Send button.
+
+`career open` keeps its local one-time code exchange at `POST /web/open`. Phone pairing URLs also carry a single-use code, valid for five minutes, redeemed in the body of `POST /pair` (or `/api/pair`). The response carries the API token; generated URLs never carry it. Existing Keychain pairing continues to work. This does not grant automatic access based on a tailnet identity or browser cookies.
+
 ## One local entrance
 
 Set CAREER_HOME to the person's workspace. Use its `.venv/bin/python tools/career.py --help`. The CLI and HTTP clients call the same workflow. Agent workers and notifications can be faked without replacing the workflow. Fakes are test fixtures, not a production CLI mode. Production uses stock OpenCLI after /sign-in proves the chosen context. Live writes default to Disabled until the person requests form assistance. For verification, first run `.venv/bin/python -m pip install -r requirements-dev.txt`, then `.venv/bin/python -m pytest tools/test_workflow.py tools/test_recovery.py -q` from the owned workspace to exercise them end to end. Runtime setup deliberately installs only runtime requirements. Tests never use a real employer page.

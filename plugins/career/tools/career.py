@@ -12,7 +12,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("fill", "apply-edits", "approve-submit", "submit", "confirm", "release", "gate", "review"):
+    for action in ("fill", "apply-edits", "approve-submit", "submit", "confirm", "release", "gate", "review", "preview"):
         command = commands.add_parser(action)
         command.add_argument("id")
         if action == "approve-submit":
@@ -78,6 +78,8 @@ def main(argv=None):
     elif action == "review":
         workflow.record(pid)
         result = workflow.review(pid)
+    elif action == "preview":
+        result = workflow.preview(pid)
     elif action == "events":
         result = workflow.deliveries()
     elif action == "messages":

@@ -77,7 +77,7 @@ struct PairingView: View {
 
             Section {
                 HStack {
-                    TextField("careerapp://pair?host=…&token=…", text: $pasted)
+                    TextField("careerapp://pair?host=…&code=…", text: $pasted)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .font(.footnote)
@@ -163,6 +163,9 @@ struct PairingView: View {
 
     private func applyPasted() {
         let s = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string:s), URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.contains(where:{$0.name == "code"}) == true {
+            store.handle(url:url);pasted = "";return
+        }
         guard let url = URL(string: s), let p = Pairing(pairURL: url) else {
             testResult = .failure(.decoding("That is not a careerapp://pair link."))
             return

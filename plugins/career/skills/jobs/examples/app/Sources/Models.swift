@@ -6,6 +6,9 @@ import Foundation
 struct Posting: Codable, Identifiable, Hashable {
     let id: String
     var coordinationPending: Int?
+    var reviewSummary: ReviewSummary?
+    var application: ApplicationState?
+    var ref: String { "job: \(id) · \(company) · \(title)" }
     var company: String
     var title: String
     var url: String?
@@ -77,6 +80,7 @@ struct PostingBody: Codable, Hashable {
     var preferred: [String]?
     var workAuthorization: String?
     var pay: String?
+    var payNormalized: PayNormalized?
     var team: String?
 }
 
@@ -91,6 +95,7 @@ struct AISummary: Codable, Hashable {
 }
 
 struct CompanyInfo: Codable, Hashable {
+    var website: String?
     var label: String?
     var whatTheyDo: String?
     var roboticsWork: String?
@@ -109,7 +114,7 @@ struct CompanyInfo: Codable, Hashable {
 /// `company_info.logo`: one mark per company, shared by all its records. Every field is optional and a
 /// malformed value decodes as an empty logo, so a bad logo never costs the phone the whole record.
 struct CompanyLogo: Codable, Hashable {
-    /// Relative to workspace/data/postings/, e.g. `media/_companies/nvidia/logo.png`.
+    /// Relative to workspace/data/postings/, e.g. `media/example-company/logo.png`.
     var file: String?
     var sourceUrl: String?
     var background: String?
@@ -208,7 +213,7 @@ struct Materials: Codable, Hashable {
     var clipMp4: String?
     var coverLetterMd: String?
     var formAnswersMd: String?
-    // Apply stage (career.py). Paths relative to Career/, served at `/files/<path>` (e.g. `applications/1x/…`).
+    // Apply stage (career.py). `applications/ID/...` API paths resolve under workspace/data/applications/.
     var applicationDir: String?
     var formScreenshot: String?
     var formFillJson: String?
@@ -238,6 +243,8 @@ struct Ruling: Codable, Hashable {
 /// `submission`: what `career.py submit` saw after clicking Submit. Every field optional; a malformed
 /// value decodes empty so it never costs the phone the whole record.
 struct Submission: Codable, Hashable {
+    var attemptedAt: String?
+    var resolvedAt: String?
     var clickedAt: String?
     var confirmedAt: String?
     var submittedAt: String?
@@ -253,12 +260,14 @@ struct Submission: Codable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case clickedAt, confirmedAt, submittedAt, confirmation, confirmationText, url, ats
+        case attemptedAt, resolvedAt, clickedAt, confirmedAt, submittedAt, confirmation, confirmationText, url, ats
     }
 
     init(from decoder: Decoder) throws {
         let c = try? decoder.container(keyedBy: CodingKeys.self)
         func str(_ k: CodingKeys) -> String? { (try? c?.decodeIfPresent(String.self, forKey: k)) ?? nil }
+        attemptedAt = str(.attemptedAt)
+        resolvedAt = str(.resolvedAt)
         clickedAt = str(.clickedAt)
         confirmedAt = str(.confirmedAt)
         submittedAt = str(.submittedAt)
@@ -559,3 +568,32 @@ enum QuestionTopic: String, CaseIterable {
         }
     }
 }
+
+struct ReviewSummary: Codable, Hashable {
+    var action: String
+    var why: String
+    var gate: [String]
+}
+struct ApplicationState: Codable, Hashable {
+    var state: String
+    var label: String
+    var active: Bool
+    var submittedAt: String?
+    var timeline: [HistoryItem]?
+}
+struct PayNormalized: Codable, Hashable {
+    var hourly: [Int]
+    var yearly: [Int]
+    var unit: String
+    var currency: String
+    var basis: String
+    var label: String {
+        func range(_ values: [Int], _ suffix: String) -> String {
+            guard let first = values.first, let last = values.last else { return "" }
+            return first == last ? "$\(first)\(suffix)" : "$\(first)–$\(last)\(suffix)"
+        }
+        return (unit == "hour" ? "" : "≈") + range(hourly, "/hr") + " · " +
+               (unit == "year" ? "" : "≈") + range(yearly, "/yr")
+    }
+}
+struct DataStamp: Decodable { var stamp: String; var web: String }

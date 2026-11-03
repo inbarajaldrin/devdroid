@@ -4,6 +4,7 @@ import time
 
 from runtime import CODE
 from test_form_reader import reader
+from test_workflow import api, system, ready
 
 
 def test_job_inbox_detail_and_questions_render_without_feature_dependencies(reader):
@@ -38,3 +39,69 @@ def test_job_inbox_detail_and_questions_render_without_feature_dependencies(read
     reader.command('eval', "location.hash='#/questions'; true")
     wait("document.body.textContent.includes('Saved answers')")
     assert reader.command('eval', 'window.__errors') == []
+
+
+def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader, system, api):
+    """The only network is an ephemeral loopback server; workflow dependencies remain fake."""
+    import threading
+    from http.server import ThreadingHTTPServer
+    import serve
+    ready(system)
+    rec=system.record('job-one');system.invalidate(rec);system.save(rec)
+    server=ThreadingHTTPServer(('127.0.0.1',0),serve.Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    def evaluate(script):
+        return reader.command('eval',script)
+    def wait(script):
+        end=time.monotonic()+12
+        while time.monotonic()<end:
+            value=evaluate(script)
+            if value:return value
+            time.sleep(.05)
+        raise AssertionError([script,evaluate('document.body.innerText')])
+    def click(text,root='document'):
+        return evaluate(f"[...{root}.querySelectorAll('button,a,summary')].find(x=>x.textContent.trim()=={json.dumps(text)}).click();true")
+    try:
+        url=f'http://127.0.0.1:{server.server_port}/web/'
+        reader.command('open',url)
+        from runtime import write_json
+        code='synthetic-client-pairing-code'
+        write_json(system.root/'.private/phone_pair_code.json',{'code':code,'expires':time.time()+60})
+        evaluate("localStorage.removeItem('careerapp.token');location.hash='#/pair';location.reload();true")
+        wait("!!document.querySelector('textarea[aria-label=\"Pairing link or token\"]')")
+        evaluate("const input=document.querySelector('textarea[aria-label=\"Pairing link or token\"]');input.value='careerapp://pair?host=phone.example.org&code=synthetic-client-pairing-code';input.dispatchEvent(new Event('input',{bubbles:true}));true")
+        click('Pair')
+        wait("localStorage.getItem('careerapp.token')==='synthetic-api-token'")
+        evaluate("location.hash='#/questions';true")
+        wait("!![...document.querySelectorAll('a.row')].find(a=>a.href.includes('/application/job-one'))")
+        assert evaluate("document.querySelector('.pane-list').innerText.includes('Ready to submit')")
+        evaluate("document.querySelector('a[href=\"#/application/job-one\"]').click();true")
+        wait("!!document.querySelector('.application-preview .preview-field')")
+        assert evaluate("document.querySelector('.tabs [data-tab=questions]').getAttribute('aria-current')")=='page'
+        assert evaluate("document.querySelectorAll('.preview-field button[aria-label^=\"Comment on\"]').length") == len(system.fill('job-one')['rows'])
+        box="[...document.querySelectorAll('.preview-field')].find(s=>s.querySelector('h3').textContent.includes('Why this role?'))"
+        click('Edit',box)
+        evaluate(box+".querySelector('.field-editor textarea').value='My exact client edit.';"+box+".querySelector('.field-editor textarea').dispatchEvent(new Event('input',{bubbles:true}));true")
+        click('Use my text',box)
+        wait("document.querySelector('.application-preview').innerText.includes('On hold')")
+        assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')['value']=='My exact client edit.'
+        system.dispatch('apply-edits','job-one')
+        wait("document.querySelector('.application-preview').innerText.includes('My exact client edit.') && !document.querySelector('.application-preview').innerText.includes('On hold')")
+        click('Comment',box)
+        evaluate(box+".querySelector('details textarea').value='Please check this field.';"+box+".querySelector('details textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));true")
+        wait("document.querySelector('.application-preview').innerText.includes('Your comment: being fixed')")
+        message=system.messages()[-1]
+        assert message['field_name']=='Why this role?' and message['text']=='Please check this field.'
+        system.dispatch('chat',text='Checked the field.',reply=True,resolve=message['n'],posting_id='job-one')
+        wait("!![...document.querySelectorAll('.application-preview button')].find(b=>b.textContent==='Approve submit'&&!b.disabled)")
+        click('Approve submit',"document.querySelector('.application-preview')")
+        wait("document.querySelector('#dialog').open")
+        click('Approve submit',"document.querySelector('#dialog')")
+        wait("document.querySelector('.application-preview').innerText.includes('Your agent is submitting')")
+        click('Applied')
+        wait("document.querySelector('.pane-list').innerText.includes('Submitting')")
+        system.dispatch('submit','job-one')
+        wait("document.querySelector('.pane-list').innerText.includes('Submitted')")
+    finally:
+        reader.command('open','about:blank')
+        server.shutdown();server.server_close();thread.join()

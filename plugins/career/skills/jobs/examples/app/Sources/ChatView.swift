@@ -35,10 +35,11 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom) {
             HStack {
                 TextField("Message your agent", text: $text, axis: .vertical).textFieldStyle(.roundedBorder)
+                    .returnSends { Task { await send() } }
                 Button("Send") { Task { await send() } }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
             }.padding().background(.bar)
         }
-        .task { await load() }
+        .task(id:store.dataGeneration) { await load() }
         .refreshable { await load() }
         .toolbar { Button("Refresh", systemImage: "arrow.clockwise") { Task { await load() } } }
     }
@@ -49,6 +50,7 @@ struct ChatView: View {
     }
 
     private func send() async {
+        guard !busy, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
         busy = true
         defer { busy = false }
         do { try await store.sendChat(text, postingID: postingID); text = ""; await load() }

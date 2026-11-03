@@ -1,8 +1,7 @@
 import Foundation
 import Security
 
-/// Host lives in UserDefaults, token in the Keychain. Built from the Pairing screen or a
-/// `careerapp://pair?host=…&token=…` URL (printed by `serve.py --pair`).
+/// Host lives in UserDefaults, token in the Keychain after redeeming a single-use pairing code.
 struct Pairing: Equatable {
     /// A base URL with scheme, host, port and path prefix ("https://your-machine.your-tailnet.ts.net:8443/api",
     /// the Funnel base, no VPN needed), or the older tailnet form "192.0.2.10:7490" (http is assumed).
@@ -19,7 +18,7 @@ struct Pairing: Equatable {
 
     var isComplete: Bool { baseURL != nil && !token.isEmpty }
 
-    /// Parses `careerapp://pair?host=...&token=...`. Returns nil for any other URL.
+    /// Reads legacy links. New code links are redeemed by AppStore before building a Pairing.
     init?(pairURL url: URL) {
         guard url.scheme?.lowercased() == "careerapp",
               (url.host?.lowercased() == "pair" || url.path == "/pair"),

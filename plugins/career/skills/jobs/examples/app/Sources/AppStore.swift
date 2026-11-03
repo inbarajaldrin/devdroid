@@ -19,14 +19,44 @@ final class AppStore {
     var postings: [Posting] = []
     var loadState: LoadState = .idle
 
-    enum Tab: Hashable { case inbox, questions, chat }
+    enum Tab: Hashable { case inbox, questions, applied, chat }
     var tab: Tab = .inbox
+    var previewPosting: Posting?
+    var dataGeneration = 0
+    private var lastStamp: String?
+    private var checkingFresh = false
+    var applications: [Posting] { postings.filter { $0.application != nil } }
+    func openPreview(_ id: String) { previewPosting = posting(id) }
+    func preview(_ id: String) async throws -> PreviewDocument {
+        guard let client else { throw APIError.notPaired }
+        return try await client.preview(id)
+    }
+    func comment(_ text: String, postingID: String, fieldName: String?) async throws {
+        guard let client else { throw APIError.notPaired }
+        _ = try await client.comment(text, postingID, fieldName)
+        await refresh()
+        dataGeneration += 1
+    }
+    func checkFresh() async {
+        guard let client, !checkingFresh else { return }
+        checkingFresh = true
+        defer { checkingFresh = false }
+        do {
+            let version = try await client.stamp()
+            guard version.stamp != lastStamp else { return }
+            async let p: Void = refresh()
+            async let q: Void = refreshQuestions()
+            _ = await (p,q)
+            if loadState == .loaded && questionsState == .loaded { lastStamp = version.stamp }
+            dataGeneration += 1
+        } catch { /* AuthGate stops invalid-token retries; foreground polling checks transport recovery. */ }
+    }
 
     var questions: [Question] = []
     var questionsState: LoadState = .idle
     /// Set by a `careerapp://questions/<id>` link; QuestionsView pushes it and clears it.
     var pendingQuestion: String?
-    var openQuestionCount: Int { questions.filter(\.isOpen).count }
+    var openQuestionCount: Int { questions.filter(\.isOpen).count + postings.filter { $0.application == nil && ["answer","submit"].contains($0.reviewSummary?.action ?? "") }.count }
     var lastRefreshed: Date?
     var toast: Toast?
 
@@ -67,6 +97,8 @@ final class AppStore {
         authProblem = nil
         pairing = p
         client = makeClient(p)
+        lastStamp = nil
+        previewPosting = nil
         postings = []
         loadState = .idle
         questions = []
@@ -108,6 +140,27 @@ final class AppStore {
     }
 
     func handle(url: URL) {
+        if url.scheme == "careerapp", url.host() == "pair",
+           let items = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems,
+           let host = items.first(where:{$0.name == "host"})?.value,
+           let code = items.first(where:{$0.name == "code"})?.value,
+           let base = Pairing(host:host,token:"").baseURL {
+            Task {
+                do {
+                    var request = URLRequest(url:base.appending(path:"pair"))
+                    request.httpMethod = "POST"
+                    request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+                    request.httpBody = try JSONSerialization.data(withJSONObject:["code":code])
+                    let (data,response) = try await URLSession.shared.data(for:request)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200,
+                          let payload = try JSONSerialization.jsonObject(with:data) as? [String:String],
+                          let token = payload["token"], !token.isEmpty else { throw APIError.decoding("Pairing link expired") }
+                    incomingPairing = Pairing(host:host,token:token)
+                    showPairing = true
+                } catch { flash(.error,"Could not redeem this pairing code. Ask your agent for another link.") }
+            }
+            return
+        }
         // careerapp://questions[/<id>] opens the Questions tab (and that question).
         if url.scheme == "careerapp", url.host() == "questions" {
             tab = .questions
