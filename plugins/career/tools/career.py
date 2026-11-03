@@ -48,6 +48,7 @@ def main(argv=None):
     command.add_argument("--reply", action="store_true")
     command.add_argument("--resolve", type=int)
     command.add_argument("--posting-id")
+    commands.add_parser("models",help="List the installed CLIs’ model choices without an agent turn")
     commands.add_parser("messages")
     commands.add_parser("events")
     commands.add_parser("tracker")
@@ -61,6 +62,10 @@ def main(argv=None):
     args = vars(parser.parse_args(argv))
     root = args.pop("home")
     action, pid = args.pop("action"), args.pop("id", None)
+    if action == "models":
+        from models import catalog
+        print(json.dumps(catalog(),indent=2))
+        return 0
     if action == "open":
         from serve import open_web
         print(json.dumps({"opened": open_web()}))

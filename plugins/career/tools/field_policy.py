@@ -45,3 +45,13 @@ def personal_control(field):
     if any(action_text(field.get(key,''), choice=choice) for key in ('name','visible_name','section')):
         return True
     return any(action_text(option, choice=True) for option in options) or action_text(field.get('context',''), context=True)
+
+
+def multiselect_value(value, options):
+    """Exact option labels, in form order. Commas belong to labels; semicolons separate selections."""
+    from runtime import Refused
+    if isinstance(value, str):
+        value = [part.strip() for part in value.split(';') if part.strip()]
+    if not isinstance(value, list) or any(not isinstance(v,str) or v not in options for v in value) or len(set(value)) != len(value):
+        raise Refused('OPTION_MISMATCH', 'Choose exact visible options for this multi-select question.')
+    return '; '.join(option for option in options if option in value)

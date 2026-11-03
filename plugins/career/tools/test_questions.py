@@ -196,7 +196,7 @@ def test_app_link_shapes():
 
 def test_link_verb_and_add_message(paths, monkeypatch, capsys):
     sent = []
-    monkeypatch.setattr(Q, "notify", lambda text: sent.append(text) or True)
+    monkeypatch.setattr(Q, "notify", lambda text, **kwargs: sent.append(text) or True)
     base = ["--questions", str(paths.questions), "--postings", str(paths.postings),
             "--profile", str(paths.profile), "--applications", str(paths.applications)]
     assert Q.main(base + ["add", "--topic", "other", "--title", "Pick one", "--question", "Which?"]) == 0
@@ -258,7 +258,7 @@ def test_comment_cli_events_and_no_whatsapp(paths, monkeypatch, capsys):
     monkeypatch.setattr(sys.stdin, "isatty", lambda:True)
     monkeypatch.setattr("builtins.input", lambda _:"yes")
     sent = []
-    monkeypatch.setattr(Q, "notify", lambda text: sent.append(text) or True)
+    monkeypatch.setattr(Q, "notify", lambda text, **kwargs: sent.append(text) or True)
     q = _yesno(paths)
     base = ["--questions", str(paths.questions), "--postings", str(paths.postings),
             "--profile", str(paths.profile), "--applications", str(paths.applications)]
@@ -467,7 +467,7 @@ def test_command_survives_legacy_thread_build_and_merge(paths):
 
 
 def test_command_cli_flags(paths, monkeypatch, capsys, tmp_path):
-    monkeypatch.setattr(Q, "notify", lambda text: True)
+    monkeypatch.setattr(Q, "notify", lambda text, **kwargs: True)
     base = ["--questions", str(paths.questions), "--postings", str(paths.postings),
             "--profile", str(paths.profile), "--applications", str(paths.applications)]
     assert Q.main(base + ["add", "--topic", "site", "--title", "Sign in", "--question", "Run it?", "--kind", "yesno",

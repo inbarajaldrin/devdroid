@@ -76,6 +76,11 @@ def test_stamp_tracks_all_client_data_and_assets_without_disclosing_paths(system
     system.dispatch('chat',text='A synthetic message.')
     fourth=api('GET','/stamp')[1]
     assert fourth['stamp']!=third['stamp']
+    write_json(system.root/'data/notifications.json',[{'message':'A local update.','state':'disabled'}])
+    fifth=api('GET','/stamp')[1]
+    assert fifth['stamp']!=fourth['stamp']
+    write_json(system.root/'data/ota/notification.json',{'message':'App updated.','state':'disabled'})
+    assert api('GET','/stamp')[1]['stamp']!=fifth['stamp']
     (web/'app.js').write_text('new synthetic client')
     assert api('GET','/stamp')[1]['web']!=fourth['web']
     assert str(tmp_path) not in json.dumps(first)
@@ -135,3 +140,55 @@ def test_uncertain_preview_is_read_only_without_claiming_the_application_was_sen
     assert api('POST','/postings/job-one/resolve-uncertain',{'by':'phone','reason':'Inspected and closed the existing tab.'})[0]==200
     doc=api('GET','/postings/job-one/preview')[1]
     assert doc['read_only'] and not doc['submitted']
+
+
+def test_preview_opens_owned_uploads_and_screenshots_and_reports_warnings(system,api):
+    ready(system)
+    rec=system.record('job-one');rec['preview_notes']=['Read the stated eligibility requirement.'];system.save(rec)
+    doc=api('GET','/postings/job-one/preview')[1]
+    upload=next(box for box in doc['boxes'] if box['type']=='file')
+    assert upload['file_link'].startswith('applications/job-one/uploads/')
+    assert api('GET','/files/'+upload['file_link'])[1].startswith(b'%PDF')
+    assert doc['screenshots'] and api('GET','/files/'+doc['screenshots'][0]['file'])[1].startswith(b'\x89PNG')
+    assert doc['warnings']==['Read the stated eligibility requirement.']
+    assert str(system.root) not in upload['file_link']
+
+
+def test_manual_confirmation_route_still_requires_observed_positive_confirmation(system,api):
+    import pytest
+    from runtime import Refused
+    ready(system)
+    assert api('POST','/postings/job-one/confirm',{'by':'phone'})[1]['code']=='NO_SUBMIT'
+    system.browser.show_confirmation=False
+    with pytest.raises(Refused): system.dispatch('submit','job-one')
+    clicks=len(system.browser.clicks)
+    assert api('POST','/postings/job-one/confirm',{'by':'agent'})[0]==409
+    assert api('POST','/postings/job-one/confirm',{'by':'phone'})[0]==409
+    assert len(system.browser.clicks)==clicks
+    system.browser.show_confirmation=True
+    status,rec=api('POST','/postings/job-one/confirm',{'by':'web'})
+    assert status==200 and rec['status']=='applied',rec
+    assert len(system.browser.clicks)==clicks and rec['submission']['confirmed_at']
+    rec=system.record('job-one');rec['status']='under_review';system.save(rec)
+    assert api('GET','/postings/job-one')[1]['application']['state']=='under_review'
+
+
+def test_incremental_chat_retains_order_and_validates_cursor(system,api):
+    first=api('POST','/chat',{'text':'A synthetic note.'})[1]
+    reply=system.dispatch('chat',text='A synthetic reply.',reply=True)
+    assert [row['n'] for row in api('GET','/chat?since='+str(first['n']))[1]]==[reply['n']]
+    assert api('GET','/chat?since=invalid')[0]==400
+
+
+def test_reviewer_notes_are_read_only_and_survive_the_single_review_pass(system,api):
+    task=system.agents.task
+    def with_notes(role,context):
+        result=task(role,context)
+        if role=='reviewer':result['notes']=[{'label':'Application','text':'Reviewed the provided evidence.'}]
+        return result
+    system.agents.task=with_notes
+    ready(system)
+    assert api('GET','/postings/job-one/preview')[1]['info_notes']==[{'label':'Application','text':'Reviewed the provided evidence.'}]
+    system.dispatch('fill','job-one')
+    assert len([role for role,context in system.agents.tasks if role=='reviewer'])==1
+    assert len(api('GET','/postings/job-one/preview')[1]['info_notes'])==1

@@ -29,7 +29,7 @@ def inspect(root=HOME, *, offline=False, run=None):
     def check(name, ok, detail, **extra):
         rows.append(dict(check=name, ok=bool(ok), detail=detail, **extra))
     def command(argv, **kwargs):
-        return run(argv, capture_output=True, text=True, timeout=30, **kwargs)
+        return run(argv, capture_output=True, text=True, timeout=kwargs.pop("timeout",30), **kwargs)
     try:
         settings = read_json(root / "settings.json", {})
         if not isinstance(settings, dict):
@@ -52,7 +52,6 @@ def inspect(root=HOME, *, offline=False, run=None):
     check("node", node_ok, "Node 22+; npm ci --prefix tools")
     for env, relative, fallback in (
         ("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs"),
-        ("TEXT_SCRIPT", "scripts/text.cjs", ".devdroid/text/runtime/scripts/text.cjs"),
         ("ASK_SCRIPT", "skills/ask/scripts/ask.py", ".claude/skills/ask/scripts/ask.py"),
     ):
         try:
@@ -60,7 +59,37 @@ def inspect(root=HOME, *, offline=False, run=None):
             check(env, True, path)
         except Refused as error:
             check(env, False, str(error))
-    check("agent", shutil.which(settings.get("agent", "codex")), "Configured drafting CLI must be in PATH")
+    if settings.get('notifications') != 'Enabled':
+        check('WhatsApp notifications', True, 'Optional; off. Everything remains in the app.')
+    else:
+        try:
+            from integrations import Text
+            group = Text.group_id((settings.get('notification_group') or {}).get('id'))
+            entry = script('TEXT_SCRIPT','scripts/text.cjs','.devdroid/text/runtime/scripts/text.cjs')
+            if offline:
+                check('WhatsApp group',False,'Group reachability is unverified offline',unverified=True)
+            else:
+                Text(runner=lambda argv,**kwargs: command(argv,**kwargs).stdout).check_group(group)
+                check('WhatsApp group',True,'Dedicated career group is reachable and contains the owner accounts')
+        except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
+            check('WhatsApp group',False,str(error))
+    from models import roles, choice, available
+    role_settings = roles(settings)
+    catalogs = {}
+    for role in ('drafter','reviewer'):
+        try:
+            selected = choice(role_settings.get(role))
+            provider = selected['agent']
+            if not shutil.which(provider):
+                raise Refused('AGENT_MISSING','Install '+provider)
+            if offline and provider == 'codex':
+                check(role,False,'Codex model availability is unverified offline',unverified=True)
+                continue
+            if provider not in catalogs: catalogs[provider] = available(provider,run=run)
+            check(role,selected['model'] in [item['model'] for item in catalogs[provider]],
+                  provider+' / '+selected['model']+' must be listed by the installed CLI')
+        except (Refused,OSError,subprocess.TimeoutExpired) as error:
+            check(role,False,str(error))
     check("coordinator", (settings.get("coordinator") or {}).get("session"),
           "Save the coordinating /ask session in settings.json")
     for name in ("resume", "resume_pdf"):

@@ -10,7 +10,6 @@
   const API = '/web/api';
   // Where the page is published. The API is always this page's own origin, so either address works unchanged.
   const PUBLIC_WEB = new URL('/web/', location.origin).href;
-  const TAILNET_WEB = PUBLIC_WEB;
   const TOKEN_KEY = 'careerapp.token';
   const BY = 'web';
   const ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,200}$/;
@@ -253,6 +252,7 @@
       else toast('Refreshed');
     }
     render({ data: true });
+    chatPoll();
     return p.status === 'fulfilled' && q.status === 'fulfilled' && b.status === 'fulfilled';
   }
 
@@ -577,7 +577,7 @@
 
   function showKeys() {
     const rows = [
-      ['1', 'Today'], ['2', 'Listings'], ['3', 'Questions'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
+      ['1', 'Today'], ['2', 'Listings'], ['3', 'Questions'], ['4','Applied'], ['j / k', 'Next / previous row'], ['Enter', 'Open the row or group'],
       ['/', 'Search the inbox'], ['Esc', 'Back to the list, or leave a text box'], ['r', 'Refresh'],
       ['a / s', 'Approve / Skip the open posting'], ['y / n', 'Yes / No on a yes-no question'],
       ['c', 'Write a comment on the open question'], ['Ctrl or Cmd + Enter', 'Send from a text box'],
@@ -628,7 +628,7 @@
     if (parts[0] === 'today') return {tab:'today', id};
     if (parts[0] === 'inbox') return {tab:'inbox', id};
     if (parts[0] === 'applied') return {tab:'applied', id};
-    if (parts[0] === 'application') return {tab:'questions', id, application:true};
+    if (parts[0] === 'application') return {tab:S.previewOrigin || 'questions', id, application:true};
     if (parts[0] === 'questions') return { tab: 'questions', id };
     if (parts[0] === 'posting') return { tab: 'inbox', id };
     if (parts[0] === 'pair') return { tab: 'pair', id: null };
@@ -649,11 +649,22 @@
     }
     const routeChanged = !prev || prev.tab !== S.route.tab || prev.id !== S.route.id;
     updateChrome();
+    chatChrome();
     const main = $('#main');
     if (!S.token || S.authRefused || S.route.tab === 'pair') {
       S.view = 'pair';
       S.detailSig = null;
       return renderPair(main);
+    }
+    if (S.route.application) {
+      S.view='preview';
+      const posting=S.byId.get(S.route.id);
+      if(!posting)return main.replaceChildren(h('p',{class:'empty'},S.loaded.postings?'Application not found.':'Loading the application…'));
+      const doc=reviewFor(posting);
+      main.replaceChildren(h('div',{class:'preview-page stack'},
+        h('a',{class:'btn small',href:S.previewBack || '#/questions'},'Back'),postingHeader(posting),payLine(posting),
+        reviewCard(posting,doc),posting.status==='submission_unconfirmed'?actionBar(posting,doc):null));
+      return;
     }
     const kind = S.route.tab;
     let split = $('.split', main);
@@ -671,7 +682,7 @@
       if (kind === 'today') renderToday(list); else if (kind === 'inbox') renderInbox(list); else if (kind === 'applied') renderApplied(list); else renderQuestionList(list);
     }
     if (routeChanged) S.revealPending = !!S.route.id;
-    if (S.revealPending && S.route.id && !S.route.application && kind !== 'today') revealCurrent(list, kind);
+    if (S.revealPending && S.route.id && !S.route.application) revealCurrent(list, kind);
     markCurrent(list);
     const sig = detailSignature(kind, S.route.id);
     if (fresh || opts.detail || sig !== S.detailSig || routeChanged) {
@@ -699,13 +710,15 @@
     for (const a of $$('.tabs a')) a.toggleAttribute('aria-current', false);
     const cur = $(`.tabs a[data-tab="${tab}"]`);
     if (cur) cur.setAttribute('aria-current', 'page');
-    const open = visibleQuestions().filter((q) => q.status === 'open').length +
+    const represented=new Set(S.postings.filter(p=>!p.application).flatMap(p=>p.review_summary?.questions || []));
+    const open = visibleQuestions().filter((q) => q.status === 'open' && !represented.has(q.id)).length +
       S.postings.filter(p=>!p.application && ['answer','submit'].includes(p.review_summary?.action)).length;
     const todayBadge = $('#tbadge'), todayOpen = todayItems().filter(item=>openForBatch(item.record)).length;
     todayBadge.hidden = !todayOpen; todayBadge.textContent = String(todayOpen);
     const badge = $('#qbadge');
     badge.hidden = !open;
     badge.textContent = String(open);
+    const appliedBadge=$('#abadge');appliedBadge.hidden=!S.postings.some(p=>p.application?.active);appliedBadge.textContent=String(S.postings.filter(p=>p.application?.active).length);
     $('#btn-pair').toggleAttribute('aria-current', tab === 'pair');
     document.title = open ? `(${open}) Career` : 'Career';
   }
@@ -716,7 +729,18 @@
 
   // Deep links (WhatsApp, j/k) can land on a row inside a closed group: open that group so the row shows.
   function revealCurrent(list, kind) {
-    if (kind === 'today' || kind === 'inbox' || kind === 'applied' || S.route.application) {
+    if (kind === 'today') {
+      const item=todayItems().find(item=>item.record.id===S.route.id);
+      if(!item)return;
+      S.revealPending=false;
+      if(!openForBatch(item.record) && !S.showCleared){S.showCleared=true;renderToday(list);}
+    } else if (kind === 'applied') {
+      const posting=S.byId.get(S.route.id);
+      if(!posting?.application)return;
+      S.revealPending=false;
+      const filter=posting.application.active?'active':'closed';
+      if(S.appliedFilter!==filter){S.appliedFilter=filter;renderApplied(list);}
+    } else if (kind === 'inbox') {
       const p = S.byId.get(S.route.id);
       if (!p) return;                         // not loaded yet: try again when the data arrives
       S.revealPending = false;
@@ -875,10 +899,11 @@
   }
 
   function actRow(p, d, indent) {
-    return h('a', { class: `row ${indent ? 'indent' : ''}`, href: postingHash(p.id), 'data-id': p.id },
+    const row = h('a', { class: `row ${indent ? 'indent' : ''}`, href: '#/posting/'+encodeURIComponent(p.id), 'data-id': p.id },
       logoView(logoOf(p), p.company, 28, 6),
       h('span', { class: 'body' }, h('span', { class: 'title' }, p.title),
         h('span', { class: 'chips' }, dateChip(actChipText(d), d.level), h('span', { class: 'small muted' }, p.company))));
+    return rowWithTools(p,row);
   }
 
   function postingRow(p) {
@@ -887,7 +912,7 @@
     const img = Array.isArray(p.company_info && p.company_info.images) && p.company_info.images.find((x) => x && str(x.file));
     const flags = arr(p.summary_ai && p.summary_ai.flags).length;
     const variants = (Array.isArray(p.variants) ? p.variants : []).map((v) => v && str(v.label || v.id)).filter(Boolean);
-    return h('a', { class: 'row indent', href: postingHash(p.id), 'data-id': p.id },
+    const row = h('a', { class: 'row indent', href: '#/posting/'+encodeURIComponent(p.id), 'data-id': p.id },
       img ? remoteImg('data/postings/' + str(img.file), '', 'thumb') : null,
       h('span', { class: 'body' },
         h('span', { class: 'title' }, p.title),
@@ -895,6 +920,7 @@
         variants.length ? h('span', { class: 'sub' }, 'Also posted as: ' + variants.join(', ')) : null,
         h('span', { class: 'chips' }, chip ? dateChip(chip, d.level) : null, fitBadge(fitOf(p)),
           flags ? h('span', { class: 'chip', title: `${flags} flags` }, icon('flag'), String(flags)) : null)));
+    return rowWithTools(p,row);
   }
 
   // ---------- posting detail ----------
@@ -917,8 +943,9 @@
     const review = showReview ? reviewFor(p) : null;
     const inner = h('div', { class: 'detail-inner stack' },
       h('div', null, backButton(S.route.tab === 'today' ? '#/today' : '#/inbox', S.route.tab === 'today' ? 'Today' : 'Listings'), postingHeader(p), refButton(p), payLine(p)),
-      showReview ? reviewCard(p, review) : null,
+      showReview ? h('section',{class:'card'},h('p',null,p.review_summary?.why || p.application?.label || 'Application preview'),h('a',{class:'btn primary',href:postingHash(p.id)},p.application?'What was sent':'Open application preview')) : null,
       images.length ? imageGrid(images) : null,
+      p.application ? applicationTimeline(p) : null,
       p.summary_ai ? summaryCard(p.summary_ai) : pendingCard('Summary not generated yet'),
       postingCard(p),
       p.company_info ? companyCard(p.company_info, p.company) : pendingCard('Company research not generated yet'),
@@ -935,7 +962,7 @@
     if(!n)return p.posting?.pay ? h('p',null,p.posting.pay) : null;
     const span=(a,suffix)=>a[0]===a[1]?'$'+a[0]+suffix:'$'+a[0]+'-$'+a[1]+suffix;
     return h('p',{class:'pay'},(n.unit==='hour'?'':'≈')+span(n.hourly,'/hr')+' · '+(n.unit==='year'?'':'≈')+span(n.yearly,'/yr'),
-      h('small',null,' · conversion assumes 40 h/week, 52 weeks/year'));
+      h('small',null,' · Posting says: '+p.posting.pay));
   }
   function postingHeader(p) {
     const d = datesOf(p);
@@ -989,6 +1016,7 @@
     const more = facts.length || recent.length || people.length || links.length;
     return h('div', { class: 'card' },
       aiLabel(str(c.label) || 'AI-researched'),
+      safeUrl(c.website) ? h('div',{class:'line website'},icon('globe'),extLink(safeUrl(c.website))) : null,
       str(c.what_they_do) ? h('p', null, c.what_they_do) : null,
       str(c.robotics_work) ? h('p', null, c.robotics_work) : null,
       more ? h('details', null, h('summary', null, `More about ${company}`, icon('chevron', 'chev')),
@@ -1130,8 +1158,25 @@
     } catch(e) { return {boxes:[], gate:{allowed:false,missing:[e.message]},error:e.message}; }
   }
 
-  function refButton(p) {
-    return h('button',{type:'button',class:'btn small',onclick:e=>{e.preventDefault();e.stopPropagation();copyText(p.ref || 'job: '+p.id+' · '+p.company+' · '+p.title);}},'Copy job reference');
+  function jobRef(p) { return p.ref || 'job: '+p.id+' · '+p.company+' · '+p.title; }
+  function rowFacts(p) {
+    const url=safeUrl(p.company_info?.website);
+    return h('span',{class:'chips row-facts'},url?extLink(url,new URL(url).hostname.replace(/^www\./,'')):null,
+      p.posting?.pay_normalized?h('span',{class:'chip'},payLabel(p.posting.pay_normalized)):null);
+  }
+  function payLabel(n) {
+    const range=(a,suffix)=>a?.length?'$'+a[0]+(a[0]===a[1]?'':'-$'+a[1])+suffix:'';
+    return (n.unit==='hour'?'':'≈')+range(n.hourly,'/hr')+' · '+(n.unit==='year'?'':'≈')+range(n.yearly,'/yr');
+  }
+
+  function rowWithTools(p,row) {
+    return h('div',{class:'posting-row-wrap'},row,h('div',{class:'row-tools'},rowFacts(p),refButton(p)));
+  }
+  function questionRefButton(q) {
+    return h('button',{type:'button',class:'btn small',onclick:()=>copyText('question: '+q.id+' · '+q.title)},'Copy ref');
+  }
+  function refButton(p, compact=false) {
+    return h('button',{type:'button',class:'btn small','aria-label':'Copy job reference',title:'Copy job reference',onclick:e=>{e.preventDefault();e.stopPropagation();copyText(jobRef(p));}},compact?icon('copy'):'Copy job reference');
   }
 
   async function refreshApplication(p) {
@@ -1147,20 +1192,29 @@
     const card=h('section',{class:'card application-preview','aria-label':'Application preview'},h('h2',null,doc?.submitted ? 'What was sent' : 'Application preview'),refButton(p));
     if(!doc) {card.append(h('p',null,'Loading the application…'));return card;}
     if(doc.error){card.append(h('p',{class:'warn'},doc.error));return card;}
-    card.append(h('p',{class:doc.action==='hold'?'warn':'muted',role:'status'},doc.status_line));
+    card.append(h('p',{class:doc.submitted?'green':doc.action==='hold'?'warn':'muted',role:'status'},doc.status_line));
+    if(doc.warnings?.length)card.append(h('section',{class:'warn-card'},h('h3',null,'Read before you submit'),h('ul',null,doc.warnings.map(w=>h('li',null,w)))));
+    card.append(commentComposer(p,null));
+    if(!doc.boxes?.length)card.append(h('p',{class:'muted'},'Nothing was filled for this posting yet.'));
     for(const step of doc.destinations || []) card.append(h('p',null,step.heading),extLink(step.url,step.url));
     let step;
     for(const box of doc.boxes || []) {
-      if(box.step_id && box.step_id!==step){step=box.step_id;card.append(h('h3',null,step));}
+      const heading=box.section || box.step_id || 'Application';
+      if(heading!==step){step=heading;card.append(h('h3',{class:'preview-section'},heading));}
       card.append(reviewBox(p,box,doc));
     }
+    if(doc.info_notes?.length)card.append(h('details',null,h('summary',null,'Reviewer notes ('+doc.info_notes.length+')'),doc.info_notes.map(n=>h('p',{class:'small muted'},n.label+': '+n.text))));
+    if(doc.screenshots?.length)card.append(h('section',{class:'preview-shots'},h('h3',null,'Screenshots of the filled form'),doc.screenshots.map((shot,index)=>h('button',{type:'button',class:'btn shot-button',onclick:()=>openViewer(doc.screenshots.map(s=>({rel:s.file,caption:s.caption})),index,{fresh:true})},remoteImg(shot.file,shot.caption,'shot-thumb'),h('span',null,shot.caption)))));
     if(doc.submission_terms)card.append(h('p',null,doc.submission_terms));
     for(const comment of doc.open_comments || [])card.append(h('blockquote',null,(comment.field_name ? comment.field_name+': ' : '')+comment.text));
     if(!doc.read_only) {
+      card.append(h('p',{class:'small muted'},'You have reached the end of the application.'));
+      if(!doc.can_submit && doc.action!=='submitting')card.append(h('p',{class:'warn'},'Not ready to submit yet: '+(doc.gate?.missing || []).join('; ')));
       card.append(commentComposer(p,null));
       const submit=h('button',{type:'button',class:'btn primary',disabled:!doc.can_submit,onclick:()=>approveSubmit(p,doc.fill_digest)},'Approve submit');
       card.append(submit);
     }
+    if(doc.read_only)card.append(commentComposer(p,null));
     if(p.submission?.confirmation) card.append(h('p',null,p.submission.confirmation));
     const confirmation=p.materials?.confirmation_png;
     if(confirmation)card.append(h('button',{type:'button',class:'btn',onclick:()=>openViewer([{rel:confirmation,caption:'Confirmation'}],0,{fresh:true})},'View confirmation'));
@@ -1180,25 +1234,36 @@
   }
 
   function reviewBox(p,box,doc) {
-    const field=h('section',{class:'preview-field '+(box.state==='pending'?'needs':'')},h('h3',null,box.label+(box.required?' *':'')),
-      h('div',{class:'preview-value'},String(box.value ?? '') || (box.intentional_empty?'Left empty on purpose':'Empty')));
+    const field=h('section',{class:'preview-field '+(box.state==='pending'?'needs':''),'data-name':box.name},h('h3',null,box.label+(box.required?' *':'')),
+      previewFieldValue(box));
+    for(const comment of box.comments || [])field.append(h('p',{class:'your-note'},'Your note: '+comment.text));
     for(const flag of box.flags || [])field.append(h('p',{class:'warn'},flag.text));
     if(box.needs_apply)field.append(h('p',{class:'muted'},'Your agent is applying your text; the read-back value above has not changed yet.'));
     if(doc.read_only)return field;
     const editor=h('div',{hidden:true,class:'field-editor'});
-    const input=box.options?.length ? h('select',{'aria-label':'Edit '+box.label},(!box.required?['',...box.options]:box.options).map(v=>h('option',{value:v},v || 'Leave empty'))) : h('textarea',{'aria-label':'Edit '+box.label,rows:4});
-    input.value=String(box.edit_value ?? box.value ?? '');
+    const input=box.type==='multiselect' ? h('div',{'aria-label':'Edit '+box.label},box.options.map(option=>h('label',null,h('input',{type:'checkbox',value:option,checked:String(box.edit_value ?? box.value ?? '').split('; ').includes(option)}),option))) : box.options?.length ? h('select',{'aria-label':'Edit '+box.label},(!box.required?['',...box.options]:box.options).map(v=>h('option',{value:v},v || 'Leave empty'))) : h('textarea',{'aria-label':'Edit '+box.label,rows:4});
+    if(box.type!=='multiselect') input.value=String(box.edit_value ?? box.value ?? '');
     const save=async decision=>{
-      try{await api('/postings/'+encodeURIComponent(p.id)+'/review',{method:'POST',body:{name:box.name,decision,value:input.value,by:BY}});await refreshApplication(p);}
+      try{await api('/postings/'+encodeURIComponent(p.id)+'/review',{method:'POST',body:{name:box.name,decision,value:box.type==='multiselect'?Array.from(input.querySelectorAll('input:checked')).map(el=>el.value).join('; '):input.value,by:BY}});await refreshApplication(p);}
       catch(e){toast(e.message,'error');}
     };
     enterSends(input,()=>save('edit'));
     editor.append(input,h('button',{type:'button',class:'btn primary',onclick:()=>save('edit')},'Use my text'));
     field.append(h('div',{class:'btn-row'},
-      !['file','password','checkbox'].includes(box.type)&&!box.human_completed ? h('button',{type:'button',class:'btn',onclick:()=>{editor.hidden=!editor.hidden;if(!editor.hidden)input.focus();}},'Edit') : null,
+      !['file','password','checkbox'].includes(box.type)&&!box.human_completed ? h('button',{type:'button',class:'btn',onclick:()=>{editor.hidden=!editor.hidden;if(!editor.hidden)(input.querySelector('input') || input).focus();}},'Edit') : null,
       h('button',{type:'button',class:'btn','aria-label':'Comment on '+box.label,onclick:()=>{const d=field.querySelector('details');d.open=true;d.querySelector('textarea').focus();}},icon('bubble'),'Comment'),
-      box.state!=='approved' ? h('button',{type:'button',class:'btn',disabled:box.needs_apply,onclick:()=>save('approve')},'Approve reply') : null),editor,commentComposer(p,box));
+      box.state!=='approved' ? h('button',{type:'button',class:'btn',disabled:box.needs_apply,onclick:()=>save('approve')},!box.required && box.value===''?'Leave it empty':'Approve reply') : null),editor,commentComposer(p,box));
     return field;
+  }
+
+  function previewFieldValue(box) {
+    const value=String(box.value ?? '');
+    if(box.type==='file' && !value)return h('p',{class:'muted'},'No file attached');
+    if(box.type==='file' && box.file_link)return h('button',{type:'button',class:'btn',onclick:()=>openViewer([{rel:box.file_link,caption:box.label}],0,{fresh:true})},icon('doc'),value);
+    if(box.type==='checkbox')return h('div',{class:'preview-choice'},h('input',{type:'checkbox',checked:value==='Yes',disabled:true}),box.label);
+    if(['multiselect','radio'].includes(box.type))return h('div',{class:'preview-choices'},(box.options || []).map(option=>h('label',null,
+      h('input',{type:box.type==='radio'?'radio':'checkbox',checked:box.type==='radio'?value===option:value.split('; ').includes(option),disabled:true}),option)));
+    return h('div',{class:'preview-value'+(box.type==='textarea'?' essay':'')},value || (box.intentional_empty?'Left empty on purpose':'Empty'),box.type==='select'?icon('chevron'):null);
   }
 
   function actionSections(rows = S.postings) {
@@ -1210,6 +1275,7 @@
         h('div', {class:'review-action'},
           h('a', {class:'row', href:postingHash(p.id), 'data-id':p.id}, h('span', {class:'body'},
             h('strong',null,p.title), h('p',null,p.company), h('span',{class:'small muted'},p.review_summary.why))),
+          refButton(p,true),
           action === 'submit' ? h('button',{type:'button',class:'btn primary',onclick:()=>approveFromRow(p)},'Approve submit') : null))));
     }
     return out;
@@ -1218,6 +1284,7 @@
   async function approveFromRow(p) {
     const doc = await loadReview(p);
     S.reviews.set(p.id,{key:reviewKey(p),data:doc});
+    S.previewBack=location.hash || '#/questions';S.previewOrigin=S.route.tab;
     history.replaceState(null,'',postingHash(p.id));
     render({data:true,detail:true});
     if (doc.can_submit) await approveSubmit(p,doc.fill_digest);
@@ -1231,10 +1298,12 @@
     }));
   }
   function todayRow(item) {
-    const p=item.record;
-    return h('a',{class:'row'+(openForBatch(p)?'':' cleared'),href:'#/today/'+encodeURIComponent(p.id),'data-id':p.id},
+    const p=item.record, dates=datesOf(p);
+    const row = h('a',{class:'row'+(openForBatch(p)?'':' cleared'),href:'#/today/'+encodeURIComponent(p.id),'data-id':p.id},
       logoView(logoOf(p),p.company,28,6),h('span',{class:'body'},h('strong',null,p.title),h('p',null,p.company),
-        item.why ? h('p',{class:'today-why'},item.why):null,h('span',{class:'small muted'},p.status)));
+        item.why ? h('p',{class:'today-why'},item.why):null,fitBadge(fitOf(p)),
+        rowChipText(dates)?dateChip(rowChipText(dates),dates.level):null,h('span',{class:'small muted'},p.status)));
+    return rowWithTools(p,row);
   }
   function renderToday(pane) {
     const out=actionSections();
@@ -1255,14 +1324,27 @@
   }
 
   function renderApplied(pane) {
-    const all=S.postings.filter(p=>p.application);
-    const filter=h('select',{'aria-label':'Application filter',onchange:e=>{S.appliedFilter=e.target.value;renderApplied(pane);}},
-      h('option',{value:'active'},'Active'),h('option',{value:'closed'},'Closed'));
+    const all=S.postings.filter(p=>p.application).sort((a,b)=>applicationTime(b)-applicationTime(a));
+    const filter=h('select',{'aria-label':'Application filter',onchange:e=>{S.appliedFilter=e.target.value;try{localStorage.setItem('careerapp.applied.filter',S.appliedFilter);}catch{}renderApplied(pane);}},
+      h('option',{value:'active'},'Active · '+all.filter(p=>p.application.active).length),h('option',{value:'closed'},'Closed · '+all.filter(p=>!p.application.active).length));
+    if(!S.appliedFilter)try{S.appliedFilter=localStorage.getItem('careerapp.applied.filter');}catch{}
     filter.value=S.appliedFilter || 'active';
     const rows=all.filter(p=>p.application.active === (filter.value==='active'));
-    pane.replaceChildren(h('h2',null,'Applied'),filter,...rows.map(p=>h('div',{class:'group'},h('a',{class:'row',href:'#/applied/'+encodeURIComponent(p.id),'data-id':p.id},
-      h('span',null,h('strong',null,p.title),h('p',null,p.company+' · '+p.application.label))),refButton(p))));
-    if(!rows.length)pane.append(h('p',null,'No applications here yet.'));
+    pane.replaceChildren(h('h2',null,'Applied'),filter,...rows.map(p=>h('div',{class:'group'},rowWithTools(p,
+      h('a',{class:'row applied-row',href:'#/applied/'+encodeURIComponent(p.id),'data-id':p.id},logoView(logoOf(p),p.company,28,6),
+        h('span',{class:'body'},h('strong',null,p.title),h('p',null,p.company),h('span',{class:'chip state'},p.application.label),
+        p.application.submitted_at?h('p',{class:'small muted'},'Submitted '+turnTime(p.application.submitted_at)):null,
+        p.application.timeline?.length?h('p',{class:'small muted'},p.application.timeline[0].event):null))),
+      h('a',{class:'btn small',href:postingHash(p.id)},p.application.state==='unconfirmed'?'Inspect attempt':'What was sent'))));
+    if(!rows.length)pane.append(h('p',null,all.length?(filter.value==='active'?'No active applications.':'No closed applications.'):'Nothing submitted yet. Applications appear after you approve submit.'));
+  }
+  function applicationTime(p) { return Date.parse(p.application.timeline?.[0]?.at || p.application.submitted_at || '') || 0; }
+  function applicationTimeline(p) {
+    const a=p.application;
+    return h('section',{class:'card application-timeline'},h('h2',null,'Application'),h('p',{class:'chip'},a.label),
+      h('a',{class:'btn',href:postingHash(p.id)},a.state==='unconfirmed'?'Inspect attempt':'What was sent'),
+      a.submitted_at?h('p',{class:'small muted'},'Submitted '+turnTime(a.submitted_at)):null,
+      h('ol',{class:'timeline'},(a.timeline || []).map(event=>h('li',null,h('time',null,turnTime(event.at)),h('span',null,event.event)))));
   }
 
   // ---------- action bar ----------
@@ -1277,13 +1359,14 @@
         h('button', { type: 'button', class: 'btn danger', 'data-key': 's', disabled: st === 'skipped', onclick: () => rule(p, 'skipped') }, icon('x'), 'Skip ', kbd('s')),
         h('button', { type: 'button', class: 'btn primary', 'data-key': 'a', disabled: st === 'approved', onclick: () => rule(p, 'approved') }, icon('check'), 'Approve ', kbd('a'))));
     } else if (st === 'submission_unconfirmed') {
+      inner.append(h('button',{type:'button',class:'btn',onclick:()=>confirmApplied(p)},'Confirm applied'));
       inner.append(h('p',{class:'warn'},'Sending is unconfirmed. Inspect the existing tab before resolving the outcome.'),h('button',{type:'button',class:'btn',onclick:async()=>{
         const choice=await ask({title:'Release this uncertain form?',message:'Inspect the existing tab first. If you verify nothing was sent and still want to apply, submit manually there and ask your agent to run confirm. Otherwise record your resolution; the agent will not automatically click Submit again.',field:{placeholder:'What did you verify?',required:true},confirm:'Keep unconfirmed and release'});
         if(!choice.ok)return;
         try{upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/resolve-uncertain`,{method:'POST',body:{reason:choice.value,by:BY}}));render({data:true});}catch(e){toast(e.message,'error');}
       }},'Release uncertain form'));
     } else if (st === 'ready') {
-      inner.append(h('p',null,'Review every field in the Application preview above.'));
+      inner.append(h('p',null,'Open the application preview to review every field and approve submit.'));
     } else {
       inner.append(h('div', { class: 'status' }, `Status: ${st}`));
     }
@@ -1310,6 +1393,13 @@
       }
       render({ data: true });
     } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function confirmApplied(p) {
+    const result=await ask({title:'Confirm this application was sent?',message:'Only after you submit it yourself. Your agent verifies the confirmation in the existing tab; this never presses Submit.',confirm:'Confirm applied'});
+    if(!result.ok)return;
+    try { upsertPosting(await api('/postings/'+encodeURIComponent(p.id)+'/confirm',{method:'POST',body:{by:BY}}));render({data:true,detail:true}); }
+    catch(e){toast(e.message,'error');}
   }
 
   async function approveSubmit(p, displayedDigest) {
@@ -1437,7 +1527,8 @@
     const state = loadState('questions', 'questions');
     if (state) return pane.replaceChildren(state);
     const shown = visibleQuestions();
-    const open = shown.filter((q) => q.status === 'open');
+    const represented = new Set(S.postings.filter(p=>!p.application).flatMap(p=>p.review_summary?.questions || []));
+    const open = shown.filter((q) => q.status === 'open' && !represented.has(q.id));
     const closed = shown.filter((q) => q.status !== 'open');
     const out = [];
     const answers = h('div');
@@ -1500,12 +1591,13 @@
       const u = c.turns.filter((t) => t.role === 'user').pop();
       sub = u ? 'You: ' + [u.answer, u.note].filter(Boolean).join(' · ') : 'Answered';
     }
-    return h('a', { class: `row ${closedRow ? 'indent' : ''}`, href: questionHash(q.id), 'data-id': q.id },
+    const row = h('a', { class: `row ${closedRow ? 'indent' : ''}`, href: questionHash(q.id), 'data-id': q.id },
       h('span', { style: 'margin-top:2px;' + (isOpen ? 'color:var(--accent)' : 'color:var(--fg3)') }, icon(KIND_ICON[kindOf(c.latestAsk)], 'kind')),
       h('span', { class: 'body' },
         h('span', { class: 'title', style: isOpen ? '' : 'font-weight:400' }, q.title),
         h('span', { class: 'clamp2' }, sub),
         meta ? h('span', { class: 'meta' }, meta) : null));
+    return h('div',{class:'posting-row-wrap'},row,questionRefButton(q));
   }
 
   function draftOf(id) {
@@ -1543,10 +1635,16 @@
       h('div', null, backButton('#/questions', 'Questions'),
         h('div', { class: 'chips' }, h('span', { class: 'chip' }, icon(topic[2]), topic[1]),
           !isOpen ? h('span', { class: `chip ${q.status === 'dismissed' ? '' : 'green'}` }, icon(q.status === 'dismissed' ? 'x' : 'checkCircle'), q.status === 'dismissed' ? 'Dismissed' : 'Answered') : null),
-        h('h1', { class: 'd-title', style: 'margin-top:8px' }, q.title)),
+        h('h1', { class: 'd-title', style: 'margin-top:8px' }, q.title),questionRefButton(q)),
       pid ? postingLinkCard(pid) : null,
       threadView(q, c, d, !controls),
       controls ? answerPanel(q, c, d) : resultPanel(q, c, d),
+      q.applies_to?.form_question && pid ? h('button',{type:'button',class:'btn',onclick:async()=>{
+        const doc=await loadReview(S.byId.get(pid)); S.reviews.set(pid,{key:reviewKey(S.byId.get(pid)),data:doc});
+        history.replaceState(null,'',postingHash(pid));render({detail:true});
+        const field=[...document.querySelectorAll('.preview-field')].find(el=>el.dataset.name===q.applies_to.form_question);
+        const edit=field && [...field.querySelectorAll('button')].find(button=>button.textContent==='Edit');if(edit)edit.click();
+      }},'Edit it myself'):null,
       composer(q, c, d));
     pane.replaceChildren(inner);
   }
@@ -1584,12 +1682,12 @@
     if (t.context) {
       // a confirm context is the proposed answer itself, so it is never split into commands
       const parts = kind === 'confirm' ? [h('div', { class: 'pre' }, linkify(t.context))] : richText(t.context);
-      const long = t.context.length > 360 && !parts.some((n) => n.classList.contains('cmd'));
-      const open = !long || d.ctxOpen[ctxKey];
+      const long = t.context.length > 1500 && !parts.some((n) => n.classList.contains('cmd'));
+      const open = !long || d.ctxOpen[ctxKey] !== false;
       ctx = h('div', { class: 'bubble-ctx' },
         h('div', { class: 'ctx-head' }, kind === 'confirm' ? 'Proposed answer' : 'Context'),
         h('div', { class: 'ctx-body', style: open ? '' : 'max-height:9.5em;overflow:hidden' }, parts),
-        long ? h('button', { type: 'button', class: 'btn link', onclick: () => { d.ctxOpen[ctxKey] = !d.ctxOpen[ctxKey]; render({ detail: true }); } }, open ? 'Show less' : 'Show more') : null);
+        long ? h('button', { type: 'button', class: 'btn link', onclick: () => { d.ctxOpen[ctxKey] = !open; render({ detail: true }); } }, open ? 'Show less' : 'Show more') : null);
     }
     return h('div', { class: `turn ask ${latest ? 'latest' : ''}` },
       h('div', { class: 'turn-meta' }, whoAsked(t.by), t.at ? ` · ${turnTime(t.at)}` : ''),
@@ -1777,6 +1875,9 @@
 
   function renderPair(main) {
     const paired = !!S.token && !S.authRefused;
+    const notifications = h('section',{class:'card notification-settings'});
+    if(paired) renderNotificationSettings(notifications);
+    const roles=h('section',{class:'card role-settings'});if(paired)renderRoleSettings(roles);
     const status = h('div', { class: 'small muted' });
     const ta = h('textarea', { rows: 3, placeholder: 'careerapp://pair?host=…&code=…  or the token alone', 'aria-label': 'Pairing link or token', autocomplete: 'off', spellcheck: 'false' });
     const pairBtn = h('button', { type: 'button', class: 'btn primary', disabled: true }, icon('link'), 'Pair');
@@ -1811,6 +1912,7 @@
       S.authRefused = false;
       dropBlobs();
       setPostings([]); setQuestions([]);
+      C.messages=[];C.last=0;C.loaded=false;C.seen=0;
       S.batch = null; S.showCleared = false;
       S.loaded = { postings: false, questions: false, batch: false };
       S.reviews.clear();
@@ -1832,7 +1934,7 @@
         h('h2', null, paired ? 'Pair again' : 'Paste the pairing link'),
         h('ol', { class: 'steps' },
           h('li', null, 'On the Mac or Linux machine, in ', h('code', null, 'your career workspace'), ', run ', h('code', null, '.venv/bin/python tools/serve.py --pair-tailnet'), '.'),
-          h('li', null, 'Copy the ', h('code', null, 'careerapp://pair?…'), ' link it prints, or only the token in it.'),
+          h('li', null, 'Copy the ', h('code', null, 'careerapp://pair?…'), ' link with its one-time code.'),
           h('li', null, 'Paste it here and press Pair.')),
         ta, status,
         h('div', { class: 'btn-row' }, pairBtn, S.token && !paired ? forget : null),
@@ -1840,15 +1942,44 @@
       h('div', { class: 'card small muted' },
         h('div', { class: 'sub-head', style: 'margin-top:0' }, 'About this page'),
         h('p', null, 'The Career web app: Today, Listings, Questions and Applied, using the same server as the phone app.'),
-        h('ul', { class: 'bullets' },
-          h('li', null, h('strong', null, 'Main address: '), extLink(PUBLIC_WEB, PUBLIC_WEB.replace('https://', '')),
-            '. Works from any network, no VPN (Tailscale Funnel).'),
-          h('li', null, h('strong', null, 'Fallback: '), extLink(TAILNET_WEB, TAILNET_WEB.replace('https://', '')), '. Only while Tailscale is connected.')),
+        h('p', null, 'Server: ', extLink(PUBLIC_WEB)),
         h('p', null, `You are on ${location.host}. Each address keeps its own pairing, so pair once per address, with the link from serve.py --pair. The token never goes into a URL. Question links from WhatsApp open here on a laptop and in the phone app on an iPhone.`))));
     if (!paired) setTimeout(() => ta.focus(), 0);
+    if(paired)main.append(notifications,roles);
   }
 
   // ---------- keyboard ----------
+  async function renderRoleSettings(box) {
+    try {
+      const settings=await api('/settings');
+      box.replaceChildren(h('h2',null,'Writing and review'),...['drafter','reviewer'].map(role=>{
+        const choice=settings[role], options=h('div');
+        return h('section',null,h('h3',null,role==='drafter'?'Drafter':'Reviewer'),
+          h('p',null,choice?choice.agent+' / '+(choice.model || 'choose a model'):'Choose an agent and model'),
+          h('p',{class:'small muted'},role==='drafter'?'Recommended: Claude / Opus':'Recommended: Claude / Sonnet'),
+          h('button',{type:'button',class:'btn',onclick:async()=>{
+            try {
+              const catalog=await api('/models');
+              options.replaceChildren(...catalog.models.map(model=>h('button',{type:'button',class:'btn',onclick:async()=>{
+                try{await api('/settings',{method:'POST',body:{role,choice:{agent:model.agent,model:model.model}}});renderRoleSettings(box);}catch(e){toast(e.message,'error');}
+              }},model.agent+' / '+model.label)),...catalog.errors.map(error=>h('p',{class:'warn'},error.agent+': '+error.error)));
+            }catch(e){options.textContent=e.message;}
+          }},'Choose '+role),options);
+      }));
+    }catch(e){box.textContent=e.message;}
+  }
+
+  async function renderNotificationSettings(box) {
+    try {
+      const status=await api('/notifications');
+      box.replaceChildren(h('h2',null,'WhatsApp notifications'),h('p',null,status.choice==null?'Would you like WhatsApp notifications for this search?':status.enabled?'On: '+(status.group?.name || 'group setup needs attention'):'Off: everything stays in the app.'),
+        ...status.issues.map(issue=>h('p',{class:'warn'},issue)),
+        ...[[true,'Yes'],[false,'No']].map(([enabled,label])=>h('button',{type:'button',class:'btn',onclick:async()=>{
+          try{await api('/notifications',{method:'POST',body:{enabled}});await renderNotificationSettings(box);}catch(e){toast(e.message,'error');}
+        }},label)));
+    }catch(e){box.textContent=e.message;}
+  }
+
   function moveRow(delta) {
     const pane = $('.pane-list');
     if (!pane) return;
@@ -1863,7 +1994,7 @@
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || $('#dialog').open || $('#viewer').open) return;
+    if (e.defaultPrevented || $('#dialog').open || $('#viewer').open || $('#viewer').open) return;
     const t = e.target;
     const typing = t instanceof Element && t.closest('input, textarea, select, [contenteditable="true"]');
     if (typing) {
@@ -1876,6 +2007,7 @@
       case '1': e.preventDefault(); go('#/today'); break;
       case '2': e.preventDefault(); go('#/inbox'); break;
       case '3': e.preventDefault(); go('#/questions'); break;
+      case '4': e.preventDefault(); go('#/applied'); break;
       case '/': { const s = $('input.search'); if (s) { e.preventDefault(); if (S.route.id && !WIDE.matches) go('#/inbox'); s.focus(); s.select(); } break; }
       case 'r': e.preventDefault(); refreshAll({ announce: true }); break;
       case 'j': e.preventDefault(); moveRow(1); break;
@@ -1884,10 +2016,215 @@
       case 'c': { const c = $('.pane-detail .comment-field'); if (c) { e.preventDefault(); c.focus(); } break; }
       case 'a': case 's': case 'y': case 'n': detailKey(e.key); break;
       case 'Escape':
-        if (S.route.id) { e.preventDefault(); go('#/'+S.route.tab); }
+        if (S.route.application) {e.preventDefault();go(S.previewBack || '#/questions');}
+        else if (S.route.id) { e.preventDefault(); go('#/'+S.route.tab); }
         break;
       default: break;
     }
+  });
+
+  const CHAT_SEEN_KEY = 'careerapp.chat.seen';
+  const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
+  const C = { messages: [], last: 0, loaded: false, open: false, sending: false, error: null, timer: null, seen: readSeen() };
+
+  function readSeen() { try { return JSON.parse(localStorage.getItem(CHAT_SEEN_KEY) || '{}')[S.token.slice(-12)] || 0; } catch { return 0; } }
+  function saveSeen(n) { C.seen = n; try { localStorage.setItem(CHAT_SEEN_KEY, JSON.stringify({[S.token.slice(-12)]:n})); } catch { /* storage blocked */ } }
+  const chatReady = () => !!S.token && !S.authRefused;
+  const chatUnread = () => C.messages.filter((m) => m.from === 'agent' && m.n > C.seen).length;
+
+  function chatBuild() {
+    const fab = h('button', { type: 'button', class: 'chat-fab', id: 'chat-fab', 'aria-label': 'Ask your agent', title: 'Ask your agent',
+      'aria-expanded': 'false', 'aria-controls': 'chat-panel', hidden: true }, icon('bubble'), h('span', { class: 'chat-badge', id: 'chat-badge', hidden: true }));
+    const ta = h('textarea', { rows: 1, placeholder: 'Message', 'aria-label': 'Message', id: 'chat-input', maxlength: 4000 });
+    const send = h('button', { type: 'button', class: 'btn primary chat-send', id: 'chat-send', disabled: true }, 'Send');
+    const panel = h('section', { class: 'chat-panel', id: 'chat-panel', role: 'dialog', 'aria-label': 'Ask your agent', hidden: true },
+      h('header', { class: 'chat-head' },
+        h('div', { class: 'chat-title' }, h('div', { class: 't' }, 'Ask your agent'),
+          h('div', { class: 's' }, 'One ongoing thread with your agent.')),
+        h('button', { type: 'button', class: 'icon-btn', id: 'chat-close', 'aria-label': 'Close chat', title: 'Close (Esc)' }, icon('x'))),
+      h('div', { class: 'chat-body', id: 'chat-body', 'aria-live': 'polite' }),
+      h('div', { class: 'chat-attach', id: 'chat-attach', hidden: true }),
+      h('div', { class: 'chat-foot' },
+        h('button', { type: 'button', class: 'icon-btn chat-attach-btn', id: 'chat-attach-btn', title: 'Attach job', 'aria-label': 'Attach job',
+          'aria-expanded': 'false', onclick: () => chatAttachToggle() }, icon('link')),
+        ta, send));
+    document.body.append(fab, panel);
+    fab.addEventListener('click', () => chatToggle(!C.open));
+    $('#chat-close', panel).addEventListener('click', () => chatToggle(false));
+    const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; };
+    ta.addEventListener('input', () => { send.disabled = C.sending || !ta.value.trim(); grow(); });
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!send.disabled) chatSend(); }
+    });
+    send.addEventListener('click', chatSend);
+    panel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatToggle(false); } });
+  }
+
+  // "Attach job": put a posting's ref (the same line as Copy ref) into the message without copying.
+  function chatAttachToggle(force) {
+    const box = $('#chat-attach'), btn = $('#chat-attach-btn');
+    const open = force != null ? force : box.hidden;
+    box.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    const search = h('input', { class: 'text', type: 'search', placeholder: 'Company or title', 'aria-label': 'Find a job' });
+    const list = h('div', { class: 'chat-attach-list' });
+    const rank = (p) => (['answer','submit'].includes(p.review_summary?.action) ? 0 : p.review_summary ? 1 : p.application ? 2 : ['approved', 'tailored'].includes(p.status) ? 3 : 4);
+    const fill = () => {
+      const q = search.value.trim().toLowerCase();
+      const rows = S.postings.filter((p) => p.status !== 'variant' && (!q || `${p.company} ${p.title}`.toLowerCase().includes(q)))
+        .sort((a, b) => rank(a) - rank(b) || cmp(a.company, b.company)).slice(0, 25);
+      list.replaceChildren(...(rows.length ? rows.map((p) => h('button', { type: 'button', class: 'chat-attach-row', onclick: () => {
+        const ta = $('#chat-input');
+        const ref = (p.ref || 'job: '+p.id+' · '+p.company+' · '+p.title);
+        ta.value = ta.value.trim() ? `${ta.value.replace(/\s+$/, '')}\n${ref}\n` : `${ref}\n`;
+        ta.dispatchEvent(new Event('input'));
+        chatAttachToggle(false);
+        ta.focus();
+      } }, h('span', { class: 't' }, p.title), h('span', { class: 's' }, p.company))) : [h('div', { class: 'small muted' }, 'No match.')]));
+    };
+    search.addEventListener('input', fill);
+    search.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); chatAttachToggle(false); } });
+    box.replaceChildren(search, list);
+    fill();
+    setTimeout(() => search.focus(), 0);
+  }
+
+  function chatChrome() {
+    const fab = $('#chat-fab');
+    if (!fab) return;
+    if (C.context !== S.token) {
+      C.context = S.token; C.messages = []; C.last = 0; C.loaded = false; C.seen = readSeen(); C.notifications = null;
+      $('#chat-input').value = ''; $('#chat-send').disabled = true; chatAttachToggle(false);
+    }
+    const ready = chatReady();
+    fab.hidden = !ready;
+    if (!ready && C.open) chatToggle(false);
+    const n = C.open ? 0 : chatUnread();
+    const badge = $('#chat-badge');
+    badge.hidden = !n;
+    badge.textContent = String(n);
+    fab.setAttribute('aria-label', n ? `Ask your agent, ${n} new ${n === 1 ? 'reply' : 'replies'}` : 'Ask your agent');
+  }
+
+  function chatToggle(open) {
+    C.open = open;
+    const panel = $('#chat-panel'), fab = $('#chat-fab');
+    panel.hidden = !open;
+    fab.setAttribute('aria-expanded', String(open));
+    fab.classList.toggle('open', open);
+    document.body.classList.toggle('chat-open', open);
+    if (open) {
+      chatRender(true);
+      chatPoll();
+      setTimeout(() => $('#chat-input').focus(), 0);
+    } else if (panel.contains(document.activeElement)) {
+      fab.focus();
+    }
+    chatSchedule();
+    chatChrome();
+  }
+
+  function chatSchedule() {
+    clearTimeout(C.timer);
+    C.timer = setTimeout(async () => {
+      if (document.visibilityState === 'visible') await chatPoll();
+      chatSchedule();
+    }, C.open ? CHAT_POLL_OPEN : CHAT_POLL_CLOSED);
+  }
+
+  function chatMerge(list) {
+    const have = new Set(C.messages.map((m) => m.n));
+    let added = false;
+    for (const m of Array.isArray(list) ? list : []) {
+      if (!m || typeof m.n !== 'number' || have.has(m.n)) continue;
+      C.messages.push(m);
+      have.add(m.n);
+      added = true;
+    }
+    if (added) C.messages.sort((a, b) => a.n - b.n);
+    C.last = C.messages.length ? C.messages[C.messages.length - 1].n : 0;
+    return added;
+  }
+
+  async function chatPoll() {
+    if (!chatReady() || S.blockedUntil > Date.now() || C.polling) return;
+    C.polling = true;
+    try {
+      const r = await api('/chat' + (C.last ? `?since=${C.last}` : ''));
+      const added = chatMerge(r);
+      C.loaded = true;
+      C.error = null;
+      C.notifications = await api('/notifications');
+      if (added || C.open) chatRender(added);
+    } catch (e) {
+      C.error = e.message;
+      if (C.open) chatRender(false);
+    }
+    C.polling = false;
+    chatChrome();
+  }
+
+  async function chatSend() {
+    const ta = $('#chat-input'), btn = $('#chat-send');
+    const text = ta.value.trim();
+    if (!text || C.sending) return;
+    C.sending = true;
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      const m = await api('/chat', { method: 'POST', body: { text, by: BY } });
+      chatMerge([m]);
+      ta.value = '';
+      ta.style.height = 'auto';
+      C.error = null;
+      chatRender(true);
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      C.sending = false;
+      btn.textContent = 'Send';
+      btn.disabled = !ta.value.trim();
+      ta.focus();
+    }
+  }
+
+  function chatWhen(at) {
+    const d = at ? new Date(at) : null;
+    if (!d || Number.isNaN(d.getTime())) return '';
+    return (Date.now() - d.getTime() < 20 * 3600 * 1000 ? fmtTime : fmtStamp).format(d);
+  }
+
+  function chatRender(scroll) {
+    const body = $('#chat-body');
+    if (!body || !C.open || document.visibilityState!=='visible') return;
+    const nearEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+    const kids = [];
+    if (!C.loaded && !C.error) kids.push(h('div', { class: 'chat-empty' }, 'Loading…'));
+    else if (!C.messages.length) {
+      kids.push(h('div', { class: 'chat-empty' }, h('div', { class: 'big' }, 'Ask anything'),
+        'Questions, changes, or something that looks wrong. Your agent replies here.'));
+    }
+    for (const m of C.messages) {
+      const mine = m.from === 'user';
+      kids.push(h('div', { class: `turn ${mine ? 'user' : 'ask latest'}`, 'data-n': m.n },
+        h('div', { class: 'bubble pre' }, String(m.text || '')),
+        h('div', { class: 'turn-meta' }, [mine ? 'You' : 'Your agent', chatWhen(m.at)].filter(Boolean).join(' · ')),
+        m.delivery_error ? h('div',{class:'warn-line small'},'Saved; agent delivery failed: '+m.delivery_error.error) : null));
+    }
+    for (const notice of C.notifications?.messages || []) if(notice.kind!=='chat') kids.push(h('div',{class:'chat-notice small muted'},notice.message));
+    for (const issue of C.notifications?.issues || []) kids.push(h('div',{class:'warn-line small'},'WhatsApp: '+issue));
+    if (C.error) kids.push(h('div', { class: 'warn-line small' }, icon('alert'), C.error));
+    body.replaceChildren(...kids);
+    if (scroll || nearEnd) body.scrollTop = body.scrollHeight;
+    const top = C.messages.filter((m) => m.from === 'agent').reduce((a, m) => Math.max(a, m.n), 0);
+    if (top > C.seen) saveSeen(top);
+  }
+
+
+  document.addEventListener('click',event=>{
+    const link=event.target.closest?.('a[href^="#/application/"]');
+    if(link && !S.route.application) { S.previewBack=location.hash || '#/questions';S.previewOrigin=S.route.tab; }
   });
 
   // ---------- boot ----------
@@ -1897,17 +2234,18 @@
     $('#btn-pair').append(icon('gear'));
     $('#btn-refresh').addEventListener('click', () => refreshAll({ announce: true }));
     $('#btn-keys').addEventListener('click', showKeys);
+    chatBuild(); chatSchedule();
     window.addEventListener('hashchange', () => render());
     WIDE.addEventListener('change', () => render({ data: true, detail: true }));
     // Refresh foreground data and assets while preserving an open editor or draft.
     let lastStamp, webStamp, polling=false;
-    setInterval(async()=>{
+    const checkFresh=async()=>{
       if(polling||document.visibilityState!=='visible'||!S.token||S.authRefused)return;
       polling=true;
       try{
         const version=await api('/stamp');
-        const editing=document.activeElement?.matches('textarea,input,select') || $('#dialog').open ||
-          !!document.querySelector('.field-editor:not([hidden]),details.application-comment[open]') ||
+        const editing=document.activeElement?.matches('textarea,input,select') || $('#dialog').open || $('#viewer').open ||
+          !!document.querySelector('.field-editor:not([hidden]),details.application-comment[open]') || !!$('#chat-input')?.value ||
           [...S.drafts.values()].some(d=>d.comment || d.draft || d.editing);
         if(webStamp && version.web!==webStamp && !editing){location.reload();return;}
         if(!editing && (lastStamp!==version.stamp || webStamp!==version.web)){
@@ -1915,7 +2253,14 @@
         }
       }catch{/* Api's auth gate retains refusals; transport failures are checked at the next poll. */}
       finally{polling=false;}
-    },4000);
+    };
+    const back=()=>{if(document.visibilityState==='visible'){checkFresh();chatPoll();}};
+    document.addEventListener('visibilitychange',back);
+    window.addEventListener('focus',back);
+    window.addEventListener('pageshow',event=>{if(event.persisted)back();});
+    $('#dialog').addEventListener('close',checkFresh);
+    $('#viewer').addEventListener('close',checkFresh);
+    setInterval(checkFresh,4000);
     const opening = location.hash.match(/^#\/open\/([A-Za-z0-9_-]+)$/);
     if (opening) return openWithCode(opening[1]);
     render();

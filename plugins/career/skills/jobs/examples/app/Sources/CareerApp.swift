@@ -30,7 +30,7 @@ struct RootView: View {
                         .badge(store.todayOpenCount)
                         .accessibilityIdentifier("tab.today")
                     InboxView()
-                        .tabItem { Label("Listings", systemImage: "tray") }
+                        .tabItem { Label("Listings", systemImage: "list.bullet.rectangle") }
                         .tag(AppStore.Tab.inbox)
                         .accessibilityIdentifier("tab.inbox")
                     QuestionsView()
@@ -41,9 +41,8 @@ struct RootView: View {
                     AppliedView()
                         .tabItem { Label("Applied", systemImage:"paperplane") }
                         .tag(AppStore.Tab.applied)
-                    NavigationStack { ChatView() }
-                        .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
-                        .tag(AppStore.Tab.chat)
+                        .badge(store.applications.filter{$0.application?.active == true}.count)
+
                 }
                 .safeAreaInset(edge:.top,spacing:0) {
                     if let update = store.update { UpdateBanner(update:update) }
@@ -52,7 +51,7 @@ struct RootView: View {
                     NavigationStack { PairingView() }
                 }
                 .sheet(item: $store.previewPosting) { posting in
-                    NavigationStack { ApplicationPreviewView(posting: posting,confirmOnLoad:store.previewApprovalRequested) }
+                    NavigationStack { ApplicationPreviewView(posting: posting,confirmOnLoad:store.previewApprovalRequested,editOnLoad:store.previewEditName) }
                 }
                 .task(id: scenePhase) {
                     while scenePhase == .active && !Task.isCancelled {

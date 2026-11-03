@@ -19,7 +19,7 @@ final class AppStore {
     var postings: [Posting] = []
     var loadState: LoadState = .idle
 
-    enum Tab: Hashable { case today, inbox, questions, applied, chat }
+    enum Tab: Hashable { case today, inbox, questions, applied }
     var tab: Tab = .today
     var batch: Batch?
     var batchState: LoadState = .idle
@@ -39,11 +39,12 @@ final class AppStore {
     }
     var previewPosting: Posting?
     var previewApprovalRequested = false
+    var previewEditName: String?
     var dataGeneration = 0
     private var lastStamp: String?
     private var checkingFresh = false
-    var applications: [Posting] { postings.filter { $0.application != nil } }
-    func openPreview(_ id: String, approve: Bool = false) { previewApprovalRequested = approve;previewPosting = posting(id) }
+    var applications: [Posting] { postings.filter { $0.application != nil }.sorted { ($0.application?.lastActivity ?? .distantPast) > ($1.application?.lastActivity ?? .distantPast) } }
+    func openPreview(_ id: String, approve: Bool = false, edit: String? = nil) { previewEditName = edit;previewApprovalRequested = approve;previewPosting = posting(id) }
     func preview(_ id: String) async throws -> PreviewDocument {
         guard let client else { throw APIError.notPaired }
         return try await client.preview(id)
@@ -66,7 +67,8 @@ final class AppStore {
             async let p: Void = refresh()
             async let q: Void = refreshQuestions()
             async let b: Void = refreshBatch()
-            _ = await (p,q,b)
+            async let c: Void = refreshChat()
+            _ = await (p,q,b,c)
             if loadState == .loaded && questionsState == .loaded && batchState == .loaded { lastStamp = version.stamp }
             dataGeneration += 1
         } catch { /* AuthGate stops invalid-token retries; foreground polling checks transport recovery. */ }
@@ -76,7 +78,9 @@ final class AppStore {
     var questionsState: LoadState = .idle
     /// Set by a `careerapp://questions/<id>` link; QuestionsView pushes it and clears it.
     var pendingQuestion: String?
-    var openQuestionCount: Int { questions.filter(\.isOpen).count + postings.filter { $0.application == nil && ["answer","submit"].contains($0.reviewSummary?.action ?? "") }.count }
+    var openQuestionCount: Int {
+        let represented = Set(postings.filter{$0.application == nil}.flatMap{$0.reviewSummary?.questions ?? []})
+        return questions.filter{$0.isOpen && !represented.contains($0.id)}.count + postings.filter { $0.application == nil && ["answer","submit"].contains($0.reviewSummary?.action ?? "") }.count }
     var lastRefreshed: Date?
     var toast: Toast?
 
@@ -116,9 +120,12 @@ final class AppStore {
         AuthGate.forget()
         authProblem = nil
         pairing = p
+        tab = .today
         client = makeClient(p)
         previewPosting = nil
         postings = []
+        chatSeenContext = nil;chatSeen = 0
+        chatMessages = [];chatError = nil;notificationIssues = [];notificationStatus = nil
         batch = nil
         batchState = .idle
         update = nil
@@ -143,6 +150,8 @@ final class AppStore {
         pairing = nil
         client = nil
         postings = []
+        chatSeenContext = nil;chatSeen = 0
+        chatMessages = [];chatError = nil;notificationIssues = [];notificationStatus = nil
         batch = nil
         batchState = .idle
         update = nil
@@ -239,6 +248,11 @@ final class AppStore {
         }
     }
 
+    func confirmOutcome(_ id: String) async {
+        guard let client else { return }
+        do { replace(try await client.confirmOutcome(id));flash(.info,"Positive confirmation saved.") }
+        catch { flash(.error,error.localizedDescription) }
+    }
     func resolveUncertain(_ id: String, reason: String) async {
         guard let client else { return }
         do { replace(try await client.resolveUncertain(id, reason)); flash(.info, "Kept unconfirmed. The form slot is released.") }
@@ -267,14 +281,54 @@ final class AppStore {
         _ = try await client.changeSavedAnswer(id, value)
     }
 
-    func chatMessages() async throws -> [ChatMessage] {
-        guard let client else { throw APIError.notPaired }
-        return try await client.chatMessages()
+    var roleSettings: RoleSettings?
+    func loadRoles() async {
+        guard let client else { return }
+        do { roleSettings = try await client.roleSettings() } catch { flash(.error,error.localizedDescription) }
     }
-
-    func sendChat(_ text: String, postingID: String? = nil) async throws {
-        guard let client else { throw APIError.notPaired }
-        _ = try await client.sendChat(text, postingID)
+    func modelChoices() async throws -> ModelCatalog {
+        guard let client else { throw APIError.notPaired };return try await client.modelChoices()
+    }
+    func saveRole(_ role: String, _ choice: ModelOption) async -> Bool {
+        guard let client else { return false }
+        do { try await client.saveRole(role,choice);await loadRoles();return true } catch { flash(.error,error.localizedDescription);return false }
+    }
+    var chatMessages: [ChatMessage] = []
+    var chatError: String?
+    var notificationIssues: [String] = []
+    var notificationStatus: NotificationStatus?
+    private var chatSeen = 0
+    private var chatSeenContext: String?
+    private var refreshingChat = false
+    private var chatSeenKey: String { "career.chat.seen."+(pairing?.host ?? "")+"."+(pairing?.token.suffix(12) ?? "") }
+    var chatUnread: Int { chatMessages.filter { !$0.isMine && $0.n > chatSeen }.count }
+    func markChatSeen() {
+        chatSeen = chatMessages.filter { !$0.isMine }.map(\.n).max() ?? 0
+        UserDefaults.standard.set(chatSeen,forKey:chatSeenKey)
+    }
+    func refreshChat() async {
+        guard let client, !refreshingChat else { return }
+        refreshingChat = true
+        defer { refreshingChat = false }
+        if chatSeenContext != chatSeenKey { chatSeenContext = chatSeenKey;chatSeen = UserDefaults.standard.integer(forKey:chatSeenKey) }
+        do {
+            chatMessages = try await client.chatMessages()
+            notificationStatus = try await client.notifications()
+            notificationIssues = notificationStatus?.issues ?? []
+            chatError = nil
+        } catch { chatError = error.localizedDescription }
+    }
+    func sendChat(_ text: String, postingID: String? = nil) async -> Bool {
+        guard let client else { return false }
+        do { _ = try await client.sendChat(text,postingID);await refreshChat();return true }
+        catch { chatError = error.localizedDescription;return false }
+    }
+    func setNotifications(_ enabled: Bool) async {
+        guard let client else { return }
+        do {
+            notificationStatus = try await client.setNotifications(enabled)
+            notificationIssues = notificationStatus?.issues ?? []
+        } catch { flash(.error,error.localizedDescription) }
     }
 
     // MARK: questions

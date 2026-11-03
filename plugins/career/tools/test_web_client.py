@@ -59,17 +59,19 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
             value=evaluate(script)
             if value:return value
             time.sleep(.05)
-        raise AssertionError([script,evaluate('document.body.innerText')])
+        raise AssertionError([script,evaluate('({text:document.body.innerText,errors:window.__errors || []})')])
     def click(text,root='document'):
         return evaluate(f"[...{root}.querySelectorAll('button,a,summary')].find(x=>x.textContent.trim()=={json.dumps(text)}).click();true")
     try:
         url=f'http://127.0.0.1:{server.server_port}/web/'
         reader.command('open',url)
+        evaluate("window.__errors=[];window.addEventListener('error',e=>window.__errors.push(e.message));window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));true")
         from runtime import write_json
         code='synthetic-client-pairing-code'
         write_json(system.root/'.private/phone_pair_code.json',{'code':code,'expires':time.time()+60})
         evaluate("localStorage.removeItem('careerapp.token');location.hash='#/pair';location.reload();true")
         wait("!!document.querySelector('textarea[aria-label=\"Pairing link or token\"]')")
+        evaluate("window.__errors=[];window.addEventListener('error',e=>window.__errors.push(e.message));window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));true")
         evaluate("const input=document.querySelector('textarea[aria-label=\"Pairing link or token\"]');input.value='careerapp://pair?host=phone.example.org&code=synthetic-client-pairing-code';input.dispatchEvent(new Event('input',{bubbles:true}));true")
         click('Pair')
         wait("localStorage.getItem('careerapp.token')==='synthetic-api-token'")
@@ -99,7 +101,7 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         wait("document.querySelector('#dialog').open")
         click('Approve submit',"document.querySelector('#dialog')")
         wait("document.querySelector('.application-preview').innerText.includes('Your agent is submitting')")
-        click('Applied')
+        evaluate("document.querySelector('.tabs a[data-tab=applied]').click();true")
         wait("document.querySelector('.pane-list').innerText.includes('Submitting')")
         system.dispatch('submit','job-one')
         wait("document.querySelector('.pane-list').innerText.includes('Submitted')")
@@ -127,7 +129,7 @@ def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(re
             value=evaluate(script)
             if value:return value
             time.sleep(.05)
-        raise AssertionError([script,evaluate('document.body.innerText')])
+        raise AssertionError([script,evaluate('({text:document.body.innerText,errors:window.__errors || []})')])
     def click(text,root='document'):
         evaluate(f"[...{root}.querySelectorAll('button,a')].find(x=>x.textContent.trim()=={json.dumps(text)}).click();true")
     try:
@@ -156,7 +158,8 @@ def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(re
         click('Listings')
         wait("document.querySelector('.pane-list').innerText.includes('On hold')")
         system.dispatch('chat',text='Verified.',reply=True,resolve=message['n'],posting_id='job-one')
-        wait("!!document.querySelector('.review-actions button')")
+        wait("!![...document.querySelectorAll('.review-actions button')].find(b=>b.textContent==='Approve submit')")
+        assert evaluate("!!document.querySelector('.review-actions button[aria-label=\"Copy job reference\"]')")
         click('Approve submit',"document.querySelector('.review-actions')")
         wait("document.querySelector('#dialog').open && !!document.querySelector('.application-preview .preview-field')")
         assert not system.record('job-one')['ruling'].get('submit_approved_at')
@@ -164,6 +167,55 @@ def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(re
         wait("document.querySelector('.application-preview').innerText.includes('Your agent is submitting')")
         assert system.record('job-one')['ruling']['submit_digest']==system.review('job-one')['fill_digest']
         assert system.browser.clicks==[]
+    finally:
+        reader.command('open','about:blank')
+        server.shutdown();server.server_close();thread.join()
+
+
+def test_floating_chat_unread_attachment_keyboard_delivery_and_no_old_page(reader,system,api):
+    import threading
+    from http.server import ThreadingHTTPServer
+    from runtime import Refused
+    import serve
+    system.dispatch('chat',text='A synthetic agent reply.',reply=True)
+    server=ThreadingHTTPServer(('127.0.0.1',0),serve.Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    def evaluate(script):return reader.command('eval',script)
+    def wait(script):
+        until=time.monotonic()+15
+        while time.monotonic()<until:
+            value=evaluate(script)
+            if value:return value
+            time.sleep(.05)
+        raise AssertionError([script,evaluate('({text:document.body.innerText,errors:window.__errors || []})')])
+    try:
+        reader.command('open',f'http://127.0.0.1:{server.server_port}/web/')
+        evaluate("localStorage.setItem('careerapp.token','synthetic-api-token');location.reload();true")
+        wait("document.querySelector('#chat-badge')?.textContent==='1' && !document.querySelector('#chat-badge').hidden")
+        assert evaluate("getComputedStyle(document.querySelector('#chat-fab')).position")=='fixed'
+        assert evaluate("document.querySelectorAll('.tabs a[href*=chat]').length")==0
+        evaluate("document.querySelector('#chat-fab').click();true")
+        wait("!document.querySelector('#chat-panel').hidden && document.querySelector('#chat-body').innerText.includes('A synthetic agent reply.')")
+        assert evaluate("document.querySelector('#chat-badge').hidden")
+        evaluate("document.querySelector('#chat-attach-btn').click();true")
+        wait("!!document.querySelector('.chat-attach-row')")
+        evaluate("document.querySelector('.chat-attach-row').click();true")
+        assert 'job: job-one' in evaluate("document.querySelector('#chat-input').value")
+        count=len(system.messages())
+        assert evaluate("let e=new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true,cancelable:true});document.querySelector('#chat-input').dispatchEvent(e);!e.defaultPrevented")
+        assert len(system.messages())==count
+        evaluate("document.querySelector('#chat-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));true")
+        wait("document.querySelector('#chat-input').value===''")
+        assert 'job: job-one' in system.messages()[-1]['text']
+        system.agents.message=lambda text:(_ for _ in ()).throw(Refused('DEPENDENCY_MISSING','Synthetic delivery failure.'))
+        evaluate("let input=document.querySelector('#chat-input');input.value='<img src=x onerror=alert(1)>';input.dispatchEvent(new Event('input'));document.querySelector('#chat-send').click();true")
+        wait("document.querySelector('#chat-body').innerText.includes('Synthetic delivery failure.')")
+        assert evaluate("document.querySelector('#chat-body').querySelectorAll('img').length")==0
+        evaluate("document.querySelector('#chat-close').click();location.hash='#/inbox';true")
+        wait("document.querySelector('.tabs [data-tab=inbox]').getAttribute('aria-current')==='page'")
+        assert evaluate("!document.querySelector('#chat-fab').hidden")
+        assert not (CODE/'skills/jobs/examples/web/chat.html').exists()
+        assert not (CODE/'skills/jobs/examples/web/chat.js').exists()
     finally:
         reader.command('open','about:blank')
         server.shutdown();server.server_close();thread.join()

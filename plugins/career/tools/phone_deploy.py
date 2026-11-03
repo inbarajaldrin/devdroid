@@ -149,12 +149,14 @@ def run_once(ota_dir: Path = ota.OTA_DIR, device: str | None = None, dry_run: bo
         write_json(state_path, {"failed_build": build, "failed_at": stamp})
         return Outcome("failed", f"build {build}: {why}" + ("" if first else " (again)"))
     write_json(state_path, {"installed_build": build, "installed_at": stamp})
-    notice = {"message": f"App updated to build {build}", "state": "pending"}
+    notice = {"message": f"App updated to build {build}", "state": "pending", "at":stamp}
     write_json(ota_dir / "notification.json", notice)
     try:
-        if settings.get("notifications") == "Disabled":
-            raise Refused("NOTIFICATIONS_DISABLED", "Notification retained locally by the person's preference.")
-        notice["receipt"] = (text or Text()).send(notice["message"])
+        if settings.get("notifications") != "Enabled":
+            notice["state"] = "disabled"
+            write_json(ota_dir / "notification.json",notice)
+            return Outcome("installed",f"build {build}")
+        notice["receipt"] = (text or Text()).send(notice["message"], group=Text.group_id((settings.get("notification_group") or {}).get("id")))
         notice["state"] = "sent"
     except Refused as error:
         notice["error"] = str(error)

@@ -12,7 +12,10 @@ struct QuestionsView: View {
     @State private var path: [QuestionRoute] = []
     @State private var showClosed = false
 
-    private var open: [Question] { store.questions.filter(\.isOpen) }
+    private var open: [Question] {
+        let hidden = Set(store.postings.filter{$0.application == nil}.flatMap{$0.reviewSummary?.questions ?? []})
+        return store.questions.filter { $0.isOpen && !hidden.contains($0.id) }
+    }
     private var closed: [Question] { store.questions.filter { !$0.isOpen } }
 
     private var groups: [(QuestionTopic, [Question])] {
@@ -35,7 +38,7 @@ struct QuestionsView: View {
                 ForEach(groups, id: \.0) { topic, rows in
                     Section {
                         ForEach(rows) { q in
-                            NavigationLink(value: QuestionRoute.question(q.id)) { QuestionRow(question: q) }
+                            NavigationLink(value: QuestionRoute.question(q.id)) { QuestionRow(question: q).withCopyRef(q.ref) }
                                 .accessibilityIdentifier("questions.row.\(q.id)")
                         }
                     } header: {
@@ -66,7 +69,7 @@ struct QuestionsView: View {
                         .accessibilityIdentifier("questions.answeredToggle")
                         if showClosed {
                             ForEach(closed) { q in
-                                NavigationLink(value: QuestionRoute.question(q.id)) { QuestionRow(question: q, showsTopic: true) }
+                                NavigationLink(value: QuestionRoute.question(q.id)) { QuestionRow(question: q, showsTopic: true).withCopyRef(q.ref) }
                                     .accessibilityIdentifier("questions.row.\(q.id)")
                             }
                         }
@@ -75,6 +78,7 @@ struct QuestionsView: View {
                     }
                 }
             }
+            .chatButton()
             .listStyle(.insetGrouped)
             .overlay { emptyState }
             .refreshable { await store.refreshQuestions() }
@@ -196,7 +200,7 @@ struct QuestionDetailView: View {
     @State private var changing = false
     @State private var sending = false
     /// Ask turns whose long context is expanded.
-    @State private var expandedContexts: Set<Int> = []
+    @State private var foldedContexts: Set<Int> = []
     /// Answered threads start collapsed to the last exchange.
     @State private var showEarlier = false
     @State private var confirmDismiss = false
@@ -207,7 +211,7 @@ struct QuestionDetailView: View {
 
     /// Longer context starts collapsed to this many lines.
     private static let collapsedLines = 8
-    private static let collapseThreshold = 360
+    private static let collapseThreshold = 1500
 
     var body: some View {
         if let q = store.question(id) {
@@ -224,11 +228,15 @@ struct QuestionDetailView: View {
                 if let pid = q.postingId ?? q.appliesTo?.postingId { postingCard(pid) }
                 threadView(q)
                 if q.isOpen || changing { answerCard(q) } else { resultCard(q) }
+                if q.isOpen, let field = q.appliesTo?.formQuestion, let pid = q.postingId ?? q.appliesTo?.postingId {
+                    Button("Edit it myself",systemImage:"pencil") { store.openPreview(pid,edit:field) }.buttonStyle(.bordered)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 16)
         }
+        .chatButton()
         .scrollDismissesKeyboard(.interactively)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Question")
@@ -268,6 +276,7 @@ struct QuestionDetailView: View {
                 .font(.title3.bold())
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+            CopyRefButton(text:q.ref)
             if let line = askedLine(q) {
                 Text(line)
                     .font(.caption)
@@ -393,7 +402,7 @@ struct QuestionDetailView: View {
         let parts = isConfirm ? [] : CommandText.split(text)
         let hasCommand = parts.contains { if case .command = $0 { true } else { false } }
         let long = text.count > Self.collapseThreshold && !hasCommand
-        let open = expandedContexts.contains(t.n)
+        let open = !foldedContexts.contains(t.n)
         return VStack(alignment: .leading, spacing: 6) {
             Divider()
             Text(isConfirm ? "Proposed answer" : "Context")
@@ -423,7 +432,7 @@ struct QuestionDetailView: View {
             if long {
                 Button(open ? "Show less" : "Show more") {
                     withAnimation(.snappy) {
-                        if open { expandedContexts.remove(t.n) } else { expandedContexts.insert(t.n) }
+                        if open { foldedContexts.insert(t.n) } else { foldedContexts.remove(t.n) }
                     }
                 }
                 .font(.callout.weight(.medium))
@@ -735,6 +744,7 @@ private struct SavedAnswersView: View {
                 }
             }
         }
+        .chatButton()
         .navigationTitle("Saved answers")
         .task {
             do { answers = try await store.savedAnswers() }

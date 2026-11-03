@@ -29,6 +29,7 @@
     let value=el.value || '';
     if (field.type==='select') value=el.value ? (el.selectedOptions[0]?.textContent || '').replace(/\s+/g,' ').trim() : '';
     if (field.type==='radio') value=Object.entries(field.option_selectors).find(([,selector])=>document.querySelector(selector)?.checked)?.[0] || '';
+    if (field.type==='multiselect') value=Object.entries(field.option_selectors).filter(([,selector])=>document.querySelector(selector)?.checked).map(([option])=>option).join('; ');
     if (field.type==='checkbox') value=el.checked ? 'Yes' : 'No';
     if (field.type==='file') {
       value=el.files?.[0]?.name || '';

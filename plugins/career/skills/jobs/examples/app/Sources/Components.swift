@@ -315,3 +315,35 @@ struct FlowLayout: Layout {
         return (frames, width, y + rowHeight)
     }
 }
+
+
+struct WebsiteLink: View {
+    let url: URL
+    static func name(_ url: URL) -> String {
+        let host = (url.host ?? url.absoluteString).replacingOccurrences(of:"www.",with:"")
+        return host == "sites.google.com" ? host + url.path : host
+    }
+    var body: some View {
+        Link(destination:url) { Label(Self.name(url),systemImage:"globe").font(.caption).lineLimit(1) }
+            .buttonStyle(.borderless).accessibilityLabel("Company website, "+Self.name(url))
+    }
+}
+struct PayChip: View {
+    let pay: PayNormalized
+    var body: some View {
+        Text(pay.label).font(.caption).monospacedDigit().lineLimit(1).padding(.horizontal,7).padding(.vertical,2)
+            .background(Color(.tertiarySystemFill),in:Capsule())
+    }
+}
+extension Posting {
+    var website: URL? {
+        guard let text = companyInfo?.website, let url = URL(string:text), ["https","http"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+}
+extension Question { var ref: String { "question: \(id) · \(title)" } }
+extension View {
+    func withCopyRef(_ text: String) -> some View {
+        HStack(alignment:.top,spacing:6) { self.frame(maxWidth:.infinity,alignment:.leading);CopyRefButton(text:text) }
+    }
+}

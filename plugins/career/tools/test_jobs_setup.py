@@ -86,7 +86,7 @@ def test_writing_rules_reach_workers_and_changes_invalidate_fill(system):
 
 def test_check_exercises_capabilities_without_question_receipts(system, monkeypatch):
     settings = read_json(system.root / 'settings.json')
-    settings.update(bridge_site='general', coordinator={'agent':'codex', 'session':'synthetic-thread'},
+    settings.update(drafter={'agent':'claude','model':'opus'},reviewer={'agent':'claude','model':'sonnet'},notifications='Disabled', bridge_site='general', coordinator={'agent':'codex', 'session':'synthetic-thread'},
                     apple_team_id='SYNTHETIC', bundle_id_prefix='org.example', phone_device='synthetic-device',
                     ota_base='https://deploy.example.org')
     write_json(system.root / 'settings.json', settings)
@@ -104,6 +104,8 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
             out = 'v22.0.0'
         elif 'browser-runtime.mjs' in argv[1]:
             out = json.dumps({'ok':True, 'data':{'version':'2.0.2'}})
+        elif '--help' in argv:
+            out = 'claude --model opus or sonnet'
         elif 'check' in argv:
             out = json.dumps({'ok':True, 'data':{'account':settings['account'], 'site':'general', 'status':'signed-in', 'contextId':'synthetic-context'}})
         elif argv[0] == 'xcodebuild':

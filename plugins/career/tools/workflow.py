@@ -104,7 +104,7 @@ class Workflow:
         self.root = Path(root).resolve()
         self.settings = read_json(self.root / "settings.json", {})
         self.browser = browser or OpenCLIBrowser(self.settings, root=self.root)
-        self.agents = agents or Agents(self.settings)
+        self.agents = agents or Agents(self.settings,root=self.root)
         self.text = text or Text()
 
     def record(self, pid):
@@ -114,7 +114,7 @@ class Workflow:
         intent = read_json(self.adir(pid) / "submit-intent.json", {})
         if intent.get("attempted_at"):
             rec["submission"] = {**rec.get("submission", {}), **intent}
-            if rec.get("status") != "applied":
+            if rec.get("status") not in ("applied","under_review","interview","offer","rejected","closed"):
                 rec["status"] = "submission_unconfirmed"
         return rec
 
@@ -125,7 +125,7 @@ class Workflow:
             intent = read_json(self.adir(rec["id"]) / "submit-intent.json", {})
             if latest.get("submission", {}).get("attempted_at") or intent.get("attempted_at"):
                 rec["submission"] = {**latest.get("submission", {}), **rec.get("submission", {}), **intent}
-                if rec.get("status") not in ("applied", "interview", "offer", "rejected", "closed"):
+                if rec.get("status") not in ("applied", "under_review", "interview", "offer", "rejected", "closed"):
                     rec["status"] = latest.get("status") if latest.get("status") == "applied" else "submission_unconfirmed"
             write_json(path, rec)
         self.tracker()
@@ -170,20 +170,21 @@ class Workflow:
         for key in ("submit_approved_at", "submit_approved_by", "submit_digest"):
             rec.setdefault("ruling", {}).pop(key, None)
 
-    def receipt(self, message):
+    def receipt(self, message, *, kind="notice"):
         """Durable outbox; uncertain publication is visible and never automatically replayed."""
         with locked(self.root / ".notifications"):
             path = self.root / "data/notifications.json"
             rows = read_json(path, [])
-            row = {"n": len(rows) + 1, "message": message, "at": now(), "state": "attempting"}
+            row = {"n": len(rows) + 1, "message": message, "at": now(), "state": "attempting", "kind":kind}
             rows.append(row)
             write_json(path, rows)
-            if read_json(self.root / "settings.json", {}).get("notifications") != "Enabled":
-                row["state"] = "disabled" if self.settings.get("notifications") == "Disabled" else "awaiting setup choice"
+            notification_choice = read_json(self.root / "settings.json", {}).get("notifications")
+            if notification_choice != "Enabled":
+                row["state"] = "disabled" if notification_choice == "Disabled" else "awaiting setup choice"
                 write_json(path, rows)
                 return row
             try:
-                row.update(state="sent", receipt=self.text.send(message))
+                row.update(state="sent", receipt=self.text.send(message, group=Text.group_id((read_json(self.root / "settings.json", {}).get("notification_group") or {}).get("id"))))
             except Refused as error:
                 row.update(state="unconfirmed", code=error.code, error=str(error))
             write_json(path, rows)
@@ -303,6 +304,7 @@ class Workflow:
                 message = self.chat(**body)
             if message["from"] == "user":
                 self.deliver_chat(message)
+            self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
         application_action = action in ("fill", "apply-edits", "submit", "confirm", "release", "recipe")
         lock_root = self.root / ".application" if application_action else self.root
@@ -426,7 +428,7 @@ class Workflow:
             if personal_control(field) and not field.get("human_completed"):
                 raise Refused("SENSITIVE_FIELD", "The person must handle passwords and checkbox consent directly.")
             if (field.get("type", "text") not in ("text", "email", "tel", "url", "number", "textarea", "date", "month",
-                    "file", "select", "radio", "checkbox", "combobox", "search", "time", "datetime-local", "week", "color", "range") or
+                    "file", "select", "radio", "multiselect", "checkbox", "combobox", "search", "time", "datetime-local", "week", "color", "range") or
                     not isinstance(field.get("options", []), list) or
                     any(not isinstance(option, str) for option in field.get("options", []))):
                 raise Refused("FIELD_CONTRACT", "Unsupported widget or ambiguous options; grow the named-field adapter first.")
@@ -673,7 +675,7 @@ class Workflow:
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
             if (value is None and prior_plan is None and key is None and not PERSON_FACT.search(normalize(name)) and
-                    not ask_each_job and not foreign_section and not field.get("options") and re.search(r"\b(?:why|describe|explain|how did|tell us|cover letter|motivation|essay|additional information)\b", answer_name, re.I)):
+                    not ask_each_job and not foreign_section and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or re.search(r"\b(?:why|describe|explain|how did|tell us|cover letter|motivation|essay|additional information)\b", answer_name, re.I))):
                 draft = self.agents.task("drafter", dict(material, field=field))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
                 if value and (not evidence or any(not isinstance(excerpt, str) or len(excerpt.strip()) < 12 or
@@ -682,6 +684,12 @@ class Workflow:
                     raise Refused("UNSUPPORTED_DRAFT", f"No supporting material for {name}.")
             if value is None and not field.get("required") and (field.get("options") or field.get("type") in ("color", "range")):
                 value, source = field.get("value", ""), "existing optional"
+            if field.get('type') == 'multiselect' and value is not None:
+                from field_policy import multiselect_value
+                try:
+                    value = multiselect_value(value, field.get('options', []))
+                except Refused:
+                    value = None
             if isinstance(value, (datetime.date, datetime.datetime)):
                 value = value.isoformat()
             elif isinstance(value, bool):
@@ -693,7 +701,7 @@ class Workflow:
             missing = value is None or (field.get("required") and isinstance(value, str) and not value.strip())
             if missing:
                 value, source = "", "missing" if field.get("required") else "empty optional"
-            if field.get("options") and value not in field["options"] and not (missing and field.get("required")):
+            if field.get("type") != "multiselect" and field.get("options") and value not in field["options"] and not (missing and field.get("required")):
                 if not (value == "" and not field.get("required")):
                     node = ((material["profile"].get("standard_answers") or {}).get(answer_name)
                             if key and key.startswith("standard_answers.") else profile_node(material["profile"], key) if key else None)
@@ -706,10 +714,10 @@ class Workflow:
                         missing = False
                     else:
                         value, source, missing = "", "missing", True
-            row = {"name": name, "label": name, "type": field.get("type", "text"),
+            row = {"name": name, "label": field.get("visible_name") or field.get("field_name",name), "type": field.get("type", "text"),
                    "required": bool(field.get("required")), "options": field.get("options", []),
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence,
-                   "context":field.get("context", ""), "material_dependent":source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing")}
+                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing")}
             row["step_id"] = self.step(page)["id"]
             row['intentional_empty'] = bool(prior and prior.get('intentional_empty') and not field.get('required') and value == '')
             if prefix:
@@ -718,7 +726,7 @@ class Workflow:
             planned[name] = row
             write_json(plan_path, {"rows": list(planned.values()), "material_digest":current_material})
         for row in rows:
-            empty_choice = row.get("options") and row["value"] == "" and not row["required"]
+            empty_choice = row["type"] != "multiselect" and row.get("options") and row["value"] == "" and not row["required"]
             if not row.get("missing") and not row.get("human_completed") and row.get("source") != "existing optional" and not empty_choice and (row["type"] != "file" or row["value"]):
                 if row["type"] == "file":
                     row["upload_name"] = Path(row["value"]).name
@@ -726,6 +734,15 @@ class Workflow:
                 receipt = self.browser.fill(row.get("field_name", row["name"]), row["value"], row["type"])
                 if row["type"] == "file" and receipt != {"name": row["upload_name"], "sha256": row["upload_sha256"]}:
                     raise Refused("UPLOAD_RECEIPT", "The bridge must confirm the exact uploaded filename and bytes.")
+                if row['type'] == 'file':
+                    rel = f"applications/{pid}/uploads/{row['upload_sha256'][:16]}-{row['upload_name']}"
+                    target = self.adir(pid) / 'uploads' / Path(rel).name
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    raw = Path(row['value']).read_bytes()
+                    if hashlib.sha256(raw).hexdigest() != row['upload_sha256']:
+                        raise Refused('UPLOAD_RECEIPT','The upload changed before its preview copy was saved.')
+                    target.write_bytes(raw)
+                    row['file_link'] = rel
         after = self.browser.read()
         current = self.page(after, url, prefix=prefix, allow_empty=True)
         for row in rows:
@@ -819,6 +836,13 @@ class Workflow:
                 raise Refused("AMBIGUOUS_FIELDS", "Repeated step labels need distinct accessible names.")
             entry = {**descriptor, "url":after["url"], "prefix":prefix, "heading":after.get("heading", descriptor["label"]), "rows":page_rows,
                      "next_control":after.get("next_control"), "submit_control":after.get("submit_control"), "submission_terms":after.get("submission_terms", "")}
+            try:
+                shot = self.browser.snapshot()
+                name = 'filled-'+hashlib.sha256(descriptor['id'].encode()).hexdigest()[:12]+'.png'
+                (self.adir(pid) / name).write_bytes(shot)
+                entry['screenshot'] = {'file':f'applications/{pid}/{name}', 'caption':entry.get('heading') or 'Filled form'}
+            except (Refused,OSError) as error:
+                entry['screenshot_error'] = str(error)
             steps.append(entry)
             write_json(journal_path, {"steps":steps, "current":descriptor["id"], "moving":None})
             if not after.get("next_control"):
@@ -851,6 +875,7 @@ class Workflow:
         fill = {"posting_id": pid, "country":self.country(rec), "url": url, "filled_at": now(), "rows": rows,
                 "submit_control": after.get("submit_control"), "material_digest": input_digest,
                 "account": account, "site": rec["site"], "proof_site":self.proof_site(rec), "review_min_words": self.threshold(), "steps":steps, "complete":complete, "submission_terms":after.get("submission_terms", "")}
+        info_notes = old_review.get("info_notes", [])
         reviewed_steps = set(old_review.get("reviewed_steps", []))
         unseen_steps = [step for step in steps if step["id"] not in reviewed_steps]
         unseen_names = {row["name"] for step in unseen_steps for row in step["rows"]}
@@ -862,6 +887,10 @@ class Workflow:
             partial = bool(old_review.get("agent_reviewed_at"))
             review_fill = dict(fill, rows=unseen, steps=unseen_steps) if partial else fill
             result = self.agents.task("reviewer", dict(material, filled_form=review_fill))
+            notes = result.get('notes',[])
+            if not isinstance(notes,list) or any(not isinstance(note,dict) or not isinstance(note.get('label'),str) or not isinstance(note.get('text'),str) for note in notes):
+                raise Refused('REVIEW_OUTPUT','Reviewer notes need a label and text.')
+            info_notes = [*info_notes,*notes]
             flags = result.get("flags")
             if not isinstance(flags, dict) or set(flags) - {row["name"] for row in review_fill["rows"]}:
                 raise Refused("REVIEW_OUTPUT", "The reviewer must return flags keyed by the exact fields it reviewed.")
@@ -916,7 +945,7 @@ class Workflow:
             write_json(archive / "form_fill.json", self.fill(pid))
             write_json(archive / "review.json", self.review(pid))
         write_json(self.adir(pid) / "form_fill.json", fill)
-        review = {"posting_id": pid, "boxes": boxes, "agent_reviewed_at": reviewed_at, "reviewed_steps":sorted(reviewed_steps), "coverage_complete":complete, "submission_terms":fill.get("submission_terms", ""), "destinations":[{"url":s["url"],"heading":s.get("heading",s["label"])} for s in steps], "fill_digest": digest(fill)}
+        review = {"posting_id": pid, "boxes": boxes, "info_notes":info_notes, "agent_reviewed_at": reviewed_at, "reviewed_steps":sorted(reviewed_steps), "coverage_complete":complete, "submission_terms":fill.get("submission_terms", ""), "destinations":[{"url":s["url"],"heading":s.get("heading",s["label"])} for s in steps], "fill_digest": digest(fill)}
         write_json(self.adir(pid) / "review.json", review)
         rec = self.record(pid)
         rec["status"] = "ready"
@@ -1055,7 +1084,10 @@ class Workflow:
                 raise Refused("UPLOAD_REQUIRED", "Choose upload material in the profile or application and rebuild the fill.")
             if not isinstance(value, str) or (box["required"] and not value.strip()):
                 raise Refused("BAD_VALUE", "Supply a nonempty answer for a required field.")
-            if box["options"] and value not in box["options"] and not (value == '' and not box['required']):
+            if box["type"] == "multiselect":
+                from field_policy import multiselect_value
+                value = multiselect_value(value, box["options"])
+            if box["type"] != "multiselect" and box["options"] and value not in box["options"] and not (value == '' and not box['required']):
                 raise Refused("OPTION_MISMATCH", "Choose an exact option.")
             box.update(value=value, needs_apply=True, flags=[], source="user edit")
         elif any(flag["severity"] == "block" for flag in box["flags"]):
@@ -1245,7 +1277,9 @@ class Workflow:
             self.receipt(f"Sending is unconfirmed: {rec['title']} at {rec['company']}. Intent is not proof of sending or non-sending. Inspect the existing tab. If you verify nothing was sent, you may submit manually and run confirm. Resolve the outcome in the app before releasing it.")
             raise
 
-    def confirm(self, rec):
+    def confirm(self, rec, by="agent"):
+        if by != 'agent' and by not in PERSON_BY:
+            raise Refused('PERSON_APPROVAL','Only the person can confirm a manual submission.')
         if not rec.get("submission", {}).get("attempted_at"):
             raise Refused("NO_SUBMIT", "No submission attempt to confirm.")
         self.active(rec["id"])
@@ -1270,7 +1304,8 @@ class Workflow:
         rec["submission"].update(confirmed_at=now(), confirmation=page["confirmation"], url=page["url"])
         rec.setdefault("materials", {}).update(confirmation_png=f"applications/{rec['id']}/confirmation.png",
                                               confirmation_txt=f"applications/{rec['id']}/confirmation.txt")
-        self.event(rec, "submitted by agent; positive confirmation and snapshot saved")
+        self.event(rec, "submitted by agent; positive confirmation and snapshot saved" if by == 'agent'
+                   else "person confirmed submission; positive confirmation and snapshot saved")
         self.save(rec)
         try:
             self.browser.close()
@@ -1320,7 +1355,7 @@ class Workflow:
             except Refused as error:
                 self.event(rec, "form slot released after unavailable tab: " + error.code)
         self.invalidate(rec)
-        if rec.get("status") != "applied":
+        if rec.get("status") not in ("applied","under_review","interview","offer","rejected","closed"):
             rec["status"] = rec.get("ruling", {}).get("decision", "approved")
         self.save(rec)
         write_json(self.root / "data/active.json", {})
@@ -1329,7 +1364,7 @@ class Workflow:
     def recipe(self, rec, system, learning=None):
         if self.settings.get("recipes") != "Enabled":
             raise Refused("SETUP_CHOICE_REQUIRED", "Choose whether to save recipes in setup Questions first.")
-        if rec.get("status") != "applied":
+        if rec.get("status") not in ("applied","under_review","interview","offer","rejected","closed"):
             raise Refused("LEARN_FIRST", "Save a recipe after a confirmed application.")
         slug(system)
         learning = learning or {}

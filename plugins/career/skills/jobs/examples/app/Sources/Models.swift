@@ -573,6 +573,7 @@ struct ReviewSummary: Codable, Hashable {
     var action: String
     var why: String
     var gate: [String]
+    var questions: [String]?
 }
 struct ApplicationState: Codable, Hashable {
     var state: String

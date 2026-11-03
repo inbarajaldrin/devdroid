@@ -51,7 +51,11 @@ def ota_dir(tmp_path, monkeypatch):
     d = tmp_path / "ota"
     O.publish(ipa, "0.1.0", "11", BUNDLE, d)
     wa = []
-    monkeypatch.setattr(D.Text, "send", lambda self, message: wa.append(message) or {"ok": True, "id": "fake-text"})
+    def send(self,message,*,group=None):
+        assert group == 'synthetic-career@g.us'
+        wa.append(message)
+        return {"ok":True,"id":"fake-text"}
+    monkeypatch.setattr(D.Text,"send",send)
     monkeypatch.setattr(D, "_wa", wa, raising=False)
     return d
 
@@ -59,7 +63,7 @@ def ota_dir(tmp_path, monkeypatch):
 def run(monkeypatch, phone, d, **kw):
     monkeypatch.setattr(D, "devicectl", phone)
     monkeypatch.setattr(D, "unpack", lambda ipa, dest: dest / "Payload" / "Career.app")
-    return D.run_once(d, device=kw.pop("device", DEVICE), now=kw.pop("now", NOW), settings={}, **kw)
+    return D.run_once(d, device=kw.pop("device", DEVICE), now=kw.pop("now", NOW), settings={"notifications":"Enabled","notification_group":{"id":"synthetic-career@g.us","name":"Career updates"}}, **kw)
 
 
 def test_older_build_installs_and_notifies_through_text(ota_dir, monkeypatch):
@@ -68,6 +72,18 @@ def test_older_build_installs_and_notifies_through_text(ota_dir, monkeypatch):
     assert out.action == "installed" and out.why == "build 11" and p.installed
     assert D._wa == ["App updated to build 11"]
     assert json.loads((ota_dir / D.STATE_NAME).read_text())["installed_build"] == 11
+
+
+@pytest.mark.parametrize('settings',[{}, {'notifications':'Disabled'}, {'notifications':'Enabled'}])
+def test_phone_update_has_no_dm_fallback_or_optional_transport_dependency(ota_dir,monkeypatch,settings):
+    monkeypatch.setattr(D,'devicectl',Phone())
+    monkeypatch.setattr(D,'unpack',lambda ipa,dest:dest/'Payload'/'Career.app')
+    monkeypatch.setattr(D.Text,'send',lambda *a,**k:pytest.fail('No group was configured; transport must stay untouched'))
+    result=D.run_once(ota_dir,device=DEVICE,now=NOW,settings=settings)
+    notice=json.loads((ota_dir/'notification.json').read_text())
+    assert result.action == 'installed'
+    assert notice['state'] == ('pending' if settings.get('notifications') == 'Enabled' else 'disabled')
+    if settings.get('notifications') == 'Enabled': assert 'dedicated career group' in notice['error']
 
 
 def test_install_hands_devicectl_the_app_inside_the_ipa(tmp_path, monkeypatch):

@@ -28,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import questions as ask
-from runtime import HOME, CODE, Refused
+from runtime import HOME, CODE, Refused, read_json
 from workflow import Workflow
 
 WORKSPACE_ROOT = HOME                       # workspace/
@@ -526,12 +526,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "postings": len(self.store.list()), "version": "1",
                                         "questions_open": len(ask.list_q(self.qpaths, "open"))})
             if parts == ["stamp"]:
-                from runtime import read_json
                 root = self.store.dir.parent
                 workspace = root.parent
                 files = [*self.store.dir.glob('*.json'), *self.qpaths.questions.glob('*.json'),
                          *self.store.applications.rglob('*.json'), root / 'chat.json', root / 'answers.json',
-                         root / 'batch.json', root / 'ota/info.json', root / 'ota/Career.ipa', workspace / '.private/ota_token',
+                         root / 'batch.json', root / 'notifications.json', root / 'ota/notification.json',
+                         root / 'ota/info.json', root / 'ota/Career.ipa', workspace / '.private/ota_token',
                          workspace / 'profile.yml', workspace / 'settings.json', workspace / 'WRITING.md']
                 def fingerprint(paths):
                     values = []
@@ -555,6 +555,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, out)
             if parts == ["batch"]:
                 return self._json(200, self.store.workflow().batch())
+            if parts == ["notifications"]:
+                from notifications import status
+                return self._json(200, status(self.files_root))
+            if parts == ["settings"]:
+                from models import roles
+                settings = roles(read_json(self.files_root / "settings.json",{}))
+                return self._json(200,{key:settings.get(key) for key in ('drafter','reviewer')})
+            if parts == ["models"]:
+                from models import catalog
+                return self._json(200,catalog())
             if parts == ["answers"]:
                 return self._json(200, self.store.workflow().answers())
             if parts == ["questions"]:
@@ -564,7 +574,11 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["events"]:
                 return self._json(200, self.store.workflow().deliveries())
             if parts == ["chat"]:
-                return self._json(200, self.store.workflow().messages())
+                try:
+                    since = int((qs.get('since') or ['0'])[0])
+                except ValueError:
+                    return self._error(400, 'since must be a message number')
+                return self._json(200, [message for message in self.store.workflow().messages() if message['n'] > since])
             if len(parts) == 3 and parts[0] == "postings" and parts[2] == "review":
                 self.store.read(parts[1])
                 return self._json(200, self.store.workflow().review(parts[1]))
@@ -643,6 +657,33 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if parts == ["settings"]:
+            try:
+                body = self._read_body()
+                role = body.get('role')
+                if role not in ('drafter','reviewer'):
+                    return self._error(400,'Choose drafter or reviewer')
+                self.store.workflow().dispatch('save',target={'setting':role},value=json.dumps(body.get('choice')))
+                return self._json(200,{'saved':role})
+            except ask.AskError as error:
+                return self._error(error.status,str(error))
+            except Refused as error:
+                return self._json(409,{'code':error.code,'error':str(error)})
+            except (ValueError,UnicodeDecodeError) as error:
+                return self._error(400,str(error))
+        if parts == ["notifications"]:
+            try:
+                body = self._read_body()
+                if not isinstance(body.get('enabled'),bool):
+                    return self._error(400, 'enabled must be true or false')
+                self.store.workflow().dispatch('save',target={'setting':'notifications'},
+                                               value='Enabled' if body['enabled'] else 'Disabled')
+                from notifications import status
+                return self._json(200,status(self.files_root))
+            except Refused as error:
+                return self._json(409,{'code':error.code,'error':str(error)})
+            except (ValueError,UnicodeDecodeError) as error:
+                return self._error(400,str(error))
         if len(parts) == 2 and parts[0] == "answers":
             try:
                 body = self._read_body()
@@ -669,7 +710,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(error))
         if len(parts) == 3 and parts[0] == "questions" and parts[2] in ("answer", "dismiss"):
             return self._question_post(parts[1], parts[2])
-        if len(parts) != 3 or parts[0] != "postings" or parts[2] not in ("ruling", "approve-submit", "resolve-uncertain"):
+        if len(parts) != 3 or parts[0] != "postings" or parts[2] not in ("ruling", "approve-submit", "resolve-uncertain", "confirm"):
             return self._error(404, "not found")
         pid, action = parts[1], parts[2]
         try:
@@ -691,6 +732,11 @@ class Handler(BaseHTTPRequestHandler):
                 note = body.get("note")
                 note = str(note).strip()[:500] if note not in (None, "") else None
                 rec = self.store.approve_submit(pid, by, note, body.get("fill_digest"))
+            elif action == "confirm":
+                from runtime import PERSON_BY
+                if by not in PERSON_BY:
+                    raise Refused('PERSON_APPROVAL','Confirm this outcome in the app.')
+                rec = self.store.workflow().dispatch('confirm',pid,by=by)
             else:
                 rec = self.store.workflow().dispatch("resolve-uncertain", pid, by=by, reason=str(body.get("reason") or ""))
         except Refused as e:

@@ -50,13 +50,28 @@
   const belongs = el => !el.closest('footer,nav') && (!formOf(el) || formOf(el) === activeForm);
   const formKey = el => formOf(el) ? selector(formOf(el)) : null;
   const nativeUpload = el => el.type==='file' && formOf(el)===activeForm && !el.disabled && !el.parentElement.closest('[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
+  const choiceVisible = el => visible(el) || Array.from(el.labels || []).some(visible);
+  const checkboxGroup = el => {
+    if (el.type !== 'checkbox' || !el.name) return null;
+    const group = Array.from(document.querySelectorAll('input[type=checkbox]')).filter(r => r.name === el.name && r.form === el.form && !r.disabled && choiceVisible(r));
+    if (group.length < 2) return null;
+    let container = el.parentElement;
+    while (container && !group.every(r=>container.contains(r))) container = container.parentElement;
+    const label = Array.from(document.querySelectorAll('label')).find(l =>
+      [el.name,el.name.replace(/\[\]$/, '')].includes(l.htmlFor) && !group.some(r=>Array.from(r.labels || []).includes(l))) ||
+      container?.querySelector('legend,[role=heading],.field-label');
+    if (!label || !text(label)) return null;
+    const options = group.map(name);
+    if (options.some(o=>!o) || new Set(options).size !== options.length) return null;
+    return {group,label,container,options};
+  };
   const unreadable = [];
   for (const el of document.querySelectorAll('input[type=file], [role=combobox], [role=listbox], [role=checkbox], [role=switch], [role=textbox], [role=searchbox], [role=radio], [role=slider], [role=spinbutton], [contenteditable], [aria-required=true]')) {
     if (!belongs(el) || (el.hasAttribute('contenteditable') && !el.isContentEditable)) continue;
-    if ((el.type === 'file' && (el.disabled || (!visible(el) && !nativeUpload(el))) && !(el.files?.length === 1 && el.parentElement.closest('[hidden],[aria-hidden=true]'))) || (visible(el) && el.getAttribute('role') === 'combobox' && el.tagName !== 'SELECT') || (visible(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea'))) unreadable.push(name(el) || 'Unnamed widget');
+    if ((el.type === 'file' && (el.disabled || (!visible(el) && !nativeUpload(el) && !(checkboxGroup(el) && choiceVisible(el)))) && !(el.files?.length === 1 && el.parentElement.closest('[hidden],[aria-hidden=true]'))) || (visible(el) && el.getAttribute('role') === 'combobox' && el.tagName !== 'SELECT') || (visible(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea'))) unreadable.push(name(el) || 'Unnamed widget');
   }
   for (const el of document.querySelectorAll('input,select,textarea')) {
-    if (!belongs(el) || ['hidden','submit','button','reset','image','file'].includes(el.type) || visible(el)) continue;
+    if (!belongs(el) || ['hidden','submit','button','reset','image','file'].includes(el.type) || visible(el) || (checkboxGroup(el) && choiceVisible(el))) continue;
     const inactive=el.parentElement.closest('[hidden],[aria-hidden=true]');
     if (!inactive || (el.type==='checkbox' && el.checked) || el.closest('details:not([open])')) unreadable.push('Unread native field: '+name(el));
   }
@@ -67,10 +82,22 @@
   for (const el of document.querySelectorAll('iframe')) {
     if (visible(el) && !el.closest('footer') && !/recaptcha|hcaptcha|turnstile|challenge-platform/.test(el.src)) unreadable.push('Embedded application frame requires an adapter');
   }
-  const fields = [], radios = new Set();
+  const fields = [], radios = new Set(), checkboxGroups = new Set();
   for (const el of document.querySelectorAll('input, select, textarea')) {
-    if (!belongs(el) || (!visible(el) && !nativeUpload(el)) || ['hidden','submit','button','reset','image'].includes(el.type)) continue;
+    if (!belongs(el) || (!visible(el) && !nativeUpload(el) && !(checkboxGroup(el) && choiceVisible(el))) || ['hidden','submit','button','reset','image'].includes(el.type)) continue;
     const type = el.tagName === 'TEXTAREA' ? 'textarea' : el.tagName === 'SELECT' ? 'select' : el.type || 'text';
+    const multi = checkboxGroup(el);
+    if (multi) {
+      const key = formKey(el)+':'+el.name;
+      if (checkboxGroups.has(key)) continue;
+      checkboxGroups.add(key);
+      fields.push({name:text(multi.label), visible_name:text(multi.label), form:formKey(el), type:'multiselect',
+        required:multi.group.some(r=>r.required) || multi.container?.getAttribute('aria-required') === 'true' || /\*/.test(text(multi.label)),
+        value:multi.group.filter(r=>r.checked).map(name).join('; '), options:multi.options,
+        option_selectors:Object.fromEntries(multi.group.map(r=>[name(r),selector(r)])), selector:selector(el),
+        context:text(multi.label), human_only:false});
+      continue;
+    }
     if (type === 'radio') {
       const key = el.form?.id + ':' + el.name;
       if (radios.has(key)) continue;
@@ -108,12 +135,12 @@
     const visibleLabel=field.visible_name || '';
     const accessible=el.getAttribute('aria-label');
     const normalized=s=>s.toLowerCase().replace(/[\s*]+/g,' ').trim();
-    if (accessible && visibleLabel && normalized(accessible)!==normalized(visibleLabel)) unreadable.push('Visible and accessible labels disagree: '+visibleLabel);
+    if (field.type !== 'multiselect' && accessible && visibleLabel && normalized(accessible)!==normalized(visibleLabel)) unreadable.push('Visible and accessible labels disagree: '+visibleLabel);
   }
   const repeatedNames=new Set(fields.filter(field=>fields.filter(other=>other.name===field.name).length>1).map(field=>field.name));
   for (const field of fields) {
     if (repeatedNames.has(field.name) && field.section) field.name=field.section+' / '+field.name;
-    else if (field.section && !applicantSection(field.section) && field.type!=='radio') field.name=field.section+' / '+field.name;
+    else if (field.section && !applicantSection(field.section) && !['radio','multiselect'].includes(field.type)) field.name=field.section+' / '+field.name;
   }
   const visibleControlName = el => el.tagName==='INPUT' ? el.value || '' : text(el);
   const accessibleControlName = el => el.getAttribute('aria-label') ||

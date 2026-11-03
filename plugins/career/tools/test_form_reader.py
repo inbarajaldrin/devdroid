@@ -11,6 +11,48 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 
+OFFICE_GROUP = '''<h1>Application</h1><form id="application">
+<div class="field"><label for="question_1000[]">Which offices are you willing to work in? *</label>
+<div role="group" aria-required="true">
+<label for="question_1000[]_2001"><input style="opacity:0" id="question_1000[]_2001" type="checkbox" name="question_1000[]" value="2001" checked>Riverton, ZZ</label>
+<label for="question_1000[]_2002"><input style="opacity:0" id="question_1000[]_2002" type="checkbox" name="question_1000[]" value="2002">Northport, ZZ</label>
+<label for="question_1000[]_2003"><input style="opacity:0" id="question_1000[]_2003" type="checkbox" name="question_1000[]" value="2003">Eastfield, ZZ</label>
+</div></div><button type="submit">Submit application</button></form>'''
+
+
+def test_named_checkbox_group_is_one_multiselect_with_stock_ticks_and_guarded_readback(reader,tmp_path,monkeypatch):
+    from integrations import OpenCLIBrowser
+    from runtime import write_json
+    entry=tmp_path/'sign-in.mjs';entry.write_text('// fake public entrance')
+    monkeypatch.setenv('SIGN_IN_SCRIPT',str(entry))
+    page=reader(OFFICE_GROUP)
+    assert not page['unreadable'],page
+    field=page['fields'][0]
+    assert field['type']=='multiselect' and field['required'] and not field['human_only']
+    assert field['options']==['Riverton, ZZ','Northport, ZZ','Eastfield, ZZ']
+    assert field['value']=='Riverton, ZZ'
+    write_json(tmp_path/'settings.json',{'live_browser_writes':'Enabled','account':'synthetic'})
+    browser=OpenCLIBrowser({'live_browser_writes':'Enabled','account':'synthetic'},root=tmp_path,runner=reader.runner)
+    browser.open(reader.url,'synthetic','example','owned-group')
+    browser.fill(field['name'],'Northport, ZZ; Eastfield, ZZ','multiselect')
+    after=browser.read()
+    assert after['fields'][0]['value']=='Northport, ZZ; Eastfield, ZZ'
+    row={**after['fields'][0],'human_completed':False,'missing':False}
+    assert browser.preflight_submit('Submit application',approved=([row],None,after['url'],after))['career_preflight']
+    reader.command('eval',"document.querySelectorAll('input')[0].checked=true;true")
+    with pytest.raises(Exception): browser.preflight_submit('Submit application',approved=([row],None,after['url'],after))
+
+
+def test_checkbox_groups_cannot_disguise_terms_or_standalone_consent(reader):
+    from integrations import OpenCLIBrowser
+    from runtime import Refused
+    page=reader(OFFICE_GROUP.replace('Which offices are you willing to work in?','I agree to the terms and consent to data processing'))
+    with pytest.raises(Refused,match='person'): OpenCLIBrowser._safe(page)
+    page=reader('<h1>Application</h1><form><label><input type="checkbox" required>I agree to the terms</label><button>Submit application</button></form>')
+    assert page['fields'][0]['type']=='checkbox'
+    with pytest.raises(Refused): OpenCLIBrowser._safe(page)
+
+
 @pytest.fixture(scope='module')
 def reader(tmp_path_factory):
     chrome=os.environ.get('CAREER_TEST_CHROME');package=os.environ.get('CAREER_TEST_OPENCLI')

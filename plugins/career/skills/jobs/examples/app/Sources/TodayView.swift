@@ -29,9 +29,12 @@ struct TodayView: View {
                         }
                     } else { Text("No batch. Ask your agent for the next batch.").foregroundStyle(.secondary) }
                     if !batch.missing.isEmpty { Text("Missing postings: "+batch.missing.joined(separator:", ")).foregroundStyle(.orange) }
-                } else if case .failed(let message) = store.batchState { Text(message).foregroundStyle(.red) }
+                } else if case .failed(let message) = store.batchState { Text(message).foregroundStyle(.red);Button("Retry") { Task { await store.refreshBatch() } } }
                 else { ProgressView("Loading the batch…") }
+                if let refreshed = store.lastRefreshed { Text("Updated \(refreshed,style:.time) · pull to refresh").font(.caption).foregroundStyle(.secondary) }
             }
+            .chatButton()
+            .listStyle(.insetGrouped)
             .navigationTitle("Today")
             .navigationDestination(for:String.self) { id in DetailView(id:id) }
             .refreshable { await store.refresh();await store.refreshBatch() }
@@ -42,11 +45,19 @@ struct TodayView: View {
     private func row(_ item: Batch.Item) -> some View {
         HStack {
             NavigationLink(value:item.record.id) {
+                HStack(alignment:.top,spacing:10) {
+                CompanyLogoView(logo:item.record.logo,company:item.record.company,size:28,cornerRadius:6)
                 VStack(alignment:.leading,spacing:6) {
                     Text(item.record.title).font(.headline)
                     Text(item.record.company)
-                    if let why = item.why { Text(why).font(.subheadline).foregroundStyle(.secondary) }
+                    if let url = item.record.website { WebsiteLink(url:url) }
+                    if let pay = item.record.posting?.payNormalized { PayChip(pay:pay) }
+                    let dates = PostingDates(item.record)
+                    if let chip = dates.rowChip { DateChip(text:chip,level:dates.level) }
+                    FitBadge(fit:item.record.fit)
+                    if let why = item.why { Text("Why: "+why).font(.subheadline).foregroundStyle(.secondary) }
                     Text(item.record.status).font(.caption).foregroundStyle(.secondary)
+                }
                 }
             }.accessibilityIdentifier("today.row.\(item.record.id)")
             CopyRefButton(text:item.record.ref)
@@ -69,9 +80,12 @@ struct ReviewActionSections: View {
                                 VStack(alignment:.leading) {
                                     Text(posting.title)
                                     Text(posting.company).font(.subheadline)
+                                    if let url = posting.website { WebsiteLink(url:url) }
+                                    if let pay = posting.posting?.payNormalized { PayChip(pay:pay) }
                                     Text(posting.reviewSummary?.why ?? "").font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth:.infinity,alignment:.leading)
                             }.buttonStyle(.plain)
+                            CopyRefButton(text:posting.ref)
                             if action == "submit" {
                                 Button("Approve submit") { store.openPreview(posting.id,approve:true) }.buttonStyle(.bordered)
                             }

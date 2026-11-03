@@ -57,11 +57,17 @@ struct APIClient {
     var answerQuestion: @Sendable (_ id: String, _ answer: String?, _ note: String?) async throws -> Question
     /// `POST /questions/<id>/dismiss`.
     var dismissQuestion: @Sendable (_ id: String) async throws -> Question
+    var confirmOutcome: @Sendable (String) async throws -> Posting
     var resolveUncertain: @Sendable (_ id: String, _ reason: String) async throws -> Posting
     var reviewBoxes: @Sendable (_ id: String) async throws -> BoxReview
     var changeBox: @Sendable (_ id: String, _ name: String, _ decision: String, _ value: String) async throws -> BoxReview
     var savedAnswers: @Sendable () async throws -> [SavedAnswer]
     var changeSavedAnswer: @Sendable (_ id: String, _ value: String) async throws -> SavedAnswer
+    var notifications: @Sendable () async throws -> NotificationStatus
+    var setNotifications: @Sendable (Bool) async throws -> NotificationStatus
+    var roleSettings: @Sendable () async throws -> RoleSettings
+    var modelChoices: @Sendable () async throws -> ModelCatalog
+    var saveRole: @Sendable (String,ModelOption) async throws -> Void
     var chatMessages: @Sendable () async throws -> [ChatMessage]
     var sendChat: @Sendable (_ text: String, _ postingId: String?) async throws -> ChatMessage
 
@@ -256,6 +262,7 @@ extension APIClient {
             dismissQuestion: { id in
                 try decode(Question.self, try await send(try request("questions/\(id)/dismiss", method: "POST", body: ["by": "phone"])))
             },
+            confirmOutcome: { id in try decode(Posting.self,try await send(try request("postings/\(id)/confirm",method:"POST",body:["by":"phone"]))) },
             resolveUncertain: { id, reason in
                 try decode(Posting.self, try await send(try request("postings/\(id)/resolve-uncertain", method: "POST", body: ["reason": reason, "by": "phone"])))
             },
@@ -270,6 +277,11 @@ extension APIClient {
             changeSavedAnswer: { id, value in
                 try decode(SavedAnswer.self, try await send(try request("answers/\(id)", method:"POST", body:["value":value,"by":"phone"])))
             },
+            notifications: { try decode(NotificationStatus.self,try await send(try request("notifications"))) },
+            setNotifications: { enabled in try decode(NotificationStatus.self,try await send(try request("notifications",method:"POST",body:["enabled":enabled]))) },
+            roleSettings: { try decode(RoleSettings.self,try await send(try request("settings"))) },
+            modelChoices: { try decode(ModelCatalog.self,try await send(try request("models"))) },
+            saveRole: { role,choice in _ = try await send(try request("settings",method:"POST",body:["role":role,"choice":["agent":choice.agent,"model":choice.model]])) },
             chatMessages: { try decode([ChatMessage].self, try await send(try request("chat"))) },
             sendChat: { text, postingId in
                 try decode(ChatMessage.self, try await send(try request("chat", method: "POST", body: ["text": text, "posting_id": postingId, "by": "phone"])))

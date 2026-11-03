@@ -5,13 +5,13 @@ struct DetailView: View {
     @Environment(AppStore.self) private var store
     let id: String
 
+    @State private var confirmingOutcome = false
     @State private var sheet: RulingSheet?
     @State private var showPostingText = true
     @State private var showMoreCompany = false
     @State private var pager: PagerSelection?
     @State private var preview: PreviewItem?
     @State private var downloading: String?
-    @State private var review: ApplicationReview?
     @State private var fullScreen: PreviewItem?
     @State private var resolveUncertain = false
     @State private var resolutionReason = ""
@@ -33,12 +33,9 @@ struct DetailView: View {
                 if (p.coordinationPending ?? 0) > 0 {
                     Text("Saved; delivery to your agent is pending. Ask your agent to inspect career.py events and read this application.").font(.footnote).foregroundStyle(.orange)
                 }
-                if let application = p.application { ApplicationTimelineCard(application: application) }
-                Button { store.openPreview(p.id) } label: { Label(["applied","interview","offer","rejected","closed"].contains(p.status) ? "What was sent" : "Application preview", systemImage:"doc.text") }
+                if let application = p.application { ApplicationTimelineCard(application: application,postingId:p.id) }
                 if Self.showsReview(p) {
-                    ApplicationReviewCard(posting: p, review: review) { rel, title in
-                        Task { await openFullScreen(rel, title: title) }
-                    }
+                    ApplicationLinkCard(posting:p)
                 }
                 if !p.images.isEmpty {
                     ImageStrip(images: p.images) { pager = PagerSelection(images: p.images, start: $0) }
@@ -46,10 +43,7 @@ struct DetailView: View {
                 if let s = p.summaryAi { summaryCard(s) } else { pendingCard("Summary not generated yet") }
                 postingCard(p)
                 if let c = p.companyInfo { companyCard(c, company: p.company) } else { pendingCard("Company research not generated yet") }
-                Group {
-                    materialsCard(p)
-                    NavigationLink("Comment on this application") { ChatView(postingID: p.id) }
-                }
+                materialsCard(p)
                 if let h = p.history, !h.isEmpty { historyCard(h) }
             }
             .padding(.horizontal, 16)
@@ -73,6 +67,7 @@ struct DetailView: View {
                 .accessibilityIdentifier("detail.title")
             }
         }
+        .chatButton()
         .safeAreaInset(edge: .bottom) { rulingBar(p) }
         .sheet(item: $sheet) { which in
             RulingReasonSheet(kind: which) { reason in
@@ -82,11 +77,6 @@ struct DetailView: View {
         }
         .sheet(item: $preview) { item in QuickLookSheet(url: item.url, title: item.title) }
         .fullScreenCover(item: $fullScreen) { item in QuickLookSheet(url: item.url, title: item.title) }
-        // Reload the review whenever the record moves (ready → approved → applied) or points at a new fill.
-        .task(id: Self.reviewKey(p)) {
-            guard Self.showsReview(p) else { review = nil; return }
-            review = await ApplicationReview.load(p, store: store)
-        }
         .fullScreenCover(item: $pager) { sel in ImagePager(images: sel.images, selection: sel.start) }
     }
 
@@ -106,7 +96,7 @@ struct DetailView: View {
             CopyRefButton(text:p.ref)
             if let pay = p.posting?.payNormalized {
                 Text(pay.label).font(.subheadline.weight(.semibold))
-                Text("Conversions assume 40 hours/week and 52 weeks/year.").font(.caption).foregroundStyle(.secondary)
+                Text("Posting says: "+(p.posting?.pay ?? "Conversions assume 40 hours/week and 52 weeks/year.")).font(.caption).foregroundStyle(.secondary)
             } else if let pay = p.posting?.pay { Text(pay) }
             dateLine(PostingDates(p))
             if let line = Self.variantsLine(p.variants ?? []) {
@@ -205,6 +195,7 @@ struct DetailView: View {
         Card {
             AILabel(text: c.label ?? "AI-researched")
                 .accessibilityIdentifier("detail.aiLabel.company")
+            if let url = c.website.flatMap({URL(string:$0)}), ["http","https"].contains(url.scheme ?? "") { WebsiteLink(url:url) }
             if let t = c.whatTheyDo { Text(t).font(.callout).fixedSize(horizontal: false, vertical: true) }
             if let t = c.roboticsWork { Text(t).font(.callout).fixedSize(horizontal: false, vertical: true) }
             let facts = [c.hq.map { "HQ \($0)" }, c.size.map { "size \($0)" }, c.ats.map { "ATS \($0)" }].compactMap { $0 }
@@ -289,13 +280,14 @@ struct DetailView: View {
                         }
                         if let pay = b.pay { SectionHead(text: "Pay"); Text(pay).font(.callout) }
                         if let f = b.fetchedAt { Text("fetched \(f)").font(.caption2).foregroundStyle(.tertiary) }
+                        if let text = p.url, let url = URL(string:text) { Link("Open the original posting",destination:url) }
                     } else {
                         Text("Posting text not fetched yet.").font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.top, 8)
             } label: {
-                Label("Posting text (from the company site)", systemImage: "doc.plaintext")
+                Label("Job description", systemImage: "doc.plaintext")
                     .font(.subheadline.weight(.semibold))
             }
             .accessibilityIdentifier("detail.postingText")
@@ -366,6 +358,10 @@ struct DetailView: View {
                 case "submission_unconfirmed":
                     VStack {
                         Text("Sending is unconfirmed. Inspect the existing tab.").foregroundStyle(.orange)
+        Button("Confirm applied") { confirmingOutcome = true }
+            .confirmationDialog("Confirm this application was sent?",isPresented:$confirmingOutcome) {
+                Button("Confirm applied") { Task { await store.confirmOutcome(p.id) } }
+            } message: { Text("Only after you submit it yourself. Your agent verifies positive confirmation in the existing tab and never presses Submit here.") }
                         Button("Release uncertain form") { resolveUncertain = true }
                             .alert("Release the uncertain form?", isPresented: $resolveUncertain) {
                                 TextField("What did you verify?", text: $resolutionReason)

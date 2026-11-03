@@ -425,7 +425,7 @@ def test_m15_installer_consumes_manifest_and_stops_on_refusal(tmp_path, monkeypa
     monkeypatch.setattr(dependencies, 'script', lambda *args: (_ for _ in ()).throw(Refused('DEPENDENCY_MISSING','fake missing')))
     calls=[]
     installed=install(marketplace='local-test', runner=lambda argv:calls.append(argv))
-    assert len(installed)==4 and [c[3] for c in calls] == ['sign-in@local-test','text@local-test','session-tools@devdroid','docs@devdroid']
+    assert len(installed)==3 and [c[3] for c in calls] == ['sign-in@local-test','session-tools@devdroid','docs@devdroid']
     calls.clear()
     def refuse(argv):
         calls.append(argv);raise Refused('DEPENDENCY_REFUSED','fake installer refused')
@@ -541,7 +541,7 @@ def test_low_pair_tailnet_uses_discovered_address_without_activating_anything(mo
 
 
 def test_low_missing_text_reports_failure_after_saving_question(system, monkeypatch,capsys):
-    monkeypatch.setattr(questions,'notify',lambda text:(_ for _ in ()).throw(Refused('DEPENDENCY_MISSING','fake missing')))
+    monkeypatch.setattr(questions,'notify',lambda text, **kwargs:(_ for _ in ()).throw(Refused('DEPENDENCY_MISSING','fake missing')))
     args=['--questions',str(paths(system).questions),'--postings',str(paths(system).postings),'--profile',str(paths(system).profile),
           'add','--topic','other','--title','Saved question','--question','Which?']
     assert questions.main(args)!=0
@@ -612,7 +612,7 @@ def test_new_installer_reuses_documented_installed_dependency_fallbacks(tmp_path
         path=tmp_path/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('# fake entrance')
     calls=[]
     result=dependencies.install(marketplace='local-test',runner=lambda argv:calls.append(argv))
-    assert len(result)==4 and all(item['state']=='available' for item in result) and not calls
+    assert len(result)==3 and all(item['state']=='available' for item in result) and not calls
 
 
 

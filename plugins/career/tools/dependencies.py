@@ -22,7 +22,7 @@ def install(*, marketplace=None, runner=run):
             path = None
         market = entry.get('marketplace') or marketplace
         if path is None and not market:
-            raise Refused('DEPENDENCY_CATALOG', 'Register a catalog containing sign-in and text, then supply --marketplace. Nothing was installed.')
+            raise Refused('DEPENDENCY_CATALOG', 'Register a catalog containing the required plugins, then supply --marketplace. Nothing was installed.')
         resolved.append((entry, path, market))
     for entry, path, market in resolved:
         if path is None:
@@ -33,7 +33,7 @@ def install(*, marketplace=None, runner=run):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--marketplace', help='Registered catalog containing incubation-local sign-in and text')
+    parser.add_argument('--marketplace', help='Registered catalog containing the required plugins')
     try:
         print(json.dumps(install(marketplace=parser.parse_args().marketplace), indent=2))
     except Refused as error:

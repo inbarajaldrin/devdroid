@@ -31,10 +31,15 @@ def prepare(root, platform=sys.platform):
         (root / "data" / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     (root / ".private").mkdir(exist_ok=True, mode=0o700)
     if not (root / "settings.json").exists():
-        write_json(root / "settings.json", {"agent": "codex", "review_min_words": 25,
+        write_json(root / "settings.json", {"drafter": None, "reviewer": None, "review_min_words": 25,
             "resume_mode": "one resume", "live_browser_writes": "Disabled",
             "scheduled_scans": "Enabled", "application_assistance": "Enabled",
-            "notifications": "Enabled", "recipes": "Enabled", "remote_access": "Local only"})
+            "notifications": None, "recipes": "Enabled", "remote_access": "Local only"})
+    from models import roles
+    from runtime import read_json
+    current = read_json(root / 'settings.json',{})
+    if 'agent' in current:
+        write_json(root / 'settings.json',roles(current))
     if not (root / "companies.yml").exists():
         write_text(root / "companies.yml", "companies: []\ntitle_filter: {}\nlocation_filter: {}\n")
     if not (root / "data/pipeline.md").exists():
@@ -98,7 +103,7 @@ def prepare(root, platform=sys.platform):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--marketplace", help="Registered catalog containing sign-in and text")
+    parser.add_argument("--marketplace", help="Registered catalog containing the required plugins")
     args = parser.parse_args()
     from dependencies import install
     install(marketplace=args.marketplace)

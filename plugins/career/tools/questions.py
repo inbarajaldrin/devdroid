@@ -740,9 +740,21 @@ def _effect(paths: Paths, q: dict) -> str:
             if key not in choices:
                 raise AskError("unknown setup choice")
             value = ans
+            if key == "notifications":
+                from notifications import configure
+                configure(root, value, name=to.get('group_name') or 'Career updates')
+                return "WhatsApp notification choice saved; see the app for group status"
             if choices[key] and value not in choices[key]:
                 if key != "review_min_words":
                     raise AskError("Choose one of the explained setup options.")
+            if key in ('drafter','reviewer'):
+                from models import available, choice
+                try:
+                    value = choice(json.loads(ans))
+                    if value['model'] not in [item['model'] for item in available(value['agent'])]:
+                        raise AskError('Choose a model reported by the installed CLI.')
+                except (ValueError,Refused) as error:
+                    raise AskError(str(error)) from error
             if key == "coordinator":
                 try:
                     value = json.loads(ans)
@@ -757,7 +769,8 @@ def _effect(paths: Paths, q: dict) -> str:
                     raise AskError("Choose a positive word count.") from error
                 if value < 1:
                     raise AskError("Choose a positive word count.")
-            settings = read_json(root / "settings.json", {})
+            from models import roles
+            settings = roles(read_json(root / "settings.json", {}))
             settings[key] = value
             write_json(root / "settings.json", settings)
             return key + " saved"
@@ -1206,10 +1219,11 @@ def set_profile_value(text: str, key: str, value: str | None, note: str = "answe
 
 # ── WhatsApp ─────────────────────────────────────────────────────────
 
-def notify(text: str) -> bool:
-    """Send a notification through the installed /text entrance; missing setup refuses."""
-    Text().send(text)
-    return True
+def notify(text: str, *, root=HOME) -> bool:
+    """Use the same local outbox and explicit group as every other career message."""
+    from workflow import Workflow
+    row = Workflow(root).receipt(text)
+    return row['state'] in ('sent', 'disabled', 'awaiting setup choice')
 
 
 def app_link(qid: str | None = None) -> str:
@@ -1247,7 +1261,7 @@ def cmd_add(args) -> int:
             posting_id=args.posting, context=ctx, applies_to=applies, by=args.by, command=_command_arg(args))
     print(q["id"])
     if not args.quiet:
-        notify(f"{q['title']} — answer in the app: {app_link(q['id'])}")
+        notify(f"{q['title']} — answer in the app: {app_link(q['id'])}", root=_paths(args).profile.parent)
     return 0
 
 
@@ -1335,7 +1349,7 @@ def cmd_ping(args) -> int:
     n = len(list_q(_paths(args), "open"))
     text = f"{n} question{'s' if n != 1 else ''} waiting in the app: {app_link()}"
     print(text)
-    return 0 if (n == 0 or notify(text)) else 1
+    return 0 if (n == 0 or notify(text, root=_paths(args).profile.parent)) else 1
 
 
 def cmd_pending(args) -> int:

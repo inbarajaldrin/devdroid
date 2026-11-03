@@ -126,7 +126,8 @@ class Text:
         self.messages = []
         self.offline = False
 
-    def send(self, text):
+    def send(self, text, *, group=None):
+        assert group == "synthetic-career@g.us"
         if self.offline:
             raise Refused("OFFLINE", "The text dependency is offline.")
         self.messages.append(text)
@@ -142,7 +143,7 @@ def system(tmp_path):
     write_json(tmp_path / "settings.json", {"resume": str(tmp_path / "resume.txt"),
         "resume_pdf": str(tmp_path / "resume.pdf"), "account": "demo", "resume_mode": "one resume", "review_min_words": 25})
     settings = read_json(tmp_path / "settings.json")
-    settings.update(application_assistance="Enabled", notifications="Enabled", recipes="Enabled")
+    settings.update(application_assistance="Enabled", notifications="Enabled", notification_group={"id":"synthetic-career@g.us","name":"Career updates"}, recipes="Enabled")
     write_json(tmp_path / "settings.json", settings)
     browser, agents, text = Browser(), Agents(), Text()
     workflow = Workflow(tmp_path, browser=browser, agents=agents, text=text)
@@ -379,10 +380,11 @@ def test_question_and_text_delivery_use_documented_dependencies(system, tmp_path
     agents = integrations.Agents({"coordinator": {"agent": "codex", "session": "demo-thread"}})
     agents.message("Literal $HOME `text`\nnext line")
     assert "--codex" in calls[0] and "--no-wait" in calls[0]
-    assert integrations.Text().send("Question ready")["id"] == "fake-publication"
-    assert calls[1][2:4] == ["send", "me"]
+    monkeypatch.setattr(integrations.Text,"check_group",lambda self,group:{"ok":True})
+    assert integrations.Text().send("Question ready", group="synthetic-career@g.us")["id"] == "fake-publication"
+    assert calls[1][2:4] == ["send", "synthetic-career@g.us"]
     monkeypatch.setattr(integrations, "run", lambda *args, **kwargs: '{"ok":true,"held":true,"draftId":"fake"}')
-    with pytest.raises(Refused): integrations.Text().send("Held")
+    with pytest.raises(Refused): integrations.Text().send("Held", group="synthetic-career@g.us")
 
 
 def test_linux_and_mac_setup_only_stage_services_and_catch_up(tmp_path):

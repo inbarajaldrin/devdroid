@@ -20,7 +20,7 @@ SETTING_OPTIONS = {
     "resume_mode": ("one resume", "tailored per application"),
     "review_min_words": None,
     "account": None, "bridge_site": None, "coordinator": None,
-    "resume": None, "resume_pdf": None, "agent": ("codex", "claude"),
+    "resume": None, "resume_pdf": None, "drafter": None, "reviewer": None,
     "scheduled_scans": ("Enabled", "Disabled"),
     "notifications": ("Enabled", "Disabled"),
     "recipes": ("Enabled", "Disabled"),

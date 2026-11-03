@@ -56,6 +56,7 @@ struct InboxView: View {
                 ReviewActionSections()
                 jobsContent
             }
+            .chatButton()
             .listStyle(.insetGrouped)
             .overlay { emptyState }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
@@ -86,7 +87,7 @@ struct InboxView: View {
         if !urgent.isEmpty {
             Section {
                 ForEach(urgent, id: \.0.id) { p, dates in
-                    NavigationLink(value: p.id) { ActSoonRow(posting: p, dates: dates) }
+                    NavigationLink(value: p.id) { ActSoonRow(posting: p, dates: dates).withCopyRef(p.ref) }
                         .accessibilityIdentifier("inbox.actSoon.\(p.id)")
                 }
             } header: {
@@ -104,7 +105,7 @@ struct InboxView: View {
                     if open {
                         ForEach(group.rows) { p in
                             NavigationLink(value: p.id) {
-                                PostingRow(posting: p)
+                                PostingRow(posting: p).withCopyRef(p.ref)
                                     .padding(.leading, CompanyGroupHeader.rowIndent)
                             }
                             .listRowSeparator(.hidden)
@@ -211,6 +212,8 @@ struct PostingRow: View {
             // Badges never compress; when the row is too narrow (accessibility sizes) they wrap as whole chips.
             FlowLayout(spacing: 6) {
                 if let chip { DateChip(text: chip, level: dates.level) }
+                if let pay = posting.posting?.payNormalized { PayChip(pay:pay) }
+                if let url = posting.website { WebsiteLink(url:url) }
                 FitBadge(fit: posting.fit)
                     .lineLimit(1)
                     .fixedSize()
@@ -337,9 +340,11 @@ struct ActSoonRow: View {
                     .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 let layout = typeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                    : AnyLayout(HStackLayout(spacing: 8))
+                    : AnyLayout(FlowLayout(spacing: 8))
                 layout {
                     DateChip(text: dates.actSoonChip, level: dates.level)
+                    if let pay = posting.posting?.payNormalized { PayChip(pay:pay) }
+                    if let url = posting.website { WebsiteLink(url:url) }
                     Text(posting.company)
                         .font(.caption)
                         .foregroundStyle(.secondary)
