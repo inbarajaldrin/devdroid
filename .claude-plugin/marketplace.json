@@ -66,6 +66,13 @@
         "live-fetch"
       ],
       "version": "0.1.0"
+    },
+    {
+      "name": "text",
+      "source": "./plugins/text",
+      "description": "Talk with your agents and other people over WhatsApp, with per-chat rules and agents. Depends on session-tools /ask.",
+      "category": "productivity",
+      "version": "0.1.0"
     }
   ]
 }
