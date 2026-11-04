@@ -9,7 +9,9 @@ function mediaInfo(c) {
 }
 function unwrap(m) {
   for (let i = 0; i < 6; i++) {
-    const next = m?.ephemeralMessage?.message || m?.viewOnceMessage?.message || m?.viewOnceMessageV2?.message || m?.documentWithCaptionMessage?.message;
+    // An edited message carries its new text inside the edit; read that, so an edit can add a wake word.
+    const next = m?.ephemeralMessage?.message || m?.viewOnceMessage?.message || m?.viewOnceMessageV2?.message || m?.documentWithCaptionMessage?.message ||
+      m?.editedMessage?.message || m?.protocolMessage?.editedMessage;
     if (!next) break; m = next;
   }
   return m || {};

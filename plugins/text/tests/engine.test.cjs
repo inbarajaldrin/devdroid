@@ -222,3 +222,10 @@ test('group-create starts the group with the owner\'s reading account',async t=>
   await f.engine.request({cmd:'group-create',subject:'Paper'});
   assert.deepEqual(made,[[f.config.ownerChat]]);
 });
+test('a wake word counts anywhere in the message, as a whole word',async t=>{
+  const f=fixture(t,{answerMode:'answer',allow:[]});
+  for (const text of ['can you find the link @ai','@ai: find it','find it @ai.']) {await f.receive({senders:['owner@lid'],text});}
+  const before=f.asks.length;
+  for (const text of ['write to email@ai.com','tell @aim about it','no wake word here']) await f.receive({senders:['owner@lid'],text});
+  assert.equal(before,3);assert.equal(f.asks.length,3);
+});

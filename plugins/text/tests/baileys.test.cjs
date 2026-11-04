@@ -166,3 +166,10 @@ test('received files larger than 25 MB are saved, streamed to disk',async t=>{
   f.handlers['messages.upsert']({messages:[raw]});await new Promise(r=>setImmediate(r));
   const file=await f.wa.download(f.delivered.at(-1));assert.equal(fs.statSync(file).size,26*1024*1024);
 });
+test('an edited message is read with its new text, so an edit can add a wake word',()=>{
+  const {normalize}=require('../engine/lib/normalize.cjs');
+  const edit={key:{id:'edit-1',remoteJid:'project@g.us',participant:'friend@lid'},message:{protocolMessage:{type:14,key:{id:'orig'},editedMessage:{conversation:'find the link @ai'}}}};
+  assert.equal(normalize(edit,[]).text,'find the link @ai');
+  const wrapped={key:{id:'edit-2',remoteJid:'project@g.us'},message:{editedMessage:{message:{protocolMessage:{type:14,editedMessage:{extendedTextMessage:{text:'@ai again'}}}}}}};
+  assert.equal(normalize(wrapped,[]).text,'@ai again');
+});

@@ -134,7 +134,9 @@ function match(bundle, m, config, now = Date.now()) {
       if (new RegExp(`(?:^|\\s)@${name}(?=$|\\s|[,:!?])`, 'i').test(text)) { target = t; trigger = `@${name}`; break; }
     }
     const t = rule.triggers || {};
-    if (!target && (t.keywords || []).some(k => text.toLowerCase().startsWith(k.toLowerCase()) && (text.length === k.length || /\s|[,:!?]/.test(text[k.length])))) trigger = 'keyword';
+    // A wake word counts anywhere in the message, as a whole word ("fix this @ai", "@ai: fix this").
+    const word = k => new RegExp(`(?:^|\\s)${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s|[,.:;!?])`, 'i');
+    if (!target && (t.keywords || []).some(k => word(k).test(text))) trigger = 'keyword';
     if (!target && !trigger && t.mention && (m.mentionsOwn || (m.mentions || []).some(j => (config.linkedJids || []).map(bare).includes(bare(j))))) trigger = 'mention';
     const ordinaryOwnDM=own && m.fromMe && !m.chat.endsWith('@g.us') && m.chat!==config.ownerChat;
     if (!target && !trigger && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
