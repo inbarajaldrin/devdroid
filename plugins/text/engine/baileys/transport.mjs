@@ -33,6 +33,7 @@ export async function transport({ directory, config, login = false, phone, onMes
   }
   const contactsFile = path.join(directory, 'contacts.json');
   const contacts = store.read(contactsFile, {}), groups = new Map();
+  const INBOUND_MEDIA_LIMIT = 2 * 1024 * 1024 * 1024;
   const GROUP_LIST_TTL = 5 * 60 * 1000; let groupsFetchedAt = 0;
   const linked = [];
   function requireReady() {
@@ -188,7 +189,8 @@ export async function transport({ directory, config, login = false, phone, onMes
       const file = path.join(dir, `${key}.${message.media?.extension || 'bin'}`),part=file+'.'+randomUUID()+'.part';
       if (fs.existsSync(file)) return file;
       let size = 0;
-      const cap = new Transform({ transform(chunk, _enc, done) { size += chunk.length; done(size > 25 * 1024 * 1024 ? new Error('media exceeds 25 MB') : null, chunk); } });
+      // Received media streams to disk, so the cap is WhatsApp's own 2 GB document limit.
+      const cap = new Transform({ transform(chunk, _enc, done) { size += chunk.length; done(size > INBOUND_MEDIA_LIMIT ? new Error('media exceeds 2 GB') : null, chunk); } });
       try {
         const revive=value=>{if(Array.isArray(value))return value.map(revive);if(!value || typeof value!=='object' || Buffer.isBuffer(value))return value;return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,typeof v==='string'&&['mediaKey','fileSha256','fileEncSha256','thumbnailSha256','thumbnailEncSha256'].includes(k)?Buffer.from(v,'base64'):revive(v)]));};
         const source = await downloadMediaMessage(revive(message.raw), 'stream', {}, { logger: pino({ level: 'silent' }), reuploadRequest: raw=>sock.updateMediaMessage(raw) });

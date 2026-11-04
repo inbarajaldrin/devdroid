@@ -534,7 +534,7 @@ class Engine {
       f.notice = 'uncertain'; this.save();
       submitted = true;
       const instructions = f.status === 'released-uncertain' ? 'This release was consumed. Inspect acceptance with doctor and failure-resolve; discard '+f.id+' clears it.' :
-        (f.acceptance === 'unknown' ? 'Acceptance is unknown. Inspect it and record failure-resolve before resend. ' : '') + 'Fix /text, then reply resend '+f.id+' to try this held message once, or discard '+f.id+'.';
+        (f.acceptance === 'unknown' ? 'Acceptance is unknown. Inspect it and record failure-resolve before resend. ' : '') + 'Held until the cause is fixed; the agent that fixes it sends it again. You can still reply resend '+f.id+' or discard '+f.id+'.';
       await this.post(this.noticeChat(), this.config.aiPrefix + 'Delivery failed (' + f.error.code + '): ' + f.error.message +
         '\nHeld message:\n' + f.message + '\n\n' + instructions, null, null, null, null, f.noticeMessageId, f.id, false, true);
       f.notice = 'sent'; this.save();

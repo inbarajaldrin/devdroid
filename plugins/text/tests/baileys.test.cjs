@@ -159,3 +159,10 @@ test('a new group holds the account the owner reads and never lists the sending 
   await f.wa.createGroup('paper',['reader@s.whatsapp.net','100@s.whatsapp.net','200@lid']);
   assert.deepEqual(calls,[['reader@s.whatsapp.net']]);
 });
+test('received files larger than 25 MB are saved, streamed to disk',async t=>{
+  const f=await fixture(t);const chunk=Buffer.alloc(1024*1024,1);
+  f.deps.download=async()=>Readable.from((function*(){for(let i=0;i<26;i++)yield chunk;})());
+  const raw={key:{id:'big',remoteJid:'project@g.us',participant:'friend@lid'},message:{documentMessage:{fileName:'model.zip'}}};
+  f.handlers['messages.upsert']({messages:[raw]});await new Promise(r=>setImmediate(r));
+  const file=await f.wa.download(f.delivered.at(-1));assert.equal(fs.statSync(file).size,26*1024*1024);
+});
