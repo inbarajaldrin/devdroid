@@ -189,8 +189,16 @@ class Engine {
     return !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || this.state.deliveries[seen.id]?.status==='failed' || !!compactedAt && compactedAt>seen.ts || Date.now()-seen.ts>BRIEFING_MS;
   }
   // The engine's own notices and approvals go to the notice chat the person chose (a private group), else their own chat.
-  noticeChat() { return this.config.noticeChat || this.config.ownerChat; }
-  ownerSpace(chat) { return chat === this.config.ownerChat || chat === this.noticeChat(); }
+  // Notices about the owner's own private group stay in that group; going to the owner separately is for chats
+  // where agents deal with other people. Everything else uses the chosen notice chat.
+  // A draft never goes to the chat it drafts for, and unreadable rules fall back to the notice chat.
+  privateChat(chat) { try { return !!(chat && this.rules().rules.find(r => r.chat === chat)?.private); } catch { return false; } }
+  noticeChat(chat) { return this.privateChat(chat) ? chat : this.config.noticeChat || this.config.ownerChat; }
+  ownerSpace(chat) { return chat === this.config.ownerChat || chat === this.noticeChat() || this.privateChat(chat); }
+  failureChat(f) {
+    if (f.chat) return f.chat;
+    try { const held = JSON.parse(fs.readFileSync(f.file, 'utf8')); return held.operation?.args?.[0] || held.message?.chat || null; } catch { return null; }
+  }
   label(chat) { return this.rules().rules.find(r => r.chat === chat)?.label || (chat === this.config.ownerChat ? 'your own chat' : 'a WhatsApp chat'); }
   canonical(chat, aliases = []) {
     const all = new Set([chat, ...(aliases || []), this.state.aliases[chat]].filter(Boolean));
@@ -542,7 +550,7 @@ class Engine {
       submitted = true;
       const instructions = f.status === 'released-uncertain' ? 'This release was consumed. Inspect acceptance with doctor and failure-resolve; discard '+f.id+' clears it.' :
         (f.acceptance === 'unknown' ? 'Acceptance is unknown. Inspect it and record failure-resolve before resend. ' : '') + 'Held until the cause is fixed; the agent that fixes it sends it again. You can still reply resend '+f.id+' or discard '+f.id+'.';
-      await this.post(this.noticeChat(), this.config.aiPrefix + 'Delivery failed (' + f.error.code + '): ' + f.error.message +
+      await this.post(this.noticeChat(this.failureChat(f)), this.config.aiPrefix + 'Delivery failed (' + f.error.code + '): ' + f.error.message +
         '\nHeld message:\n' + f.message + '\n\n' + instructions, null, null, null, null, f.noticeMessageId, f.id, false, true);
       f.notice = 'sent'; this.save();
     } catch (e) {
@@ -925,7 +933,7 @@ class Engine {
       } else await this.dispatch(d);
       if(d.mode==='listen' && !d.listenNotice){
         const key='listen:'+m.chat;
-        if(this.now()-(this.state.hints[key] || 0)>=60000){this.state.hints[key]=this.now();this.save();await this.post(this.noticeChat(),this.config.aiPrefix+'Listening in '+this.label(m.chat)+':\n'+m.text+'\n\nSay reply '+d.id+' for a private answer. Further messages are retained quietly; ask /text for listening messages.',null,null,null,null,null,d.id);}d.listenNotice=true;this.save();
+        if(this.now()-(this.state.hints[key] || 0)>=60000){this.state.hints[key]=this.now();this.save();await this.post(this.noticeChat(m.chat),this.config.aiPrefix+'Listening in '+this.label(m.chat)+':\n'+m.text+'\n\nSay reply '+d.id+' for a private answer. Further messages are retained quietly; ask /text for listening messages.',null,null,null,null,null,d.id);}d.listenNotice=true;this.save();
       }
       this.state.inbound[key].status = 'accepted'; this.save(); return { ok: true, status:d.status==='queued'?'queued':'accepted', deliveryId: d.id };
     } catch (e) {
@@ -976,7 +984,7 @@ class Engine {
     d.responded = true; this.save();
     if(d.mode==='listen'){
       insist(d.replyRequested,'CONTEXT_ONLY','Wait for the owner to request a private answer');
-      const result=await this.post(this.noticeChat(),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target);d.responseReceipt=result;this.save();return result;
+      const result=await this.post(this.noticeChat(d.chat),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target);d.responseReceipt=result;this.save();return result;
     }
     if (d.revisingDraftId) return this.request({ cmd: 'draft-revise', draftId: d.revisingDraftId, message, media });
     if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft')) return this.hold({ ...d, deliveryId: d.id }, message, media);

@@ -238,3 +238,10 @@ test('a linked machine sends read ticks through the owning engine',async t=>{
   const p=proxy({host:'mac',directory:'/unused',send:async(host,payload)=>{calls.push(payload);return {ok:true};}});
   await p.markRead({id:'ABCDEF1234',remoteJid:'group@g.us'});assert.equal(calls[0].cmd,'mark-read');
 });
+test('notices about the owner\'s own private group stay in that group; other chats use the notice chat',async t=>{
+  const f=fixture(t,{answerMode:'answer',private:true,allow:[]});f.config.noticeChat='notices@g.us';
+  f.ask.deliver=async()=>{throw new Error('quota');};
+  await assert.rejects(f.receive({senders:['owner@lid'],text:'@ai status'}),/quota/);
+  assert.match(f.sends.at(-1).text,/Delivery failed.*quota/);assert.equal(f.sends.at(-1).chat,'group@g.us');
+  assert.equal(f.engine.noticeChat('elsewhere@g.us'),'notices@g.us');assert.equal(f.engine.ownerSpace('group@g.us'),true);
+});
