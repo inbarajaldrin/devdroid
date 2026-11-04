@@ -269,6 +269,13 @@ class Engine {
       case 'index': return { ok: true, matches: await this.wa.find('') };
       case 'roster': return { ok: true, agents: this.state.origins };
       case 'find': return { ok: true, matches: await this.wa.find(req.query || '') };
+      case 'mark-read': {
+        const key = req.key || {};
+        insist(typeof key.id === 'string' && /^[A-Za-z0-9]{8,64}$/.test(key.id) && /@(g\.us|s\.whatsapp\.net|lid)$/.test(key.remoteJid || ''), 'INVALID_REQUEST', 'Name the received message to mark read');
+        insist(this.wa.markRead, 'UNSUPPORTED', 'This transport cannot send read ticks');
+        await this.wa.markRead({ remoteJid: key.remoteJid, id: key.id, participant: key.participant, fromMe: false });
+        return { ok: true };
+      }
       case 'group-add': {
         insist(/@g\.us$/.test(req.chat || '') && /@(s\.whatsapp\.net|lid)$/.test(req.participant || ''), 'INVALID_REQUEST', 'Name a group and one member');
         insist((this.config.owners || []).includes(req.participant), 'NOT_OWNER', 'Only the owner\'s own accounts can be added');

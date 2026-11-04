@@ -229,3 +229,12 @@ test('a wake word counts anywhere in the message, as a whole word',async t=>{
   for (const text of ['write to email@ai.com','tell @aim about it','no wake word here']) await f.receive({senders:['owner@lid'],text});
   assert.equal(before,3);assert.equal(f.asks.length,3);
 });
+test('a linked machine sends read ticks through the owning engine',async t=>{
+  const f=fixture(t);const marked=[];f.wa.markRead=async key=>marked.push(key);
+  await assert.rejects(f.engine.request({cmd:'mark-read',key:{id:'x'}}),{code:'INVALID_REQUEST'});
+  assert.equal((await f.engine.request({cmd:'mark-read',key:{id:'ABCDEF1234',remoteJid:'group@g.us',participant:'owner@lid'}})).ok,true);
+  assert.deepEqual(marked,[{remoteJid:'group@g.us',id:'ABCDEF1234',participant:'owner@lid',fromMe:false}]);
+  const calls=[];const {proxy}=require('../engine/lib/proxy.cjs');
+  const p=proxy({host:'mac',directory:'/unused',send:async(host,payload)=>{calls.push(payload);return {ok:true};}});
+  await p.markRead({id:'ABCDEF1234',remoteJid:'group@g.us'});assert.equal(calls[0].cmd,'mark-read');
+});

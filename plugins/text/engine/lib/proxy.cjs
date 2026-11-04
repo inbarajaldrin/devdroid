@@ -13,6 +13,8 @@ function proxy({ host, directory, send = remote }) {
     resolve: async chat => (await call({ cmd: 'resolve', chat })).chat,
     aliases: async chat => (await call({ cmd: 'aliases', chat })).aliases,
     find: async query => (await call({ cmd: 'find', query })).matches,
+    // Read ticks show the owner an agent on this machine accepted the message; the owning engine sends them.
+    markRead: async key => call({ cmd: 'mark-read', key }),
     createGroup: async subject => (await call({ cmd: 'group-create', subject })).group,
     addToGroup: async (chat, participant) => call({ cmd: 'group-add', chat, participant }),
     members: async chat => call({ cmd: 'members', chat }),
