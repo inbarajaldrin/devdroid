@@ -93,7 +93,11 @@ function othersAccount(payload, config, directory, base, installedDirectory) {
   const chat = String(payload.chat || '');
   if (!chat || chat === 'me' || chat === config.ownerChat || chat === config.noticeChat || chat === config.userChat) return null;
   const rules = read(path.join(directory, 'rules.json'), { rules: [] });
-  if ((rules.rules || []).some(rule => rule.chat === chat)) return null;
+  // A chat given by name ("AgentOS test") counts as the chat it names on this account.
+  const mine = read(path.join(directory, 'contacts.json'), {});
+  const named = chat.includes('@') ? [chat] : Object.keys(mine).filter(id => String(mine[id]).toLowerCase() === chat.toLowerCase());
+  if ((rules.rules || []).some(rule => named.includes(rule.chat) || String(rule.label || '').toLowerCase() === chat.toLowerCase())) return null;
+  if (named.some(id => id === config.ownerChat || id === config.noticeChat || id === config.userChat)) return null;
   const otherDirectory = runtimeDirectory(base, other, installedDirectory);
   const known = read(path.join(otherDirectory, 'contacts.json'), {});
   const bare = value => String(value).split('@')[0].split(':')[0];
