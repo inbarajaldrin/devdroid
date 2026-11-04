@@ -173,3 +173,12 @@ test('an edited message is read with its new text, so an edit can add a wake wor
   const wrapped={key:{id:'edit-2',remoteJid:'project@g.us'},message:{editedMessage:{message:{protocolMessage:{type:14,editedMessage:{extendedTextMessage:{text:'@ai again'}}}}}}};
   assert.equal(normalize(wrapped,[]).text,'@ai again');
 });
+test('a live media key arriving as a typed byte array reaches the downloader intact',async t=>{
+  const f=await fixture(t);let seen;
+  f.deps.download=async raw=>{seen=raw.message.imageMessage.mediaKey;return Readable.from([Buffer.from('image bytes')]);};
+  const key=new Uint8Array([1,2,3,4]);
+  const raw={key:{id:'live-img',remoteJid:'project@g.us',participant:'friend@lid'},message:{imageMessage:{mediaKey:key,mimetype:'image/jpeg'}}};
+  f.handlers['messages.upsert']({messages:[raw]});await new Promise(r=>setImmediate(r));
+  await f.wa.download(f.delivered.at(-1));
+  assert.ok(ArrayBuffer.isView(seen));assert.deepEqual([...seen],[1,2,3,4]);
+});

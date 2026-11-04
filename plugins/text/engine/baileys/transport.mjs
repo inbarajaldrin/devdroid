@@ -192,7 +192,7 @@ export async function transport({ directory, config, login = false, phone, onMes
       // Received media streams to disk, so the cap is WhatsApp's own 2 GB document limit.
       const cap = new Transform({ transform(chunk, _enc, done) { size += chunk.length; done(size > INBOUND_MEDIA_LIMIT ? new Error('media exceeds 2 GB') : null, chunk); } });
       try {
-        const revive=value=>{if(Array.isArray(value))return value.map(revive);if(!value || typeof value!=='object' || Buffer.isBuffer(value))return value;return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,typeof v==='string'&&['mediaKey','fileSha256','fileEncSha256','thumbnailSha256','thumbnailEncSha256'].includes(k)?Buffer.from(v,'base64'):revive(v)]));};
+        const revive=value=>{if(Array.isArray(value))return value.map(revive);if(!value || typeof value!=='object' || ArrayBuffer.isView(value))return value;return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,typeof v==='string'&&['mediaKey','fileSha256','fileEncSha256','thumbnailSha256','thumbnailEncSha256'].includes(k)?Buffer.from(v,'base64'):revive(v)]));};
         const source = await downloadMediaMessage(revive(message.raw), 'stream', {}, { logger: pino({ level: 'silent' }), reuploadRequest: raw=>sock.updateMediaMessage(raw) });
         await pipeline(source, cap, fs.createWriteStream(part, { mode: 0o600, flags: 'wx' }));fs.renameSync(part,file);return file;
       } catch (e) { fs.rmSync(part, { force: true }); throw e; }
