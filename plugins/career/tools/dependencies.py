@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 
 from integrations import run, script
 from runtime import CODE, Refused
@@ -26,7 +27,8 @@ def install(*, marketplace=None, runner=run):
         resolved.append((entry, path, market))
     for entry, path, market in resolved:
         if path is None:
-            runner(['claude', 'plugin', 'install', entry['plugin'] + '@' + market])
+            command = ['codex', 'plugin', 'add'] if not shutil.which('claude') and shutil.which('codex') else ['claude', 'plugin', 'install']
+            runner(command + [entry['plugin'] + '@' + market])
         results.append({'plugin':entry['plugin'], 'state':'available' if path else 'installed', 'path':path})
     return results
 

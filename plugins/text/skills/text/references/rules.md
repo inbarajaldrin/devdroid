@@ -11,7 +11,7 @@ private:true is only for a group containing the user and their agents.
     "chat": "project@g.us",
     "label": "Jobs",
     "target": {"kind":"live","agent":"claude","host":"mac","id":"11111111-1111-4111-8111-111111111111"},
-    "named": {"plan47":{"kind":"standing","agent":"claude","host":"box","id":"plan/47"}},
+    "named": {"reviewer":{"kind":"standing","agent":"claude","host":"box","id":"reviewer"}},
     "triggers": {"keywords":["@ai"],"mention":true,"every":false},
     "allow": ["contact@s.whatsapp.net","contact@lid"],
     "answerMode": "draft",
@@ -47,7 +47,7 @@ Phone/LID aliases are learned from WhatsApp and checked for both incoming and ou
 messages. An unresolved address cannot evade a protected contact's chosen mode.
 
 Without a rule, only the owner's swipe-reply routes, and any answer to a shared chat
-is a private held draft. A swipe never changes the saved chat mode. Otherwise a keyword at the start,
+is a private held draft. A swipe never changes the saved chat mode. Otherwise a keyword anywhere in the message,
 a WhatsApp mention of the linked account, @name or every:true can wake the target.
 ownerEvery:true wakes the target on every owner message in that chat, without admitting other people's chatter.
 ownerContext:true lets the chat's agent read the owner's own messages there as context, without answering

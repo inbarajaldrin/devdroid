@@ -83,7 +83,7 @@ export async function splitAccount(file,name,{keep,names={}}={}){
     insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Split on the holding machine');
     if(sites.length===1)return {account:name,unchanged:true,profilePreserved:true};
     insist(keep&&Object.hasOwn(a.sites,keep),'SPLIT_CHOICE_REQUIRED','Choose --keep SITE for the existing profile; other sites get empty profiles and need sign-in');
-    insist(!a.google||a.sites[keep].identity?.kind==='google','GOOGLE_SPLIT_KEEP','Keep the Google site on this profile to preserve its optional API configuration');
+    insist(!a.google||a.sites[keep].identity?.kind==='google','GOOGLE_SPLIT_KEEP','Keep the Google site on this profile to preserve its Google Workspace configuration');
     insist(names&&typeof names==='object'&&!Array.isArray(names)&&Object.entries(names).every(([site,name])=>site!==keep&&sites.includes(site)&&slug(name)),'USAGE','Split names map other sites to login names');
     insist(!(await import('./bridge-lifecycle.mjs')).bridgeWork(a).reasons.length,'BRIDGE_LEASED','Finish active work before splitting this profile');
     const others=sites.filter(site=>site!==keep),created=[];

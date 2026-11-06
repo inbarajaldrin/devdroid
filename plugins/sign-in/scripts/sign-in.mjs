@@ -24,7 +24,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
   split ACCOUNT --keep SITE [--names JSON_FILE]
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE (human terminal)
-  enroll LOGIN [--site SITE] (optional: re-record observable identity, no questions)
+  enroll LOGIN [--site SITE] (re-record observable identity, no questions)
   propose ACCOUNT [--site SITE] [--via google]
   permission ACCOUNT --site SITE --action ACTION [--resource EXACT_RESOURCE] [--via google]
   setup [--sites WORDS|none|ask] [--google yes|no|ask] [--accounts-from FILE]

@@ -321,7 +321,7 @@ struct ApplicationReviewCard: View {
         }
     }
 
-    /// Workday: every wizard step as filled, so the whole application can be seen; the last is the Review page.
+    /// Multi-step forms: every step as filled, so the whole application can be seen; the last is the review page.
     @ViewBuilder
     private var workdayStepList: some View {
         let steps = materials.workdaySteps ?? []

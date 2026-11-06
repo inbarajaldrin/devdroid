@@ -1904,7 +1904,7 @@
           remoteImg(shotRel, '', '', true), h('span', { class: 'badge' }, 'Full size')),
         h('div', { class: 'small muted' }, 'Filled form: Submit not pressed'));
       }
-      // Workday: every wizard step as filled (the last is the Review page), so the whole application can be seen.
+      // Multi-step forms: every step as filled (the last is the review page), so the whole application can be seen.
       const steps = (Array.isArray(m.workday_steps) ? m.workday_steps : []).map(str).filter(Boolean);
       if (steps.length) {
         const names = ((review && review.fill && review.fill.steps) || []).map((s) => str(s && s.name));
@@ -1912,7 +1912,7 @@
         card.append(h('div', { class: 'hstack', style: 'margin:6px 0 10px' },
           h('button', { type: 'button', class: 'btn', onclick: () => openViewer(items, 0, { tall: true, fresh: true, title: 'Application steps' }) },
             `View every step (${steps.length})`),
-          h('span', { class: 'small muted' }, 'each page of the application as filled; the last is Workday\'s Review page')));
+          h('span', { class: 'small muted' }, 'each page of the application as filled; the last is the site\'s review page')));
       }
       if (review && review.reviewText) {
         card.append(h('details', null, h('summary', null, 'Review page text (what will be sent)', icon('chevron', 'chev')),
@@ -2647,8 +2647,7 @@
       h('div', { class: 'card' },
         h('h2', null, paired ? 'Pair again' : 'Paste the pairing link'),
         h('ol', { class: 'steps' },
-          h('li', null, 'On the server, in ', h('code', null, 'your career workspace'), ', run ', h('code', null, '.venv/bin/python tools/serve.py --pair-tailnet'), '.'),
-          h('li', null, 'Copy the ', h('code', null, 'careerapp://pair?…'), ' link with its one-time code.'),
+          h('li', null, 'Ask your agent for a pairing link.'),
           h('li', null, 'Paste it here and press Pair.')),
         ta, status,
         h('div', { class: 'btn-row' }, pairBtn, S.token && !paired ? forget : null),
@@ -2761,7 +2760,7 @@
     const panel = h('section', { class: 'chat-panel', id: 'chat-panel', role: 'dialog', 'aria-label': 'Ask your agent', hidden: true },
       h('header', { class: 'chat-head' },
         h('div', { class: 'chat-title' }, h('div', { class: 't' }, 'Ask your agent'),
-          h('div', { class: 's' }, 'Goes to your agent. Optional WhatsApp copies go only to your career group.')),
+          h('div', { class: 's' }, 'Goes to your agent. WhatsApp copies, when on, go only to your career group.')),
         h('button', { type: 'button', class: 'icon-btn', id: 'chat-close', 'aria-label': 'Close chat', title: 'Close (Esc)' }, icon('x'))),
       h('div', { class: 'chat-body', id: 'chat-body', 'aria-live': 'polite' }),
       h('div', { class: 'chat-attach', id: 'chat-attach', hidden: true }),

@@ -9,4 +9,11 @@ Agents working together: message a running session, delegate work or ask for a r
 /plugin install session-tools@devdroid
 ```
 
+In Codex:
+
+```bash
+codex plugin marketplace add inbarajaldrin/devdroid
+codex plugin add session-tools@devdroid
+```
+
 See the [main README](../../README.md) for what each skill does.

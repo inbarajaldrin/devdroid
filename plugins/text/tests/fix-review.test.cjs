@@ -9,7 +9,7 @@ const { createExternalQueue } = require('../engine/lib/external-queue.cjs');
 const { locateAsk } = require('../engine/lib/ask.cjs');
 function fixture(t, rule) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-review-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const target={kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111',name:'plan47'};
+  const target={kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111',name:'reviewer'};
   const rulesFile=path.join(dir,'rules.json'),stateFile=path.join(dir,'state.json');
   const r={chat:'team@g.us',label:'Team',target,answerMode:'draft',allow:['friend@lid'],triggers:{every:true},...rule};
   write(rulesFile,{version:1,rules:[r]});const sends=[],asks=[];

@@ -60,7 +60,7 @@ def inspect(root=HOME, *, offline=False, run=None):
         except Refused as error:
             check(env, False, str(error))
     if settings.get('notifications') != 'Enabled':
-        check('WhatsApp notifications', True, 'Optional; off. Everything remains in the app.')
+        check('WhatsApp notifications', True, 'Off. Everything remains in the app.')
     else:
         try:
             from integrations import Text

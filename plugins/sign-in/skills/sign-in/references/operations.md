@@ -132,7 +132,7 @@ an unexposed person change. Never invent identity facts or use a page title as o
 Checks that establish only authentication are labelled `authentication-only`.
 `list` reports the recording separately from an enrolled personal identity.
 
-`enroll LOGIN` optionally re-records the current observable identity without
+`enroll LOGIN` re-records the current observable identity without
 questions, for an intentional identity change. Normal sign-in does not require it.
 On a mismatch, stop and involve the person rather than silently re-recording.
 
@@ -231,7 +231,7 @@ node <plugin>/scripts/runtime-check.mjs
 ```
 
 `OPENCLI_BIN`, `SIGN_IN_LAUNCHER`, `SSH_BIN`, `CHROME_OPEN_BIN` and `ASK_SCRIPT`
-are trusted executable configuration. The optional control service uses
+are trusted executable configuration. The control service uses
 `127.0.0.1:47616`; `SIGN_IN_CONTROL_PORT` overrides its port. `extctl list|state`
 and `invoke bridge.ACCOUNT.up|show|park` use it. It is never started implicitly.
 After changing runtime files, run `runtime-check.mjs --update` and then verify

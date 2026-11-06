@@ -38,7 +38,7 @@ sharp; video/GIF conversion needs ffmpeg. MIME matching is case insensitive. SSH
 transfers bytes and all options. Audio/stickers get a separate text message. Both
 message IDs must receive a server acknowledgement. A partial publication is uncertain.
 
-`--account us` selects `<TEXT_HOME>/accounts/us`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the number other people know: `send` to anyone but the owner goes from it automatically, unless `--account` is given, the chat has a rule on the agent account, the message replies to one received on the agent number, or that account has never seen the recipient. The receipt names the sending account.
+`--account second` selects `<TEXT_HOME>/accounts/second`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the number other people know: `send` to anyone but the owner goes from it automatically, unless `--account` is given, the chat has a rule on the agent account, the message replies to one received on the agent number, or that account has never seen the recipient. The receipt names the sending account.
 The installed account copy selects itself without nesting accounts twice. `--via HOST`
 uses the same JSON entrance over SSH. Normally an agent calls its local owning engine;
 `linkedVia` delegates only the WhatsApp transport. `index`, `find`, `resolve`, `members`
@@ -185,7 +185,7 @@ A minimal valid `config.json` for one machine is:
 Replace the invented aliases and JIDs with resolved choices. `host` is this machine's
 SSH alias; `homeHost` owns unmatched owner controls; `machines` contains every chosen
 engine, including this host. `ownerChat` is the owner's DM, and `owners` lists the
-owner's resolved identities. Optional `noticeChat`, a private group, receives the engine's notices, drafts and approvals instead of `ownerChat`. The agent that answers `noticeChat` also hears of every held message, with its id and reason, and fixes it without being asked. A notice about one of the owner's own private chats (`private:true`) stays in that chat; going to the owner separately is for chats with other people. Linked machines take the same `noticeChat`; approvals typed there count like the owner chat. `{"cmd":"group-create","subject":NAME}` makes a group that already contains the account the owner reads (`ownerChat`); the sending account is the creator, so with two accounts the agent's number sends and the owner's own number receives. `{"cmd":"group-add","chat":GROUP,"participant":OWNER_ID}` adds another of the owner's own accounts, so two accounts can share one notice group; it refuses anyone else. `aiPrefix` labels plain messages, `devdroid — ` unless the owner chooses other visible text. Optional `userChat` is
+owner's resolved identities. `noticeChat`, a private group, receives the engine's notices, drafts and approvals instead of `ownerChat`. The agent that answers `noticeChat` also hears of every held message, with its id and reason, and fixes it without being asked. A notice about one of the owner's own private chats (`private:true`) stays in that chat; going to the owner separately is for chats with other people. Linked machines take the same `noticeChat`; approvals typed there count like the owner chat. `{"cmd":"group-create","subject":NAME}` makes a group that already contains the account the owner reads (`ownerChat`); the sending account is the creator, so with two accounts the agent's number sends and the owner's own number receives. `{"cmd":"group-add","chat":GROUP,"participant":OWNER_ID}` adds another of the owner's own accounts, so two accounts can share one notice group; it refuses anyone else. `aiPrefix` labels plain messages, `devdroid — ` unless the owner chooses other visible text. Optional `userChat` is
 the notification destination; `mode:"single"` and `agentTag` select one-number marking.
 `account` defaults to main. `linkedVia` and `proxyReceivers` select SSH delegation;
 `pairCodeVia` selects a linked sender for owner-only pairing-code notifications.
@@ -198,7 +198,7 @@ with a recommendation: number arrangement; where to reach the owner; chats/trigg
 each chat’s existing or fresh persistent target (recommend fresh for other people),
 its owner-chosen role and permissions, answer modes and send/help permissions;
 machines and accounts. Recommend draft if a target also does private owner work. Include
-optional commands (script or instruction, with a host), named targets, who may wake,
+commands (script or instruction, with a host), named targets, who may wake,
 style, expiry and a standing target's project folder. Default shared style is plain;
 recommend an explicit wake word. On Linux, save `linger:true` for unattended operation
 or `linger:false` for operation only while logged in.
@@ -261,7 +261,7 @@ printf '%s\n' "$PHONE_DIGITS" | node text/scripts/setup.cjs link --phone-stdin -
 unset PHONE_DIGITS
 ~~~
 
-`--account us` also selects the pairing-code notification account. Codes are shown to
+`--account second` also selects the pairing-code notification account. Codes are shown to
 the person; the person enters them on the phone. Auth is owner-only (0700/0600), and
 linking refuses a running engine. Doctor never sends. Repair can report outstanding
 failure notices only to `ownerChat`; it never releases work or activates a service.

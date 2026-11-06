@@ -7,16 +7,7 @@ your agent continue. The plugin records the identity the page exposes without
 asking you to confirm it again. A second identity on the same website gets a
 second login and profile.
 
-From this plugin's folder, replace the example origin with your website:
-
-```sh
-node scripts/sign-in.mjs setup
-node scripts/sign-in.mjs add-site --site example --origin https://www.example.org --private-machine
-node scripts/sign-in.mjs open example
-# Sign in by hand in the window that opens.
-node scripts/sign-in.mjs drive example -- browser --session example-read open https://www.example.org/
-node scripts/sign-in.mjs drive example -- browser --session example-read extract
-```
+Ask your agent to sign you in to a website. It opens the window, you sign in by hand, and it carries on from there.
 
 Your agent gets a short notice when you finish signing in, or when sign-in fails
 or is cancelled, so it can carry on. Browsers start when needed and close after

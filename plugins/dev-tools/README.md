@@ -9,4 +9,11 @@ Tools for building software with agents, from reviewing a change to checking it 
 /plugin install dev-tools@devdroid
 ```
 
+In Codex:
+
+```bash
+codex plugin marketplace add inbarajaldrin/devdroid
+codex plugin add dev-tools@devdroid
+```
+
 See the [main README](../../README.md) for what each skill does.

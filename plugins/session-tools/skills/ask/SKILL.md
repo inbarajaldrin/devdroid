@@ -22,11 +22,11 @@ ASK=${CLAUDE_PLUGIN_ROOT}/skills/ask/scripts/ask.py   # outside a plugin, see "F
 
 ## Operating rules (read first)
 
-1. **Prompts go in a file**, never inline: write it with the Write tool to a unique path
+1. **Prompts go in a file**, never inline: write it to a unique path
    (`/tmp/ask-prompt-<random>.txt`), then pass `--prompt-file` / `codex exec - < file` /
    `claude -p < file`. Inline prompts break on backticks, `$VARS` and quotes.
-2. **Long work runs in the background**: use the Bash tool's `run_in_background: true` for any
-   worker expected to take more than about two minutes. You get a notification when it exits.
+2. **Long work runs in the background**: start any worker expected to take more than about two
+   minutes as a background task, so you hear when it exits.
    **One backgrounding mechanism only**: never add `&` or `nohup` on top.
 3. **No `--timeout` without a reason.** Codex and Claude run to their own end; a short timeout kills
    real work and wastes credits.
@@ -125,7 +125,7 @@ python3 $ASK --codex --start --raw --cwd "$PWD" --sandbox danger-full-access --a
   --prompt-file /tmp/ask-prompt-123.txt --output /tmp/ask-out-123.txt --metadata /tmp/ask-thread-123.json
 ```
 
-Run the Codex start with `run_in_background: true`; `--metadata` records the thread id for `--steer`.
+Run the Codex start as a background task; `--metadata` records the thread id for `--steer`.
 A Codex worker is told your session name; put yours (`python3 $ASK --whoami`) in a Claude worker's
 brief. Either can then message you questions or status with `ask.py`; answer with `--worker-input`
 or `--steer`.

@@ -273,7 +273,7 @@ struct Materials: Codable, Hashable {
     var formQuestionsMd: String?
     var confirmationPng: String?
     var confirmationTxt: String?
-    // Workday (apply_workday.py): one screenshot per wizard step, the last being the Review page, and its text.
+    // Multi-step forms: one screenshot per step, the last being the review page, and its text.
     var workdaySteps: [String]?
     var reviewTxt: String?
 
@@ -338,7 +338,7 @@ struct FormFill: Decodable, Hashable {
     var screenshot: String?
     var submitControl: SubmitControl?
     var rows: [FormFillRow]
-    /// Workday wizard steps (apply_workday.py); empty for one-page forms.
+    /// Steps of a multi-step form; empty for one-page forms.
     var steps: [Step] = []
 
     struct SubmitControl: Decodable, Hashable {

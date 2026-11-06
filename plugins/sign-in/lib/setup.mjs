@@ -157,7 +157,7 @@ export async function doctor(accountsFile, dependencies = {}) {
   };
   const sourceOK = await examine('runtime-source', () => { verifyRuntime(); dependencyLock(); return 'checksums and dependency integrity match'; });
   await examine('accounts', () => ({ accounts: Object.keys(load(accountsFile).accounts) }));
-  await examine('optional-gws', async () => (await import('./google.mjs')).doctorGoogle(d.root));
+  await examine('google-workspace', async () => (await import('./google.mjs')).doctorGoogle(d.root));
   await examine('private-holder',async()=>{const others=await d.shared();insist(!others.length,'SHARED_HOST','Other human users can reach localhost DevTools; do not hold accounts here');return 'No other local human accounts found; private-machine ownership must also be confirmed';});
   const installedOK = await examine('installed-files', () => {
     const receipt = read(path.join(d.root, 'install.json'));
