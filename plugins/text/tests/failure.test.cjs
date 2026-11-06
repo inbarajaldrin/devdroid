@@ -287,3 +287,50 @@ test('hung transport attempts release bounded retry workers and leave ordinary s
   hang=true;await f.e.retry();assert.equal(f.e.retryQueue.count(),0);assert.equal(Object.values(f.e.state.failures).filter(x=>x.status==='held').length,4);
   assert.ok((await f.e.request({cmd:'send',chat:'me',message:'still usable',style:'plain'})).ok);
 });
+
+const noticeFixture=t=>{
+  const f=fixture(t),fixer={kind:'live',agent:'claude',host:'mac',id:'22222222-2222-4222-8222-222222222222',name:'fixer'};
+  const bundle=JSON.parse(fs.readFileSync(f.options.rulesFile,'utf8'));
+  bundle.rules.push({chat:'notice@g.us',label:'Notices',target:fixer,answerMode:'answer',private:true,allow:[],triggers:{every:true}});
+  bundle.permissions['notice@g.us']={send:'allow'};
+  write(f.options.rulesFile,bundle);f.options.config.noticeChat='notice@g.us';f.restart();
+  return {...f,fixer,get e(){return f.e;}};
+};
+const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
+test('the notice chat agent hears of a held message without its text',async t=>{
+  const f=noticeFixture(t);let calls=[];
+  f.ask.deliver=async(target,prompt)=>{calls.push({target,prompt});if(target.id===f.target.id)throw notDelivered('agent unreachable');return {status:'delivered'};};
+  await assert.rejects(f.receive(),/agent unreachable/);await settle();
+  const held=Object.values(f.e.state.failures)[0],report=calls.find(c=>c.target.id===f.fixer.id);
+  assert.ok(report.prompt.includes(held.id));assert.match(report.prompt,/agent unreachable/);
+  assert.doesNotMatch(report.prompt,/original question/);assert.equal(held.reported,'sent');
+});
+test('a report that cannot reach the agent stays quiet and never becomes another failure',async t=>{
+  const f=noticeFixture(t);f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};
+  await assert.rejects(f.receive(),/agent unreachable/);await settle();
+  assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(Object.values(f.e.state.failures)[0].reported,'failed');
+});
+test('a scheduled job posts plainly in a private group, where agents are stamped',async t=>{
+  const f=noticeFixture(t);
+  await f.e.request({cmd:'send',chat:'notice@g.us',message:'reminder',name:'daily-agenda',confirmed:false});
+  assert.equal(f.sends.at(-1).chat,'notice@g.us');assert.equal(f.sends.at(-1).text,'AI: reminder');
+});
+test('a send caught by a reconnect before its name resolved finishes on the transport retry',async t=>{
+  const f=fixture(t);const resolve=f.wa.resolve;let down=true;
+  f.wa.resolve=async c=>{if(down)throw Object.assign(new Error('reconnecting'),{code:'WA_RECONNECTING',notDelivered:true,retryable:true});return c==='Jobs'?'jobs@g.us':resolve(c);};
+  await assert.rejects(f.e.request({cmd:'send',chat:'Jobs',message:'reminder'}));
+  const held=Object.values(f.e.state.failures)[0];assert.equal(held.status,'retrying');
+  down=false;await f.e.retry();
+  assert.equal(held.status,'sent');assert.equal(f.sends.at(-1).chat,'jobs@g.us');
+});
+test('a held named send is not re-resolved by a later release',async t=>{
+  const f=fixture(t);
+  const file=path.join(f.dir,'held.json');write(file,{kind:'request',request:{cmd:'send',chat:'Jobs',message:'x'}});
+  await assert.rejects(f.e.performFailure({id:'x',file,status:'resending'}),/exact address/);
+});
+test('a scheduled job refused for its chat is reported once, not on every run',async t=>{
+  const f=fixture(t);f.wa.resolve=async()=>{throw Object.assign(new (require('../engine/lib/errors.cjs').Refusal)('CHAT_UNRESOLVED','two names match'));};
+  await assert.rejects(f.e.request({cmd:'send',chat:'Group',message:'in 60 min'}),/two names/);
+  await assert.rejects(f.e.request({cmd:'send',chat:'Group',message:'in 55 min'}),/two names/);
+  assert.equal(Object.values(f.e.state.failures).filter(x=>x.status==='held').length,1);
+});
