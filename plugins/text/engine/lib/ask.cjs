@@ -121,7 +121,7 @@ class Ask {
       let session = saved || target.id;
       if (target.agent === 'claude' && target.kind === 'standing' && !saved) session = await this.currentSession(session) || session;
       args.push('--session', session);
-      if (target.agent === 'claude') args.push(target.kind === 'live' ? '--exact' : '--ensure');
+      if (target.agent === 'claude') args.push(...(target.kind === 'live' ? ['--exact', '--ensure'] : ['--ensure']));
     }
     const workerLog=path.join(this.directory, `${key}-${path.basename(temp)}.log`);
     const workerReceipt=workerLog+'.receipt.json';
@@ -132,7 +132,8 @@ class Ask {
     try {
       // --no-wait waits only for a transport acceptance, never for the agent's turn.
       // A hung handshake releases its slot; a killed call is uncertain and cannot retry.
-      const result = await this.execute('python3', args, { maxBuffer: 1024 * 1024, timeout: 30000, env: { ...process.env, TEXT_TARGET: JSON.stringify(target) } });
+      // A closed session has to come back first, which outlasts an ordinary handshake.
+      const result = await this.execute('python3', args, { maxBuffer: 1024 * 1024, timeout: target.kind === 'live' ? 150000 : 30000, env: { ...process.env, TEXT_TARGET: JSON.stringify(target) } });
       const meta = fs.existsSync(metadata) ? JSON.parse(fs.readFileSync(metadata, 'utf8')) : {};
       const typed = fs.existsSync(outcome) ? JSON.parse(fs.readFileSync(outcome,'utf8')) : null;
       if(typed?.version===1 && (typed.kind==='started' || meta.socket)){

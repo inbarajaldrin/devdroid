@@ -72,6 +72,7 @@ def codex_helper_path():
 # Verified live 2026-08-28 (workstation, Claude Code 2.1.251).
 
 RELAY_MODEL = os.environ.get("ASK_RELAY_MODEL", "haiku")
+REOPEN_SECONDS = 60
 
 
 def _local_session_files():
@@ -193,6 +194,100 @@ def session_continuation(session_id, roster):
         if not fork: return None
         current = fork["sessionId"]
     return None
+
+
+def session_inbox(session_id):
+    """The running session's record, when its inbox socket is registered and its process is up."""
+    for row in _local_session_files():
+        if row.get("sessionId") != session_id or not row.get("messagingSocketPath"):
+            continue
+        if row.get("pid") and not _pid_alive(row["pid"]):
+            continue
+        return row
+    return None
+
+
+def session_process_running(session_id):
+    """True when some process already holds this session: a second one would start a copy of it."""
+    if any(r.get("sessionId") == session_id and r.get("pid") and _pid_alive(r["pid"]) for r in _local_session_files()):
+        return True
+    try:
+        listing = subprocess.run(["ps", "-axo", "args="], capture_output=True, text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return any(session_id in line and ("--resume" in line or "--session-id" in line) for line in listing.splitlines())
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def session_last_settings(session_id):
+    """(folder, permission mode) a closed session last ran with, read from the end of its transcript."""
+    import re
+    files = sorted((Path.home() / ".claude/projects").glob("*/" + session_id + ".jsonl"),
+                   key=lambda f: f.stat().st_mtime)
+    if not files:
+        return None, None
+    with open(files[-1], "rb") as transcript:
+        transcript.seek(0, os.SEEK_END)
+        transcript.seek(max(0, transcript.tell() - 16 * 1024 * 1024))
+        tail = transcript.read()
+    folders = re.findall(rb'"cwd":\s*("(?:[^"\\]|\\.)*")', tail)
+    modes = re.findall(rb'"permissionMode":\s*"([A-Za-z]+)"', tail)
+    return (json.loads(folders[-1]) if folders else None), (modes[-1].decode() if modes else None)
+
+
+def reopen_session(args, session_id, row):
+    """Bring a closed Claude session back in the background, with the access it last had."""
+    import fcntl
+    import re
+    import time
+    folder, mode = session_last_settings(session_id)
+    folder = args.cwd or (row or {}).get("cwd") or folder
+    if not folder or not Path(folder).is_dir():
+        outcome("not-delivered", "SESSION_FOLDER_MISSING")
+        sys.exit(f"ERROR: session {session_id} has no folder to reopen in")
+    # Messages can arrive together, also from a second account: only one of them may open it.
+    with open(Path(tempfile.gettempdir()) / f"ask-reopen-{session_id}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        opened = session_inbox(session_id)
+        if not opened and not session_process_running(session_id):
+            cmd = ["claude", "--bg", "--resume", session_id]
+            # A session that ran in the background keeps its saved options; flags would start a copy.
+            if not (Path.home() / ".claude/jobs" / session_id[:8]).is_dir():
+                mode = getattr(args, "permission_mode", None) or mode
+                if mode:
+                    cmd += ["--permission-mode", mode]
+                for tool in getattr(args, "allowed_tools", []):
+                    cmd += ["--allowedTools", tool]
+            try:
+                result = subprocess.run(cmd, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
+                                        text=True, timeout=REOPEN_SECONDS)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                outcome("not-delivered", "SESSION_REOPEN_FAILED")
+                sys.exit(f"ERROR: could not reopen session {session_id}: {error}")
+            if result.returncode:
+                outcome("not-delivered", "SESSION_REOPEN_FAILED")
+                sys.exit(f"ERROR: could not reopen session {session_id}: {(result.stderr or result.stdout)[-500:]}")
+            started = re.search(r"backgrounded \S+ ([0-9a-f]{8})", result.stdout)
+            if started and started[1] != session_id[:8]:
+                subprocess.run(["claude", "stop", started[1]], capture_output=True, timeout=30)
+                outcome("not-delivered", "SESSION_REOPEN_FAILED")
+                sys.exit(f"ERROR: reopening session {session_id} started a copy, which was stopped")
+        deadline = time.monotonic() + REOPEN_SECONDS
+        while not opened and time.monotonic() < deadline:
+            time.sleep(.2)
+            opened = session_inbox(session_id)
+    if not opened:
+        outcome("not-delivered", "INBOX_MISSING")
+        sys.exit(f"ERROR: session {session_id} did not open its inbox in time")
+    print(f"[ask] reopened session {session_id} in the background", file=sys.stderr)
+    return dict(opened, name=opened.get("name") or session_id)
 
 
 def session_compaction(session_id):
@@ -541,7 +636,7 @@ def _main():
     p.add_argument("--queue", action="store_true", help="With --codex, leave active turns untouched; caller retains queued input")
     p.add_argument("--exact", action="store_true", help="Require an exact Claude session UUID")
     p.add_argument("--inspect", action="store_true", help="Describe a Claude session and its current continuation without delivering")
-    p.add_argument("--ensure", action="store_true", help="Resume an exact Claude name/UUID if it is not running")
+    p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
     p.add_argument("--model", default=None, help="With --codex, model override")
     p.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"),
@@ -632,11 +727,16 @@ def _main():
         sys.exit("ERROR: could not read the session roster; refusing to assume a standing agent is stopped")
     continuation = session_continuation(args.session, rows) if args.exact else None
     exact = [continuation] if continuation else [r for r in rows if r.get("sessionId") == args.session]
-    if args.exact and len(exact) != 1:
-        sys.exit("ERROR: exact session UUID is not running")
     named = [r for r in rows if r.get("name") == args.session]
     if args.ensure and len(named) > 1:
         sys.exit("ERROR: standing session name is ambiguous; use an exact UUID")
+    if args.ensure and not args.host:
+        known = exact[0] if len(exact) == 1 else (named[0] if named else None)
+        closed = (known or {}).get("sessionId") or (args.session if args.exact else None)
+        if closed and not session_inbox(closed) and not _pid_alive((known or {}).get("pid")):
+            exact = [reopen_session(args, closed, known)]
+    if args.exact and len(exact) != 1:
+        sys.exit("ERROR: exact session UUID is not running")
     target = exact[0].get("name") if len(exact) == 1 else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
     if not target:
         if args.ensure:

@@ -26,7 +26,9 @@ private:true is only for a group containing the user and their agents.
 ~~~
 
 Targets always have host and agent (claude or codex). live needs an exact UUID;
-standing resumes an exact Claude name/UUID (Codex always needs a full thread UUID).
+standing takes an exact Claude name/UUID (Codex always needs a full thread UUID).
+Both reopen a closed session in the background, in its own folder with the access it
+last had, so a restart loses nothing.
 home uses an absolute cwd instead of id, plus homeKey, rolePrompt and permissions;
 these are chosen with the owner, with no built-in role. The created agent is retained.
 Codex permissions save sandbox and approvalPolicy; Claude saves permissionMode and

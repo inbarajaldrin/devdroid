@@ -188,6 +188,113 @@ class AskTests(unittest.TestCase):
                 self.assertEqual(relay.call_count, 1)
                 self.assertEqual(relay.call_args.kwargs["timeout"], timeout)
 
+    def _closed_session(self, _=None):
+        sid = "3a0d2fa4-6898-42a9-86b3-9b9c49838ed9"
+        row = {"name": "paper", "sessionId": sid, "cwd": "/tmp", "kind": "background", "state": "blocked"}
+        launched = SimpleNamespace(returncode=0, stdout="backgrounded", stderr="")
+        return sid, row, launched
+
+    def test_closed_session_reopens_in_its_folder_with_its_last_access(self):
+        sid, row, launched = self._closed_session()
+        opened = {"name": "paper", "sessionId": sid, "messagingSocketPath": "/sock", "pid": os.getpid()}
+        with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
+                patch.object(ask.Path, "home", return_value=Path("/nonexistent")), \
+                patch.object(ask, "native_roster", return_value=[row]), \
+                patch.object(ask, "native_self_identity", return_value=None), \
+                patch.object(ask, "session_continuation", return_value=row), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", "bypassPermissions")), \
+                patch.object(ask, "session_process_running", return_value=False), \
+                patch.object(ask, "_local_session_files", side_effect=[[], [], [opened], [opened], [opened]]), \
+                patch.object(ask.subprocess, "run", return_value=launched) as run, \
+                patch.object(ask, "direct_socket_send", return_value=(True, "sent")) as send:
+            ask.main()
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid, "--permission-mode", "bypassPermissions"])
+        self.assertEqual(run.call_args.kwargs["cwd"], "/tmp")
+        self.assertEqual(send.call_args.args[0], "/sock")
+
+    def test_closed_session_missing_from_the_list_still_reopens(self):
+        sid, _, launched = self._closed_session()
+        opened = {"name": "paper", "sessionId": sid, "messagingSocketPath": "/sock", "pid": os.getpid()}
+        with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
+                patch.object(ask, "native_roster", return_value=[]), \
+                patch.object(ask, "native_self_identity", return_value=None), \
+                patch.object(ask, "session_continuation", return_value=None), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", None)), \
+                patch.object(ask, "session_process_running", return_value=False), \
+                patch.object(ask, "_local_session_files", side_effect=[[], [], [opened], [opened], [opened]]), \
+                patch.object(ask.subprocess, "run", return_value=launched) as run, \
+                patch.object(ask, "direct_socket_send", return_value=(True, "sent")) as send:
+            ask.main()
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid])
+        send.assert_called_once()
+
+    def test_a_session_someone_else_holds_is_never_opened_twice(self):
+        sid, row, _ = self._closed_session()
+        with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
+                patch.object(ask, "REOPEN_SECONDS", 0), \
+                patch.object(ask, "native_roster", return_value=[row]), \
+                patch.object(ask, "session_continuation", return_value=row), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", None)), \
+                patch.object(ask, "session_process_running", return_value=True), \
+                patch.object(ask, "_local_session_files", return_value=[]), \
+                patch.object(ask.subprocess, "run") as run, \
+                patch.object(ask, "direct_socket_send") as send:
+            with self.assertRaisesRegex(SystemExit, "did not open"):
+                ask.main()
+        run.assert_not_called()
+        send.assert_not_called()
+
+    def _reopen(self, sid, row, launched, home):
+        opened = {"name": "paper", "sessionId": sid, "messagingSocketPath": "/sock", "pid": os.getpid()}
+        with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--permission-mode", "default", "--message", "hi"]), \
+                patch.object(ask.Path, "home", return_value=Path(home)), \
+                patch.object(ask, "native_roster", return_value=[row]), \
+                patch.object(ask, "native_self_identity", return_value=None), \
+                patch.object(ask, "session_continuation", return_value=row), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", "bypassPermissions")), \
+                patch.object(ask, "session_process_running", return_value=False), \
+                patch.object(ask, "_local_session_files", side_effect=[[], [], [opened], [opened], [opened]]), \
+                patch.object(ask.subprocess, "run", return_value=launched) as run, \
+                patch.object(ask, "direct_socket_send", return_value=(True, "sent")) as send:
+            ask.main()
+        return run, send
+
+    def test_a_background_session_keeps_its_saved_options(self):
+        sid, row, launched = self._closed_session()
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / ".claude/jobs" / sid[:8]).mkdir(parents=True)
+            run, _ = self._reopen(sid, row, launched, home)
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid])
+
+    def test_a_copy_is_stopped_and_never_receives_the_message(self):
+        sid, row, _ = self._closed_session()
+        copy = SimpleNamespace(returncode=0, stdout="backgrounded \u00b7 54ff0a27 (idle)", stderr="")
+        with tempfile.TemporaryDirectory() as home, self.assertRaisesRegex(SystemExit, "started a copy"):
+            self._reopen(sid, row, copy, home)
+
+    def test_exact_without_ensure_never_reopens(self):
+        sid, row, _ = self._closed_session()
+        with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--raw", "--message", "hi"]), \
+                patch.object(ask, "native_roster", return_value=[row]), \
+                patch.object(ask, "native_self_identity", return_value=None), \
+                patch.object(ask, "session_continuation", return_value=row), \
+                patch.object(ask, "_local_session_files", return_value=[]), \
+                patch.object(ask, "reopen_session") as reopen:
+            with self.assertRaisesRegex(SystemExit, "no registered inbox socket"):
+                ask.main()
+        reopen.assert_not_called()
+
+    def test_last_settings_read_the_newest_folder_and_mode(self):
+        sid = "3a0d2fa4-6898-42a9-86b3-9b9c49838ed9"
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / ".claude/projects/p"
+            folder.mkdir(parents=True)
+            (folder / (sid + ".jsonl")).write_text(
+                json.dumps({"cwd": "/old", "permissionMode": "default"}) + "\n" +
+                json.dumps({"cwd": '/new "quoted"', "permissionMode": "bypassPermissions"}) + "\n")
+            with patch.object(ask.Path, "home", return_value=Path(home)):
+                self.assertEqual(ask.session_last_settings(sid), ('/new "quoted"', "bypassPermissions"))
+
     def test_roster_failure_does_not_spawn_a_replacement(self):
         with patch("sys.argv", ["ask.py", "--session", "jobs", "--ensure", "--message", "hi"]), \
                 patch.object(ask, "native_roster", return_value=None), \
