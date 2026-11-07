@@ -101,6 +101,12 @@ test('F9: a finished answer survives a rule edit or expiry as a visible held mes
   const failures=Object.values(f.e.state.failures);assert.equal(failures.length,1);assert.equal(failures[0].message,'the finished answer');assert.equal(failures[0].acceptance,'not-delivered');assert.ok(f.sends.some(s=>s.chat==='owner@lid'&&s.text.includes('the finished answer')));assert.ok(f.sends.every(s=>s.chat==='owner@lid'));
  }
 });
+test('adding a name or wake word to a chat leaves an answer in flight free to go',async t=>{
+ const f=fixture(t),input=await f.e.receive(f.message());
+ write(f.rulesFile,{version:1,rules:[{...f.rule,named:{other:{...f.target,id:'22222222-2222-4222-8222-222222222222'}},triggers:{...(f.rule.triggers||{}),keywords:['@other']}}]});
+ await f.e.request({cmd:'respond',deliveryId:input.deliveryId,message:'the finished answer'});
+ assert.equal(Object.keys(f.e.state.failures).length,0);assert.ok(f.sends.some(s=>s.text.includes('the finished answer')));
+});
 test('F10: a healthy four-second real /ask worker is observed and one home is reused',async t=>{
  const f=fixture(t),{Ask,locateAsk}=require('../engine/lib/ask.cjs'),{promisify}=require('node:util'),{execFile}=require('node:child_process');
  const bin=path.join(f.directory,'bin');fs.mkdirSync(bin);fs.writeFileSync(path.join(bin,'claude'),`#!/usr/bin/env python3

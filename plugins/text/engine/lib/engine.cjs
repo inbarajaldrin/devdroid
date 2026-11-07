@@ -64,6 +64,8 @@ function scriptReply(command, output) {
 const terminal = value => !value.pending?.length && ['sent','accepted','discarded','failed','ignored','context','foreign','forwarded'].includes(value.status);
 const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.code) || ['CONFIRM_REQUIRED','CONTEXT_ONLY','EXTERNAL_MEDIA_DISABLED','ALREADY_RESPONDED','DRAFT_REQUIRED','RESEND_ALREADY_RELEASED','RESEND_REQUIRED','ACCEPTANCE_UNKNOWN','RULE_CHANGED','RULE_EXPIRED','ALIASES_UNRESOLVED','CHAT_UNRESOLVED','MESSAGE_REQUIRED','TARGET_REQUIRED','HOME_CAPACITY','INSPECTION_REQUIRED','HELD_MESSAGE_EXISTS','ACCOUNT_CONFLICT'].includes(e.code));
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
+// What wakes which agent does not change where an answer may go, so editing it keeps work in flight.
+const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined}):digest(rule);
 const requestKey=req=>digest([req.cmd,req.chat,req.deliveryId,req.message,req.replyTo,req.style,req.media?{...req.media,source:undefined}:null,req.confirmed,req.target]);
 const inputRefusal=e=>requestRefusal(e)&&!e.code.startsWith('INVALID_');
 class Engine {
@@ -984,7 +986,7 @@ class Engine {
       return this.pool.run(async()=>{
       const eligible=[];
       for(const item of batch)try{
-        insist(digest(this.rules().rules.find(r=>r.chat===item.d.chat))===digest(item.d.rule),'RULE_CHANGED','Pending delivery belongs to an older rule');
+        insist(answerRule(this.rules().rules.find(r=>r.chat===item.d.chat))===answerRule(item.d.rule),'RULE_CHANGED','Pending delivery belongs to an older rule');
         insist(item.d.own || !item.d.rule?.expiresAt || Date.parse(item.d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before delivery');eligible.push(item);
       }catch(e){item.d.status='failed';item.reject(e);}
       if(!eligible.length)return;
@@ -1001,7 +1003,7 @@ class Engine {
   async response(d, message, media) {
     insist(String(message || '').trim() || media,'MESSAGE_REQUIRED','A response needs text or an attachment');
     insist(d.own || ['answer','draft','listen'].includes(d.mode), 'MODE_REQUIRED', 'The user must choose a mode before any response to another person');
-    insist(digest(this.rules().rules.find(r => r.chat === d.chat)) === digest(d.rule), 'RULE_CHANGED', 'Rule changed since intake');
+    insist(answerRule(this.rules().rules.find(r => r.chat === d.chat)) === answerRule(d.rule), 'RULE_CHANGED', 'Rule changed since intake');
     insist(d.own || !d.rule?.expiresAt || Date.parse(d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before the response');
     const formatted = this.format(message, d.style, d.target);
     d.responded = true; this.save();
