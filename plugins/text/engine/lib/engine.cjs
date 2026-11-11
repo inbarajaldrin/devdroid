@@ -1033,7 +1033,8 @@ class Engine {
     insist(d.own || ['answer','draft','listen'].includes(d.mode), 'MODE_REQUIRED', 'The user must choose a mode before any response to another person');
     insist(answerRule(this.rules().rules.find(r => r.chat === d.chat)) === answerRule(d.rule), 'RULE_CHANGED', 'Rule changed since intake');
     insist(d.own || !d.rule?.expiresAt || Date.parse(d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before the response');
-    const formatted = this.format(message, d.style, d.target);
+    // A chat command's script is not an agent, so its output carries no agent's name or id.
+    const formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target);
     d.responded = true; this.save();
     if(d.mode==='listen'){
       insist(d.replyRequested,'CONTEXT_ONLY','Wait for the owner to request a private answer');

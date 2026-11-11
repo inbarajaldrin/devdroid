@@ -50,3 +50,13 @@ test('the owner reaches a loaded Codex thread by its folder name',async t=>{
   const f=fixture(t);await f.msg('other@g.us','@paper1-codex-beef check the figure');
   assert.equal(f.asks[0].target.agent,'codex');assert.equal(f.asks[0].target.id,'01a1bbbb-0000-7000-8000-00000000beef');
 });
+test("a chat command's output is posted without an agent's name or id",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-cmd-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const rulesFile=path.join(dir,'rules.json'),sends=[];
+  write(rulesFile,{version:1,permissions:{},rules:[{chat:'mine@g.us',label:'Mine',private:true,style:'stamped',target:{kind:'live',agent:'claude',host:'mac',id:'66666666-6666-4666-8666-666666666666'},triggers:{keywords:['@ai']},commands:{'/usage':{type:'script',host:'mac',argv:['/bin/echo','42% used']}}}]});
+  const e=new Engine({config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,'state.json'),
+    wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text)=>sends.push({chat,text})},ask:{deliver:async()=>({status:'delivered'})},runScript:async()=>'42% used'});
+  await e.receive({id:'u1',chat:'mine@g.us',senders:['owner@lid'],text:'/usage'});
+  const out=sends.find(s=>s.text.includes('42% used'));
+  assert.ok(out);assert.ok(out.text.startsWith('AI: '));assert.ok(!out.text.includes('66666666'));assert.ok(!out.text.includes('Claude'));
+});
