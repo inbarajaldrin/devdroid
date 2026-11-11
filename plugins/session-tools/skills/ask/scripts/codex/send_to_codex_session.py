@@ -865,6 +865,7 @@ def doctor(socket_path, timeout):
 def _main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="List saved and live Codex threads")
+    parser.add_argument("--json", action="store_true", help="With --list, print the threads as JSON")
     parser.add_argument("--find", help="List threads matching an ID, name, preview, or cwd substring")
     parser.add_argument("--doctor", action="store_true", help="Repair and verify the managed app-server transport")
     parser.add_argument("--start", action="store_true", help="Create a headless app-server thread and start its first turn")
@@ -927,6 +928,8 @@ def _main():
         threads = list_threads(client, args.limit)
         if args.find:
             print_threads([thread for thread in threads if matches(thread, args.find)])
+        elif args.list and args.json:
+            print(json.dumps([{key: thread.get(key) for key in ("id", "name", "cwd", "updatedAt")} | {"status": status_type(thread)} for thread in threads]))
         elif args.list:
             print_threads(threads)
         elif args.start:

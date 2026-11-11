@@ -824,7 +824,7 @@ class Engine {
   agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
   async agentList(fresh=false){
     if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
-    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute);
+    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script);
     this.agentCache={at:this.now(),list};return list;
   }
   // The owner can call any running agent by its @name in any chat. Nobody else can, and a chat's own
@@ -841,7 +841,7 @@ class Engine {
       const {agents:running}=await this.agentList();
       const hits=running.filter(a=>a.unique && wanted.includes(a.handle));
       if(hits.length!==1)return null;
-      target={kind:'live',agent:'claude',host:hits[0].host,id:hits[0].sessionId,name:hits[0].name};
+      target={kind:'live',agent:hits[0].agent || 'claude',host:hits[0].host,id:hits[0].sessionId,name:hits[0].name};
       m.ownerAddress=target;
     }
     return {kind:'deliver',target,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};

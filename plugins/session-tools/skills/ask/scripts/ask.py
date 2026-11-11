@@ -392,7 +392,7 @@ def run_codex_backend(args, body):
     cmd = [sys.executable, str(helper)]
     for enabled, flag in ((args.list, "--list"), (args.start, "--start"), (args.steer, "--steer"), (args.auto, "--auto"),
                           (args.mid_turn, "--mid-turn"), (args.exact, "--exact"),
-                          (args.queue, "--queue"),
+                          (args.queue, "--queue"), (getattr(args, "json", False), "--json"),
                           (args.no_wait, "--no-wait"), (args.raw, "--raw")):
         if enabled:
             cmd.append(flag)
@@ -614,6 +614,7 @@ def _main():
     p.add_argument("--whoami", action="store_true",
                    help="Print this Claude session's name (the address peers message)")
     p.add_argument("--list", action="store_true", help="List reachable sessions (or Codex threads)")
+    p.add_argument("--json", action="store_true", help="With --codex --list, print the threads as JSON")
     p.add_argument("--host", default=None,
                    help="SSH target whose Claude sessions to list / deliver to (e.g. workstation)")
     p.add_argument("--from", dest="from_id", default=None,
