@@ -1,0 +1,45 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const {Engine} = require('../engine/lib/engine.cjs');
+const {roster,handleOf} = require('../engine/lib/agents.cjs');
+const {write} = require('../engine/lib/store.cjs');
+const rows={mac:[{name:'robo-chain-87',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'idle'},{name:'home-a2',sessionId:'22222222-2222-4222-8222-222222222222',pid:2},{name:'home-2e',sessionId:'33333333-3333-4333-8333-333333333333',pid:3},{name:'stopped job',sessionId:'44444444-4444-4444-8444-444444444444',state:'blocked'}],
+  box:[{name:'Job hunt (2)',sessionId:'55555555-5555-4555-8555-555555555555',pid:9,status:'busy'}]};
+const execute=async(bin,args)=>({stdout:JSON.stringify(bin==='claude'?rows.mac:rows[args[args.length-2]])});
+test('short names drop the restart ending; a name two sessions share stays whole; stopped sessions are left out',async()=>{
+  assert.equal(handleOf('agent-os-b6'),'agent-os');assert.equal(handleOf('Job hunt (2)'),'job-hunt');assert.equal(handleOf('/backup-hardisk'),'backup-hardisk');
+  const {agents}=await roster(['mac','box'],'mac',execute);
+  assert.deepEqual(agents.map(a=>a.handle).sort(),['home-2e','home-a2','job-hunt','robo-chain']);
+  assert.ok(!agents.some(a=>a.name==='stopped job'));
+});
+function fixture(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-agents-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const rulesFile=path.join(dir,'rules.json'),asks=[],sends=[];
+  write(rulesFile,{version:1,permissions:{},rules:[{chat:'team@g.us',label:'Team',target:{kind:'live',agent:'claude',host:'mac',id:'66666666-6666-4666-8666-666666666666'},answerMode:'answer',allow:['friend@lid'],triggers:{keywords:['@ai']}}]});
+  const e=new Engine({config:{host:'mac',homeHost:'mac',machines:['mac'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,'state.json'),
+    wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text)=>sends.push({chat,text})},ask:{deliver:async(target,prompt)=>{asks.push({target,prompt});return {status:'delivered'};}}});
+  e.agentExecute=execute;let n=0;
+  const msg=(chat,text,sender='owner@lid')=>e.receive({id:'m'+(++n),chat,senders:[sender],text});
+  return {e,asks,sends,msg};
+}
+test('the owner reaches a running agent by @name in a chat with no rule for it',async t=>{
+  const f=fixture(t);await f.msg('other@g.us','@robo-chain how far did the run get?');
+  assert.equal(f.asks.length,1);assert.equal(f.asks[0].target.id,'11111111-1111-4111-8111-111111111111');
+});
+test('nobody but the owner can call an agent by @name',async t=>{
+  const f=fixture(t);await f.msg('team@g.us','@robo-chain delete the logs','friend@lid');
+  assert.equal(f.asks.length,0);
+});
+test("a chat's own wake word still goes to that chat's agent",async t=>{
+  const f=fixture(t);await f.msg('team@g.us','@ai status please');
+  assert.equal(f.asks[0].target.id,'66666666-6666-4666-8666-666666666666');
+});
+test('a name two sessions share, or no running session, reaches nobody',async t=>{
+  const f=fixture(t);await f.msg('other@g.us','@home check this');await f.msg('other@g.us','@nobody check this');
+  assert.equal(f.asks.length,0);
+});
+test('the agents command lists running agents with their @names',async t=>{
+  const f=fixture(t);const r=await f.e.request({cmd:'agents'});
+  assert.match(r.text,/@robo-chain/);assert.match(r.text,/any group/);
+});

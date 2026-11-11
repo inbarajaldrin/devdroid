@@ -12,6 +12,7 @@ const { identity } = require('./identity.cjs');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { transient } = require('./failure.cjs');
 const messageIds=require('./message-id.cjs');
+const agents=require('./agents.cjs');
 const digest = value => createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
 // How to answer reaches each agent once. It returns after a compaction, a day or a role change, since the agent may have lost or outgrown it.
 const BRIEFING_MS = 24*60*60*1000;
@@ -283,6 +284,7 @@ class Engine {
         }
         insist(false, 'UNTRUSTED_RELAY', 'Unknown relay operation'); break;
       }
+      case 'agents': { const hosts=this.agentHosts(),list=await this.agentList(true); return { ok: true, ...list, text: agents.listText(list,hosts) }; }
       case 'ping': case 'status': return { ok: true, ...(await this.wa.status()), host: this.config.host, pending: this.retryQueue.count(), held: Object.values(this.state.failures).filter(f => !terminal(f)).length };
       case 'index': return { ok: true, matches: await this.wa.find('') };
       case 'roster': return { ok: true, agents: this.state.origins };
@@ -819,6 +821,31 @@ class Engine {
       delete this.state.prepared; this.save(); this.kickDeferred();
     }
   }
+  agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
+  async agentList(fresh=false){
+    if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
+    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute);
+    this.agentCache={at:this.now(),list};return list;
+  }
+  // The owner can call any running agent by its @name in any chat. Nobody else can, and a chat's own
+  // wake words and named agents come first.
+  async addressed(m, decision, trustedRelay) {
+    if(!isOwner(m,this.config) || ['command','help'].includes(decision.kind) || decision.trigger==='swipe-reply' || /^@/.test(decision.trigger || ''))return null;
+    const rule=this.rules().rules.find(r=>r.chat===m.chat);
+    let target=trustedRelay && targetOK(m.ownerAddress) ? m.ownerAddress : null;
+    if(!target){
+      const words=[...String(m.text || '').matchAll(/(?:^|\s)@([a-zA-Z0-9][\w/-]*)(?=$|\s|[,.:;!?])/g)].map(x=>x[1].toLowerCase());
+      const taken=new Set([...(rule?.triggers?.keywords || []).map(k=>k.replace(/^@/,'').toLowerCase()),...Object.keys(rule?.named || {}).map(k=>k.toLowerCase())]);
+      const wanted=words.filter(w=>!taken.has(w));
+      if(!wanted.length)return null;
+      const {agents:running}=await this.agentList();
+      const hits=running.filter(a=>a.unique && wanted.includes(a.handle));
+      if(hits.length!==1)return null;
+      target={kind:'live',agent:'claude',host:hits[0].host,id:hits[0].sessionId,name:hits[0].name};
+      m.ownerAddress=target;
+    }
+    return {kind:'deliver',target,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
+  }
   async notice(m, message) {
     await this.post(this.noticeChat(), this.config.aiPrefix + message, null);
   }
@@ -870,7 +897,8 @@ class Engine {
       } else if (!trustedRelay && (parseStamp(m.quotedText) || legacyRoute(m.quotedText, this.config)) && !isOwner(m, this.config)) {
         m.quotedOwn = false;
       }
-      const decision = match(this.rules(), m, this.config, this.now());
+      let decision = match(this.rules(), m, this.config, this.now());
+      decision = await this.addressed(m, decision, trustedRelay) || decision;
       if (decision.host && decision.host !== this.config.host) {
         const proxy=(this.config.proxyReceivers || []).includes(decision.host);
         this.state.inbound[key].status = proxy?'forwarding':'foreign';this.state.inbound[key].forwardHost=decision.host; this.save();

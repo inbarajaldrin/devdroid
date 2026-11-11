@@ -23,9 +23,9 @@ function parse(argv, env = process.env) {
   const options = {
     send: ['--via', '--plain', '--confirmed', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--ptt', ...mediaOptions],
     respond: ['--delivery-id', '--stdin', '--ptt', ...mediaOptions], request: ['--via', '--relay'],
-    find: ['--via'], members: ['--via'], resolve: ['--via'], ping: ['--via'], status: ['--via'], index: ['--via'], roster: ['--via'], 'rules-get': [],
+    find: ['--via'], members: ['--via'], resolve: ['--via'], ping: ['--via'], status: ['--via'], index: ['--via'], roster: ['--via'], agents: [], 'rules-get': [],
   };
-  insist(options[cmd], 'CLI_COMMAND', 'Use send, respond, find, resolve, members, ping, rules-get or request');
+  insist(options[cmd], 'CLI_COMMAND', 'Use send, respond, find, resolve, members, ping, agents, rules-get or request');
   for (const flag of Object.keys(flags)) insist(flag === '--account' || options[cmd].includes(flag), 'OPTION_NOT_APPLICABLE', `${flag} does not apply to ${cmd}`);
   insist(!(flags['--relay'] && flags['--via']), 'RELAY_LOOP', 'A relayed request must use the local engine');
   const mediaFlags = ['image', 'video', 'gif', 'sticker', 'file', 'audio'].filter(k => flags[`--${k}`]);
@@ -82,7 +82,9 @@ async function main(argv = process.argv.slice(2)) {
   // Responses and local rule edits always enter the engine that owns the agent.
   const result = via ? await remote(via, parsed.payload) : await request(path.join(directory, 'engine.sock'), parsed.payload);
   if (routed && result.ok) result.account = routed.account;
-  console.log(JSON.stringify(result)); if (!result.ok) process.exitCode = 1;
+  // The agent list is read by a person, as a chat command's answer.
+  if (parsed.payload.cmd === 'agents' && result.ok) console.log(result.text); else console.log(JSON.stringify(result));
+  if (!result.ok) process.exitCode = 1;
 }
 // With two numbers, messages to other people go from the number they know (config.othersAccount),
 // and the agent's own number keeps texting the owner. A chat this engine has a rule for, a reply to a

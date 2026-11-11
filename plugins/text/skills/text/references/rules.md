@@ -50,6 +50,7 @@ Without a rule, only the owner's swipe-reply routes, and any answer to a shared 
 is a private held draft. A swipe never changes the saved chat mode. Otherwise a keyword anywhere in the message,
 a WhatsApp mention of the linked account, @name or every:true can wake the target.
 ownerEvery:true wakes the target on every owner message in that chat, without admitting other people's chatter.
+In any chat, the owner can also type @name to reach a running Claude session by its name without the restart ending (`robo-chain-87` answers to @robo-chain). This chat's wake words and named agents come first, a name two sessions share reaches neither, and nobody else can do this. `text agents` lists the names, so a script command can show them.
 ownerContext:true lets the chat's agent read the owner's own messages there as context, without answering
 them unless the owner wakes it. Setup asks this once for each chat with other people.
 No match means no guessed destination. A hint appears at most once a minute, only
