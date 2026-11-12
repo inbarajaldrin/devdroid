@@ -33,8 +33,11 @@ function parse(argv, env = process.env) {
   let media;
   if (mediaFlags.length) {
     const kind = mediaFlags[0], file = flags[`--${kind}`];
-    const size = fs.statSync(file).size; insist(size > 0 && size <= 25 * 1024 * 1024, 'MEDIA_SIZE', 'Attachment must be 1 byte–25 MB');
-    media = { kind, name: path.basename(file), source: path.resolve(file), data: fs.readFileSync(file).toString('base64'), ...(flags['--ptt'] ? { ptt: true } : {}) };
+    const size = fs.statSync(file).size; insist(size > 0 && size <= 2 * 1024 * 1024 * 1024, 'MEDIA_SIZE', 'Attachment must be 1 byte–2 GB, WhatsApp’s limit');
+    // A large file stays on disk and the engine on this machine streams it; only small ones travel inline.
+    const inline = size <= 24 * 1024 * 1024;
+    insist(inline || !flags['--via'], 'MEDIA_SIZE', 'Send files over 24 MB from the machine the engine runs on');
+    media = { kind, name: path.basename(file), source: path.resolve(file), size, ...(inline ? { data: fs.readFileSync(file).toString('base64') } : {}), ...(flags['--ptt'] ? { ptt: true } : {}) };
   }
   insist(!flags['--ptt'] || media?.kind === 'audio', 'MEDIA_CONFLICT', '--ptt requires --audio');
   const id = flags['--uuid'] || env.CODEX_THREAD_ID || env.CODEX_SESSION_ID || env.CLAUDE_CODE_SESSION_ID;

@@ -161,8 +161,16 @@ export async function transport({ directory, config, login = false, phone, onMes
       let content = { text };
       if (media) {
         insist(['image', 'video', 'gif', 'sticker', 'file', 'audio'].includes(media.kind), 'INVALID_MEDIA', 'Unknown media kind');
-        const data = Buffer.from(media.data || '', 'base64');
-        insist(data.length > 0 && data.length <= 25 * 1024 * 1024, 'INVALID_MEDIA', 'Media must contain 1 byte–25 MB');
+        // A file left on disk is streamed by path, up to WhatsApp's 2 GB; inline data stays small.
+        const onDisk = !media.data && typeof media.source === 'string';
+        if (onDisk) {
+          insist(path.isAbsolute(media.source) && fs.existsSync(media.source), 'INVALID_MEDIA', 'The attachment file is missing');
+          const size = fs.statSync(media.source).size;
+          insist(size > 0 && size <= 2 * 1024 * 1024 * 1024 && (media.size === undefined || media.size === size), 'INVALID_MEDIA', 'The attachment changed or is over 2 GB');
+          insist(!['sticker', 'gif'].includes(media.kind) || size <= 25 * 1024 * 1024, 'INVALID_MEDIA', 'Stickers and GIFs must be 25 MB or less');
+        }
+        const data = onDisk ? (['sticker', 'gif'].includes(media.kind) ? fs.readFileSync(media.source) : { url: media.source }) : Buffer.from(media.data || '', 'base64');
+        insist(onDisk || data.length > 0 && data.length <= 25 * 1024 * 1024, 'INVALID_MEDIA', 'Media must contain 1 byte–25 MB');
         if (media.kind === 'sticker' || media.kind === 'gif') {
           const temp = fs.mkdtempSync(path.join(directory, 'media-'));
           try {

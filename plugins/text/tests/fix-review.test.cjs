@@ -55,7 +55,9 @@ test('owner WhatsApp edits reach the drafting agent and its answer creates a rev
 });
 test('failed or invalid draft revision retains the original; text-only revision preserves its attachment',async t=>{
   const f=fixture(t);const d=await f.e.request({cmd:'send',chat:f.r.chat,message:'photo',target:f.target,confirmed:true,media:{kind:'image',name:'pic.png',data:'YWJj'}});
-  await assert.rejects(f.e.request({cmd:'draft-revise',draftId:d.draftId,message:' '}),{code:'MESSAGE_REQUIRED'});assert.equal(f.e.state.drafts[d.draftId].status,'held');
+  // A blank revision of a text-only draft is invalid; an attachment may go on its own.
+  const textOnly=await f.e.request({cmd:'send',chat:f.r.chat,message:'words',target:f.target,confirmed:true});
+  await assert.rejects(f.e.request({cmd:'draft-revise',draftId:textOnly.draftId,message:' '}),{code:'MESSAGE_REQUIRED'});assert.equal(f.e.state.drafts[textOnly.draftId].status,'held');
   const oldFile=f.e.state.drafts[d.draftId].mediaRef;
   const revised=await f.e.request({cmd:'draft-revise',draftId:d.draftId,message:'new caption'});
   assert.equal(fs.existsSync(oldFile),false);await f.owner('send '+revised.draftId);assert.equal(f.sends.at(-1).opts.media.data,'YWJj');

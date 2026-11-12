@@ -334,3 +334,11 @@ test('a scheduled job refused for its chat is reported once, not on every run',a
   await assert.rejects(f.e.request({cmd:'send',chat:'Group',message:'in 55 min'}),/two names/);
   assert.equal(Object.values(f.e.state.failures).filter(x=>x.status==='held').length,1);
 });
+test('an attachment on its own is held as a draft and posted with no caption',async t=>{
+  const f=fixture(t);const bundle=JSON.parse(fs.readFileSync(f.options.rulesFile,'utf8'));bundle.permissions['jobs@g.us']={send:'ask'};write(f.options.rulesFile,bundle);f.restart();
+  const held=await f.e.request({cmd:'send',chat:'jobs@g.us',message:'',media:{kind:'file',name:'model.zip',data:'YWJj'}});
+  assert.ok(held.draftId);assert.match(f.sends.at(-1).text,/attachment only/);
+  await f.owner('send '+held.draftId);
+  const posted=f.sends.find(s=>s.chat==='jobs@g.us');assert.equal(posted.text,'');assert.equal(posted.options.media.name,'model.zip');
+  await assert.rejects(f.e.request({cmd:'send',chat:'jobs@g.us',message:'  '}),{code:'MESSAGE_REQUIRED'});
+});

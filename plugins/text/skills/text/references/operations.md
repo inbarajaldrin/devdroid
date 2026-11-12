@@ -154,6 +154,7 @@ A socket write is provisional. `messages.update` server acknowledgements complet
 publication; ERROR retains the server code and holds the message. No acknowledgement
 before the deadline means uncertainty. Late acceptance closes its hold without another
 send. Audio/sticker caption failure remains uncertain after the media was accepted.
+An attachment can go on its own: with no text it has no caption or header, and a draft of it is held like any other. Files up to WhatsApp's 2 GB limit are sent from disk by the engine on the same machine; from another machine, or through `--via`, the limit is 24 MB.
 Real Baileys IDs are 22 hex characters. Engine publications deliberately use a
 separate 32-character hex identifier with a reserved 48-bit engine tag and
 64 bits from the native random suffix, so another machine suppresses captionless echoes

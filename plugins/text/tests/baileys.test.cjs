@@ -182,3 +182,11 @@ test('a live media key arriving as a typed byte array reaches the downloader int
   await f.wa.download(f.delivered.at(-1));
   assert.ok(ArrayBuffer.isView(seen));assert.deepEqual([...seen],[1,2,3,4]);
 });
+test('a large file is streamed from disk with no caption; a changed file is refused', async t => {
+  const f = await fixture(t), file = path.join(f.directory, 'model.zip');
+  fs.writeFileSync(file, Buffer.alloc(1024, 1)); fs.truncateSync(file, 46 * 1024 * 1024);
+  await f.wa.send('project@g.us', '', { id: 'D3D0' + '1'.padStart(28, '0'), media: { kind: 'file', name: 'model.zip', source: file, size: 46 * 1024 * 1024 } });
+  const sent = f.sends.at(-1).content;
+  assert.deepEqual(sent.document, { url: file }); assert.equal(sent.fileName, 'model.zip'); assert.ok(!sent.caption);
+  await assert.rejects(f.wa.send('project@g.us', '', { id: 'D3D0' + '2'.padStart(28, '0'), media: { kind: 'file', name: 'model.zip', source: file, size: 5 } }), { code: 'INVALID_MEDIA' });
+});

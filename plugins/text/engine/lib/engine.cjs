@@ -442,6 +442,7 @@ class Engine {
         if (target?.kind === 'live') target = this.state.origins[target.agent+':'+target.id] || target;
         // A stamp names an agent; a scheduled job has none, so it posts plainly.
         const style = req.style || rule?.style || ((personal || rule?.private) && target ? 'stamped' : 'plain');
+        insist(String(req.message || '').trim() || req.media, 'MESSAGE_REQUIRED', 'A message needs text or an attachment');
         if(!personal && permission!=='allow')return this.hold({chat,target,style,replyTo:req.replyTo,rule,own:false},req.message,req.media);
         return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined), req.replyTo, req.media, target, { kind: 'explicit-send' });
       }
@@ -451,6 +452,8 @@ class Engine {
   format(text, style, target, name, about) {
     insist(typeof text === 'string', 'MESSAGE_REQUIRED', 'Expected message text');
     insist(['plain','stamped'].includes(style), 'INVALID_STYLE', 'Expected plain or stamped');
+    // An attachment sent on its own goes without a caption or header.
+    if (!text.trim()) return '';
     if (style === 'plain') return text.startsWith(this.config.aiPrefix) ? text : this.config.aiPrefix + text;
     insist(targetOK(target), 'TARGET_REQUIRED', 'A stamped send needs its originating target');
     if (target.kind === 'home') {
@@ -483,6 +486,8 @@ class Engine {
     if (['audio','sticker'].includes(media?.kind)) this.state.sent[id+'A'] = { ...this.state.sent[id], id: id+'A' };
     this.save();
     try {
+      // Another machine posts for this one, so a file left on disk here must travel with the message.
+      if (this.config.linkedVia && media && !media.data) { insist(fs.statSync(media.source).size <= 24 * 1024 * 1024, 'MEDIA_SIZE', 'Send files over 24 MB from the machine that holds the WhatsApp link'); media = { ...media, data: fs.readFileSync(media.source).toString('base64') }; }
       await this.transmit(id,authorization,()=>this.config.linkedVia?this.relay(this.config.linkedVia,'publish',{chat,text,replyTo,media,target,authorization:authorization || {kind:'owner'},id,approvalId,diagnostic}):this.wa.send(chat,text,{id,quoted,media}));
       this.completePost(id,authorization);
       this.save(); return { ok: true, id };
@@ -659,7 +664,7 @@ class Engine {
     return { ok: true, proposalId: id, held: true };
   }
   async hold(d, message, media) {
-    insist(typeof message === 'string' && message.trim(), 'MESSAGE_REQUIRED', 'A draft needs text');
+    insist(typeof message === 'string' && (message.trim() || media), 'MESSAGE_REQUIRED', 'A draft needs text or an attachment');
     insist(Object.values(this.state.drafts).filter(p => p.status === 'held').length < 100, 'DRAFT_CAPACITY', 'Resolve existing drafts first');
     const id = randomUUID();
     let mediaRef;
@@ -669,7 +674,7 @@ class Engine {
     }
     const draft = { ...d, id, message, media: undefined, mediaRef, rule: this.rules().rules.find(r => r.chat === d.chat), status: 'held', ts: this.now() };
     this.state.drafts[id] = draft; this.save();
-    try { await this.post(this.noticeChat(), this.config.aiPrefix + 'Draft for ' + this.label(d.chat) + ':\n' + message + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id); }
+    try { await this.post(this.noticeChat(), this.config.aiPrefix + 'Draft for ' + this.label(d.chat) + ':\n' + (message.trim() || '[the attachment only, no caption]') + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id); }
     catch (e) { this.save(); throw e; }
     return { ok: true, draftId: id, held: true };
   }

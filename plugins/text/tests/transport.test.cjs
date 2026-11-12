@@ -183,6 +183,15 @@ test("an agent's JSON send carries its own name; a job with no agent stays plain
   await invoke({cmd:'send',chat:'group@g.us',message:'reminder'},base);
   assert.equal(actual.target,undefined);
 });
+test('the CLI leaves a file over 24 MB on disk, and only the engine on this machine may send it',async t=>{
+  const dir=temp(t),socket=path.join(dir,'engine.sock'),file=path.join(dir,'big.zip');let actual;
+  fs.writeFileSync(file,'x');fs.truncateSync(file,30*1024*1024);
+  const server=net.createServer(c=>{let b='';c.on('data',d=>{b+=d;if(b.includes('\n')){actual=JSON.parse(b);c.end('{"ok":true}\n');}});});await new Promise(r=>server.listen(require('../engine/lib/socket.cjs').address(socket),r));t.after(()=>server.close());
+  const env={...process.env,TEXT_HOME:dir,TEXT_ACCOUNT:'main'};
+  await promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),'send','group@g.us','','--file',file],{env});
+  assert.equal(actual.media.data,undefined);assert.equal(actual.media.source,file);assert.equal(actual.media.size,30*1024*1024);
+  await assert.rejects(promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),'send','group@g.us','','--file',file,'--via','box'],{env}),e=>e.stdout.includes('MEDIA_SIZE')||e.stderr.includes('MEDIA_SIZE'));
+});
 test('secondary-account proxy discovery and publication use one bound SSH entrance',async()=>{
   const calls=[],bound=require('../engine/lib/client.cjs').forAccount('us',async(host,payload)=>{calls.push({host,payload});return {ok:true,chat:'owner@lid',id:'message-id',ready:true,linked:true};});
   const p=proxy({host:'mac',directory:'/unused',send:bound});await p.resolve('me');await p.status();await p.messageId();await bound('mac',{cmd:'relay-event',envelope:{signed:'fake'}});
