@@ -173,6 +173,16 @@ test('JSON entrance requires cmd and preserves the documented inspection receipt
   const expected={cmd:'failure-resolve',id:'held-id',outcome:'accepted',evidence:'Inspected actual transcript',receipt:{sessionId:'actual-id'}};
   assert.equal(JSON.parse((await invoke(expected)).stdout).ok,true);assert.deepEqual(actual,expected);assert.equal(calls,1);
 });
+test("an agent's JSON send carries its own name; a job with no agent stays plain",async t=>{
+  const dir=temp(t),socket=path.join(dir,'engine.sock');let actual;
+  const server=net.createServer(c=>c.once('data',data=>{actual=JSON.parse(data);c.end('{"ok":true}\n');}));await new Promise(r=>server.listen(require('../engine/lib/socket.cjs').address(socket),r));t.after(()=>server.close());
+  const base={...process.env,TEXT_HOME:dir,TEXT_ACCOUNT:'main'};delete base.CLAUDE_CODE_SESSION_ID;delete base.CODEX_THREAD_ID;delete base.CODEX_SESSION_ID;delete base.TEXT_TARGET;
+  const invoke=(payload,env)=>{const p=promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),'request'],{env});p.child.stdin.end(JSON.stringify(payload));return p;};
+  await invoke({cmd:'send',chat:'group@g.us',message:'hi'},{...base,CLAUDE_CODE_SESSION_ID:'11111111-1111-4111-8111-111111111111'});
+  assert.equal(actual.target.id,'11111111-1111-4111-8111-111111111111');assert.equal(actual.target.agent,'claude');
+  await invoke({cmd:'send',chat:'group@g.us',message:'reminder'},base);
+  assert.equal(actual.target,undefined);
+});
 test('secondary-account proxy discovery and publication use one bound SSH entrance',async()=>{
   const calls=[],bound=require('../engine/lib/client.cjs').forAccount('us',async(host,payload)=>{calls.push({host,payload});return {ok:true,chat:'owner@lid',id:'message-id',ready:true,linked:true};});
   const p=proxy({host:'mac',directory:'/unused',send:bound});await p.resolve('me');await p.status();await p.messageId();await bound('mac',{cmd:'relay-event',envelope:{signed:'fake'}});

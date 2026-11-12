@@ -50,7 +50,7 @@ function parse(argv, env = process.env) {
   insist(positional.length <= (cmd === 'send' ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
   const account = flags['--account'] || env.TEXT_ACCOUNT || 'main'; accountDirectory('/unused', account);
   insist(!flags['--stdin'] || positional.length===0,'EXTRA_ARGUMENT','--stdin reads the entire response from standard input');
-  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'] };
+  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], caller: target && { target, name: identity(target, env) } };
 }
 async function main(argv = process.argv.slice(2)) {
   if (argv.length === 1 && argv[0] === '--help') { console.log('text send <chat> <message> | respond --stdin --delivery-id ID < answer.txt | find <name> | resolve <name> | members <chat> | ping | status | index | roster | rules-get | request < JSON\nPlace options after the command: --account NAME --via HOST --plain --confirmed --reply-to ID --as NAME --uuid ID --agent claude|codex --target-host HOST\nMedia: --image PATH --video PATH --gif PATH --sticker PATH --file PATH --audio PATH [--ptt]\nrequest reads {"cmd":"operation",...}; operation-specific options are documented in references/operations.md.'); return; }
@@ -66,6 +66,8 @@ async function main(argv = process.argv.slice(2)) {
     const chunks = []; for await (const chunk of process.stdin) chunks.push(chunk);
     parsed.payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     insist(parsed.payload && typeof parsed.payload.cmd==='string' && parsed.payload.cmd.trim(),'INVALID_REQUEST','JSON request needs a nonempty string cmd naming the operation');
+    // An agent's own send keeps its name whichever command it used; only a job with no agent behind it posts plainly.
+    if (parsed.payload.cmd === 'send' && !parsed.payload.target && parsed.caller && !argv.includes('--relay')) Object.assign(parsed.payload, { target: parsed.caller.target, name: parsed.payload.name || parsed.caller.name });
     if (parsed.payload.account!==undefined) {
       accountDirectory('/unused',parsed.payload.account);
       insist(!argv.includes('--account') || parsed.payload.account===parsed.account,'ACCOUNT_CONFLICT','JSON account and --account must match');
