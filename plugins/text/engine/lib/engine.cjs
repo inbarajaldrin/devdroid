@@ -835,6 +835,8 @@ class Engine {
   // The owner can call any running agent by its @name in any chat. Nobody else can, and a chat's own
   // wake words and named agents come first.
   async addressed(m, decision, trustedRelay) {
+    // With two numbers in one chat, both engines see the message; only the main number's engine answers @name.
+    if((this.config.account || 'main')!=='main' && !trustedRelay)return null;
     if(!isOwner(m,this.config) || ['command','help'].includes(decision.kind) || decision.trigger==='swipe-reply' || /^@/.test(decision.trigger || ''))return null;
     const rule=this.rules().rules.find(r=>r.chat===m.chat);
     let target=trustedRelay && targetOK(m.ownerAddress) ? m.ownerAddress : null;

@@ -60,3 +60,7 @@ test("a chat command's output is posted without an agent's name or id",async t=>
   const out=sends.find(s=>s.text.includes('42% used'));
   assert.ok(out);assert.ok(out.text.startsWith('AI: '));assert.ok(!out.text.includes('66666666'));assert.ok(!out.text.includes('Claude'));
 });
+test("with two numbers in a chat, only the main number's engine answers @name",async t=>{
+  const f=fixture(t);f.e.config.account='us';await f.msg('other@g.us','@robo-chain how far did the run get?');
+  assert.equal(f.asks.length,0);
+});
