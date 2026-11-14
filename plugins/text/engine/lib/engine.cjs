@@ -571,7 +571,7 @@ class Engine {
       await this.post(this.noticeChat(this.failureChat(f)), this.config.aiPrefix + 'Delivery failed (' + f.error.code + '): ' + f.error.message +
         '\nHeld message:\n' + f.message + '\n\n' + instructions, null, null, null, null, f.noticeMessageId, f.id, false, true);
       f.notice = 'sent'; this.save();
-      void this.reportFailure({id:f.id,code:f.error.code,reason:f.error.message,host:this.config.host}).then(()=>{f.reported='sent';this.save();},e=>{f.reported='failed';f.reportError=e.code || e.message;this.save();});
+      this.sendReport(f);
     } catch (e) {
       // An unsent diagnostic waits for the link; it never retries the held work.
       if (!submitted || transient(e)) f.notice = 'waiting';
@@ -579,6 +579,17 @@ class Engine {
       f.noticeError={code:e.code || 'NOTICE_FAILED',message:e.message};
       const file = this.state.sent[f.noticeMessageId]?.operationFile; if (file) fs.rmSync(file,{force:true}); this.save();
     }
+  }
+  // A report that does not get through is tried again (after 1, 5 and 15 minutes, and after a restart)
+  // while the message is still held, so a busy or briefly stuck agent still hears of it.
+  sendReport(f){
+    if(f.reported==='sent' || !['held','released-uncertain'].includes(f.status))return;
+    f.reportAttempts=(f.reportAttempts || 0)+1;this.save();
+    void this.reportFailure({id:f.id,code:f.error.code,reason:f.error.message,host:this.config.host}).then(()=>{f.reported='sent';this.save();},e=>{
+      f.reported='failed';f.reportError=e.code || e.message;this.save();
+      const wait=[60000,300000,900000][f.reportAttempts-1];
+      if(wait)setTimeout(()=>this.sendReport(f),wait).unref?.();
+    });
   }
   // The agent that answers the notice chat hears of every held message, so nobody has to forward one.
   // The held text stays out: it may come from anyone, and this agent can have full access.
@@ -1059,6 +1070,7 @@ class Engine {
   }
   startup(){return this.started ||= this.retry();}
   async retryAll() {
+    for (const f of Object.values(this.state.failures)) if (f.notice === 'sent' && f.reported === 'failed' && (f.reportAttempts || 0) < 4) this.sendReport(f);
     // A process dying between I/O and its receipt is never proof of non-delivery.
     for (const f of Object.values(this.state.failures)) {
       if(this.recovery.failures.has(f.id) && f.status==='retrying')this.retryQueue.enqueue({id:f.id,route:{failureId:f.id},message:'',kind:'transport'});

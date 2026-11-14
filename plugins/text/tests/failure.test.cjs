@@ -342,3 +342,12 @@ test('an attachment on its own is held as a draft and posted with no caption',as
   const posted=f.sends.find(s=>s.chat==='jobs@g.us');assert.equal(posted.text,'');assert.equal(posted.options.media.name,'model.zip');
   await assert.rejects(f.e.request({cmd:'send',chat:'jobs@g.us',message:'  '}),{code:'MESSAGE_REQUIRED'});
 });
+test('a report that does not get through is tried again while the message is held',async t=>{
+  const f=noticeFixture(t);let reports=0;
+  f.ask.deliver=async target=>{if(target.id===f.fixer.id){reports++;if(reports===1)throw Object.assign(new Error('stuck'),{code:'ASK_ACCEPTANCE_UNKNOWN'});return {status:'delivered'};}throw notDelivered('agent unreachable');};
+  const timers=[];const real=global.setTimeout;global.setTimeout=(fn,ms)=>{timers.push({fn,ms});return {unref(){}};};t.after(()=>{global.setTimeout=real;});
+  await assert.rejects(f.receive(),/agent unreachable/);await new Promise(r=>real(r,20));
+  const held=Object.values(f.e.state.failures)[0];assert.equal(held.reported,'failed');assert.equal(timers.at(-1).ms,60000);
+  timers.at(-1).fn();await new Promise(r=>real(r,20));
+  assert.equal(held.reported,'sent');assert.equal(reports,2);
+});

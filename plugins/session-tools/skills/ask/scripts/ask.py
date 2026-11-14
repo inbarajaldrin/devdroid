@@ -73,6 +73,14 @@ def codex_helper_path():
 
 RELAY_MODEL = os.environ.get("ASK_RELAY_MODEL", "haiku")
 REOPEN_SECONDS = 60
+STARTED = __import__("time").monotonic()
+
+
+def trace(step):
+    """Note a slow step on stderr, so a caller that gives up can see where the time went."""
+    elapsed = __import__("time").monotonic() - STARTED
+    if elapsed > 2:
+        print(f"[ask] {step} at {elapsed:.1f}s", file=sys.stderr, flush=True)
 
 
 def _local_session_files():
@@ -724,9 +732,11 @@ def _main():
         p.error("need --session (or --self) and --message/--prompt-file; or --whoami / --list")
 
     rows = native_roster()
+    trace("session list read")
     if rows is None:
         sys.exit("ERROR: could not read the session roster; refusing to assume a standing agent is stopped")
     continuation = session_continuation(args.session, rows) if args.exact else None
+    trace("moved session followed")
     exact = [continuation] if continuation else [r for r in rows if r.get("sessionId") == args.session]
     named = [r for r in rows if r.get("name") == args.session]
     if args.ensure and len(named) > 1:
@@ -780,6 +790,7 @@ def _main():
                 sock = row.get("messagingSocketPath") or next((r.get("messagingSocketPath") for r in _local_session_files() if r.get("sessionId") == row.get("sessionId")), None)
             if sock:
                 submitting()
+                trace("sending to the inbox")
                 ok, how = direct_socket_send(sock, text)
             else:
                 outcome("not-delivered", "INBOX_MISSING")
