@@ -95,7 +95,7 @@ test('generic classifier refuses signed-out pages, redirects, challenges and pri
 });
 test('generic judgment requires a completed sign-in and the exact recorded marker, with lower-assurance errors',()=>{
   assert.throws(()=>judge(generic(),page(generic())),e=>e.code==='IDENTITY_ENROLLMENT_REQUIRED'&&e.detail.assurance==='generic-lower');
-  assert.throws(()=>judge(generic({marker}),page(generic({marker}),{controls:[]})),{code:'IDENTITY_LOADING'});
+  assert.throws(()=>judge(generic({marker}),page(generic({marker}),{controls:[]})),{code:'MARKER_NOT_ON_PAGE'});
   assert.throws(()=>judge(generic({marker}),{state:'ready',identity:{marker:'Morgan Example'}}),{code:'IDENTITY_MISMATCH'});
   const result=judge(generic({marker}),page());assert.equal(result.personalIdentityVerified,false);assert.equal(result.assurance,'generic-lower');
 });
@@ -137,13 +137,13 @@ test('generic checks close their background tab on refusal and label unsettled o
 });
 test('generic drive refuses login, challenge, marker loss, foreign and Console tasks before any content read',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};let lease=0;
-  for(const [url,state,identity,code]of [
+  for(const [url,state,identity,code,others]of [
     [origin+'/login','signed-out',{},'SIGNED_OUT'],[origin+'/','blocked',{},'BLOCKED'],
-    [origin+'/','ready',{},'IDENTITY_LOADING'],['https://other.example.invalid/','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
+    [origin+'/','ready',{},'IDENTITY_MISMATCH',['Morgan Example']],['https://other.example.invalid/','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
     ['https://console.cloud.google.com/auth/clients','ready',{marker},'SENSITIVE_SESSION'],
     ['https://accounts.google.com/','ready',{marker},'SENSITIVE_SESSION'],
   ])for(const tail of [['extract'],['state'],['find','name'],['get','title'],['open',origin+'/library']]){
-    const calls=[],execute=async(a,args)=>{calls.push(args);if(args.includes('open'))return {};if(args.at(-1)==='url')return url;if(args.includes('eval'))return {state,identity};assert.fail('content must not be read');};
+    const calls=[],execute=async(a,args)=>{calls.push(args);if(args.includes('open'))return {};if(args.at(-1)==='url')return url;if(args.includes('eval'))return {state,identity,page:{title:'Music',candidates:others||[]}};assert.fail('content must not be read');};
     await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','refusal-'+lease++,...tail],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute}),e=>e.code===code&&e.detail.assurance==='generic-lower');
   }
 });
@@ -165,4 +165,15 @@ test('CLI creates a separate login, labels list and re-records identity without 
   const site=(await invoke(['list'])).data.find(a=>a.account==='music').sites[0];assert.equal(site.personalIdentityVerified,false);assert.equal(site.identityEnrolled,false);assert.equal(site.markerEnrolled,false);
   assert.equal((await invoke(['enroll','music'])).data.enrolled,true);
   const opened=await invoke(['open','music']);assert.equal(opened.ok,true);assert.ok(f.calls().some(c=>c.args.includes('open')&&c.args.at(-1)===origin+'/'));
+});
+test('a generic task page that never shows the recorded label is read when it is signed in and shows no other account',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};
+  const execute=async(a,args)=>{if(args.includes('open'))return {};if(args.at(-1)==='url')return origin+'/project/1';if(args.includes('eval'))return {state:'ready',identity:{},page:{title:'Editor',candidates:[]}};return 'editor text';};
+  const result=await drive(f.file,'work',f.a,'music',['browser','--session','editor','extract'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute});
+  assert.ok(JSON.stringify(result).includes('editor text'));
+  assert.throws(()=>judge(generic({marker}),{state:'ready',identity:{},page:{title:'Editor',candidates:[]}}),{code:'MARKER_NOT_ON_PAGE'});
+});
+test('drive explains its supported reads when given an unknown option',async t=>{
+  const f=await fixture(t);
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--help'],{root:f.dir,check:async()=>assert.fail('must refuse first')}),e=>e.code==='DRIVE_ARGS'&&/extract, state, find LOCATOR, get title or open/.test(e.message));
 });

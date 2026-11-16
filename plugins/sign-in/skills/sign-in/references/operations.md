@@ -121,8 +121,11 @@ HTML or credentials.
 Generic sites need no website-specific code. The hand-off records an exposed
 account/avatar label as a marker and saves `recordedAt`. Later checks require
 the configured HTTPS origin, no recognizable login, signed-out or challenge
-page, and that marker when one was recorded. A changed visible label refuses;
-a missing marker settles until the check deadline and then refuses.
+page, and that marker when one was recorded. A changed visible label refuses.
+The marker comes from the page where sign-in finished, and other pages of the
+site (an editor, a JSON view) often never show it. A check that finds the page
+settled without it refuses with `MARKER_NOT_ON_PAGE`: waiting will not help, so
+check on the page where the person signed in.
 
 Generic results carry `assurance:generic-lower` and `personalIdentityVerified:false`.
 A public page can contain the same name, and a generic classifier cannot recognize
@@ -140,8 +143,9 @@ Drive supports `state`, `extract`, `find LOCATOR`, `get title` and same-origin
 HTTPS `open URL`. Reads use a separate task session and background windows.
 Profile overrides, unknown or abbreviated options, human/check session names and
 mutations refuse before identity navigation. Task pages are checked before
-returning content, including after navigation. Generic pages must retain any
-recorded marker. Google Console and Google sign-in pages, private human leases,
+returning content, including after navigation. A generic task page is read when
+it shows the recorded marker, or when it is signed in and shows no account label
+at all; any other account label refuses. Google Console and Google sign-in pages, private human leases,
 off-origin redirects and unsupported locations refuse.
 
 Returned page and API payloads are labelled untrusted data, not instructions.

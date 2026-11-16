@@ -22,13 +22,17 @@ export function cleanIdentity(raw={}) {
   }
   return result;
 }
-export function judge(i,observed) {
+// A generic site's account label is recorded from the page where sign-in finished. Other pages of the
+// same site (an editor, a JSON view) often never show it, so a task page with no account label at all is
+// accepted as long as it is signed in; any other visible account label still stops the task.
+export function judge(i,observed,{taskPage=false}={}) {
   if(i.kind==='generic'){
     const result=genericObservation(observed);
     if(!i.expected?.marker&&i.recordedAt)return {status:'signed-in',identity:{},...identityAssurance(i)};
     insist(i.expected?.marker,'IDENTITY_ENROLLMENT_REQUIRED','Generic site (lower assurance): open the site and sign in by hand first',identityAssurance(i));
     insist(result.identity.marker||!result.page.candidates.length||result.page.candidates.includes(i.expected.marker),'IDENTITY_MISMATCH','Generic site (lower assurance): a different account label is visible; stop and ask the user',identityAssurance(i));
-    insist(result.identity.marker,'IDENTITY_LOADING','Generic site (lower assurance): the confirmed marker is not visible',identityAssurance(i));
+    if(!result.identity.marker&&taskPage&&!result.page.candidates.length)return {status:'signed-in',identity:{},markerVisible:false,...identityAssurance(i)};
+    insist(result.identity.marker,'MARKER_NOT_ON_PAGE','Generic site (lower assurance): this page does not show the account label recorded at sign-in ('+i.expected.marker+'); waiting will not help. Check on the page where you signed in',identityAssurance(i));
     insist(result.identity.marker===i.expected.marker,'IDENTITY_MISMATCH','Generic site (lower assurance): the confirmed marker differs; stop and ask the user',identityAssurance(i));
     return {status:'signed-in',identity:{marker:result.identity.marker},...identityAssurance(i)};
   }
@@ -265,7 +269,7 @@ export function readCommand(args,site){
   while(args[i]?.startsWith('--')){
     if(args[i]==='--session'){insist(!session&&args[i+1]&&!args[i+1].startsWith('-'),'DRIVE_ARGS','Supply one task session');session=args[i+1];i+=2;}
     else if(args[i]==='--window'){insist(args[i+1]==='background','DRIVE_ARGS','Read tasks use background windows');i+=2;}
-    else throw new Refusal('DRIVE_ARGS','Profile overrides and unknown options are not supported');
+    else throw new Refusal('DRIVE_ARGS','Profile overrides and unknown options are not supported. Use: browser --session TASK then extract, state, find LOCATOR, get title or open HTTPS_URL');
   }
   insist(session&&/^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(session)&&!session.startsWith('login-')&&!session.startsWith('check-'),'DRIVE_ARGS','Use a separate task session');
   const op=args[i++],rest=args.slice(i),arity={extract:0,state:0,find:1,get:1,open:1};
@@ -292,7 +296,7 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     location(opening?command.at(-1):await execute(a,[...task,'get','url'],proof.contextId));
     if(opening){try{await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_NAVIGATION_FAILED','Task navigation failed; page payload and upstream error withheld');}location(await execute(a,[...task,'get','url'],proof.contextId));}
     const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
-    if(s.identity.kind==='generic')judge(s.identity,page);else genericObservation(page,s.identity);
+    if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
     if(opening)return untrusted({opened:true},'browser-navigation');
     return untrusted(await execute(a,command,proof.contextId),'browser-page');
   },180000);
