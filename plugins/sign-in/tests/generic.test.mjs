@@ -7,7 +7,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {addSite,load,validate} from '../lib/accounts.mjs';
 import {expression} from '../browser/identity.mjs';
-import {check,drive,enroll,judge,recordIdentity,readCommand,guardExpression,window as signInWindow,keepSignIn,handoffOwner} from '../lib/sign-in.mjs';
+import {check,drive,enroll,judge,recordIdentity,readCommand,window as signInWindow,keepSignIn,handoffOwner} from '../lib/sign-in.mjs';
 import {ROOT,atomicJSON,read,protectSession} from '../lib/core.mjs';
 import {config,fakeCLI} from './support.mjs';
 
@@ -173,9 +173,9 @@ test('a generic task page that never shows the recorded label is read when it is
   assert.ok(JSON.stringify(result).includes('editor text'));
   assert.throws(()=>judge(generic({marker}),{state:'ready',identity:{},page:{title:'Editor',candidates:[]}}),{code:'MARKER_NOT_ON_PAGE'});
 });
-test('drive explains its supported reads when given an unknown option',async t=>{
+test('drive explains what comes before the command when given an unknown option',async t=>{
   const f=await fixture(t);
-  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--help'],{root:f.dir,check:async()=>assert.fail('must refuse first')}),e=>e.code==='DRIVE_ARGS'&&/extract, state, find LOCATOR, get title or open/.test(e.message));
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--help'],{root:f.dir,check:async()=>assert.fail('must refuse first')}),e=>e.code==='DRIVE_ARGS'&&/--session TASK/.test(e.message));
 });
 test('a visible sign-out control outweighs a cached "Log in" link, and a site menu is never taken for an account label',()=>{
   const menu=element('Home Search My account Logout',{'aria-label':'Main navigation'},{tag:'NAV'});
@@ -192,48 +192,32 @@ test('the hand-off remembers the page where sign-in finished, never a sign-out o
   const g=await fixture(t),j=load(g.file).accounts.work.sites.music.identity;
   assert.equal((await recordIdentity(g.file,'work','music',j,{marker:'My account'},undefined,'/logout')).url,origin+'/');
 });
-function form(elements){
-  return src=>JSON.parse(vm.runInNewContext(src,{location:{pathname:'/submit/1'},getComputedStyle:()=>({visibility:'visible',display:'block'}),
-    document:{querySelectorAll:()=>elements.map(e=>({getClientRects:()=>[{}],labels:e.label?[{innerText:e.label}]:[],innerText:e.text||'',value:e.value||'',type:e.type||'',autocomplete:e.autocomplete||'',tagName:e.tag||'INPUT',id:e.id||'',getAttribute:k=>({'aria-label':e.aria,role:e.role,name:e.name})[k]||null}))}}));
-}
-test('writes take a name, never CSS or coordinates, and only moving keys',()=>{
+test('drive passes any browser command through, holds back the ones that reach past the page, and marks changes',()=>{
   const site={identity:generic()};
-  const c=readCommand(['browser','--session','task','fill','--name','Title','My paper'],site);
-  assert.deepEqual(c.write,{op:'fill',action:'fill',target:{'--name':'Title'},value:'My paper'});
-  assert.throws(()=>readCommand(['browser','--session','task','click','#submit'],site),{code:'DRIVE_ARGS'});
-  assert.throws(()=>readCommand(['browser','--session','task','click','--css','button'],site),{code:'DRIVE_ARGS'});
-  assert.throws(()=>readCommand(['browser','--session','task','keys','Enter'],site),{code:'PERSON_ONLY'});
-  assert.equal(readCommand(['browser','--session','task','keys','Tab'],site).write.op,'keys');
+  assert.equal(readCommand(['browser','--session','t','scroll','down'],site).change,null);
+  assert.deepEqual(readCommand(['browser','--session','t','select','#select_arch','Computer Science'],site).change,{op:'select',action:'fill',script:undefined});
+  assert.equal(readCommand(['browser','--session','t','upload','input[type=file]','/tmp/x'],site).change.action,'upload');
+  for(const op of ['eval','network','dialog'])assert.throws(()=>readCommand(['browser','--session','t',op,'x'],site),{code:'OFF_LIMITS'});
+  assert.throws(()=>readCommand(['browser','--session','t','open',origin+'/account/logout'],site),{code:'PERSON_ONLY'});
+  assert.throws(()=>readCommand(['browser','--session','t','click','x','--prof=other'],site),{code:'DRIVE_ARGS'});
 });
-test('the guard leaves final buttons, password fields and agreement boxes to the person, even through an ambiguous name',()=>{
-  const run=(op,target,els)=>form(els)(guardExpression(op,target));
-  assert.match(run('click',{'--name':'Submit'},[{tag:'BUTTON',text:'Submit'}]).blocked,/final or legal/);
-  assert.match(run('click',{'--name':'Save'},[{tag:'BUTTON',text:'Save and continue'},{tag:'BUTTON',text:'Save and submit'}]).blocked,/final or legal/);
-  assert.equal(run('click',{'--name':'Continue'},[{tag:'BUTTON',text:'Continue'}]).blocked,'');
-  assert.match(run('fill',{'--name':'Password'},[{type:'password',aria:'Password'}]).blocked,/password/);
-  assert.match(run('check',{'--name':'agree'},[{type:'checkbox',label:'I agree to the terms'}]).blocked,/agreement/);
-  assert.equal(run('fill',{'--name':'Title'},[{type:'text',aria:'Title'}]).matches,1);
-});
-test('drive changes a page only under a standing grant for that part of the site, checking the page after',async t=>{
-  const f=await fixture(t),calls=[];let guard={matches:1,blocked:'',path:'/submit/1'};
-  f.a.sites.music.identity.expected={marker};
-  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/submit/1';if(args.includes('eval'))return String(args.at(-1)).includes('personOnly')?JSON.stringify(guard):{state:'ready',identity:{},page:{title:'Submit',candidates:[]}};if(args.includes('fill'))return {filled:true};return {};};
-  const run=()=>drive(f.file,'work',f.a,'music',['browser','--session','form','fill','--name','Title','My paper'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute});
-  await assert.rejects(run(),e=>e.code==='GRANT_REQUIRED'&&/--resource music\.example\.invalid\/submit\//.test(e.message));
-  assert.ok(!calls.some(c=>c.includes('fill')));
-  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow filling the submission form',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
-  const done=await run();assert.ok(JSON.stringify(done).includes('"done":"fill"'));
-  guard={matches:2,blocked:'a final or legal action ("Submit")',path:'/submit/1'};calls.length=0;
-  await assert.rejects(run(),{code:'PERSON_ONLY'});assert.ok(!calls.some(c=>c.includes('fill')));
-});
-test('an unlabelled field is reached by its form name or id, still inspected first',()=>{
-  const site={identity:generic()};
-  const c=readCommand(['browser','--session','task','select','--field','archive','Computer Science'],site);
-  assert.deepEqual(c.slice(5),['select','[name="archive"],[id="archive"]','Computer Science']);
-  assert.throws(()=>readCommand(['browser','--session','task','select','--field','a"],body','x'],site),{code:'DRIVE_ARGS'});
-  assert.throws(()=>readCommand(['browser','--session','task','select','--field','archive','--name','x','y'],site),{code:'DRIVE_ARGS'});
-  const run=(op,target,els)=>form(els)(guardExpression(op,target));
-  assert.equal(run('select',{'--field':'archive'},[{tag:'SELECT',name:'archive',id:'select_arch'},{tag:'SELECT',name:'subject_class'}]).matches,1);
-  assert.equal(run('select',{'--field':'select_arch'},[{tag:'SELECT',name:'archive',id:'select_arch'}]).matches,1);
-  assert.match(run('check',{'--field':'agree'},[{type:'checkbox',name:'agree',label:'I agree to the terms'}]).blocked,/agreement/);
+test('a change needs the grant for that part of the site; a script without one runs read-only; a stop inside the page is reported',async t=>{
+  const f=await fixture(t),dir=f.dir,script=path.join(dir,'task.js');(await import('node:fs')).writeFileSync(script,'return document.title');
+  f.a.sites.music.identity.expected={marker};let reply={result:'Submit',error:null,blocked:[]};const calls=[];
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/submit/1';
+    if(args.includes('eval')){const js=String(args.at(-1));if(js.includes('async()=>'))return JSON.stringify(reply);if(js.includes('__signInGuard')&&js.startsWith('JSON'))return JSON.stringify(reply.blocked);if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+    if(args.includes('select'))return {selected:true};return {};};
+  const go=args=>drive(f.file,'work',f.a,'music',['browser','--session','form',...args],{root:dir,check:async()=>({contextId:'verified-context'}),execute});
+  await assert.rejects(go(['select','#select_arch','Computer Science']),e=>e.code==='GRANT_REQUIRED'&&/--resource music\.example\.invalid\/submit\//.test(e.message));
+  assert.ok(!calls.some(c=>c.includes('select')));
+  const read=await go(['run',script]);assert.ok(JSON.stringify(read).includes('"mode":"read"'));
+  assert.ok(calls.some(c=>String(c.at(-1)).includes('g.mode=\"read\"')||String(c.at(-1)).includes('"read"')));
+  reply={result:null,error:null,blocked:['clicking (needs the person\'s grant for this part of the site)']};
+  await assert.rejects(go(['run',script]),{code:'GRANT_REQUIRED'});
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow filling the form',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  reply={result:null,error:null,blocked:[]};
+  const done=await go(['select','#select_arch','Computer Science']);assert.ok(JSON.stringify(done).includes('"mode":"fill"'));
+  reply={result:null,error:null,blocked:['a final submit "Submit"']};
+  await assert.rejects(go(['click','#submit']),e=>e.code==='PERSON_ONLY'&&/final submit/.test(e.message));
+  const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
 });

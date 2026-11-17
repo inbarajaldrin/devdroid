@@ -5,6 +5,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
+import { PERSON_ONLY, arm, report, runScript } from '../browser/guard.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
 import { privateHolder } from './daemon.mjs';
 import {worker} from './bridge-lifecycle.mjs';
@@ -267,60 +268,30 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
     return {...result,inspect,target:`localhost:${port}`,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'Configure this localhost target, inspect the sign-in target; select popup targets too. Native passkey dialogs require another supported sign-in method. The tunnel expires automatically.'};
   }catch(e){atomicJSON(stateFile,{...read(stateFile),status:'closed'});throw e;}
 }
-// Changing a page needs the person's standing grant for that part of the site (grant LOGIN --action fill
-// --resource https://site/path/), and some controls are never the agent's whatever the grant says.
-const WRITES={click:{action:'fill',value:0},fill:{action:'fill',value:1},type:{action:'fill',value:1},select:{action:'fill',value:1},check:{action:'fill',value:0},uncheck:{action:'fill',value:0},upload:{action:'upload',value:1},keys:{action:'fill',value:1}};
-const SAFE_KEYS=new Set(['Tab','Shift+Tab','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','PageUp','PageDown','Home','End']);
-export const PERSON_ONLY=/\b(?:submit|publish|post|send|pay|purchase|buy|order|checkout|confirm|delete|remove|withdraw|replace|cancel (?:submission|order|account)|sign ?out|log ?out|i agree|agree|accept|terms|consent|certify|licen[cs]e)\b/i;
-function writeCommand(session,op,rest){
-  const spec=WRITES[op],target={};let j=0;
-  if(op!=='keys')while(rest[j]?.startsWith('--')){const flag=rest[j];insist(['--role','--name','--label','--field'].includes(flag)&&rest[j+1]&&!rest[j+1].startsWith('--')&&!target[flag],'DRIVE_ARGS','Name the element with --name, --label or --field (the form field\'s own name or id), optionally --role; CSS, numbers and coordinates are not accepted');target[flag]=rest[j+1];j+=2;}
-  insist(!target['--field']||/^[A-Za-z0-9_:.-]{1,80}$/.test(target['--field'])&&!target['--name']&&!target['--label'],'DRIVE_ARGS','--field takes one form field name or id (letters, digits, _ : . -) on its own');
-  const values=rest.slice(j);
-  insist(values.length===spec.value,'DRIVE_ARGS',op==='keys'?'Press one key':`${op} takes ${spec.value?'one value':'no value'} after the element's name`);
-  if(op==='keys')insist(SAFE_KEYS.has(values[0]),'PERSON_ONLY','Only moving keys (Tab, Escape, arrows, page keys) are pressed for you; Enter and shortcuts can submit, so the person presses them');
-  else insist(target['--name']||target['--label']||target['--field'],'DRIVE_ARGS','Name the element with --name, --label or --field');
-  if(op==='upload')insist(path.isAbsolute(values[0])&&fs.existsSync(values[0])&&fs.statSync(values[0]).isFile(),'DRIVE_ARGS','Upload one existing file by absolute path');
-  // A field named by its form name or id (an unlabelled dropdown) reaches the browser as an exact attribute match.
-  const reach=target['--field']?[`[name="${target['--field']}"],[id="${target['--field']}"]`,...(target['--role']?['--role',target['--role']]:[])]:Object.entries(target).flat();
-  const command=['browser','--session',session,'--window','background',op,...reach,...values];
-  return Object.assign(command,{write:{op,action:spec.action,target,value:values[0]}});
-}
-// Looks at every element the name could reach, so an ambiguous name cannot land on a person-only control.
-export function guardExpression(op,target){
-  const fn=(op,target,personOnly)=>{
-    const re=new RegExp(personOnly,'i'),norm=v=>(v||'').replace(/\s+/g,' ').trim(),has=(v,n)=>!!n&&norm(v).toLowerCase().includes(n.toLowerCase());
-    const visible=el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden'&&getComputedStyle(el).display!=='none';
-    const labelOf=el=>[...(el.labels||[])].map(l=>l.innerText).join(' ');
-    const nameOf=el=>norm([el.getAttribute('aria-label'),labelOf(el),el.getAttribute('title'),el.getAttribute('placeholder'),el.tagName==='INPUT'&&['submit','button'].includes(el.type)?el.value:'',el.innerText,el.getAttribute('alt')].filter(Boolean).join(' '));
-    const roleOf=el=>el.getAttribute('role')||({A:'link',BUTTON:'button',SELECT:'combobox',TEXTAREA:'textbox',OPTION:'option'})[el.tagName]||(el.tagName==='INPUT'?({submit:'button',button:'button',checkbox:'checkbox',radio:'radio',file:'button'})[el.type]||'textbox':'');
-    const all=[...document.querySelectorAll('a,button,input,select,textarea,option,[role],[contenteditable="true"]')].filter(visible);
-    const hits=all.filter(el=>(!target['--role']||roleOf(el)===target['--role'])&&(!target['--field']||el.getAttribute('name')===target['--field']||el.id===target['--field'])&&(!target['--name']||has(nameOf(el),target['--name']))&&(!target['--label']||has(labelOf(el),target['--label'])));
-    const why=el=>{const name=nameOf(el).slice(0,120),type=(el.type||'').toLowerCase();
-      if(['click'].includes(op)&&re.test(name))return 'a final or legal action ("'+name+'")';
-      if(['fill','type'].includes(op)&&(type==='password'||el.autocomplete==='one-time-code'||/password|passcode|one.time|verification code/i.test(name)))return 'a password or code field';
-      if(['check','uncheck','click'].includes(op)&&['checkbox','radio'].includes(type)&&re.test(name+' '+labelOf(el)))return 'an agreement or license choice ("'+name+'")';
-      return '';};
-    const blocked=hits.map(why).find(Boolean)||'';
-    return JSON.stringify({matches:hits.length,blocked,path:location.pathname});
-  };
-  return `(${fn.toString()})(${JSON.stringify(op)},${JSON.stringify(target)},${JSON.stringify(PERSON_ONLY.source)})`;
-}
+// Drive offers whatever the browser tool offers. Only these are held back, because they reach past the
+// login's page or the protections inside it.
+const OFF_LIMITS={eval:'use run, which keeps the protections inside the page',network:'network capture can carry sign-in tokens',bind:"it attaches the person's own tabs",unbind:"it detaches the person's own tabs",chrome:"it manages the person's own browser",dialog:"a confirmation box is the person's to answer"};
+// Commands that only read or move around; anything else, including commands the tool adds later, changes the page.
+const READS=new Set(['state','extract','find','get','frames','console','screenshot','wait','scroll','hover','focus','back','open','close','tab']);
 export function readCommand(args,site){
-  insist(args[0]==='browser','READ_ONLY_ENTRANCE','Use a supported read-only browser command');
+  insist(args[0]==='browser','DRIVE_ARGS','Use: browser --session TASK COMMAND …');
   let i=1,session;
   while(args[i]?.startsWith('--')){
     if(args[i]==='--session'){insist(!session&&args[i+1]&&!args[i+1].startsWith('-'),'DRIVE_ARGS','Supply one task session');session=args[i+1];i+=2;}
-    else if(args[i]==='--window'){insist(args[i+1]==='background','DRIVE_ARGS','Read tasks use background windows');i+=2;}
-    else throw new Refusal('DRIVE_ARGS','Profile overrides and unknown options are not supported. Use: browser --session TASK then extract, state, find LOCATOR, get title or open HTTPS_URL');
+    else if(args[i]==='--window'){insist(args[i+1]==='background','DRIVE_ARGS','Tasks use background windows');i+=2;}
+    else throw new Refusal('DRIVE_ARGS','Only --session TASK and --window background come before the command; profiles cannot be changed');
   }
   insist(session&&/^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(session)&&!session.startsWith('login-')&&!session.startsWith('check-'),'DRIVE_ARGS','Use a separate task session');
-  const op=args[i++],rest=args.slice(i),arity={extract:0,state:0,find:1,get:1,open:1};
-  if(Object.hasOwn(WRITES,op))return writeCommand(session,op,rest);
-  insist(Object.hasOwn(arity,op)&&rest.length===arity[op]&&rest.every(v=>!v.startsWith('-')),'READ_ONLY_ENTRANCE','Supported reads: extract, state, find LOCATOR, get title, open HTTPS_URL; with your grant: click, fill, type, select, check, uncheck, upload, keys');
-  if(op==='get')insist(rest[0]==='title','DRIVE_ARGS','Only get title is supported here');
-  if(op==='open'){let url;try{url=new URL(rest[0]);}catch{}insist(url?.protocol==='https:'&&!url.username&&!url.password&&url.origin===new URL(site.identity.url).origin&&!/logout|signout|delete|remove|submit|upload|follow|buy/i.test(url.pathname),'DRIVE_ARGS','Read navigation must stay on the verified site');}
-  return ['browser','--session',session,'--window','background',op,...rest];
+  const op=args[i++],rest=args.slice(i);
+  insist(op&&/^[a-z][a-z-]*$/.test(op),'DRIVE_ARGS','Name a browser command after the session');
+  if(Object.hasOwn(OFF_LIMITS,op))throw new Refusal('OFF_LIMITS',`${op} is not available here: ${OFF_LIMITS[op]}`);
+  // Also refuses abbreviations (--pro=…), which some option parsers would accept.
+  insist(!rest.some(v=>{const o=/^--([a-z-]{2,})(?:=|$)/.exec(v)?.[1];return !!o&&['profile','window','session'].some(k=>k.startsWith(o));}),'DRIVE_ARGS','Profile, window and session cannot be set inside the command');
+  if(op==='open'){let url;try{url=new URL(rest[0]);}catch{}insist(rest.length===1&&url?.protocol==='https:'&&!url.username&&!url.password&&url.origin===new URL(site.identity.url).origin,'DRIVE_ARGS','open takes one HTTPS address on the signed-in site');insist(!PERSON_ONLY.test(url.pathname),'PERSON_ONLY','That address performs a final, legal or sign-out action; the person opens it');}
+  let script;
+  if(op==='run'){insist(rest.length===1&&path.isAbsolute(rest[0])&&fs.existsSync(rest[0])&&fs.statSync(rest[0]).isFile()&&fs.statSync(rest[0]).size<=256*1024,'DRIVE_ARGS','run takes one absolute path to a JavaScript file (up to 256 KB); its body runs in the page and may await and return a value');script=fs.readFileSync(rest[0],'utf8');}
+  const command=['browser','--session',session,'--window','background',op,...rest];
+  return Object.defineProperty(command,'change',{value:READS.has(op)?null:{op,action:op==='upload'?'upload':'fill',script}});
 }
 export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc}={}){
   try{return await driveSite(file,name,a,site,args,{root,prove,execute});}catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
@@ -342,19 +313,30 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
     if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
     if(opening)return untrusted({opened:true},'browser-navigation');
-    if(command.write){
-      const here=location(await execute(a,[...task,'get','url'],proof.contextId)),w=command.write;
+    if(command.change){
+      const here=location(await execute(a,[...task,'get','url'],proof.contextId)),c=command.change;
       // A grant names a part of the site as host and path (arxiv.org/submit/), with or without https://.
-      const place=here.host+here.pathname,granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===w.action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>here.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
-      insist(granted,'GRANT_REQUIRED',`Changing this page needs the person's standing grant. Ask for it with: grant ${name} --site ${key} --action ${w.action} --resource ${here.host}${here.pathname.replace(/[^/]*$/,'')} --why "what you will fill". The person approves it in a window on their screen`);
-      let guard;try{guard=JSON.parse(await execute(a,[...task,'eval',guardExpression(w.op,w.target)],proof.contextId));}catch{throw new Refusal('PAGE_GUARD_UNKNOWN','Could not inspect the element before acting; nothing was changed');}
-      if(w.op!=='keys'){insist(guard.matches>0,'TARGET_NOT_FOUND','No visible element has that name; nothing was changed');insist(!guard.blocked,'PERSON_ONLY','This is '+guard.blocked+'; the person does this themselves. Nothing was changed');}
-      // The browser's own reason (no match, not visible, option not found) is passed on so the agent can adapt.
-      let result;try{result=await execute(a,command,proof.contextId);}catch(e){const why=String(e.stderr||e.message||'').replace(/\s+/g,' ').trim().slice(0,240);throw new Refusal('PAGE_ACTION_FAILED','The browser did not complete the action'+(why?': '+safeMessage(why):'')+'; check the page state before trying again');}
+      const place=here.host+here.pathname,granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===c.action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>here.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
+      const request=`grant ${name} --site ${key} --action ${c.action} --resource ${here.host}${here.pathname.replace(/[^/]*$/,'')} --why "what you will do"`;
+      // A script without a grant still runs, read-only: the page blocks every click, submit and change.
+      insist(granted||c.op==='run','GRANT_REQUIRED',`Changing this page needs the person's standing grant. Ask for it with: ${request}. The person approves it in a window on their screen`);
+      const mode=granted?'fill':'read';
+      if(c.script!==undefined)privateDir(root);fs.appendFileSync(path.join(root,'drive-scripts.log'),JSON.stringify({at:new Date().toISOString(),login:name,page:here.host+here.pathname,mode,script:c.script})+'\n',{mode:0o600});
+      let outcome;
+      try{
+        if(c.script!==undefined)outcome=JSON.parse(await execute(a,[...task,'eval',runScript(c.script,mode)],proof.contextId));
+        else{await execute(a,[...task,'eval',arm(mode)],proof.contextId);outcome={result:await execute(a,command,proof.contextId)};}
+      }catch(e){const why=String(e.stderr||e.message||'').replace(/\s+/g,' ').trim().slice(0,240);throw new Refusal('PAGE_ACTION_FAILED','The browser did not complete it'+(why?': '+safeMessage(why):'')+'; check the page state before trying again');}
       const after=location(await execute(a,[...task,'get','url'],proof.contextId));
+      let blocked=outcome.blocked;if(!blocked){try{blocked=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));}catch{blocked=[];}}
       const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
       if(s.identity.kind==='generic')judge(s.identity,afterPage,{taskPage:true});else genericObservation(afterPage,s.identity);
-      return untrusted({done:w.op,grant:granted.resource,page:after.pathname,result},'browser-action');
+      if(blocked?.length){
+        const what=[...new Set(blocked)].slice(0,5).join('; ');
+        if(mode==='read')throw new Refusal('GRANT_REQUIRED',`The script tried to change the page (${what}); nothing it tried to change was changed. To change it, ask for the person's grant with: ${request}`);
+        throw new Refusal('PERSON_ONLY',`Stopped in the page: ${what}. The person does these themselves; anything else the command did stands, so check the page state`);
+      }
+      return untrusted({done:c.op,mode,page:after.pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result,...(outcome.error?{scriptError:outcome.error}:{})},'browser-action');
     }
     return untrusted(await execute(a,command,proof.contextId),'browser-page');
   },180000);

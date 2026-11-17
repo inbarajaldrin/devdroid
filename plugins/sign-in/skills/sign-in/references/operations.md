@@ -139,33 +139,40 @@ Checks that establish only authentication are labelled `authentication-only`.
 questions, for an intentional identity change. Normal sign-in does not require it.
 On a mismatch, stop and involve the person rather than silently re-recording.
 
-Drive supports `state`, `extract`, `find LOCATOR`, `get title` and same-origin
-HTTPS `open URL`. Reads use a separate task session and background windows.
-Profile overrides, unknown or abbreviated options, human/check session names and
-unnamed or coordinate targets refuse before identity navigation. Task pages are checked before
-returning content, including after navigation. A generic task page is read when
-it shows the recorded marker, or when it is signed in and shows no account label
-at all; any other account label refuses. Google Console and Google sign-in pages, private human leases,
-off-origin redirects and unsupported locations refuse.
+Drive passes any OpenCLI `browser` command through to the login's task session:
+`drive LOGIN -- browser --session TASK COMMAND …` (see `opencli browser --help` for
+what it offers). Only `--session` and `--window background` come before the command;
+profiles cannot be changed. Held back, because they reach past the page or its
+protections: `eval` (use `run`), `network`, `bind`, `unbind`, `chrome` and `dialog`.
+`run FILE` runs your own JavaScript in the page: the file's body may `await` and
+`return` a value, which comes back as untrusted data. Use it for anything the
+commands do not cover. Every script is logged with its page and mode in
+`drive-scripts.log` in the browser folder, so the person can review what ran.
 
-With the person's standing grant, drive also changes pages: `click`, `fill`,
-`type`, `select`, `check`, `uncheck` and `upload` take `--name TEXT`,
-`--label TEXT`, or `--field NAME` (the form field's own name or id, for an unlabelled
-field; from `state`), optionally `--role ROLE`, plus a value where one applies;
-`keys` presses only Tab, Escape, arrows and page keys. The grant covers one part
-of the site. The agent asks for it with `grant LOGIN --site SITE --action fill
---resource site.example/path/ --why "what it will fill"` (`--action upload` for
-files); a window on the person's screen shows the request and the agent's reason,
-and their click on Allow records the grant. Don't allow, or no answer within ten
-minutes, changes nothing and is not saved. A machine with no screen falls back to
-the person typing in a terminal there. Without a grant, drive refuses with
-`GRANT_REQUIRED` and prints the request command. `PAGE_ACTION_FAILED` carries the
-browser's own reason, such as no match or a missing option. Before acting, every
-visible element the name reaches is inspected; if any is a final or legal action
-(submit, publish, send, pay, order, delete, sign out, agree, terms, consent,
-license), a password or code field, or an agreement choice, drive refuses with
-`PERSON_ONLY` and changes nothing. The page is checked as signed in before and
-after each action. Enter is never pressed for the agent, since it can submit.
+The page must stay on the login's HTTPS site and be signed in, checked before and
+after every command; Google Console and Google sign-in pages refuse. `open` refuses
+an address whose path names a final, legal or sign-out action.
+
+Reading, moving around and `run` need no grant. Every other command changes the page
+and needs the person's standing grant for that part of the site. Ask for it with
+`grant LOGIN --site SITE --action fill --resource site.example/path/ --why "what you
+will do"` (`--action upload` for `upload`): a window on the person's screen shows the
+request and the reason, and only a click on Allow records it. Don't allow, or no
+answer within ten minutes, changes nothing and is not saved. A machine with no screen
+falls back to the person typing in a terminal there. Without a grant, a change refuses
+with `GRANT_REQUIRED` and prints the request; a `run` script without one runs
+read-only, and any click, submit, typing or value change it attempts is blocked in the
+page and reported.
+
+With a grant, the page itself stops what stays with the person, whatever command or
+script reaches it: final or legal buttons and links (submit, publish, send, pay, order,
+delete, sign out, agree, terms, consent, license), agreement or license boxes, and
+password or code fields. Password, code and agreement fields are also compared before
+and after each action and any change is undone. A stop refuses with `PERSON_ONLY`,
+naming what was stopped; anything else the command did stands, so check the page
+state. Known limit: a script can still reach a form's submit through another frame's
+functions, and a submitted page cannot be undone; scripts are logged for that reason.
+`PAGE_ACTION_FAILED` carries the browser's own reason.
 
 A generic site is checked on the page where sign-in finished (recorded at
 hand-off), because some sites keep a public "Log in" link on cached pages even

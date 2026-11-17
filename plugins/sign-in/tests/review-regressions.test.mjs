@@ -7,8 +7,10 @@ test('F1 read parser rejects profile overrides in every position and mutation co
   const {a}=config(t),s=a.sites.handshake;
   for(const args of [
     ['browser','--session','task','extract','--profile=foreign'],['browser','--profile','foreign','--session','task','extract'],['browser','--session','task','extract','--pro=foreign'],
-    ...['check','uncheck','select','dialog','click','drag','keys','upload','eval','chrome'].map(op=>['browser','--session','task',op,'[1]']),['browser','--session','login-human','extract'],
+    ...['dialog','eval','chrome','network','bind','unbind'].map(op=>['browser','--session','task',op,'[1]']),['browser','--session','login-human','extract'],
   ])assert.throws(()=>readCommand(args,s));
+  // Commands that change the page parse, and are marked as needing the person's grant.
+  for(const op of ['check','uncheck','select','click','drag','keys','upload','some-future-command'])assert.ok(readCommand(['browser','--session','task',op,'[1]'],s).change);
   assert.deepEqual(readCommand(['browser','--session','task','extract'],s),['browser','--session','task','--window','background','extract']);
 });
 test('F2 obsolete keeper cannot complete, heartbeat or park a replacement generation',async t=>{
