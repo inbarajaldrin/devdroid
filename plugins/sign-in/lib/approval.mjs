@@ -6,7 +6,7 @@ import { Refusal } from './core.mjs';
 const run = promisify(execFile);
 const WAIT_SECONDS = 600;
 const MAC = `on run argv
-  -- No default or cancel button: keystrokes meant for another window (Return, Escape) answer nothing; only a click does.
+  -- Keystrokes meant for another window (Return, Escape) answer nothing here; only a click on a button does.
   set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {"Don't allow", "Allow"} with icon caution giving up after ${WAIT_SECONDS}
   if gave up of answer then return "timeout"
   return button returned of answer
