@@ -12,14 +12,14 @@ import {config,fakeCLI,observed} from './support.mjs';
 
 const claude='11111111-1111-4111-8111-111111111111',codex='22222222-2222-4222-8222-222222222222';
 function fixture(t,status='waiting-for-user'){
-  const f=config(t),stateFile=signInFile(f.file,'work',f.a,'handshake',f.dir),request=notificationRequest({CODEX_THREAD_ID:codex});
-  const state={owner:handoffOwner(f.file,'work',f.a,'handshake'),generation:'notice-generation',account:'work',site:'handshake',file:f.file,session:'login-human',contextId:'fixture-context',status,origin:'https://www.example.org',opener:request.opener,notify:request.recipient,notification:{status:'pending'}};
+  const f=config(t),stateFile=signInFile(f.file,'work',f.a,'portal',f.dir),request=notificationRequest({CODEX_THREAD_ID:codex});
+  const state={owner:handoffOwner(f.file,'work',f.a,'portal'),generation:'notice-generation',account:'work',site:'portal',file:f.file,session:'login-human',contextId:'fixture-context',status,origin:'https://www.example.org',opener:request.opener,notify:request.recipient,notification:{status:'pending'}};
   atomicJSON(stateFile,state);return {...f,stateFile,state};
 }
 test('open records Claude and Codex openers before starting the keeper, and explicit recipients override delivery only',async t=>{
   for(const env of [{CLAUDE_CODE_SESSION_ID:claude},{CODEX_THREAD_ID:codex},{CLAUDE_CODE_SESSION_ID:claude,CODEX_THREAD_ID:codex}]){
-    const f=config(t),stateFile=signInFile(f.file,'work',f.a,'handshake',f.dir);
-    await signInWindow(f.file,'work',f.a,'handshake',{root:f.dir,env,notifyTarget:'claude:example-agent',guard:async()=>{},verify:async()=>({contextId:'fixture-context'}),execute:async()=>{},worker:async()=>{
+    const f=config(t),stateFile=signInFile(f.file,'work',f.a,'portal',f.dir);
+    await signInWindow(f.file,'work',f.a,'portal',{root:f.dir,env,notifyTarget:'claude:example-agent',guard:async()=>{},verify:async()=>({contextId:'fixture-context'}),execute:async()=>{},worker:async()=>{
       const state=read(stateFile);assert.deepEqual(state.opener,notificationRequest(env).opener);assert.deepEqual(state.notify,{kind:'claude',id:'example-agent'});return {pid:process.pid};
     }});
     assert.equal(read(stateFile).notification.status,'pending');
@@ -97,7 +97,7 @@ test('CLI records the opener and explicit target, exposes notification state and
   const f=fakeCLI(t),exec=promisify(execFile),invoke=async args=>JSON.parse((await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:{...f.env,CODEX_THREAD_ID:codex}})).stdout).data;
   await invoke(['open','work','--notify','claude:example-agent']);
   const state=await invoke(['sign-in-status','work']);assert.deepEqual(state.opener,{codexThreadId:codex});assert.deepEqual(state.notify,{kind:'claude',id:'example-agent'});assert.equal(state.notification.status,'pending');
-  const stateFile=signInFile(f.file,'work',f.a,'handshake',f.env.SIGN_IN_HOME),stored=read(stateFile);atomicJSON(stateFile,{...stored,status:'completed'});
+  const stateFile=signInFile(f.file,'work',f.a,'portal',f.env.SIGN_IN_HOME),stored=read(stateFile);atomicJSON(stateFile,{...stored,status:'completed'});
   await notifyHandoff(stateFile,stored.generation,{send:async()=>{throw Error('fixture delivery failed');}});
   const failed=await invoke(['sign-in-status','work']);assert.equal(failed.status,'completed');assert.equal(failed.notification.status,'failed');assert.equal(failed.notification.code,'ASK_DELIVERY_FAILED');
   const remote=fakeCLI(t),data=read(remote.file);data.accounts.work.machine.id='f'.repeat(64);data.accounts.work.machine.ssh='holder';atomicJSON(remote.file,data);

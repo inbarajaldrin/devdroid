@@ -37,26 +37,29 @@ export function judge(i,observed,{taskPage=false}={}) {
     insist(result.identity.marker===i.expected.marker,'IDENTITY_MISMATCH','Generic site (lower assurance): the confirmed marker differs; stop and ask the user',identityAssurance(i));
     return {status:'signed-in',identity:{marker:result.identity.marker},...identityAssurance(i)};
   }
+  insist(i.kind==='google','IDENTITY_UNKNOWN','Unknown identity kind');
   if(typeof observed==='string'){try{observed=JSON.parse(observed);}catch{throw new Refusal('IDENTITY_UNKNOWN','Unreadable identity result');}}
   insist(observed&&['ready','loading','signed-out','blocked','unknown'].includes(observed.state),'IDENTITY_UNKNOWN','Incomplete identity result');
   insist(observed.state!=='signed-out','SIGNED_OUT','Signed out; stop and ask the user');
   insist(observed.state!=='blocked','BLOCKED','Site challenge; stop and ask the user');
   insist(observed.state==='ready','IDENTITY_LOADING','Identity page has not settled');
-  const identity=cleanIdentity(observed.identity),expected=i.expected||{};
-  insist(i.recordedAt||Object.keys(expected).some(k=>!['authenticated','site'].includes(k)),'IDENTITY_ENROLLMENT_REQUIRED','Open the site and sign in by hand first',{identity});
+  const identity=googleIdentity(observed.identity),expected=i.expected||{};
+  insist(expected.name,'IDENTITY_ENROLLMENT_REQUIRED','Open Google Workspace and sign in by hand first',{identity});
   insist(Object.keys(expected).every(k=>identity[k]!==undefined&&identity[k]!==''),'IDENTITY_LOADING','Identity facts are not rendered yet');
   insist(Object.entries(expected).every(([k,v])=>identity[k]===v),'IDENTITY_MISMATCH','Expected identity not proven; stop and ask the user');
   return {status:'signed-in',identity,...identityAssurance(i)};
 }
 function pagePath(raw){try{const o=typeof raw==='string'?JSON.parse(raw):raw;return typeof o?.page?.path==='string'?o.page.path:undefined;}catch{return undefined;}}
+function googleIdentity(raw){const identity=cleanIdentity(raw);return identity.name?{name:identity.name}:{};}
 function capturedIdentity(i,raw){
   if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{throw new Refusal('IDENTITY_UNKNOWN','Unreadable identity observation');}}
   if(i.kind==='generic'){
     const observed=genericObservation(raw),marker=observed.page.candidates.find(v=>v!==observed.page.title)||observed.identity.marker;
     return marker?{marker}:{};
   }
+  insist(i.kind==='google','IDENTITY_UNKNOWN','Unknown identity kind');
   insist(raw?.state==='ready',raw?.state==='signed-out'?'SIGNED_OUT':raw?.state==='blocked'?'BLOCKED':'IDENTITY_LOADING','The sign-in page is not ready');
-  const identity=cleanIdentity(raw.identity);insist(Object.keys(identity).length&&identity.authenticated!==false,'IDENTITY_LOADING','Identity facts are not visible yet');return identity;
+  const identity=googleIdentity(raw.identity);insist(identity.name,'IDENTITY_LOADING','Google Workspace email is not visible yet');return identity;
 }
 export async function recordIdentity(file,name,site,i,identity,expectedOwner,where){
   return locked(file,()=>{
@@ -118,7 +121,7 @@ async function checkSite(file,name,a,site,dependencies) {
   let i=dependencies.observe&&dependencies.marker?{...s.identity,expected:{marker:dependencies.marker}}:s.identity;
   if(!local(a.machine)){
     const proof=await remote(a,[dependencies.observe?'observe':'check',name,'--site',key]);
-    if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:cleanIdentity(proof.identity)})};}
+    if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:googleIdentity(proof.identity)})};}
     insist(proof.account===name&&proof.site===key&&proof.status==='signed-in','REMOTE_IDENTITY_UNKNOWN','Remote identity is not proven');
     return {account:name,site:key,holdingMachine:a.machine.id,...judge(s.identity,{state:'ready',identity:proof.identity})};
   }
@@ -135,7 +138,7 @@ async function checkSite(file,name,a,site,dependencies) {
         if(dependencies.observe){
           if(i.kind==='generic'){
             try{return {account:name,site:key,status:'observed',...genericObservation(observed)};}catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
-          }else{const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:cleanIdentity(o.identity)};}
+          }else{const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:googleIdentity(o.identity)};}
         }else try{
           const recording=dependencies.record&&!i.recordedAt&&!Object.keys(i.expected||{}).length;
           const identity=recording?capturedIdentity(i,observed):null;
@@ -158,7 +161,7 @@ export async function enroll(file,name,site,{check:observe=check}={}){
     if(s.identity?.kind==='generic'){
       const marker=observed.page.candidates.find(v=>v!==observed.page.title)||observed.identity.marker;expected=marker?{marker}:{};
     }else{
-      insist(Object.keys(observed.identity).length&&observed.identity.authenticated!==false,'IDENTITY_LOADING','No signed-in facts are visible');expected=observed.identity;
+      expected=googleIdentity(observed.identity);insist(expected.name,'IDENTITY_LOADING','Google Workspace email is not visible');
     }
     return await locked(file,()=>{
       const fresh=load(file);insist(JSON.stringify(fresh.accounts[name])===before,'ACCOUNT_CHANGED','Account changed during enrollment; no enrollment was recorded');

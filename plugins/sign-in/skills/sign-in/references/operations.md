@@ -43,11 +43,11 @@ name or profile. `--private-machine` confirms the first local holder; an existin
 private-holder choice is reused.
 
 ```sh
-node <plugin>/scripts/sign-in.mjs add-site --site example --origin https://www.example.org --private-machine
+node <plugin>/scripts/sign-in.mjs add-site --site example --origin https://example.invalid --private-machine
 node <plugin>/scripts/sign-in.mjs open example
 # The person signs in by hand; the agent is notified when it is ready.
 node <plugin>/scripts/sign-in.mjs sign-in-status example
-node <plugin>/scripts/sign-in.mjs add-site example-work --site example --origin https://www.example.org
+node <plugin>/scripts/sign-in.mjs add-site example-work --site example --origin https://example.invalid
 node <plugin>/scripts/sign-in.mjs open example-work
 ```
 
@@ -102,7 +102,7 @@ That machine's `/ask` provider must be able to reach the recipient.
 ```sh
 node <plugin>/scripts/sign-in.mjs observe example
 node <plugin>/scripts/sign-in.mjs check example
-node <plugin>/scripts/sign-in.mjs drive example -- browser --session example-read open https://www.example.org/
+node <plugin>/scripts/sign-in.mjs drive example -- browser --session example-read open https://example.invalid/
 node <plugin>/scripts/sign-in.mjs drive example -- browser --session example-read extract
 ```
 
@@ -112,11 +112,10 @@ tab and closes only that tab, on success or refusal. It never navigates the huma
 sign-in tab. Identity observations settle by repeated conditions. Sign-in pages,
 challenges and identity mismatches refuse.
 
-Named identity checks are handshake, linkedin, indeed, workday, meta, amazon-jobs,
-youtube, google, instagram and tiktok. They return restricted identity facts,
-not arbitrary JavaScript or globals. Internal authentication values never leave
-the page. Profile links omit queries and fragments. Errors do not dump page text,
-HTML or credentials.
+All website logins use the same restricted generic page check. Observations
+return only visible markers and bounded page evidence, never arbitrary JavaScript,
+globals or credentials. Google Workspace separately checks the active account
+email for its API feature.
 
 Generic sites need no website-specific code. The hand-off records an exposed
 account/avatar label as a marker and saves `recordedAt`. Later checks require
@@ -132,7 +131,6 @@ A public page can contain the same name, and a generic classifier cannot recogni
 every sign-in interface. When no account label is exposed, the recorded identity
 is empty: later checks establish only origin and page state and cannot detect
 an unexposed person change. Never invent identity facts or use a page title as one.
-Checks that establish only authentication are labelled `authentication-only`.
 `list` reports the recording separately from an enrolled personal identity.
 
 `enroll LOGIN` re-records the current observable identity without
@@ -155,7 +153,7 @@ an address whose path names a final, legal or sign-out action.
 
 Reading, moving around and `run` need no grant. Every other command changes the page
 and needs the person's standing grant for that part of the site. Ask for it with
-`grant LOGIN --site SITE --action fill --resource site.example/path/ --why "what you
+`grant LOGIN --site SITE --action fill --resource example.invalid/path/ --why "what you
 will do"` (`--action upload` for `upload`): a window on the person's screen shows the
 request and the reason, and only a click on Allow records it. Don't allow, or no
 answer within ten minutes, changes nothing and is not saved. A machine with no screen
@@ -209,6 +207,25 @@ daemon and bridge problems. Never clear a refusal by entering credentials for
 the person or changing a saved drive-blocking choice.
 
 # Existing logins and remote access
+
+Removed identity kinds load as generic: the observation URL is preserved, old
+expected facts are cleared and `recordedAt` is removed. Open the login to record
+fresh page evidence before checking it again. Existing generic markers and Google
+Workspace email checks are preserved.
+
+Registry migration keeps profiles, alias lineage and drive-blocking choices.
+Supply explicit URLs in the registry's `sites` or a `--sites-from FILE` mapping;
+site addresses are never inferred from an account purpose or identifier. For example:
+
+```json
+{"example":{"primary":"example","sites":{"example":{"signInUrl":"https://example.invalid/login","identityUrl":"https://example.invalid/account"}}}}
+```
+
+Migrated website identities need fresh page evidence; imported expected facts
+and recording dates are discarded. `--identities` is accepted for command
+compatibility but its file is not read. Without site URLs, migration creates an
+unconfigured placeholder at `https://example.invalid/`; configure its URLs before
+use. Migration never moves profiles or changes the live browser configuration.
 
 Single-site records keep their profiles and commands. If an existing account
 contains multiple sites, `list` and `accounts-upgrade` show the split choice.

@@ -13,9 +13,9 @@ Your agent gets a short notice when you finish signing in, or when sign-in fails
 or is cancelled, so it can carry on. Browsers start when needed and close after
 two idle minutes; `overview` shows which logins are running and why.
 
-Any website works by its address. Your agent checks that it is still signed in as
-the same account before it reads a page, and stops at a sign-in page, a challenge
-or a different account. Your agent reads pages in the background and asks you
+Any website works by its address. Before reading a page, your agent checks its
+origin, signed-in page state and any recorded account label. A sign-in page,
+challenge or different visible account label stops it. It reads in the background and asks you
 before changing anything on a website.
 
 Google Workspace access (Gmail, Drive, Calendar through Google's API) is another
@@ -48,7 +48,7 @@ Sign-in notices go through the installed session-tools `/ask` script (`ASK_SCRIP
 sets its path); `open LOGIN --notify NAME_OR_ID` picks another recipient, and
 `sign-in-status LOGIN` shows whether the notice was delivered. A generic login's
 identity check uses the site's origin, visible account labels and recognizable
-sign-in states, and is labelled lower assurance; named identity checks read more
-specific account facts. `doctor` checks the installation without opening a browser.
+sign-in states, and is labelled lower assurance. Google Workspace separately
+checks the active account email. `doctor` checks the installation without opening a browser.
 
 Tests use isolated files and fixtures; no signed-in browser is required.

@@ -5,9 +5,9 @@ import { ROOT, machineId, writeNew } from '../lib/core.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 export function temp(t){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sign-in-test-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return dir;}
 let syntheticPort=10000+(process.pid%1000)*50;
-export function account(dir,name='work') {return {label:'Synthetic account',machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(dir,'runtime/scripts/sign-in.mjs')},bridge:{name,profileDir:path.join(dir,'profiles',name),port:syntheticPort++,offscreen:true,driveBlocked:false,contextIds:['ctx-work']},primary:'handshake',sites:{handshake:{signInUrl:'https://school.joinhandshake.com/login',identity:{kind:'handshake',url:'https://school.joinhandshake.com/settings',expected:{profile:'https://school.joinhandshake.com/profiles/test-user'}}}},permissions:[]};}
+export function account(dir,name='work') {return {label:'Synthetic account',machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(dir,'runtime/scripts/sign-in.mjs')},bridge:{name,profileDir:path.join(dir,'profiles',name),port:syntheticPort++,offscreen:true,driveBlocked:false,contextIds:['ctx-work']},primary:'portal',sites:{portal:{signInUrl:'https://portal.example.invalid/login',identity:{kind:'generic',url:'https://portal.example.invalid/settings',expected:{marker:'Avery Example'}}}},permissions:[]};}
 export function config(t){const dir=temp(t),a=account(dir),file=path.join(dir,'accounts.json');writeNew(file,{version:1,accounts:{work:a}});return {dir,a,file};}
-export const observed={state:'ready',identity:{profile:'https://school.joinhandshake.com/profiles/test-user'}};
+export const observed={state:'ready',identity:{marker:'Avery Example'}};
 export function layer(t){
   const dir=temp(t),root=path.join(dir,'browser'),file=path.join(root,'accounts.json'),calls=[];
   const deps={root,target:platform(),shared:async()=>[],status:async()=>({daemonVersion:pins.opencli.version,profiles:[]}),execute:async(bin,args)=>{
@@ -31,9 +31,9 @@ if(args.includes('--version')){console.log('2.0.2');process.exit(0);}
 if(process.env.PRIVATE_FAILURE){console.error('client_secret=PRIVATE-FAKE-SECRET');process.exit(7);}
 let data={};
 if(process.argv[1].includes('launcher')){const file=args[args.indexOf('--accounts')+1],name=args.at(-1),a=JSON.parse(fs.readFileSync(file)).accounts[name];data={name,port:a.bridge.port,contextId:'ctx-work',verified:true};}
-if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'check'"))data={account:'work',site:'handshake',status:'signed-in',identity:{profile:'https://school.joinhandshake.com/profiles/test-user'}};
+if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'check'"))data={account:'work',site:'portal',status:'signed-in',identity:{marker:'Avery Example'}};
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'bridge'"))data={name:'work',port:Number(process.env.TEST_PORT),contextId:'ctx-remote'};
-if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'window'"))data={account:'work',site:'handshake',status:'waiting-for-user',session:'login-remote'};
+if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'window'"))data={account:'work',site:'portal',status:'waiting-for-user',session:'login-remote'};
 if(args.includes('eval'))data=JSON.parse(process.env.OBSERVED);
 if(args.includes('eval')&&args.at(-1)==='true')data=true;
 if(process.env.PRIVATE_PAYLOAD&&args.includes('browser')&&!args.includes('url'))data={secret:'PRIVATE-FAKE-SECRET'};
