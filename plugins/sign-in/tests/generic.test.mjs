@@ -219,9 +219,9 @@ test('drive changes a page only under a standing grant for that part of the site
   f.a.sites.music.identity.expected={marker};
   const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/submit/1';if(args.includes('eval'))return String(args.at(-1)).includes('personOnly')?JSON.stringify(guard):{state:'ready',identity:{},page:{title:'Submit',candidates:[]}};if(args.includes('fill'))return {filled:true};return {};};
   const run=()=>drive(f.file,'work',f.a,'music',['browser','--session','form','fill','--name','Title','My paper'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute});
-  await assert.rejects(run(),e=>e.code==='GRANT_REQUIRED'&&/--resource https:\/\/music\.example\.invalid\/submit\//.test(e.message));
+  await assert.rejects(run(),e=>e.code==='GRANT_REQUIRED'&&/--resource music\.example\.invalid\/submit\//.test(e.message));
   assert.ok(!calls.some(c=>c.includes('fill')));
-  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:origin+'/submit/',userWords:'I allow filling the submission form',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow filling the submission form',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
   const done=await run();assert.ok(JSON.stringify(done).includes('"done":"fill"'));
   guard={matches:2,blocked:'a final or legal action ("Submit")',path:'/submit/1'};calls.length=0;
   await assert.rejects(run(),{code:'PERSON_ONLY'});assert.ok(!calls.some(c=>c.includes('fill')));

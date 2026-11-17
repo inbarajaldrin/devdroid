@@ -152,7 +152,7 @@ With the person's standing grant, drive also changes pages: `click`, `fill`,
 `type`, `select`, `check`, `uncheck` and `upload` take `--name TEXT` or
 `--label TEXT` (and optionally `--role ROLE`), plus a value where one applies;
 `keys` presses only Tab, Escape, arrows and page keys. The grant covers one part
-of the site: `grant LOGIN --site SITE --action fill --resource https://site/path/`
+of the site: `grant LOGIN --site SITE --action fill --resource site.example/path/`
 in the person's own terminal, and `--action upload` for files. Without it, drive
 refuses with `GRANT_REQUIRED` and prints that command. Before acting, every
 visible element the name reaches is inspected; if any is a final or legal action

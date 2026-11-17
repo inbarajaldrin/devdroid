@@ -341,8 +341,9 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     if(opening)return untrusted({opened:true},'browser-navigation');
     if(command.write){
       const here=location(await execute(a,[...task,'get','url'],proof.contextId)),w=command.write;
-      const granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===w.action&&typeof p.resource==='string'&&here.href.startsWith(p.resource));
-      insist(granted,'GRANT_REQUIRED',`Changing this page needs the person's standing grant. In their own terminal: sign-in grant ${name} --site ${key} --action ${w.action} --resource ${here.origin}${here.pathname.replace(/[^/]*$/,'')}`);
+      // A grant names a part of the site as host and path (arxiv.org/submit/), with or without https://.
+      const place=here.host+here.pathname,granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===w.action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>here.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
+      insist(granted,'GRANT_REQUIRED',`Changing this page needs the person's standing grant. In their own terminal: sign-in grant ${name} --site ${key} --action ${w.action} --resource ${here.host}${here.pathname.replace(/[^/]*$/,'')}`);
       let guard;try{guard=JSON.parse(await execute(a,[...task,'eval',guardExpression(w.op,w.target)],proof.contextId));}catch{throw new Refusal('PAGE_GUARD_UNKNOWN','Could not inspect the element before acting; nothing was changed');}
       if(w.op!=='keys'){insist(guard.matches>0,'TARGET_NOT_FOUND','No visible element has that name; nothing was changed');insist(!guard.blocked,'PERSON_ONLY','This is '+guard.blocked+'; the person does this themselves. Nothing was changed');}
       let result;try{result=await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_ACTION_FAILED','The browser did not complete the action; check the page state before trying again');}
