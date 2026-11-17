@@ -68,7 +68,8 @@ export async function recordIdentity(file,name,site,i,identity,expectedOwner,whe
     if(current?.recordedAt&&current.kind===i.kind&&current.url===i.url&&JSON.stringify(current.expected)===JSON.stringify(identity))return current;
     insist(current&&JSON.stringify(current)===JSON.stringify(i),'ACCOUNT_CHANGED','Identity configuration changed; nothing was recorded');
     // A generic site is checked later on the page where sign-in finished, not only its front page.
-    const page=i.kind==='generic'&&typeof where==='string'&&/^\/[^?#]*$/.test(where)&&!/logout|signout|sign-out|delete|remove/i.test(where)?new URL(where,i.url).href:null;
+    // A sign-in address (login.pl, /signin) shows the form when opened again, so it is never the check page.
+    const page=i.kind==='generic'&&typeof where==='string'&&/^\/[^?#]*$/.test(where)&&!/logout|signout|sign-out|delete|remove|log-?in|sign-?in|sign_in|auth|sso|saml/i.test(where)?new URL(where,i.url).href:null;
     const next={...current,...(page&&new URL(page).origin===new URL(i.url).origin?{url:page}:{}),expected:identity,recordedAt:new Date().toISOString()};data.accounts[name].sites[site].identity=next;validate(data);atomicJSON(file,data);return next;
   });
 }

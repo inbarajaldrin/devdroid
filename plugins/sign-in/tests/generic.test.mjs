@@ -221,3 +221,7 @@ test('a change needs the grant for that part of the site; a script without one r
   await assert.rejects(go(['click','#submit']),e=>e.code==='PERSON_ONLY'&&/final submit/.test(e.message));
   const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
 });
+test('a sign-in address is never kept as the check page',async t=>{
+  const f=await fixture(t),i=load(f.file).accounts.work.sites.music.identity;
+  assert.equal((await recordIdentity(f.file,'work','music',i,{},undefined,'/conferences/scripts/login.pl')).url,origin+'/');
+});
