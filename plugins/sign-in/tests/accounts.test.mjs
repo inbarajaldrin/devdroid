@@ -51,5 +51,7 @@ test('an agent-requested grant is approved with one click in a window, and a dec
   assert.equal(calls[0][0],'osascript');assert.ok(calls[0].includes('m'),'the message travels as an argument, never inside the script');
   assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say(Object.assign(new Error('x'),{stderr:'User canceled. (-128)'}))}),'no');
   assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say('timeout')}),'no-answer');
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say("Don't allow\n")}),'no');
+  assert.ok(!/default button|cancel button/.test(calls[0][2]),'only a click answers; Return and Escape do nothing');
   await assert.rejects(approveOnScreen('t','m',{platform:'linux',env:{}}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
 });

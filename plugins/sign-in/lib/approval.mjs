@@ -6,7 +6,8 @@ import { Refusal } from './core.mjs';
 const run = promisify(execFile);
 const WAIT_SECONDS = 600;
 const MAC = `on run argv
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {"Don't allow", "Allow"} default button "Don't allow" cancel button "Don't allow" with icon caution giving up after ${WAIT_SECONDS}
+  -- No default or cancel button: keystrokes meant for another window (Return, Escape) answer nothing; only a click does.
+  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {"Don't allow", "Allow"} with icon caution giving up after ${WAIT_SECONDS}
   if gave up of answer then return "timeout"
   return button returned of answer
 end run`;
@@ -21,7 +22,7 @@ export function canAskOnScreen({ platform = process.platform, env = process.env 
 export async function approveOnScreen(title, message, { platform = process.platform, env = process.env, execute = run } = {}) {
   canAskOnScreen({ platform, env });
   if (platform === 'darwin') {
-    try { const { stdout } = await execute('osascript', ['-e', MAC, title, message], { timeout: (WAIT_SECONDS + 30) * 1000 }); return stdout.trim() === 'Allow' ? 'allow' : 'no-answer'; }
+    try { const { stdout } = await execute('osascript', ['-e', MAC, title, message], { timeout: (WAIT_SECONDS + 30) * 1000 }); const button = stdout.trim(); return button === 'Allow' ? 'allow' : button === "Don't allow" ? 'no' : 'no-answer'; }
     catch (e) { if (/User canceled|-128/.test(String(e.stderr || e.message))) return 'no'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown on this machine'); }
   }
   if (platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) {

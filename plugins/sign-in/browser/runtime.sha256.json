@@ -14,7 +14,7 @@
   "browser/settings.mjs": "b227a1bb1366dfa04b8eea9e2b5e1238d527cfa850bb213cd1c64259beb4b1ce",
   "browser/versions.json": "4485068128bef613e6da21bfae0214c6d659394de3eab75bbe6996420812e3c0",
   "lib/accounts.mjs": "53ab806fb320d216ec231286f36a33c9698e740654b06387323165c01fec04e8",
-  "lib/approval.mjs": "e64b31f62739954b201c1046a0c790756b6664d03c6db867288c49ee01b0cd79",
+  "lib/approval.mjs": "8b7438b172186b314267c551f7f7238e20775109c3f1810f200b59c4ae67f29b",
   "lib/bridge-lifecycle.mjs": "a12e8fed53f65a4e7d2a4f5c20ea61a813dfa52e727b0b73afcd528053a2f6e6",
   "lib/core.mjs": "34d09669202939ac256aa0fa56638de6269b61155d01348e78cc0cd3733a5b60",
   "lib/daemon.mjs": "f2b93b6b51fdd2e5a0b2f2b239ae637d5a02dfbad969d2dd22a67014d4e09c4f",
