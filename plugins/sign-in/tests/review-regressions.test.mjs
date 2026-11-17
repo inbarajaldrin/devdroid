@@ -4,7 +4,7 @@ import {readCommand,keepSignIn,handoffOwner,signInFile,window as signInWindow} f
 import {locked,atomicJSON,read,processStart,ROOT,writeNew} from '../lib/core.mjs';import {create} from '../lib/accounts.mjs';import {up} from '../browser/ext-bridge.mjs';import {config,account,temp,observed,fakeCLI} from './support.mjs';
 const exec=promisify(cp.execFile);
 test('F1 read parser rejects profile overrides in every position and mutation commands',t=>{
-  const {a}=config(t),s=a.sites.handshake;
+  const {a}=config(t),s=a.sites.portal;
   for(const args of [
     ['browser','--session','task','extract','--profile=foreign'],['browser','--profile','foreign','--session','task','extract'],['browser','--session','task','extract','--pro=foreign'],
     ...['check','uncheck','select','dialog','click','drag','keys','upload','eval','chrome'].map(op=>['browser','--session','task',op,'[1]']),['browser','--session','login-human','extract'],
@@ -13,15 +13,15 @@ test('F1 read parser rejects profile overrides in every position and mutation co
 });
 test('F2 obsolete keeper cannot complete, heartbeat or park a replacement generation',async t=>{
   const {file,dir,a}=config(t),stateFile=path.join(dir,'handoff.json');
-  const state={owner:handoffOwner(file,'work',a,'handshake'),generation:'old',account:'work',site:'handshake',file,session:'login-old',contextId:'ctx',status:'waiting-for-user'};atomicJSON(stateFile,state);let calls=0,parks=0;
+  const state={owner:handoffOwner(file,'work',a,'portal'),generation:'old',account:'work',site:'portal',file,session:'login-old',contextId:'ctx',status:'waiting-for-user'};atomicJSON(stateFile,state);let calls=0,parks=0;
   await keepSignIn(stateFile,{execute:async()=>{if(++calls===2)atomicJSON(stateFile,{...state,generation:'new',session:'login-new',status:'waiting-for-user'});return observed;},delay:async()=>{},park:async()=>{parks++;}});
   assert.equal(read(stateFile).generation,'new');assert.equal(read(stateFile).status,'waiting-for-user');assert.equal(read(stateFile).heartbeatAt,undefined);assert.equal(parks,0);
 });
 test('F3 state namespace includes account source and physical bridge, and reuse verifies the bridge',async t=>{
   const {file,dir,a}=config(t),second=path.join(dir,'second.json'),b=structuredClone(a);b.bridge.profileDir=path.join(dir,'different-profile');atomicJSON(second,{version:1,accounts:{work:b}});
-  const firstState=signInFile(file,'work',a,'handshake',dir),secondState=signInFile(second,'work',b,'handshake',dir);assert.notEqual(firstState,secondState);
-  atomicJSON(firstState,{owner:handoffOwner(file,'work',a,'handshake'),generation:'first',file,account:'work',site:'handshake',session:'login-first',contextId:'ctx',status:'waiting-for-user',pid:process.pid,workerStart:processStart(process.pid)});
-  let verified=0;const result=await signInWindow(second,'work',b,'handshake',{root:dir,guard:async()=>{},verify:async()=>{verified++;return {contextId:'ctx'};},execute:async()=>({}),worker:async()=>({pid:process.pid})});
+  const firstState=signInFile(file,'work',a,'portal',dir),secondState=signInFile(second,'work',b,'portal',dir);assert.notEqual(firstState,secondState);
+  atomicJSON(firstState,{owner:handoffOwner(file,'work',a,'portal'),generation:'first',file,account:'work',site:'portal',session:'login-first',contextId:'ctx',status:'waiting-for-user',pid:process.pid,workerStart:processStart(process.pid)});
+  let verified=0;const result=await signInWindow(second,'work',b,'portal',{root:dir,guard:async()=>{},verify:async()=>{verified++;return {contextId:'ctx'};},execute:async()=>({}),worker:async()=>({pid:process.pid})});
   assert.equal(verified,1);assert.notEqual(result.session,'login-first');assert.equal(result.reused,undefined);assert.equal(read(firstState).session,'login-first');
 });
 test('F5 unknown process inspection never steals a live operation lock',async t=>{

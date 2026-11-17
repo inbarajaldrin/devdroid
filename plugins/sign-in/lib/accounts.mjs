@@ -5,6 +5,8 @@ import { identityFields, kinds, validMarker, identityAssurance } from '../browse
 import { validateGoogle, googleService, validateRulings } from './google-contract.mjs';
 import {upgradeRulings} from './rulings.mjs';
 export const ACTIONS = ['read', 'export', 'edit', 'fill', 'post', 'submit', 'send', 'delete', 'follow', 'buy', 'upload'];
+const removedKinds = new Set(['handshake', 'youtube', 'linkedin', 'indeed', 'workday', 'meta', 'amazon-jobs', 'instagram', 'tiktok']);
+export const genericIdentity = i=>({kind:'generic',url:i.url,expected:{}});
 export function canonical(file,seen=new Set()) {
   const full=path.resolve(file);insist(!seen.has(full),'PROFILE_PATH','Profile symlink cycle');seen.add(full);
   try{return fs.realpathSync(full);}catch(e){if(!['ENOENT','ENOTDIR'].includes(e.code))throw e;}
@@ -27,14 +29,16 @@ export function validate(file) {
     for(const [site,s]of Object.entries(a.sites)){
       keys(s,['signInUrl','identity','phone']);
       insist(slug(site)&&webURL(s.signInUrl),'ACCOUNTS_FORMAT','HTTPS sign-in URL required');
-      if(s.identity!==null){const i=s.identity;keys(i,['kind','url','expected','recordedAt']);insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose a named probe or the restricted generic marker check');
+      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt']);
+        if(removedKinds.has(i.kind))i=s.identity=genericIdentity(i);
+        insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose generic page evidence or Google Workspace email identity');
         insist(!i.recordedAt||Number.isFinite(Date.parse(i.recordedAt)),'ACCOUNTS_FORMAT','Identity recording needs a valid date');
         for(const [key,v]of Object.entries(i.expected||{}))insist(identityFields.has(key)&&['string','boolean'].includes(typeof v)&&v!=='','ACCOUNTS_FORMAT','Only identity facts may be expected');
         if(i.kind==='generic'){
           insist(new URL(i.url).origin===new URL(s.signInUrl).origin,'ACCOUNTS_FORMAT','Generic sign-in and observation must share an origin');
           insist(i.expected===undefined||i.expected&&typeof i.expected==='object'&&!Array.isArray(i.expected),'ACCOUNTS_FORMAT','Generic expected facts must be a marker object');
           insist(Object.keys(i.expected||{}).every(k=>k==='marker')&&(!Object.hasOwn(i.expected||{},'marker')||validMarker(i.expected.marker)),'ACCOUNTS_FORMAT','Generic lower-assurance sites expect only a person-confirmed visible marker');
-        }else insist(!Object.hasOwn(i.expected||{},'marker'),'ACCOUNTS_FORMAT','Named probes cannot use a generic marker');}
+        }else insist(!Object.hasOwn(i.expected||{},'marker'),'ACCOUNTS_FORMAT','Google Workspace identity cannot use a generic marker');}
       for(const url of [s.signInUrl,s.identity?.url,s.identity?.expected?.profile].filter(Boolean)){
         insist(webURL(url),'ACCOUNTS_FORMAT','Identity links must be HTTPS without credentials');const u=new URL(url);
         insist(![...u.searchParams.keys()].some(k=>/token|password|passcode|secret|session|authorization|^code$/i.test(k)),'ACCOUNTS_FORMAT','Ephemeral authentication values cannot be stored in account URLs');

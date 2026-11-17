@@ -27,8 +27,8 @@ const yes=async()=> 'yes';
 async function server(t,handler){const s=http.createServer(handler);await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{s.closeAllConnections();s.close(r);}));return `http://127.0.0.1:${s.address().port}`;}
 test('setup interview offers sites and API up front, one question at a time, without installing or granting',async()=>{
   assert.equal((await main(['setup'])).question.key,'sites');
-  const second=await main(['setup','--sites','youtube,handshake']);assert.equal(second.question.key,'google');assert.ok(second.question.recommendation);assert.equal(second.google,undefined);
-  assert.equal(setupInterview({sites:'none',google:'no'}).google,false);assert.equal(setupInterview({sites:'youtube',google:'yes'}).permissionGranted,false);
+  const second=await main(['setup','--sites','media,portal']);assert.equal(second.question.key,'google');assert.ok(second.question.recommendation);assert.equal(second.google,undefined);
+  assert.equal(setupInterview({sites:'none',google:'no'}).google,false);assert.equal(setupInterview({sites:'media',google:'yes'}).permissionGranted,false);
   assert.throws(()=>setupInterview({sites:'bad/value'}),{code:'SETUP_CHOICE'});
   assert.equal((await main(['google','explain'])).optIn,true);
   assert.equal(parse(['google','connect','work','--service','calendar','--scope',scope,'--api','calendar-json.googleapis.com']).route,'connect');

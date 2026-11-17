@@ -53,10 +53,10 @@ async function fixture(t){
   return {...f,calls,pages,deps,observe:(file,name,a,site,extra)=>check(file,name,a,site,{...deps,...extra})};
 }
 
-test('an arbitrary HTTPS origin creates its own login without replacing named probes',async t=>{
-  const f=config(t),before=structuredClone(f.a.sites.handshake),result=await addSite(f.file,undefined,'music',origin);
+test('an arbitrary HTTPS origin creates its own login without replacing existing logins',async t=>{
+  const f=config(t),before=structuredClone(f.a.sites.portal),result=await addSite(f.file,undefined,'music',origin);
   assert.equal(result.assurance,'generic-lower');assert.equal(result.personalIdentityVerified,false);
-  const data=load(f.file);assert.deepEqual(data.accounts.work.sites.handshake,before);
+  const data=load(f.file);assert.deepEqual(data.accounts.work.sites.portal,before);
   assert.deepEqual(data.accounts.music.sites.music,{signInUrl:origin+'/',identity:generic()});
   await assert.rejects(addSite(f.file,'music','music',origin),{code:'ACCOUNT_EXISTS'});
   for(const url of ['http://music.example.invalid','https://music.example.invalid/path','https://music.example.invalid/?a=b','https://music.example.invalid/#a'])await assert.rejects(addSite(f.file,'work','other',url),{code:'USAGE'});

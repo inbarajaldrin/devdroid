@@ -46,30 +46,18 @@ test('up starts daemon, preserves running PID and parks an offscreen bridge with
 test('alias collision refuses before a new browser launch',async()=>{
   await assert.rejects(up('reserved',{profileDir:'/unused',port:19340,contextIds:[]},{pid:async()=>null,compatible:async()=>{},spawn:()=>assert.fail('no spawn'),execute:async()=>({stdout:JSON.stringify({profiles:[{alias:'reserved',contextId:'foreign'}]})})}),{code:'ALIAS_COLLISION'});
 });
-test('all probes parse and reject login URLs without returning token/cookie fields',async()=>{
+test('only generic and Google Workspace checks exist, parse and reject login URLs without returning token/cookie fields',async()=>{
+  assert.deepEqual([...kinds],['generic','google']);
   for(const kind of kinds){const js=expression({kind,url:'https://example.invalid/'});new Function('return '+js);
     const result=await vm.runInNewContext(js,{location:{href:'https://example.invalid/login?token=secret',origin:'https://example.invalid',hostname:'example.invalid',pathname:'/login'},document:{title:'',readyState:'complete',body:{innerText:''},cookie:'secret cookie',querySelector:()=>null}});
     assert.equal(result.state,'signed-out');assert.equal(JSON.stringify(result).includes('secret'),false);
   }
 });
-test('workday, meta and amazon authentication checks retain harness distinctions',async()=>{
-  const run=async(kind,url,elements)=>vm.runInNewContext(expression({kind,url}),{location:{href:url,origin:new URL(url).origin,pathname:new URL(url).pathname,hostname:new URL(url).hostname},document:{title:'Careers',readyState:'complete',body:{innerText:''},querySelector:s=>elements(s)}});
-  assert.equal((await run('workday','https://tenant.example/jobs',s=>s.includes('utilityButtonSignIn')?{}:null)).state,'signed-out');
-  assert.equal((await run('workday','https://tenant.example/jobs',()=>null)).state,'unknown');
-  assert.equal((await run('workday','https://tenant.example/jobs',s=>s.includes('utilityMenuButton')?{}:null)).identity.authenticated,true);
-  assert.equal((await run('meta','https://www.metacareers.com/profile/info',s=>s.includes('Open login page')?{}:null)).state,'signed-out');
-});
 test('identity output strips queries and arbitrary secret fields; mismatches never dump the observation',t=>{
-  const {a}=config(t),i=a.sites.handshake.identity;
-  const output=cleanIdentity({profile:'https://school.joinhandshake.com/profiles/test-user?token=secret',cookie:'secret',ID_TOKEN:'secret'});assert.deepEqual(output,{profile:observed.identity.profile});
+  const {a}=config(t),i=a.sites.portal.identity;
+  const output=cleanIdentity({profile:'https://portal.example.invalid/profiles/test-user?token=secret',cookie:'secret',ID_TOKEN:'secret'});assert.deepEqual(output,{profile:'https://portal.example.invalid/profiles/test-user'});
   assert.equal(judge(i,{state:'ready',identity:{...observed.identity,token:'secret'}}).identity.token,undefined);
   assert.throws(()=>judge(i,{state:'signed-out',identity:{token:'secret'}}),e=>e.code==='SIGNED_OUT'&&!JSON.stringify(e).includes('secret'));
-});
-test('TikTok identity uses the current viewer and never a public profile recommendation',async()=>{
-  const base={location:{href:'https://www.tiktok.com/foryou',origin:'https://www.tiktok.com'},document:{title:'TikTok',readyState:'complete',body:{innerText:''}}};
-  const probe=data=>vm.runInNewContext(expression({kind:'tiktok',url:'https://www.tiktok.com/'}),{...base,document:{...base.document,querySelector:s=>s.startsWith('script#')?{textContent:JSON.stringify(data)}:s.startsWith('a[')?{href:'https://www.tiktok.com/@public-person'}:null}});
-  assert.equal((await probe({userInfo:{user:{secUid:'public-id',uniqueId:'public-person'}}})).state,'signed-out');
-  const result=await probe({__DEFAULT_SCOPE__:{'webapp.app-context':{user:{secUid:'owner-id',uniqueId:'owner',token:'never-return'}}}});assert.equal(result.identity.username,'owner');assert.equal(JSON.stringify(result).includes('never-return'),false);
 });
 test('first-navigation race retries once, auth errors never retry',async()=>{
   let calls=0;await navigate({},[],'https://example.invalid/','ctx',async()=>{if(++calls===1)throw Error('No active page; not attached');});assert.equal(calls,2);
@@ -78,18 +66,18 @@ test('first-navigation race retries once, auth errors never retry',async()=>{
 test('check settles twice in a unique disposable session, always closes only what it opens',async t=>{
   const {a,file}=config(t),calls=[];let clock=0,reads=0;
   const deps={guard:async()=>{},verify:async()=>({contextId:'ctx'}),now:()=>clock,delay:async ms=>{clock+=ms;},execute:async(a,args)=>{calls.push(args);if(args.includes('eval'))return ++reads===1?{state:'loading',identity:{}}:observed;return {};}};
-  assert.equal((await check(file,'work',a,'handshake',deps)).status,'signed-in');assert.equal(reads,3);assert.ok(calls.every(c=>c[c.indexOf('--session')+1].startsWith('check-')));assert.equal(calls.at(-1).at(-1),'close');assert.ok(!calls.some(c=>c.join(' ').includes('login-')));
-  calls.length=0;await assert.rejects(check(file,'work',a,'handshake',{...deps,execute:async(a,args)=>{calls.push(args);return args.includes('eval')?{state:'signed-out',identity:{}}:{};}}),{code:'SIGNED_OUT'});assert.equal(calls.at(-1).at(-1),'close');
+  assert.equal((await check(file,'work',a,'portal',deps)).status,'signed-in');assert.equal(reads,3);assert.ok(calls.every(c=>c[c.indexOf('--session')+1].startsWith('check-')));assert.equal(calls.at(-1).at(-1),'close');assert.ok(!calls.some(c=>c.join(' ').includes('login-')));
+  calls.length=0;await assert.rejects(check(file,'work',a,'portal',{...deps,execute:async(a,args)=>{calls.push(args);return args.includes('eval')?{state:'signed-out',identity:{}}:{};}}),{code:'SIGNED_OUT'});assert.equal(calls.at(-1).at(-1),'close');
 });
 test('driveBlocked prevents any identity navigation',async t=>{const {a,file}=config(t);a.bridge.driveBlocked=true;await assert.rejects(check(file,'work',a),{code:'DRIVE_BLOCKED'});});
 test('keeper keeps its human lease alive past ten minutes, never navigates, then parks',async t=>{
-  const {a,file,dir}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'handshake'),generation:'test-generation',account:'work',site:'handshake',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
+  const {a,file,dir}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'portal'),generation:'test-generation',account:'work',site:'portal',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
   let reads=0,time=0,parked=false;
   await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));assert.equal(args[args.indexOf('--session')+1],'login-human');reads++;return {state:'signed-out',identity:{}};},delay:async ms=>{time+=ms;if(time>600000)atomicJSON(stateFile,{...read(stateFile),status:'cancelled'});},park:async()=>{parked=true;}});
   assert.ok(reads>200);assert.ok(time>600000);assert.equal(parked,true);
 });
 test('keeper completes only after two identity observations and leaves the human tab open',async t=>{
-  const {file,dir,a}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'handshake'),generation:'test-generation',account:'work',site:'handshake',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});let reads=0;
+  const {file,dir,a}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'portal'),generation:'test-generation',account:'work',site:'portal',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});let reads=0;
   await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(!args.includes('close'));reads++;return observed;},delay:async()=>{},park:async()=>{}});assert.equal(reads,2);assert.equal(read(stateFile).status,'completed');
 });
 test('tunnel watchdog expires only its unique SSH master',async t=>{
