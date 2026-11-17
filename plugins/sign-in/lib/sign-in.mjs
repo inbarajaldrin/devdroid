@@ -47,6 +47,7 @@ export function judge(i,observed,{taskPage=false}={}) {
   insist(Object.entries(expected).every(([k,v])=>identity[k]===v),'IDENTITY_MISMATCH','Expected identity not proven; stop and ask the user');
   return {status:'signed-in',identity,...identityAssurance(i)};
 }
+function pagePath(raw){try{const o=typeof raw==='string'?JSON.parse(raw):raw;return typeof o?.page?.path==='string'?o.page.path:undefined;}catch{return undefined;}}
 function capturedIdentity(i,raw){
   if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{throw new Refusal('IDENTITY_UNKNOWN','Unreadable identity observation');}}
   if(i.kind==='generic'){
@@ -56,28 +57,31 @@ function capturedIdentity(i,raw){
   insist(raw?.state==='ready',raw?.state==='signed-out'?'SIGNED_OUT':raw?.state==='blocked'?'BLOCKED':'IDENTITY_LOADING','The sign-in page is not ready');
   const identity=cleanIdentity(raw.identity);insist(Object.keys(identity).length&&identity.authenticated!==false,'IDENTITY_LOADING','Identity facts are not visible yet');return identity;
 }
-export async function recordIdentity(file,name,site,i,identity,expectedOwner){
+export async function recordIdentity(file,name,site,i,identity,expectedOwner,where){
   return locked(file,()=>{
     const data=load(file),current=data.accounts[name]?.sites[site]?.identity;
     if(expectedOwner)insist(data.accounts[name]&&JSON.stringify(handoffOwner(file,name,data.accounts[name],site))===JSON.stringify(expectedOwner),'HANDOFF_OWNER','The login profile changed; no identity was recorded');
     if(current?.recordedAt&&current.kind===i.kind&&current.url===i.url&&JSON.stringify(current.expected)===JSON.stringify(identity))return current;
     insist(current&&JSON.stringify(current)===JSON.stringify(i),'ACCOUNT_CHANGED','Identity configuration changed; nothing was recorded');
-    const next={...current,expected:identity,recordedAt:new Date().toISOString()};data.accounts[name].sites[site].identity=next;validate(data);atomicJSON(file,data);return next;
+    // A generic site is checked later on the page where sign-in finished, not only its front page.
+    const page=i.kind==='generic'&&typeof where==='string'&&/^\/[^?#]*$/.test(where)&&!/logout|signout|sign-out|delete|remove/i.test(where)?new URL(where,i.url).href:null;
+    const next={...current,...(page&&new URL(page).origin===new URL(i.url).origin?{url:page}:{}),expected:identity,recordedAt:new Date().toISOString()};data.accounts[name].sites[site].identity=next;validate(data);atomicJSON(file,data);return next;
   });
 }
-async function recordHandoff(file,name,site,i,identity,handoff){
-  if(!handoff)return recordIdentity(file,name,site,i,identity);
+async function recordHandoff(file,name,site,i,identity,handoff,where){
+  if(!handoff)return recordIdentity(file,name,site,i,identity,undefined,where);
   return stateLocked(handoff.file,async()=>{
     const current=read(handoff.file);
     insist(current.generation===handoff.generation&&['opening','waiting-for-user','completed'].includes(current.status),'HANDOFF_CHANGED','The sign-in handoff changed; no identity was recorded');
-    return recordIdentity(file,name,site,i,identity,current.owner);
+    return recordIdentity(file,name,site,i,identity,current.owner,where);
   });
 }
 function genericObservation(raw,i={kind:'generic'}){
   if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{raw=null;}}
   const detail=identityAssurance(i),state=raw?.state;
   const codes={'signed-out':'SIGNED_OUT',blocked:'BLOCKED',private:'SENSITIVE_SESSION',loading:'IDENTITY_LOADING'};
-  insist(state==='ready',codes[state]||'IDENTITY_UNKNOWN',(i.kind==='generic'?'Generic site (lower assurance): ':'Task ')+'page is '+(Object.hasOwn(codes,state)?state:'unrecognized')+'; stop and ask the user',detail);
+  const why=typeof raw?.reason==='string'?' ('+raw.reason.replace(/[\r\n\t]/g,' ').slice(0,120)+')':'';
+  insist(state==='ready',codes[state]||'IDENTITY_UNKNOWN',(i.kind==='generic'?'Generic site (lower assurance): ':'Task ')+'page is '+(Object.hasOwn(codes,state)?state:'unrecognized')+why+'; stop and ask the user',detail);
   return {identity:raw.identity?.marker&&validMarker(raw.identity.marker)?{marker:raw.identity.marker}:{},page:{title:typeof raw.page?.title==='string'?raw.page.title.replace(/[\r\n\t]/g,' ').slice(0,200):'',candidates:Array.isArray(raw.page?.candidates)?raw.page.candidates.filter(validMarker).slice(0,12):[]},...detail};
 }
 function lowerAssuranceError(i,e){
@@ -207,7 +211,7 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
         try{
           const recording=!i.recordedAt&&!Object.keys(i.expected||{}).length,identity=recording?capturedIdentity(i,observed):judge(i,observed).identity,fingerprint=JSON.stringify(identity);
           hits=fingerprint===last?hits+1:1;last=fingerprint;
-          if(recording&&hits>=2)s.identity=await recordHandoff(start.file,start.account,start.site,i,identity,{file:stateFile,generation:start.generation});
+          if(recording&&hits>=2)s.identity=await recordHandoff(start.file,start.account,start.site,i,identity,{file:stateFile,generation:start.generation},pagePath(observed));
         }catch(e){hits=0;if(!['SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','IDENTITY_LOADING','IDENTITY_ENROLLMENT_REQUIRED'].includes(e.code))throw e;}
         const changed=await updateHandoff(stateFile,start.generation,s=>['opening','waiting-for-user'].includes(s.status)?{...s,pid:process.pid,workerStart:keeperStart,heartbeatAt:new Date().toISOString(),status:hits>=2?'completed':'waiting-for-user'}:null);
         if(!changed)break;
@@ -263,6 +267,42 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
     return {...result,inspect,target:`localhost:${port}`,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'Configure this localhost target, inspect the sign-in target; select popup targets too. Native passkey dialogs require another supported sign-in method. The tunnel expires automatically.'};
   }catch(e){atomicJSON(stateFile,{...read(stateFile),status:'closed'});throw e;}
 }
+// Changing a page needs the person's standing grant for that part of the site (grant LOGIN --action fill
+// --resource https://site/path/), and some controls are never the agent's whatever the grant says.
+const WRITES={click:{action:'fill',value:0},fill:{action:'fill',value:1},type:{action:'fill',value:1},select:{action:'fill',value:1},check:{action:'fill',value:0},uncheck:{action:'fill',value:0},upload:{action:'upload',value:1},keys:{action:'fill',value:1}};
+const SAFE_KEYS=new Set(['Tab','Shift+Tab','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','PageUp','PageDown','Home','End']);
+export const PERSON_ONLY=/\b(?:submit|publish|post|send|pay|purchase|buy|order|checkout|confirm|delete|remove|withdraw|replace|cancel (?:submission|order|account)|sign ?out|log ?out|i agree|agree|accept|terms|consent|certify|licen[cs]e)\b/i;
+function writeCommand(session,op,rest){
+  const spec=WRITES[op],target={};let j=0;
+  if(op!=='keys')while(rest[j]?.startsWith('--')){const flag=rest[j];insist(['--role','--name','--label'].includes(flag)&&rest[j+1]&&!rest[j+1].startsWith('--')&&!target[flag],'DRIVE_ARGS','Name the element with --role, --name or --label; CSS, numbers and coordinates are not accepted');target[flag]=rest[j+1];j+=2;}
+  const values=rest.slice(j);
+  insist(values.length===spec.value,'DRIVE_ARGS',op==='keys'?'Press one key':`${op} takes ${spec.value?'one value':'no value'} after the element's name`);
+  if(op==='keys')insist(SAFE_KEYS.has(values[0]),'PERSON_ONLY','Only moving keys (Tab, Escape, arrows, page keys) are pressed for you; Enter and shortcuts can submit, so the person presses them');
+  else insist(target['--name']||target['--label'],'DRIVE_ARGS','Name the element with --name or --label');
+  if(op==='upload')insist(path.isAbsolute(values[0])&&fs.existsSync(values[0])&&fs.statSync(values[0]).isFile(),'DRIVE_ARGS','Upload one existing file by absolute path');
+  const command=['browser','--session',session,'--window','background',op,...Object.entries(target).flat(),...values];
+  return Object.assign(command,{write:{op,action:spec.action,target,value:values[0]}});
+}
+// Looks at every element the name could reach, so an ambiguous name cannot land on a person-only control.
+export function guardExpression(op,target){
+  const fn=(op,target,personOnly)=>{
+    const re=new RegExp(personOnly,'i'),norm=v=>(v||'').replace(/\s+/g,' ').trim(),has=(v,n)=>!!n&&norm(v).toLowerCase().includes(n.toLowerCase());
+    const visible=el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden'&&getComputedStyle(el).display!=='none';
+    const labelOf=el=>[...(el.labels||[])].map(l=>l.innerText).join(' ');
+    const nameOf=el=>norm([el.getAttribute('aria-label'),labelOf(el),el.getAttribute('title'),el.getAttribute('placeholder'),el.tagName==='INPUT'&&['submit','button'].includes(el.type)?el.value:'',el.innerText,el.getAttribute('alt')].filter(Boolean).join(' '));
+    const roleOf=el=>el.getAttribute('role')||({A:'link',BUTTON:'button',SELECT:'combobox',TEXTAREA:'textbox',OPTION:'option'})[el.tagName]||(el.tagName==='INPUT'?({submit:'button',button:'button',checkbox:'checkbox',radio:'radio',file:'button'})[el.type]||'textbox':'');
+    const all=[...document.querySelectorAll('a,button,input,select,textarea,option,[role],[contenteditable="true"]')].filter(visible);
+    const hits=all.filter(el=>(!target['--role']||roleOf(el)===target['--role'])&&(!target['--name']||has(nameOf(el),target['--name']))&&(!target['--label']||has(labelOf(el),target['--label'])));
+    const why=el=>{const name=nameOf(el).slice(0,120),type=(el.type||'').toLowerCase();
+      if(['click'].includes(op)&&re.test(name))return 'a final or legal action ("'+name+'")';
+      if(['fill','type'].includes(op)&&(type==='password'||el.autocomplete==='one-time-code'||/password|passcode|one.time|verification code/i.test(name)))return 'a password or code field';
+      if(['check','uncheck','click'].includes(op)&&['checkbox','radio'].includes(type)&&re.test(name+' '+labelOf(el)))return 'an agreement or license choice ("'+name+'")';
+      return '';};
+    const blocked=hits.map(why).find(Boolean)||'';
+    return JSON.stringify({matches:hits.length,blocked,path:location.pathname});
+  };
+  return `(${fn.toString()})(${JSON.stringify(op)},${JSON.stringify(target)},${JSON.stringify(PERSON_ONLY.source)})`;
+}
 export function readCommand(args,site){
   insist(args[0]==='browser','READ_ONLY_ENTRANCE','Use a supported read-only browser command');
   let i=1,session;
@@ -273,7 +313,8 @@ export function readCommand(args,site){
   }
   insist(session&&/^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(session)&&!session.startsWith('login-')&&!session.startsWith('check-'),'DRIVE_ARGS','Use a separate task session');
   const op=args[i++],rest=args.slice(i),arity={extract:0,state:0,find:1,get:1,open:1};
-  insist(Object.hasOwn(arity,op)&&rest.length===arity[op]&&rest.every(v=>!v.startsWith('-')),'READ_ONLY_ENTRANCE','Supported reads: extract, state, find LOCATOR, get title, open HTTPS_URL');
+  if(Object.hasOwn(WRITES,op))return writeCommand(session,op,rest);
+  insist(Object.hasOwn(arity,op)&&rest.length===arity[op]&&rest.every(v=>!v.startsWith('-')),'READ_ONLY_ENTRANCE','Supported reads: extract, state, find LOCATOR, get title, open HTTPS_URL; with your grant: click, fill, type, select, check, uncheck, upload, keys');
   if(op==='get')insist(rest[0]==='title','DRIVE_ARGS','Only get title is supported here');
   if(op==='open'){let url;try{url=new URL(rest[0]);}catch{}insist(url?.protocol==='https:'&&!url.username&&!url.password&&url.origin===new URL(site.identity.url).origin&&!/logout|signout|delete|remove|submit|upload|follow|buy/i.test(url.pathname),'DRIVE_ARGS','Read navigation must stay on the verified site');}
   return ['browser','--session',session,'--window','background',op,...rest];
@@ -298,6 +339,18 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
     if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
     if(opening)return untrusted({opened:true},'browser-navigation');
+    if(command.write){
+      const here=location(await execute(a,[...task,'get','url'],proof.contextId)),w=command.write;
+      const granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===w.action&&typeof p.resource==='string'&&here.href.startsWith(p.resource));
+      insist(granted,'GRANT_REQUIRED',`Changing this page needs the person's standing grant. In their own terminal: sign-in grant ${name} --site ${key} --action ${w.action} --resource ${here.origin}${here.pathname.replace(/[^/]*$/,'')}`);
+      let guard;try{guard=JSON.parse(await execute(a,[...task,'eval',guardExpression(w.op,w.target)],proof.contextId));}catch{throw new Refusal('PAGE_GUARD_UNKNOWN','Could not inspect the element before acting; nothing was changed');}
+      if(w.op!=='keys'){insist(guard.matches>0,'TARGET_NOT_FOUND','No visible element has that name; nothing was changed');insist(!guard.blocked,'PERSON_ONLY','This is '+guard.blocked+'; the person does this themselves. Nothing was changed');}
+      let result;try{result=await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_ACTION_FAILED','The browser did not complete the action; check the page state before trying again');}
+      const after=location(await execute(a,[...task,'get','url'],proof.contextId));
+      const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
+      if(s.identity.kind==='generic')judge(s.identity,afterPage,{taskPage:true});else genericObservation(afterPage,s.identity);
+      return untrusted({done:w.op,grant:granted.resource,page:after.pathname,result},'browser-action');
+    }
     return untrusted(await execute(a,command,proof.contextId),'browser-page');
   },180000);
 }

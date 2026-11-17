@@ -7,31 +7,41 @@ export const validMarker = value => typeof value==='string' && value===value.tri
 
 // Fixed DOM observation only: no forms, storage, globals, requests or site selectors.
 function genericPage(origin, marker) {
-  const empty=state=>({state,identity:{}}), normal=value=>(value||'').replace(/\s+/g,' ').trim();
+  const empty=(state,reason)=>({state,identity:{},...(reason?{reason}:{})}), normal=value=>(value||'').replace(/\s+/g,' ').trim();
   if(location.href==='about:blank'||document.readyState==='loading')return empty('loading');
   if(['console.cloud.google.com','accounts.google.com'].includes(location.hostname))return empty('private');
-  if(location.origin!==origin)return empty('signed-out');
+  if(location.origin!==origin)return empty('signed-out','left the site: '+location.origin);
   const title=normal(document.title), text=(document.body?.innerText||'').slice(0,16000);
-  if(/captcha|verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|captcha|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked');
+  if(/captcha|verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|captcha|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked','challenge wording or path');
+  if(/\/(?:login|signin|sign-in|sign_in|auth|oauth|authorize|saml|sso)(?:\/|$)/i.test(location.pathname))return empty('signed-out','sign-in path '+location.pathname);
   const visible=el=>{
     if(el.closest('[hidden], [aria-hidden="true"], [inert]')||!el.getClientRects().length)return false;
     for(let node=el;node;node=node.parentElement){const style=getComputedStyle(node);if(['hidden','collapse'].includes(style.visibility)||style.display==='none'||style.opacity==='0')return false;}
     return true;
   };
-  if(/\/(?:login|signin|sign-in|sign_in|auth|oauth|authorize|saml|sso)(?:\/|$)/i.test(location.pathname) || /sign in|log in|login|sign up/i.test(title) || /you (?:are|have been) (?:signed|logged) out|(?:sign|log) in to (?:continue|access)|session (?:has )?expired/i.test(text))return empty('signed-out');
-  if([...document.querySelectorAll('input[type="password"], input[autocomplete="one-time-code"]')].some(visible))return empty('signed-out');
   const controls=[...document.querySelectorAll('button, a, [role="button"], [aria-label], img[alt]')].filter(el=>!['INPUT','TEXTAREA','SELECT'].includes(el.tagName)&&visible(el));
   const labels=el=>[el.getAttribute('aria-label'),el.getAttribute('title'),el.tagName==='IMG'?el.getAttribute('alt'):el.innerText].map(normal).filter(v=>v&&v.length<=200);
-  if(controls.some(el=>labels(el).some(v=>/^(?:log ?in|sign in|sign up|register|join now)(?:\s+(?:to|with)\b.*)?$/i.test(v))))return empty('signed-out');
+  // Some sites keep a public "Log in" link in a cached header even for a signed-in person (arXiv does);
+  // a visible sign-out control is stronger evidence than any of the signed-out signals below.
+  const signedIn=controls.flatMap(labels).some(v=>/^(?:log ?out|sign ?out)$/i.test(v));
+  if(!signedIn){
+    if(/sign in|log in|login|sign up/i.test(title))return empty('signed-out','sign-in title "'+title.slice(0,80)+'"');
+    const outText=text.match(/you (?:are|have been) (?:signed|logged) out|(?:sign|log) in to (?:continue|access)|session (?:has )?expired/i);
+    if(outText)return empty('signed-out','page text "'+outText[0]+'"');
+    if([...document.querySelectorAll('input[type="password"], input[autocomplete="one-time-code"]')].some(visible))return empty('signed-out','visible password or code field');
+    const entry=controls.flatMap(labels).find(v=>/^(?:log ?in|sign in|sign up|register|join now)(?:\s+(?:to|with)\b.*)?$/i.test(v));
+    if(entry)return empty('signed-out','sign-in control "'+entry+'"');
+  }
   const accountLabel=/\b(?:account|profile|avatar|user)\b/i;
-  const candidates=[...new Set(controls.filter(el=>accountLabel.test(labels(el).join(' '))||['BUTTON'].includes(el.tagName)&&el.querySelector('img')||el.getAttribute('role')==='button'&&el.querySelector('img')).flatMap(el=>[...labels(el),normal(el.querySelector('img')?.getAttribute?.('alt'))]))].filter(v=>v&&v.length<=200&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>Number(accountLabel.test(a))-Number(accountLabel.test(b))).slice(0,12);
+  // A container whose text mentions "account" (a site menu) is not itself an account label.
+  const candidates=[...new Set(controls.flatMap(el=>{const own=[...labels(el),normal(el.querySelector('img')?.getAttribute?.('alt'))].filter(Boolean),avatar=(el.tagName==='BUTTON'||el.getAttribute('role')==='button')&&el.querySelector('img');return avatar?own:own.filter(v=>accountLabel.test(v));}))].filter(v=>v&&v.length<=200&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>Number(accountLabel.test(a))-Number(accountLabel.test(b))).slice(0,12);
   let found=false;
   if(marker){
     found=controls.some(el=>labels(el).includes(marker));
     // Generic account labels must belong to a control; names can also be rendered text.
     if(!found&&!/^(?:(?:open |your |my )?(?:account|profile|avatar|user)(?: menu)?)$/i.test(marker))found=[...document.querySelectorAll('body *:not(script):not(style):not(input):not(textarea):not(select)')].some(el=>visible(el)&&normal(el.innerText)===marker);
   }
-  return {state:'ready',identity:found?{marker}:{},page:{title:title.slice(0,200),candidates}};
+  return {state:'ready',identity:found?{marker}:{},page:{title:title.slice(0,200),candidates,path:location.pathname.slice(0,300)}};
 }
 export function expression(i) {
   if(i.kind==='generic')return `(${genericPage.toString()})(${JSON.stringify(new URL(i.url).origin)},${JSON.stringify(i.expected?.marker||'')})`;
