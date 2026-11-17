@@ -140,6 +140,8 @@ export async function transport({ directory, config, login = false, phone, onMes
     },
     // Read ticks are the owner's sign that an agent accepted the message.
     async markRead(key) { requireReady(); await sock.readMessages([key]); },
+    // Deletes a message this account sent, for everyone in the chat.
+    async unsend(chat, id) { requireReady(); await sock.sendMessage(chat, { delete: { remoteJid: chat, fromMe: true, id } }); },
     async createGroup(subject, participants = []) {
       requireReady();
       const own = String(sock.user?.id || '').split('@')[0].split(':')[0], ownLid = String(sock.user?.lid || '').split('@')[0].split(':')[0];

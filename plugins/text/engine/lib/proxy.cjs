@@ -15,6 +15,7 @@ function proxy({ host, directory, send = remote }) {
     find: async query => (await call({ cmd: 'find', query })).matches,
     // Read ticks show the owner an agent on this machine accepted the message; the owning engine sends them.
     markRead: async key => call({ cmd: 'mark-read', key }),
+    unsend: async (chat, id) => call({ cmd: 'unsend', chat, id, confirmed: true }),
     createGroup: async subject => (await call({ cmd: 'group-create', subject })).group,
     addToGroup: async (chat, participant) => call({ cmd: 'group-add', chat, participant }),
     members: async chat => call({ cmd: 'members', chat }),

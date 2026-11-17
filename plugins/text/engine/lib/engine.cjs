@@ -289,6 +289,19 @@ class Engine {
       case 'index': return { ok: true, matches: await this.wa.find('') };
       case 'roster': return { ok: true, agents: this.state.origins };
       case 'find': return { ok: true, matches: await this.wa.find(req.query || '') };
+      case 'unsend': {
+        // Deletes, for everyone, a message this engine sent. It cannot be undone, so the caller confirms it carries
+        // the owner's explicit word for this message; WhatsApp allows it for about two days.
+        const sent = this.state.sent[req.id];
+        insist(typeof req.id === 'string' && sent && sent.chat === req.chat, 'UNKNOWN_MESSAGE', 'Name a message this engine sent, with its chat');
+        insist(req.confirmed === true, 'CONFIRM_REQUIRED', 'Deleting for everyone cannot be undone; pass confirmed only with the owner\'s explicit word for this message');
+        insist(sent.status === 'sent', 'UNSEND_STATE', 'Only a delivered message can be deleted; this one is ' + (sent.status || 'unknown'));
+        insist(this.now() - Number(sent.ts || 0) < 60 * 60 * 60 * 1000, 'UNSEND_TOO_LATE', 'WhatsApp only deletes for everyone within about two days of sending');
+        insist(this.wa.unsend, 'UNSUPPORTED', 'This transport cannot delete messages');
+        await this.wa.unsend(req.chat, req.id);
+        sent.status = 'deleted'; sent.deletedAt = this.now(); this.save();
+        return { ok: true, deleted: req.id };
+      }
       case 'mark-read': {
         const key = req.key || {};
         insist(typeof key.id === 'string' && /^[A-Za-z0-9]{8,64}$/.test(key.id) && /@(g\.us|s\.whatsapp\.net|lid)$/.test(key.remoteJid || ''), 'INVALID_REQUEST', 'Name the received message to mark read');

@@ -23,9 +23,9 @@ function parse(argv, env = process.env) {
   const options = {
     send: ['--via', '--plain', '--confirmed', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--ptt', ...mediaOptions],
     respond: ['--delivery-id', '--stdin', '--ptt', ...mediaOptions], request: ['--via', '--relay'],
-    find: ['--via'], members: ['--via'], resolve: ['--via'], ping: ['--via'], status: ['--via'], index: ['--via'], roster: ['--via'], agents: [], 'rules-get': [],
+    find: ['--via'], members: ['--via'], resolve: ['--via'], ping: ['--via'], status: ['--via'], index: ['--via'], roster: ['--via'], agents: [], unsend: ['--via', '--confirmed'], 'rules-get': [],
   };
-  insist(options[cmd], 'CLI_COMMAND', 'Use send, respond, find, resolve, members, ping, agents, rules-get or request');
+  insist(options[cmd], 'CLI_COMMAND', 'Use send, unsend, respond, find, resolve, members, ping, agents, rules-get or request');
   for (const flag of Object.keys(flags)) insist(flag === '--account' || options[cmd].includes(flag), 'OPTION_NOT_APPLICABLE', `${flag} does not apply to ${cmd}`);
   insist(!(flags['--relay'] && flags['--via']), 'RELAY_LOOP', 'A relayed request must use the local engine');
   const mediaFlags = ['image', 'video', 'gif', 'sticker', 'file', 'audio'].filter(k => flags[`--${k}`]);
@@ -47,10 +47,11 @@ function parse(argv, env = process.env) {
   const target = inherited || (id ? { kind: 'live', agent, host: flags['--target-host'] || env.TEXT_HOST || os.hostname(), id } : undefined);
   const payload = cmd === 'send' ? { cmd, chat: positional[0], message: positional[1] || '', style: flags['--plain'] ? 'plain' : undefined, confirmed: !!flags['--confirmed'], replyTo: flags['--reply-to'], target, name: flags['--as'] || (target && identity(target, env)), media }
     : cmd === 'respond' ? { cmd, deliveryId: flags['--delivery-id'], message: positional[0] || '', media, ...(id ? {receipt:agent === 'codex' ? {threadId:id} : {sessionId:id}} : {}) }
+    : cmd === 'unsend' ? { cmd, chat: positional[0], id: positional[1], confirmed: !!flags['--confirmed'] }
     : cmd === 'find' ? { cmd, query: positional[0] || '' }
     : cmd === 'members' || cmd === 'resolve' ? { cmd, chat: positional[0] }
     : { cmd };
-  insist(positional.length <= (cmd === 'send' ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
+  insist(positional.length <= (['send', 'unsend'].includes(cmd) ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
   const account = flags['--account'] || env.TEXT_ACCOUNT || 'main'; accountDirectory('/unused', account);
   insist(!flags['--stdin'] || positional.length===0,'EXTRA_ARGUMENT','--stdin reads the entire response from standard input');
   return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], caller: target && { target, name: identity(target, env) } };

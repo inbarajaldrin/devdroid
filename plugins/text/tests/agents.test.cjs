@@ -64,3 +64,12 @@ test("with two numbers in a chat, only the main number's engine answers @name",a
   const f=fixture(t);f.e.config.account='us';await f.msg('other@g.us','@robo-chain how far did the run get?');
   assert.equal(f.asks.length,0);
 });
+test('a sent message is deleted for everyone only with the owner\'s explicit word, and only once',async t=>{
+  const f=fixture(t),gone=[];f.e.wa.unsend=async(chat,id)=>gone.push([chat,id]);
+  const sent=await f.e.request({cmd:'send',chat:'owner@lid',message:'oops'});
+  await assert.rejects(f.e.request({cmd:'unsend',chat:'owner@lid',id:sent.id}),{code:'CONFIRM_REQUIRED'});
+  await assert.rejects(f.e.request({cmd:'unsend',chat:'other@g.us',id:sent.id,confirmed:true}),{code:'UNKNOWN_MESSAGE'});
+  assert.deepEqual(await f.e.request({cmd:'unsend',chat:'owner@lid',id:sent.id,confirmed:true}),{ok:true,deleted:sent.id});
+  assert.deepEqual(gone,[['owner@lid',sent.id]]);
+  await assert.rejects(f.e.request({cmd:'unsend',chat:'owner@lid',id:sent.id,confirmed:true}),{code:'UNSEND_STATE'});
+});
