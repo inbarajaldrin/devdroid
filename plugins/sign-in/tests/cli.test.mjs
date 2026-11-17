@@ -5,7 +5,7 @@ const exec=promisify(execFile);
 async function invoke(f,args,patch={}){try{const r=await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:{...f.env,...patch}});return {ok:true,data:JSON.parse(r.stdout).data};}catch(e){return {ok:false,error:JSON.parse(e.stderr)};}}
 test('CLI list/permission are local; QR and free-text grants are not accepted',async t=>{
   const f=fakeCLI(t);assert.equal((await invoke(f,['list'])).data.length,1);const p=await invoke(f,['permission','work','--site','handshake','--action','edit']);assert.equal(p.data.needsUserOK,true);assert.equal(p.data.advisory,true);
-  assert.equal((await invoke(f,['open','work','--qr','/tmp/image'])).error.code,'USAGE');assert.equal((await invoke(f,['grant','work','--site','handshake','--action','edit','--resource','profile'])).error.code,'HUMAN_TERMINAL_REQUIRED');assert.equal(f.calls().length,0);
+  assert.equal((await invoke(f,['open','work','--qr','/tmp/image'])).error.code,'USAGE');assert.equal((await invoke(f,['grant','work','--site','handshake','--action','edit','--resource','profile'],{SIGN_IN_NO_WINDOW:'1'})).error.code,'APPROVAL_WINDOW_UNAVAILABLE');assert.equal((await invoke(f,['grant','work','--via','google','--site','calendar','--action','edit','--resource','primary'],{SIGN_IN_NO_WINDOW:'1'})).error.code,'HUMAN_TERMINAL_REQUIRED');assert.equal(f.calls().length,0);
 });
 test('CLI check uses its own random lease, settles identity and releases it',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['check','work']);assert.equal(r.ok,true);assert.equal(r.data.status,'signed-in');assert.equal(JSON.stringify(r).includes('token'),false);

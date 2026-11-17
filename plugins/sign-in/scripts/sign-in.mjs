@@ -146,7 +146,7 @@ async function dispatch(argv){
     // In a terminal the person types their answer; asked by an agent, a window on the person's screen asks instead.
     if(process.stdin.isTTY&&process.stdout.isTTY)return human(ask=>grant(file,name,{...o,ask,prove}));
     insist(!o.via,'HUMAN_TERMINAL_REQUIRED','Google API grants are approved in a terminal on the holder');
-    const {approveOnScreen,grantMessage}=await import('../lib/approval.mjs');
+    const {approveOnScreen,grantMessage,canAskOnScreen}=await import('../lib/approval.mjs');canAskOnScreen();
     return grant(file,name,{...o,prove,ask:async()=>{const answer=await approveOnScreen('Sign-in permission',grantMessage({name,...o}));if(answer==='allow')return `I allow this in the sign-in approval window (${new Date().toISOString()})`;
       // A decline or an unanswered window answers only this request; nothing is saved, so the agent can ask again later.
       throw new Refusal(answer==='no'?'GRANT_DECLINED':'GRANT_UNANSWERED',answer==='no'?'The person did not allow this; nothing was changed':'Nobody answered the approval window within 10 minutes; nothing was changed');}});
@@ -182,7 +182,9 @@ export async function main(argv,dependencies={}){
   }
   // Human-only Google gates refuse before any startup.
   if(cmd==='google'&&(route==='connect'||o.finish))insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Google consent and private handoff completion belong to the person');
-  if(cmd==='grant')insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Only the person grants standing permission');
+  // A browser grant asked for by an agent is approved in a window on the person's screen; Google API grants still need the terminal.
+  if(cmd==='grant'&&o.via)insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Only the person grants standing permission');
+  if(cmd==='grant'&&!(process.stdin.isTTY&&process.stdout.isTTY))(await import('../lib/approval.mjs')).canAskOnScreen();
   if(cmd==='open'&&o.device==='phone')return dispatch(argv);
   return (dependencies.withBridge||withBridge)(file,name,a,cmd==='google'?`google-${route}`:cmd,()=>dispatch(argv));
 }

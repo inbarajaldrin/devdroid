@@ -11,7 +11,15 @@ const MAC = `on run argv
   return button returned of answer
 end run`;
 
+// Whether a window can be shown here. SIGN_IN_NO_WINDOW only ever turns windows off (tests, shared hosts);
+// nothing can answer one on the person's behalf.
+export function canAskOnScreen({ platform = process.platform, env = process.env } = {}) {
+  if (env.SIGN_IN_NO_WINDOW) throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'Approval windows are turned off here; the person approves in a terminal on this machine');
+  if (platform === 'darwin' || platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) return true;
+  throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; the person approves in a terminal on it instead');
+}
 export async function approveOnScreen(title, message, { platform = process.platform, env = process.env, execute = run } = {}) {
+  canAskOnScreen({ platform, env });
   if (platform === 'darwin') {
     try { const { stdout } = await execute('osascript', ['-e', MAC, title, message], { timeout: (WAIT_SECONDS + 30) * 1000 }); return stdout.trim() === 'Allow' ? 'allow' : 'no-answer'; }
     catch (e) { if (/User canceled|-128/.test(String(e.stderr || e.message))) return 'no'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown on this machine'); }
