@@ -194,7 +194,7 @@ test('the hand-off remembers the page where sign-in finished, never a sign-out o
 });
 function form(elements){
   return src=>JSON.parse(vm.runInNewContext(src,{location:{pathname:'/submit/1'},getComputedStyle:()=>({visibility:'visible',display:'block'}),
-    document:{querySelectorAll:()=>elements.map(e=>({getClientRects:()=>[{}],labels:e.label?[{innerText:e.label}]:[],innerText:e.text||'',value:e.value||'',type:e.type||'',autocomplete:e.autocomplete||'',tagName:e.tag||'INPUT',getAttribute:k=>({'aria-label':e.aria,role:e.role})[k]||null}))}}));
+    document:{querySelectorAll:()=>elements.map(e=>({getClientRects:()=>[{}],labels:e.label?[{innerText:e.label}]:[],innerText:e.text||'',value:e.value||'',type:e.type||'',autocomplete:e.autocomplete||'',tagName:e.tag||'INPUT',id:e.id||'',getAttribute:k=>({'aria-label':e.aria,role:e.role,name:e.name})[k]||null}))}}));
 }
 test('writes take a name, never CSS or coordinates, and only moving keys',()=>{
   const site={identity:generic()};
@@ -225,4 +225,15 @@ test('drive changes a page only under a standing grant for that part of the site
   const done=await run();assert.ok(JSON.stringify(done).includes('"done":"fill"'));
   guard={matches:2,blocked:'a final or legal action ("Submit")',path:'/submit/1'};calls.length=0;
   await assert.rejects(run(),{code:'PERSON_ONLY'});assert.ok(!calls.some(c=>c.includes('fill')));
+});
+test('an unlabelled field is reached by its form name or id, still inspected first',()=>{
+  const site={identity:generic()};
+  const c=readCommand(['browser','--session','task','select','--field','archive','Computer Science'],site);
+  assert.deepEqual(c.slice(5),['select','[name="archive"],[id="archive"]','Computer Science']);
+  assert.throws(()=>readCommand(['browser','--session','task','select','--field','a"],body','x'],site),{code:'DRIVE_ARGS'});
+  assert.throws(()=>readCommand(['browser','--session','task','select','--field','archive','--name','x','y'],site),{code:'DRIVE_ARGS'});
+  const run=(op,target,els)=>form(els)(guardExpression(op,target));
+  assert.equal(run('select',{'--field':'archive'},[{tag:'SELECT',name:'archive',id:'select_arch'},{tag:'SELECT',name:'subject_class'}]).matches,1);
+  assert.equal(run('select',{'--field':'select_arch'},[{tag:'SELECT',name:'archive',id:'select_arch'}]).matches,1);
+  assert.match(run('check',{'--field':'agree'},[{type:'checkbox',name:'agree',label:'I agree to the terms'}]).blocked,/agreement/);
 });

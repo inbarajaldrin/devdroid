@@ -25,7 +25,7 @@
   "lib/notifications.mjs": "c51147fc0336fec02faf6a43e7f32de70fe9ffc2dd2fef9a1a366fedd59c976e",
   "lib/rulings.mjs": "6df8cf4df6d9f8258a7204f39ac2be93f4ad80481fe77c177ea0852048d08014",
   "lib/setup.mjs": "15d95d9435ea7d8403924def30abb2ea538dbe85071f1d989c055bee479bdf51",
-  "lib/sign-in.mjs": "615f26470e185defbdfb92ecb3022e41d495b90bd33868e3caa1982e15738e72",
+  "lib/sign-in.mjs": "ab4ec557e3e1ca80c28eab77c75e11e688a67a9039158dcb4d9dd0148ffb28c0",
   "lib/time.mjs": "4868c6b8ac4e960cc31c298b3dc16fb9137f85ca99a9d3f9a62d6b9b15ee3e6d",
   "lib/tunnel.mjs": "c57dd0eb1674fe3b3a084f5831bc03cdd12ed94a06932d940587365267183322",
   "scripts/keeper.mjs": "78d30c6fb3b9f10ae9f7fb1f66c1291a3a7fde67d243e276740b70c5b27be603",
@@ -35,5 +35,5 @@
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
   "skills/sign-in/SKILL.md": "980a8bae4d3c715e3454aa2f0898ad82deae904b77f73f79d8d2e49389268501",
   "skills/sign-in/references/google.md": "c7cc1adf1c13529aae54a76addcad9fa740ee814f71fa1954155872655a4e80d",
-  "skills/sign-in/references/operations.md": "92c11b006b92e4501cf47535b70231167c7da2cf91e1c67d234c3cc745830ed5"
+  "skills/sign-in/references/operations.md": "2fddc859b2fa1dcf1187efb100e33c050c5b676b2aa9cafdff0c0caa20315efd"
 }

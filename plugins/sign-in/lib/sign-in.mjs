@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked } from './core.mjs';
+import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
 import { privateHolder } from './daemon.mjs';
@@ -274,13 +274,16 @@ const SAFE_KEYS=new Set(['Tab','Shift+Tab','Escape','ArrowUp','ArrowDown','Arrow
 export const PERSON_ONLY=/\b(?:submit|publish|post|send|pay|purchase|buy|order|checkout|confirm|delete|remove|withdraw|replace|cancel (?:submission|order|account)|sign ?out|log ?out|i agree|agree|accept|terms|consent|certify|licen[cs]e)\b/i;
 function writeCommand(session,op,rest){
   const spec=WRITES[op],target={};let j=0;
-  if(op!=='keys')while(rest[j]?.startsWith('--')){const flag=rest[j];insist(['--role','--name','--label'].includes(flag)&&rest[j+1]&&!rest[j+1].startsWith('--')&&!target[flag],'DRIVE_ARGS','Name the element with --role, --name or --label; CSS, numbers and coordinates are not accepted');target[flag]=rest[j+1];j+=2;}
+  if(op!=='keys')while(rest[j]?.startsWith('--')){const flag=rest[j];insist(['--role','--name','--label','--field'].includes(flag)&&rest[j+1]&&!rest[j+1].startsWith('--')&&!target[flag],'DRIVE_ARGS','Name the element with --name, --label or --field (the form field\'s own name or id), optionally --role; CSS, numbers and coordinates are not accepted');target[flag]=rest[j+1];j+=2;}
+  insist(!target['--field']||/^[A-Za-z0-9_:.-]{1,80}$/.test(target['--field'])&&!target['--name']&&!target['--label'],'DRIVE_ARGS','--field takes one form field name or id (letters, digits, _ : . -) on its own');
   const values=rest.slice(j);
   insist(values.length===spec.value,'DRIVE_ARGS',op==='keys'?'Press one key':`${op} takes ${spec.value?'one value':'no value'} after the element's name`);
   if(op==='keys')insist(SAFE_KEYS.has(values[0]),'PERSON_ONLY','Only moving keys (Tab, Escape, arrows, page keys) are pressed for you; Enter and shortcuts can submit, so the person presses them');
-  else insist(target['--name']||target['--label'],'DRIVE_ARGS','Name the element with --name or --label');
+  else insist(target['--name']||target['--label']||target['--field'],'DRIVE_ARGS','Name the element with --name, --label or --field');
   if(op==='upload')insist(path.isAbsolute(values[0])&&fs.existsSync(values[0])&&fs.statSync(values[0]).isFile(),'DRIVE_ARGS','Upload one existing file by absolute path');
-  const command=['browser','--session',session,'--window','background',op,...Object.entries(target).flat(),...values];
+  // A field named by its form name or id (an unlabelled dropdown) reaches the browser as an exact attribute match.
+  const reach=target['--field']?[`[name="${target['--field']}"],[id="${target['--field']}"]`,...(target['--role']?['--role',target['--role']]:[])]:Object.entries(target).flat();
+  const command=['browser','--session',session,'--window','background',op,...reach,...values];
   return Object.assign(command,{write:{op,action:spec.action,target,value:values[0]}});
 }
 // Looks at every element the name could reach, so an ambiguous name cannot land on a person-only control.
@@ -292,7 +295,7 @@ export function guardExpression(op,target){
     const nameOf=el=>norm([el.getAttribute('aria-label'),labelOf(el),el.getAttribute('title'),el.getAttribute('placeholder'),el.tagName==='INPUT'&&['submit','button'].includes(el.type)?el.value:'',el.innerText,el.getAttribute('alt')].filter(Boolean).join(' '));
     const roleOf=el=>el.getAttribute('role')||({A:'link',BUTTON:'button',SELECT:'combobox',TEXTAREA:'textbox',OPTION:'option'})[el.tagName]||(el.tagName==='INPUT'?({submit:'button',button:'button',checkbox:'checkbox',radio:'radio',file:'button'})[el.type]||'textbox':'');
     const all=[...document.querySelectorAll('a,button,input,select,textarea,option,[role],[contenteditable="true"]')].filter(visible);
-    const hits=all.filter(el=>(!target['--role']||roleOf(el)===target['--role'])&&(!target['--name']||has(nameOf(el),target['--name']))&&(!target['--label']||has(labelOf(el),target['--label'])));
+    const hits=all.filter(el=>(!target['--role']||roleOf(el)===target['--role'])&&(!target['--field']||el.getAttribute('name')===target['--field']||el.id===target['--field'])&&(!target['--name']||has(nameOf(el),target['--name']))&&(!target['--label']||has(labelOf(el),target['--label'])));
     const why=el=>{const name=nameOf(el).slice(0,120),type=(el.type||'').toLowerCase();
       if(['click'].includes(op)&&re.test(name))return 'a final or legal action ("'+name+'")';
       if(['fill','type'].includes(op)&&(type==='password'||el.autocomplete==='one-time-code'||/password|passcode|one.time|verification code/i.test(name)))return 'a password or code field';
@@ -346,7 +349,8 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
       insist(granted,'GRANT_REQUIRED',`Changing this page needs the person's standing grant. Ask for it with: grant ${name} --site ${key} --action ${w.action} --resource ${here.host}${here.pathname.replace(/[^/]*$/,'')} --why "what you will fill". The person approves it in a window on their screen`);
       let guard;try{guard=JSON.parse(await execute(a,[...task,'eval',guardExpression(w.op,w.target)],proof.contextId));}catch{throw new Refusal('PAGE_GUARD_UNKNOWN','Could not inspect the element before acting; nothing was changed');}
       if(w.op!=='keys'){insist(guard.matches>0,'TARGET_NOT_FOUND','No visible element has that name; nothing was changed');insist(!guard.blocked,'PERSON_ONLY','This is '+guard.blocked+'; the person does this themselves. Nothing was changed');}
-      let result;try{result=await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_ACTION_FAILED','The browser did not complete the action; check the page state before trying again');}
+      // The browser's own reason (no match, not visible, option not found) is passed on so the agent can adapt.
+      let result;try{result=await execute(a,command,proof.contextId);}catch(e){const why=String(e.stderr||e.message||'').replace(/\s+/g,' ').trim().slice(0,240);throw new Refusal('PAGE_ACTION_FAILED','The browser did not complete the action'+(why?': '+safeMessage(why):'')+'; check the page state before trying again');}
       const after=location(await execute(a,[...task,'get','url'],proof.contextId));
       const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
       if(s.identity.kind==='generic')judge(s.identity,afterPage,{taskPage:true});else genericObservation(afterPage,s.identity);
