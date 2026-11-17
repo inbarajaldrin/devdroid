@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { insist, read, local, machineId, atomicJSON, locked, safeMessage,processStart,assertReadable } from '../lib/core.mjs';
+import { insist, Refusal, read, local, machineId, atomicJSON, locked, safeMessage,processStart,assertReadable } from '../lib/core.mjs';
 import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant,addSite,splitAccount,drivable } from '../lib/accounts.mjs';
 import { check, open, bridge, window, propose, drive, finish, launch, signInFile,handoffOwner,enroll,readCommand,cancelHandoff } from '../lib/sign-in.mjs';
 import {notificationRequest,validateNotificationRequest} from '../lib/notifications.mjs';
@@ -23,7 +23,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   create ACCOUNT --from ACCOUNT_JSON
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
   split ACCOUNT --keep SITE [--names JSON_FILE]
-  grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE (human terminal)
+  grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
   enroll LOGIN [--site SITE] (re-record observable identity, no questions)
   propose ACCOUNT [--site SITE] [--via google]
   permission ACCOUNT --site SITE --action ACTION [--resource EXACT_RESOURCE] [--via google]
@@ -55,7 +55,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],park:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
+    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
@@ -140,7 +140,17 @@ async function dispatch(argv){
     const current=read(stateFile),dead=current.status==='waiting-for-user'&&(!current.workerStart||processStart(current.pid)!==current.workerStart);
     return {account:name,site:key,status:dead?'attention-required':current.status,code:dead?'KEEPER_STOPPED':current.code,session:current.session,opener:current.opener||null,notify:current.notify||null,notification:current.notification||null};
   }
-  if(cmd==='grant'){insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run grant in a human terminal on the holder');return human(ask=>grant(file,name,{...o,ask,prove:async()=>o.via==='google'?(await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site):check(file,name,a,o.site)}));}
+  if(cmd==='grant'){
+    insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run grant on the machine that holds this sign-in');
+    const prove=async()=>o.via==='google'?(await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site):check(file,name,a,o.site);
+    // In a terminal the person types their answer; asked by an agent, a window on the person's screen asks instead.
+    if(process.stdin.isTTY&&process.stdout.isTTY)return human(ask=>grant(file,name,{...o,ask,prove}));
+    insist(!o.via,'HUMAN_TERMINAL_REQUIRED','Google API grants are approved in a terminal on the holder');
+    const {approveOnScreen,grantMessage}=await import('../lib/approval.mjs');
+    return grant(file,name,{...o,prove,ask:async()=>{const answer=await approveOnScreen('Sign-in permission',grantMessage({name,...o}));if(answer==='allow')return `I allow this in the sign-in approval window (${new Date().toISOString()})`;
+      // A decline or an unanswered window answers only this request; nothing is saved, so the agent can ask again later.
+      throw new Refusal(answer==='no'?'GRANT_DECLINED':'GRANT_UNANSWERED',answer==='no'?'The person did not allow this; nothing was changed':'Nobody answered the approval window within 10 minutes; nothing was changed');}});
+  }
   if(cmd==='revoke')return human(async()=>{insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
   if(cmd==='enroll')return enroll(file,name,o.site);
   if(cmd==='propose'){insist(!o.via||o.via==='google','USAGE','Unknown access route');const proposals=await import('../lib/sign-in.mjs');if(data.rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return proposals.instructionProposal(name,o.site||a.primary,{},data.rulings);if(o.via==='google'){const proof=await (await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site);return proposals.instructionProposal(name,o.site,proof,data.rulings);}return propose(file,name,a,o.site);}

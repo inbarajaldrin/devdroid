@@ -42,3 +42,14 @@ test('plugin locks recover only proven dead owners, preserve live/unknown locks,
   fs.writeFileSync(lock,'unrecognized');await assert.rejects(locked(file,async()=>{}),{code:'BUSY'});fs.unlinkSync(lock);
   await assert.rejects(locked(file,async()=>{throw Error('failed work');}),/failed work/);assert.equal(fs.existsSync(lock),false);
 });
+test('an agent-requested grant is approved with one click in a window, and a decline saves nothing',async t=>{
+  const {approveOnScreen,grantMessage}=await import('../lib/approval.mjs');
+  const msg=grantMessage({name:'arxiv',site:'arxiv',action:'fill',resource:'arxiv.org/submit/',why:'Fill your submission\nfor review'});
+  assert.match(msg,/fill in and click through forms on arxiv\.org\/submit\//);assert.match(msg,/Final Submit/);assert.match(msg,/Fill your submission for review/);
+  const calls=[];const say=out=>async(bin,args)=>{calls.push([bin,...args]);if(out instanceof Error)throw out;return {stdout:out};};
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say('Allow\n')}),'allow');
+  assert.equal(calls[0][0],'osascript');assert.ok(calls[0].includes('m'),'the message travels as an argument, never inside the script');
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say(Object.assign(new Error('x'),{stderr:'User canceled. (-128)'}))}),'no');
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say('timeout')}),'no-answer');
+  await assert.rejects(approveOnScreen('t','m',{platform:'linux',env:{}}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
+});

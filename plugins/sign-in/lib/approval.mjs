@@ -1,0 +1,36 @@
+// The person approves a standing grant with one click in a window on their own screen, instead of typing
+// in a terminal. The window is opened by this process; the agent that asked cannot answer it.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { Refusal } from './core.mjs';
+const run = promisify(execFile);
+const WAIT_SECONDS = 600;
+const MAC = `on run argv
+  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {"Don't allow", "Allow"} default button "Don't allow" cancel button "Don't allow" with icon caution giving up after ${WAIT_SECONDS}
+  if gave up of answer then return "timeout"
+  return button returned of answer
+end run`;
+
+export async function approveOnScreen(title, message, { platform = process.platform, env = process.env, execute = run } = {}) {
+  if (platform === 'darwin') {
+    try { const { stdout } = await execute('osascript', ['-e', MAC, title, message], { timeout: (WAIT_SECONDS + 30) * 1000 }); return stdout.trim() === 'Allow' ? 'allow' : 'no-answer'; }
+    catch (e) { if (/User canceled|-128/.test(String(e.stderr || e.message))) return 'no'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown on this machine'); }
+  }
+  if (platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) {
+    try { await execute('zenity', ['--question', '--title', title, '--text', message, '--ok-label', 'Allow', '--cancel-label', "Don't allow", '--timeout', String(WAIT_SECONDS)], { timeout: (WAIT_SECONDS + 30) * 1000 }); return 'allow'; }
+    catch (e) { if (e.code === 1) return 'no'; if (e.code === 5) return 'no-answer'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown; install zenity or approve in a terminal'); }
+  }
+  throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; the person approves in a terminal on it instead');
+}
+
+export function grantMessage({ name, site, action, resource, why }) {
+  const doing = { fill: 'fill in and click through forms', upload: 'attach files' }[action] || action;
+  return [
+    why ? `Your agent asks: ${String(why).replace(/\s+/g, ' ').slice(0, 300)}` : 'Your agent asks for this.',
+    '',
+    `Allow agents to ${doing} on ${resource} using your "${name}" sign-in (${site})?`,
+    '',
+    'Final Submit, Publish, Send, Pay and Delete, agreements, licenses, terms and passwords always stay with you.',
+    'You can take this back with revoke.',
+  ].join('\n');
+}
