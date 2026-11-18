@@ -277,19 +277,16 @@ struct ToastView: View {
 
 /// Small rounded capsule for a fit reason or flag. Neutral by default; `tint` colours the fill and glyph,
 /// the text stays primary so it keeps contrast in both appearances.
-/// `company_info.website` on a row: a small domain label ("apptronik.com"). A borderless Link takes its own tap inside
+/// `company_info.website` on a row: a small domain label ("example.com"). A borderless Link takes its own tap inside
 /// a List row, so it opens Safari without opening the posting.
 struct WebsiteLink: View {
     let url: URL
 
-    /// "apptronik.com" from "https://www.apptronik.com/"; Google Sites keeps its path, the host alone names no one.
+    /// A readable host label for your company website.
     static func name(_ url: URL) -> String {
         var host = url.host() ?? url.absoluteString
         if host.hasPrefix("www.") { host.removeFirst(4) }
-        if host == "sites.google.com" {
-            let path = url.path().hasSuffix("/") ? String(url.path().dropLast()) : url.path()
-            return host + path
-        }
+
         return host
     }
 

@@ -62,13 +62,13 @@ struct APIClient {
     /// `GET /questions`: every question, open first (workspace/data/questions).
     var questions: @Sendable () async throws -> [Question]
     /// `POST /questions/<id>/answer`: the server records the answer and applies it at once.
-    /// `note` is an optional comment; a nil answer with a note sends the comment only (the question stays open).
+    /// `note` is an additional comment; a nil answer with a note sends the comment only (the question stays open).
     var answerQuestion: @Sendable (_ id: String, _ answer: String?, _ note: String?) async throws -> Question
     /// `POST /questions/<id>/dismiss`.
     var dismissQuestion: @Sendable (_ id: String) async throws -> Question
     /// `GET /chat?since=N`: the support chat after message N (0 = all of it).
     var savedAnswers: @Sendable () async throws -> [SavedAnswer]
-    var changeSavedAnswer: @Sendable (_ id: String, _ value: String) async throws -> SavedAnswer
+    var changeSavedAnswer: @Sendable (_ id: String, _ value: String, _ scope: String, _ meaning: String) async throws -> SavedAnswer
     var notifications: @Sendable () async throws -> NotificationStatus
     var setNotifications: @Sendable (Bool) async throws -> NotificationStatus
     var roleSettings: @Sendable () async throws -> RoleSettings
@@ -292,8 +292,8 @@ extension APIClient {
                 try decode(Question.self, try await send(try request("questions/\(id)/dismiss", method: "POST", body: ["by": "phone"])))
             },
             savedAnswers: { try decode([SavedAnswer].self, try await send(try request("answers"))) },
-            changeSavedAnswer: { id, value in
-                try decode(SavedAnswer.self, try await send(try request("answers/\(id)", method:"POST", body:["value":value,"by":"phone"])))
+            changeSavedAnswer: { id, value, scope, meaning in
+                try decode(SavedAnswer.self, try await send(try request("answers/\(id)", method:"POST", body:["value":value,"scope":scope,"meaning":meaning,"by":"phone"])))
             },
             notifications: { try decode(NotificationStatus.self,try await send(try request("notifications"))) },
             setNotifications: { enabled in try decode(NotificationStatus.self,try await send(try request("notifications",method:"POST",body:["enabled":enabled]))) },

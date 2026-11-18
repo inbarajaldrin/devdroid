@@ -3,7 +3,7 @@ import Security
 
 /// Host lives in UserDefaults, token in the Keychain after redeeming a single-use pairing code.
 struct Pairing: Equatable {
-    /// Server origin and optional API path prefix, entered or received in a one-time code link.
+    /// Server origin and additional API path prefix, entered or received in a one-time code link.
     var host: String
     var token: String
 

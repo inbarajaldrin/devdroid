@@ -95,6 +95,7 @@ struct SavedAnswer: Decodable, Identifiable {
     var id: String
     var name: String?
     var scope: String?
+    var meaning: String?
     var value: String
 }
 
@@ -107,12 +108,15 @@ struct SavedAnswersView: View {
             if let error { Text(error).foregroundStyle(.red) }
             ForEach($answers) { $answer in
                 Section(answer.name ?? "Saved answer") {
-                    Text(answer.scope ?? "Earlier saved answer").font(.caption)
+                    Picker("Scope", selection: Binding(get: { answer.scope ?? "application" }, set: { answer.scope = $0 })) {
+                        ForEach(["person", "country", "employer", "application"], id: \.self) { Text($0).tag($0) }
+                    }
+                    TextField("Meaning", text: Binding(get: { answer.meaning ?? answer.name ?? "" }, set: { answer.meaning = $0 }))
                     TextField("Answer", text: $answer.value)
                     Button("Ask me every time") { answer.value = "Ask me every time" }
                     Button("Save answer") {
                         Task {
-                            do { try await store.changeSavedAnswer(answer.id, value: answer.value); error = nil }
+                            do { try await store.changeSavedAnswer(answer.id, value: answer.value, scope: answer.scope ?? "application", meaning: answer.meaning ?? answer.name ?? ""); answers = try await store.savedAnswers(); error = nil }
                             catch { self.error = error.localizedDescription }
                         }
                     }

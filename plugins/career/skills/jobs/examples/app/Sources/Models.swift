@@ -1,6 +1,6 @@
 import Foundation
 
-// Mirrors the server posting responses. Everything the phone does not strictly need is optional so a
+// Mirrors the server posting responses. Fields the phone does not require can be absent, so a
 // half-filled record (status `new`, no summary yet) still decodes. Decoded with .convertFromSnakeCase.
 
 struct Posting: Codable, Identifiable, Hashable {
@@ -57,7 +57,7 @@ struct Posting: Codable, Identifiable, Hashable {
     var section: InboxSection { InboxSection(status: status) }
 }
 
-/// One entry of a primary record's `variants`. Every field optional; a malformed entry decodes empty.
+/// One entry of a primary record's `variants`. Fields can be absent; a malformed entry decodes empty.
 struct Variant: Codable, Hashable {
     var id: String?
     var label: String?
@@ -164,7 +164,7 @@ struct CompanyInfo: Codable, Hashable {
     var images: [CompanyImage]?
 }
 
-/// `company_info.logo`: one mark per company, shared by all its records. Every field is optional and a
+/// `company_info.logo`: one mark per company, shared by all its records. Fields can be absent, and a
 /// malformed value decodes as an empty logo, so a bad logo never costs the phone the whole record.
 struct CompanyLogo: Codable, Hashable {
     /// Relative to the workspace, e.g. `media/example/logo.png`.
@@ -219,7 +219,7 @@ struct CompanyImage: Codable, Hashable, Identifiable {
     var sourceURL: URL? { sourceUrl.flatMap(URL.init(string:)) }
 }
 
-/// `urgency`: how soon to act on a posting. Every field optional and a malformed value decodes empty,
+/// `urgency`: how soon to act on a posting. Fields can be absent, and a malformed value decodes empty,
 /// so a bad block never costs the phone the whole record.
 struct Urgency: Codable, Hashable {
     /// `now | week | soon | rolling | none`
@@ -274,7 +274,7 @@ struct Materials: Codable, Hashable {
     var confirmationPng: String?
     var confirmationTxt: String?
     // Multi-step forms: one screenshot per step, the last being the review page, and its text.
-    var workdaySteps: [String]?
+    var applicationSteps: [String]?
     var reviewTxt: String?
 
     /// Display order for the materials card. `path` is nil when not yet generated.
@@ -295,7 +295,7 @@ struct Ruling: Codable, Hashable {
     var submitApprovalNote: String? = nil
 }
 
-/// `submission`: what `career.py submit` saw after clicking Submit. Every field optional; a malformed
+/// `submission`: what `career.py submit` saw after clicking Submit. Fields can be absent; a malformed
 /// value decodes empty so it never costs the phone the whole record.
 struct Submission: Codable, Hashable {
     var clickedAt: String?
@@ -330,7 +330,7 @@ struct Submission: Codable, Hashable {
 }
 
 /// `GET /postings/<id>/fill`: the Apply stage's `form_fill.json`. Only what the phone shows is decoded;
-/// every field is optional and a malformed row decodes empty.
+/// fields can be absent, and a malformed row decodes empty.
 struct FormFill: Decodable, Hashable {
     var postingId: String?
     var filledAt: String?

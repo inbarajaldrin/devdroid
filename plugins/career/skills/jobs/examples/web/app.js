@@ -536,7 +536,7 @@
     try {
       const u = new URL(url);
       const host = u.hostname.replace(/^www\./, '');
-      return host === 'sites.google.com' ? host + u.pathname.replace(/\/$/, '') : host;
+      return host;
     } catch { return url; }
   }
   function siteLabel(p) {
@@ -1820,10 +1820,10 @@
       // The per-box review (tools/review.py); 404 until the session runs `review.py build`.
       try { r.boxes = await api(`/postings/${encodeURIComponent(p.id)}/review`); } catch (e) { if (e.status !== 404) r.boxesError = e.message; }
       try { r.gate = await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`); } catch { r.gate = localGate(p, r.fill); }
-      if (str(m.form_questions_md)) { try { r.questions = parseFormQuestions(await fileText(m.form_questions_md)); } catch { /* optional */ } }
-      if (str(m.review_txt)) { try { r.reviewText = (await fileText(m.review_txt)).trim(); } catch { /* optional */ } }
+      if (str(m.form_questions_md)) { try { r.questions = parseFormQuestions(await fileText(m.form_questions_md)); } catch { /* additional */ } }
+      if (str(m.review_txt)) { try { r.reviewText = (await fileText(m.review_txt)).trim(); } catch { /* additional */ } }
     }
-    if (str(m.confirmation_txt)) { try { r.confirmationText = (await fileText(m.confirmation_txt)).trim(); } catch { /* optional */ } }
+    if (str(m.confirmation_txt)) { try { r.confirmationText = (await fileText(m.confirmation_txt)).trim(); } catch { /* additional */ } }
     return r;
   }
 
@@ -1905,7 +1905,7 @@
         h('div', { class: 'small muted' }, 'Filled form: Submit not pressed'));
       }
       // Multi-step forms: every step as filled (the last is the review page), so the whole application can be seen.
-      const steps = (Array.isArray(m.workday_steps) ? m.workday_steps : []).map(str).filter(Boolean);
+      const steps = (Array.isArray(m.application_steps) ? m.application_steps : []).map(str).filter(Boolean);
       if (steps.length) {
         const names = ((review && review.fill && review.fill.steps) || []).map((s) => str(s && s.name));
         const items = steps.map((rel, i) => ({ rel, caption: `Step ${i + 1} of ${steps.length}` + (names[i] ? `: ${names[i]}` : '') }));
@@ -2077,8 +2077,8 @@
     const skip = decision === 'skipped';
     const res = await ask({
       title: skip ? 'Skip posting' : 'Approve posting',
-      message: skip ? 'The reason is stored in the record so your agent stops surfacing similar postings.' : 'Optional note. It goes into ruling.reason; the tailoring step reads it.',
-      field: { placeholder: skip ? 'Why skip? One line.' : 'Note for the tailoring step (optional)', required: skip },
+      message: skip ? 'The reason is stored in the record so your agent stops surfacing similar postings.' : 'additional note. It goes into ruling.reason; the tailoring step reads it.',
+      field: { placeholder: skip ? 'Why skip? One line.' : 'Note for the tailoring step (additional)', required: skip },
       confirm: skip ? 'Skip' : 'Approve', danger: skip,
     });
     if (!res.ok) return;
@@ -2263,10 +2263,12 @@
         const rows=await api('/answers');
         answers.replaceChildren(...rows.map(row=>{
           const input=h('input',{value:row.value,'aria-label':row.name || 'Saved answer'});
+          const scope=h('select',{'aria-label':'Answer scope'},['person','country','employer','application'].map(value=>h('option',{value,selected:value===(row.scope || 'application')},value)));
+          const meaning=h('input',{value:row.meaning || row.name || '', 'aria-label':'Answer meaning'});
           const error=h('p',{class:'warn'});
-          return h('section',null,h('h3',null,row.name || 'Saved answer'),h('p',null,row.scope || 'Earlier saved answer'),input,
+          return h('section',null,h('h3',null,row.name || 'Saved answer'),h('label',null,'Scope',scope),h('label',null,'Meaning',meaning),input,
             h('button',{type:'button',class:'btn',onclick:async()=>{
-              try {await api('/answers/'+row.id,{method:'POST',body:{value:input.value,by:BY}});error.textContent='Saved. Resume an active application to use the change.';}catch(e){error.textContent=e.message;}
+              try {const saved=await api('/answers/'+row.id,{method:'POST',body:{value:input.value,scope:scope.value,meaning:meaning.value,by:BY}});Object.assign(row,saved);scope.value=saved.scope;meaning.value=saved.meaning;error.textContent='Saved. Resume an active application to use the change.';}catch(e){error.textContent=e.message;}
             }},'Save answer'),h('button',{type:'button',class:'btn',onclick:()=>{input.value='Ask me every time';}},'Ask me every time'),error);
         }));
       }catch(e){answers.textContent=e.message;}
@@ -2503,7 +2505,7 @@
     const open = t.status === 'open' || d.changing;
     const textAnswer = open && kind === 'text';
     const label = textAnswer ? 'Send answer' : t.status === 'answered' && !d.changing ? 'Add comment' : open ? 'Answer with comment' : 'Send comment';
-    const placeholder = textAnswer ? 'Type your answer' : open ? 'Comment (optional). Sent with your answer, or alone.' : 'Add a comment to this thread';
+    const placeholder = textAnswer ? 'Type your answer' : open ? 'Comment (additional). Sent with your answer, or alone.' : 'Add a comment to this thread';
     const ta = h('textarea', { class: 'comment-field', rows: 2, placeholder, 'aria-label': textAnswer ? 'Your answer' : 'Comment' });
     ta.value = d.comment;
     const send = () => (textAnswer ? sendAnswer(t, d.comment) : sendComment(t));
@@ -2738,7 +2740,7 @@
 
   // ---------- chat: the round button at the bottom right ----------
   // One ongoing thread with the coordinating agent session (tools/career.py chat, GET/POST /chat). A message is stored on
-  // the server, posted to the session and optionally copied to the dedicated career WhatsApp group; replies come back here on the next poll.
+  // the server, posted to the session and also copied to the dedicated career WhatsApp group; replies come back here on the next poll.
   // Unread = agent messages newer than the highest one this browser has shown with the panel open.
   const CHAT_SEEN_KEY = 'careerapp.chat.seen';
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
@@ -2870,7 +2872,7 @@
       const added = chatMerge(Array.isArray(r) ? r : r && r.messages);
       C.loaded = true;
       C.error = null;
-      try { C.notifications = await api('/notifications'); } catch { /* Optional notification diagnostics. */ }
+      try { C.notifications = await api('/notifications'); } catch { /* additional notification diagnostics. */ }
       if (added || C.open) chatRender(added);
     } catch (e) {
       C.error = e.message;
