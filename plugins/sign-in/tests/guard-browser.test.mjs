@@ -68,3 +68,10 @@ test('a setter borrowed from a new frame still cannot leave a password or agreem
   assert.equal(await b.run(`document.getElementById('pw').value`), ''); assert.equal(await b.run(`document.getElementById('agree').checked`), false);
   assert.ok(blocked.some(x => x.includes('password')) && blocked.some(x => x.includes('agreement')), blocked.join(' | '));
 });
+
+test('the person can let one named final-looking click through, once', { skip: !binary && 'sign-in browser not installed' }, async t => {
+  const b = await browser(t); await b.run(arm('fill', 'Delete account'));
+  await b.run(`document.getElementById('del').click()`); assert.equal(await b.run('window.deleted'), 1);
+  await b.run(`window.deleted=0;document.getElementById('del').click()`); assert.equal(await b.run('window.deleted'), 0, 'only once');
+  await b.run(`document.getElementById('final').click()`); assert.equal(await b.run('window.sent||0'), 0, 'a different control is still stopped');
+});

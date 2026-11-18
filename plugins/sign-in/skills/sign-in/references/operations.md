@@ -174,7 +174,10 @@ With a grant, the page itself stops what stays with the person, whatever command
 script reaches it: final or legal buttons and links (submit, publish, send, pay, order,
 delete, sign out, agree, terms, consent, license), agreement or license boxes, and
 password or code fields. Password, code and agreement fields are also compared before
-and after each action and any change is undone. A stop refuses with `PERSON_ONLY`,
+and after each action and any change is undone. When a command clicks one control that looks final (a
+link or button naming submit, publish, delete and so on), a window on the person's
+screen asks about that exact control, and their Allow lets that one click through;
+this covers links that only open a form. Otherwise a stop refuses with `PERSON_ONLY`,
 naming what was stopped; anything else the command did stands, so check the page
 state. Known limit: a script can still reach a form's submit through another frame's
 functions, and a submitted page cannot be undone; scripts are logged for that reason.

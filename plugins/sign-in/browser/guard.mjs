@@ -20,13 +20,15 @@ function install(personOnly) {
   const stop = (e, what) => { e.preventDefault(); e.stopImmediatePropagation(); block(what); };
   document.addEventListener('click', e => {
     if (g.mode === 'read') return stop(e, 'clicking (needs the person\'s grant for this part of the site)');
-    const f = final(e.target); if (f) return stop(e, 'a final or legal action "' + nameOf(f) + '"');
+    // The person can let one named control through (allowOnce), after approving that exact click on their screen.
+    const f = final(e.target); if (f && g.allowOnce && nameOf(f) === g.allowOnce) { g.allowOnce = null; return; }
+    if (f) return stop(e, 'a final or legal action "' + nameOf(f) + '"');
     const target = e.target?.closest?.('label')?.control || e.target;
     if (legal(target)) stop(e, 'an agreement or license choice "' + nameOf(target) + '"');
   }, true);
   document.addEventListener('submit', e => {
     if (g.mode === 'read') return stop(e, 'submitting a form (needs the person\'s grant)');
-    if (e.submitter && re.test(nameOf(e.submitter))) stop(e, 'a final submit "' + nameOf(e.submitter) + '"');
+    if (e.submitter && re.test(nameOf(e.submitter))) { if (g.allowedSubmit === nameOf(e.submitter)) { g.allowedSubmit = null; return; } stop(e, 'a final submit "' + nameOf(e.submitter) + '"'); }
   }, true);
   for (const type of ['beforeinput', 'input', 'change']) document.addEventListener(type, e => {
     const t = e.target;
@@ -62,8 +64,8 @@ function verify() {
   }
   return g.blocked;
 }
-export function arm(mode) {
-  return `(()=>{(${install.toString()})(${JSON.stringify(PERSON_ONLY.source)});const g=window.__signInGuard;g.mode=${JSON.stringify(mode)};g.blocked=[];(${snapshot.toString()})(${JSON.stringify(PERSON_ONLY.source)});return true;})()`;
+export function arm(mode, allowOnce = null) {
+  return `(()=>{(${install.toString()})(${JSON.stringify(PERSON_ONLY.source)});const g=window.__signInGuard;g.mode=${JSON.stringify(mode)};g.blocked=[];g.allowOnce=${JSON.stringify(allowOnce)};g.allowedSubmit=${JSON.stringify(allowOnce)};(${snapshot.toString()})(${JSON.stringify(PERSON_ONLY.source)});return true;})()`;
 }
 export const report = `JSON.stringify((${verify.toString()})())`;
 export function runScript(code, mode) {

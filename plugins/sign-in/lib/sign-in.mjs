@@ -351,6 +351,20 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
       let blocked=outcome.blocked;if(!blocked){try{blocked=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));}catch{blocked=[];}}
       const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
       if(s.identity.kind==='generic')judge(s.identity,afterPage,{taskPage:true});else genericObservation(afterPage,s.identity);
+      // A stopped final-looking click is the person's call: ask them on their screen about that exact control, and on
+      // Allow let that one click through. Agreements, licenses and passwords stay theirs to do themselves.
+      const finals=[...new Set((blocked||[]).map(b=>/^a final or legal action "(.*)"$/.exec(b)?.[1]).filter(Boolean))];
+      if(mode==='fill'&&c.script===undefined&&finals.length===1&&blocked.every(b=>/^a final (?:or legal action|submit) /.test(b))){
+        const {approveOnScreen,canAskOnScreen}=await import('./approval.mjs');let allowed=false;
+        try{canAskOnScreen();allowed=await approveOnScreen('Sign-in: one click',`Your agent wants to click "${finals[0]}" on ${after.host}${after.pathname}, using your "${name}" sign-in.\n\nThis may submit, finalize or start something. Allow this one click?`)==='allow';}catch{}
+        if(allowed){
+          await execute(a,[...task,'eval',arm('fill',finals[0])],proof.contextId);
+          try{outcome={result:await execute(a,command,proof.contextId)};}catch(e){throw new Refusal('PAGE_ACTION_FAILED','The approved click did not complete; check the page state');}
+          const again=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));
+          if(!again.length)return untrusted({done:c.op,mode,personApproved:finals[0],page:location(await execute(a,[...task,'get','url'],proof.contextId)).pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result},'browser-action');
+          blocked=again;
+        }
+      }
       if(blocked?.length){
         const what=[...new Set(blocked)].slice(0,5).join('; ');
         if(mode==='read')throw new Refusal('GRANT_REQUIRED',`The script tried to change the page (${what}); nothing it tried to change was changed. To change it, ask for the person's grant with: ${request}`);
