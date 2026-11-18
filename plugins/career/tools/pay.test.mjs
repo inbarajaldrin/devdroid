@@ -27,7 +27,7 @@ test('scanner saves and backfills pay from descriptions while retaining a chosen
   const home=mkdtempSync(join(tmpdir(),'career-pay-'));
   const oldHome=process.env.CAREER_HOME,fetch=globalThis.fetch,args=process.argv;
   process.env.CAREER_HOME=home;process.argv=['node','scan'];
-  writeFileSync(join(home,'companies.yml'),JSON.stringify({companies:[{name:'Example Company',ats:'greenhouse',board:'example'}]}));
+  writeFileSync(join(home,'companies.yml'),JSON.stringify({companies:[{name:'Example Company',feed_recipe:{url:'https://careers.example.org/feed',items:'jobs',description_html:true,fields:{title:'title',url:'absolute_url',description:'content'}}}]}));
   globalThis.fetch=async()=>new Response(JSON.stringify({jobs:[{title:'Test engineer',absolute_url:'https://careers.example.org/test-role',content:'<p>The base pay is $32-48 per hour.</p>'}]}));
   try {
     const {main}=await import('./scan.mjs?pay-fixture');

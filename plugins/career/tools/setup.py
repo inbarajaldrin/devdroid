@@ -42,6 +42,8 @@ def prepare(root, platform=sys.platform):
         write_json(root / 'settings.json',roles(current))
     if not (root / "companies.yml").exists():
         write_text(root / "companies.yml", "companies: []\ntitle_filter: {}\nlocation_filter: {}\n")
+    from upgrade_companies import upgrade
+    upgrade(root / "companies.yml")
     if not (root / "data/pipeline.md").exists():
         write_text(root / "data/pipeline.md", "# Pipeline\n\n## Pending\n\n## Processed\n")
     if not (root / ".gitignore").exists():
