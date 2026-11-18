@@ -374,3 +374,27 @@ print(json.dumps({"prompt":value,"argv":a}))
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexMatchingTests(unittest.TestCase):
+    def test_a_partial_name_never_matches_another_thread_by_its_preview(self):
+        threads = [{"id": "a" * 36, "name": "w_policy", "preview": "coordinate with w_eval on the guard"},
+                   {"id": "b" * 36, "name": "w_eval-native", "preview": "evaluate"}]
+        self.assertEqual(codex.resolve_thread(threads, "w_eval")["id"], "b" * 36)
+        with self.assertRaises(codex.ProtocolError):
+            codex.resolve_thread(threads[:1], "w_eval")
+
+    def test_name_at_host_reaches_the_other_machine(self):
+        with patch("sys.argv", ["ask.py", "--session", "plan47@dual-a4500", "--raw", "--message", "hi"]), \
+                patch.object(ask, "remote_ask", side_effect=SystemExit(0)) as remote:
+            with self.assertRaises(SystemExit):
+                ask.main()
+        args = remote.call_args.args[0]
+        self.assertEqual((args.session, args.host), ("plan47", "dual-a4500"))
+
+    def test_a_recent_login_refresh_is_named_as_the_likely_cause(self):
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / ".codex").mkdir()
+            (Path(home) / ".codex" / "auth.json").write_text("{}")
+            with patch.object(codex.Path, "home", return_value=Path(home)):
+                self.assertIn("refreshed its login", codex.login_refresh_note())

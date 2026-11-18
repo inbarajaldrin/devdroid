@@ -42,6 +42,7 @@ class TurnError(ProtocolError):
         super().__init__(f"target turn ended with status {status}: {error.get('message', 'no error detail returned')}")
         self.error, self.safe_to_retry = error, safe_to_retry
 
+STEER_SETTLE_SECONDS = 3  # a turn this new is given time to settle before input is added
 
 def failure_kind(error):
     """Structured classifications win, including unknown future classifications."""
@@ -281,7 +282,9 @@ def resolve_thread(threads, query):
     exact_name = [thread for thread in threads if (thread.get("name") or "").casefold() == query.casefold()]
     if len(exact_name) == 1:
         return exact_name[0]
-    candidates = [thread for thread in threads if matches(thread, query)]
+    # A partial name matches thread names only: matching preview text once sent one worker's
+    # instructions to another worker whose first message happened to mention the name.
+    candidates = [thread for thread in threads if query.casefold() in (thread.get("name") or "").casefold()]
     if len(candidates) == 1:
         return candidates[0]
     if not candidates:
@@ -447,7 +450,7 @@ def start_turn(client, thread_id, message, timeout, no_wait, raw, overrides=None
         )
         if not safe:
             record_outcome(OUTCOME.get("kind", "unknown"), "AUTH_RETRY_UNSAFE")
-            raise ProtocolError("auth failure after work may have started; refusing to resend") from error
+            raise ProtocolError("auth failure after work may have started; refusing to resend" + login_refresh_note()) from error
         recovered = recover_auth(client, timeout, params, resume_params)
         try:
             # Deliberately outside the catch above: a second failure never recovers.
@@ -595,6 +598,12 @@ def steer_thread(client, thread, message, raw, sender=None):
         record_outcome("not-delivered", "TURN_ENDED", threadId=thread_id)
         raise TurnEnded("the selected turn ended before input submission")
     turn_id = active_turn["id"]
+    # Steering a turn in its first moments has failed the whole thread; give a new turn time to settle.
+    started = active_turn.get("startedAt") or active_turn.get("createdAt")
+    if isinstance(started, (int, float)):
+        age = time.time() - (started / 1000 if started > 1e11 else started)
+        if 0 <= age < STEER_SETTLE_SECONDS:
+            time.sleep(STEER_SETTLE_SECONDS - age)
     with daemon_lock(client.socket_path):
         record_outcome("unknown", "ACCEPTANCE_UNKNOWN", threadId=thread_id)
         try:
@@ -949,7 +958,9 @@ def _main():
                 record_outcome("not-delivered", "TARGET_BUSY", threadId=target["id"])
                 write_json(args.metadata, {"threadId": target["id"], "status": "queued", "code": "TARGET_BUSY"})
                 raise SystemExit(75)
-            if args.steer or (args.auto and status_type(target) == "active"):
+            if args.steer and status_type(target) != "active":
+                print(f"[ask codex] {target['id']} has no running turn, so this goes as a new message instead of a steer", file=sys.stderr)
+            if (args.steer or args.auto) and status_type(target) == "active":
                 thread_id, turn_id = steer_thread(client, target, message, args.raw, args.from_session)
                 write_json(args.metadata, {"threadId": thread_id, "turnId": turn_id, "status": "steered"})
             else:
@@ -957,8 +968,36 @@ def _main():
                 write_json(args.metadata, {"threadId": thread_id, "turnId": turn_id, "status": "accepted" if args.no_wait else "completed"})
                 if reply is not None:
                     emit_reply(reply, args.output)
+    except (RequestError, TurnError) as error:
+        # Quota is per login, and machines can be signed in to different accounts: name which one ran out.
+        if failure_kind(error.error) == "quota":
+            raise ProtocolError(f"{error}{account_note(client)}") from error
+        raise
     finally:
         client.close()
+
+
+def login_refresh_note():
+    """If Codex refreshed its login just now, say so: the failure is then usually transient, not a stale daemon."""
+    auth = Path.home() / ".codex" / "auth.json"
+    try:
+        age = time.time() - auth.stat().st_mtime  # only the file's time is read, never its contents
+    except OSError:
+        return ""
+    if age > 600:
+        return ""
+    return (f". Codex refreshed its login {int(age // 60)} min ago, as this turn ran; that is usually transient. "
+            "Check the thread with --list: if it is idle, resend once with --exact; if it shows systemError, start a fresh thread with a short handoff")
+
+
+def account_note(client):
+    """Which account ran out: the machine, plus that login's plan and usage (no identifiers or tokens)."""
+    try:
+        limits = (client.request("account/rateLimits/read", {}) or {}).get("rateLimits") or {}
+    except Exception:
+        return f" (on {socket.gethostname()})"
+    used = (limits.get("primary") or {}).get("usedPercent")
+    return f" (on {socket.gethostname()}: plan {limits.get('planType') or 'unknown'}, {used if used is not None else '?'}% of its window used)"
 
 
 def main():

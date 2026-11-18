@@ -66,7 +66,11 @@ python3 $ASK --session "<name>" --prompt-file /tmp/ask-prompt-123.txt [--host wo
 
 Delivery is enqueue-and-drain: the receiver handles it at its next step and replies arrive in **your**
 session as a cross-session message, not on stdout. `--session` takes a name, unique substring or
-8+ character sessionId prefix. `--self` targets your own session. `--raw` drops the sender header.
+8+ character sessionId prefix; `NAME@HOST` reaches a session on another machine (the same as
+`--host HOST`). For Codex, a partial name matches thread names only, and each send prints the
+thread it matched; give a full thread id with `--exact` for any message carrying instructions.
+A `--steer` to a thread with no running turn goes as a new message, and a turn only seconds
+old is given a moment to settle first. `--self` targets your own session. `--raw` drops the sender header.
 
 **Codex threads** (Codex's own managed app-server; `ask.py` starts its daemon if needed):
 
@@ -102,9 +106,9 @@ can be messaged) in `claude agents`; `--append-system-prompt` adds a role.
 **Codex, one-shot:**
 
 ```bash
-codex exec -C "$PWD" -s danger-full-access -o /tmp/ask-out-123.txt - < /tmp/ask-prompt-123.txt
-codex exec -s danger-full-access -i screenshot.png -o /tmp/ask-out-123.txt "What is wrong with this layout?"   # image in
-codex exec -s danger-full-access -C "$PWD" "Generate an icon for … and copy it to ./icon.png"  # image out
+codex exec --skip-git-repo-check -C "$PWD" -s danger-full-access -o /tmp/ask-out-123.txt - < /tmp/ask-prompt-123.txt
+codex exec --skip-git-repo-check -s danger-full-access -i screenshot.png -o /tmp/ask-out-123.txt "What is wrong with this layout?"   # image in
+codex exec --skip-git-repo-check -s danger-full-access -C "$PWD" "Generate an icon for … and copy it to ./icon.png"  # image out
 codex exec resume --last "follow-up question"                         # continue the last run
 ```
 
@@ -142,7 +146,7 @@ claude -p --permission-mode bypassPermissions --output-format json \
 codex review --uncommitted                     # Codex's built-in reviewer on uncommitted changes
 codex review --base main "Focus on concurrency and error handling"   # changes against a branch
 codex review --commit <sha>                    # one commit
-codex exec -s danger-full-access --output-schema <skill>/schemas/review-output.schema.json \
+codex exec --skip-git-repo-check -s danger-full-access --output-schema <skill>/schemas/review-output.schema.json \
   -o /tmp/ask-review-123.json - < <skill>/prompts/adversarial-review.md     # adversarial, JSON out
 ```
 
@@ -193,8 +197,12 @@ Codex outcomes record auth recovery separately; `code` and `turnId` describe the
 | Codex daemon did not come up | `codex app-server daemon version`, then `codex doctor` |
 | Codex thread `active` / `notLoaded` | `--steer` / `codex --remote unix:// resume <id>` to see it in a TUI |
 | Codex auth failure before work | `/ask` restarts a stale, idle daemon and resends once; if busy, reports thread IDs and `codex app-server daemon restart`; if login is not newer, run `codex login` |
-| quota, 429 in Codex output | stop and tell the user (rule 4) |
-| Codex thread in `systemError` after a 503 | the thread is poisoned: start a fresh one (`--start`), don't resume it |
+| quota, 429 in Codex output | stop and tell the user (rule 4); the error names the machine and that login's plan and usage, since machines can be signed in to different accounts |
+| Codex output says the content was flagged for cybersecurity risk | don't resend the same prompt; finish the work with a Claude worker and remove any worktree the Codex run left |
+| `{"detail":"Bad Request"}` or `systemError` on a long-running thread | resume it once with a short message; if it stops again, start a fresh thread with a compact handoff (the thread has likely grown too long) |
+| auth failure after work started, just after Codex refreshed its login | the error says so: usually transient; check `--list`, resend once with `--exact` if the thread is idle, start fresh if it shows `systemError` |
+| `Not inside a trusted directory` from `codex exec` | add `--skip-git-repo-check` |
+| Codex thread in `systemError` after a 503 | start a fresh one (`--start`) rather than resuming it |
 | a long Codex turn stops silently, no error | Codex updated its package and restarted the daemon (`codex app-server daemon version`); steer or message the thread to continue |
 
 `--codex --host` re-enters `/ask` on that host, found through its `ASK_SCRIPT`, plugin root or user skills. Broadcast is not supported.

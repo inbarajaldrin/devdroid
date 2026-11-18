@@ -29,6 +29,7 @@ import json
 import os
 import subprocess
 import sys
+import re
 import shlex
 import tempfile
 import uuid
@@ -674,6 +675,11 @@ def _main():
         sys.exit("ERROR: refusing to send an empty message (check shell quoting, "
                  "or pass the text with --prompt-file)")
 
+    # NAME@HOST names a session on another machine, the same as --session NAME --host HOST.
+    if args.session and not args.host and "@" in args.session:
+        name, _, host = args.session.rpartition("@")
+        if name and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", host):
+            args.session, args.host = name, host
     if args.host:
         if args.self_target or args.whoami:
             sys.exit("ERROR: --self and --whoami refer to this machine; drop --host")
@@ -756,7 +762,8 @@ def _main():
         names = [r.get("name") for r in (native_roster(host=args.host) or []) if r.get("name")]
         hint = ", ".join(sorted(names)[:15]) or "none"
         sys.exit(f"ERROR: no unique session matches {args.session!r}"
-                 f"{' on ' + args.host if args.host else ''}. Reachable: {hint}")
+                 f"{' on ' + args.host if args.host else ''}. Reachable: {hint}"
+                 f"{'' if args.host else '. If it runs on another machine, use --session NAME@HOST (see --list --host HOST)'}")
 
     selected = exact[0] if exact else next(r for r in rows if r.get("name") == target)
     if args.inspect:
