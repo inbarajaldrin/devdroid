@@ -13,10 +13,9 @@ Your agent gets a short notice when you finish signing in, or when sign-in fails
 or is cancelled, so it can carry on. Browsers start when needed and close after
 two idle minutes; `overview` shows which logins are running and why.
 
-Any website works by its address. Before reading a page, your agent checks its
-origin, signed-in page state and any recorded account label. A sign-in page,
-challenge or different visible account label stops it. It reads in the background and asks you
-before changing anything on a website.
+Any website works by its address. To change pages on a site, your agent asks for your
+permission for that part of the site in a window on your screen. Final submissions,
+payments, deletions, agreements and passwords stay with you.
 
 Google Workspace access (Gmail, Drive, Calendar through Google's API) is another
 feature, with its own consent and scope choices. Setup asks what you want and
@@ -33,22 +32,4 @@ The browser profile and account data default to `~/.devdroid/browser`.
 The verified installation pins OpenCLI 2.0.2, Chrome for Testing 149.0.7827.22
 and the official extension 1.0.26. gws 0.22.5 installs the first time
 you use Google Workspace access.
-Setup verifies downloads and runtime checksums, preserves account data, and
-does not start a browser or daemon. License information is in [LICENSE](LICENSE)
-and [NOTICE](NOTICE).
-
-```sh
-node scripts/sign-in.mjs --help
-node scripts/test.mjs
-node scripts/mutation-check.mjs
-node scripts/runtime-check.mjs
-```
-
-Sign-in notices go through the installed session-tools `/ask` script (`ASK_SCRIPT`
-sets its path); `open LOGIN --notify NAME_OR_ID` picks another recipient, and
-`sign-in-status LOGIN` shows whether the notice was delivered. A generic login's
-identity check uses the site's origin, visible account labels and recognizable
-sign-in states, and is labelled lower assurance. Google Workspace separately
-checks the active account email. `doctor` checks the installation without opening a browser.
-
-Tests use isolated files and fixtures; no signed-in browser is required.
+License information is in [LICENSE](LICENSE) and [NOTICE](NOTICE).
