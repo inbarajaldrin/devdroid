@@ -162,3 +162,16 @@ test('pagination exhaustion refuses a partial feed result',async()=>{
   try {await assert.rejects(readFeed({url:'https://example.org/feed',items:'rows',fields:{title:'title',url:'url'},pagination:{size:1,max_pages:1,parameter:'page'}}),/page limit/);}
   finally {globalThis.fetch=original;}
 });
+
+test('cursor pagination follows a next token even when a page is shorter than its size',async()=>{
+  const {readFeed}=await import('./scan.mjs');
+  const original=globalThis.fetch;const calls=[];
+  globalThis.fetch=async url=>{
+    calls.push(url);const next=new URL(url).searchParams.get('cursor')==='0';
+    return new Response(JSON.stringify({next:next?'last':null,rows:[{title:'Role',url:'https://example.org/'+(next?1:2)}]}));
+  };
+  try {
+    const rows=await readFeed({url:'https://example.org/feed',items:'rows',fields:{title:'title',url:'url'},pagination:{parameter:'cursor',next:'next',size:20}});
+    assert.equal(rows.length,2);assert.equal(calls.length,2);
+  }finally{globalThis.fetch=original;}
+});

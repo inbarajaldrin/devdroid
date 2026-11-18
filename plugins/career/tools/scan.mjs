@@ -93,7 +93,7 @@ export async function readFeed(recipe) {
       row.url = new URL(row.url, recipe.base_url || recipe.url).href;
       jobs.push(row);
     }
-    if (!paging || !rows.length || rows.length < size || (paging.total && jobs.length >= at(json,paging.total))) return jobs;
+    if (!paging || !rows.length || (paging.total && jobs.length >= at(json,paging.total)) || (!paging.next && rows.length < size)) return jobs;
     const next = paging.next ? at(json,paging.next) : cursor + (paging.increment || size);
     if (next == null || next === cursor) return jobs;
     cursor = next;
