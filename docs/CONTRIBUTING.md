@@ -63,3 +63,19 @@ sign-in states, and is labelled lower assurance. Google Workspace separately
 checks the active account email. `doctor` checks the installation without opening a browser.
 
 Tests use isolated files and fixtures; no signed-in browser is required.
+
+## career
+
+The [jobs skill](skills/jobs/SKILL.md) routes requests to [examples](skills/jobs/examples/) and one [reference](skills/jobs/reference.md). The engine lives in `tools/`, and dependencies are declared in `dependencies.json`. `tools/career.py check` reports anything that is not working.
+
+### Running the tests
+
+From this directory:
+
+```sh
+uv run --with-requirements requirements-dev.txt python -m pytest tools -q
+npm ci --prefix tools
+node --test tools/*.test.mjs
+```
+
+Browser form tests also run when `CAREER_TEST_CHROME` and `CAREER_TEST_OPENCLI` point to a temporary headless browser and the stock OpenCLI parser; those tests block external network routing. No test needs a live account or phone.
