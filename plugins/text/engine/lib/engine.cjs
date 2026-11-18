@@ -463,8 +463,10 @@ class Engine {
         insist(personal || permission!=='deny','CONFIRM_REQUIRED','The user has disabled proactive sends to this chat');
         let target = req.target;
         if (target?.kind === 'live') target = this.state.origins[target.agent+':'+target.id] || target;
-        // A stamp names an agent; a scheduled job has none, so it posts plainly.
-        const style = req.style || rule?.style || ((personal || rule?.private) && target ? 'stamped' : 'plain');
+        // A stamp names an agent; a scheduled job has none, so it posts plainly. A group of only the owner's own
+        // numbers is the owner's own space even without a rule, so agents there are named like in the owner's chat.
+        const own = personal || rule?.private || (!rule && chat.endsWith('@g.us') && await this.ownerOnlyGroup(chat));
+        const style = req.style || rule?.style || (own && target ? 'stamped' : 'plain');
         insist(String(req.message || '').trim() || req.media, 'MESSAGE_REQUIRED', 'A message needs text or an attachment');
         if(!personal && permission!=='allow')return this.hold({chat,target,style,replyTo:req.replyTo,rule,own:false},req.message,req.media);
         return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined), req.replyTo, req.media, target, { kind: 'explicit-send' });
@@ -859,6 +861,14 @@ class Engine {
       if (result.status === 'committed') { write(this.rulesFile, tx.bundle); this.state.transactions[tx.id] = 'committed'; }
       delete this.state.prepared; this.save(); this.kickDeferred();
     }
+  }
+  async ownerOnlyGroup(chat){
+    this.ownerGroups ||= new Map();const known=this.ownerGroups.get(chat);
+    if(known&&this.now()-known.at<5*60*1000)return known.only;
+    let only=false;
+    try{const owners=new Set((this.config.owners||[]).map(bare)),people=(await this.wa.members(chat)).participants||[];
+      only=people.length>0&&people.every(p=>[p.id,p.lid,p.phoneNumber].filter(Boolean).some(j=>owners.has(bare(j))));}catch{}
+    this.ownerGroups.set(chat,{at:this.now(),only});return only;
   }
   agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
   async agentList(fresh=false){
