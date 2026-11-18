@@ -185,6 +185,7 @@ export async function transport({ directory, config, login = false, phone, onMes
     async send(chat, text, { id, quoted, media }) {
       requireReady();
       let content = { text };
+      if (Array.isArray(media)) { insist(media.length === 1, 'MEDIA_ONE', 'Send one attachment per message'); media = media[0]; }
       if (media) {
         insist(['image', 'video', 'gif', 'sticker', 'file', 'audio'].includes(media.kind), 'INVALID_MEDIA', 'Unknown media kind');
         // A file left on disk is streamed by path, up to WhatsApp's 2 GB; inline data stays small.

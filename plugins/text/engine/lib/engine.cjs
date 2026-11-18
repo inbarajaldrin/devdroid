@@ -219,6 +219,8 @@ class Engine {
   }
   async request(req) {
     if(!['ingress-key','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
+    // An attachment given as a one-item list is that attachment; several go as separate messages.
+    if(Array.isArray(req?.media)){insist(req.media.length===1,'MEDIA_ONE','Send one attachment per message; send the others as separate messages');req.media=req.media[0];}
     if(['send','respond'].includes(req?.cmd)){
       const f=Object.values(this.state.failures).find(f=>!terminal(f)&&f.requestKey===requestKey(req));
       if(f){const e=new Refusal('HELD_MESSAGE_EXISTS','This exact request is held until the owner releases it');e.held=true;e.failureId=f.id;throw e;}
