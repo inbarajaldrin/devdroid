@@ -45,10 +45,10 @@ def kept_lines(before: str, after: str) -> set:
 # ── profile.yml edits ──
 
 def test_add_missing_leaf_keeps_every_line():
-    new, what = Q.set_profile_value(PROFILE_TEXT, "answers.how_heard_level2", "LinkedIn")
+    new, what = Q.set_profile_value(PROFILE_TEXT, "answers.how_heard_level2", "Directory")
     assert "added" in what
     assert kept_lines(PROFILE_TEXT, new) == set()           # nothing removed or rewritten
-    assert yaml.safe_load(new)["answers"]["how_heard_level2"] == "LinkedIn"
+    assert yaml.safe_load(new)["answers"]["how_heard_level2"] == "Directory"
 
 
 def test_flow_map_sets_value_and_clears_confirm():
@@ -121,10 +121,10 @@ def test_multiselect_uses_plain_exact_options_and_canonical_order(paths):
 def test_answer_normalizes_by_kind(paths):
     yn = Q.add(paths, topic="other", title="yn", question="?", kind="yesno")
     assert Q.answer(paths, yn["id"], "yes", by="web")["answer"] == "Yes"
-    ch = Q.add(paths, topic="other", title="ch", question="?", kind="choice", options=["LinkedIn", "Other"])
+    ch = Q.add(paths, topic="other", title="ch", question="?", kind="choice", options=["Directory", "Other"])
     with pytest.raises(Q.AskError):
         Q.answer(paths, ch["id"], "Twitter", by="web")
-    assert Q.answer(paths, ch["id"], "linkedin", by="web")["answer"] == "LinkedIn"
+    assert Q.answer(paths, ch["id"], "directory", by="web")["answer"] == "Directory"
     with pytest.raises(Q.AskError):
         Q.answer(paths, "../etc", "x", by="web")
 
@@ -133,10 +133,10 @@ def test_answer_normalizes_by_kind(paths):
 
 def test_profile_key_effect_and_idempotent(paths):
     q = Q.add(paths, topic="profile", title="lvl2", question="?", kind="choice",
-              options=["Company careers site", "LinkedIn"], applies_to={"profile_key": "answers.how_heard_level2"})
-    q = Q.answer(paths, q["id"], "LinkedIn", by="phone")
+              options=["Company careers site", "Directory"], applies_to={"profile_key": "answers.how_heard_level2"})
+    q = Q.answer(paths, q["id"], "Directory", by="phone")
     assert q["applied"] and "added" in q["applied"]["result"]
-    assert read_profile(paths)["answers"]["how_heard_level2"] == "LinkedIn"
+    assert read_profile(paths)["answers"]["how_heard_level2"] == "Directory"
     before = paths.profile.read_text()
     assert Q.apply_all(paths) == []                         # already applied: nothing to do
     assert paths.profile.read_text() == before
@@ -445,19 +445,19 @@ def test_reply_appends_ask_turn_and_reopens(paths):
 
 # ── commands (a shell command the user copies from the app) ──
 
-SIGN_IN = "opencli auth login --site workday --profile jobs && echo 'signed in'"
+SIGN_IN = "opencli auth login --site application --profile jobs && echo 'signed in'"
 
 
 def test_command_on_add_and_reply_mirrors_latest_ask(paths):
     plain = _yesno(paths)
     assert "command" not in plain and "command" not in plain["thread"][0]      # records without one are unchanged
-    q = Q.add(paths, topic="site", title="Sign in to Workday", question="Run this on the Mac, then say Done.",
+    q = Q.add(paths, topic="site", title="Sign in to Application", question="Run this on the Mac, then say Done.",
               kind="yesno", command=f"  {SIGN_IN}\n")
     assert q["command"] == SIGN_IN and q["thread"][0]["command"] == SIGN_IN
     assert Q.read_raw(paths, q["id"])["command"] == SIGN_IN
-    q = Q.reply(paths, q["id"], text="That timed out. Once more?", command="opencli auth login --site workday")
-    assert q["command"] == "opencli auth login --site workday"
-    assert [t.get("command") for t in q["thread"]] == [SIGN_IN, "opencli auth login --site workday"]
+    q = Q.reply(paths, q["id"], text="That timed out. Once more?", command="opencli auth login --site application")
+    assert q["command"] == "opencli auth login --site application"
+    assert [t.get("command") for t in q["thread"]] == [SIGN_IN, "opencli auth login --site application"]
     q = Q.reply(paths, q["id"], text="Signed in now?")                      # a re-ask without one clears it
     assert "command" not in q and "command" not in q["thread"][-1]
     assert q["thread"][0]["command"] == SIGN_IN                              # earlier turns keep theirs

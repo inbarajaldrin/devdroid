@@ -83,5 +83,27 @@
     "unit_pattern": "(hourly|hours?|hr|h|weekly|weeks?|wk|monthly|months?|mo|annually|annual(?:ized)?|years?|yr)",
     "extract_pattern": "\\$|\u20ac|\u00a3|\u00a5|\\b(?:USD|EUR|GBP|CAD|INR|JPY|AUD)\\b",
     "context_pattern": "salary|compensation|pay|hour|/hr|/yr|per year|annual|monthly|per month|weekly"
+  },
+  "message_commands": {
+    "claude": [
+      "python3",
+      "{ask_script}",
+      "--session",
+      "{session}",
+      "--prompt-file",
+      "{prompt_file}",
+      "--no-wait"
+    ],
+    "codex": [
+      "python3",
+      "{ask_script}",
+      "--session",
+      "{session}",
+      "--prompt-file",
+      "{prompt_file}",
+      "--no-wait",
+      "--codex",
+      "--auto"
+    ]
   }
 }

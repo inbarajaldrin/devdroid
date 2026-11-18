@@ -80,8 +80,11 @@ def inspect(root=HOME, *, offline=False, run=None):
         try:
             selected = choice(role_settings.get(role))
             provider = selected['agent']
-            if not shutil.which(provider):
-                raise Refused('AGENT_MISSING','Install '+provider)
+            template = settings.get('agent_commands',{}).get(provider) or {}
+            command = template.get('argv') or [provider]
+            executable = command[0].format(root=str(root),model=selected['model'],role=role,output='')
+            if not shutil.which(executable):
+                raise Refused('AGENT_MISSING','Install '+executable)
             if offline and provider == 'codex':
                 check(role,False,'Codex model availability is unverified offline',unverified=True)
                 continue

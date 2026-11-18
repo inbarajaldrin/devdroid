@@ -16,5 +16,5 @@ try {
    try{result={status:0,stdout:execFileSync(process.execPath,[runner,base+'/scripts/sign-in.mjs'],{env,stdio:['ignore','pipe','pipe']}).toString()};}
    catch(error){result={status:error.status,stderr:error.stderr.toString()};}
    process.stdout.write(JSON.stringify({...result,calls:f.calls()}));
- } else process.stdout.write(execFileSync(process.execPath,[base+'/scripts/sign-in.mjs','--accounts',f.file,'check','work','--site','handshake'],{env:f.env}));
+ } else process.stdout.write(execFileSync(process.execPath,[base+'/scripts/sign-in.mjs','--accounts',f.file,'check','work','--site',f.a.primary],{env:f.env}));
 } finally {for(const fn of cleanups.reverse())fn();}

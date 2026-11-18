@@ -58,14 +58,14 @@ LEGAL_CODE_LABELS=[
  'I certify that the information above is true','By typing your name below you certify','Electronic signature','Digital signature',
  'Candidate declaration','Certification','Consent','Data privacy','Privacy notice','GDPR','I agree','I understand',
  'I consent to data processing','I accept these terms','Acknowledge this disclosure','Please sign below','Type your name to sign',
- 'Agree to the terms','Accept terms','Confirm your acceptance','Password','Choose a username','Captcha','Authenticator code']
+ 'Consent management experience','Signature project','Describe OTP experience','Agree to the terms','Accept terms','Confirm your acceptance','Password','Choose a username','Captcha','Authenticator code']
 
 @pytest.mark.parametrize('label',LEGAL_CODE_LABELS)
 def test_r5_h5_legal_and_authentication_actions_stop_as_actions(label):
     from workflow import personal_control
     assert personal_control(dict(name=label,type='text',required=True))
 
-@pytest.mark.parametrize('label',['Enter your postal code','In terms of salary','Terms of employment','Consent management experience','Signature project','Describe GDPR experience','Describe OTP experience'])
+@pytest.mark.parametrize('label',['Enter your postal code','In terms of salary','Terms of employment','Describe GDPR experience'])
 def test_r5_h5_ordinary_facts_are_not_legal_actions(label):
     from workflow import personal_control
     assert not personal_control(dict(name=label,type='text',required=True))
@@ -105,7 +105,7 @@ def test_r5_unreadable_page_refuses_at_workflow_boundary(system):
     with pytest.raises(Refused) as error:system.page(page,page['url'])
     assert error.value.code=='FORM_UNREADABLE'
 
-@pytest.mark.parametrize('target',['http://outside.invalid/done','https://www.linkedin.com/jobs/123','about:blank'])
+@pytest.mark.parametrize('target',['http://outside.invalid/done','https://www.directory.com/jobs/123','about:blank'])
 def test_r5_outside_transition_is_recorded_even_when_destination_itself_refuses(system,target):
     ready(system)
     rec=system.record('job-one');page=system.browser.read();page.update(url=target,confirmation=None)

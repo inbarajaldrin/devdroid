@@ -12,7 +12,8 @@ import tempfile
 from urllib.parse import urlsplit
 from pathlib import Path
 
-from runtime import CODE, HOME, Refused, read_json, write_json
+from runtime import CODE, HOME, Refused, read_json, write_json, locked
+from field_policy import upload_field
 
 
 def script(env, relative, fallback):
@@ -83,9 +84,13 @@ def run(argv, *, input=None, cwd=None, structured_errors=False, env=None, timeou
 
 
 class Text:
-    """Optional transport. Only explicit group ids are ever accepted as notification destinations."""
-    def __init__(self, runner=None):
+    """Requested transport. Only explicit group ids are ever accepted as notification destinations."""
+    def __init__(self, runner=None, settings=None):
         self.runner = runner or run
+        self.settings = settings or {}
+
+    def timing(self,key):
+        return self.settings.get("timing",{}).get(key,read_json(CODE / "tools/defaults.json")["timing"][key])
 
     @staticmethod
     def group_id(value):
@@ -96,7 +101,7 @@ class Text:
     def request(self, payload):
         path = script("TEXT_SCRIPT", "scripts/text.cjs", ".devdroid/text/runtime/scripts/text.cjs")
         try:
-            receipt = json.loads(self.runner(["node", path, "request"], input=json.dumps(payload),timeout=30))
+            receipt = json.loads(self.runner(["node", path, "request"], input=json.dumps(payload),timeout=self.timing("text_request_seconds")))
         except ValueError as error:
             raise Refused("BAD_RECEIPT", "/text returned no JSON receipt.") from error
         if not isinstance(receipt, dict) or receipt.get("ok") is not True:
@@ -113,7 +118,7 @@ const dir=runtimeDirectory(process.env.TEXT_HOME,process.env.TEXT_ACCOUNT||confi
 const actual=JSON.parse(fs.readFileSync(p.join(dir,'config.json'),'utf8'));
 console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ownerChat:actual.ownerChat}));"""
         try:
-            config = json.loads(self.runner(['node','-e',expression,path],timeout=20))
+            config = json.loads(self.runner(['node','-e',expression,path],timeout=self.timing("text_config_seconds")))
         except ValueError as error:
             raise Refused('TEXT_OWNERS','Read the owner accounts from the installed /text configuration.') from error
         if not isinstance(config.get('owners'),list) or not config['owners']:
@@ -172,7 +177,7 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
         self.check_group(group)
         path = script("TEXT_SCRIPT", "scripts/text.cjs", ".devdroid/text/runtime/scripts/text.cjs")
         try:
-            receipt = json.loads(self.runner(["node", path, "send", group, message],timeout=60))
+            receipt = json.loads(self.runner(["node", path, "send", group, message],timeout=self.timing("text_send_seconds")))
         except ValueError as error:
             raise Refused("BAD_RECEIPT", "/text returned no JSON receipt.") from error
         if not isinstance(receipt, dict) or not receipt.get("ok") or not receipt.get("id") or receipt.get("held"):
@@ -220,31 +225,41 @@ class Agents:
             raise Refused("AGENT_OUTPUT", f"The {role} returned invalid JSON; no work was approved.") from error
 
     def message(self, message):
-        path = script("ASK_SCRIPT", "skills/ask/scripts/ask.py", ".claude/skills/ask/scripts/ask.py")
-        owner = self.settings.get("coordinator") or {}
-        if not owner.get("session") or not isinstance(owner.get("agent"),str):
-            raise Refused("NO_COORDINATOR", "Register the coordinating agent in settings.json.")
-        with tempfile.TemporaryDirectory(prefix="career-message-") as tmp:
-            prompt = Path(tmp) / "message.txt"
+        settings = read_json(self.root / 'settings.json',self.settings) if self.root else self.settings
+        owner = settings.get('coordinator') or {}
+        if not owner.get('session') or not isinstance(owner.get('agent'),str) or not owner['agent'].strip():
+            raise Refused('NO_COORDINATOR','Register the coordinating agent in settings.json.')
+        templates = settings.get('message_commands',read_json(CODE / 'tools/defaults.json')['message_commands'])
+        template = settings.get('message_command') or templates.get(owner['agent'])
+        if not isinstance(template,list) or not template or any(not isinstance(arg,str) for arg in template):
+            raise Refused('AGENT_CONFIG','Configure this coordinating agent command in settings.json.')
+        values = {'session':owner['session'],'agent':owner['agent']}
+        if any('{ask_script}' in arg for arg in template):
+            values['ask_script'] = script('ASK_SCRIPT','skills/ask/scripts/ask.py','.claude/skills/ask/scripts/ask.py')
+        with tempfile.TemporaryDirectory(prefix='career-message-') as temporary:
+            prompt = Path(temporary) / 'message.txt'
             prompt.write_text(message)
-            argv = ["python3", path, "--session", owner["session"], "--prompt-file", str(prompt), "--no-wait"]
-            if owner["agent"] == "codex":
-                argv += ["--codex", "--auto"]
-            if owner.get("host"):
-                argv += ["--host", owner["host"]]
-            if self.settings.get('message_command'):
-                argv = [arg.format_map({'session':owner['session'],'prompt_file':str(prompt),'agent':owner['agent']}) for arg in self.settings['message_command']]
+            values['prompt_file'] = str(prompt)
+            try:
+                argv = [arg.format_map(values) for arg in template]
+            except (KeyError,ValueError) as error:
+                raise Refused('AGENT_CONFIG','Use agent, session, prompt_file and ask_script message placeholders.') from error
+            if values.get('ask_script') and owner.get('host'):argv += ['--host',owner['host']]
             run(argv)
-        return {"ok": True, "state": "queued"}
+        return {'ok':True,'state':'queued'}
 
 
 class OpenCLIBrowser:
     """Career owns writes on the context proven by /sign-in; off until personally enabled."""
     def __init__(self, settings, *, root=HOME, runner=None):
         self.settings, self.root = settings, Path(root)
-        self.runner = runner or (lambda argv: run(argv, structured_errors=True, env={"OPENCLI_BROWSER_IDLE_TIMEOUT":"86400"}))
+        self.runner = runner or (lambda argv: run(argv, structured_errors=True, env={"OPENCLI_BROWSER_IDLE_TIMEOUT":str(self.timing("browser_idle_seconds"))}))
         self.state = None
         self.version_checked = False
+
+    def timing(self, key):
+        defaults = read_json(CODE / 'tools/defaults.json')['timing']
+        return read_json(self.root / 'settings.json', self.settings).get('timing', {}).get(key, defaults[key])
 
     def _allowed(self):
         current = read_json(self.root / "settings.json", self.settings)
@@ -324,11 +339,85 @@ class OpenCLIBrowser:
         self.state = state
         self.read()  # Explicit --tab validation refuses a dropped tab instead of choosing another one.
 
+    def _reader(self):
+        """Workspace readers return data; native safety observations remain authoritative."""
+        base = (CODE / 'tools/form-page.js').read_text().strip()[:-2]
+        current = read_json(self.root / 'data/active.json', {})
+        rec = read_json(self.root / 'data/postings' / (current.get('posting_id', '') + '.json'), {})
+        selected = rec.get('page_script')
+        companies_path = self.root / 'companies.yml'
+        if companies_path.is_file():
+            import yaml
+            companies = (yaml.safe_load(companies_path.read_text()) or {}).get('companies', [])
+            company = next((c for c in companies if c.get('name') == rec.get('company')), {})
+            selected = company.get('page_script') or selected
+        script = None
+        if selected:
+            path = (self.root / selected).resolve()
+            if not path.is_relative_to(self.root.resolve()) or not path.is_file():
+                raise Refused('PAGE_SCRIPT', 'Choose a readable page script inside your workspace.')
+            script = path.read_text().strip().removesuffix(';')
+        rules = json.dumps(read_json(self.root / 'field-rules.json', {}))
+        source = """(async (hashFiles=true, catalog={}, workspaceReader=PAGE_SCRIPT) => {
+          const core=await BASE(hashFiles);
+          const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core)) : core;
+          if (!page || !Array.isArray(page.fields)) throw new Error('Workspace reader must return named fields');
+          const handled=page.handled_selectors || [];
+          const has=selector=>handled.some(item=>item.selector===selector && page.fields.some(f=>f.name===item.field));
+          if (page!==core) {
+            page.unreadable=[...(page.unreadable || []),...(core.unknown || []).filter(item=>!has(item.selector)).map(item=>item.reason)];
+            page.unreadable.push(...(core.unreadable || []).filter(reason=>!(core.unknown || []).some(item=>item.reason===reason)));
+            for(const field of core.fields) if(!page.fields.some(f=>f.selector===field.selector) && !has(field.selector))page.unreadable.push('Workspace reader omitted: '+field.name);
+          }
+          page.url=core.url;
+          page.safety_fields=core.fields;
+          page.safety_controls=core.controls || [];
+          page.errors=[...new Set([...(core.errors || []),...(page.errors || [])])];
+          page.submission_terms=[...new Set([core.submission_terms,page.submission_terms].filter(Boolean))].join('\\n');
+          for(const key of ['challenge','signed_out','blocked','account_creation'])page[key]=!!(core[key] || page[key]);
+          for(const field of page.fields) {
+            const raw=core.fields.find(f=>f.selector===field.selector);
+            if(raw?.human_only)field.human_only=true;
+            const rule=RULES[field.name] || {};
+            for(const key of ['scope','meaning','profile_key','disposition','resume','subject','value_map'])if(rule[key]!==undefined)field[key]=rule[key];
+            field.human_only ||= rule.human_only===true || STOPS.includes(field.name) || STOPS.includes(raw?.name) || STOPS.includes('selector:'+new URL(core.url).origin+'|'+field.selector);
+          }
+          for(const key of ['next_control','previous_control','apply_control']) {
+            const control=page[key];
+            if(control && !(control.non_submitting===true && typeof control.evidence==='string' && control.evidence.trim())) {
+              if(page.submit_control && page.submit_control.selector!==control.selector)page.unreadable.push('Name one final control explicitly');
+              else page.submit_control=control;
+              page[key]=null;
+            }
+          }
+          return page;
+        })"""
+        source = source.replace('BASE', base).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/human-stops.json', [])))
+        return source
+
+    def _remember_stops(self, page):
+        if not isinstance(page,dict) or not isinstance(page.get('fields'),list):return
+        from workflow import personal_control
+        with locked(self.root / '.human-stops'):
+            stops = read_json(self.root / '.private/human-stops.json', [])
+            previous = list(stops)
+            for field in page.get('fields', []):
+                raw = next((f for f in page.get('safety_fields',[]) if f.get('selector')==field.get('selector')), {})
+                identity = 'selector:'+urlsplit(page['url']).scheme+'://'+urlsplit(page['url']).netloc+'|'+str(field.get('selector'))
+                keys = [field['name'], raw.get('name'), identity]
+                stopped = personal_control(field) or any(key in stops for key in keys if key)
+                if stopped:
+                    for key in keys:
+                        if key and key not in stops:stops.append(key)
+                field['human_only'] = bool(stopped)
+            if stops != previous:write_json(self.root / '.private/human-stops.json',stops)
+
     def _raw_read(self):
         if self.state is None:
-            raise Refused('NO_ACTIVE_FORM','Attach the saved career application first.')
-        reader = (CODE / 'tools/form-page.js').read_text().strip()[:-2]
-        return self._command('eval', reader+'(true,'+json.dumps(self.state.get('choice_catalog',{}))+')')
+            raise Refused('NO_ACTIVE_FORM', 'Attach the saved career application first.')
+        page = self._command('eval', self._reader()+'(true,'+json.dumps(self.state.get('choice_catalog',{}))+')')
+        self._remember_stops(page)
+        return page
 
     def _inspect_choice(self, field, *, choose=None):
         """Inspect the rendered list with stock clicks/keys; a search buffer is never an answer."""
@@ -339,7 +428,7 @@ class OpenCLIBrowser:
         if not field['choice']['expanded']:
             self._command('click', field['choice']['open_selector'])
         options = {}
-        deadline = time.monotonic()+15
+        deadline = time.monotonic()+self.timing('choice_seconds')
         previous = None
         stable = None
         try:
@@ -349,7 +438,7 @@ class OpenCLIBrowser:
                     raise Refused('IDENTITY_OR_PAGE','The application moved while inspecting its options.')
                 self._safe(page)
                 current = next((f for f in page['fields'] if f.get('selector') == selector),None)
-                if not current or current.get('type') != 'combobox' or current['name'] != field['name']:
+                if not current or (current.get('write') or {}).get('command') != 'inspect-choice' or current['name'] != field['name']:
                     raise Refused('FORM_CHANGED','The dropdown changed during inspection.')
                 choice = current['choice']
                 for option in choice['live']:
@@ -364,11 +453,11 @@ class OpenCLIBrowser:
                         self._command('keys','End')  # Exposes the next page in an async list without selecting anything.
                     elif stable is None:
                         stable = time.monotonic()
-                    elif stable is not None and time.monotonic()-stable >= .5:
+                    elif stable is not None and time.monotonic()-stable >= self.timing('choice_stable_seconds'):
                         break
                 else:
                     stable = None
-                time.sleep(.05)
+                time.sleep(self.timing('poll_seconds'))
             else:
                 raise Refused('FORM_UNREADABLE','Dropdown options did not finish loading: '+field['name'])
             if not options:
@@ -443,20 +532,25 @@ class OpenCLIBrowser:
     @staticmethod
     def _safe(page):
         from workflow import personal_control, ACCOUNT_CONTROL
+        if page.get("challenge") or page.get("signed_out") or page.get("blocked"):
+            raise Refused("HUMAN_SIGN_IN", "The person must handle the challenge or sign-in.")
         if page.get("unreadable"):
             reasons = page["unreadable"] if isinstance(page["unreadable"], list) else []
             raise Refused("FORM_UNREADABLE", "The reader cannot account for every application control"
                           + (": " + "; ".join(dict.fromkeys(str(r)[:160] for r in reasons[:6])) if reasons else "."))
-        if page.get("challenge") or page.get("signed_out") or page.get("blocked"):
-            raise Refused("HUMAN_SIGN_IN", "The person must handle the challenge or sign-in.")
         if page.get("account_creation"):
             raise Refused("HUMAN_ACCOUNT", "The person must create their own account.")
+        for raw in page.get('safety_fields', []):
+            if personal_control(raw):
+                matched = next((f for f in page.get('fields', []) if f.get('selector') == raw.get('selector')), {})
+                if not (raw.get('type') == 'checkbox' and matched.get('human_completed')):
+                    raise Refused('SENSITIVE_FIELD', 'A native personal action cannot be cleared by a workspace reader.')
         if any(personal_control(field) and not field.get("human_completed") for field in page.get("fields", [])):
             raise Refused("SENSITIVE_FIELD", "The person must handle passwords, codes, consent, terms and account creation.")
         if not page.get("confirmation") and any((control.get("in_form", True) or control.get("blocking")) and control.get("tag") != "a" and ACCOUNT_CONTROL.search(control.get("name", "") + " " + control.get("visible_name", "")) and not (
                 control.get("tag") == "a" and str(control.get("href", "")).startswith("https://") and
                 re.fullmatch(r"terms(?: and conditions| of use| of service)?", control.get("name", ""), re.I))
-                for control in page.get("controls", [])):
+                for control in [*page.get("controls", []), *page.get("safety_controls", [])]):
             raise Refused("HUMAN_ACCOUNT", "A visible account or consent control belongs to the person.")
 
     def fill(self, name, value, kind):
@@ -467,12 +561,12 @@ class OpenCLIBrowser:
         if personal_control(field):
             raise Refused("SENSITIVE_FIELD", "The agent never writes a personal action, including a completed consent box.")
         selector = field["selector"]
-        if kind == "file":
+        if (field.get("write") or {}).get("command") == "upload":
             path = Path(value).expanduser().resolve()
             before = hashlib.sha256(path.read_bytes()).hexdigest()
-            deadline=time.monotonic()+20
+            deadline=time.monotonic()+self.timing('upload_seconds')
             while field.get('upload_pending') and time.monotonic()<deadline:
-                time.sleep(.05);field=self._field(name)
+                time.sleep(self.timing('poll_seconds'));field=self._field(name)
             if field.get('upload_pending'):
                 raise Refused('UPLOAD_RECEIPT','The attachment is still processing; no upload was repeated.')
             if field.get('upload_native') is False:
@@ -491,67 +585,47 @@ class OpenCLIBrowser:
                 raise Refused("UPLOAD_RECEIPT", "OpenCLI did not verify the chosen attached file.")
             actual = self._field(name)
             while actual.get('upload_pending') and time.monotonic()<deadline:
-                time.sleep(.05);actual=self._field(name)
+                time.sleep(self.timing('poll_seconds'));actual=self._field(name)
             if actual.get("value") != path.name or actual.get("sha256") != before:
                 raise Refused("UPLOAD_RECEIPT", "The attached browser file does not match the chosen resume bytes.")
             return {"name":path.name, "sha256":before}
-        if kind == "select":
-            if value not in field.get("options", []):
-                raise Refused("OPTION_MISMATCH", "Choose an exact visible option.")
-            self._command("select", selector, value)
-        elif kind == 'combobox':
-            if field.get('choice',{}).get('search'):
-                raise Refused('FORM_UNREADABLE','Finish or clear the active dropdown search before resuming: '+name)
-            if value=='' and not field.get('required') and field.get('choice'):
-                if field['value']:
-                    target=field['choice'].get('clear_selector')
-                    if not target:
-                        raise Refused('OPTION_MISMATCH','This dropdown does not expose a clear selection control.')
-                    self._command('click',target)
-            elif not field.get('choice') or value not in field.get('options',[]):
-                raise Refused('OPTION_MISMATCH','Choose an exact inspected dropdown option.')
+        action = field.get('write')
+        if not isinstance(action, dict):
+            raise Refused('FIELD_CONTRACT', 'The field must state its write action.')
+        command = action.get('command')
+        if command == 'inspect-choice':
+            if value == '' and not field.get('required') and field.get('choice', {}).get('clear_selector'):
+                self._command('click',field['choice']['clear_selector'])
             else:
-                self._inspect_choice(field,choose=value)
-        elif kind in ("date", "month", "number", "time", "datetime-local", "week", "color", "range"):
-            self._command("type", selector, str(value))
-        elif kind == "radio":
-            target = (field.get("option_selectors") or {}).get(value)
-            if not target:
-                raise Refused("OPTION_MISMATCH", "Choose an exact visible radio option.")
-            self._command("check", target)
-        elif kind == 'multiselect':
+                self._inspect_choice(field, choose=value)
+        elif command == 'toggle-options':
             from field_policy import multiselect_value
             chosen = multiselect_value(value, field.get('options', []))
-            if chosen != value:
-                raise Refused('OPTION_MISMATCH', 'Use the selections in visible form order.')
-            for option in field['options']:
+            for option in field.get('options', []):
                 current = self._field(name)
-                if current.get('options') != field['options'] or current.get('option_selectors') != field.get('option_selectors'):
-                    raise Refused('FIELD_CONTRACT', 'The checkbox group changed before its write.')
-                target = (current.get('option_selectors') or {}).get(option)
-                selected = option in chosen.split('; ')
-                checked = option in current.get('value','').split('; ')
+                if current.get('option_selectors') != field.get('option_selectors'):
+                    raise Refused('FIELD_CONTRACT', 'The option controls changed before their write.')
+                selected, checked = option in chosen.split('; '), option in current.get('value','').split('; ')
                 if selected != checked:
-                    self._command('check' if selected else 'uncheck', target)
-        elif kind == "checkbox":
-            raise Refused("SENSITIVE_FIELD", "Checkbox actions belong to the person.")
-        else:
+                    self._command('check' if selected else 'uncheck', current['option_selectors'][option])
+        elif command in ('fill','type','select','check','uncheck'):
+            target = (field.get('option_selectors') or {}).get(value) if action.get('option') else selector
+            if not target or (field.get('options') and value not in field['options']):
+                raise Refused('OPTION_MISMATCH', 'Choose an exact visible option.')
+            args = [target] if command in ('check','uncheck') else [target,str(value)]
             try:
-                result = self._command("fill", selector, str(value))
+                self._command(command,*args)
             except Refused as error:
-                phone = kind == "tel" or re.fullmatch(r"phone(?: number)?[ *]*", name, re.I)
-                if error.code != "value_mismatch" or not phone:
+                from field_policy import compare_value
+                if error.code != 'value_mismatch' or not compare_value(self._field(name).get('value'), value, field.get('compare')):
                     raise
-                actual = self._field(name).get("value")
-                if not str(value) or re.sub(r"\D", "", str(actual)) != re.sub(r"\D", "", str(value)):
-                    raise
-                return  # Formatting was observed, not retried; the fill snapshot records the actual string.
-            if not isinstance(result, dict) or result.get("verified") is not True:
-                raise Refused("READBACK_MISMATCH", "OpenCLI did not verify the field write.")
-        actual = self._field(name).get("value")
-        phone = kind == "tel" or re.fullmatch(r"phone(?: number)?", name, re.I)
-        if actual != value and not (phone and re.sub(r"\D", "", str(actual)) == re.sub(r"\D", "", str(value))):
-            raise Refused("READBACK_MISMATCH", "The named field did not retain the chosen value.")
+        else:
+            raise Refused('FIELD_CONTRACT', 'Use a supported browser write action for this named field.')
+        from field_policy import compare_value
+        actual = self._field(name)
+        if actual.get('write') != field.get('write') or actual.get('compare') != field.get('compare') or not compare_value(actual.get('value'), value, field.get('compare')):
+            raise Refused('READBACK_MISMATCH', 'The named field did not retain the chosen value and contract.')
+
 
     def _click(self, key, name):
         page = self.read(); self._safe(page)
@@ -560,6 +634,8 @@ class OpenCLIBrowser:
         control = page.get(key)
         if not control or control.get("name") != name or not control.get("enabled") or not control.get("selector"):
             raise Refused("SUBMIT_CONTROL", "The named control changed or is disabled.")
+        if control.get('non_submitting') is not True or not str(control.get('evidence') or '').strip():
+            raise Refused('STEP_CONTROL', 'Unproven navigation requires the application approval digest.')
         return self._command("click", control["selector"])
 
     def advance(self, key, name):
@@ -568,7 +644,7 @@ class OpenCLIBrowser:
         before = self.read()
         self._click(key, name)
         # Read until the observed navigation completes; never repeat a click or a failed command.
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + self.timing('navigation_seconds')
         while True:
             after = self.read(transition=True)
             if after.get("confirmation") or not after.get("identity_verified"):
@@ -578,11 +654,11 @@ class OpenCLIBrowser:
                 return after
             if time.monotonic() >= deadline:
                 raise Refused("STEP_CONTRACT", "The control did not reach a distinctly named step within 10 seconds; inspect visible form errors and resume.")
-            time.sleep(.05)
+            time.sleep(self.timing('poll_seconds'))
 
     def first(self):
         page = self.read()
-        for _ in range(64):
+        for _ in range(int(self.timing('max_steps'))):
             control = page.get("previous_control")
             if not control:
                 return page
@@ -603,20 +679,19 @@ class OpenCLIBrowser:
         if approved is None:
             raise Refused("GATE", "Submission requires the approved rows, not just a button name.")
         rows, prefix, url, contract = approved
-        if dry_run and any(row.get('type')=='combobox' for row in rows):
+        if dry_run and any((row.get('write') or {}).get('command')=='inspect-choice' for row in rows):
             self.read(refresh_choices=True)
         if name != (contract.get("submit_control") or {}).get("name"):
             raise Refused("SUBMIT_CONTROL", "The approved submit control changed.")
         # Only comparison data enters page context; local paths and evidence stay on disk.
-        keys=("name","field_name","type","required","options","context","human_completed","missing","upload_name","upload_sha256")
-        comparisons=[{**{key:row[key] for key in keys if key in row},"value":row["value"] if row["type"] != "file" else ""} for row in rows]
+        keys=("name","field_name","type","required","options","context","human_completed","missing","upload_name","upload_sha256","write","compare")
+        comparisons=[{**{key:row[key] for key in keys if key in row},"value":row["value"] if not upload_field(row) else ""} for row in rows]
         control_contract={key:contract.get(key) for key in ("heading","submit_control","submission_terms")}
         payload = {"rows":comparisons,"url":url,"contract":control_contract,"handle":self.state["handle"]}
         payload["nonce"] = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
         payload["dry_run"] = dry_run
-        reader = (CODE / "tools/form-page.js").read_text().strip()[:-2]
         catalog = json.dumps(self.state.get('choice_catalog',{}))
-        reader = '(hashFiles => '+reader+'(hashFiles,'+catalog+'))'
+        reader = '(hashFiles => '+self._reader()+'(hashFiles,'+catalog+'))'
         expression = (CODE / "tools/submit-page.js").read_text().replace("__READER__", reader).replace("__APPROVED__", json.dumps(payload,ensure_ascii=False))
         receipt = self._command("eval", expression)
         if dry_run and isinstance(receipt, dict) and receipt.get("career_preflight") is True and receipt.get("nonce") == payload["nonce"]:
@@ -630,12 +705,12 @@ class OpenCLIBrowser:
         return receipt
 
     def await_confirmation(self):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + self.timing('confirmation_seconds')
         while True:
             page = self.read()
             if page.get("confirmation") or page.get("errors") or time.monotonic() >= deadline:
                 return page
-            time.sleep(.1)  # Observe only; a delayed confirmation never causes another click.
+            time.sleep(self.timing('confirmation_poll_seconds'))  # Observe only; a delayed confirmation never causes another click.
 
     def snapshot(self):
         raw = self._command("screenshot")

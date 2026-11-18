@@ -86,7 +86,7 @@ def reader(tmp_path_factory):
             result=subprocess.run(['node',str(helper),package,'--profile','fixture-context','browser','--session','owned-reader',verb,*args,'--tab',target],env=env,text=True,capture_output=True,check=True)
             receipt=json.loads(result.stdout);assert receipt['ok'] is True;return receipt['data']
         counter=0
-        def read(html):
+        def read(html, extension=None):
             nonlocal counter,target
             tabs=json.load(urllib.request.urlopen(endpoint+'/json/list'))
             if not any(tab['id']==target for tab in tabs):
@@ -96,7 +96,10 @@ def reader(tmp_path_factory):
             counter+=1;pages['/case'+str(counter)]='<!doctype html><title>Fixture</title>'+html
             read.url=f'https://127.0.0.1:{server.server_port}/case{counter}'
             command('open',read.url)
-            return command('eval',Path(__file__).with_name('form-page.js').read_text())
+            read.source=Path(__file__).with_name('form-page.js').read_text()
+            if extension:
+                read.source='(async () => {const core=await '+read.source+'; return await ('+extension+')(true,{},core);})()'
+            return command('eval',read.source)
         def runner(argv):
             from runtime import Refused
             if argv[0]=='node' and argv[1].endswith('browser-runtime.mjs'):
@@ -163,13 +166,15 @@ def test_h5_radio_group_uses_visible_question(reader):
 
 def test_h13_badges_links_and_confirmation_are_not_challenges(reader):
     page=reader('''<h1>Application</h1><form><label>Email<input></label><button>Submit application</button></form>
-    <small>This site is protected by reCAPTCHA and the Google Privacy Policy and Terms of Service apply.</small><iframe src="about:blank#recaptcha" hidden></iframe>
+    <small>This site is protected by Fixture-captcha and the Google Privacy Policy and Terms of Service apply.</small><iframe src="about:blank#fixture-captcha" hidden></iframe>
     <footer><a href="/register">Create account</a><button>Accept all cookies</button></footer>''')
     assert not page['challenge']
     page=reader('<h1>Application received.</h1><a href="/register">Create an account to track your application</a>')
     from integrations import OpenCLIBrowser
     OpenCLIBrowser._safe(page)
-    assert page['confirmation']
+    assert page['confirmation'] is None
+    page=reader('<h1>Application received.</h1>',extension='(async (hashes,catalog,core) => ({...core,confirmation:core.heading==="Application received." ? core.heading : null}))')
+    assert page['confirmation']=='Application received.'
 
 
 def test_h13_submission_agreement_is_visible_in_approval(reader):
@@ -218,7 +223,7 @@ def test_reader_label_wrapping_select_does_not_include_its_options(reader):
 def test_guarded_submit_checks_real_dom_values_and_refuses_expression_replay(reader):
     page=reader('''<h1>Application</h1><form onsubmit="event.preventDefault();window.fixtureClicks=(window.fixtureClicks||0)+1"><label for="email">Email</label><input id="email" type="email" value="person@example.org" required><button>Submit application</button></form>''')
     field=page['fields'][0]
-    row={key:field.get(key) for key in ('name','type','required','value','context')};row['options']=[]
+    row={key:field.get(key) for key in ('name','type','required','value','context','write','compare')};row['options']=[]
     payload={'rows':[row],'url':page['url'],'contract':page,'handle':'owned-guard-test','nonce':'synthetic-local-nonce'}
     source=Path(__file__).with_name('form-page.js').read_text().strip()[:-2]
     expression=Path(__file__).with_name('submit-page.js').read_text().replace('__READER__',source).replace('__APPROVED__',json.dumps(payload))

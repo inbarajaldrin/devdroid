@@ -803,7 +803,14 @@ def _effect(paths: Paths, q: dict) -> str:
             raise AskError("Supply an enrolled sign-in site name.")
         pid = q.get("posting_id") or to.get("posting_id")
         def set_site(rec):
-            rec["site"] = ans.strip()
+            rec['login'] = rec['site'] = ans.strip()
+            companies_path = paths.profile.parent / 'companies.yml'
+            if companies_path.is_file():
+                config = yaml.safe_load(companies_path.read_text()) or {}
+                for company in config.get('companies', []):
+                    if company.get('name') == rec.get('company'):
+                        company['login'] = ans.strip()
+                _write_text(companies_path,yaml.safe_dump(config,sort_keys=False))
             for key in ("submit_approved_at", "submit_approved_by", "submit_digest"):
                 rec.setdefault("ruling", {}).pop(key, None)
         _update_record(paths, pid, set_site)
