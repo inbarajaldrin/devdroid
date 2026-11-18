@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import pytest
 from test_form_reader import reader
+from runtime import CODE
+NATIVE=(CODE/"tools/fixtures/native-reader.js").read_text()
 from test_workflow import system
 from runtime import Refused, read_json, write_json
 import integrations
@@ -33,7 +35,7 @@ def test_r5_h2_hidden_names_never_make_submit_safe_navigation(reader,button):
  '<label><input style="opacity:0" type="radio" name="s" required>Yes</label>',
  '<label><input style="opacity:0" type="checkbox" name="consent" required>I agree</label>',
  '<label><input style="opacity:0" type="checkbox" name="partners" checked>Share my data with partners</label>',
- '<div><div>Do you require sponsorship?</div><button type="button">Yes</button><button type="button">No</button></div>',
+ '<div><div>Do you require sponsorship?</div><button type="button" aria-pressed="false">Yes</button><button type="button" aria-pressed="false">No</button></div>',
  '<div>Cover letter</div><div contenteditable style="height:80px;border:1px solid"></div>',
  '<x-question></x-question><script>customElements.define("x-question",class extends HTMLElement{connectedCallback(){this.attachShadow({mode:"open"}).innerHTML="<label>Salary<input required></label>"}})</script>',
  '<details><summary>Additional questions</summary><label>Willing to relocate?<input required></label></details>'])
@@ -48,9 +50,11 @@ def attach(system,reader,tmp_path,monkeypatch,html):
     script=tmp_path/'sign-in.mjs';script.write_text('// Synthetic sign-in entrance\n')
     monkeypatch.setenv('SIGN_IN_SCRIPT',str(script))
     settings=read_json(system.root/'settings.json');settings['live_browser_writes']='Enabled';write_json(system.root/'settings.json',settings)
+    folder=system.root/'recipes';folder.mkdir(exist_ok=True)
+    (folder/'native.js').write_text(NATIVE)
     system.browser=integrations.OpenCLIBrowser(settings,root=system.root,runner=reader.runner)
     pid='fixture-'+hashlib.sha256(reader.url.encode()).hexdigest()[:12]
-    rec=system.record('job-one');rec.update(id=pid,url=reader.url)
+    rec=system.record('job-one');rec.update(id=pid,url=reader.url,page_script="recipes/native.js")
     write_json(system.root/'data/postings'/f'{pid}.json',rec)
     system.dispatch('pick',pid,decision='approved')
     return pid
@@ -75,7 +79,7 @@ def test_r5_h4_preceding_heading_preserves_other_person_and_employer_meaning(rea
 
 def test_r5_h5_certification_context_reaches_wrapped_name_field(reader):
     from workflow import personal_control
-    page=reader(form(EMAIL+'<h3>Certification</h3><p>I certify that the information above is true.</p><div class="field"><label for="full">Full name</label><input id="full" required></div>'))
+    page=reader(form(EMAIL+'<h3>Certification</h3><p>I certify that the information above is true.</p><div class="field"><label for="full">Full name</label><input id="full" required></div>'),extension=NATIVE)
     assert personal_control(next(f for f in page['fields'] if f['selector']=='#full'))
 
 @pytest.mark.parametrize('case',['notice','banner','storage','hash'])
@@ -98,13 +102,13 @@ def test_r5_h6_refusals_are_checked_before_intent(reader,system,tmp_path,monkeyp
         assert len(reader.posts)==before
         assert not (system.adir(pid)/'submit-intent.json').exists()
 
-@pytest.mark.parametrize('source,height',[('/recaptcha/api2/anchor?size=normal',78),('/cdn-cgi/challenge-platform/turnstile',65),('/hcaptcha/widget?size=normal',50)])
+@pytest.mark.parametrize('source,height',[('/fixture-captcha/api2/anchor?size=normal',78),('/cdn-cgi/challenge-platform/fixture-challenge',65),('/fixture-check/widget?size=normal',50)])
 def test_r5_m7_small_visible_captcha_frames_stop(reader,source,height):
-    page=reader(form(EMAIL+f'<iframe src="{source}" width="304" height="{height}"></iframe>'))
+    page=reader(form(EMAIL+f'<iframe title="Human verification" src="{source}" width="304" height="{height}"></iframe>'))
     assert page['challenge']
 
 @pytest.mark.parametrize('control,expected',[
- ('<input type="submit" name="submit" value="Save and continue">',None),
+ ('<input type="submit" name="submit" value="Save and continue">','Save and continue'),
  ('<input type="submit" name="commit" value="Submit Application">','Submit Application')])
 def test_r5_m8_visible_submit_value_owns_control_meaning(reader,control,expected):
     page=reader('<h1>Fixture</h1><form>'+EMAIL+control+'</form>')
@@ -216,33 +220,34 @@ def test_r5_csp_native_submit_and_approval_guard_still_work(reader,system,tmp_pa
 
 @pytest.mark.parametrize('heading',['Thanks for applying!','Your application was successfully submitted.'])
 def test_r5_success_heading_variants_are_recognized(reader,heading):
-    assert reader(f'<h1>{heading}</h1>')['confirmation']==heading
+    assert reader(f'<h1>{heading}</h1>',extension=NATIVE)['confirmation']==heading
 
 
 def test_r5_uppercase_next_and_invisible_badge_and_footer_signup(reader):
-    page=reader('<h1>Fixture role</h1><form>'+EMAIL+'<button style="text-transform:uppercase">Next</button></form><iframe src="/recaptcha/api2/anchor?size=invisible" width="304" height="78"></iframe><footer><h2>Sign up for our newsletter</h2></footer>')
-    assert page['next_control']['name']=='NEXT' and not page['challenge'] and not page['account_creation']
+    page=reader('<h1>Fixture role</h1><form>'+EMAIL+'<button style="text-transform:uppercase">Next</button></form><iframe hidden src="/fixture-captcha/api2/anchor?size=invisible" width="304" height="78"></iframe><footer><h2>Sign up for our newsletter</h2></footer>')
+    assert page['next_control'] is None and page['submit_control']['name']=='NEXT' and not page['challenge'] and not page['account_creation']
 
 @pytest.mark.parametrize('confirmed',[True,False])
 def test_r5_next_submitting_outside_posting_is_never_replayed_after_release(reader,system,tmp_path,monkeypatch,confirmed):
     reader.pages['/done']='<h1>Application submitted.</h1>' if confirmed else '<h1>Receipt pending</h1>'
     html='''<h1>Fixture role</h1><h2 id="heading">Contact</h2><form id="application"><div id="one">'''+EMAIL+'''</div>
-    <div id="two" hidden><label for="start">Start date</label><input id="start" name="start"></div><button id="b" type="button">Next</button></form>
-    <script>let step=0;b.onclick=async()=>{if(step++===0){one.hidden=true;two.hidden=false;heading.textContent='Details';history.pushState({},'',location.pathname+'?step=2');}
+    <div id="two" hidden><label for="start">Start date</label><input id="start" name="start"></div><button id="b" type="button">Next</button><button id="back" type="button" hidden>Back</button></form>
+    <script>let step=0;back.onclick=()=>{one.hidden=false;two.hidden=true;heading.textContent='Contact';history.replaceState({},'',location.pathname);step=0;back.hidden=true;};b.onclick=async()=>{if(step++===0){one.hidden=true;two.hidden=false;back.hidden=false;heading.textContent='Details';history.pushState({},'',location.pathname+'?step=2');}
     else{await fetch('/submit',{method:'POST',body:new FormData(document.getElementById('application'))});location.href='/done';}}</script>'''
     pid=attach(system,reader,tmp_path,monkeypatch,html);before=len(reader.posts)
-    with pytest.raises(Refused):system.dispatch('fill',pid)
-    assert len(reader.posts)==before+1
-    journal=read_json(system.adir(pid)/'steps.json')
-    assert journal['moving'] and journal['outcomes'][-1]['url']==reader.base+'/done'
+    system.dispatch('fill',pid)
+    assert len(reader.posts)==before
+    assert system.fill(pid)['submit_control']['name']=='Next'
+    with pytest.raises(Refused):system.dispatch('submit',pid)
+    assert len(reader.posts)==before and not system.record(pid).get('submission',{}).get('attempted_at')
+    approve_all(system,pid)
     if confirmed:
-        assert system.record(pid)['submission']['attempted_at']
-        with pytest.raises(Refused):system.dispatch('release',pid)
+        assert system.dispatch('submit',pid)['status']=='applied'
     else:
-        system.dispatch('release',pid)
-        reader('<h1>New owned target for another attempt</h1>')
-    with pytest.raises(Refused) as error:system.dispatch('fill',pid)
-    assert error.value.code in ('SUBMISSION_UNCONFIRMED','NAVIGATION_UNCERTAIN')
+        with pytest.raises(Refused):system.dispatch('submit',pid)
+        assert system.record(pid)['status']=='submission_unconfirmed'
+    assert len(reader.posts)==before+1
+    with pytest.raises(Refused):system.dispatch('submit',pid)
     assert len(reader.posts)==before+1
 
 

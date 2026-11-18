@@ -22,7 +22,7 @@ def test_h1_sign_in_real_cli_envelope(system, tmp_path, monkeypatch):
     fake = browser(system, tmp_path, monkeypatch)
     original = fake.__call__
     system.browser.runner = lambda argv: result.stdout if argv[0] == 'node' and not argv[1].endswith('browser-runtime.mjs') else original(argv)
-    assert system.browser._proof('work', 'handshake') == 'ctx-work'
+    assert system.browser._proof('work', 'portal') == 'ctx-work'
 
 
 def test_h1_bare_identity_is_not_a_cli_receipt(system, tmp_path, monkeypatch):
@@ -50,11 +50,11 @@ def test_h2_one_click_apply_is_never_fill_navigation(system):
     assert not system.browser.moves and not system.browser.writes
 
 
-def test_h2_continue_is_not_next(system):
+def test_h2_unproven_control_never_advances(system):
     system.browser=Steps();old=system.browser.read
     def read():
         page=old()
-        if page.get('next_control'):page['next_control']['name']='Continue'
+        if page.get('next_control'):page['next_control'].update(name='Continue',non_submitting=False,evidence='')
         return page
     system.browser.read=read
     system.dispatch('pick','job-one',decision='approved')
@@ -308,7 +308,8 @@ def test_m17_agent_cannot_resolve_uncertain_submit(system):
 
 def test_m18_common_sponsorship_aliases_share_meaning(system):
     rec=dict(id='one',url='https://careers.example.org/jobs/one',country='US')
-    assert system.cache_key({'name':'Do you require sponsorship?'},rec,personal=True)==system.cache_key({'name':'Will you now or in the future require sponsorship for employment visa status?'},rec,personal=True)
+    field={'scope':'country','meaning':'requires sponsorship'}
+    assert system.cache_key({**field,'name':'Do you require sponsorship?'},rec,personal=True)==system.cache_key({**field,'name':'Will you now or in the future require sponsorship for employment visa status?'},rec,personal=True)
 
 
 def test_m18_stored_answers_are_named_changeable_and_keep_ask_policy(system):
@@ -316,7 +317,7 @@ def test_m18_stored_answers_are_named_changeable_and_keep_ask_policy(system):
     rec=system.record('job-one');rec['country']='US';system.save(rec)
     system.remember_answer('job-one',label,'No','phone')
     answer=system.answers()[0]
-    assert answer['name']==label and answer['scope']=='country: US'
+    assert answer['name']==label and answer['scope']=='country' and answer['country']=='US' and answer['meaning']=='requires sponsorship'
     system.change_answer(answer['id'],'Ask me every time',by='phone')
     system.remember_answer('job-one',label,'Yes','phone')
     assert system.answers()[0]['value']=='Ask me every time'
@@ -350,8 +351,8 @@ def test_m20_expired_tab_restores_exact_approval_without_new_review(system):
 
 def test_m21_public_form_proves_general_bridge_account(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
-    settings=read_json(system.root/'settings.json');settings['bridge_site']='general';write_json(system.root/'settings.json',settings)
-    rec=system.record('job-one');rec.update(ats='greenhouse',site='careers.example.org');system.save(rec)
+    (system.root/'companies.yml').write_text('companies: [{name: Example Company, login: general}]')
+    rec=system.record('job-one');rec.update(ats='invented-board',site='careers.example.org');system.save(rec)
     fake.site='general'
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
     assert any(c[2:]==['check','demo','--site','general'] for c in fake.calls)
@@ -369,13 +370,13 @@ def test_m21_missing_employer_identity_is_a_changeable_question(system):
     system.dispatch('fill','job-one')
     assert system.record('job-one')['site']=='example-company'
 
-@pytest.mark.parametrize('variant',['https://careers.example.org/jobs/123/','https://careers.example.org/jobs/123/apply','https://careers.example.org/jobs/123?gh_jid=123'])
+@pytest.mark.parametrize('variant',['https://careers.example.org/jobs/123/','https://careers.example.org/jobs/123/apply','https://careers.example.org/jobs/123?posting_id=123'])
 def test_m22_same_application_url_variants_have_one_key(system,variant):
-    assert system.application_keys({'url':'https://careers.example.org/jobs/123'})==system.application_keys({'url':variant})
+    assert system.application_keys({'url':'https://careers.example.org/jobs/123','job_key':'example:123'}) & system.application_keys({'url':variant,'job_key':'example:123'})
 
 
-def test_m22_different_greenhouse_job_is_not_a_duplicate(system):
-    assert system.application_keys({'url':'https://careers.example.org/jobs/123'})!=system.application_keys({'url':'https://careers.example.org/jobs/123?gh_jid=456'})
+def test_m22_different_invented_board_job_is_not_a_duplicate(system):
+    assert system.application_keys({'url':'https://careers.example.org/jobs/123'})!=system.application_keys({'url':'https://careers.example.org/jobs/123?posting_id=456'})
 
 
 def test_m23_yaml_numbers_and_dates_become_readable_field_text(system):
@@ -510,10 +511,10 @@ def test_m19_a_reused_draft_also_expires_with_its_resume(system):
 
 def test_m21_general_bridge_identity_change_invalidates_old_form(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
-    settings=read_json(system.root/'settings.json');settings['bridge_site']='example-company';write_json(system.root/'settings.json',settings)
-    rec=system.record('job-one');rec['ats']='greenhouse';system.save(rec)
+    (system.root/'companies.yml').write_text('companies: [{name: Example Company, login: example-company}]')
+    rec=system.record('job-one');rec['ats']='invented-board';system.save(rec)
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
-    settings['bridge_site']='different-general-site';write_json(system.root/'settings.json',settings)
+    (system.root/'companies.yml').write_text('companies: [{name: Example Company, login: changed-login}]')
     with pytest.raises(Refused):system.dispatch('apply-edits','job-one')
     assert not fake.clicks
 

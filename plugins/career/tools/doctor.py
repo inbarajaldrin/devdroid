@@ -80,12 +80,15 @@ def inspect(root=HOME, *, offline=False, run=None):
         try:
             selected = choice(role_settings.get(role))
             provider = selected['agent']
-            if not shutil.which(provider):
-                raise Refused('AGENT_MISSING','Install '+provider)
+            template = settings.get('agent_commands',{}).get(provider) or {}
+            agent_argv = template.get('argv') or [provider]
+            executable = agent_argv[0].format(root=str(root),model=selected['model'],role=role,output='')
+            if not shutil.which(executable):
+                raise Refused('AGENT_MISSING','Install '+executable)
             if offline and provider == 'codex':
                 check(role,False,'Codex model availability is unverified offline',unverified=True)
                 continue
-            if provider not in catalogs: catalogs[provider] = available(provider,run=run)
+            if provider not in catalogs: catalogs[provider] = available(provider,run=run,settings=settings)
             check(role,selected['model'] in [item['model'] for item in catalogs[provider]],
                   provider+' / '+selected['model']+' must be listed by the installed CLI')
         except (Refused,OSError,subprocess.TimeoutExpired) as error:

@@ -212,7 +212,7 @@ struct QuestionDetailView: View {
         let field: PreviewDoc.Field
         var id: String { ref.key }
     }
-    /// Optional free-text comment, any kind: sent with the answer, or alone with "Send comment only".
+    /// additional free-text comment, any kind: sent with the answer, or alone with "Send comment only".
     @State private var comment = ""
     @FocusState private var fieldFocused: Bool
     @FocusState private var commentFocused: Bool
@@ -631,7 +631,7 @@ struct QuestionDetailView: View {
             Divider().padding(.vertical, 2)
             Text("Add a comment")
                 .font(.subheadline.weight(.semibold))
-            TextField("Optional. Sent with your answer.", text: $comment, axis: .vertical)
+            TextField("additional. Sent with your answer.", text: $comment, axis: .vertical)
                 .lineLimit(2...8)
                 .focused($commentFocused)
                 .returnSends { if !trimmedComment.isEmpty { sendCommentOnly() } }

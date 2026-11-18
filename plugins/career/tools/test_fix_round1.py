@@ -469,6 +469,7 @@ def test_m16_confirmed_profile_memory_survives_unrelated_edits_but_essays_do_not
     profile_answer(system,'Preferred contact method','Email')
     fact={'name':'Preferred contact method','options':[]}
     essay={'name':'Why this role?','options':[]}
+    fact.update(disposition='profile',profile_key='standard_answers.Preferred contact method',scope='person',meaning='preferred contact method')
     fact_key=system.cache_key(fact,system.record('job-one'));essay_key=system.cache_key(essay,system.record('job-one'))
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['contact']['phone']='555-0110'
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
@@ -560,16 +561,15 @@ def test_low_default_state_home_follows_plugin_convention(tmp_path,monkeypatch):
 
 
 
-def test_low_learned_recipe_is_read_as_structural_context_without_execution(system):
+def test_learned_recipe_is_a_workspace_page_script_with_no_personal_values(system):
     ready(system);system.dispatch('submit','job-one')
     result=system.dispatch('recipe','job-one',system='example-system',learning={'steps':['Application']})
-    manifest=Path(result['path']).parent/'opencli-plugin.json'
-    assert manifest.is_file() and read_json(manifest)['name']=='example-system'
-    seed(system,'job-two',ats='example-system');rec=system.record('job-two');rec['title']='Other role';system.save(rec)
-    system.dispatch('pick','job-two',decision='approved');system.dispatch('fill','job-two')
-    context=next(context for role,context in reversed(system.agents.tasks) if role=='drafter')
-    assert context['recipe']['steps']==['Application']
-    assert all(set(field)=={'name','type'} for field in context['recipe']['fields'])
+    path=Path(result['path'])
+    assert path.name=='page.js' and path.is_file()
+    learned=read_json(path.parent/'learning.json')
+    assert learned['steps']==['Application']
+    assert all(set(field)=={'name','type','write','compare'} for field in learned['fields'])
+    assert MATERIAL.strip() not in path.read_text() and 'person@example.org' not in path.read_text()
 
 
 @pytest.mark.parametrize('label',['Are you a citizen of this country?','Your nationality','Permanent resident?',

@@ -1,5 +1,11 @@
 # Shared pytest setup for workspace/tools tests.
 import importlib
+import os
+import tempfile
+
+# Set the default before runtime imports, including model discovery.
+_suite_home = tempfile.TemporaryDirectory(prefix="career-suite-")
+os.environ["CAREER_HOME"] = _suite_home.name
 
 import pytest
 

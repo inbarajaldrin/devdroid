@@ -29,12 +29,15 @@ class Steps(Browser):
         if not self.alive:raise Refused('TAB_MISSING','Fake cannot read a dead tab.')
         if self.confirmation:return {'url':self.url+'/confirmation','identity_verified':True,'confirmation':'Application received.'}
         current=self.pages[self.at]
+        for field in current['fields']:
+            from test_workflow import field_contract
+            field_contract(field)
         result={'url':self.url+'/'+current['id'] if self.at else self.url,'identity_verified':True,
             'step':{k:current[k] for k in ('id','label')},'fields':copy.deepcopy(current['fields'])}
-        if not self.at:result['apply_control']={'name':'Apply now','enabled':True,'tag':'a','href':self.url+'/contact','in_form':False}
-        elif self.at < len(self.pages)-1:result['next_control']={'name':'Next','visible_name':'Next','enabled':True}
+        if not self.at:result['apply_control']={'name':'Apply now','enabled':True,'non_submitting':True,'evidence':'Fixture link only opens the next step','tag':'a','href':self.url+'/contact','in_form':False}
+        elif self.at < len(self.pages)-1:result['next_control']={'name':'Next','visible_name':'Next','enabled':True,'non_submitting':True,'evidence':'Fixture handler only changes the step'}
         else:result['submit_control']={'name':'Submit application','enabled':True}
-        if self.at>1:result['previous_control']={'name':'Back','enabled':True}
+        if self.at>1:result['previous_control']={'name':'Back','enabled':True,'non_submitting':True,'evidence':'Fixture handler only changes the step'}
         return result
 
     def fill(self,name,value,kind):

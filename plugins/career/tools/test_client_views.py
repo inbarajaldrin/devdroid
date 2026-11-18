@@ -87,12 +87,12 @@ def test_stamp_tracks_all_client_data_and_assets_without_disclosing_paths(system
 
 
 def test_optional_field_left_empty_by_person_is_retained_across_refill(system, api):
-    system.browser.fields.append({'name':'Optional website','type':'text','required':False,'value':''})
+    system.browser.fields.append({'name':'Additional website','type':'text','required':False,'value':'','disposition':'profile','scope':'person','meaning':'additional website'})
     ready(system)
-    assert api('POST','/postings/job-one/review',{'name':'Optional website','decision':'edit','value':'','by':'web'})[0]==200
+    assert api('POST','/postings/job-one/review',{'name':'Additional website','decision':'edit','value':'','by':'web'})[0]==200
     system.dispatch('apply-edits','job-one')
     system.dispatch('fill','job-one')
-    box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Optional website')
+    box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Additional website')
     assert box['intentional_empty'] and box['state']=='approved' and not box['flags']
     assert api('POST','/postings/job-one/review',{'name':'Start date','decision':'edit','value':'','by':'web'})[0]==409
 

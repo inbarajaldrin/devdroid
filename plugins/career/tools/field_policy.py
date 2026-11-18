@@ -2,7 +2,6 @@
 import re
 
 ACTION = re.compile(r'\b(?:agree(?:ment)?|accept(?:ance)?|acknowledge(?:ment)?|certif(?:y|ication)|authori[sz]e|sign|consent|attest|swear|affirm)\b', re.I)
-EXPERIENCE = re.compile(r'\b(?:experience|project|implement(?:ed|ation)?|develop(?:ed|ment)?|management|programming|source code)\b', re.I)
 REQUEST = re.compile(r'\b(?:i|hereby|please|you|your|by typing|sign here|sign below)\b', re.I)
 LEGAL_OBJECT = re.compile(r'\b(?:terms|privacy|policy|disclosure|declaration|background check|processing|signature|certification|above|true)\b', re.I)
 
@@ -13,12 +12,8 @@ def action_text(text, *, context=False, choice=False):
         return False
     if LEGAL_OBJECT.search(text) and re.match(r'^i\b.*\b(?:have read|read|understand|understood)\b', text):
         return True
-    if EXPERIENCE.search(text) and not re.search(r'\b(?:i|you|please)\s+(?:hereby\s+)?(?:agree|accept|acknowledge|certify|authori[sz]e|sign|consent)\b|by typing', text):
-        return False
-    if ACTION.search(text) and (choice or (REQUEST.search(text) and (LEGAL_OBJECT.search(text) or not EXPERIENCE.search(text)))):
+    if ACTION.search(text) and (choice or REQUEST.search(text) or LEGAL_OBJECT.search(text)):
         return True
-    if EXPERIENCE.search(text):
-        return False
     if re.search(r'\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two[- ]factor|one[- ]time)\b', text):
         return True
     if re.search(r'\b(?:create|register|sign up)\b.*\baccount\b', text):
@@ -55,3 +50,19 @@ def multiselect_value(value, options):
     if not isinstance(value, list) or any(not isinstance(v,str) or v not in options for v in value) or len(set(value)) != len(value):
         raise Refused('OPTION_MISMATCH', 'Choose exact visible options for this multi-select question.')
     return '; '.join(option for option in options if option in value)
+
+
+def compare_value(actual, expected, comparison):
+    """Only documented normalizations may broaden exact read-back equality."""
+    from runtime import Refused
+    mode = (comparison or {}).get('mode', 'exact')
+    if mode == 'exact':
+        return actual == expected
+    if mode == 'digits':
+        valid = lambda value: isinstance(value, str) and bool(re.fullmatch(r'[+\d\s()./-]+', value)) and bool(re.search(r'\d', value))
+        return valid(actual) and valid(expected) and re.sub(r'\D', '', actual) == re.sub(r'\D', '', expected)
+    raise Refused('FIELD_CONTRACT', 'State an exact or numeric-format read-back comparison.')
+
+
+def upload_field(field):
+    return (field.get('write') or {}).get('command') == 'upload'

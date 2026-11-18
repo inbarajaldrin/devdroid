@@ -508,7 +508,7 @@ struct RulingReasonSheet: View {
             Form {
                 Section {
                     TextField(isSkip ? "Why skip? (one line)"
-                                     : "Note for the tailoring step (optional)",
+                                     : "Note for the tailoring step (additional)",
                               text: $text, axis: .vertical)
                         .lineLimit(1...3)
                         .focused($focused)

@@ -83,7 +83,7 @@ def test_mixed_flat_motivation_evidence_is_repaired_by_source_and_old_missing_pl
     rec.update(posting={'description':role_text},company_info={'what_they_do':company},summary_ai={'text':summary})
     system.save(rec)
     task=system.agents.task
-    system.agents.task=lambda role,context:task(role,context) if role=='reviewer' else {'value':None,'evidence':[]}
+    system.agents.task=lambda role,context:task(role,context) if role!='drafter' else {'value':None,'evidence':[]}
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     plan=read_json(system.adir('job-one')/'plan.json')
@@ -95,7 +95,7 @@ def test_mixed_flat_motivation_evidence_is_repaired_by_source_and_old_missing_pl
     flat={'value':value,'evidence':[company,role_text,*personal,summary]}
     calls=[]
     def draft(role,context):
-        if role=='reviewer':return task(role,context)
+        if role!='drafter':return task(role,context)
         calls.append(copy.deepcopy(context))
         if len(calls)==1:return flat
         assert context['revision']['draft']==flat
@@ -118,15 +118,15 @@ def test_mixed_evidence_repair_is_bounded_and_never_accepts_role_quotes_for_pers
     rec=system.record('job-one');rec['company_info']={'text':'Example Company builds reliable laboratory instruments.'};system.save(rec)
     calls=[];task=system.agents.task
     def draft(role,context):
-        if role=='reviewer':return task(role,context)
+        if role!='drafter':return task(role,context)
         calls.append(context)
         return {'value':'I have a doctoral degree.','evidence':[MATERIAL.strip(),rec['company_info']['text']]}
     system.agents.task=draft
     system.dispatch('pick','job-one',decision='approved')
-    system.dispatch('fill','job-one')
+    with pytest.raises(Refused):system.dispatch('fill','job-one')
     box=system.review('job-one')['boxes'][0]
-    # One repair at most; a person claim backed only by a role quote stays a proposal the person must check.
-    assert len(calls)==2 and not box.get('missing') and box['state']=='pending'
+    assert len(calls)==2 and box.get('missing') and box['state']=='pending'
+    assert not any(write[0]==name for write in system.browser.writes)
     assert next(row for row in system.fill('job-one')['rows'] if row['name']==name).get('draft_note')
 
 

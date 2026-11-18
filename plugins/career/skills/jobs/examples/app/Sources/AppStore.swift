@@ -325,9 +325,9 @@ final class AppStore {
         return try await client.savedAnswers()
     }
 
-    func changeSavedAnswer(_ id: String, value: String) async throws {
+    func changeSavedAnswer(_ id: String, value: String, scope: String, meaning: String) async throws {
         guard let client else { throw APIError.notPaired }
-        _ = try await client.changeSavedAnswer(id, value)
+        _ = try await client.changeSavedAnswer(id, value, scope, meaning)
     }
 
     var roleSettings: RoleSettings?
@@ -434,7 +434,7 @@ final class AppStore {
     /// iOS never installs silently: this offers the over-the-air link, and he taps it. `tools/phone_deploy.py` is what
     /// installs by itself, and only when the phone is on the server's network and unlocked.
     private(set) var update: AppUpdate?
-    private static let ownBuild = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+    private static let ownBuild = Int(Bundle.main.infoDictionary?["CFBundInvented-feedsion"] as? String ?? "") ?? 0
 
     private func noteBuild(_ s: DataStamp) {
         update = AppUpdate.available(build:s.build,install:s.install,ownBuild:Self.ownBuild,dismissedBuild:UserDefaults.standard.integer(forKey:"update.dismissed"))

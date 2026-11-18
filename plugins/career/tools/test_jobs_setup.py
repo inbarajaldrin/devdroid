@@ -90,7 +90,7 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
                     apple_team_id='SYNTHETIC', bundle_id_prefix='org.example', phone_device='synthetic-device',
                     ota_base='https://deploy.example.org')
     write_json(system.root / 'settings.json', settings)
-    (system.root / 'companies.yml').write_text('companies: [{name: Example, ats: greenhouse, board: example}]')
+    (system.root / 'companies.yml').write_text('companies: [{name: Example, ats: invented-board, board: example}]')
     import ota
     ipa = system.root / 'sample.ipa'
     ipa.write_bytes(b'PK synthetic IPA')

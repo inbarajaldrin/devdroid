@@ -2,7 +2,7 @@
 // Public company-feed scanner. External notices: ../THIRD_PARTY_NOTICES.md.
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from 'fs';
 import { dirname, resolve } from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { createHash } from 'crypto';
 import { homedir } from 'os';
 import { publicFetch } from './public-feed.mjs';
@@ -17,55 +17,24 @@ const SCAN_HISTORY_PATH = resolve(DATA_DIR, 'scan-history.tsv');
 const PIPELINE_PATH = resolve(DATA_DIR, 'pipeline.md');
 const TRACKER_PATH = resolve(WORKSPACE, 'data', 'applications', 'TRACKER.md');
 
-const CONCURRENCY = 8;
-const FETCH_TIMEOUT_MS = 15_000;
-const WORKDAY_PAGE = 20;
-const WORKDAY_MAX_PAGES = 15;
+const SETTINGS_PATH = resolve(WORKSPACE, 'settings.json');
+const settings = () => existsSync(SETTINGS_PATH) ? JSON.parse(readFileSync(SETTINGS_PATH, 'utf8')) : {};
+const defaults = JSON.parse(readFileSync(resolve(HERE, 'defaults.json'), 'utf8'));
+const scanSettings = () => ({...defaults.scan, ...settings().scan});
 
-// ── ATS detection ───────────────────────────────────────────────────
-// A company resolves to {type, url} (or {type:'workday', ...}) from, in order:
-// an explicit `board:` slug + `ats:`, or a slug parsed out of careers_url.
-
-function detectApi(c) {
-  const url = c.careers_url || '';
-  const ats = (c.ats || '').toLowerCase();
-
-  if (ats === 'workday' && c.workday?.host && c.workday?.tenant && c.workday?.site) {
-    return { type: 'workday', ...c.workday };
+function detectApi(company) {
+  if (typeof company.feed_recipe === 'string') {
+    const path = resolve(WORKSPACE, company.feed_recipe);
+    if (!path.startsWith(WORKSPACE + '/')) throw new Error('Feed recipes belong in your workspace');
+    return yaml.load(readFileSync(path, 'utf8'));
   }
-
-  if (ats === 'custom' && c.feed?.url) return {type: 'custom', ...c.feed};
-
-  const slug =
-    c.board ||
-    url.match(/job-boards(?:\.eu)?\.greenhouse\.io\/([^/?#]+)/)?.[1] ||
-    url.match(/boards\.greenhouse\.io\/([^/?#]+)/)?.[1] ||
-    url.match(/jobs\.ashbyhq\.com\/([^/?#]+)/)?.[1] ||
-    url.match(/jobs\.lever\.co\/([^/?#]+)/)?.[1];
-  if (!slug) return null;
-
-  const type =
-    ats ||
-    (url.includes('greenhouse.io') ? 'greenhouse' : url.includes('ashbyhq.com') ? 'ashby' : url.includes('lever.co') ? 'lever' : '');
-
-  switch (type) {
-    case 'greenhouse': return { type, url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true&pay_transparency=true` };
-    case 'ashby':      return { type, url: `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true` };
-    case 'lever':      return { type, url: `https://api.lever.co/v0/postings/${slug}?mode=json` };
-    case 'gem':        return { type, url: `https://api.gem.com/job_board/v0/${slug}/job_posts/` };
-    default:           return null;
-  }
+  return company.feed_recipe || company.feed || null;
+}
+export function countryFromLocation(location, rules = scanSettings().countries) {
+  const matches = rules.filter(([,pattern]) => new RegExp(pattern, 'i').test(location || ''));
+  return matches.length === 1 ? matches[0][0] : null;
 }
 
-// ── Parsers → {title, url, location} ────────────────────────────────
-
-export function countryFromLocation(location) {
-  const countries=[['US', /\b(?:United States|USA|U\.S\.A\.)\b/i],['GB', /\b(?:United Kingdom|UK)\b/i],['DE', /\bGermany\b/i],['CA', /\bCanada\b/i],['IN', /\bIndia\b/i]];
-  const matches=countries.filter(([,pattern])=>pattern.test(location || ''));
-  return matches.length===1 ? matches[0][0] : null;
-}
-
-// Board APIs return the description as HTML (Greenhouse escapes it once more); records keep readable text.
 export function htmlToText(html) {
   if (!html) return null;
   const entities = s => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, e) =>
@@ -76,69 +45,60 @@ export function htmlToText(html) {
   return entities(text).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim() || null;
 }
 
-// Greenhouse states pay ranges in a separate field, in cents; the description often omits them.
-export function greenhousePay(ranges) {
-  const usd = (ranges || []).filter(r => r && r.currency_type === 'USD' && r.min_cents && r.max_cents);
-  const dollars = cents => '$' + Math.round(cents / 100).toLocaleString('en-US');
-  return usd.length ? usd.map(r => `${dollars(r.min_cents)} - ${dollars(r.max_cents)} USD ${r.title || 'salary'}`).join('; ') : null;
-}
-
-const PARSERS = {
-  greenhouse: (json) => (json.jobs || []).map(j => ({
-    title: j.title || '', url: j.absolute_url || '', location: j.location?.name || '', description: htmlToText(j.content || j.description),
-    posted_on: (j.first_published || '').slice(0, 10) || null, updated_on: (j.updated_at || '').slice(0, 10) || null,
-    pay: greenhousePay(j.pay_input_ranges),
-  })),
-  ashby: (json) => (json.jobs || []).map(j => ({
-    title: j.title || '', url: j.jobUrl || '', location: j.location || '', country: j.address?.postalAddress?.addressCountry || j.country || null, description: j.descriptionPlain || htmlToText(j.descriptionHtml),
-  })),
-  lever: (json) => (Array.isArray(json) ? json : []).map(j => ({
-    title: j.text || '', url: j.hostedUrl || j.applyUrl || '', location: j.categories?.location || '', country:j.country || null, description: j.descriptionPlain || htmlToText(j.description),
-  })),
-  // Gem (api.gem.com) is Greenhouse-shaped; accept either key name.
-  gem: (json) => (json.jobs || json.job_posts || (Array.isArray(json) ? json : [])).map(j => ({
-    title: j.title || '', url: j.absolute_url || j.url || '', location: j.location?.name || j.location || '',
-  })),
-};
-
 async function fetchJson(url, init) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), scanSettings().fetch_timeout_ms);
   try {
-    const res = await publicFetch(url, { ...init, signal: controller.signal });
+    const res = await publicFetch(url, {...init, signal: controller.signal});
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
-  } finally {
-    clearTimeout(timer);
-  }
+  } finally { clearTimeout(timer); }
 }
-
-// Workday: POST the same search the careers page makes, page by offset.
-async function fetchWorkday({ host, tenant, site, searchText = '' }) {
-  const api = `https://${host}/wday/cxs/${tenant}/${site}/jobs`;
-  const jobs = [];
-  for (let page = 0; page < WORKDAY_MAX_PAGES; page++) {
-    const body = JSON.stringify({ appliedFacets: {}, limit: WORKDAY_PAGE, offset: page * WORKDAY_PAGE, searchText });
-    const json = await fetchJson(api, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body,
-    });
-    const posts = json.jobPostings || [];
-    for (const j of posts) {
-      // "/job/US-WA-Seattle/Title_JR123" — the path names the primary site even when
-      // locationsText only says "2 Locations".
-      const primary = (j.externalPath || '').match(/\/job\/([^/]+)\//)?.[1]?.replace(/-/g, ' ') || '';
-      const loc = j.locationsText || '';
-      jobs.push({
-        title: j.title || '',
-        url: `https://${host}/en-US/${site}${j.externalPath || ''}`,
-        location: /^\d+ locations$/i.test(loc) && primary ? `${primary} +${loc}` : loc || primary,
-      });
+const at = (obj, path) => String(path || '').split('.').filter(Boolean).reduce((v, k) => v?.[k], obj);
+export function parseCustom(json, recipe) {
+  const rows = at(json, recipe.items);
+  const paths = recipe.fields || {title:recipe.title, url:recipe.link, location:recipe.location};
+  if (!Array.isArray(rows) || !paths.title || !paths.url) throw new Error('Feed recipe needs an array and title/url paths');
+  return rows.map(row => Object.fromEntries(Object.entries(paths).map(([key,path]) => {
+    const value = at(row, path);
+    return [key, key === 'description' && recipe.description_html ? htmlToText(value) : value ?? null];
+  })));
+}
+export async function readFeed(recipe) {
+  if (!recipe?.url || recipe.needs_mapping) throw new Error('Write a feed recipe for this company in your workspace');
+  const jobs = [], paging = recipe.pagination;
+  const size = paging?.size || scanSettings().page_size;
+  const maxPages = paging?.max_pages || scanSettings().max_pages;
+  let cursor = paging?.start ?? 0;
+  for (let page = 0; page < (paging ? maxPages : 1); page++) {
+    const url = new URL(recipe.url);
+    const body = structuredClone(recipe.body);
+    if (paging?.parameter) {
+      if (paging.in === 'body') {
+        if (!body || typeof body !== 'object') throw new Error('Pagination requires an object body');
+        body[paging.parameter] = cursor;
+      } else url.searchParams.set(paging.parameter, cursor);
     }
-    if (posts.length < WORKDAY_PAGE || jobs.length >= (json.total || Infinity)) break;
+    const json = await fetchJson(url.href, {method:recipe.method || 'GET', headers:recipe.headers,
+      ...(body === undefined ? {} : {body:JSON.stringify(body)})});
+    let rows;
+    if (recipe.parser) {
+      const path = resolve(WORKSPACE, recipe.parser);
+      if (!path.startsWith(WORKSPACE + '/')) throw new Error('Feed parsers belong in your workspace');
+      rows = await (await import(pathToFileURL(path).href)).default(json, recipe);
+      if (!Array.isArray(rows)) throw new Error('A feed parser must return named posting objects');
+    } else rows = parseCustom(json, recipe);
+    for (const row of rows) {
+      if (!row.title || !row.url) throw new Error('Unreadable feed row: title and URL are required');
+      row.url = new URL(row.url, recipe.base_url || recipe.url).href;
+      jobs.push(row);
+    }
+    if (!paging || !rows.length || (paging.total && jobs.length >= at(json,paging.total)) || (!paging.next && rows.length < size)) return jobs;
+    const next = paging.next ? at(json,paging.next) : cursor + (paging.increment || size);
+    if (next == null || next === cursor) return jobs;
+    cursor = next;
   }
-  return jobs;
+  throw new Error('Feed page limit reached; no partial scan was saved');
 }
 
 // ── Title filter ────────────────────────────────────────────────────
@@ -177,11 +137,9 @@ function buildLocationFilter(f) {
 // Summer / Spring) or per site. Strip those tokens from the title; same company + same key
 // → the later one is a variant of the first (see data/postings/SCHEMA.md "Variants").
 
-const VARIANT_TOKENS = /\b(phd|ph\.d\.?|ms|bs|bs\/ms|msc|bsc|masters?|bachelors?|intern(ship)?|co-?op|student|summer|spring|fall|winter|autumn|20\d\d|usa?|remote)\b/g;
 function variantKey(company, title) {
-  // Strip tokens before AND after splitting punctuation: "co-op" must match as one token first,
-  // then "ms" inside "bs/ms" after the slash becomes a space.
-  const t = title.toLowerCase().replace(VARIANT_TOKENS, ' ').replace(/[-–—:,()\[\]/]+/g, ' ').replace(VARIANT_TOKENS, ' ').replace(/\s+/g, ' ').trim();
+  const tokens = new RegExp(scanSettings().variant_tokens, 'g');
+  const t = title.toLowerCase().replace(tokens,' ').replace(/[-–—:,()\[\]/]+/g,' ').replace(tokens,' ').replace(/\s+/g,' ').trim();
   return `${company.toLowerCase()}::${t}`;
 }
 
@@ -277,12 +235,9 @@ async function main() {
 
   await parallel(scanned.map(c => async () => {
     const api = c._api;
-    const row = { company: c.name, ats: api.type, found: 0, matched: 0, abroad: 0, added: 0, error: '' };
+    const row = { company: c.name, feed: c.feed_recipe, found: 0, matched: 0, abroad: 0, added: 0, error: '' };
     try {
-      const jobs = api.type === 'workday'
-        ? await fetchWorkday(api)
-        : api.type === 'custom' ? parseCustom(await fetchJson(api.url), api)
-        : PARSERS[api.type](await fetchJson(api.url));
+      const jobs = await readFeed(api);
       row.found = jobs.length;
       for (const j of jobs) {
         const { pass, domainHit } = titleFilter(j.title, c.require_domain === true);
@@ -296,13 +251,15 @@ async function main() {
         const k = variantKey(c.name, j.title);
         const variantOf = firstByKey.has(k) ? firstByKey.get(k) : null;
         if (!variantOf) firstByKey.set(k, j.url);
-        offers.push({ ...j, country: j.country || c.country || countryFromLocation(j.location), company: c.name, ats:api.type, site:c.sign_in_site || (['greenhouse','lever','ashby'].includes(api.type) ? new URL(j.url).hostname : null), domainHit, locUnknown: loc.unknown, variantOf, source: `${api.type}-api` });
+        offers.push({...j, country:j.country || c.country || countryFromLocation(j.location), company:c.name,
+          login:c.login, site:c.login, page_script:c.page_script, job_key:j.job_key || j.url,
+          domainHit, locUnknown:loc.unknown, variantOf, source:'company-feed'});
       }
     } catch (e) {
       row.error = e.message;
     }
     rows.push(row);
-  }), CONCURRENCY);
+  }), scanSettings().concurrency);
 
   if (!dryRun && offers.length) {
     savePostings(offers, date);
@@ -312,10 +269,10 @@ async function main() {
 
   rows.sort((a, b) => a.company.localeCompare(b.company));
   console.log(`## Scan ${date}${dryRun ? ' (dry run)' : ''}${allTitles ? ' — all titles' : ''}\n`);
-  console.log('| Company | ATS | Jobs on board | Title matches | Abroad (dropped) | New | Error |');
+  console.log('| Company | Feed | Jobs on board | Title matches | Abroad (dropped) | New | Error |');
   console.log('|---|---|---:|---:|---:|---:|---|');
-  for (const r of rows) console.log(`| ${r.company} | ${r.ats} | ${r.found} | ${r.matched} | ${r.abroad} | ${r.added} | ${r.error} |`);
-  if (noApi.length) console.log(`\nNo ATS configured (tier 2 or classify first): ${noApi.join(', ')}`);
+  for (const r of rows) console.log(`| ${r.company} | ${r.feed || "recipe"} | ${r.found} | ${r.matched} | ${r.abroad} | ${r.added} | ${r.error} |`);
+  if (noApi.length) console.log(`\nNo feed recipe configured: ${noApi.join(', ')}`);
 
   if (offers.length) {
     console.log(`\n### New postings (${offers.length})\n`);
@@ -331,17 +288,11 @@ async function main() {
   if (rows.some(row => row.error)) throw new Error('One or more company feeds failed; see the scan table.');
 }
 
-export { detectApi, PARSERS, fetchWorkday, parseCustom, main };
+export { detectApi, main };
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(err => { console.error('Fatal:', err.message); process.exitCode = 1; });
 }
 
-function parseCustom(json, api) {
-  const at = (obj, key) => String(key || '').split('.').filter(Boolean).reduce((v, part) => v?.[part], obj);
-  const rows = api.items ? at(json, api.items) : json;
-  if (!Array.isArray(rows) || !api.title || !api.link) throw new Error('custom feed needs items, title and link mappings');
-  return rows.map(row => ({title: at(row, api.title) || '', url: at(row, api.link) || '', location: at(row, api.location) || ''}));
-}
 // A posting saved before its feed details were kept gains them on the next scan; nothing else changes.
 function backfillPosting(job) {
   const path = resolve(DATA_DIR, 'postings', 'job-' + createHash('sha256').update(job.url).digest('hex').slice(0, 24) + '.json');
@@ -352,7 +303,7 @@ function backfillPosting(job) {
   for (const key of ['description', 'posted_on', 'updated_on', 'pay']) {
     if (posting[key] == null && job[key]) { posting[key] = job[key]; changed = true; }
   }
-  const pay = payFields(posting);
+  const pay = payFields(posting, settings().pay);
   if (JSON.stringify(posting.pay_normalized) !== JSON.stringify(pay.pay_normalized) || posting.pay !== pay.pay) {
     Object.assign(posting, pay); changed = true;
   }
@@ -367,9 +318,9 @@ function savePostings(offers, date) {
     const path = resolve(postings, id + '.json');
     if (existsSync(path)) continue;
     const rec = {id, kind: 'job', company: offer.company, title: offer.title, url: offer.url,
-      status: 'new', ats:offer.ats, site:offer.site || null, country:offer.country || null, source: offer.source, first_seen: date, location: offer.location,
+      status: 'new', login:offer.login || null, site:offer.login || null, page_script:offer.page_script || null, job_key:offer.job_key, country:offer.country || null, source: offer.source, first_seen: date, location: offer.location,
       posting: {apply_url: offer.url, description: offer.description || null, posted_on: offer.posted_on || null, updated_on: offer.updated_on || null, pay: offer.pay || null}, variant_of: offer.variantOf || null, ruling: {decision: null}, history: []};
-    Object.assign(rec.posting, payFields(rec.posting));
+    Object.assign(rec.posting, payFields(rec.posting, settings().pay));
     writeFileSync(path, JSON.stringify(rec, null, 2) + '\n', {flag:'wx', mode:0o600});
   }
 }

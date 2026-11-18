@@ -1,0 +1,109 @@
+{
+  "scan": {
+    "concurrency": 8,
+    "fetch_timeout_ms": 15000,
+    "page_size": 20,
+    "max_pages": 15,
+    "variant_tokens": "\\b(phd|ph\\.d\\.?|ms|bs|bs/ms|msc|bsc|masters?|bachelors?|intern(ship)?|co-?op|student|summer|spring|fall|winter|autumn|20\\d\\d|usa?|remote)\\b",
+    "countries": [
+      [
+        "US",
+        "\\b(?:United States|USA|U\\.S\\.A\\.)\\b"
+      ],
+      [
+        "GB",
+        "\\b(?:United Kingdom|UK)\\b"
+      ],
+      [
+        "DE",
+        "\\bGermany\\b"
+      ],
+      [
+        "CA",
+        "\\bCanada\\b"
+      ],
+      [
+        "IN",
+        "\\bIndia\\b"
+      ]
+    ]
+  },
+  "timing": {
+    "upload_seconds": 20,
+    "navigation_seconds": 10,
+    "confirmation_seconds": 10,
+    "choice_seconds": 15,
+    "choice_stable_seconds": 0.5,
+    "poll_seconds": 0.05,
+    "confirmation_poll_seconds": 0.1,
+    "max_steps": 64,
+    "browser_idle_seconds": 86400,
+    "text_request_seconds": 30,
+    "text_config_seconds": 20,
+    "text_send_seconds": 60
+  },
+  "urgency": {
+    "soft_pattern": "at least until|req still live|stated minimum",
+    "stale_pattern": "likely stale",
+    "now_days": 7,
+    "week_days": 21,
+    "soon_days": 45,
+    "aging_days": 30
+  },
+  "pay": {
+    "currency": "USD",
+    "symbol": "$",
+    "excluded_pattern": "\u20ac|\u00a3|\u00a5|\\b(?:CAD|EUR|GBP|INR|JPY|CHF|RMB|AUD|NZD|SGD|HKD)\\b",
+    "limits": {
+      "hour": [
+        5,
+        500
+      ],
+      "week": [
+        200,
+        20000
+      ],
+      "month": [
+        500,
+        60000
+      ],
+      "year": [
+        10000,
+        3000000
+      ]
+    },
+    "hours_per_year": 2080,
+    "annual_factors": {
+      "hour": 2080,
+      "week": 52,
+      "month": 12,
+      "year": 1
+    },
+    "year_minimum": 10000,
+    "unit_pattern": "(hourly|hours?|hr|h|weekly|weeks?|wk|monthly|months?|mo|annually|annual(?:ized)?|years?|yr)",
+    "extract_pattern": "\\$|\u20ac|\u00a3|\u00a5|\\b(?:USD|EUR|GBP|CAD|INR|JPY|AUD)\\b",
+    "context_pattern": "salary|compensation|pay|hour|/hr|/yr|per year|annual|monthly|per month|weekly"
+  },
+  "message_commands": {
+    "claude": [
+      "python3",
+      "{ask_script}",
+      "--session",
+      "{session}",
+      "--prompt-file",
+      "{prompt_file}",
+      "--no-wait"
+    ],
+    "codex": [
+      "python3",
+      "{ask_script}",
+      "--session",
+      "{session}",
+      "--prompt-file",
+      "{prompt_file}",
+      "--no-wait",
+      "--codex",
+      "--auto"
+    ]
+  }
+}

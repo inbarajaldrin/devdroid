@@ -13,7 +13,7 @@ def roles(settings):
     settings = dict(settings)
     legacy = settings.pop('agent', None)
     for role in ('drafter','reviewer'):
-        if settings.get(role) is None and legacy in ('claude','codex'):
+        if settings.get(role) is None and isinstance(legacy,str):
             settings[role] = {'agent':legacy,'model':None}
         else:
             settings.setdefault(role,None)
@@ -21,14 +21,20 @@ def roles(settings):
 
 
 def choice(value):
-    if not isinstance(value,dict) or value.get('agent') not in ('claude','codex') or not isinstance(value.get('model'),str) or not value['model'].strip():
+    if not isinstance(value,dict) or not isinstance(value.get('agent'),str) or not value.get('agent','').strip() or not isinstance(value.get('model'),str) or not value['model'].strip():
         raise Refused('AGENT_MODEL','Choose an agent and model separately for the drafter and reviewer.')
     return {'agent':value['agent'],'model':value['model'].strip()}
 
 
-def available(agent, *, run=subprocess.run, popen=subprocess.Popen):
+def available(agent, *, run=subprocess.run, popen=subprocess.Popen, settings=None):
+    settings = {} if settings is None else settings
+    listed = (settings.get('agent_commands',{}).get(agent) or {}).get('models')
+    if listed is not None:
+        if not isinstance(listed,list) or any(not isinstance(model,str) or not model.strip() for model in listed):
+            raise Refused('MODEL_DISCOVERY','List nonempty model names for this agent command.')
+        return [{'agent':agent,'model':model,'label':model} for model in listed]
     executable = shutil.which(agent)
-    if agent not in ('claude','codex') or not executable:
+    if not executable:
         raise Refused('AGENT_MISSING','Install the selected agent CLI: '+str(agent))
     if agent == 'claude':
         result = run([executable,'--help'],capture_output=True,text=True,timeout=20)
@@ -38,6 +44,8 @@ def available(agent, *, run=subprocess.run, popen=subprocess.Popen):
         if not models:
             raise Refused('MODEL_DISCOVERY','The installed Claude CLI did not list Opus or Sonnet.')
         return models
+    if agent != 'codex':
+        raise Refused('MODEL_DISCOVERY','List this command’s models in settings.json agent_commands.')
     process = popen([executable,'app-server'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,bufsize=0)
     selector = selectors.DefaultSelector()
     selector.register(process.stdout,selectors.EVENT_READ)
@@ -80,9 +88,10 @@ def available(agent, *, run=subprocess.run, popen=subprocess.Popen):
         except subprocess.TimeoutExpired: process.kill();process.wait(timeout=5)
 
 
-def catalog():
+def catalog(settings=None):
+    settings = {} if settings is None else settings
     options, errors = [], []
-    for agent in ('claude','codex'):
-        try: options.extend(available(agent))
+    for agent in dict.fromkeys([*settings.get('agent_commands',{}), 'claude','codex']):
+        try: options.extend(available(agent,settings=settings))
         except (Refused,OSError,subprocess.TimeoutExpired) as error: errors.append({'agent':agent,'error':str(error)})
-    return {'models':options,'errors':errors,'recommendations':{'drafter':{'agent':'claude','model':'opus'},'reviewer':{'agent':'claude','model':'sonnet'}}}
+    return {'models':options,'errors':errors,'recommendations':settings.get('model_recommendations',{})}

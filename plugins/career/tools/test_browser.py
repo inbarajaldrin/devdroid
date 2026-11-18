@@ -22,6 +22,8 @@ class OpenCLI:
 
     def __call__(self,argv):
         self.calls.append(argv)
+        from test_workflow import field_contract
+        for field in self.fields:field_contract(field)
         if argv[0]=='node' and argv[1].endswith('browser-runtime.mjs'):
             return json.dumps({'ok':True,'data':{'binary':'/fixture/pinned/opencli','version':self.version}})
         if argv[0]=='node':
