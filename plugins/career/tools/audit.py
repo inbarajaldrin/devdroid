@@ -1,4 +1,4 @@
-"""Audit distributable bytes. Optional private deny terms stay outside the plugin."""
+"""Audit distributable bytes. Private deny terms, when supplied, stay outside the plugin."""
 import argparse
 import json
 import re

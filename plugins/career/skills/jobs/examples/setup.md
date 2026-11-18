@@ -11,7 +11,7 @@ sh "$CAREER_HOME/scripts/setup.sh"
 cd "$CAREER_HOME"
 ```
 
-Retain the original resume there. Extract UTF-8 text as `resume.txt` and retain the chosen upload as `resume.pdf`. Ask once for the drafter and reviewer, separately: each is an agent plus model. Run `tools/career.py models` to offer installed CLI choices. Recommend Claude Opus for drafting and Claude Sonnet for reviewing; either role may use either CLI. Save each ruled JSON object with `career.py save --target '{"setting":"drafter"}' --value-file drafter.json` and the equivalent `reviewer` target. These choices do not inherit the coordinator’s provider.
+Retain the original resume there. Extract UTF-8 text as `resume.txt` and retain the chosen upload as `resume.pdf`. Ask once for the drafter and reviewer, separately: each is an agent plus model. Run `tools/career.py models` to offer installed CLI choices. Treat Claude, Codex and any configured agent command alike. Copy the example command templates and prompts into your workspace, then use the models you choose. Save each ruled JSON object with `career.py save --target '{"setting":"drafter"}' --value-file drafter.json` and the equivalent `reviewer` target. These choices do not inherit the coordinator’s provider.
 
 Ask once whether the person wants WhatsApp notifications. Save `Enabled` or `Disabled` with target `{"setting":"notifications"}`. Yes creates a dedicated career group and adds the owner’s other configured WhatsApp accounts from /text. No, unknown, or an absent /text sends nothing; app chat, Questions and Today remain available. The answer is changeable in settings or chat.
 
@@ -30,8 +30,8 @@ It returns profile and targets JSON for chat. It creates no Questions and does n
 .venv/bin/python tools/career.py check --offline
 ```
 
-This records the person's chat answer without a second prompt. For deliberate later replacement use `{"setup_object":"profile","replace":true}`; optional `base_digest` protects against concurrent changes. Individual facts use targets such as `{"profile_key":"contact.email"}`. Questions supports the same targets. Do not rerun setup to erase corrections.
+This records the person's chat answer without a second prompt. For deliberate later replacement use `{"setup_object":"profile","replace":true}`; additional `base_digest` protects against concurrent changes. Individual facts use targets such as `{"profile_key":"contact.email"}`. Questions supports the same targets. Do not rerun setup to erase corrections.
 
-Save the current /ask coordinator as `{agent, session}` in settings. Save the account and general proof site already enrolled through /sign-in as `account` and `bridge_site`. Enable `live_browser_writes` when the person asks to fill forms; each application still needs approval. Defaults support company scans and application assistance; WhatsApp stays off until chosen. Do not ask about other features up front. Dependency failures remain visible until fixed.
+Save the current /ask coordinator as `{agent, session}` in settings. Save your chosen account as `account` and each company’s verified login as its `companies.yml` `login`. Enable `live_browser_writes` when the person asks to fill forms; each application still needs approval. Defaults support company scans and application assistance; WhatsApp stays off until chosen. Do not ask about other features up front. Dependency failures remain visible until fixed.
 
 Configure Apple signing, paired phone and HTTPS origin using the reference. Run `check` with live checks authorized to verify sign-in and feeds. Services in `.private/services/` remain inactive until activated. No example company enters the inbox automatically.
