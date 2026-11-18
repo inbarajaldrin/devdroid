@@ -80,10 +80,10 @@ test('leaving a group needs the owner\'s word and refuses a group a rule still u
   assert.deepEqual(await f.e.request({cmd:'group-leave',chat:'old@g.us',confirmed:true,removeEveryone:true}),{ok:true,chat:'old@g.us',left:true,removed:2});
   assert.deepEqual(left,[['old@g.us',{removeEveryone:true}]]);
 });
-test('an attachment given as a one-item list is sent as that attachment; a longer list is refused up front',async t=>{
+test('attachments may come as a list: one is sent as that attachment, several go out together',async t=>{
   const f=fixture(t);
   await f.e.request({cmd:'send',chat:'owner@lid',message:'clip',media:[{kind:'video',name:'clip.mp4',data:'YWJj'}]});
   assert.ok(f.sends.length>=1);
-  await assert.rejects(f.e.request({cmd:'send',chat:'owner@lid',message:'two',media:[{kind:'video',name:'a.mp4',data:'YWJj'},{kind:'video',name:'b.mp4',data:'YWJj'}]}),{code:'MEDIA_ONE'});
+  await f.e.request({cmd:'send',chat:'owner@lid',message:'two',media:[{kind:'video',name:'a.mp4',data:'YWJj'},{kind:'video',name:'b.mp4',data:'YWJj'}]});
   assert.equal(Object.values(f.e.state.failures).filter(x=>x.status==='held').length,0);
 });

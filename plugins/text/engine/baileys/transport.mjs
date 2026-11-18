@@ -31,6 +31,41 @@ export async function transport({ directory, config, login = false, phone, onMes
       const [sent]=await Promise.all([sock.sendMessage(chat,content,options),ack]);return sent;
     }finally{clearTimeout(timer);acknowledgements.delete(options.messageId);}
   }
+  async function sendOne(chat, text, { id, quoted, media }) {
+      requireReady();
+      let content = { text };
+      if (media) {
+        insist(['image', 'video', 'gif', 'sticker', 'file', 'audio'].includes(media.kind), 'INVALID_MEDIA', 'Unknown media kind');
+        // A file left on disk is streamed by path, up to WhatsApp's 2 GB; inline data stays small.
+        const onDisk = !media.data && typeof media.source === 'string';
+        if (onDisk) {
+          insist(path.isAbsolute(media.source) && fs.existsSync(media.source), 'INVALID_MEDIA', 'The attachment file is missing');
+          const size = fs.statSync(media.source).size;
+          insist(size > 0 && size <= 2 * 1024 * 1024 * 1024 && (media.size === undefined || media.size === size), 'INVALID_MEDIA', 'The attachment changed or is over 2 GB');
+          insist(!['sticker', 'gif'].includes(media.kind) || size <= 25 * 1024 * 1024, 'INVALID_MEDIA', 'Stickers and GIFs must be 25 MB or less');
+        }
+        const data = onDisk ? (['sticker', 'gif'].includes(media.kind) ? fs.readFileSync(media.source) : { url: media.source }) : Buffer.from(media.data || '', 'base64');
+        insist(onDisk || data.length > 0 && data.length <= 25 * 1024 * 1024, 'INVALID_MEDIA', 'Media must contain 1 byte–25 MB');
+        if (media.kind === 'sticker' || media.kind === 'gif') {
+          const temp = fs.mkdtempSync(path.join(directory, 'media-'));
+          try {
+            const file = path.join(temp, path.basename(media.name || 'media.webp')); fs.writeFileSync(file, data);
+            const out = media.kind === 'sticker' ? await (deps.toWebpSticker || toWebpSticker)(file) : { out: file.toLowerCase().endsWith('.gif') ? (deps.gifToMp4 || gifToMp4)(file) : file };
+            content = media.kind === 'sticker' ? { sticker: fs.readFileSync(out.out), isAnimated: out.animated } : { video: fs.readFileSync(out.out), gifPlayback: true, caption: text };
+            if (out.out !== file) fs.rmSync(out.out, { force: true });
+          } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+        } else if (media.kind === 'file') content = { document: data, fileName: path.basename(media.name || 'attachment'), mimetype: media.mimetype || MIME[path.extname(media.name || '').toLowerCase()] || 'application/octet-stream', caption: text };
+        else {
+          const kind = media.kind === 'image' && /\.(mp4|mov|m4v|webm)$/i.test(media.name || '') ? 'video' : media.kind;
+          content = { [kind]: data, caption: text, ...(kind === 'audio' ? { mimetype: media.mimetype || 'audio/ogg', ptt: !!media.ptt } : {}) };
+        }
+      }
+      guard.noteDaemonSend(id);
+      const sent = await acknowledgedSend(chat, content, { messageId: id, ...(quoted ? { quoted } : {}) });
+      // Stickers and audio carry no caption; publish the stamped/plain text separately.
+      if (media && ['sticker', 'audio'].includes(media.kind) && text) { guard.noteDaemonSend(id+'A');try{await acknowledgedSend(chat, { text }, { quoted: sent, messageId: `${id}A` });}catch(e){e.notDelivered=false;throw e;} }
+      return sent;
+  }
   const contactsFile = path.join(directory, 'contacts.json');
   const contacts = store.read(contactsFile, {}), groups = new Map();
   const INBOUND_MEDIA_LIMIT = 2 * 1024 * 1024 * 1024;
@@ -182,41 +217,16 @@ export async function transport({ directory, config, login = false, phone, onMes
       return { chat: jid, added: participant };
     },
     async members(jid) { requireReady(); const g = await sock.groupMetadata(jid); return { subject: g.subject, participants: (g.participants || []).map(p => ({ ...p, lid: p.lid || (p.id.endsWith('@lid') ? p.id : null), phoneNumber: p.phoneNumber || (!p.id.endsWith('@lid') ? p.id : null), name: contacts[p.phoneNumber] || contacts[p.id] || null })) }; },
+    // Several attachments go out as consecutive messages: the first carries the caption, each has its own id.
     async send(chat, text, { id, quoted, media }) {
-      requireReady();
-      let content = { text };
-      if (Array.isArray(media)) { insist(media.length === 1, 'MEDIA_ONE', 'Send one attachment per message'); media = media[0]; }
-      if (media) {
-        insist(['image', 'video', 'gif', 'sticker', 'file', 'audio'].includes(media.kind), 'INVALID_MEDIA', 'Unknown media kind');
-        // A file left on disk is streamed by path, up to WhatsApp's 2 GB; inline data stays small.
-        const onDisk = !media.data && typeof media.source === 'string';
-        if (onDisk) {
-          insist(path.isAbsolute(media.source) && fs.existsSync(media.source), 'INVALID_MEDIA', 'The attachment file is missing');
-          const size = fs.statSync(media.source).size;
-          insist(size > 0 && size <= 2 * 1024 * 1024 * 1024 && (media.size === undefined || media.size === size), 'INVALID_MEDIA', 'The attachment changed or is over 2 GB');
-          insist(!['sticker', 'gif'].includes(media.kind) || size <= 25 * 1024 * 1024, 'INVALID_MEDIA', 'Stickers and GIFs must be 25 MB or less');
-        }
-        const data = onDisk ? (['sticker', 'gif'].includes(media.kind) ? fs.readFileSync(media.source) : { url: media.source }) : Buffer.from(media.data || '', 'base64');
-        insist(onDisk || data.length > 0 && data.length <= 25 * 1024 * 1024, 'INVALID_MEDIA', 'Media must contain 1 byte–25 MB');
-        if (media.kind === 'sticker' || media.kind === 'gif') {
-          const temp = fs.mkdtempSync(path.join(directory, 'media-'));
-          try {
-            const file = path.join(temp, path.basename(media.name || 'media.webp')); fs.writeFileSync(file, data);
-            const out = media.kind === 'sticker' ? await (deps.toWebpSticker || toWebpSticker)(file) : { out: file.toLowerCase().endsWith('.gif') ? (deps.gifToMp4 || gifToMp4)(file) : file };
-            content = media.kind === 'sticker' ? { sticker: fs.readFileSync(out.out), isAnimated: out.animated } : { video: fs.readFileSync(out.out), gifPlayback: true, caption: text };
-            if (out.out !== file) fs.rmSync(out.out, { force: true });
-          } finally { fs.rmSync(temp, { recursive: true, force: true }); }
-        } else if (media.kind === 'file') content = { document: data, fileName: path.basename(media.name || 'attachment'), mimetype: media.mimetype || MIME[path.extname(media.name || '').toLowerCase()] || 'application/octet-stream', caption: text };
-        else {
-          const kind = media.kind === 'image' && /\.(mp4|mov|m4v|webm)$/i.test(media.name || '') ? 'video' : media.kind;
-          content = { [kind]: data, caption: text, ...(kind === 'audio' ? { mimetype: media.mimetype || 'audio/ogg', ptt: !!media.ptt } : {}) };
-        }
+      if (!Array.isArray(media)) return sendOne(chat, text, { id, quoted, media });
+      insist(media.length > 0, 'INVALID_MEDIA', 'Attach at least one file');
+      const first = await sendOne(chat, text, { id, quoted, media: media[0] });
+      for (let i = 1; i < media.length; i++) {
+        try { await sendOne(chat, '', { id: id + 'B' + i.toString(16).toUpperCase(), media: media[i] }); }
+        catch (e) { e.notDelivered = false; throw e; } // the first attachment already went out
       }
-      guard.noteDaemonSend(id);
-      const sent = await acknowledgedSend(chat, content, { messageId: id, ...(quoted ? { quoted } : {}) });
-      // Stickers and audio carry no caption; publish the stamped/plain text separately.
-      if (media && ['sticker', 'audio'].includes(media.kind) && text) { guard.noteDaemonSend(id+'A');try{await acknowledgedSend(chat, { text }, { quoted: sent, messageId: `${id}A` });}catch(e){e.notDelivered=false;throw e;} }
-      return sent;
+      return first;
     },
     async download(message) {
       const dir = path.join(directory, 'media'); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

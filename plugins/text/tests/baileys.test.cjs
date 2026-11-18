@@ -197,3 +197,10 @@ test('ending a group from a number that is not its admin names the admin and cha
   await assert.rejects(f.wa.leaveGroup('old@g.us', { removeEveryone: true }), e => e.code === 'NOT_GROUP_ADMIN' && /admin is 300@s\.whatsapp\.net/.test(e.message));
   assert.equal(removed, 0); assert.equal(left, 0);
 });
+test('several attachments go out as consecutive messages, the caption on the first, each with its own id', async t => {
+  const f = await fixture(t), data = Buffer.from('bytes').toString('base64'), before = f.sends.length;
+  await f.wa.send('project@g.us', 'AI: two clips', { id: 'D3D0' + '7'.padStart(28, '0'), media: [{ kind: 'video', name: 'a.mp4', data }, { kind: 'video', name: 'b.mp4', data }] });
+  const sent = f.sends.slice(before);
+  assert.equal(sent.length, 2); assert.equal(sent[0].content.caption, 'AI: two clips'); assert.ok(!sent[1].content.caption);
+  assert.notEqual(sent[0].options.messageId, sent[1].options.messageId);
+});
