@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const fs = require('node:fs');
+const pinnable = file => file && /[\\/]\.(?:claude|codex)[\\/]plugins[\\/]cache[\\/]/.test(file) ? undefined : file;
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
@@ -61,7 +62,8 @@ async function install({ directory, config, bundle, execute = run, env = process
     const current=sourceHashes(path.join(directory,'runtime')),changed=[...new Set([...Object.keys(baseline),...Object.keys(current)])].filter(n=>baseline[n]!==current[n]);
     insist(!changed.length,'CUSTOMIZED_RUNTIME','Preserve and merge user changes in place before upgrading: '+changed.join(', '));
   }
-  const askScript = locateAsk(env);
+  // A path inside an installed plugin copy changes with every plugin update, so it is looked up at start instead of saved.
+  const askScript = pinnable(locateAsk(env));
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   fs.chmodSync(directory,0o700);
   const stage = fs.mkdtempSync(path.join(directory, 'install-'));
@@ -153,7 +155,7 @@ async function repair(options) {
   const { directory, execute = run, env = process.env, platform = process.platform } = options;
   const before = await doctor(options);
   const config = configOK(read(path.join(directory,'config.json'),null));
-  const askScript = locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || (fs.existsSync(config.askScript || '') ? config.askScript : undefined) });
+  const askScript = pinnable(locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || (fs.existsSync(config.askScript || '') ? config.askScript : undefined) }));
   // Repair plumbing around the installed source, preserving every customization.
   const runtime = path.join(directory,'runtime');
   insist(fs.existsSync(path.join(runtime,'engine/baileys/package-lock.json')), 'RUNTIME_MISSING', 'Install a runtime before repairing it');

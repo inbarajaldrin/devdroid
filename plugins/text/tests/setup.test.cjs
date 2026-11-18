@@ -94,3 +94,10 @@ test('a config without a label gets the platform label',()=>{
   const c=configOK({host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid']});assert.equal(c.aiPrefix,'devdroid — ');
   assert.equal(configOK({host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'Mine: '}).aiPrefix,'Mine: ');
 });
+test('a /ask path inside an installed plugin copy is not saved, since every plugin update moves it', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../scripts/setup.cjs'), 'utf8');
+  const pinnable = eval(src.match(/const pinnable = (file => [^;]+);/)[1]);
+  assert.equal(pinnable('/Users/x/.claude/plugins/cache/devdroid/session-tools/abc123/skills/ask/scripts/ask.py'), undefined);
+  assert.equal(pinnable('/home/x/.codex/plugins/cache/devdroid/session-tools/local/skills/ask/scripts/ask.py'), undefined);
+  assert.equal(pinnable('/opt/ask/ask.py'), '/opt/ask/ask.py');
+});
