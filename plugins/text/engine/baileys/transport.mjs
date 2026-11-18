@@ -157,6 +157,12 @@ export async function transport({ directory, config, login = false, phone, onMes
       let removed = 0;
       if (removeEveryone) {
         const meta = await sock.groupMetadata(jid), mine = new Set(linked);
+        // Only an admin can remove members; say which member is, so the caller can use that number instead.
+        const me = (meta.participants || []).find(p => mine.has(rules.bare(p.id)) || (p.lid && mine.has(rules.bare(p.lid))));
+        if (!me?.admin) {
+          const admins = (meta.participants || []).filter(p => p.admin).map(p => contacts[p.id] || contacts[p.phoneNumber] || p.phoneNumber || p.id);
+          throw new errors.Refusal('NOT_GROUP_ADMIN', 'This number is not an admin of the group, so it cannot remove members' + (admins.length ? '; the admin is ' + admins.join(', ') : ''));
+        }
         const others = (meta.participants || []).map(p => p.id).filter(id => !mine.has(rules.bare(id)));
         if (others.length) {
           const results = await sock.groupParticipantsUpdate(jid, others, 'remove');

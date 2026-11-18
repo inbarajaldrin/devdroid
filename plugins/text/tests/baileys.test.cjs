@@ -190,3 +190,10 @@ test('a large file is streamed from disk with no caption; a changed file is refu
   assert.deepEqual(sent.document, { url: file }); assert.equal(sent.fileName, 'model.zip'); assert.ok(!sent.caption);
   await assert.rejects(f.wa.send('project@g.us', '', { id: 'D3D0' + '2'.padStart(28, '0'), media: { kind: 'file', name: 'model.zip', source: file, size: 5 } }), { code: 'INVALID_MEDIA' });
 });
+test('ending a group from a number that is not its admin names the admin and changes nothing', async t => {
+  const f = await fixture(t); let removed = 0, left = 0;
+  f.sock.groupParticipantsUpdate = async () => { removed++; return []; }; f.sock.groupLeave = async () => { left++; };
+  f.sock.groupMetadata = async () => ({ subject: 'Old', participants: [{ id: '100@s.whatsapp.net', admin: null }, { id: '300@s.whatsapp.net', phoneNumber: '300@s.whatsapp.net', admin: 'superadmin' }] });
+  await assert.rejects(f.wa.leaveGroup('old@g.us', { removeEveryone: true }), e => e.code === 'NOT_GROUP_ADMIN' && /admin is 300@s\.whatsapp\.net/.test(e.message));
+  assert.equal(removed, 0); assert.equal(left, 0);
+});

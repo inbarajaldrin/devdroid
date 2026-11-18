@@ -88,6 +88,15 @@ async function main(argv = process.argv.slice(2)) {
   // Responses and local rule edits always enter the engine that owns the agent.
   const result = via ? await remote(via, parsed.payload) : await request(path.join(directory, 'engine.sock'), parsed.payload);
   if (routed && result.ok) result.account = routed.account;
+  // Removing a group's members needs its admin; when that is the owner's other number, use it.
+  if (!result.ok && result.code === 'NOT_GROUP_ADMIN' && !via && !argv.includes('--account') && !process.env.TEXT_ACCOUNT) {
+    for (const other of ['main', config.othersAccount].filter(a => a && a !== parsed.account)) {
+      const otherDirectory = runtimeDirectory(base, other, installedDirectory);
+      if (!fs.existsSync(path.join(otherDirectory, 'engine.sock'))) continue;
+      const retry = await request(path.join(otherDirectory, 'engine.sock'), { ...parsed.payload, ...(other === 'main' ? { account: undefined } : { account: other }) });
+      if (retry.ok || retry.code !== 'NOT_GROUP_ADMIN') { Object.keys(result).forEach(k => delete result[k]); Object.assign(result, retry, retry.ok ? { account: other } : {}); break; }
+    }
+  }
   // The agent list is read by a person, as a chat command's answer.
   if (parsed.payload.cmd === 'agents' && result.ok) console.log(result.text); else console.log(JSON.stringify(result));
   if (!result.ok) process.exitCode = 1;
