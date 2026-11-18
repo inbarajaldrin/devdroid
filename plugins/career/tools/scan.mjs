@@ -320,7 +320,7 @@ function savePostings(offers, date) {
     const rec = {id, kind: 'job', company: offer.company, title: offer.title, url: offer.url,
       status: 'new', login:offer.login || null, site:offer.login || null, page_script:offer.page_script || null, job_key:offer.job_key, country:offer.country || null, source: offer.source, first_seen: date, location: offer.location,
       posting: {apply_url: offer.url, description: offer.description || null, posted_on: offer.posted_on || null, updated_on: offer.updated_on || null, pay: offer.pay || null}, variant_of: offer.variantOf || null, ruling: {decision: null}, history: []};
-    Object.assign(rec.posting, payFields(rec.posting));
+    Object.assign(rec.posting, payFields(rec.posting, settings().pay));
     writeFileSync(path, JSON.stringify(rec, null, 2) + '\n', {flag:'wx', mode:0o600});
   }
 }

@@ -146,3 +146,19 @@ test('a workspace parser supplies structured pay without core site knowledge', a
     assert.equal(row.pay,'$50000 - $70000 USD salary');
   } finally {globalThis.fetch=fetch;if(old===undefined)delete process.env.CAREER_HOME;else process.env.CAREER_HOME=old;rmSync(root,{recursive:true,force:true});}
 });
+
+test('an incomplete workspace recipe refuses before any request',async()=>{
+  const {readFeed}=await import('./scan.mjs');
+  const original=globalThis.fetch;let calls=0;
+  globalThis.fetch=async()=>{calls++;throw new Error('unexpected request');};
+  try {await assert.rejects(readFeed({needs_mapping:true}),/Write a feed recipe/);assert.equal(calls,0);}
+  finally {globalThis.fetch=original;}
+});
+
+test('pagination exhaustion refuses a partial feed result',async()=>{
+  const {readFeed}=await import('./scan.mjs');
+  const original=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(JSON.stringify({rows:[{title:'Role',url:'https://example.org/1'}]}));
+  try {await assert.rejects(readFeed({url:'https://example.org/feed',items:'rows',fields:{title:'title',url:'url'},pagination:{size:1,max_pages:1,parameter:'page'}}),/page limit/);}
+  finally {globalThis.fetch=original;}
+});

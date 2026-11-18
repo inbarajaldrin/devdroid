@@ -36,7 +36,11 @@
     "choice_stable_seconds": 0.5,
     "poll_seconds": 0.05,
     "confirmation_poll_seconds": 0.1,
-    "max_steps": 64
+    "max_steps": 64,
+    "browser_idle_seconds": 86400,
+    "text_request_seconds": 30,
+    "text_config_seconds": 20,
+    "text_send_seconds": 60
   },
   "urgency": {
     "soft_pattern": "at least until|req still live|stated minimum",
