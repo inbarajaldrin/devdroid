@@ -736,7 +736,7 @@ class Workflow:
             phone_country_missing = False
             if value is None and not field.get('required') and field.get('disposition') != 'ask' and (field.get('options') or field.get('write',{}).get('command') == 'type'):
                 value, source = field.get('value', ''), 'existing optional'
-            if field.get('type') == 'multiselect' and value is not None:
+            if (field.get('write') or {}).get('command') == 'toggle-options' and value is not None:
                 from field_policy import multiselect_value
                 try:
                     value = multiselect_value(value, field.get('options', []))
@@ -753,7 +753,7 @@ class Workflow:
             missing = value is None or (field.get("required") and isinstance(value, str) and not value.strip())
             if missing:
                 value, source = "", "missing" if field.get("required") or phone_country_missing else "empty optional"
-            if field.get("type") != "multiselect" and field.get("options") and value not in field["options"] and not (missing and field.get("required")):
+            if (field.get("write") or {}).get("command") != "toggle-options" and field.get("options") and value not in field["options"] and not (missing and field.get("required")):
                 if not (value == "" and not field.get("required")):
                     node = ((material["profile"].get("standard_answers") or {}).get(answer_name)
                             if key and key.startswith("standard_answers.") else profile_node(material["profile"], key) if key else None)

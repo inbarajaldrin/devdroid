@@ -141,6 +141,7 @@ def test_any_configured_agent_uses_its_workspace_prompt_and_command(tmp_path,mon
     monkeypatch.setattr(integrations,'run',run)
     assert Agents(settings,root=tmp_path).task('drafter',{'posting':'untrusted data'})['value']=='answer'
     assert calls[0][0]==['invented-command','--model','model-1']
+    assert Path(calls[0][1]['cwd']).is_relative_to(tmp_path/'.private')
     assert calls[0][1]['input'].startswith('Invented writing prompt') and 'untrusted data' in calls[0][1]['input']
     from models import available
     assert available('invented-agent',settings=settings)==[{'agent':'invented-agent','model':'model-1','label':'model-1'}]

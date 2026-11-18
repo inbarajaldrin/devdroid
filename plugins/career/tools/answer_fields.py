@@ -73,7 +73,7 @@ def draft_supported(draft, material, field):
 
 def free_text(field):
     """A field the person writes in, not one chosen from a list."""
-    return field.get("type", "text") in ("text", "textarea") and not field.get("options")
+    return (field.get("write") or {}).get("command") in ("fill", "type") and not field.get("options")
 
 
 INSTRUCTION = re.compile(r"^\s*(?:please\s+)?(?:you\s+)?(?:can\s+you\s+)?(?:fill|draft|write|propose|answer|do)(?:\s+(?:it|this|that|one))?(?:\s+for\s+me)?(?:\s+yourself)?\s*[.!]?\s*$|^\s*(?:you\s+decide|your\s+call|up\s+to\s+you)\s*[.!]?\s*$", re.I)
