@@ -12,11 +12,13 @@ from runtime import Refused, write_text
 def convert(config, templates=None):
     result = copy.deepcopy(config)
     for company in result.get('companies', []):
-        if 'ats' not in company and 'board' not in company:
+        pending = company.get('feed_recipe')
+        legacy = (pending.get('legacy') or {}) if isinstance(pending,dict) and pending.get('needs_mapping') else {}
+        if 'ats' not in company and 'board' not in company and not legacy:
             continue
-        legacy = {key: company.pop(key) for key in ('ats', 'board') if key in company}
+        legacy.update({key: company.pop(key) for key in ('ats', 'board') if key in company})
         company.setdefault('login', company.pop('sign_in_site', None))
-        if 'feed_recipe' not in company:
+        if 'feed_recipe' not in company or legacy and isinstance(pending,dict) and pending.get('needs_mapping'):
             recipe = company.pop('feed', None)
             template = (templates or {}).get(legacy.get('ats'))
             if template and not recipe:
@@ -50,10 +52,9 @@ def upgrade(path, templates=None):
     if after == config:
         return False
     backup = path.with_suffix(path.suffix + '.before-core')
-    if backup.exists():
-        raise Refused('COMPANY_UPGRADE', 'Review the existing company backup before upgrading again.')
-    backup.write_text(before)
-    backup.chmod(0o600)
+    if not backup.exists():
+        with backup.open('x') as stream:stream.write(before)
+        backup.chmod(0o600)
     write_text(path, yaml.safe_dump(after, sort_keys=False))
     return True
 
