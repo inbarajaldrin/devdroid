@@ -285,7 +285,8 @@ export function readCommand(args,site){
     else if(args[i]==='--window'){insist(args[i+1]==='background','DRIVE_ARGS','Tasks use background windows');i+=2;}
     else throw new Refusal('DRIVE_ARGS','Only --session TASK and --window background come before the command; profiles cannot be changed');
   }
-  insist(session&&/^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(session)&&!session.startsWith('login-')&&!session.startsWith('check-'),'DRIVE_ARGS','Use a separate task session');
+  // "signin" names the tab where the person finished signing in; drive swaps in that tab's own session.
+  insist(session&&/^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(session)&&!session.startsWith('login-')&&!session.startsWith('check-'),'DRIVE_ARGS','Use a separate task session, or signin for the tab where the person signed in');
   const op=args[i++],rest=args.slice(i);
   insist(op&&/^[a-z][a-z-]*$/.test(op),'DRIVE_ARGS','Name a browser command after the session');
   if(Object.hasOwn(OFF_LIMITS,op))throw new Refusal('OFF_LIMITS',`${op} is not available here: ${OFF_LIMITS[op]}`);
@@ -304,7 +305,20 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');const command=readCommand(args,s);
   assertReadable(a,command[command.indexOf('--session')+1],root);
   if(!local(a.machine)){const proof=await remote(a,['drive',name,'--site',key,'--policy','private-pages-v1','--',...command]);insist(proof?.pagePolicy==='private-pages-v1'&&Object.hasOwn(proof,'result'),'PAGE_POLICY_MISMATCH','The holder does not prove private-page read protection; align plugin versions');return untrusted(proof.result,'remote-browser-page');}
-  const proof=await prove(file,name,a,key);
+  // Working in the person's own signed-in tab: for sites that keep the sign-in only in that page, a fresh check
+  // tab would always look signed out, so the tab itself is what gets checked, and the browser stays open meanwhile.
+  const inSignInTab=command[command.indexOf('--session')+1]==='signin';
+  let proof;
+  if(inSignInTab){
+    const handoffFile=signInFile(file,name,a,key,root);
+    insist(fs.existsSync(handoffFile),'SIGNIN_TAB_UNKNOWN','There is no sign-in tab for this login; open it and let the person sign in first');
+    const handoff=read(handoffFile);
+    insist(handoff.status==='completed'&&typeof handoff.session==='string','SIGNIN_TAB_NOT_READY','The person has not finished signing in in that tab yet');
+    proof=await (prove===check?verify:async()=>prove(file,name,a,key))(file,name,a);
+    insist(proof.contextId===handoff.contextId,'SIGNIN_TAB_GONE','The browser that held the sign-in tab has closed; the person signs in again');
+    command[command.indexOf('--session')+1]=handoff.session;
+    await (await import('./bridge-lifecycle.mjs')).holdFor(a,15*60*1000,'work in the sign-in tab',{root});
+  }else proof=await prove(file,name,a,key);
   return stateLocked(bridgeOperation(a),async()=>{
     const session=command[command.indexOf('--session')+1],task=['browser','--session',session,'--window','background'],opening=command[5]==='open';
     const location=raw=>{let url;try{url=new URL(raw);}catch{}

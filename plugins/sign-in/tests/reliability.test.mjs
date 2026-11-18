@@ -27,3 +27,15 @@ test('human finish canonicalizes legacy lease pointer and source spellings befor
  setSessionState(f.a,session,{sourceFile:canonical(f.file),sourceAccount:'work',humanActive:true,handoffFile:path.join(alias,'human-leases','legacy.json')},actual);
  let parks=0;await finishHuman(f.file,'work',f.a,actual,{park:async()=>{parks++;}});assert.equal(parks,1);assert.equal(JSON.parse(fs.readFileSync(file)).status,'completed');
 });
+test('a timed hold keeps the browser open until it expires, then the usual idle close applies', async t => {
+  const { holdFor, lifecycleFile, reapBridge } = await import('../lib/bridge-lifecycle.mjs');
+  const fsm = await import('node:fs'), pathm = await import('node:path'), osm = await import('node:os');
+  const root = fsm.mkdtempSync(pathm.join(osm.tmpdir(), 'hold-')); t.after(() => fsm.rmSync(root, { recursive: true, force: true }));
+  const a = { machine: { id: 'm' }, bridge: { name: 'work', port: 1, profileDir: '/p' } }, file = lifecycleFile(a, root);
+  fsm.mkdirSync(pathm.dirname(file), { recursive: true }); fsm.writeFileSync(file, JSON.stringify({ owner: {}, file: '/f', name: 'work', leases: {}, status: 'running' }));
+  await holdFor(a, 60000, 'work in the sign-in tab', { root });
+  let closed = 0; const result = await reapBridge(file, { launch: async () => { closed++; } });
+  assert.equal(result.held, true); assert.equal(closed, 0);
+  const state = JSON.parse(fsm.readFileSync(file, 'utf8')); state.leases['hold-work in the sign-in tab'].until = Date.now() - 1; fsm.writeFileSync(file, JSON.stringify(state));
+  assert.equal((await reapBridge(file, { launch: async () => { closed++; } })).idle, true, 'expired hold gives way to the idle grace');
+});

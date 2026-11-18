@@ -147,6 +147,14 @@ protections: `eval` (use `run`), `network`, `bind`, `unbind`, `chrome` and `dial
 commands do not cover. Every script is logged with its page and mode in
 `drive-scripts.log` in the browser folder, so the person can review what ran.
 
+Some older sites keep the person signed in only inside the page where they signed
+in, so a fresh tab always looks signed out. Use the session name `signin` to work in
+that tab instead: `drive LOGIN -- browser --session signin state`. It is available
+once the person has finished signing in, on the same browser; the tab itself is
+checked rather than a fresh page, and the browser stays open for 15 minutes after
+each command instead of closing when idle. If the browser has closed since, the
+person signs in again. Grants and the stops inside the page apply as for any tab.
+
 The page must stay on the login's HTTPS site and be signed in, checked before and
 after every command; Google Console and Google sign-in pages refuse. `open` refuses
 an address whose path names a final, legal or sign-out action.

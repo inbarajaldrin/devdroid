@@ -7,7 +7,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {addSite,load,validate} from '../lib/accounts.mjs';
 import {expression} from '../browser/identity.mjs';
-import {check,drive,enroll,judge,recordIdentity,readCommand,window as signInWindow,keepSignIn,handoffOwner} from '../lib/sign-in.mjs';
+import {check,drive,enroll,judge,recordIdentity,readCommand,signInFile,window as signInWindow,keepSignIn,handoffOwner} from '../lib/sign-in.mjs';
 import {ROOT,atomicJSON,read,protectSession} from '../lib/core.mjs';
 import {config,fakeCLI} from './support.mjs';
 
@@ -224,4 +224,17 @@ test('a change needs the grant for that part of the site; a script without one r
 test('a sign-in address is never kept as the check page',async t=>{
   const f=await fixture(t),i=load(f.file).accounts.work.sites.music.identity;
   assert.equal((await recordIdentity(f.file,'work','music',i,{},undefined,'/conferences/scripts/login.pl')).url,origin+'/');
+});
+test('an agent can work in the tab where the person signed in, only after they finished, on the same browser',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};const calls=[];
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/journals/ral/';if(args.includes('eval'))return {state:'ready',identity:{},page:{title:'Submissions',candidates:[]}};return 'state of the page';};
+  const go=(context='verified-context')=>drive(f.file,'work',f.a,'music',['browser','--session','signin','state'],{root:f.dir,check:async()=>({contextId:context}),execute});
+  await assert.rejects(go(),{code:'SIGNIN_TAB_UNKNOWN'});
+  const file=signInFile(f.file,'work',f.a,'music',f.dir),fsm=await import('node:fs');fsm.mkdirSync(path.dirname(file),{recursive:true});
+  atomicJSON(file,{generation:'g',session:'login-work-abc',contextId:'verified-context',status:'waiting-for-user'});
+  await assert.rejects(go(),{code:'SIGNIN_TAB_NOT_READY'});
+  atomicJSON(file,{generation:'g',session:'login-work-abc',contextId:'verified-context',status:'completed'});
+  await assert.rejects(go('a-new-browser'),{code:'SIGNIN_TAB_GONE'});
+  const out=await go();assert.ok(JSON.stringify(out).includes('state of the page'));
+  assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--session')+1]==='login-work-abc'),'every command ran in the sign-in tab');
 });

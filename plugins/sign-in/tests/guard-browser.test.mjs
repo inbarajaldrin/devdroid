@@ -20,7 +20,8 @@ const PAGE = `<form id=f action="javascript:void(0)" onsubmit="window.sent=(wind
 async function browser(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-')), port = 9500 + Math.floor(Math.random() * 300);
   const chrome = spawn(binary, ['--headless=new', `--user-data-dir=${dir}`, `--remote-debugging-port=${port}`, '--no-first-run', '--use-mock-keychain', '--password-store=basic', 'about:blank'], { stdio: 'ignore' });
-  t.after(() => { chrome.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  // Chrome keeps writing to its profile while it shuts down, so remove the folder only after it exits.
+  t.after(async () => { const exited = new Promise(r => chrome.once('exit', r)); chrome.kill(); await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   let page;
   for (let i = 0; i < 50 && !page; i++) { await new Promise(r => setTimeout(r, 200)); try { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(p => p.type === 'page'); } catch {} }
   const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
