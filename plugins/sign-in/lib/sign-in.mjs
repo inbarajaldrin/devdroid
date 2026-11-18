@@ -318,9 +318,11 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     insist(proof.contextId===handoff.contextId,'SIGNIN_TAB_GONE','The browser that held the sign-in tab has closed; the person signs in again');
     command[command.indexOf('--session')+1]=handoff.session;
     await (await import('./bridge-lifecycle.mjs')).holdFor(a,15*60*1000,'work in the sign-in tab',{root});
+    // Clicks and typing use real input, which needs a visible page: the person's window comes forward for changes.
+    if(command.change){await launch(file,name,'show');command[command.indexOf('--window')+1]='foreground';}
   }else proof=await prove(file,name,a,key);
   return stateLocked(bridgeOperation(a),async()=>{
-    const session=command[command.indexOf('--session')+1],task=['browser','--session',session,'--window','background'],opening=command[5]==='open';
+    const session=command[command.indexOf('--session')+1],task=['browser','--session',session,'--window',command[command.indexOf('--window')+1]],opening=command[5]==='open';
     const location=raw=>{let url;try{url=new URL(raw);}catch{}
     insist(url,'PAGE_LOCATION_UNKNOWN','Cannot establish the task page location; no content was read');
     insist(url.protocol==='https:'||url.href==='about:blank','PAGE_LOCATION_UNKNOWN','Unsupported page location; no content was read');
