@@ -34,7 +34,7 @@
   "scripts/runtime-check.mjs": "a76715a8a6c05321493a9ba400a6f8417d2445078cb6a3645e24c15e7e626c24",
   "scripts/sign-in.mjs": "05b5f31c499576abae57c3b7b279d06c5308b11a2a4374064a27789fa7fdf34d",
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
-  "skills/sign-in/SKILL.md": "a313727109d43897d293b4380a190d8da89d7c9817502201f59159c75e4cfe84",
+  "skills/sign-in/SKILL.md": "fbbd983e142d998ae57bb0bf4f51ee5a66e9fdfa753cdc4d730d4da1a6855cf7",
   "skills/sign-in/references/google.md": "c7cc1adf1c13529aae54a76addcad9fa740ee814f71fa1954155872655a4e80d",
   "skills/sign-in/references/operations.md": "0e2a5586d04ec5e9ea20d312ab97200dbd9e675cfa55064d9b1651663a28f2a2"
 }
