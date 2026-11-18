@@ -235,6 +235,9 @@ test('an agent can work in the tab where the person signed in, only after they f
   await assert.rejects(go(),{code:'SIGNIN_TAB_NOT_READY'});
   atomicJSON(file,{generation:'g',session:'login-work-abc',contextId:'verified-context',status:'completed'});
   await assert.rejects(go('a-new-browser'),{code:'SIGNIN_TAB_GONE'});
+  const blank=execute;let page='about:blank';const execute2=async(a,args)=>args.at(-1)==='url'?page:blank(a,args);
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','signin','state'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute:execute2}),{code:'SIGNIN_TAB_GONE'});
+  calls.length=0;
   const out=await go();assert.ok(JSON.stringify(out).includes('state of the page'));
   assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--session')+1]==='login-work-abc'),'every command ran in the sign-in tab');
 });

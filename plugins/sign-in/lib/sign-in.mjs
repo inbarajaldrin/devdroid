@@ -326,7 +326,9 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     insist(url.protocol==='https:'||url.href==='about:blank','PAGE_LOCATION_UNKNOWN','Unsupported page location; no content was read');
     if(url.hostname==='console.cloud.google.com'||url.hostname==='accounts.google.com'){protectSession(a,session,'private-google',root);throw new Refusal('SENSITIVE_SESSION','This Google control lease is private; no content was read');}
     insist(url.href==='about:blank'||url.origin===new URL(s.identity.url).origin,'PAGE_LOCATION_UNKNOWN','Task navigation left the verified site; no content was read');return url;};
-    location(opening?command.at(-1):await execute(a,[...task,'get','url'],proof.contextId));
+    const start=location(opening?command.at(-1):await execute(a,[...task,'get','url'],proof.contextId));
+    // The sign-in tab only exists in the browser run where the person signed in; after a restart it is blank.
+    insist(!inSignInTab||opening||start.href!=='about:blank','SIGNIN_TAB_GONE','The tab where the person signed in is gone (the browser restarted); the person signs in again with open');
     if(opening){try{await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_NAVIGATION_FAILED','Task navigation failed; page payload and upstream error withheld');}location(await execute(a,[...task,'get','url'],proof.contextId));}
     const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
     if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
