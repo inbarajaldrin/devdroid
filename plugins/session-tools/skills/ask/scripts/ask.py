@@ -130,13 +130,19 @@ def native_roster(host=None):
     # Login shell: a non-interactive ssh shell skips ~/.profile, so `claude` in
     # ~/.local/bin is "command not found" and the roster silently comes back empty.
     cmd = ["ssh", host, "bash -lc 'claude agents --json'"] if host else ["claude", "agents", "--json"]
-    try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-        if out.returncode != 0:
+    # Usually well under a second; a busy machine has taken 20 s, so allow longer and try once more.
+    for attempt in (1, 2):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if out.returncode != 0:
+                return None
+            rows = json.loads(out.stdout or "[]")
+            break
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                return None
+        except Exception:
             return None
-        rows = json.loads(out.stdout or "[]")
-    except Exception:
-        return None
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
 
 
