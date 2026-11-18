@@ -142,7 +142,11 @@ async function dispatch(argv){
   }
   if(cmd==='grant'){
     insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run grant on the machine that holds this sign-in');
-    const prove=async()=>o.via==='google'?(await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site):check(file,name,a,o.site);
+    // For a site that keeps the sign-in only in the person's tab, a fresh check always looks signed out;
+    // then the live sign-in tab is checked instead. A different account showing still refuses.
+    const prove=async()=>{if(o.via==='google')return (await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site);
+      try{return await check(file,name,a,o.site);}catch(e){if(!['SIGNED_OUT','IDENTITY_LOADING','MARKER_NOT_ON_PAGE'].includes(e.code))throw e;
+        try{return await drive(file,name,a,o.site,['browser','--session','signin','get','title']);}catch(tab){if(['SIGNIN_TAB_UNKNOWN','SIGNIN_TAB_NOT_READY'].includes(tab.code))throw e;throw tab;}}};
     // In a terminal the person types their answer; asked by an agent, a window on the person's screen asks instead.
     if(process.stdin.isTTY&&process.stdout.isTTY)return human(ask=>grant(file,name,{...o,ask,prove}));
     insist(!o.via,'HUMAN_TERMINAL_REQUIRED','Google API grants are approved in a terminal on the holder');
