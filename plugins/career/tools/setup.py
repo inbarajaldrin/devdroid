@@ -24,6 +24,8 @@ def prepare(root, platform=sys.platform):
     for name in ("app", "web"):
         if not (root / name).exists():
             shutil.copytree(CODE / "skills/jobs/examples" / name, root / name)
+    if not (root / 'prompts').exists():
+        shutil.copytree(CODE / 'skills/jobs/examples/prompts', root / 'prompts')
     for name in ("requirements.txt", "requirements-dev.txt", "dependencies.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "SETUP-FOR-AGENTS.md"):
         if not (root / name).exists():
             shutil.copy2(CODE / name, root / name)
@@ -31,10 +33,7 @@ def prepare(root, platform=sys.platform):
         (root / "data" / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     (root / ".private").mkdir(exist_ok=True, mode=0o700)
     if not (root / "settings.json").exists():
-        write_json(root / "settings.json", {"drafter": None, "reviewer": None, "review_min_words": 25,
-            "resume_mode": "one resume", "live_browser_writes": "Disabled",
-            "scheduled_scans": "Enabled", "application_assistance": "Enabled",
-            "notifications": None, "recipes": "Enabled", "remote_access": "Local only"})
+        write_json(root / 'settings.json',json.loads((CODE / 'skills/jobs/examples/settings.json').read_text()))
     from models import roles
     from runtime import read_json
     current = read_json(root / 'settings.json',{})

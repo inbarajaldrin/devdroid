@@ -85,7 +85,7 @@ def inspect(root=HOME, *, offline=False, run=None):
             if offline and provider == 'codex':
                 check(role,False,'Codex model availability is unverified offline',unverified=True)
                 continue
-            if provider not in catalogs: catalogs[provider] = available(provider,run=run)
+            if provider not in catalogs: catalogs[provider] = available(provider,run=run,settings=settings)
             check(role,selected['model'] in [item['model'] for item in catalogs[provider]],
                   provider+' / '+selected['model']+' must be listed by the installed CLI')
         except (Refused,OSError,subprocess.TimeoutExpired) as error:

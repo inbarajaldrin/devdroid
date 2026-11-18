@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from runtime import HOME, Refused
+from runtime import HOME, Refused, read_json
 
 
 def main(argv=None):
@@ -64,7 +64,7 @@ def main(argv=None):
     action, pid = args.pop("action"), args.pop("id", None)
     if action == "models":
         from models import catalog
-        print(json.dumps(catalog(),indent=2))
+        print(json.dumps(catalog(read_json(Path(root) / "settings.json",{})),indent=2))
         return 0
     if action == "open":
         from serve import open_web

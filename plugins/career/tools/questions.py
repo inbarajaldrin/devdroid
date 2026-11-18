@@ -614,7 +614,7 @@ def validate_form_action(paths, question, text):
 
 def answer(paths: Paths, qid: str, text, by: str = "session", apply_now: bool = True, note=None) -> dict:
     """Record the answer and (by default) act on it right away. Re-answering replaces the answer and re-applies.
-    `note` is an optional comment stored alongside; without one, an earlier comment is kept."""
+    `note` is a comment when supplied stored alongside; without one, an earlier comment is kept."""
     n = clean_note(note)
     by = str(by or "session")[:40]
     with locked(paths):
@@ -739,7 +739,7 @@ def _effect(paths: Paths, q: dict) -> str:
                     write_text(paths.profile, yaml.safe_dump(value, sort_keys=False))
                 else:
                     if not isinstance(value.get("companies"), list):
-                        raise AskError("Targets need a companies list and optional title_filter/location_filter.")
+                        raise AskError("Targets need a companies list; you can also supply title_filter/location_filter.")
                     write_json(root / "targets.json", value)
                     write_text(root / "companies.yml", yaml.safe_dump(value, sort_keys=False))
                 q["setup_written_digest"] = digest(value)
@@ -760,7 +760,7 @@ def _effect(paths: Paths, q: dict) -> str:
                 from models import available, choice
                 try:
                     value = choice(json.loads(ans))
-                    if value['model'] not in [item['model'] for item in available(value['agent'])]:
+                    if value['model'] not in [item['model'] for item in available(value['agent'],settings=read_json(root / 'settings.json',{}))]:
                         raise AskError('Choose a model reported by the installed CLI.')
                 except (ValueError,Refused) as error:
                     raise AskError(str(error)) from error
@@ -769,7 +769,7 @@ def _effect(paths: Paths, q: dict) -> str:
                     value = json.loads(ans)
                 except ValueError as error:
                     raise AskError("Supply coordinator JSON with agent and session.") from error
-                if not isinstance(value, dict) or value.get("agent") not in ("codex", "claude") or not value.get("session"):
+                if not isinstance(value, dict) or not isinstance(value.get("agent"),str) or not value.get("session"):
                     raise AskError("A coordinator needs a capable CLI and an exact session.")
             if key == "review_min_words":
                 try:

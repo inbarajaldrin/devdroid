@@ -564,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200,{key:settings.get(key) for key in ('drafter','reviewer')})
             if parts == ["models"]:
                 from models import catalog
-                return self._json(200,catalog())
+                return self._json(200,catalog(read_json(self.files_root / "settings.json",{})))
             if parts == ["answers"]:
                 return self._json(200, self.store.workflow().answers())
             if parts == ["questions"]:
