@@ -73,3 +73,10 @@ test('a sent message is deleted for everyone only with the owner\'s explicit wor
   assert.deepEqual(gone,[['owner@lid',sent.id]]);
   await assert.rejects(f.e.request({cmd:'unsend',chat:'owner@lid',id:sent.id,confirmed:true}),{code:'UNSEND_STATE'});
 });
+test('leaving a group needs the owner\'s word and refuses a group a rule still uses',async t=>{
+  const f=fixture(t),left=[];f.e.wa.leaveGroup=async(chat,o)=>{left.push([chat,o]);return {chat,left:true,removed:o.removeEveryone?2:0};};
+  await assert.rejects(f.e.request({cmd:'group-leave',chat:'old@g.us'}),{code:'CONFIRM_REQUIRED'});
+  await assert.rejects(f.e.request({cmd:'group-leave',chat:'team@g.us',confirmed:true}),{code:'GROUP_IN_USE'});
+  assert.deepEqual(await f.e.request({cmd:'group-leave',chat:'old@g.us',confirmed:true,removeEveryone:true}),{ok:true,chat:'old@g.us',left:true,removed:2});
+  assert.deepEqual(left,[['old@g.us',{removeEveryone:true}]]);
+});

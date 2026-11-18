@@ -309,6 +309,14 @@ class Engine {
         await this.wa.markRead({ remoteJid: key.remoteJid, id: key.id, participant: key.participant, fromMe: false });
         return { ok: true };
       }
+      case 'group-leave': {
+        // Cannot be undone; the caller confirms it carries the owner's explicit word for this group.
+        insist(/@g\.us$/.test(req.chat || ''), 'INVALID_REQUEST', 'Name a group by its id');
+        insist(req.confirmed === true, 'CONFIRM_REQUIRED', 'Leaving a group cannot be undone; pass confirmed only with the owner\'s explicit word for this group');
+        insist(!this.rules().rules.some(r => r.chat === req.chat) && req.chat !== this.config.noticeChat, 'GROUP_IN_USE', 'A chat rule or the notice chat still uses this group; change that first');
+        insist(this.wa.leaveGroup, 'UNSUPPORTED', 'This transport cannot leave groups');
+        return { ok: true, ...(await this.wa.leaveGroup(req.chat, { removeEveryone: req.removeEveryone === true })) };
+      }
       case 'group-add': {
         insist(/@g\.us$/.test(req.chat || '') && /@(s\.whatsapp\.net|lid)$/.test(req.participant || ''), 'INVALID_REQUEST', 'Name a group and one member');
         insist((this.config.owners || []).includes(req.participant), 'NOT_OWNER', 'Only the owner\'s own accounts can be added');

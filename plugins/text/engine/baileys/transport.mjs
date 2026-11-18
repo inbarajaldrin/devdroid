@@ -150,6 +150,24 @@ export async function transport({ directory, config, login = false, phone, onMes
       contacts[g.id] = g.subject; groups.set(g.id, g); store.write(contactsFile, contacts);
       return { id: g.id, name: g.subject };
     },
+    // Ends this account's part in a group: optionally removes everyone else first (needs admin), then leaves.
+    // WhatsApp has no "delete group"; once everyone is removed and the admin leaves, the group is gone.
+    async leaveGroup(jid, { removeEveryone = false } = {}) {
+      requireReady();
+      let removed = 0;
+      if (removeEveryone) {
+        const meta = await sock.groupMetadata(jid), mine = new Set(linked);
+        const others = (meta.participants || []).map(p => p.id).filter(id => !mine.has(rules.bare(id)));
+        if (others.length) {
+          const results = await sock.groupParticipantsUpdate(jid, others, 'remove');
+          removed = results.filter(r => String(r.status) === '200').length;
+          insist(removed === others.length, 'GROUP_REMOVE_FAILED', `WhatsApp removed ${removed} of ${others.length} members; this account may not be an admin. Nothing else was changed`);
+        }
+      }
+      await sock.groupLeave(jid);
+      groups.delete(jid);
+      return { chat: jid, left: true, removed };
+    },
     async addToGroup(jid, participant) {
       requireReady();
       const [result] = await sock.groupParticipantsUpdate(jid, [participant], 'add');

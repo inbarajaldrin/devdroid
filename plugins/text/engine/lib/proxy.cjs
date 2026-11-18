@@ -18,6 +18,7 @@ function proxy({ host, directory, send = remote }) {
     unsend: async (chat, id) => call({ cmd: 'unsend', chat, id, confirmed: true }),
     createGroup: async subject => (await call({ cmd: 'group-create', subject })).group,
     addToGroup: async (chat, participant) => call({ cmd: 'group-add', chat, participant }),
+    leaveGroup: async (chat, options = {}) => call({ cmd: 'group-leave', chat, removeEveryone: !!options.removeEveryone, confirmed: true }),
     members: async chat => call({ cmd: 'members', chat }),
     download: async m => {
       insist(m.forwardedAttachment, 'ATTACHMENT_MISSING', 'Linked machine did not forward the attachment');

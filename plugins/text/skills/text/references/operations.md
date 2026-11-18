@@ -56,6 +56,7 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | ping / status | none | connection, host, pending and held counts |
 | respond-none | deliveryId, reason | closes a delivery that needs no answer; nothing is posted, the reason is kept |
 | unsend | chat, id, confirmed | deletes a message this engine sent, for everyone, within about two days; cannot be undone, so pass `confirmed` only with the owner's explicit word for that message |
+| group-leave | chat, confirmed, removeEveryone? | leaves a group; with `removeEveryone` (needs admin) first removes every other member, which ends the group. Refused while a rule or the notice chat uses it. Cannot be undone: pass `confirmed` only with the owner's explicit word for that group |
 | index / find / resolve / members / roster | query or chat | discovery |
 | rules-get | none | saved bundle and revision |
 | rules-set | bundle | exact private diff; one WhatsApp confirmation per change |
