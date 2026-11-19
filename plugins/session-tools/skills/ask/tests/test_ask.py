@@ -398,3 +398,14 @@ class CodexMatchingTests(unittest.TestCase):
             (Path(home) / ".codex" / "auth.json").write_text("{}")
             with patch.object(codex.Path, "home", return_value=Path(home)):
                 self.assertIn("refreshed its login", codex.login_refresh_note())
+
+
+def test_an_old_name_reaches_the_session_it_became(monkeypatch):
+    live = {"sessionId": "new-uuid", "name": "competitions", "pid": 1}
+    monkeypatch.setattr(ask, "_local_session_files", lambda: [
+        {"sessionId": "old-uuid", "name": "ros2-de", "parkedJobId": "new"}, live])
+    monkeypatch.setattr(ask, "session_continuation", lambda sid, roster: live if sid == "old-uuid" else None)
+    assert ask.renamed_session("ros2-de", [live]) == live
+    renamed = {"sessionId": "x", "name": "lead", "formerNames": [{"name": "planner"}]}
+    assert ask.renamed_session("planner", [renamed]) == renamed
+    assert ask.renamed_session("nobody", [live]) is None

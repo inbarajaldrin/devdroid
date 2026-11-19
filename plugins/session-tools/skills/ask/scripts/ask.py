@@ -95,6 +95,23 @@ def _local_session_files():
     return out
 
 
+def renamed_session(old_name, roster):
+    """The live session an old name now belongs to, after a rename or a resume that changed its id.
+
+    Claude Code keeps both: a live session lists its earlier names, and the parked record of the old
+    session points to the job that replaced it. Nothing new is stored.
+    """
+    for row in roster:
+        if any(isinstance(f, dict) and f.get("name") == old_name for f in row.get("formerNames") or []):
+            return row
+    for record in _local_session_files():
+        if record.get("name") == old_name and record.get("sessionId"):
+            moved = session_continuation(record["sessionId"], roster)
+            if moved and moved.get("name") != old_name:
+                return moved
+    return None
+
+
 def _socket_for_name(target_name):
     """The inbox socket path registered for a local session name, or None."""
     for row in _local_session_files():
@@ -751,6 +768,12 @@ def _main():
     trace("moved session followed")
     exact = [continuation] if continuation else [r for r in rows if r.get("sessionId") == args.session]
     named = [r for r in rows if r.get("name") == args.session]
+    if not exact and not named and not args.exact:
+        moved = renamed_session(args.session, rows)
+        if moved:
+            print(f"[ask] {args.session!r} is now {moved.get('name')!r} (session {moved['sessionId'][:8]}); "
+                  "use the new name from now on", file=sys.stderr)
+            exact = [moved]
     if args.ensure and len(named) > 1:
         sys.exit("ERROR: standing session name is ambiguous; use an exact UUID")
     if args.ensure and not args.host:
