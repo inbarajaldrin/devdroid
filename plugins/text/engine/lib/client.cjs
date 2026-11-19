@@ -17,7 +17,9 @@ function request(socket, payload) {
     conn.on('end', () => { if (!buffer.includes('\n')) reject(new Refusal('SOCKET_CLOSED', 'Engine closed without a receipt')); });
   });
 }
-function remote(host, payload, execute = spawn, {timeoutMs=30000}={}) {
+// The far engine allows its own WhatsApp send 30 s and SSH may take 15 s to connect, so waiting less than both
+// together reports a send as uncertain that the far side is still finishing.
+function remote(host, payload, execute = spawn, {timeoutMs=75000}={}) {
   insist(hostOK(host), 'INVALID_HOST', 'SSH host must be a configured alias');
   const account = payload.account || 'main'; accountDirectory('/unused', account);
   const runtime = account === 'main' ? '$HOME/.devdroid/text/runtime' : '$HOME/.devdroid/text/accounts/' + account + '/runtime';
