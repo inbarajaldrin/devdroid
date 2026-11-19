@@ -255,3 +255,20 @@ test('a group an agent creates sends the owner\'s plain messages to that agent, 
   await f.engine.request({cmd:'group-create',subject:'Quiet',target,listen:false});
   assert.equal(f.engine.rules().rules.filter(r=>r.label==='Quiet').length,0);
 });
+test('at the screen, the owner approves in a window; away or unanswered, it goes to WhatsApp',async t=>{
+  const f=fixture(t);const asked=[];let present=true,answer='Allow';
+  f.engine.screen={present:async()=>present,ask:async(title,message,buttons)=>{asked.push(buttons);return answer;}};
+  const notices=()=>f.sends.filter(s=>s.chat===f.config.ownerChat).map(s=>s.text);
+  const bundle=f.engine.rules();bundle.rules=bundle.rules.map(r=>({...r,label:'Renamed'}));
+  const r1=await f.engine.request({cmd:'rules-set',bundle});
+  assert.equal(r1.asking,'screen');await Promise.all(f.engine.windows);
+  assert.deepEqual(asked.at(-1),["Don't allow",'Allow']);assert.equal(f.engine.rules().rules[0].label,'Renamed');
+  assert.ok(!notices().some(n=>n.includes('Swipe-reply')),'no WhatsApp question while at the screen');
+  answer=null;const p=await f.engine.propose('send',{chat:'group@g.us',text:'hi'},'Post this?','send');
+  assert.equal(p.asking,'screen');await Promise.all(f.engine.windows);
+  assert.ok(notices().some(n=>n.includes('Post this?')),'unanswered goes to WhatsApp');
+  present=false;const q=await f.engine.propose('send',{chat:'group@g.us',text:'hi'},'Post that?','send');
+  assert.equal(q.asking,'whatsapp');
+  answer="Don't post";present=true;const d=await f.engine.propose('send',{chat:'group@g.us',text:'hi'},'Post again?','send');
+  await Promise.all(f.engine.windows);assert.equal(f.engine.state.proposals[d.proposalId].status,'discarded');
+});

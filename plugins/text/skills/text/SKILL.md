@@ -21,8 +21,9 @@ When a chat includes other people, ask which answer mode to use, with a recommen
 the user chooses. There is no default. The chat’s saved mode applies whoever speaks, including the owner.
 Keep a chat’s saved behaviour until the user asks to change it.
 
-A draft stays in the user’s own chat until their WhatsApp message says send. It can
-be revised or discarded. A local command cannot stand in for that approval. Broader
+A draft or change waits for the user. When they are at the screen where the engine runs, a window
+asks them (one click); when they are away (locked, idle two minutes) or do not answer, it goes to
+their notice chat, where they say send or confirm, revise or discard. A local command cannot stand in for that approval. Broader
 access or authority needs the user’s confirmation too. Explain rules and introduce the
 AI to new people only after confirmation; /help follows its saved allow, ask or deny choice.
 

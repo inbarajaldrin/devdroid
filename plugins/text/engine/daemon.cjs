@@ -22,7 +22,7 @@ async function main() {
   await ensureSocketFree(socket);
   const fatal = e => { console.error(JSON.stringify({ code: e.code || 'ENGINE_FAILED', error: e.message })); };
   const forward=require('./lib/client.cjs').forAccount(config.account || process.env.TEXT_ACCOUNT || 'main');
-  const engine = new Engine({ config, directory, rulesFile: path.join(directory, 'rules.json'), stateFile: path.join(directory, 'state.json'), wa: null,
+  const engine = new Engine({ config, directory, screen: require('./lib/screen.cjs').screen(), rulesFile: path.join(directory, 'rules.json'), stateFile: path.join(directory, 'state.json'), wa: null,
     forward,
     // A saved path that an update removed is looked up again rather than failing every delivery.
     ask: new Ask({ directory, ...(config.askScript && require('node:fs').existsSync(config.askScript) ? { script: require('./lib/ask.cjs').locateAsk({ ...process.env, ASK_SCRIPT: process.env.ASK_SCRIPT || config.askScript }) } : {}) }), runScript: async (argv, args, { timeoutSeconds = 60 } = {}) => {

@@ -71,7 +71,8 @@ const requestKey=req=>digest([req.cmd,req.chat,req.deliveryId,req.message,req.re
 const inputRefusal=e=>requestRefusal(e)&&!e.code.startsWith('INVALID_');
 class Engine {
   #relay;
-  constructor({ config, rulesFile, stateFile, wa, ask, runScript, forward, now = Date.now }) {
+  constructor({ config, rulesFile, stateFile, wa, ask, runScript, forward, screen, now = Date.now }) {
+    this.screen = screen || null; this.windows = [];
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
@@ -705,8 +706,21 @@ class Engine {
     insist(preview.length < 60000, 'PROPOSAL_TOO_LARGE', 'Split this change so the full confirmation fits in one message');
     insist(Object.values(this.state.proposals).filter(p => p.status === 'held' || p.pending?.length).length < 100, 'PROPOSAL_CAPACITY', 'Resolve existing proposals or pending peer updates first');
     const id = randomUUID(); this.state.proposals[id] = { id, type, data, status: 'held', ts: this.now() }; this.save();
-    await this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id);
-    return { ok: true, proposalId: id, held: true };
+    const choices = type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
+    const where = await this.offer(this.state.proposals[id], preview, choices, () => this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id));
+    return { ok: true, proposalId: id, held: true, asking: where };
+  }
+  // At the screen, the owner answers in a window; away (locked, idle two minutes) or unanswered, it goes to WhatsApp.
+  async offer(item, preview, choices, whatsapp) {
+    if (!this.screen || preview.length > 1800 || !(await this.screen.present())) { await whatsapp(); return 'whatsapp'; }
+    const asked = this.screen.ask('devdroid', preview, choices.map(c => c[0])).then(async label => {
+      const choice = choices.find(c => c[0] === label);
+      if (!choice) { if (item.status === 'held') await whatsapp(); return; }
+      try { await this.settle(item.id, choice[1], 'screen:' + item.id); }
+      catch (e) { await this.post(this.noticeChat(), this.config.aiPrefix + 'Your answer on screen could not be applied: ' + (e.message || e.code)); }
+    }).catch(() => {});
+    this.windows.push(asked);
+    return 'screen';
   }
   async hold(d, message, media) {
     insist(typeof message === 'string' && (message.trim() || media), 'MESSAGE_REQUIRED', 'A draft needs text or an attachment');
@@ -719,9 +733,12 @@ class Engine {
     }
     const draft = { ...d, id, message, media: undefined, mediaRef, rule: this.rules().rules.find(r => r.chat === d.chat), status: 'held', ts: this.now() };
     this.state.drafts[id] = draft; this.save();
-    try { await this.post(this.noticeChat(), this.config.aiPrefix + 'Draft for ' + this.label(d.chat) + ':\n' + (message.trim() || '[the attachment only, no caption]') + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id); }
+    const toWhatsApp = () => this.post(this.noticeChat(), this.config.aiPrefix + 'Draft for ' + this.label(d.chat) + ':\n' + (message.trim() || '[the attachment only, no caption]') + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id);
+    let where;
+    // An attachment can't be shown in the window, so a draft carrying one goes to WhatsApp.
+    try { where = media ? (await toWhatsApp(), 'whatsapp') : await this.offer(draft, 'Draft for ' + this.label(d.chat) + ':\n\n' + message, [["Don't send", 'discard'], ['Send', 'send']], toWhatsApp); }
     catch (e) { this.save(); throw e; }
-    return { ok: true, draftId: id, held: true };
+    return { ok: true, draftId: id, held: true, asking: where };
   }
   async control(m) {
     const command = String(m.text || '').trim().match(/^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny)(?:\s+([a-f0-9-]+))?$/i);
@@ -760,15 +777,19 @@ class Engine {
         e.held = true; throw e;
       }
     }
+    if (!this.state.drafts[id] && !this.state.proposals[id]) return this.forwardControl(m);
+    return this.settle(id, verb, m.id);
+  }
+  // The owner's decision on a held draft or proposal, whether it came from WhatsApp or the window on their screen.
+  async settle(id, verb, approvalId) {
     const draft = this.state.drafts[id], proposal = this.state.proposals[id], item = draft || proposal;
-    if (!item) return this.forwardControl(m);
     if(proposal?.type==='permission'){
       insist(['allow','ask','deny'].includes(verb),'CONFIRM_REQUIRED','Choose allow, ask or deny for this saved permission');
       const bundle=this.rules(),data=proposal.data;
       bundle.permissions={...bundle.permissions,[data.chat]:{...bundle.permissions?.[data.chat],[data.permission]:verb}};
       proposal.type='rules';proposal.data={base:digest(this.rules()),bundle};
-      const result=await this.applyRules(proposal,m.id);
-      if(verb==='allow')await this.post(data.chat,data.text,null,null,null,{kind:'saved-permission',approvalId:m.id});
+      const result=await this.applyRules(proposal,approvalId);
+      if(verb==='allow')await this.post(data.chat,data.text,null,null,null,{kind:'saved-permission',approvalId:approvalId});
       else if(verb==='ask')await this.propose('send',{chat:data.chat,text:data.text},'Share this help (saved choice: ask for each post):\n'+data.text,'send');
       return result;
     }
@@ -782,16 +803,16 @@ class Engine {
       insist(digest(this.rules().rules.find(r => r.chat === draft.chat)) === digest(draft.rule), 'RULE_CHANGED', 'Rule changed since this draft was prepared');
       draft.status = 'sending'; this.save();
       const media = draft.mediaRef ? read(draft.mediaRef, null) : null;
-      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: m.id, itemId:draft.id });
+      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: approvalId, itemId:draft.id });
       draft.status = 'sent'; if (draft.deliveryId) this.state.deliveries[draft.deliveryId].responseReceipt = result;
       if (draft.mediaRef) fs.rmSync(draft.mediaRef, { force: true }); this.save(); return result;
     }
     if (proposal.type === 'rules') {
-      insist(verb === 'confirm', 'CONFIRM_REQUIRED', 'Say confirm to approve these exact rule changes'); return this.applyRules(proposal, m.id);
+      insist(verb === 'confirm', 'CONFIRM_REQUIRED', 'Say confirm to approve these exact rule changes'); return this.applyRules(proposal, approvalId);
     }
     insist(verb === 'send' && proposal.type === 'send', 'CONFIRM_REQUIRED', 'Say send to publish this explanation');
     item.status = 'sending'; this.save();
-    const result = await this.post(proposal.data.chat, proposal.data.text, null, null, null, { kind: 'explicit-owner', approvalId: m.id, itemId:proposal.id });
+    const result = await this.post(proposal.data.chat, proposal.data.text, null, null, null, { kind: 'explicit-owner', approvalId: approvalId, itemId:proposal.id });
     item.status = 'sent'; this.save(); return result;
   }
   async forwardControl(m) {
