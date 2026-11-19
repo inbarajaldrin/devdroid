@@ -245,3 +245,13 @@ test('notices about the owner\'s own private group stay in that group; other cha
   assert.match(f.sends.at(-1).text,/Delivery failed.*quota/);assert.equal(f.sends.at(-1).chat,'group@g.us');
   assert.equal(f.engine.noticeChat('elsewhere@g.us'),'notices@g.us');assert.equal(f.engine.ownerSpace('group@g.us'),true);
 });
+test('a group an agent creates sends the owner\'s plain messages to that agent, with no confirm',async t=>{
+  const f=fixture(t);f.wa.createGroup=async subject=>({id:'new@g.us',name:subject});
+  const target={kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111'};
+  const made=await f.engine.request({cmd:'group-create',subject:'Lab',target});
+  assert.deepEqual(made.listener,target);
+  const rule=f.engine.rules().rules.find(r=>r.chat==='new@g.us');
+  assert.equal(rule.private,true);assert.deepEqual(rule.triggers,{ownerEvery:true});assert.deepEqual(rule.target,target);
+  await f.engine.request({cmd:'group-create',subject:'Quiet',target,listen:false});
+  assert.equal(f.engine.rules().rules.filter(r=>r.label==='Quiet').length,0);
+});

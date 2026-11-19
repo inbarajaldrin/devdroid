@@ -330,7 +330,16 @@ class Engine {
         insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
         // A new group starts with the account the owner reads (ownerChat), so an agent never posts into a group
         // that holds only its own number. The transport drops the sending account itself from the list.
-        return { ok: true, group: await this.wa.createGroup(req.subject.trim(), [this.config.ownerChat]) };
+        const group = await this.wa.createGroup(req.subject.trim(), [this.config.ownerChat]);
+        // The new group holds only the owner and this engine, so the agent that made it becomes its listener with
+        // no confirm: a plain message reaches it, and a reply reaches whichever agent wrote the message replied to.
+        if (!targetOK(req.target) || req.listen === false) return { ok: true, group };
+        const before = this.rules();
+        if (before.rules.some(r => r.chat === group.id)) return { ok: true, group };
+        const bundle = validate({ ...before, rules: [...before.rules, { chat: group.id, label: group.name || req.subject.trim(), private: true, triggers: { ownerEvery: true }, target: req.target }] });
+        const id = randomUUID(), proposal = this.state.proposals[id] = { id, type: 'rules', data: { bundle, base: digest(before) }, status: 'held', ts: this.now() }; this.save();
+        await this.applyRules(proposal, 'new-own-group');
+        return { ok: true, group, listener: req.target };
       }
       case 'resolve': return { ok: true, chat: await this.wa.resolve(req.chat) };
       case 'aliases': return { ok: true, aliases: this.wa.aliases ? await this.wa.aliases(req.chat) : [req.chat] };

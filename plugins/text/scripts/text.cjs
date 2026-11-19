@@ -72,6 +72,8 @@ async function main(argv = process.argv.slice(2)) {
     insist(parsed.payload && typeof parsed.payload.cmd==='string' && parsed.payload.cmd.trim(),'INVALID_REQUEST','JSON request needs a nonempty string cmd naming the operation');
     // An agent's own send keeps its name whichever command it used; only a job with no agent behind it posts plainly.
     if (parsed.payload.cmd === 'send' && !parsed.payload.target && parsed.caller && !argv.includes('--relay')) Object.assign(parsed.payload, { target: parsed.caller.target, name: parsed.payload.name || parsed.caller.name });
+    // A group an agent creates listens to that agent unless the request says listen:false.
+    if (parsed.payload.cmd === 'group-create' && !parsed.payload.target && parsed.caller && !argv.includes('--relay')) parsed.payload.target = parsed.caller.target;
     if (parsed.payload.account!==undefined) {
       accountDirectory('/unused',parsed.payload.account);
       insist(!argv.includes('--account') || parsed.payload.account===parsed.account,'ACCOUNT_CONFLICT','JSON account and --account must match');
