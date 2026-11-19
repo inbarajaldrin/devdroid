@@ -89,7 +89,8 @@ test('attachments may come as a list: one is sent as that attachment, several go
 });
 test("in a group of only the owner's own numbers, an agent's message carries its name even without a rule",async t=>{
   const f=fixture(t),target={kind:'live',agent:'claude',host:'mac',id:'77777777-7777-4777-8777-777777777777',name:'lab-lead'};
-  f.e.wa.members=async chat=>({participants:chat==='mine@g.us'?[{id:'owner@lid'}]:[{id:'owner@lid'},{id:'friend@lid'}]});
+  f.e.config.linkedJids=['engine@lid'];
+  f.e.wa.members=async chat=>({participants:chat==='mine@g.us'?[{id:'owner@lid'},{id:'engine@lid'}]:[{id:'owner@lid'},{id:'engine@lid'},{id:'friend@lid'}]});
   f.e.config.defaultSend='allow';
   await f.e.request({cmd:'send',chat:'mine@g.us',message:'plan settled',target});
   assert.match(f.sends.at(-1).text,/lab-lead/);

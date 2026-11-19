@@ -866,8 +866,9 @@ class Engine {
     this.ownerGroups ||= new Map();const known=this.ownerGroups.get(chat);
     if(known&&this.now()-known.at<5*60*1000)return known.only;
     let only=false;
-    try{const owners=new Set((this.config.owners||[]).map(bare)),people=(await this.wa.members(chat)).participants||[];
-      only=people.length>0&&people.every(p=>[p.id,p.lid,p.phoneNumber].filter(Boolean).some(j=>owners.has(bare(j))));}catch{}
+    // The owner's numbers and the numbers this engine runs as both count as the owner's own.
+    try{const mine=new Set([...this.config.owners||[],...this.config.linkedJids||[]].map(bare)),people=(await this.wa.members(chat)).participants||[];
+      only=people.length>0&&people.every(p=>[p.id,p.lid,p.phoneNumber].filter(Boolean).some(j=>mine.has(bare(j))));}catch{}
     this.ownerGroups.set(chat,{at:this.now(),only});return only;
   }
   agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
