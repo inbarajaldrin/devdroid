@@ -62,7 +62,15 @@ async function main() {
     try{await engine.startup();accepting();console.log(JSON.stringify({listening:socket,host:config.host}));}
     catch(e){fatal(e);wa.close();server.close();process.exitCode=1;}
   });
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { clearInterval(retryTimer); wa.close(); server.close(); fs.rmSync(socket, { force: true }); process.exit(0); });
+  // A restart stops taking new requests, then lets sends already handed to WhatsApp finish (up to 15 s, inside
+  // launchd's and systemd's stop allowance), so a restart never leaves one uncertain.
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return; stopping = true; clearInterval(retryTimer); server.close();
+    await Promise.race([Promise.allSettled([...engine.pendingPosts.values()]), new Promise(done => setTimeout(done, 15000))]);
+    wa.close(); fs.rmSync(socket, { force: true }); process.exit(0);
+  };
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop);
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'STARTUP_FAILED', error: e.message })); process.exitCode = e.exitCode ?? 1; });
 module.exports = { main };
