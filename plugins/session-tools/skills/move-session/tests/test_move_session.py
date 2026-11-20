@@ -216,3 +216,33 @@ class BackgroundSessionTests(unittest.TestCase):
             run.return_value.returncode = 0
             move.stop_here("abcdefgh-1111")
             self.assertEqual(run.call_args[0][0], ["claude", "stop", "abcdefgh"])
+
+
+class JobStateTests(unittest.TestCase):
+    record = {"id": "e0d9abb3-x", "local_transcript": "/Users/me/.claude/projects/-Users-me-p/e0d9abb3-x.jsonl",
+              "remote_transcript": "/home/r/.claude/projects/-home-r-moved/e0d9abb3-x.jsonl",
+              "local_cwd": "/Users/me/p", "remote_cwd": "/home/r/moved", "remote_home": "/home/r"}
+
+    def test_paths_remap_out_and_back_losslessly(self):
+        from unittest.mock import patch
+        state = {"cwd": "/Users/me/p", "linkScanPath": self.record["local_transcript"], "name": "robosort",
+                 "providerEnv": {"PATH": "/Users/me/.local/bin:/usr/bin"}, "tokens": 3, "respawnFlags": ["--cwd", "/Users/me/p/sub"]}
+        with patch.object(move.Path, "home", return_value=Path("/Users/me")):
+            out = move.remap_paths(state, move.job_mapping(self.record))
+            self.assertEqual(out["cwd"], "/home/r/moved")
+            self.assertEqual(out["linkScanPath"], self.record["remote_transcript"])
+            self.assertEqual(out["providerEnv"]["PATH"], "/home/r/.local/bin:/usr/bin")
+            self.assertEqual(out["respawnFlags"], ["--cwd", "/home/r/moved/sub"])
+            self.assertEqual(out["name"], "robosort")
+            self.assertEqual(move.remap_paths(out, move.job_mapping(self.record, outbound=False)), state)
+
+    def test_name_comes_from_the_job_state_when_the_registry_is_gone(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            saved, move.CLAUDE_DIR = move.CLAUDE_DIR, Path(d)
+            try:
+                (Path(d) / "sessions").mkdir(); (Path(d) / "jobs/e0d9abb3").mkdir(parents=True)
+                (Path(d) / "jobs/e0d9abb3/state.json").write_text(json.dumps({"name": "robosort", "nameSource": "user"}))
+                self.assertEqual(move.session_name("e0d9abb3-x", [{"type": "agent-name", "agentName": "other"}]), "robosort")
+            finally:
+                move.CLAUDE_DIR = saved

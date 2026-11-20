@@ -186,14 +186,18 @@ def session_name(session_id, records):
             rows.append((row.get("updatedAt") or 0, row["name"]))
     if rows:
         return max(rows)[1]
-    return last_of(records, "agent-name", "agentName")
+    try:
+        job = json.loads((CLAUDE_DIR / "jobs" / session_id[:8] / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        job = {}
+    return job.get("name") or last_of(records, "agent-name", "agentName")
 
 
-def carry_name(records, session_id):
+def carry_name(records, session_id, name=None):
     """Records to send: the transcript plus, when needed, the name a resume there should take.
 
     Claude names a resumed session from its last agent-name record (tested 2026-11-20)."""
-    name = session_name(session_id, records)
+    name = name or session_name(session_id, records)
     out = list(records)
     if name and last_of(records, "agent-name", "agentName") != name:
         out.append({"type": "agent-name", "agentName": name, "sessionId": session_id})
@@ -320,6 +324,77 @@ def sidecar_at(home, kind, session_id, default):
     return Path(home) / ".claude" / kind / (session_id[:8] if kind == "jobs" else session_id)
 
 
+def remap_paths(value, mapping):
+    """Every string in a JSON value with a path prefix in mapping rewritten; longest prefix first."""
+    if isinstance(value, str):
+        for src, dst in sorted(mapping, key=lambda pair: -len(pair[0])):
+            if value == src or value.startswith(src + "/"):
+                return dst + value[len(src):]
+        return value
+    if isinstance(value, dict):
+        return {k: remap_paths(v, mapping) for k, v in value.items()}
+    if isinstance(value, list):
+        return [remap_paths(v, mapping) for v in value]
+    return value
+
+
+def job_mapping(record, outbound=True):
+    """Path prefixes a background session's job state carries, from one home to the other."""
+    pairs = [(record["local_transcript"], record["remote_transcript"]),
+             (record["local_cwd"], record["remote_cwd"]),
+             (str(Path.home()), record["remote_home"])]
+    return pairs if outbound else [(dst, src) for src, dst in pairs]
+
+
+REMAP_JOB_PY = r"""
+import json, os, sys
+path, mapping = sys.argv[1], json.load(sys.stdin)
+if not os.path.isfile(path):
+    sys.exit(0)
+def fix(v):
+    if isinstance(v, str):
+        for src, dst in sorted(mapping, key=lambda p: -len(p[0])):
+            if v == src or v.startswith(src + "/"):
+                return dst + v[len(src):]
+        return v
+    if isinstance(v, dict): return {k: fix(x) for k, x in v.items()}
+    if isinstance(v, list): return [fix(x) for x in v]
+    return v
+state = json.load(open(path))
+fixed = fix(state)
+if fixed != state:
+    tmp = path + ".move-session.tmp"
+    with open(tmp, "w") as f: json.dump(fixed, f, indent=2)
+    os.chmod(tmp, os.stat(path).st_mode & 0o777)
+    os.replace(tmp, path)
+    print("job state remapped")
+else:
+    print("job state already local")
+"""
+
+
+def remap_remote_job(record):
+    """A background session's job state on the host names this machine's paths until remapped there, in place."""
+    path = "{}/.claude/jobs/{}/state.json".format(record["remote_home"], record["id"][:8])
+    return ssh(record["host"], "python3 -c {} {}".format(shlex.quote(REMAP_JOB_PY), shlex.quote(path)),
+               input=json.dumps(job_mapping(record))).strip()
+
+
+def remap_local_job(record):
+    path = CLAUDE_DIR / "jobs" / record["id"][:8] / "state.json"
+    if not path.is_file():
+        return None
+    state = json.loads(path.read_text(encoding="utf-8"))
+    fixed = remap_paths(state, job_mapping(record, outbound=False))
+    if fixed != state:
+        tmp = path.with_suffix(".move-session.tmp")
+        tmp.write_text(json.dumps(fixed, indent=2), encoding="utf-8")
+        tmp.chmod(path.stat().st_mode & 0o777)
+        os.replace(str(tmp), str(path))
+        return "job state remapped"
+    return "job state already local"
+
+
 def stop_here(session_id, wait=30):
     """Close a background session on this machine with `claude stop`, only when it is idle."""
     state = running(session_id)
@@ -376,6 +451,7 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     sid = path.stem
     if after_exit:
         wait_closed(sid, after_exit)
+    name_before = session_name(sid, [])  # the registry entry goes with the process
     if stop:
         stop_here(sid)
     if running(sid):
@@ -452,7 +528,7 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
             sent[kind] = len(rsync("--mkpath", "--backup", backup(kind), str(src) + "/",
                                    "{}:{}/".format(host, dst)))
     staged = trip / (sid + ".jsonl")
-    record["name"], outgoing = carry_name(remap(records, cwd, remote_cwd), sid)
+    record["name"], outgoing = carry_name(remap(records, cwd, remote_cwd), sid, name_before)
     staged.write_text(dump(outgoing), encoding="utf-8")
     staged.chmod(0o600)
     rsync("--backup", backup("transcript"), str(staged), "{}:{}/".format(host, remote_project))
@@ -592,6 +668,7 @@ def start_remote(record):
     if running(sid, host):
         return "already open on {}".format(host)
     record["trust"] = carry_trust(record)
+    record["job_state"] = remap_remote_job(record)
     args = ["--bg", "--resume", sid]
     # A session that already ran in the background there keeps its saved options; flags would start a copy.
     if not ssh(host, "test -d ~/.claude/jobs/{} && echo yes".format(sid[:8]), check=False).strip():
@@ -714,6 +791,8 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         if ssh(host, "test -d {} && echo yes".format(shlex.quote(str(src))), check=False).strip():
             pulled[kind] = rsync("--mkpath", "--backup", "--backup-dir=" + str(trip / "replaced" / kind),
                                  "{}:{}/".format(host, src), str(dst) + "/")
+    if "jobs" in pulled:
+        pulled["jobs_state"] = remap_local_job(record)
     # Files are home; the transcript goes last, only if neither side touched it meanwhile.
     if running(sid) or running(sid, host) or local.read_text(encoding="utf-8") != before:
         raise Refused("session was opened during the return; files were pulled (replaced copies in {}), "
@@ -722,7 +801,7 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     record.update(state="home", returned_at=stamp(), merged=merged, trips=record["trips"] + [trip.name])
     save_record(record)
     result = {"id": sid, "merged": merged, "backups": str(trip),
-              "pulled": {k: len(v) for k, v in pulled.items()},
+              "pulled": {k: (len(v) if isinstance(v, list) else v) for k, v in pulled.items()},
               "workspace_changes": pulled.get("workspace", [])[:40],
               "resume": "cd {} && claude --resume {}".format(shlex.quote(record["local_cwd"]), sid)}
     if window:
@@ -735,7 +814,8 @@ def start_away(session_id, window=True):
     if not record or record["state"] != "away":
         raise Refused("no move record says {} is away".format(session_id))
     started = start_remote(record)
-    return {"id": record["id"], "started": started, "trust": record.get("trust"),
+    save_record(record)
+    return {"id": record["id"], "started": started, "trust": record.get("trust"), "job_state": record.get("job_state"),
             "window": open_window(record) if window else None}
 
 
