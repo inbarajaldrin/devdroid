@@ -272,3 +272,38 @@ test('at the screen, the owner approves in a window; away or unanswered, it goes
   answer="Don't post";present=true;const d=await f.engine.propose('send',{chat:'group@g.us',text:'hi'},'Post again?','send');
   await Promise.all(f.engine.windows);assert.equal(f.engine.state.proposals[d.proposalId].status,'discarded');
 });
+const swipe={quotedOwn:true,quotedText:'\x60plan/47\x60\n\nold message\n\n_'+target.id+'_'};
+test('the owner renames a swiped session in place and sees its new stamp',async t=>{
+  const f=fixture(t,{private:true,allow:[],answerMode:'answer'}),renames=[];
+  f.ask.rename=async(t,name)=>{renames.push([t.id,name]);return {sessionId:t.id,name,previous:'plan/47'};};
+  f.engine.state.origins['claude:'+target.id]={...target};
+  await f.receive({...swipe,senders:['owner@lid'],text:'/rename shiny'});
+  assert.deepEqual(renames,[[target.id,'shiny']]);assert.equal(f.engine.state.origins['claude:'+target.id].name,'shiny');assert.equal(f.asks.length,0);
+  const said=f.sends.at(-1);assert.equal(said.chat,f.rule.chat);assert.ok(said.text.startsWith('\x60Claude · shiny\x60\n\nRenamed from plan/47 to shiny.'));
+  assert.equal(Object.values(f.engine.state.sent).at(-1).target.id,target.id);
+  await f.receive({...swipe,senders:['owner@lid'],text:'/rename'});assert.match(f.sends.at(-1).text,/Give the new name/);
+  await f.receive({senders:['owner@lid'],text:'/rename loose'});assert.match(f.sends.at(-1).text,/Say which session/);
+  assert.equal(renames.length,1);
+  f.ask.rename=async()=>{throw Object.assign(new Error('no session record found for '+target.id),{code:'RENAME_FAILED'});};
+  await f.receive({...swipe,senders:['owner@lid'],text:'/rename again'});
+  assert.match(f.sends.at(-1).text,/Could not rename that session: no session record found for its id/);assert.doesNotMatch(f.sends.at(-1).text,/11111111/);
+});
+test('a rename from someone else in a group reaches neither ask nor the agent',async t=>{
+  const f=fixture(t,{answerMode:'answer',named:{codex:{...target,agent:'codex',id:'22222222-2222-4222-8222-222222222222'}}}),renames=[];
+  f.ask.rename=async(...a)=>{renames.push(a);return {name:'x'};};
+  f.engine.state.sent.A1B2C3D4E5F60718={id:'A1B2C3D4E5F60718',chat:f.rule.chat,text:'old message',target,status:'sent'};
+  assert.equal((await f.receive({quotedId:'A1B2C3D4E5F60718',quotedText:'old message',senders:['friend@lid'],text:'/rename taken'})).ignored,'rename-not-allowed');
+  assert.equal((await f.receive({senders:['friend@lid'],text:'@codex /rename taken'})).ignored,'rename-not-allowed');
+  assert.equal(renames.length+f.asks.length+f.sends.length,0);
+  await f.receive({senders:['owner@lid'],text:'@codex /rename taken'});
+  assert.equal(renames.length,0);assert.match(f.sends.at(-1).text,/^AI: Only a Claude session addressed by its id/);
+});
+test('owner /help in a chat only they read lists what they can do there, without a permission question',async t=>{
+  const f=fixture(t,{private:true,allow:[],answerMode:'answer',label:'Desk',commands:{'/usage':{type:'script',host:'mac',argv:['/usr/bin/uptime']}}});
+  f.ask.inspect=async t=>({name:t.id===target.id?'plan/47':undefined});
+  await f.receive({senders:['owner@lid'],text:'/help'});
+  const shown=f.sends.at(-1);assert.equal(shown.chat,f.rule.chat);assert.equal(f.sends.length,1);
+  // Approvals work in a private chat too, so its help names them.
+  for(const part of [/^AI: Desk: only you read devdroid here\./,/plan\/47 \(Claude on mac\)/,/\/rename/,/\/help, \/usage/,/Approvals:/])assert.match(shown.text,part);
+  await f.owner('/help');assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/Approvals:/);
+});

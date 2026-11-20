@@ -173,6 +173,17 @@ class Ask {
     const same = agents.filter(a => typeof a.name === 'string' && a.name.replace(/-[0-9a-f]{2,}$/i, '') === project && a.sessionId);
     return same.length === 1 ? same[0].sessionId : null;
   }
+  // Renames a Claude session where it runs, keeping its id; /ask follows a moved session as it does for a message.
+  async rename(target, name) {
+    insist(target.agent === 'claude' && target.kind === 'live', 'RENAME_UNSUPPORTED', 'Only a Claude session addressed by its id can be renamed');
+    try {
+      const result = await this.execute('python3', [this.script, '--rename', name, '--session', target.id, '--exact'], { maxBuffer: 1024 * 1024, timeout: 20000 });
+      return JSON.parse(result.stdout);
+    } catch (e) {
+      const { Refusal } = require('./errors.cjs');
+      throw new Refusal('RENAME_FAILED', /ERROR: (.*)/.exec(String(e.stderr || ''))?.[1] || 'the session could not be renamed');
+    }
+  }
   async inspect(target) {
     if (target.agent === 'codex') return { compactedAt: target.id ? codexCompactedAt(target.id) : null };
     if (target.agent !== 'claude' || target.kind !== 'live') return {};

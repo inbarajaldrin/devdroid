@@ -92,6 +92,11 @@ shell; arguments are appended as one literal argument. A script may set `timeout
 their text and go through /ask on the target host. /help is reserved and uses no agent.
 Shared help omits phone numbers, participant IDs, session IDs, paths and hosts; it is
 proposed privately until the owner saves allow, ask (each post), or deny. The choice is not re-asked.
+In a chat only the owner reads (their own or notice chat, or a private rule with nobody
+allowed), the owner's /help lists what they can do there, from that chat's rule: agents and
+how to reach them, swipe-reply, /rename, commands and the approval words.
+"/rename NAME" from the owner, in a swipe-reply or after @name, renames that Claude session on
+its machine through /ask, keeping its id; rules keep working. Nobody else may rename.
 
 A bundle may also contain `permissions`, keyed by exact chat, for example:
 

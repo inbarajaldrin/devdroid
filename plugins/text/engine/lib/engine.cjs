@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
-const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare } = require('./rules.cjs');
+const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly } = require('./rules.cjs');
 const { insist, Refusal } = require('./errors.cjs');
 const { read, write } = require('./store.cjs');
 const { quotedStub, quotedBlock } = require('./quoted.cjs');
@@ -1026,10 +1026,17 @@ class Engine {
         }
         this.state.inbound[key].status = 'ignored'; this.save(); return { ok: true, ignored: decision.reason };
       }
+      if (decision.kind === 'rename') {
+        const result = await this.rename(m, decision);
+        this.state.inbound[key].status = 'accepted'; this.save(); return result;
+      }
       if (decision.kind === 'help') {
-        const message = help(decision.rule, { shared: m.chat !== this.config.ownerChat });
+        // The owner, in a chat only they read, sees everything they can do there; anyone else sees the shared explanation.
+        const mine = decision.own && ownerOnly(decision.rule, m, this.config);
+        const message = mine ? help(decision.rule, { owner: true, approvals: this.ownerSpace(m.chat), names: await this.agentLabels(decision.rule) }) : help(decision.rule, { shared: m.chat !== this.config.ownerChat });
         const text=this.config.aiPrefix+message,permission=this.permission(m.chat,'help');let result;
-        if(m.chat===this.config.ownerChat || permission==='allow')result=await this.post(m.chat,text,m.id,null,null,{kind:'saved-help-permission'});
+        if(mine)result=await this.post(m.chat,text,m.id,null,null,{kind:'owner-only-chat'});
+        else if(m.chat===this.config.ownerChat || permission==='allow')result=await this.post(m.chat,text,m.id,null,null,{kind:'saved-help-permission'});
         else if(permission==='deny')result={ok:true,ignored:'help-disabled'};
         else if(permission==='ask')result=await this.propose('send',{chat:m.chat,text},'Share this help:\n'+message,'send');
         else{
@@ -1096,6 +1103,30 @@ class Engine {
       }
       throw e;
     }
+  }
+  // Current session names for the owner's /help; a session that cannot be inspected keeps its short id.
+  async agentLabels(rule) {
+    const names = {};
+    for (const target of rule ? [rule.target, ...Object.values(rule.named || {})] : []) {
+      if (target.kind !== 'live' || target.agent !== 'claude' || !this.ask.inspect) continue;
+      try { const info = await this.pool.run(() => this.ask.inspect(target)); if (info?.name) names[target.id] = info.name; } catch { /* The short id still identifies it. */ }
+    }
+    return names;
+  }
+  // The owner's /rename: the addressed Claude session takes the new name on its own machine, keeping its id.
+  async rename(m, decision) {
+    const say = (text, target, name) => this.post(m.chat, target && decision.style === 'stamped' ? this.format(text, 'stamped', target, name) : this.config.aiPrefix + text, m.id, null, target || null, { kind: 'owner-request' });
+    const { target, name } = decision;
+    if (!target) return say('Say which session: swipe-reply to its message with /rename new name, or write @name /rename new name.');
+    if (!name) return say('Give the new name: /rename new name.');
+    if (target.agent !== 'claude' || target.kind !== 'live') return say('Only a Claude session addressed by its id can be renamed from WhatsApp.');
+    let renamed;
+    try { renamed = await this.pool.run(() => this.ask.rename(target, name)); }
+    catch (e) { return say('Could not rename that session: ' + String(e.message || e).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'its id')); }
+    // A remembered return address carries the name its later sends are stamped with.
+    for (const origin of Object.values(this.state.origins)) if (origin.agent === 'claude' && [target.id, renamed.sessionId].includes(origin.id)) origin.name = renamed.name;
+    this.save();
+    return say('Renamed' + (renamed.previous && renamed.previous !== renamed.name ? ' from ' + renamed.previous : '') + ' to ' + renamed.name + '.', target, renamed.name);
   }
   async dispatch(d, requested = false) {
     const key=digest(d.target);this.deliveryBatches ||= new Map();

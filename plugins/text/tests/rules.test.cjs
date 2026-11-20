@@ -60,3 +60,29 @@ test('conversion preserves contacts, triggers, identities, expiry and maps legac
   assert.throws(() => convert({ groupRoutes: [old.groupRoutes[0], old.groupRoutes[0]] }, 'mac'), { code: 'CONVERSION_CONFLICT' });
   assert.throws(() => convert({ routes: [{ jid: 'friend@lid', threadId: target.id }] }, 'mac'), { code: 'CONVERSION_EXPIRY' });
 });
+test('only the owner renames, and only the session they addressed', () => {
+  const swipe = { quotedOwn: true, quotedTarget: target, quotedText: stamp(target, 'plan/47', 'hi') };
+  const renamed = run({ ...swipe, text: '/rename  new name ' });
+  assert.equal(renamed.kind, 'rename'); assert.deepEqual(renamed.target, target); assert.equal(renamed.name, 'new name'); assert.equal(renamed.host, 'mac');
+  const named = run({ text: '@codex /rename other' });
+  assert.equal(named.kind, 'rename'); assert.equal(named.target.agent, 'codex'); assert.equal(named.host, 'box'); assert.equal(named.name, 'other');
+  for (const m of [{ ...swipe, text: '/rename mine' }, { text: '@codex /rename mine' }]) assert.equal(run({ ...m, sender: 'friend@lid' }).reason, 'rename-not-allowed');
+  assert.equal(run({ ...swipe, text: '/rename x\nand more' }).kind, 'deliver');
+  assert.equal(run({ ...swipe, text: '/renamed it' }).kind, 'deliver');
+  // Unaddressed, the owner is asked which session, but only where nobody else reads devdroid.
+  assert.equal(run({ text: '/rename x' }).reason, 'no-match');
+  const own = match({ version: 1, rules: [] }, { ...msg, chat: 'owner@lid', text: '/rename x' }, { ...config, ownerChat: 'owner@lid' });
+  assert.equal(own.kind, 'rename'); assert.equal(own.target, null);
+  const mine = { ...rule, chat: 'mine@g.us', private: true, allow: [], answerMode: undefined, triggers: { ownerEvery: true } };
+  assert.equal(run({ chat: mine.chat, text: '/rename x' }, mine).target, null);
+  assert.equal(run({ chat: mine.chat, text: 'hello' }, mine).kind, 'deliver');
+});
+test('owner help is generated from the chat rule; shared help still hides private details', () => {
+  const r = { ...rule, private: true, allow: [], label: 'Desk', commands: { '/usage': { type: 'script', host: 'box', argv: ['/usr/bin/uptime'] } } };
+  const owner = help(r, { owner: true, approvals: true, names: { [target.id]: 'plan/47' } });
+  for (const part of [/^Desk: only you read devdroid here\./, /plan\/47 \(Claude on mac\)/, /@ai/, /@codex reaches/, /Swipe-reply/, /\/rename new name/, /\/help, \/usage/, /Approvals:/]) assert.match(owner, part);
+  assert.ok(owner.split('\n').length <= 8);
+  assert.doesNotMatch(help(r, { owner: true }), /Approvals/);
+  assert.match(help(undefined, { owner: true, approvals: true }), /^This chat: only you read devdroid here\.\nSwipe-reply/);
+  assert.doesNotMatch(help(r, { owner: true, shared: true }), /\/rename|Approvals|11111111|box|mac/);
+});

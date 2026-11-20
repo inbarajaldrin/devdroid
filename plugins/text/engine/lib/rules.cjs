@@ -65,6 +65,10 @@ function validateWiring(config,bundle){
   for(const rule of bundle.rules)for(const host of [rule.target.host,...Object.values(rule.named || {}).map(t=>t.host),...Object.values(rule.commands || {}).map(c=>c.host),rule.controlHost].filter(Boolean))insist(hosts.has(host),'UNKNOWN_RULE_HOST','A rule targets an unconfigured machine: '+host);
   return canonicalRules(config,bundle);
 }
+// A chat where only the owner reads what devdroid says: their own chat, their notice chat, or a private rule with nobody else allowed.
+function ownerOnly(rule, m, config) {
+  return m.chat === config.ownerChat || m.chat === config.noticeChat || !!rule?.private && !(rule.allow || []).length && !Object.values(rule.commands || {}).some(c => c.allow?.length);
+}
 function allowed(list, m) { return [...(m.senders || []), m.sender].some(j => (list || []).map(bare).includes(bare(j)) && !!bare(j)); }
 function answerMode(rule) { return rule?.answerMode || (rule?.private ? 'answer' : null); }
 function stamp(target, name, body, config = {}, about) {
@@ -142,11 +146,30 @@ function match(bundle, m, config, now = Date.now()) {
     if (!target && !trigger && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
     if (trigger && !target) target = rule.target;
     // The owner chose to let this chat's agent read their own messages here, as context it does not answer.
-    if (!target && own && t.ownerContext) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
+    if (!target && own && t.ownerContext && !(ownerOnly(rule, m, config) && /^\/rename(?:\s|$)/i.test(text))) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
   }
+  // The owner renames the session they addressed, as /rename does in its terminal. Nobody else may.
+  const addressed = trigger === 'swipe-reply' ? text : trigger?.startsWith('@') ? text.replace(new RegExp(`(?:^|\\s)${trigger}(?=$|\\s|[,:!?])`, 'i'), ' ').trim() : null;
+  const renaming = /^\/rename(?:[ \t]+(.*))?$/i.exec(addressed ?? (own && ownerOnly(rule, m, config) ? text : ''));
+  if (renaming) return own ? { kind: 'rename', target: addressed === null ? null : target, name: (renaming[1] || '').trim(), rule, host: addressed !== null && target?.host || controlHost, own, style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'rename-not-allowed' };
   return target ? { kind: 'deliver', target, rule, host: target.host, trigger, own, mode: answerMode(rule) || (m.chat===config.ownerChat?'answer':'draft'), style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'no-match', own, host: controlHost };
 }
-function help(rule, { shared = false } = {}) {
+// What the owner can do in a chat only they read, generated from that chat's rule.
+function ownerHelp(rule, { approvals = false, names = {} } = {}) {
+  const agent = t => (names[t.id] || t.name || t.homeKey || String(t.id || t.cwd).slice(0, 8)) + ' (' + (t.agent === 'codex' ? 'Codex' : 'Claude') + ' on ' + t.host + ')';
+  const t = rule?.triggers || {};
+  const wake = [...(t.keywords || []), ...(t.mention ? ['mentioning this account'] : []), ...(t.every || t.ownerEvery ? ['any message'] : [])];
+  const lines = [(rule?.label || 'This chat') + ': only you read devdroid here.'];
+  if (rule) lines.push('Default agent: ' + agent(rule.target) + (wake.length ? '. Reach it with ' + wake.join(', ') : '. Nothing here wakes it on its own') + (t.ownerContext ? '; your other messages reach it as context only.' : '.'));
+  for (const [name, target] of Object.entries(rule?.named || {})) lines.push('@' + name + ' reaches ' + agent(target) + '.');
+  lines.push('Swipe-reply to an agent’s message to answer that exact session.');
+  lines.push('/rename new name, in a swipe-reply or after @name, renames that Claude session.');
+  lines.push('Commands: ' + ['/help', ...Object.keys(rule?.commands || {})].join(', ') + '.');
+  if (approvals) lines.push('Approvals: swipe-reply send, confirm or discard to a draft or proposal; allow, ask or deny to a permission question; resend to a held message.');
+  return lines.join('\n');
+}
+function help(rule, { shared = false, owner = false, approvals = false, names } = {}) {
+  if (owner && !shared) return ownerHelp(rule, { approvals, names });
   if (!rule) return 'Swipe-reply to an agent’s message to reach that agent. Only the user may wake it. /help shows how this chat works.';
   const wake = ['swipe-reply', ...(rule.triggers?.keywords || []), ...(rule.triggers?.mention ? ['mention this account'] : []), ...(rule.triggers?.every ? ['every message'] : []), ...Object.keys(rule.named || {}).map(n => '@' + n)];
   const commands = ['/help', ...Object.keys(rule.commands || {})].join(', ');
@@ -160,4 +183,4 @@ function help(rule, { shared = false } = {}) {
   }
   return result;
 }
-module.exports = { validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK };
+module.exports = { validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly };
