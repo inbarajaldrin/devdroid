@@ -69,6 +69,7 @@ const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? 
 const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined}):digest(rule);
 const requestKey=req=>digest([req.cmd,req.chat,req.deliveryId,req.message,req.replyTo,req.style,req.media?{...req.media,source:undefined}:null,req.confirmed,req.target]);
 const inputRefusal=e=>requestRefusal(e)&&!e.code.startsWith('INVALID_');
+const BEFORE_SEND = ['CHAT_RECONFIRM_REQUIRED', 'RULE_CHANGED'];
 class Engine {
   #relay;
   constructor({ config, rulesFile, stateFile, wa, ask, runScript, forward, screen, now = Date.now }) {
@@ -363,7 +364,11 @@ class Engine {
         insist(failure.acceptance === 'not-delivered', 'ACCEPTANCE_UNKNOWN', 'Record failure-resolve with not-delivered evidence first');
         failure.status = 'resending'; failure.approvalId = 'fixed-cause'; this.save();
         try { const result = await this.performFailure(failure); failure.status = 'sent'; this.save(); fs.rmSync(failure.file,{force:true}); return {ok:true,...result}; }
-        catch (e) { failure.status = 'failed'; this.save(); if (!e.held) { const op = read(failure.file, null); await this.fail(op, e, failure.message); } e.held = true; throw e; }
+        catch (e) {
+          // A check that refuses before anything is sent leaves the same message held, not a new copy and alert.
+          if (BEFORE_SEND.includes(e.code)) { failure.status = 'held'; this.save(); throw e; }
+          failure.status = 'failed'; this.save(); if (!e.held) { const op = read(failure.file, null); await this.fail(op, e, failure.message); } e.held = true; throw e;
+        }
       }
       case 'failure-notices': {
         const items=Object.values(this.state.failures).filter(f => !terminal(f) && f.status !== 'retrying' && f.notice!=='sent');
@@ -771,6 +776,7 @@ class Engine {
       if (verb === 'discard') { fs.rmSync(failure.file,{force:true}); return { ok: true }; }
       try { const result = await this.performFailure(failure); failure.status = 'sent'; this.save();fs.rmSync(failure.file,{force:true}); return {ok:true,...result}; }
       catch (e) {
+        if (BEFORE_SEND.includes(e.code)) { failure.status = 'held'; this.save(); throw e; }
         // The release itself is consumed before I/O, even across a crash or two simultaneous approvals.
         failure.status = 'failed'; this.save();
         if (!e.held) { const op = read(failure.file, null); await this.fail(op, e, failure.message); }

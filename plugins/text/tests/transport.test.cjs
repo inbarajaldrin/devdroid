@@ -227,3 +227,10 @@ test('with two numbers, a message to someone else goes from the number they know
   await send('friend@s.whatsapp.net','from the agent number','--account','main');
   assert.equal(seen.us.length,2);assert.equal(seen.main.length,7);assert.ok(seen.us.every(p=>p.account==='us'));
 });
+test('SSH that never reached the other machine counts as not delivered and is retried by itself',async()=>{
+  const {transient}=require('../engine/lib/failure.cjs');
+  const execute=()=>{const c=new EventEmitter();c.stdout=new PassThrough();c.stderr=new PassThrough();c.stdin=new PassThrough();c.stdin.on('finish',()=>{c.stderr.write('ssh: connect to host mac port 22: Connection timed out\r\n');c.emit('close',255);});return c;};
+  await assert.rejects(remote('box',{cmd:'send'},execute),e=>e.code==='SSH_UNREACHABLE'&&e.notDelivered===true&&transient(e));
+  const refused=()=>{const c=new EventEmitter();c.stdout=new PassThrough();c.stderr=new PassThrough();c.stdin=new PassThrough();c.stdin.on('finish',()=>{c.stderr.write('remote engine crashed');c.emit('close',1);});return c;};
+  await assert.rejects(remote('box',{cmd:'send'},refused),e=>e.code==='SSH_FAILED'&&!transient(e));
+});

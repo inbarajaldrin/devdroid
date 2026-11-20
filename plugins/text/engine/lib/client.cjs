@@ -40,6 +40,8 @@ function remote(host, payload, execute = spawn, {timeoutMs=75000}={}) {
     child.on('close', code => {
       const result=receipt();
       if(result)finish(null,result);
+      // ssh exits 255 when it never reached the other machine; nothing ran there, so the send is retried when the link returns.
+      else if(code===255&&!out&&/connect to host|Could not resolve hostname|No route to host|Network is unreachable|Connection (timed out|refused)|Operation timed out/i.test(err)){const e=new Refusal('SSH_UNREACHABLE',err.trim().slice(-300));e.notDelivered=true;finish(e);}
       else finish(new Refusal(code!==0?'SSH_FAILED':'SSH_PROTOCOL',err || `SSH exited ${code} without an acceptance receipt; no automatic retry`));
     });
     child.stdin.end(JSON.stringify(payload));

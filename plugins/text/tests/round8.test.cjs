@@ -364,3 +364,12 @@ test('a saved default lets agents send where asked, and a held draft can then go
  const kept=await g.e.request({cmd:'send',chat:g.rule.chat,message:'x',target:g.target,style:'plain'});assert.equal(kept.held,true);
  await assert.rejects(g.e.request({cmd:'draft-send',draftId:kept.draftId}),{code:'DRAFT_MODE'});
 });
+test('a resend refused before sending leaves the same message held, with no new copy or alert',async t=>{
+ const f=fixture(t);const file=path.join(path.dirname(f.e.stateFile),'held-named.json');
+ fs.writeFileSync(file,JSON.stringify({kind:'request',request:{cmd:'send',chat:'Plan Anything',message:'hi'}}));
+ f.e.state.failures.named={id:'named',status:'held',acceptance:'not-delivered',file,message:'hi',ts:1};
+ const count=Object.keys(f.e.state.failures).length,sent=f.sends.length;
+ await assert.rejects(f.e.request({cmd:'failure-retry',id:'named'}),{code:'CHAT_RECONFIRM_REQUIRED'});
+ assert.equal(f.e.state.failures.named.status,'held');
+ assert.equal(Object.keys(f.e.state.failures).length,count);assert.equal(f.sends.length,sent);
+});
