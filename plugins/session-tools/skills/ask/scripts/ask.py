@@ -809,6 +809,21 @@ def _main():
             exact = [moved]
     if args.ensure and len(named) > 1:
         sys.exit("ERROR: standing session name is ambiguous; use an exact UUID")
+    # A session that move-session sent to another machine runs there: the message follows it,
+    # re-entering /ask on that host with the same arguments. A copy that nevertheless runs here
+    # is a live session and receives the message here.
+    if not args.host:
+        known = exact[0] if len(exact) == 1 else (named[0] if len(named) == 1 else None)
+        candidate = (known or {}).get("sessionId") or (args.session if args.exact else None)
+        away = moved_away(candidate) if candidate else None
+        if away and not session_inbox(candidate) and not _pid_alive((known or {}).get("pid")):
+            if args.inspect:
+                print(json.dumps({"sessionId": candidate, "name": None, "host": away,
+                                  "compactedAt": session_compaction(candidate)}))
+                return
+            print(f"[ask] {candidate[:8]} was moved to {away}; sending it there", file=sys.stderr)
+            args.host = away
+            remote_ask(args, body)
     # A session that is listed but not running is reopened in the background and receives the message,
     # so nobody has to open it by hand. --ensure also reopens an exact UUID that is no longer listed.
     # --exact without --ensure keeps its contract: deliver only to a session that is running.

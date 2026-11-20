@@ -447,3 +447,30 @@ def test_a_session_moved_to_another_machine_is_never_reopened_here(tmp_path, mon
         assert "SESSION_AWAY" in str(error) and "--host inspiron" in str(error)
     (folder / "record.json").write_text(json.dumps({"state": "home", "host": "inspiron"}))
     assert ask.moved_away("abc-uuid") is None
+
+
+def test_a_message_to_an_away_session_follows_it_to_its_host(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
+    (folder / "record.json").write_text(json.dumps({"state": "away", "host": "inspiron"}))
+    monkeypatch.setattr(ask, "native_roster", lambda host=None: [])
+    monkeypatch.setattr(ask, "session_inbox", lambda sid: None)
+    monkeypatch.setattr(ask, "session_compaction", lambda sid: None)
+    relayed = {}
+    def fake_remote(args, body):
+        relayed.update(host=args.host, session=args.session, body=body); raise SystemExit(0)
+    monkeypatch.setattr(ask, "remote_ask", fake_remote)
+    monkeypatch.setattr(ask, "reopen_session", lambda *a: (_ for _ in ()).throw(AssertionError("reopened here")))
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "abc-uuid", "--exact", "--ensure", "--message", "hi"])
+    try:
+        ask.main()
+    except SystemExit as error:
+        assert error.code == 0
+    assert relayed == {"host": "inspiron", "session": "abc-uuid", "body": "hi"}
+    assert "moved to inspiron" in capsys.readouterr().err
+    # --inspect answers from the ledger without crossing the network
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "abc-uuid", "--exact", "--inspect"])
+    relayed.clear()
+    ask.main()
+    assert json.loads(capsys.readouterr().out) == {"sessionId": "abc-uuid", "name": None, "host": "inspiron", "compactedAt": None}
+    assert relayed == {}
