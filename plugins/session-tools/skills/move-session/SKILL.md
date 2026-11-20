@@ -18,7 +18,7 @@ also opens a terminal window there attached to the session (`window`); closing i
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"
 $M plan <id>                                  # what this session needs; changes nothing
-$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start]
+$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start] [--stop | --after-exit S]
 $M start <id>                                 # reopen an away session in the background there
 $M check <id>                                 # prove it loads there (one model call)
 $M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S]  # bring it home
@@ -56,7 +56,15 @@ Put the decision for each session in one table for the user, then move them.
 A session open on this machine is refused: ask the user to `/exit` it (or close its window) first,
 since a session left open here would carry on separately.
 
-To move the session you are running in, add `--after-exit SECONDS`: the command returns at once
+`plan` says how the session runs (`running.kind`): `interactive` is a terminal session; `bg` is a
+background session (`claude --bg`, listed in `claude agents`, often with an in-session cron). A
+background session never closes on `/exit`, which only detaches a viewer: move it with `out --stop`,
+which closes it here with `claude stop` once it is idle, then sends it. Its job folder
+(`~/.claude/jobs/<id8>`) travels with it, so it resumes there as a background session with its saved
+options. Crons it created with CronCreate live in the process and do not travel: tell the session
+after the move, so it can recreate them.
+
+To move the terminal session you are running in, add `--after-exit SECONDS`: the command returns at once
 and leaves a detached waiter (log in `~/.devdroid/move-session/<id>/out-waiter.log`) that moves the
 session within seconds of it closing here. Then ask the user to `/exit`.
 
@@ -65,7 +73,7 @@ terminal window opens on the host's desktop attached to the session (or, with no
 there, `ssh -t <host> claude attach <id8>`; `claude agents` there lists it).
 
 `out` copies the workspace, the sidecars (subagent transcripts, `session-env`, `tasks`,
-`file-history`) and the transcript with each record's `cwd` rewritten to the remote folder; message
+`file-history`, and a background session's job folder) and the transcript with each record's `cwd` rewritten to the remote folder; message
 text is left as written. It then reopens the session there with `claude --bg --resume <id>` and the
 permission mode it last used, waits until it is open, prints the attach command (`started`) and
 opens the desktop window. A repeat trip to the same host reuses the previous trip's folder.

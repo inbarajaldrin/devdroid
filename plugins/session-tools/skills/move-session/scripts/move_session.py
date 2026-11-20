@@ -56,7 +56,7 @@ for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
         except (KeyError, ValueError):
             print(json.dumps({"status": "unknown", "uncertain": f}))
             break
-        print(json.dumps({"pid": d["pid"], "status": d.get("status"), "name": d.get("name")}))
+        print(json.dumps({"pid": d["pid"], "status": d.get("status"), "name": d.get("name"), "kind": d.get("kind")}))
         break
 '''
 
@@ -294,6 +294,7 @@ def plan(source):
         "id": sid, "title": title(records, sid), "name": session_name(sid, records), "cwd": cwd, "git_root": root,
         "transcript_lines": len(records), "transcript_bytes": path.stat().st_size,
         "running": running(sid), "record": load_record(sid),
+        "job_folder": str(CLAUDE_DIR / "jobs" / sid[:8]) if (CLAUDE_DIR / "jobs" / sid[:8]).is_dir() else None,
         "writes_inside": sorted(w for w in writes if inside(w, base)),
         "writes_outside": sorted(w for w in writes if not inside(w, base)),
         "reads_outside": sorted(r for r in reads if not inside(r, base)),
@@ -305,10 +306,50 @@ def plan(source):
     return report
 
 
+def move_sidecars(path, session_id):
+    """Everything beside the transcript that travels with a session: fork-session's sidecars plus,
+    for a background session, its job folder, which a background resume reads for its saved options."""
+    yield from sidecars(path, session_id)
+    yield "jobs", CLAUDE_DIR / "jobs" / session_id[:8]
+
+
+def sidecar_at(home, kind, session_id, default):
+    """Where a sidecar of this kind lives under another machine's home."""
+    if kind == "projects_subdir":
+        return default
+    return Path(home) / ".claude" / kind / (session_id[:8] if kind == "jobs" else session_id)
+
+
+def stop_here(session_id, wait=30):
+    """Close a background session on this machine with `claude stop`, only when it is idle."""
+    state = running(session_id)
+    if not state:
+        return
+    if state.get("kind") != "bg":
+        raise Refused("session {} is open here in a terminal; exit it (/exit) first".format(session_id[:8]))
+    if state.get("status") != "idle":
+        raise Refused("session {} is {} here; let it finish first".format(session_id[:8], state.get("status")))
+    done = subprocess.run(["claude", "stop", session_id[:8]], capture_output=True, text=True)
+    if done.returncode:
+        raise Refused("claude stop failed: {}".format((done.stderr or done.stdout).strip()))
+    deadline = time.monotonic() + wait
+    while running(session_id):
+        if time.monotonic() > deadline:
+            raise Refused("session still open here {}s after claude stop".format(wait))
+        time.sleep(1)
+
+
 def wait_closed(session_id, limit):
     """Block until the session is no longer open here: how a session moves itself."""
     deadline = time.monotonic() + limit
-    while running(session_id):
+    while True:
+        state = running(session_id)
+        if not state:
+            return
+        if state.get("kind") == "bg":
+            raise Refused("session {} is a background session: /exit only detaches from it, so it never "
+                          "closes on its own. Rerun with --stop (closes it here once idle); nothing moved"
+                          .format(session_id[:8]))
         if time.monotonic() > deadline:
             raise Refused("session {} still open after {}s; nothing moved".format(session_id[:8], limit))
         time.sleep(2)
@@ -330,11 +371,13 @@ def remote_facts(host):
     return lines[0]
 
 
-def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True):
+def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False):
     path = source_path(source)
     sid = path.stem
     if after_exit:
         wait_closed(sid, after_exit)
+    if stop:
+        stop_here(sid)
     if running(sid):
         raise Refused("session {} is open on this machine; exit it (/exit) first".format(sid[:8]))
     previous = load_record(sid)
@@ -402,11 +445,10 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     if local_root:
         sent["workspace"] = len(rsync("--backup", backup("workspace"), *excludes(), local_root + "/",
                                       "{}:{}/".format(host, remote_root)))
-    remote_sidecars = sidecars(Path(remote_project) / (sid + ".jsonl"), sid)
-    for (kind, src), (_, dst) in zip(sidecars(path, sid), remote_sidecars):
+    remote_sidecars = move_sidecars(Path(remote_project) / (sid + ".jsonl"), sid)
+    for (kind, src), (_, dst) in zip(move_sidecars(path, sid), remote_sidecars):
         if src.exists():
-            if kind != "projects_subdir":
-                dst = Path(home) / ".claude" / kind / sid
+            dst = sidecar_at(home, kind, sid, dst)
             sent[kind] = len(rsync("--mkpath", "--backup", backup(kind), str(src) + "/",
                                    "{}:{}/".format(host, dst)))
     staged = trip / (sid + ".jsonl")
@@ -666,10 +708,9 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         pulled["workspace"] = rsync("--backup", "--backup-dir=" + str(trip / "replaced" / "workspace"),
                                     *excludes(), "{}:{}/".format(host, record["workspace"]["remote"]),
                                     record["workspace"]["local"] + "/")
-    remote_sidecars = sidecars(Path(record["remote_transcript"]), sid)
-    for (kind, dst), (_, src) in zip(sidecars(local, sid), remote_sidecars):
-        if kind != "projects_subdir":
-            src = Path(record["remote_home"]) / ".claude" / kind / sid
+    remote_sidecars = move_sidecars(Path(record["remote_transcript"]), sid)
+    for (kind, dst), (_, src) in zip(move_sidecars(local, sid), remote_sidecars):
+        src = sidecar_at(record["remote_home"], kind, sid, src)
         if ssh(host, "test -d {} && echo yes".format(shlex.quote(str(src))), check=False).strip():
             pulled[kind] = rsync("--mkpath", "--backup", "--backup-dir=" + str(trip / "replaced" / kind),
                                  "{}:{}/".format(host, src), str(dst) + "/")
@@ -762,7 +803,9 @@ def main():
     p.add_argument("--no-start", action="store_true", help="Do not reopen it in the background on the host")
     p.add_argument("--no-window", action="store_true", help="Do not open a terminal on the host's desktop")
     p.add_argument("--after-exit", type=int, default=0, metavar="SECONDS",
-                   help="Wait up to SECONDS for the session to close here, then move it")
+                   help="Wait up to SECONDS for the session to close here, then move it (terminal sessions)")
+    p.add_argument("--stop", action="store_true",
+                   help="Close a background session here first (claude stop) if it is idle")
     p = sub.add_parser("start", help="Reopen an away session in the background on its host")
     p.add_argument("session")
     p.add_argument("--no-window", action="store_true", help="Do not open a terminal on the host's desktop")
@@ -789,7 +832,7 @@ def main():
         result = plan(sid)
     elif args.verb == "out":
         result = move_out(sid, args.host, args.workspace, args.to_dir, not args.no_start, args.after_exit,
-                          not args.no_window)
+                          not args.no_window, args.stop)
     elif args.verb == "start":
         result = start_away(sid, not args.no_window)
     elif args.verb == "back":

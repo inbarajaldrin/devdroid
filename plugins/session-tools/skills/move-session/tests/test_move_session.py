@@ -186,3 +186,33 @@ class NameTests(unittest.TestCase):
 
     def test_no_name_anywhere_adds_nothing(self):
         self.assertEqual(move.carry_name([rec(1)], "s3"), (None, [rec(1)]))
+
+
+class BackgroundSessionTests(unittest.TestCase):
+    def test_job_folder_is_a_sidecar_keyed_by_the_short_id(self):
+        kinds = dict(move.move_sidecars(Path("/x/p/abcdefgh-1111.jsonl"), "abcdefgh-1111"))
+        self.assertEqual(kinds["jobs"], move.CLAUDE_DIR / "jobs" / "abcdefgh")
+        self.assertEqual(move.sidecar_at("/home/r", "jobs", "abcdefgh-1111", None), Path("/home/r/.claude/jobs/abcdefgh"))
+        self.assertEqual(move.sidecar_at("/home/r", "tasks", "abcdefgh-1111", None), Path("/home/r/.claude/tasks/abcdefgh-1111"))
+        self.assertEqual(move.sidecar_at("/home/r", "projects_subdir", "abcdefgh-1111", "keep"), "keep")
+
+    def test_after_exit_refuses_a_background_session_at_once(self):
+        from unittest.mock import patch
+        with patch.object(move, "running", return_value={"pid": 1, "status": "idle", "kind": "bg"}):
+            with self.assertRaisesRegex(move.Refused, "background session.*--stop"):
+                move.wait_closed("abcdefgh-1111", 3600)
+
+    def test_stop_here_only_stops_an_idle_background_session(self):
+        from unittest.mock import patch
+        with patch.object(move, "running", return_value={"pid": 1, "status": "idle", "kind": "interactive"}):
+            with self.assertRaisesRegex(move.Refused, "in a terminal"):
+                move.stop_here("abcdefgh-1111")
+        with patch.object(move, "running", return_value={"pid": 1, "status": "busy", "kind": "bg"}):
+            with self.assertRaisesRegex(move.Refused, "let it finish"):
+                move.stop_here("abcdefgh-1111")
+        states = iter([{"pid": 1, "status": "idle", "kind": "bg"}, None])
+        with patch.object(move, "running", side_effect=lambda sid: next(states)), \
+             patch.object(move.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            move.stop_here("abcdefgh-1111")
+            self.assertEqual(run.call_args[0][0], ["claude", "stop", "abcdefgh"])
