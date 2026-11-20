@@ -274,8 +274,21 @@ def session_last_settings(session_id):
     return (json.loads(folders[-1]) if folders else None), (modes[-1].decode() if modes else None)
 
 
+def moved_away(session_id):
+    """The machine move-session sent this session to, while it is away; otherwise None."""
+    try:
+        record = json.loads((Path.home() / ".devdroid/move-session" / session_id / "record.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return record.get("host") if record.get("state") == "away" else None
+
+
 def reopen_session(args, session_id, row):
     """Bring a closed Claude session back in the background, with the access it last had."""
+    away = moved_away(session_id)
+    if away:
+        # A session moved to another machine runs there; reopening it here would make a second copy.
+        sys.exit(f"ERROR: SESSION_AWAY: {session_id[:8]} was moved to {away}; send it with --host {away}")
     import fcntl
     import re
     import time

@@ -433,3 +433,17 @@ def test_the_relay_counts_as_delivered_only_when_its_send_succeeded():
     assert ask.relay_outcome(0, "\n".join([use, bad]), "")[0] is False
     refused = ask.relay_outcome(0, asked, "")
     assert refused[0] is False and refused[1].startswith("RELAY_NOT_SENT") and "Which one" in refused[1]
+
+
+def test_a_session_moved_to_another_machine_is_never_reopened_here(tmp_path, monkeypatch):
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
+    (folder / "record.json").write_text(json.dumps({"state": "away", "host": "inspiron"}))
+    assert ask.moved_away("abc-uuid") == "inspiron"
+    try:
+        ask.reopen_session(SimpleNamespace(), "abc-uuid", None)
+        raise AssertionError("reopened an away session")
+    except SystemExit as error:
+        assert "SESSION_AWAY" in str(error) and "--host inspiron" in str(error)
+    (folder / "record.json").write_text(json.dumps({"state": "home", "host": "inspiron"}))
+    assert ask.moved_away("abc-uuid") is None
