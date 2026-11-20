@@ -1,0 +1,780 @@
+#!/usr/bin/env python3
+"""Move a Claude Code session to another machine over ssh, and bring it back.
+
+The session keeps its id on both machines. `out` sends the transcript (with its
+cwd remapped), its sidecars and, when asked, the workspace folder, then starts
+the session there as a Claude background session. `back` appends the lines the remote added to the
+local transcript and pulls sidecars and workspace. Every file either direction
+replaces is first copied into a backup folder; nothing is deleted.
+"""
+
+import argparse
+import copy
+import functools
+import getpass
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+from fnmatch import fnmatch
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fork-session" / "scripts"))
+from claude_fork import CLAUDE_DIR, project_key, read_records, sidecars, source_path  # noqa: E402
+
+LEDGER = Path.home() / ".devdroid" / "move-session"
+REMOTE_LEDGER = ".devdroid/move-session"  # relative to the remote home
+# Platform-built folders: rebuilt on the target, never carried either way.
+EXCLUDES = [".venv", "venv", "node_modules", "__pycache__", "*.pyc", ".pytest_cache", ".DS_Store"]
+WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+MAC_ONLY_TOOLS = ("mcp__claude-in-chrome", "mcp__plugin_fusion", "mcp__computer-use", "mcp__plugin_kicad")
+MAC_ONLY_COMMANDS = ("xcodebuild", "osascript", "open -a", "pbcopy", "pbpaste", "hdiutil",
+                     "security find-", "/Applications/", "mdfind", "bgshot.py", "mediahub-ctl")
+# Same code answers "is this session open?" locally and over ssh.
+RUNNING_PY = r'''
+import glob, json, os, sys
+for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+    try:
+        d = json.load(open(f))
+    except FileNotFoundError:
+        continue
+    except Exception:
+        print(json.dumps({"status": "unknown", "uncertain": f}))  # fail closed
+        break
+    if d.get("sessionId") == sys.argv[1]:
+        try:
+            os.kill(int(d["pid"]), 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            pass  # alive, owned by someone else
+        except (KeyError, ValueError):
+            print(json.dumps({"status": "unknown", "uncertain": f}))
+            break
+        print(json.dumps({"pid": d["pid"], "status": d.get("status"), "name": d.get("name")}))
+        break
+'''
+
+
+class Refused(Exception):
+    """A precondition or transfer failed; the message says whether anything changed."""
+
+
+# ---------- transport ----------
+
+def ssh(host, command, check=True, timeout=120, input=None):
+    done = subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], input=input,
+                          capture_output=True, text=True, timeout=timeout)
+    if check and done.returncode:
+        raise Refused("ssh {} failed ({}): {}".format(host, done.returncode, done.stderr.strip()))
+    return done.stdout
+
+
+@functools.lru_cache(maxsize=None)
+def rsync_binary():
+    """An rsync 3.2.3+ here (macOS's /usr/bin/rsync is openrsync, which lacks --mkpath and more)."""
+    for candidate in (shutil.which("rsync"), "/opt/homebrew/bin/rsync", "/usr/local/bin/rsync"):
+        if candidate and os.path.exists(candidate):
+            out = subprocess.run([candidate, "--version"], capture_output=True, text=True).stdout
+            found = re.search(r"rsync\s+version (\d+)\.(\d+)\.(\d+)", out)
+            if found and tuple(map(int, found.groups())) >= (3, 2, 3):
+                return candidate
+    raise Refused("needs rsync 3.2.3 or newer on this machine (brew install rsync); nothing changed")
+
+
+def rsync(*args):
+    done = subprocess.run([rsync_binary(), "-a", "--checksum", "--itemize-changes", *args], capture_output=True, text=True)
+    if done.returncode:
+        raise Refused("rsync failed ({}): {}".format(done.returncode, done.stderr.strip()))
+    return [line for line in done.stdout.splitlines() if line and not line.startswith(".d")]
+
+
+def running(session_id, host=None):
+    if host:
+        out = ssh(host, "python3 -c {} {}".format(shlex.quote(RUNNING_PY), session_id))
+    else:
+        out = subprocess.run([sys.executable, "-c", RUNNING_PY, session_id],
+                             capture_output=True, text=True, check=True).stdout
+    return json.loads(out) if out.strip() else None
+
+
+# ---------- transcript ----------
+
+def remap(records, src, dst):
+    """Rewrite each record's cwd from the src prefix to dst. Message text stays as written."""
+    out = copy.deepcopy(records)
+    for record in out:
+        cwd = record.get("cwd")
+        if cwd and (cwd == src or cwd.startswith(src + "/")):
+            record["cwd"] = dst + cwd[len(src):]
+    return out
+
+
+def extension(base, longer):
+    """Records `longer` adds after `base`; refuses unless base is an exact prefix."""
+    for i, record in enumerate(base):
+        if i >= len(longer) or longer[i] != record:
+            raise Refused("transcripts diverge at line {} (local {} lines, remote {}): the session "
+                          "was continued on both machines".format(i + 1, len(base), len(longer)))
+    return longer[len(base):]
+
+
+def graft(local, remote):
+    """Both sides continued after a shared start: the remote turns go first, then the local ones,
+    whose first records are re-linked from the shared start onto the last remote message."""
+    k = 0
+    while k < min(len(local), len(remote)) and local[k] == remote[k]:
+        k += 1
+    remote_tail, local_tail = remote[k:], copy.deepcopy(local[k:])
+    if not remote_tail:
+        return k, [], local_tail
+    leaf = next((r["uuid"] for r in reversed(remote_tail) if r.get("uuid") and not r.get("isSidechain")), None)
+    if not leaf:
+        raise Refused("the remote turns have no message to attach the local ones to")
+    own = {r["uuid"] for r in local_tail if r.get("uuid")}
+    for record in local_tail:
+        parent = record.get("parentUuid")
+        if parent and parent not in own and not record.get("isSidechain"):
+            record["parentUuid"] = leaf
+    return k, remote_tail, local_tail
+
+
+def dump(records):
+    return "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in records)
+
+
+def first_cwd(records):
+    cwd = next((r["cwd"] for r in records if r.get("cwd")), None)
+    if not cwd or not cwd.startswith("/"):
+        raise Refused("transcript has no absolute cwd")
+    return cwd
+
+
+def last_of(records, kind, key):
+    return next((r[key] for r in reversed(records) if r.get("type") == kind and r.get(key)), None)
+
+
+def permission_args(records):
+    mode = last_of(records, "permission-mode", "permissionMode")
+    if mode == "bypassPermissions":
+        return ["--dangerously-skip-permissions"]
+    return ["--permission-mode", mode] if mode and mode != "default" else []
+
+
+def title(records, session_id):
+    text = last_of(records, "custom-title", "customTitle") or last_of(records, "ai-title", "aiTitle") or ""
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()[:32].rstrip("-")
+    return session_id[:8] + ("-" + slug if slug else "")
+
+
+def tool_uses(records):
+    for record in records:
+        if record.get("isSidechain"):
+            continue
+        for block in (record.get("message") or {}).get("content") or []:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                yield block.get("name") or "", block.get("input") or {}
+
+
+# ---------- workspace ----------
+
+def git_root(path):
+    done = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def tree_size(root):
+    files = size = 0
+    for here, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if not any(fnmatch(d, pat) for pat in EXCLUDES)]
+        for name in names:
+            if not any(fnmatch(name, pat) for pat in EXCLUDES):
+                try:
+                    size += os.lstat(os.path.join(here, name)).st_size
+                    files += 1
+                except OSError:
+                    pass
+    return files, size
+
+
+def inside(path, root):
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def excludes():
+    return ["--exclude=" + pattern for pattern in EXCLUDES]
+
+
+# ---------- ledger ----------
+
+def ledger_path(session_id):
+    return LEDGER / session_id / "record.json"
+
+
+def load_record(session_id):
+    path = ledger_path(session_id)
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def save_record(record):
+    path = ledger_path(record["id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.chmod(0o700)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(record, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def stamp():
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
+# ---------- verbs ----------
+
+def plan(source):
+    path = source_path(source)
+    records = read_records(path)
+    sid, cwd = path.stem, first_cwd(records)
+    writes, reads, mac_only = set(), set(), []
+    shell = 0
+    for name, args in tool_uses(records):
+        shell += name == "Bash"
+        target = args.get("file_path") or args.get("notebook_path")
+        if target:
+            (writes if name in WRITE_TOOLS else reads).add(target)
+        elif name in ("Grep", "Glob") and args.get("path"):
+            reads.add(args["path"])
+        if name.startswith(MAC_ONLY_TOOLS):
+            mac_only.append(name)
+        command = args.get("command") or ""
+        mac_only += ["Bash: " + marker for marker in MAC_ONLY_COMMANDS if marker in command]
+    root = git_root(cwd) if os.path.isdir(cwd) else None
+    base = root or cwd
+    # Shell commands can write anywhere and cannot be parsed for it reliably, so
+    # they count as possible workspace edits; the deciding agent weighs the reason.
+    wrote = any(inside(w, base) for w in writes)
+    workspace = base if wrote or shell else None
+    report = {
+        "suggestion_reason": ("file edits inside" if wrote else "{} shell commands ran".format(shell)
+                              if shell else "no edits or shell commands"),
+        "shell_commands": shell,
+        "id": sid, "title": title(records, sid), "cwd": cwd, "git_root": root,
+        "transcript_lines": len(records), "transcript_bytes": path.stat().st_size,
+        "running": running(sid), "record": load_record(sid),
+        "writes_inside": sorted(w for w in writes if inside(w, base)),
+        "writes_outside": sorted(w for w in writes if not inside(w, base)),
+        "reads_outside": sorted(r for r in reads if not inside(r, base)),
+        "mac_only": sorted(set(mac_only)),
+        "suggested_workspace": workspace,
+    }
+    if workspace:
+        report["workspace_files"], report["workspace_bytes"] = tree_size(workspace)
+    return report
+
+
+def wait_closed(session_id, limit):
+    """Block until the session is no longer open here: how a session moves itself."""
+    deadline = time.monotonic() + limit
+    while running(session_id):
+        if time.monotonic() > deadline:
+            raise Refused("session {} still open after {}s; nothing moved".format(session_id[:8], limit))
+        time.sleep(2)
+
+
+def remote_facts(host):
+    """Remote home and tools; refuses before any transfer when a required one is missing."""
+    out = ssh(host, 'printf "%s\\n" "$HOME"; for t in rsync python3; do printf "%s=%s\\n" $t '
+                    '"$(command -v $t)"; done; printf "claude=%s\\n" "$(bash -lc "command -v claude")"')
+    lines = out.splitlines()
+    tools = dict(line.split("=", 1) for line in lines[1:] if "=" in line)
+    missing = [t for t in ("rsync", "python3", "claude") if not tools.get(t)]
+    version = ssh(host, "rsync --version | head -1", check=False)
+    found = re.search(r"version (\d+)\.(\d+)\.(\d+)", version)
+    if tools.get("rsync") and not (found and tuple(map(int, found.groups())) >= (3, 2, 3)):
+        missing.append("rsync 3.2.3+ (has {})".format(version.strip()))
+    if missing:
+        raise Refused("{} lacks {}; nothing moved".format(host, ", ".join(missing)))
+    return lines[0]
+
+
+def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True):
+    path = source_path(source)
+    sid = path.stem
+    if after_exit:
+        wait_closed(sid, after_exit)
+    if running(sid):
+        raise Refused("session {} is open on this machine; exit it (/exit) first".format(sid[:8]))
+    previous = load_record(sid)
+    if previous and previous["state"] == "away":
+        raise Refused("session is already on {} since {}".format(previous["host"], previous["moved_at"]))
+    if previous and previous["state"] == "sending" and previous["host"] != host:
+        raise Refused("a move to {} is unfinished; rerun it to that host".format(previous["host"]))
+    resuming = previous if previous and previous["state"] == "sending" else None
+    records = read_records(path)
+    cwd = first_cwd(records)
+    name = title(records, sid)
+    home = remote_facts(host)
+    if running(sid, host):
+        raise Refused("session is open on {}; exit it there first; nothing moved".format(host))
+    # A repeat trip to the same host returns to the same place, even if the default name changed.
+    last = previous if previous and previous["host"] == host else {}
+    if workspace:
+        local_root = str(Path(workspace).expanduser().resolve())
+        resolved_cwd = str(Path(cwd).resolve())
+        if not inside(resolved_cwd, local_root):
+            raise Refused("session cwd {} is not inside workspace {}".format(cwd, local_root))
+        local_home = str(Path.home())
+        same = (last.get("workspace") or {}).get("local") == local_root
+        remote_root = to_dir or (last["workspace"]["remote"] if same else
+                                 home + local_root[len(local_home):] if inside(local_root, local_home)
+                                 else home + "/moved-sessions/" + name)
+        remote_cwd = remote_root + resolved_cwd[len(local_root):]
+        if not (previous and previous.get("workspace", {}).get("remote") == remote_root):
+            taken = ssh(host, "test -d {0} && ls -A {0} | head -1".format(shlex.quote(remote_root)), check=False)
+            if taken.strip():
+                raise Refused("{}:{} already exists and is not empty; pass --to-dir".format(host, remote_root))
+    else:
+        local_root = remote_root = None
+        remote_cwd = to_dir or (last["remote_cwd"] if last and not last.get("workspace")
+                                else home + "/moved-sessions/" + name)
+    remote_project = "{}/.claude/projects/{}".format(home, project_key(remote_cwd))
+    trip = LEDGER / sid / ("out-" + stamp())
+    trip.mkdir(parents=True)
+
+    # A stale copy from an earlier trip may be extended, never replaced by something else.
+    existing = ssh(host, "ls {}/.claude/projects/*/{}.jsonl 2>/dev/null".format(home, sid), check=False).split()
+    if existing:
+        if existing != [remote_project + "/" + sid + ".jsonl"]:
+            raise Refused("{} already holds this session at {}".format(host, ", ".join(existing)))
+        rsync("{}:{}".format(host, existing[0]), str(trip / "remote-before.jsonl"))
+        extension(remap(read_records(trip / "remote-before.jsonl"), remote_cwd, cwd), records)
+
+    record = {"id": sid, "title": name, "state": "sending", "host": host, "moved_at": stamp(),
+              "local_transcript": str(path), "local_cwd": cwd, "local_lines": len(records),
+              "remote_transcript": "{}/{}.jsonl".format(remote_project, sid), "remote_cwd": remote_cwd,
+              "remote_home": home, "workspace": {"local": local_root, "remote": remote_root} if local_root else {},
+              "claude_args": permission_args(records),
+              "trips": (previous or {}).get("trips", []) + [trip.name]}
+    if resuming and (resuming["remote_cwd"], resuming["workspace"]) != (remote_cwd, record["workspace"]):
+        raise Refused("an unfinished move went to {}; rerun it with the same --workspace/--to-dir"
+                      .format(resuming["remote_cwd"]))
+    # Recorded before the first remote change, so a failed send can be finished by rerunning it.
+    save_record(record)
+
+    def backup(kind):
+        return "--backup-dir={}/{}/{}/replaced-{}/{}".format(home, REMOTE_LEDGER, sid, trip.name, kind)
+
+    ssh(host, "mkdir -p {} {}".format(shlex.quote(remote_project), shlex.quote(remote_cwd)))
+    sent = {}
+    if local_root:
+        sent["workspace"] = len(rsync("--backup", backup("workspace"), *excludes(), local_root + "/",
+                                      "{}:{}/".format(host, remote_root)))
+    remote_sidecars = sidecars(Path(remote_project) / (sid + ".jsonl"), sid)
+    for (kind, src), (_, dst) in zip(sidecars(path, sid), remote_sidecars):
+        if src.exists():
+            if kind != "projects_subdir":
+                dst = Path(home) / ".claude" / kind / sid
+            sent[kind] = len(rsync("--mkpath", "--backup", backup(kind), str(src) + "/",
+                                   "{}:{}/".format(host, dst)))
+    staged = trip / (sid + ".jsonl")
+    staged.write_text(dump(remap(records, cwd, remote_cwd)), encoding="utf-8")
+    staged.chmod(0o600)
+    rsync("--backup", backup("transcript"), str(staged), "{}:{}/".format(host, remote_project))
+    if running(sid) or len(read_records(path)) != len(records):
+        raise Refused("session was opened here during the move; the remote copy is behind. "
+                      "Exit it and rerun the same command")
+
+    record.update(state="away", sent=sent, home=home_note(record))
+    save_record(record)
+    remote_cmd = "cd {} && claude --resume {} {}".format(shlex.quote(remote_cwd), sid,
+                                                         " ".join(record["claude_args"])).strip()
+    record["resume"] = "ssh -t {} {}".format(host, shlex.quote(remote_cmd))
+    if not start:
+        record["started"] = "not started"
+    else:
+        try:
+            record["started"] = start_remote(record)
+            if window:
+                record["window"] = open_window(record)
+        except Refused as error:
+            record["started"] = "moved, but starting it failed: {}".format(error)
+    return record
+
+
+TRUST_PY = r"""
+import json, os, shutil, sys
+path, folder, backup = os.path.expanduser("~/.claude.json"), sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+entry = data.setdefault("projects", {}).setdefault(folder, {})
+if entry.get("hasTrustDialogAccepted"):
+    print("already trusted")
+    sys.exit(0)
+os.makedirs(os.path.dirname(backup), exist_ok=True)
+shutil.copy2(path, backup)
+entry["hasTrustDialogAccepted"] = True
+tmp = path + ".move-session.tmp"
+with open(tmp, "w") as stream:
+    json.dump(data, stream, indent=2)
+os.chmod(tmp, os.stat(path).st_mode & 0o777)
+os.replace(tmp, path)
+print("trusted; previous ~/.claude.json kept at " + backup)
+"""
+
+
+def trusted_here(folder):
+    """Whether Claude on this machine trusts the folder or a folder above it."""
+    try:
+        projects = json.loads((Path.home() / ".claude.json").read_text()).get("projects", {})
+    except (OSError, ValueError):
+        return False
+    path = Path(folder)
+    return any(projects.get(str(p), {}).get("hasTrustDialogAccepted") for p in [path] + list(path.parents))
+
+
+def carry_trust(record):
+    """Trust the remote folder only when the user already trusts its source folder here."""
+    source = (record["workspace"] or {}).get("local") or record["local_cwd"]
+    if not trusted_here(source):
+        raise Refused("{} is not trusted on this machine, so its copy is not trusted on {} either; "
+                      "run `claude` once in {} there and accept the prompt, then `start`"
+                      .format(source, record["host"], record["remote_cwd"]))
+    backup = "{}/{}/{}/claude.json.before-trust-{}".format(record["remote_home"], REMOTE_LEDGER,
+                                                          record["id"], stamp())
+    return ssh(record["host"], "python3 -c {} {} {}".format(
+        shlex.quote(TRUST_PY), shlex.quote(record["remote_cwd"]), shlex.quote(backup))).strip()
+
+
+# Opens a terminal on the remote user's desktop, borrowing the display settings of their desktop shell.
+WINDOW_PY = r"""
+import os, shutil, subprocess, sys
+shells = {"plasmashell", "gnome-shell", "xfce4-session", "cinnamon", "mate-session", "lxqt-session",
+          "kwin_x11", "kwin_wayland", "budgie-wm"}
+env = None
+for pid in os.listdir("/proc"):
+    try:
+        if not pid.isdigit() or os.stat("/proc/" + pid).st_uid != os.getuid():
+            continue
+        if open("/proc/%s/comm" % pid).read().strip() not in shells:
+            continue
+        raw = open("/proc/%s/environ" % pid, "rb").read().split(b"\0")
+    except OSError:
+        continue
+    env = dict(x.decode(errors="replace").split("=", 1) for x in raw if b"=" in x)
+    break
+if not env or not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+    print("no desktop session is logged in there")
+    sys.exit(0)
+keys = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+        "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
+run = dict(os.environ, **{k: env[k] for k in keys if k in env})
+desktop = run.get("XDG_CURRENT_DESKTOP", "").upper()
+own = ["konsole"] if "KDE" in desktop else ["gnome-terminal", "ptyxis"] if "GNOME" in desktop else []
+term = next((t for t in own + ["x-terminal-emulator", "konsole", "gnome-terminal", "xfce4-terminal", "xterm"]
+             if shutil.which(t)), None)
+if not term:
+    print("no terminal program there")
+    sys.exit(0)
+command = ["bash", "-lc", sys.argv[1]]
+argv = [term, "--"] + command if term in ("gnome-terminal", "ptyxis") else [term, "-e"] + command
+subprocess.Popen(argv, env=run, cwd=os.path.expanduser("~"), stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+print("opened {} on {}".format(term, run.get("DISPLAY") or run.get("WAYLAND_DISPLAY")))
+"""
+
+
+def open_window(record):
+    """A terminal on the remote desktop attached to the session; closing it only detaches."""
+    inner = 'claude attach {0} || read -p "claude attach {0} failed; press Enter to close"'.format(record["id"][:8])
+    return ssh(record["host"], "python3 -c {} {}".format(shlex.quote(WINDOW_PY), shlex.quote(inner))).strip()
+
+
+def remote_claude(host, cwd, *args, timeout=120):
+    return ssh(host, "cd {} && bash -lc {}".format(
+        shlex.quote(cwd), shlex.quote(" ".join(["claude"] + [shlex.quote(a) for a in args]))), timeout=timeout)
+
+
+def home_note(record):
+    """Tell the moved session, on its host, how to ask this machine to bring it home."""
+    try:
+        me = json.loads(subprocess.run(["tailscale", "status", "--self", "--json"], capture_output=True,
+                                       text=True, timeout=10).stdout)["Self"]["DNSName"].split(".")[0]  # MagicDNS short name, as ssh configs know it
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        me = os.uname().nodename
+    here = "{}@{}".format(getpass.getuser(), me)
+    remote_cmd = " ".join(shlex.quote(a) for a in ["python3", str(Path(__file__).resolve()), "back", record["id"],
+                                                     "--stop", "--after-idle", "900"])
+    note = {"id": record["id"], "home": here, "back": "ssh {} {}".format(here, shlex.quote(remote_cmd))}
+    path = "{}/{}/{}/home.json".format(record["remote_home"], REMOTE_LEDGER, record["id"])
+    ssh(record["host"], "mkdir -p {} && cat > {}".format(shlex.quote(str(Path(path).parent)), shlex.quote(path)),
+        input=json.dumps(note, indent=2) + "\n")
+    return note
+
+
+def start_remote(record):
+    """Reopen it as a Claude background session there: `claude agents` lists it, `claude attach` opens it."""
+    host, sid = record["host"], record["id"]
+    if running(sid, host):
+        return "already open on {}".format(host)
+    record["trust"] = carry_trust(record)
+    args = ["--bg", "--resume", sid]
+    # A session that already ran in the background there keeps its saved options; flags would start a copy.
+    if not ssh(host, "test -d ~/.claude/jobs/{} && echo yes".format(sid[:8]), check=False).strip():
+        args += record["claude_args"]
+    out = remote_claude(host, record["remote_cwd"], *args)
+    started = re.search(r"backgrounded \S+ ([0-9a-f]{8})", out)
+    if started and started[1] != sid[:8]:
+        remote_claude(host, record["remote_cwd"], "stop", started[1])
+        raise Refused("resuming started a copy ({}), which was stopped".format(started[1]))
+    deadline = time.monotonic() + 30
+    while not running(sid, host):
+        if time.monotonic() > deadline:
+            raise Refused("claude --bg returned but the session is not open: {}".format(out.strip()[-300:]))
+        time.sleep(1)
+    return "attach: ssh -t {} {}".format(host, shlex.quote("bash -lc 'claude attach {}'".format(sid[:8])))
+
+
+def stop_remote(record, wait=30):
+    """Close the remote session with `claude stop`, only when it is idle."""
+    host, sid = record["host"], record["id"]
+    state = running(sid, host)
+    if not state:
+        return
+    if state.get("status") != "idle":
+        raise Refused("session is {} on {}; let it finish first".format(state.get("status"), host))
+    remote_claude(host, record["remote_cwd"], "stop", sid[:8])
+    deadline = time.monotonic() + wait
+    while running(sid, host):
+        if time.monotonic() > deadline:
+            raise Refused("session still open on {} {}s after claude stop; exit it there".format(host, wait))
+        time.sleep(1)
+
+
+def commit_transcript(local, text):
+    """Replace the local transcript with text atomically; the caller keeps the old bytes."""
+    tmp = local.with_name("." + local.name + ".move-session.tmp")
+    with tmp.open("x", encoding="utf-8") as stream:
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    tmp.chmod(local.stat().st_mode & 0o777)
+    os.replace(str(tmp), str(local))
+
+
+def wait_idle(record, limit):
+    """Block until the remote session is idle (seen twice) or closed: how a moved session goes home."""
+    deadline, idle_seen = time.monotonic() + limit, 0
+    while True:
+        state = running(record["id"], record["host"])
+        idle_seen = idle_seen + 1 if not state or state.get("status") == "idle" else 0
+        if idle_seen >= 2:
+            return
+        if time.monotonic() > deadline:
+            raise Refused("session still busy on {} after {}s; nothing moved".format(record["host"], limit))
+        time.sleep(3)
+
+
+def open_home_window(record):
+    """A terminal on this machine's desktop with the session resumed in it."""
+    if not os.path.isdir(record["local_cwd"]):
+        return "not opened: {} no longer exists here; resume from another folder".format(record["local_cwd"])
+    command = "cd {} && claude --resume {} {}".format(shlex.quote(record["local_cwd"]), record["id"],
+                                                     " ".join(record["claude_args"])).strip()
+    if sys.platform == "darwin":
+        script = ('on run argv\ntell application "Terminal"\ndo script (item 1 of argv)\nactivate\n'
+                  'end tell\nend run')
+        done = subprocess.run(["osascript", "-", command], input=script, capture_output=True, text=True)
+        return "opened Terminal" if done.returncode == 0 else "Terminal failed: " + done.stderr.strip()
+    done = subprocess.run([sys.executable, "-c", WINDOW_PY, command], capture_output=True, text=True)
+    return done.stdout.strip() or done.stderr.strip()
+
+
+def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0, after_idle=0):
+    rsync_binary()
+    record = load_record(session_id)
+    if not record or record["state"] != "away":
+        raise Refused("no move record says {} is away".format(session_id))
+    host, sid = record["host"], record["id"]
+    if after_exit:
+        wait_closed(sid, after_exit)
+    if running(sid):
+        raise Refused("session is open on this machine too; exit it here first")
+    if after_idle:
+        wait_idle(record, after_idle)
+    if stop:
+        stop_remote(record)
+    elif running(sid, host):
+        raise Refused("session is still open on {}; exit it there or pass --stop".format(host))
+    trip = LEDGER / sid / ("back-" + stamp())
+    trip.mkdir(parents=True)
+    local = Path(record["local_transcript"])
+    before = local.read_text(encoding="utf-8")
+    (trip / "local-before.jsonl").write_text(before, encoding="utf-8")  # kept: the transcript as it was
+    rsync("{}:{}".format(host, record["remote_transcript"]), str(trip / "remote.jsonl"))
+    local_records = read_records(local)
+    remote_records = remap(read_records(trip / "remote.jsonl"), record["remote_cwd"], record["local_cwd"])
+    try:
+        tail = extension(local_records, remote_records)
+        text = before + ("" if not before or before.endswith("\n") else "\n") + dump(tail)
+        merged = {"appended": len(tail)}
+    except Refused as diverged:
+        if not keep_both:
+            raise Refused("{}. Nothing changed; --keep-both puts the remote turns first and this "
+                          "machine's after them".format(diverged))
+        k, remote_tail, local_tail = graft(local_records, remote_records)
+        lines = before.splitlines(keepends=True)
+        if len(lines) != len(local_records):
+            raise Refused("local transcript lines do not match its records; nothing changed")
+        shared = "".join(lines[:k])
+        text = shared + ("" if not shared or shared.endswith("\n") else "\n") + dump(remote_tail) + dump(local_tail)
+        merged = {"shared": k, "remote_turn_lines": len(remote_tail), "local_turn_lines": len(local_tail)}
+    pulled = {}
+    if record["workspace"]:
+        pulled["workspace"] = rsync("--backup", "--backup-dir=" + str(trip / "replaced" / "workspace"),
+                                    *excludes(), "{}:{}/".format(host, record["workspace"]["remote"]),
+                                    record["workspace"]["local"] + "/")
+    remote_sidecars = sidecars(Path(record["remote_transcript"]), sid)
+    for (kind, dst), (_, src) in zip(sidecars(local, sid), remote_sidecars):
+        if kind != "projects_subdir":
+            src = Path(record["remote_home"]) / ".claude" / kind / sid
+        if ssh(host, "test -d {} && echo yes".format(shlex.quote(str(src))), check=False).strip():
+            pulled[kind] = rsync("--mkpath", "--backup", "--backup-dir=" + str(trip / "replaced" / kind),
+                                 "{}:{}/".format(host, src), str(dst) + "/")
+    # Files are home; the transcript goes last, only if neither side touched it meanwhile.
+    if running(sid) or running(sid, host) or local.read_text(encoding="utf-8") != before:
+        raise Refused("session was opened during the return; files were pulled (replaced copies in {}), "
+                      "transcript unchanged. Exit it and rerun back".format(trip))
+    commit_transcript(local, text)
+    record.update(state="home", returned_at=stamp(), merged=merged, trips=record["trips"] + [trip.name])
+    save_record(record)
+    result = {"id": sid, "merged": merged, "backups": str(trip),
+              "pulled": {k: len(v) for k, v in pulled.items()},
+              "workspace_changes": pulled.get("workspace", [])[:40],
+              "resume": "cd {} && claude --resume {}".format(shlex.quote(record["local_cwd"]), sid)}
+    if window:
+        result["window"] = open_home_window(record)
+    return result
+
+
+def start_away(session_id, window=True):
+    record = load_record(session_id)
+    if not record or record["state"] != "away":
+        raise Refused("no move record says {} is away".format(session_id))
+    started = start_remote(record)
+    return {"id": record["id"], "started": started, "trust": record.get("trust"),
+            "window": open_window(record) if window else None}
+
+
+def check(session_id):
+    """Load the moved session on the remote in a throwaway fork and ask about its start."""
+    record = load_record(session_id)
+    if not record or record["state"] != "away":
+        raise Refused("no move record says {} is away".format(session_id))
+    ask = "Without using tools, quote the first eight words of the first message I sent in this conversation."
+    answer = ssh(record["host"], "cd {} && bash -lc {}".format(
+        shlex.quote(record["remote_cwd"]), shlex.quote("claude -p --resume {} --fork-session "
+                                                       "--no-session-persistence {}".format(
+                                                           record["id"], shlex.quote(ask)))), timeout=600)
+    first = next((r for r in read_records(Path(record["local_transcript"]))
+                  if r.get("type") == "user" and not r.get("isMeta")), {})
+    content = (first.get("message") or {}).get("content")
+    text = content if isinstance(content, str) else " ".join(
+        b.get("text", "") for b in content or [] if isinstance(b, dict))
+    return {"remote_answer": answer.strip(), "local_first_message": " ".join(text.split()[:12])}
+
+
+def detach_waiter(session_id, verb):
+    """Rerun this command in its own process session, so it outlives the session it waits for."""
+    log = LEDGER / session_id / (verb + "-waiter.log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as stream:
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + sys.argv[1:],
+                                 env=dict(os.environ, MOVE_SESSION_WAITER="1"), stdin=subprocess.DEVNULL,
+                                 stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+    return {"waiting": session_id, "verb": verb, "waiter_pid": child.pid, "log": str(log)}
+
+
+def resolve(arg):
+    """A full id, a transcript path, or a prefix matching exactly one session."""
+    if arg.endswith(".jsonl"):
+        return Path(arg).stem
+    ids = {p.parent.name for p in LEDGER.glob(arg + "*/record.json")}
+    ids |= {p.stem for p in (CLAUDE_DIR / "projects").glob("*/" + arg + "*.jsonl")}
+    if arg in ids:
+        return arg
+    if len(ids) != 1:
+        raise Refused("{} matches {} sessions; give more of the id".format(arg, len(ids)))
+    return ids.pop()
+
+
+def status():
+    rows = []
+    for path in sorted(LEDGER.glob("*/record.json")):
+        r = json.loads(path.read_text())
+        rows.append({"id": r["id"][:8], "title": r["title"], "state": r["state"], "host": r["host"],
+                     "workspace": bool(r["workspace"]), "since": r.get("returned_at") or r["moved_at"]})
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="verb", required=True)
+    p = sub.add_parser("plan", help="Report what moving this session would need; changes nothing")
+    p.add_argument("session")
+    p = sub.add_parser("out", help="Send the session (and optionally its workspace) to a host")
+    p.add_argument("session")
+    p.add_argument("--host", required=True)
+    p.add_argument("--workspace", help="Local folder to carry with it; must contain the session cwd")
+    p.add_argument("--to-dir", help="Remote folder for the workspace (or the cwd, without one)")
+    p.add_argument("--no-start", action="store_true", help="Do not reopen it in the background on the host")
+    p.add_argument("--no-window", action="store_true", help="Do not open a terminal on the host's desktop")
+    p.add_argument("--after-exit", type=int, default=0, metavar="SECONDS",
+                   help="Wait up to SECONDS for the session to close here, then move it")
+    p = sub.add_parser("start", help="Reopen an away session in the background on its host")
+    p.add_argument("session")
+    p.add_argument("--no-window", action="store_true", help="Do not open a terminal on the host's desktop")
+    p = sub.add_parser("back", help="Bring an away session home: append new turns, pull files")
+    p.add_argument("session")
+    p.add_argument("--stop", action="store_true", help="Close the remote session first (claude stop) if it is idle")
+    p.add_argument("--keep-both", action="store_true",
+                   help="If it was continued here too, put the remote turns first and this machine's after them")
+    p.add_argument("--no-window", action="store_true", help="Do not open a Terminal here with the session resumed")
+    p.add_argument("--after-exit", type=int, default=0, metavar="SECONDS",
+                   help="Detach; wait up to SECONDS for the session to close on this machine, then bring it home")
+    p.add_argument("--after-idle", type=int, default=0, metavar="SECONDS",
+                   help="Detach; wait up to SECONDS for the remote session to go idle, then bring it home "
+                        "(how a moved session asks to go home)")
+    p = sub.add_parser("check", help="Prove the away session loads on the host (one model call)")
+    p.add_argument("session")
+    sub.add_parser("status", help="List moved sessions")
+    args = parser.parse_args()
+    sid = resolve(args.session) if getattr(args, "session", None) else None
+    waits = getattr(args, "after_exit", 0) or getattr(args, "after_idle", 0)
+    if waits and not os.environ.get("MOVE_SESSION_WAITER"):
+        result = detach_waiter(sid, args.verb)
+    elif args.verb == "plan":
+        result = plan(sid)
+    elif args.verb == "out":
+        result = move_out(sid, args.host, args.workspace, args.to_dir, not args.no_start, args.after_exit,
+                          not args.no_window)
+    elif args.verb == "start":
+        result = start_away(sid, not args.no_window)
+    elif args.verb == "back":
+        result = move_back(sid, args.stop, args.keep_both, not args.no_window, args.after_exit, args.after_idle)
+    elif args.verb == "check":
+        result = check(sid)
+    else:
+        result = status()
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+        print("REFUSED: {}".format(error), file=sys.stderr)
+        sys.exit(1)

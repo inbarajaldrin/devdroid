@@ -1,6 +1,6 @@
 # session-tools
 
-Agents working together: message a running session, delegate work or ask for a review, search past sessions, fork one, and hand work over.
+Agents working together: message a running session, delegate work or ask for a review, search past sessions, fork one, move one to another machine, and hand work over.
 
 ## Install
 

@@ -8,7 +8,7 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 
 ```text
 /plugin marketplace add inbarajaldrin/devdroid
-/plugin install session-tools@devdroid    # /ask /browse-chat-history /fork-session /handoff /continue-from-handoff
+/plugin install session-tools@devdroid    # /ask /browse-chat-history /fork-session /move-session /handoff /continue-from-handoff
 /plugin install text@devdroid             # /text
 /plugin install sign-in@devdroid          # /sign-in
 /plugin install career@devdroid           # /jobs
@@ -41,6 +41,7 @@ codex plugin add utils@devdroid
 | `ask` | Message any Claude Code or Codex agent, across providers and your connected machines: dispatch work, review changes, get a second opinion |
 | `browse-chat-history` | Search past sessions, and trace who wrote a file and why |
 | `fork-session` | Branch a Claude Code or Codex session at any turn, leaving the original alone |
+| `move-session` | Move a Claude Code session, and its workspace when it needs one, to another machine over ssh, and bring it back with the new turns |
 | `handoff` | Write a note so a fresh agent can pick up the work |
 | `continue-from-handoff` | Resume from the latest handoff note |
 

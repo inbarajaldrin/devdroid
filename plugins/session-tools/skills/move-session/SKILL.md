@@ -1,0 +1,119 @@
+---
+name: move-session
+description: Move a Claude Code session to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on dual-a4500", "bring my sessions back", or asks which sessions are away.
+argument-hint: "<session id or 'all open'> [to <host>] | back <id> | status"
+---
+
+# Move Session
+
+Moves a Claude Code session to another machine and back, keeping the same session id on both.
+Everything runs from this machine (home), which needs rsync 3.2.3 or newer (`brew install rsync` on
+a Mac; the script finds it even when `/usr/bin/rsync`, Apple's older openrsync, is first on PATH).
+The remote needs ssh, rsync 3.2.3+, python3 and `claude`, which `out` checks before changing anything. A move ends with the session open on the remote as a Claude
+background session: `claude agents` there lists it, `claude attach <id8>` opens it in a terminal,
+and `/ask --host <host>` can message it. When someone is logged in to that machine's desktop, `out`
+also opens a terminal window there attached to the session (`window`); closing it only detaches.
+`--no-window` skips it; `start <id>` reopens the session and the window.
+
+```bash
+M="python3 <skill-dir>/scripts/move_session.py"
+$M plan <id>                                  # what this session needs; changes nothing
+$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start]
+$M start <id>                                 # reopen an away session in the background there
+$M check <id>                                 # prove it loads there (one model call)
+$M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S]  # bring it home
+$M status                                     # every moved session and where it is
+```
+
+Locate `<skill-dir>` from this loaded SKILL.md. Ids can be a unique prefix; an ambiguous one is
+refused. Output is JSON. `REFUSED:` on stderr with exit 1 says in its message whether anything
+changed. A send that failed partway leaves the session `sending` in `status`: rerun the same `out`
+command to finish it (a different host or folder is refused until then).
+
+## Decide per session
+
+Run `plan` for each session the user names (find ids with browse-chat-history, or read
+`~/.claude/sessions/*.json` for the open ones). A move carries only what that session needs:
+
+- **Transcript only** (no `--workspace`): the session talked, planned or reviewed; `plan` shows no
+  edits and no shell commands, or its work lives somewhere the remote already has. It gets an empty
+  folder at `~/moved-sessions/<id8-title>` on the remote.
+- **With workspace** (`--workspace <folder>`): the session edits files or runs commands in a folder
+  that must come along. `plan` suggests the git root (or cwd) when it saw edits or shell commands
+  there, with `suggestion_reason`. The folder must contain the session's cwd. It is copied with
+  rsync, `.git` and uncommitted work included, minus `.venv`, `node_modules`, `__pycache__`,
+  `.pytest_cache`, `*.pyc`, `.DS_Store`, which are rebuilt on the remote. A folder under your home
+  lands at the same home-relative path there; otherwise under `~/moved-sessions/`. `--to-dir` overrides.
+- Read `writes_outside` and `reads_outside`: files the session used outside the workspace that do
+  not travel. Read `mac_only`: tools and commands the remote cannot run (browser automation,
+  Fusion, Xcode, osascript). Tell the user what the session will lose before moving it.
+- Report the `workspace_bytes` and ask before moving a very large folder, or pick a narrower one.
+
+Put the decision for each session in one table for the user, then move them.
+
+## Out
+
+A session open on this machine is refused: ask the user to `/exit` it (or close its window) first,
+since a session left open here would carry on separately.
+
+To move the session you are running in, add `--after-exit SECONDS`: the command returns at once
+and leaves a detached waiter (log in `~/.devdroid/move-session/<id>/out-waiter.log`) that moves the
+session within seconds of it closing here. Then ask the user to `/exit`.
+
+Tell the user before they exit what will happen, since you will not be there to report it: a
+terminal window opens on the host's desktop attached to the session (or, with no one logged in
+there, `ssh -t <host> claude attach <id8>`; `claude agents` there lists it).
+
+`out` copies the workspace, the sidecars (subagent transcripts, `session-env`, `tasks`,
+`file-history`) and the transcript with each record's `cwd` rewritten to the remote folder; message
+text is left as written. It then reopens the session there with `claude --bg --resume <id>` and the
+permission mode it last used, waits until it is open, prints the attach command (`started`) and
+opens the desktop window. A repeat trip to the same host reuses the previous trip's folder.
+
+A background session needs a trusted folder. When the source folder (the workspace, or the cwd) or a
+folder above it is trusted on this machine, `out` marks the remote folder trusted in the remote
+`~/.claude.json`, keeping the previous file in `~/.devdroid/move-session/<id>/` there, and reports it
+as `trust`. Otherwise it moves the session but does not start it: `started` says how to trust the
+folder there, after which `start <id>` opens it. Tell the user when trust was carried over.
+
+Run `check` after a move when the user will not be attaching soon.
+
+## Back
+
+### When you are the moved session
+
+If `~/.devdroid/move-session/<your session id>/home.json` exists on the machine you run on, you were
+moved here. To go home when the user asks, run its `back` command (it ssh-es home and runs
+`back <id> --stop --after-idle 900` there, which returns at once), then end your turn: home waits
+until you are idle, closes you here, brings the session home and opens it in a Terminal there. The
+user needs no `/exit`. Do not write your own script for this.
+
+### From home
+
+`back` refuses while the session is open on either machine. `--stop` closes it on the remote with
+`claude stop`, only if it is idle. It keeps the local transcript as it was in `back-<time>/local-before.jsonl`, then:
+
+1. Fetches the remote transcript and appends the lines added there to the local one. If the session
+   was also continued here while away, it refuses and changes nothing, unless `--keep-both`: then the
+   transcript becomes the shared start, the remote turns, then this machine's turns re-linked onto
+   the last remote message, so a resume sees the whole story in that order. With the local copy
+   still open (the session that is asking), use `--keep-both --after-exit 86400` and have the user
+   `/exit`.
+2. Pulls the workspace and sidecars back, comparing contents rather than timestamps. Every local
+   file this replaces is copied first into `~/.devdroid/move-session/<id>/back-<time>/replaced/`.
+   Files deleted on the remote are not deleted here; list `workspace_changes` for the user.
+3. Writes the transcript last and atomically (old bytes plus the new records), only if the session
+   is still closed on both machines and the local file has not changed since step 1; otherwise it
+   refuses after the file pull and says so. Rerunning `back` is safe.
+
+It ends by opening a Terminal on this machine with the session resumed (`--no-window` skips it).
+The remote copies stay where they are. Sending the session out again later extends them.
+
+Report per session: where it went, what travelled, what it lost, and the attach command.
+
+## Not covered
+
+Codex sessions. A remote transcript whose earlier lines were rewritten rather than appended to is
+refused like a divergence (and `--keep-both` treats the rewrite as remote turns); both copies are
+kept in the trip folder for inspection. Merging a session continued on both machines (fork one side
+with fork-session instead). Sessions from other tools.
