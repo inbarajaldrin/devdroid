@@ -64,7 +64,7 @@ python3 $ASK --list [--host workstation]   # who is reachable here / on another 
 python3 $ASK --session "<name>" --prompt-file /tmp/ask-prompt-123.txt [--host workstation]
 ```
 
-Delivery is enqueue-and-drain: the receiver handles it at its next step and replies arrive in **your**
+A listed session that is not running is reopened in the background and receives the message (`--exact` alone delivers only to a running one). Delivery is enqueue-and-drain: the receiver handles it at its next step and replies arrive in **your**
 session as a cross-session message, not on stdout. `--session` takes a name, unique substring or
 8+ character sessionId prefix; `NAME@HOST` reaches a session on another machine (the same as
 `--host HOST`). For Codex, a partial name matches thread names only, and each send prints the
@@ -193,6 +193,7 @@ Codex outcomes record auth recovery separately; `code` and `turnId` describe the
 | `no unique session matches` | pick a name from the list the error prints |
 | `could not read the session roster` (with `--host`) | check `ssh <host> 'bash -lc "claude agents --json"'` |
 | `refusing to send an empty message` | shell quoting ate the text: use `--prompt-file` |
+| `RELAY_NOT_SENT` | the fallback relay did not send (an ambiguous name, or it asked a question): address the session by its full UUID or exact name |
 | relay delivery failed | receiver refuses inbound or its queue (50) is full: tell the user, don't loop |
 | Codex daemon did not come up | `codex app-server daemon version`, then `codex doctor` |
 | Codex thread `active` / `notLoaded` | `--steer` / `codex --remote unix:// resume <id>` to see it in a TUI |

@@ -347,20 +347,40 @@ def native_relay_send(target, message, host=None, timeout=180):
         "unavailable, print exactly SENDMESSAGE-UNAVAILABLE.\n"
         "BEGIN-" + boundary + "\n" + message + "\nEND-" + boundary
     )
+    flags = f"-p --model {RELAY_MODEL} --allowedTools 'SendMessage,ListAgents' --output-format stream-json --verbose"
     if host:
-        cmd = ["ssh", host,
-               f"bash -lc \"claude -p --model {RELAY_MODEL} --allowedTools 'SendMessage,ListAgents'\""]
+        cmd = ["ssh", host, f"bash -lc \"claude {flags}\""]
     else:
-        cmd = ["claude", "-p", "--model", RELAY_MODEL,
-               "--allowedTools", "SendMessage,ListAgents"]
+        cmd = ["claude", "-p", "--model", RELAY_MODEL, "--allowedTools", "SendMessage,ListAgents",
+               "--output-format", "stream-json", "--verbose"]
     try:
         proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError) as error:
         return False, f"relay failed to run: {error}"
-    body = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    if proc.returncode != 0 or "SENDMESSAGE-UNAVAILABLE" in body:
-        return False, body[-500:]
-    return True, body[-500:]
+    return relay_outcome(proc.returncode, proc.stdout or "", proc.stderr or "")
+
+
+def relay_outcome(code, stdout, stderr):
+    """Delivered only when the relay's SendMessage call succeeded; whatever else it said is the error."""
+    calls, sent, said = set(), False, ""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        for block in (event.get("message") or {}).get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") == "SendMessage":
+                calls.add(block.get("id"))
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls and not block.get("is_error"):
+                sent = True
+        if event.get("type") == "result":
+            said = str(event.get("result") or "")
+    if code == 0 and sent:
+        return True, "SendMessage succeeded"
+    detail = (said or stderr or stdout).strip()[-400:]
+    return False, f"RELAY_NOT_SENT: the relay did not send the message ({detail or 'no output'})"
 
 
 def native_envelope(text, sender_name):
@@ -776,11 +796,19 @@ def _main():
             exact = [moved]
     if args.ensure and len(named) > 1:
         sys.exit("ERROR: standing session name is ambiguous; use an exact UUID")
-    if args.ensure and not args.host:
-        known = exact[0] if len(exact) == 1 else (named[0] if named else None)
+    # A session that is listed but not running is reopened in the background and receives the message,
+    # so nobody has to open it by hand. --ensure also reopens an exact UUID that is no longer listed.
+    # --exact without --ensure keeps its contract: deliver only to a session that is running.
+    if not args.host and not args.inspect and (args.ensure or not args.exact):
+        known = exact[0] if len(exact) == 1 else (named[0] if len(named) == 1 else None)
         closed = (known or {}).get("sessionId") or (args.session if args.exact else None)
         if closed and not session_inbox(closed) and not _pid_alive((known or {}).get("pid")):
-            exact = [reopen_session(args, closed, known)]
+            try:
+                exact = [reopen_session(args, closed, known)]
+            except SystemExit as error:
+                if args.ensure:
+                    raise
+                print(f"[ask] could not reopen {closed[:8]} ({error}); trying the relay", file=sys.stderr)
     if args.exact and len(exact) != 1:
         sys.exit("ERROR: exact session UUID is not running")
     target = exact[0].get("name") if len(exact) == 1 else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))

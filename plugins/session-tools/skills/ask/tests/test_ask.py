@@ -272,6 +272,19 @@ class AskTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, self.assertRaisesRegex(SystemExit, "started a copy"):
             self._reopen(sid, row, copy, home)
 
+    def test_a_listed_session_that_is_not_running_is_reopened_without_ensure(self):
+        sid, row, _ = self._closed_session()
+        opened = {"name": "paper", "sessionId": sid, "messagingSocketPath": "/sock", "pid": os.getpid()}
+        with patch("sys.argv", ["ask.py", "--session", "paper", "--raw", "--message", "hi"]), \
+                patch.object(ask, "native_roster", return_value=[row]), \
+                patch.object(ask, "native_self_identity", return_value=None), \
+                patch.object(ask, "session_inbox", return_value=None), \
+                patch.object(ask, "reopen_session", return_value=opened) as reopen, \
+                patch.object(ask, "direct_socket_send", return_value=(True, "direct socket /sock")) as send:
+            ask.main()
+        reopen.assert_called_once()
+        send.assert_called_once()
+
     def test_exact_without_ensure_never_reopens(self):
         sid, row, _ = self._closed_session()
         with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--raw", "--message", "hi"]), \
@@ -409,3 +422,14 @@ def test_an_old_name_reaches_the_session_it_became(monkeypatch):
     renamed = {"sessionId": "x", "name": "lead", "formerNames": [{"name": "planner"}]}
     assert ask.renamed_session("planner", [renamed]) == renamed
     assert ask.renamed_session("nobody", [live]) is None
+
+
+def test_the_relay_counts_as_delivered_only_when_its_send_succeeded():
+    use = json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "SendMessage"}]}})
+    ok = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}})
+    bad = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True}]}})
+    asked = json.dumps({"type": "result", "result": "I did not pick one. Which one should receive it?"})
+    assert ask.relay_outcome(0, "\n".join([use, ok]), "")[0] is True
+    assert ask.relay_outcome(0, "\n".join([use, bad]), "")[0] is False
+    refused = ask.relay_outcome(0, asked, "")
+    assert refused[0] is False and refused[1].startswith("RELAY_NOT_SENT") and "Which one" in refused[1]
