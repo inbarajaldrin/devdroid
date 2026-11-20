@@ -436,6 +436,7 @@ class Engine {
       case 'respond-none': {
         // An agent may close a delivery that needs no answer (an echo, a thank-you); nothing is posted and the reason stays.
         const d = this.state.deliveries[req.deliveryId];
+        if (!d && this.config.linkedVia) return this.forward(this.config.linkedVia, req);
         insist(d, 'UNKNOWN_DELIVERY', 'Delivery is not known');
         insist(!d.responded, 'ALREADY_RESPONDED', 'This delivery already has a response');
         insist(typeof req.reason === 'string' && req.reason.trim().length >= 8, 'REASON_REQUIRED', 'Say why no answer is needed');
@@ -445,6 +446,13 @@ class Engine {
       }
       case 'respond': {
         const d = this.state.deliveries[req.deliveryId];
+        // A delivery that followed a session moved to this machine still belongs to the engine that made it:
+        // the agent's answer goes back there, with any attachment's bytes, since that engine cannot read this disk.
+        if (!d && this.config.linkedVia) {
+          let media = req.media;
+          if (media && !media.data) { insist(fs.statSync(media.source).size <= 24 * 1024 * 1024, 'MEDIA_SIZE', 'Send files over 24 MB from the machine that holds the WhatsApp link'); media = { ...media, data: fs.readFileSync(media.source).toString('base64') }; }
+          return this.forward(this.config.linkedVia, media ? { ...req, media } : req);
+        }
         if (d && ['failed','dispatching'].includes(d.status)) {
           if (d.target.kind === 'home') this.ask.remember?.(d.target,req.receipt || {},this.state.homes);
           d.status = d.mode === 'listen' ? 'context' : 'accepted'; d.receipt = {...req.receipt,status:'accepted',evidence:'agent-response'};

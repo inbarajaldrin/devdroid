@@ -253,3 +253,23 @@ test('a linked machine retries a relayed message whose receipt was lost, and the
   f=Object.values(engines.box.state.failures).at(-1);assert.equal(f.status,'retrying');assert.equal(sent.length,1);
   await engines.box.retry();assert.equal(engines.box.state.failures[f.id].status,'sent');assert.equal(sent.length,2,'sent once, on the retry');
 });
+test('a linked engine forwards respond for a delivery it does not hold to the machine it is linked through', async t => {
+  const dir=temp(t),rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[]});
+  const common={homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: '};
+  const wire=[];
+  const box=new Engine({config:{...common,host:'box',linkedVia:'mac'},rulesFile,stateFile:path.join(dir,'box.json'),
+    wa:proxy({host:'mac',directory:dir,send:async()=>({ok:true})}),
+    forward:async(host,req)=>{wire.push({host,req});return {ok:true,id:'answered-on-mac'};},
+    ask:{deliver:async()=>({status:'delivered'})}});
+  // A delivery the Mac engine made for a session that now runs on box: box never saw it.
+  assert.deepEqual(await box.request({cmd:'respond',deliveryId:'made-on-mac',message:'answer'}),{ok:true,id:'answered-on-mac'});
+  assert.deepEqual(wire[0],{host:'mac',req:{cmd:'respond',deliveryId:'made-on-mac',message:'answer'}});
+  const file=path.join(dir,'shot.png');fs.writeFileSync(file,'png-bytes');
+  await box.request({cmd:'respond',deliveryId:'made-on-mac',message:'with file',media:{kind:'image',source:file}});
+  assert.equal(wire[1].req.media.data,Buffer.from('png-bytes').toString('base64'));
+  assert.deepEqual(await box.request({cmd:'respond-none',deliveryId:'made-on-mac',reason:'nothing to answer here'}),{ok:true,id:'answered-on-mac'});
+  assert.equal(wire[2].req.cmd,'respond-none');
+  // Its own deliveries are still answered here, and an unknown one stays unknown on an unlinked engine.
+  const alone=new Engine({config:{...common,host:'mac'},rulesFile,stateFile:path.join(dir,'mac.json'),wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async()=>({key:{id:'x'}})},forward:async()=>assert.fail('home has no link'),ask:{deliver:async()=>({status:'delivered'})}});
+  await assert.rejects(alone.request({cmd:'respond',deliveryId:'nobody',message:'x'}),{code:'UNKNOWN_DELIVERY'});
+});
