@@ -172,6 +172,34 @@ def title(records, session_id):
     return session_id[:8] + ("-" + slug if slug else "")
 
 
+def session_name(session_id, records):
+    """The name `claude agents` last showed for the session: its registry entry, else its transcript.
+
+    A derived name (folder-xx) exists only in the registry, so it is what a move must carry."""
+    rows = []
+    for path in (CLAUDE_DIR / "sessions").glob("*.json"):
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if row.get("sessionId") == session_id and row.get("name"):
+            rows.append((row.get("updatedAt") or 0, row["name"]))
+    if rows:
+        return max(rows)[1]
+    return last_of(records, "agent-name", "agentName")
+
+
+def carry_name(records, session_id):
+    """Records to send: the transcript plus, when needed, the name a resume there should take.
+
+    Claude names a resumed session from its last agent-name record (tested 2026-11-20)."""
+    name = session_name(session_id, records)
+    out = list(records)
+    if name and last_of(records, "agent-name", "agentName") != name:
+        out.append({"type": "agent-name", "agentName": name, "sessionId": session_id})
+    return name, out
+
+
 def tool_uses(records):
     for record in records:
         if record.get("isSidechain"):
@@ -263,7 +291,7 @@ def plan(source):
         "suggestion_reason": ("file edits inside" if wrote else "{} shell commands ran".format(shell)
                               if shell else "no edits or shell commands"),
         "shell_commands": shell,
-        "id": sid, "title": title(records, sid), "cwd": cwd, "git_root": root,
+        "id": sid, "title": title(records, sid), "name": session_name(sid, records), "cwd": cwd, "git_root": root,
         "transcript_lines": len(records), "transcript_bytes": path.stat().st_size,
         "running": running(sid), "record": load_record(sid),
         "writes_inside": sorted(w for w in writes if inside(w, base)),
@@ -382,7 +410,8 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
             sent[kind] = len(rsync("--mkpath", "--backup", backup(kind), str(src) + "/",
                                    "{}:{}/".format(host, dst)))
     staged = trip / (sid + ".jsonl")
-    staged.write_text(dump(remap(records, cwd, remote_cwd)), encoding="utf-8")
+    record["name"], outgoing = carry_name(remap(records, cwd, remote_cwd), sid)
+    staged.write_text(dump(outgoing), encoding="utf-8")
     staged.chmod(0o600)
     rsync("--backup", backup("transcript"), str(staged), "{}:{}/".format(host, remote_project))
     if running(sid) or len(read_records(path)) != len(records):

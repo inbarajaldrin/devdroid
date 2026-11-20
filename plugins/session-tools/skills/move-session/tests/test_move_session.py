@@ -156,3 +156,33 @@ class RsyncTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NameTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.temp = tempfile.TemporaryDirectory()
+        self.saved = move.CLAUDE_DIR
+        move.CLAUDE_DIR = Path(self.temp.name)
+        (move.CLAUDE_DIR / "sessions").mkdir()
+
+    def tearDown(self):
+        move.CLAUDE_DIR = self.saved
+        self.temp.cleanup()
+
+    def test_registry_name_wins_and_travels_as_an_agent_name_record(self):
+        (move.CLAUDE_DIR / "sessions/1.json").write_text(json.dumps({"sessionId": "s1", "name": "devdroid-56", "updatedAt": 5}))
+        (move.CLAUDE_DIR / "sessions/2.json").write_text(json.dumps({"sessionId": "s1", "name": "devdroid-old", "updatedAt": 1}))
+        records = [rec(1), {"type": "agent-name", "agentName": "devdroid skills marketplace", "sessionId": "s1"}]
+        name, out = move.carry_name(records, "s1")
+        self.assertEqual(name, "devdroid-56")
+        self.assertEqual(out[-1], {"type": "agent-name", "agentName": "devdroid-56", "sessionId": "s1"})
+        self.assertEqual(len(records), 2)  # input untouched
+
+    def test_transcript_name_is_kept_without_a_duplicate_record(self):
+        records = [rec(1), {"type": "agent-name", "agentName": "Company context inquiry", "sessionId": "s2"}]
+        name, out = move.carry_name(records, "s2")
+        self.assertEqual((name, len(out)), ("Company context inquiry", 2))
+
+    def test_no_name_anywhere_adds_nothing(self):
+        self.assertEqual(move.carry_name([rec(1)], "s3"), (None, [rec(1)]))
