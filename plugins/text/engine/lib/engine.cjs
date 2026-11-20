@@ -532,7 +532,10 @@ class Engine {
       this.completePost(id,authorization);
       this.save(); return { ok: true, id };
     } catch (e) {
-      this.state.sent[id].status = transient(e) ? 'not-delivered' : 'uncertain'; this.save();
+      // The engine this machine relays through skips a message ID it already sent and refuses one it is unsure of,
+      // so a relay that lost its receipt is retried by itself with the same ID rather than held for an agent.
+      if (this.config.linkedVia && ['SSH_ACCEPTANCE_UNKNOWN', 'SSH_FAILED', 'SSH_PROTOCOL', 'SOCKET_TIMEOUT'].includes(e.code)) e.sameIdRetry = true;
+      this.state.sent[id].status = transient(e) && !e.sameIdRetry ? 'not-delivered' : 'uncertain'; this.save();
       e.code ||= e.notDelivered === true ? 'SEND_FAILED' : 'SEND_ACCEPTANCE_UNKNOWN';
       if (!recovery && !diagnostic && !context) {
         await this.fail({ kind: 'post', args: [chat,text,replyTo,media,target,authorization,id,approvalId], rule: this.rules().rules.find(r => r.chat === chat) }, e, text);

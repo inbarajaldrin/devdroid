@@ -234,3 +234,22 @@ test('SSH that never reached the other machine counts as not delivered and is re
   const refused=()=>{const c=new EventEmitter();c.stdout=new PassThrough();c.stderr=new PassThrough();c.stdin=new PassThrough();c.stdin.on('finish',()=>{c.stderr.write('remote engine crashed');c.emit('close',1);});return c;};
   await assert.rejects(remote('box',{cmd:'send'},refused),e=>e.code==='SSH_FAILED'&&!transient(e));
 });
+test('a linked machine retries a relayed message whose receipt was lost, and the far engine never sends it twice',async t=>{
+  const dir=temp(t),engines={},sent=[];
+  const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[]});
+  let mode='lost-receipt';
+  const network=async(host,req)=>{
+    if(mode==='lost-receipt'){mode='ok';await engines[host].request(req);throw Object.assign(new Error('SSH returned no acceptance receipt'),{code:'SSH_ACCEPTANCE_UNKNOWN'});}
+    if(mode==='never-arrived'){mode='ok';throw Object.assign(new Error('SSH returned no acceptance receipt'),{code:'SSH_ACCEPTANCE_UNKNOWN'});}
+    return engines[host].request(req);
+  };
+  for(const host of ['mac','box'])engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: ',...(host==='mac'?{proxyReceivers:['box']}:{linkedVia:'mac'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+    wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c,send:async(chat,text,options)=>{sent.push(options.id);return {key:{id:options.id}};}},ask:{deliver:async()=>({status:'delivered'})}});
+  const target={kind:'live',agent:'claude',id:'11111111-1111-4111-8111-111111111111',host:'box'};
+  await engines.box.request({cmd:'send',chat:'owner@lid',message:'one',target}).catch(()=>{});
+  let f=Object.values(engines.box.state.failures).at(-1);assert.equal(f.status,'retrying');assert.equal(sent.length,1);
+  await engines.box.retry();assert.equal(engines.box.state.failures[f.id].status,'sent');assert.equal(sent.length,1,'the far engine did not send it again');
+  mode='never-arrived';await engines.box.request({cmd:'send',chat:'owner@lid',message:'two',target}).catch(()=>{});
+  f=Object.values(engines.box.state.failures).at(-1);assert.equal(f.status,'retrying');assert.equal(sent.length,1);
+  await engines.box.retry();assert.equal(engines.box.state.failures[f.id].status,'sent');assert.equal(sent.length,2,'sent once, on the retry');
+});
