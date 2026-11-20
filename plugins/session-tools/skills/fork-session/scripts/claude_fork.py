@@ -28,6 +28,11 @@ REASK_REJECT_MSG = (
 )
 
 
+def project_key(cwd):
+    """Claude's project storage directory name for an absolute cwd."""
+    return re.sub(r"[^a-zA-Z0-9-]", "-", cwd)
+
+
 def read_records(path):
     with path.open(encoding="utf-8") as stream:
         return [json.loads(line) for line in stream]
@@ -139,6 +144,9 @@ def select_chain(records, cut_uuid=None, line=None):
 def pending_tools(records):
     pending = {}
     for record in records:
+        # Only conversation turns; records such as api-request-blob hold copies of earlier messages.
+        if record.get("type") not in ("user", "assistant"):
+            continue
         for block in content(record):
             if block.get("type") == "tool_use":
                 pending[block["id"]] = block
@@ -193,8 +201,7 @@ def fork_session(path, cut_uuid=None, line=None, reask_form=None, target_cwd=Non
         # Claude keys new projects by physical cwd (e.g. /var -> /private/var on
         # macOS). Keep source transcript cwd verbatim when no override is given.
         cwd = str(Path(target_cwd).resolve())
-    project = (CLAUDE_DIR / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", cwd)
-               if target_cwd else path.parent)
+    project = CLAUDE_DIR / "projects" / project_key(cwd) if target_cwd else path.parent
     new_id = str(uuid.uuid4())
     target = project / (new_id + ".jsonl")
     for record in selected:
