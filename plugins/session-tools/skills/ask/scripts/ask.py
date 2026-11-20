@@ -349,6 +349,62 @@ def session_compaction(session_id):
     return None
 
 
+def _write_json(file, data):
+    """Replace a JSON record atomically, keeping its permissions."""
+    fd, temporary = tempfile.mkstemp(dir=file.parent, prefix="." + file.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2)
+        os.chmod(temporary, file.stat().st_mode & 0o777)
+        os.replace(temporary, file)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def rename_session(session_id, name, home=None):
+    """Give a Claude session a user name, as /rename does, keeping its id.
+
+    The name lives in three records: the live registry (sessions/<pid>.json,
+    what `claude agents` shows), a background job's state (jobs/<id8>/state.json,
+    what a restart restores) and the transcript (custom-title and agent-name
+    entries, what resume and the session list read). Typing /rename into the
+    session itself cannot work: its inbox treats the text as a peer message."""
+    home = Path(home or Path.home()) / ".claude"
+    changed = {"live": False, "background": False, "transcripts": 0}
+    previous = None
+    for file in sorted((home / "sessions").glob("*.json")):
+        try:
+            record = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if record.get("sessionId") != session_id:
+            continue
+        previous = previous or record.get("name")
+        record.update(name=name, nameSource="user")
+        _write_json(file, record)
+        changed["live"] = True
+    for file in sorted((home / "jobs").glob("*/state.json")):
+        try:
+            record = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if session_id not in (record.get("sessionId"), record.get("resumeSessionId")):
+            continue
+        previous = previous or record.get("name")
+        record.update(name=name, nameSource="user")
+        _write_json(file, record)
+        changed["background"] = True
+    for file in sorted((home / "projects").glob("*/" + session_id + ".jsonl")):
+        with open(file, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"type": "custom-title", "customTitle": name, "sessionId": session_id}) + "\n")
+            stream.write(json.dumps({"type": "agent-name", "agentName": name, "sessionId": session_id}) + "\n")
+        changed["transcripts"] += 1
+    if not (changed["live"] or changed["background"] or changed["transcripts"]):
+        sys.exit("ERROR: no session record found for " + session_id)
+    return {"sessionId": session_id, "name": name, "previous": previous, **changed}
+
+
 def native_relay_send(target, message, host=None, timeout=180):
     """Deliver into a running session via a headless relay. Returns (ok, log)."""
     boundary = "RELAY-" + uuid.uuid4().hex
@@ -658,6 +714,36 @@ def claude_worker(args, body):
     print(json.dumps(record))
 
 
+def rename_name(p, args, body):
+    """--rename takes one Claude session and one line of name, and no message."""
+    if args.codex or body is not None or not args.session:
+        p.error("--rename needs --session naming a Claude session, and no message")
+    name = args.rename.strip()
+    if not name or len(name) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        sys.exit("ERROR: a session name is one line of 1 to 100 characters")
+    args.rename = name
+
+
+def rename_resolved(args, exact, named):
+    """Rename the session a delivery would reach here, after the same following of renames and moves."""
+    import re
+    known = exact[0] if len(exact) == 1 else (named[0] if len(named) == 1 else None)
+    if known is None and not args.exact:
+        found = native_match(args.session)
+        hits = [r for r in native_roster() or [] if found and r.get("name") == found]
+        known = hits[0] if len(hits) == 1 else None
+    sid = (known or {}).get("sessionId")
+    # A stopped session is renamed in its saved records, so it resumes under the new name.
+    if not sid and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", args.session, re.I):
+        sid = args.session.lower()
+    if not sid:
+        sys.exit(f"ERROR: no unique session matches {args.session!r}")
+    submitting()
+    result = rename_session(sid, args.rename)
+    outcome("accepted", "RENAMED", **result)
+    print(json.dumps(result))
+
+
 def read_body(args):
     """Message text from --message or --prompt-file; None when neither was given."""
     if args.message is not None and args.prompt_file:
@@ -702,6 +788,7 @@ def _main():
     p.add_argument("--queue", action="store_true", help="With --codex, leave active turns untouched; caller retains queued input")
     p.add_argument("--exact", action="store_true", help="Require an exact Claude session UUID")
     p.add_argument("--inspect", action="store_true", help="Describe a Claude session and its current continuation without delivering")
+    p.add_argument("--rename", metavar="NAME", help="Rename a Claude session (with --session), keeping its id; a background session keeps the name across restarts")
     p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
     p.add_argument("--model", default=None, help="With --codex, model override")
@@ -736,6 +823,8 @@ def _main():
         name, _, host = args.session.rpartition("@")
         if name and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", host):
             args.session, args.host = name, host
+    if args.rename is not None:
+        rename_name(p, args, body)
     if args.host:
         if args.self_target or args.whoami:
             sys.exit("ERROR: --self and --whoami refer to this machine; drop --host")
@@ -790,7 +879,7 @@ def _main():
         if not args.session:
             sys.exit("ERROR: --self needs to run inside a Claude Code session")
 
-    if not args.session or (body is None and not args.inspect):
+    if not args.session or (body is None and not args.inspect and args.rename is None):
         p.error("need --session (or --self) and --message/--prompt-file; or --whoami / --list")
 
     rows = native_roster()
@@ -827,6 +916,9 @@ def _main():
     # A session that is listed but not running is reopened in the background and receives the message,
     # so nobody has to open it by hand. --ensure also reopens an exact UUID that is no longer listed.
     # --exact without --ensure keeps its contract: deliver only to a session that is running.
+    if args.rename is not None:
+        rename_resolved(args, exact, named)
+        return
     if not args.host and not args.inspect and (args.ensure or not args.exact):
         known = exact[0] if len(exact) == 1 else (named[0] if len(named) == 1 else None)
         closed = (known or {}).get("sessionId") or (args.session if args.exact else None)

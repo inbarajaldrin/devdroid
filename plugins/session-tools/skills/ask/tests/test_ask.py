@@ -54,6 +54,57 @@ class AskTests(unittest.TestCase):
              patch.object(ask.subprocess,'run',return_value=SimpleNamespace(stdout='20 claude --fork-session --resume /project/old-id.jsonl')):
             self.assertEqual(ask.session_continuation('old-id',[live])['sessionId'],'new-id')
 
+    def test_rename_writes_live_restart_and_transcript_records_of_the_followed_session_only(self):
+        sid, other = '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)/'.claude'
+            for folder in ('sessions', 'jobs/22222222', 'jobs/33333333', 'projects/p'):
+                (root/folder).mkdir(parents=True)
+            (root/'sessions/10.json').write_text(json.dumps({'pid':10,'sessionId':sid,'name':'old','nameSource':'auto'}))
+            (root/'sessions/11.json').write_text(json.dumps({'pid':11,'sessionId':other,'name':'keep'}))
+            (root/'jobs/22222222/state.json').write_text(json.dumps({'sessionId':sid,'name':'old','nameSource':'auto','state':'idle'}))
+            (root/'jobs/33333333/state.json').write_text(json.dumps({'sessionId':other,'name':'keep'}))
+            (root/'projects/p'/(sid+'.jsonl')).write_text('{"type":"user"}\n')
+            parked = {'name':'old','sessionId':'parked-id','parkedJobId':'job'}
+            live = {'name':'old','sessionId':sid,'jobId':'job'}
+            from contextlib import redirect_stdout
+            import io
+            output = io.StringIO()
+            with patch.dict(os.environ, {'HOME':directory}), \
+                 patch('sys.argv', ['ask.py','--rename','  new name ','--session','parked-id','--exact']), \
+                 patch.object(ask, 'native_roster', return_value=[parked, live]), \
+                 patch.object(ask, '_local_session_files', return_value=[parked, live]), \
+                 patch.object(ask, 'direct_socket_send') as send, redirect_stdout(output):
+                ask.main()
+            send.assert_not_called()
+            result = json.loads(output.getvalue())
+            self.assertEqual((result['sessionId'], result['name'], result['previous']), (sid, 'new name', 'old'))
+            for record in (root/'sessions/10.json', root/'jobs/22222222/state.json'):
+                saved = json.loads(record.read_text())
+                self.assertEqual((saved['name'], saved['nameSource'], saved['sessionId']), ('new name', 'user', sid))
+            self.assertEqual(json.loads((root/'jobs/22222222/state.json').read_text())['state'], 'idle')
+            lines = [json.loads(l) for l in (root/'projects/p'/(sid+'.jsonl')).read_text().splitlines()]
+            self.assertEqual(lines[1:], [{'type':'custom-title','customTitle':'new name','sessionId':sid},
+                                         {'type':'agent-name','agentName':'new name','sessionId':sid}])
+            self.assertEqual(json.loads((root/'sessions/11.json').read_text())['name'], 'keep')
+            self.assertEqual(json.loads((root/'jobs/33333333/state.json').read_text())['name'], 'keep')
+
+    def test_rename_refuses_bad_names_codex_and_unknown_sessions(self):
+        for argv in (['--rename','two\nlines','--session','x'], ['--rename',' ','--session','x'], ['--rename','x'*101,'--session','x']):
+            with patch('sys.argv', ['ask.py', *argv]), patch.object(ask, 'native_roster', return_value=[]):
+                with self.assertRaises(SystemExit) as stop:
+                    ask.main()
+                self.assertIn('one line', str(stop.exception.code))
+        with patch('sys.argv', ['ask.py','--codex','--rename','x','--session','x']), self.assertRaises(SystemExit):
+            ask.main()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'HOME':directory}), \
+             patch('sys.argv', ['ask.py','--rename','x','--session','44444444-4444-4444-8444-444444444444','--exact']), \
+             patch.object(ask, 'native_roster', return_value=[]), patch.object(ask, '_local_session_files', return_value=[]), \
+             patch.object(ask.subprocess, 'run', return_value=SimpleNamespace(stdout='')):
+            with self.assertRaises(SystemExit) as stop:
+                ask.main()
+            self.assertIn('no session record', str(stop.exception.code))
+
     def test_inspect_reports_continuation_and_compaction_without_delivering(self):
         with tempfile.TemporaryDirectory() as directory:
             transcript = Path(directory)/'.claude/projects/project/new-id.jsonl'
@@ -474,3 +525,27 @@ def test_a_message_to_an_away_session_follows_it_to_its_host(tmp_path, monkeypat
     ask.main()
     assert json.loads(capsys.readouterr().out) == {"sessionId": "abc-uuid", "name": None, "host": "inspiron", "compactedAt": None}
     assert relayed == {}
+
+
+def test_a_rename_of_an_away_session_follows_it_to_its_host_and_writes_nothing_here(tmp_path, monkeypatch):
+    sid = "55555555-5555-4555-8555-555555555555"
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    folder = tmp_path / ".devdroid/move-session" / sid; folder.mkdir(parents=True)
+    (folder / "record.json").write_text(json.dumps({"state": "away", "host": "box"}))
+    transcript = tmp_path / ".claude/projects/p" / (sid + ".jsonl"); transcript.parent.mkdir(parents=True)
+    transcript.write_text('{"type":"user"}\n')
+    monkeypatch.setattr(ask, "native_roster", lambda host=None: [])
+    monkeypatch.setattr(ask, "session_inbox", lambda sid: None)
+    relayed = {}
+    def fake_remote(args, body):
+        relayed.update(host=args.host, rename=args.rename, argv=list(sys.argv), body=body); raise SystemExit(0)
+    monkeypatch.setattr(ask, "remote_ask", fake_remote)
+    monkeypatch.setattr(ask, "reopen_session", lambda *a: (_ for _ in ()).throw(AssertionError("reopened here")))
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--rename", "new name", "--session", sid, "--exact"])
+    try:
+        ask.main()
+    except SystemExit as error:
+        assert error.code == 0
+    assert relayed["host"] == "box" and relayed["rename"] == "new name" and relayed["body"] is None
+    assert "--exact" in relayed["argv"] and "--rename" in relayed["argv"]
+    assert transcript.read_text() == '{"type":"user"}\n'
