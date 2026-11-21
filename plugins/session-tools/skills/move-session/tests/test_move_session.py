@@ -186,3 +186,20 @@ class NameTests(unittest.TestCase):
 
     def test_no_name_anywhere_adds_nothing(self):
         self.assertEqual(move.carry_name([rec(1)], "s3"), (None, [rec(1)]))
+
+
+def test_the_carried_name_is_marked_as_chosen_on_the_host(tmp_path):
+    import json, subprocess, sys
+    home = tmp_path
+    (home / ".claude/jobs/abcd1234").mkdir(parents=True)
+    (home / ".claude/sessions").mkdir(parents=True)
+    sid = "abcd1234-0000-4000-8000-000000000000"
+    (home / ".claude/jobs/abcd1234/state.json").write_text(json.dumps({"sessionId": sid, "name": "a generated guess", "nameSource": "auto"}))
+    (home / ".claude/sessions/42.json").write_text(json.dumps({"sessionId": sid, "name": "a generated guess", "nameSource": "auto"}))
+    (home / ".claude/sessions/43.json").write_text(json.dumps({"sessionId": "other", "name": "keep", "nameSource": "auto"}))
+    script = move.PIN_NAME
+    subprocess.run([sys.executable, "-", sid, "Company context"], input=script, text=True, check=True, env={"HOME": str(home)})
+    for path in ("jobs/abcd1234/state.json", "sessions/42.json"):
+        row = json.loads((home / ".claude" / path).read_text())
+        assert (row["name"], row["nameSource"]) == ("Company context", "user")
+    assert json.loads((home / ".claude/sessions/43.json").read_text())["name"] == "keep"

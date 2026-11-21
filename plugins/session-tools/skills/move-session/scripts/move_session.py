@@ -564,7 +564,33 @@ def start_remote(record):
         if time.monotonic() > deadline:
             raise Refused("claude --bg returned but the session is not open: {}".format(out.strip()[-300:]))
         time.sleep(1)
+    pin_name(host, sid, record.get("name"))
     return "attach: ssh -t {} {}".format(host, shlex.quote("bash -lc 'claude attach {}'".format(sid[:8])))
+
+
+# Run on the host: mark the carried name as the person's own, in the background job state and the live
+# registry, as /rename does. Without this, Claude treats a name it read back from the transcript as its
+# own guess and replaces it with a generated one (seen 2026-11-20: a moved session renamed itself).
+PIN_NAME = r"""
+import json, pathlib, sys
+sid, name = sys.argv[1], sys.argv[2]
+home = pathlib.Path.home() / ".claude"
+files = [home / "jobs" / sid[:8] / "state.json"] + sorted((home / "sessions").glob("*.json"))
+for path in files:
+    try:
+        row = json.loads(path.read_text())
+    except (OSError, ValueError):
+        continue
+    if row.get("sessionId") == sid:
+        row.update(name=name, nameSource="user")
+        path.write_text(json.dumps(row))
+"""
+
+
+def pin_name(host, sid, name):
+    """Keep the session's name after the move, so Claude does not replace it with a generated one."""
+    if name:
+        ssh(host, "python3 - {} {}".format(shlex.quote(sid), shlex.quote(name)), check=False, input=PIN_NAME)
 
 
 def stop_remote(record, wait=30):
