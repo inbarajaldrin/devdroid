@@ -3,16 +3,22 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 function identity(target, env = process.env) {
-  if (target.name) return target.name;
-  if (target.kind === 'standing') return target.id;
+  if (target.kind === 'standing') return target.name || target.id;
+  // A Claude session's current name on this machine wins over a name saved earlier, so a rename shows at once.
   if (target.agent === 'claude') {
     const dir = path.join(env.HOME || os.homedir(), '.claude/sessions');
     try {
-      for (const file of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
-        const d = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-        if (d.sessionId === target.id || env.CLAUDE_CODE_MESSAGING_SOCKET && d.messagingSocketPath === env.CLAUDE_CODE_MESSAGING_SOCKET) return d.name || 'claude';
-      }
+      const rows = fs.readdirSync(dir).filter(n => n.endsWith('.json')).map(file => { try { return JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')); } catch { return {}; } });
+      const own = rows.find(d => d.sessionId === target.id);
+      if (own) return own.name || target.name || 'claude';
+      if (target.name) return target.name;
+      // A caller that knows only its own inbox socket is named by it.
+      const caller = env.CLAUDE_CODE_MESSAGING_SOCKET && rows.find(d => d.messagingSocketPath === env.CLAUDE_CODE_MESSAGING_SOCKET);
+      if (caller) return caller.name || 'claude';
     } catch { /* No registered readable name; exact return address remains intact. */ }
+    if (target.name) return target.name;
+  } else if (target.name) {
+    return target.name;
   } else if (target.id) {
     // Read the managed thread title without modifying its database.
     const db = env.TEXT_CODEX_STATE_DB || path.join(env.HOME || os.homedir(), '.codex/state_5.sqlite');

@@ -97,3 +97,12 @@ test("in a group of only the owner's own numbers, an agent's message carries its
   await f.e.request({cmd:'send',chat:'shared@g.us',message:'plan settled',target});
   assert.ok(!f.sends.at(-1).text.includes('lab-lead'),'a group with other people stays plain');
 });
+test("a renamed Claude session is stamped with its current name, not one saved before the rename",()=>{
+  const {identity}=require('../engine/lib/identity.cjs');
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'id-'));fs.mkdirSync(path.join(home,'.claude/sessions'),{recursive:true});
+  const id='77777777-7777-4777-8777-777777777777';
+  fs.writeFileSync(path.join(home,'.claude/sessions/1.json'),JSON.stringify({sessionId:id,name:'new name'}));
+  assert.equal(identity({kind:'live',agent:'claude',id,name:'old name'},{HOME:home}),'new name');
+  assert.equal(identity({kind:'live',agent:'claude',id:'88888888-8888-4888-8888-888888888888',name:'saved'},{HOME:home}),'saved');
+  fs.rmSync(home,{recursive:true,force:true});
+});
