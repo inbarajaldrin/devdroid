@@ -2220,7 +2220,8 @@ def cmd_search(args):
             print(line)
 
 
-REMOTE_CQ = "~/.claude/skills/browse-chat-history/scripts/cq.py"
+REMOTE_PATH = "skills/browse-chat-history/scripts/cq.py"
+REMOTE_CQ = "~/.claude/" + REMOTE_PATH
 
 
 def _run_remote_cq(host, argv, timeout=240, fallback_ok=False, capture=False):
@@ -2228,8 +2229,11 @@ def _run_remote_cq(host, argv, timeout=240, fallback_ok=False, capture=False):
     and stream the output. Returns the exit code, or None when the remote has
     no cq install and `fallback_ok` lets the caller fall back. With capture=True
     returns (exit code, stdout) instead of printing."""
-    remote = (f"f={REMOTE_CQ}; [ -f $f ] || exit 86; "
-              f"exec python3 $f {' '.join(shlex.quote(a) for a in argv)}")
+    # A plugin install keeps cq in the plugin cache (newest copy first); a loose skill keeps it in ~/.claude/skills.
+    remote = ("f=$(ls -t ~/.claude/plugins/cache/*/session-tools/*/" + REMOTE_PATH + " "
+              "~/.codex/plugins/cache/*/session-tools/*/" + REMOTE_PATH + " " + REMOTE_CQ + " 2>/dev/null | head -1); "
+              "[ -n \"$f\" ] || exit 86; "
+              f"exec python3 \"$f\" {' '.join(shlex.quote(a) for a in argv)}")
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -lc " + shlex.quote(remote)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -2238,7 +2242,7 @@ def _run_remote_cq(host, argv, timeout=240, fallback_ok=False, capture=False):
     if r.returncode == 86:
         if fallback_ok:
             return None
-        sys.exit(f"error: no cq install on {host} ({REMOTE_CQ} missing)")
+        sys.exit(f"error: no cq install on {host} (no session-tools plugin, and {REMOTE_CQ} missing)")
     if r.returncode == 255:
         if fallback_ok:
             print(f"# ssh {host} failed: {r.stderr.strip()[-200:]}", file=sys.stderr)
