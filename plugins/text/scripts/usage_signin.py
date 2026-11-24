@@ -108,6 +108,37 @@ def claude_email(folder):
         return None
 
 
+def claude_org(folder):
+    """The organization a Claude Code login belongs to (id, name): one email can hold several, like a
+    personal and a team plan under the same address."""
+    try:
+        account = json.loads((Path(folder) / ".claude.json").read_text()).get("oauthAccount") or {}
+        return (account.get("organizationUuid"), account.get("organizationName")) if isinstance(account, dict) else (None, None)
+    except (OSError, ValueError, AttributeError):
+        return (None, None)
+
+
+def codex_org(home):
+    """The ChatGPT account (workspace) a Codex login belongs to, from its saved account id."""
+    try:
+        tokens = json.loads((Path(home) / "auth.json").read_text()).get("tokens") or {}
+        org = tokens.get("account_id")
+        tokens.clear()
+        return (org, None) if isinstance(org, str) and org else (None, None)
+    except (OSError, ValueError, AttributeError):
+        return (None, None)
+
+
+def same_organization(provider, new, siblings):
+    """(the new login's organization name, the label of a sibling account already in that organization)."""
+    org_of = claude_org if provider == "claude" else codex_org
+    org, name = org_of(new)
+    for other in siblings:
+        if org and org_of(folder_of(other))[0] == org:
+            return name, other["label"]
+    return name, None
+
+
 def codex_email(home):
     """The account a Codex auth.json is signed in to: its id_token's email claim, decoded here and
     nowhere else. Nothing but the email leaves this function."""
@@ -321,7 +352,7 @@ def login_env(provider, folder):
     return env
 
 
-def sign_in(account, inbox, emit):
+def sign_in(account, inbox, emit, siblings=()):
     """One account's login, start to finish. Returns the `done` event (ok, account or reason)."""
     provider, label, email = account["provider"], account["label"], account["email"]
     folder = folder_of(account)
@@ -390,11 +421,17 @@ def sign_in(account, inbox, emit):
         if not same_email(got, email):
             return {"ok": False, "reason": f"that signed in {usage.mask_email(got)}, not {usage.mask_email(email)}, "
                                            "so it was discarded; the previous login is kept"}
+        # Two accounts may share an email (a personal and a team plan); a login landing in the same
+        # organization as its sibling means the wrong one was picked in the browser.
+        org_name, twin = same_organization(provider, new, siblings)
+        if twin:
+            return {"ok": False, "reason": f"that signed in to the same organization as '{twin}', so it was discarded; "
+                                           "sign in again and choose the other organization"}
         if provider == "claude":
             swap_folder(new, folder)
         else:
             swap_codex(new, folder)
-        return {"ok": True, "account": usage.mask_email(got)}
+        return {"ok": True, "account": usage.mask_email(got) + (f" · {org_name}" if org_name else "")}
     finally:
         if terminal:
             terminal.close()
@@ -486,7 +523,9 @@ def serve(argv=None):
                 emit({"event": "done", "index": index, "ok": False, "reason": refusal(account) if account else "no such account"})
                 continue
             try:
-                result = sign_in(account, inbox, emit)
+                siblings = [a for i, a in enumerate(data["accounts"]) if i != index and a.get("provider") == account.get("provider")
+                            and same_email(a.get("email"), account.get("email"))]
+                result = sign_in(account, inbox, emit, siblings)
             except Exception as error:  # noqa: BLE001 - one account's fault is that account's line
                 result = {"ok": False, "reason": f"the sign-in failed ({type(error).__name__}); the previous login is kept"}
             emit(dict(result, event="done", index=index))

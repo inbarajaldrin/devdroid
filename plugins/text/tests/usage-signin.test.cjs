@@ -308,3 +308,17 @@ test('sign-in: --add declares an account, and a refused code is asked for again 
   assert.ok(!result.stdout.includes('wrong code') && !result.stdout.includes('fixture-wrong-code'));
   assertQuiet(result, log());
 });
+test('two accounts with one email are told apart by organization', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-org-'));
+  const put = (name, org) => { fs.mkdirSync(path.join(dir, name)); fs.writeFileSync(path.join(dir, name, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'same.person@example.edu', organizationUuid: org, organizationName: org + ' plan' } })); };
+  put('team', 'org-a'); put('new-same', 'org-a'); put('new-other', 'org-b');
+  const script = `
+import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '../scripts'))})
+import usage_signin as u
+u.folder_of = lambda a: __import__('pathlib').Path(${JSON.stringify(dir)}) / a['label']
+sib = [{'provider': 'claude', 'label': 'team', 'email': 'same.person@example.edu'}]
+print(json.dumps([u.same_organization('claude', u.folder_of({'label': 'new-same'}), sib), u.same_organization('claude', u.folder_of({'label': 'new-other'}), sib)]))`;
+  const out = JSON.parse(require('node:child_process').execFileSync('python3', ['-c', script], { encoding: 'utf8' }));
+  assert.deepEqual(out, [['org-a plan', 'team'], ['org-b plan', null]]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
