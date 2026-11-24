@@ -307,3 +307,20 @@ test('owner /help in a chat only they read lists what they can do there, without
   for(const part of [/^AI: Desk: only you read devdroid here\./,/plan\/47 \(Claude on mac\)/,/\/rename/,/\/help, \/usage/,/Approvals:/])assert.match(shown.text,part);
   await f.owner('/help');assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/Approvals:/);
 });
+test('a chat with other people shows the AI under the label chosen for it, never a session name or id',async t=>{
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'});
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'hello all'});
+  assert.match(f.sends.at(-1).text,/^robo AI — hello all/);
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'from a session',target,style:'stamped',name:'plan/47'});
+  assert.equal(f.sends.at(-1).text,'robo AI — from a session');
+  const incoming=await f.receive();await f.engine.request({cmd:'respond',deliveryId:incoming.deliveryId,message:'an answer'});
+  assert.equal(f.sends.at(-1).text,'robo AI — an answer');
+  // The owner's own chat keeps the general prefix.
+  await f.engine.request({cmd:'send',chat:'me',message:'for you'});assert.match(f.sends.at(-1).text,/^AI: for you/);
+  const bundle=f.engine.rules();bundle.rules[0].aiName='bad\nname';
+  await assert.rejects(f.engine.request({cmd:'rules-set',bundle}),{code:'INVALID_AI_NAME'});
+  // Setup asks the label for every new chat with other people.
+  const next=f.engine.rules();next.rules.push({chat:'other@g.us',label:'Other',target,answerMode:'answer',triggers:{keywords:['@ai']}});
+  await assert.rejects(f.engine.request({cmd:'rules-set',bundle:next}),{code:'AI_NAME_REQUIRED'});
+  next.rules.at(-1).aiName='Other AI';assert.ok((await f.engine.request({cmd:'rules-set',bundle:next})).held);
+});

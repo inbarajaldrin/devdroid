@@ -28,7 +28,7 @@ function describeRuleChanges(changes,permissions,names){
   const lines=[];
   for(const {before,after} of changes){
     const name=(after||before).label||'This chat',rule=after||before;
-    if(!before){lines.push(`Connect ${name}: ${wake(rule)} goes to ${agent(rule.target)}${rule.answerMode?`, in ${rule.answerMode} mode`:''}.`);
+    if(!before){lines.push(`Connect ${name}: ${wake(rule)} goes to ${agent(rule.target)}${rule.answerMode?`, in ${rule.answerMode} mode`:''}${rule.aiName?`; the AI there is called "${rule.aiName}"`:''}.`);
       for(const [word,target] of Object.entries(rule.named||{}))lines.push(`@${word} in ${name} goes to ${agent(target)}.`);
       if(rule.allow?.length)lines.push(`${name}: ${rule.allow.length} other address${rule.allow.length===1?'':'es'} can wake it.`);continue;}
     if(!after){lines.push(`Disconnect ${name}.`);continue;}
@@ -46,8 +46,9 @@ function describeRuleChanges(changes,permissions,names){
       if(digest(was)===digest(now))continue;
       lines.push(now?`${name}: @${word} goes to ${agent(now)}${was?` instead of ${agent(was)}`:''}.`:`${name}: @${word} is removed.`);}
     if(before.answerMode!==after.answerMode)lines.push(`${name}: mode changes from ${before.answerMode||'private'} to ${after.answerMode||'private'}.`);
+    if(before.aiName!==after.aiName)lines.push(after.aiName?`${name}: the AI's messages there start with "${after.aiName}".`:`${name}: the AI's messages there use the general prefix.`);
     for(const field of new Set([...Object.keys(before),...Object.keys(after)])){
-      if(['chat','target','triggers','named','answerMode'].includes(field)||digest(before[field])===digest(after[field]))continue;
+      if(['chat','target','triggers','named','answerMode','aiName'].includes(field)||digest(before[field])===digest(after[field]))continue;
       lines.push(`${name}: ${field} changes from ${words(before[field])} to ${words(after[field])}.`);}
   }
   if(digest(permissions.before)!==digest(permissions.after))lines.push(`Permissions change from ${words(permissions.before)} to ${words(permissions.after)}.`);
@@ -204,6 +205,9 @@ class Engine {
     if (f.chat) return f.chat;
     try { const held = JSON.parse(fs.readFileSync(f.file, 'utf8')); return held.operation?.args?.[0] || held.message?.chat || null; } catch { return null; }
   }
+  // A chat with other people names its AI with the label the owner chose for that chat, never a session's name or id.
+  // The owner's own spaces keep the general prefix, so their notices never depend on readable rules.
+  aiName(chat) { return this.ownerSpace(chat) ? undefined : this.rules().rules.find(r => r.chat === chat)?.aiName?.trim() || undefined; }
   label(chat) { return this.rules().rules.find(r => r.chat === chat)?.label || (chat === this.config.ownerChat ? 'your own chat' : 'a WhatsApp chat'); }
   canonical(chat, aliases = []) {
     const all = new Set([chat, ...(aliases || []), this.state.aliases[chat]].filter(Boolean));
@@ -386,6 +390,9 @@ class Engine {
         const before = this.rules();
         const chats = [...new Set([...before.rules, ...bundle.rules].map(r => r.chat))];
         const changes = chats.map(chat => ({ chat, before: before.rules.find(r => r.chat === chat) || null, after: bundle.rules.find(r => r.chat === chat) || null })).filter(change => digest(change.before) !== digest(change.after));
+        // Setup asks what the AI is called in every chat with other people; a rule saved without it would show the general prefix there.
+        const unnamed=changes.find(c=>c.after && !c.before && c.chat!==this.config.ownerChat && c.chat!==this.config.noticeChat && !c.after.private && !c.after.aiName);
+        insist(!unnamed,'AI_NAME_REQUIRED','Ask the owner what the AI is called in '+(unnamed?.after.label||'this chat')+' and save it as aiName');
         const risk=changes.filter(c=>c.after && c.chat!==this.config.ownerChat && !c.after.private).map(c=>{
           const t=c.after.target,name=c.after.label||'This chat',level=ACCESS[t.permissions?.sandbox||t.permissions?.permissionMode];
           return t.kind==='home'?`${name} has other people in it. Its agent is a fresh agent with ${level||'access set by its saved choice'}.`:`${name} has other people in it, and it goes to your existing session, which can have full access and holds your private work. A fresh agent with its own role keeps that work out of reach.`;
@@ -416,7 +423,7 @@ class Engine {
         insist(rule?.answerMode !== 'draft', 'DRAFT_MODE', 'This chat is in draft mode; only the owner releases its drafts');
         insist((this.permission(d.chat,'send') ?? this.config.defaultSend) === 'allow', 'CONFIRM_REQUIRED', 'Sending to this chat is not allowed yet');
         const media = d.mediaRef ? read(d.mediaRef, null) : null;
-        const result = await this.post(d.chat, this.format(d.message, d.style, d.target), d.replyTo, media, d.target, { kind: 'saved-permission', itemId: d.id });
+        const result = await this.post(d.chat, this.format(d.message, d.style, d.target, undefined, undefined, d.chat), d.replyTo, media, d.target, { kind: 'saved-permission', itemId: d.id });
         d.status = 'sent'; this.save(); return result;
       }
       case 'draft-revise': {
@@ -493,14 +500,15 @@ class Engine {
         const style = req.style || rule?.style || (own && target ? 'stamped' : 'plain');
         insist(String(req.message || '').trim() || req.media, 'MESSAGE_REQUIRED', 'A message needs text or an attachment');
         if(!personal && permission!=='allow')return this.hold({chat,target,style,replyTo:req.replyTo,rule,own:false},req.message,req.media);
-        return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined), req.replyTo, req.media, target, { kind: 'explicit-send' });
+        return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined, chat), req.replyTo, req.media, target, { kind: 'explicit-send' });
       }
       default: insist(false, 'UNKNOWN_COMMAND', 'Unknown engine command ' + req.cmd);
     }
   }
-  format(text, style, target, name, about) {
+  format(text, style, target, name, about, chat) {
     insist(typeof text === 'string', 'MESSAGE_REQUIRED', 'Expected message text');
     insist(['plain','stamped'].includes(style), 'INVALID_STYLE', 'Expected plain or stamped');
+    if (chat && this.aiName(chat)) style = 'plain';
     // An attachment sent on its own goes without a caption or header.
     if (!text.trim()) return '';
     if (style === 'plain') return text.startsWith(this.config.aiPrefix) ? text : this.config.aiPrefix + text;
@@ -514,6 +522,8 @@ class Engine {
   }
   async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false) {
     insist(this.ownerSpace(chat) || authorization, 'CONFIRM_REQUIRED', 'No confirmed authority to send to this chat');
+    const aiName = this.aiName(chat);
+    if (aiName && typeof text === 'string' && text.startsWith(this.config.aiPrefix)) text = aiName + ' — ' + text.slice(this.config.aiPrefix.length);
     const id = messageId || await this.messageId();
     insist(/^[A-F0-9]{16,64}$/.test(id), 'MESSAGE_ID', 'Invalid message ID');
     if (this.state.sent[id]?.status === 'sent') return { ok: true, id };
@@ -821,7 +831,7 @@ class Engine {
       insist(digest(this.rules().rules.find(r => r.chat === draft.chat)) === digest(draft.rule), 'RULE_CHANGED', 'Rule changed since this draft was prepared');
       draft.status = 'sending'; this.save();
       const media = draft.mediaRef ? read(draft.mediaRef, null) : null;
-      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: approvalId, itemId:draft.id });
+      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target, undefined, undefined, draft.chat), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: approvalId, itemId:draft.id });
       draft.status = 'sent'; if (draft.deliveryId) this.state.deliveries[draft.deliveryId].responseReceipt = result;
       if (draft.mediaRef) fs.rmSync(draft.mediaRef, { force: true }); this.save(); return result;
     }
@@ -1119,7 +1129,7 @@ class Engine {
   }
   // The owner's /rename: the addressed Claude session takes the new name on its own machine, keeping its id.
   async rename(m, decision) {
-    const say = (text, target, name) => this.post(m.chat, target && decision.style === 'stamped' ? this.format(text, 'stamped', target, name) : this.config.aiPrefix + text, m.id, null, target || null, { kind: 'owner-request' });
+    const say = (text, target, name) => this.post(m.chat, target && decision.style === 'stamped' ? this.format(text, 'stamped', target, name, undefined, m.chat) : this.config.aiPrefix + text, m.id, null, target || null, { kind: 'owner-request' });
     const { target, name } = decision;
     if (!target) return say('Say which session: swipe-reply to its message with /rename new name, or write @name /rename new name.');
     if (!name) return say('Give the new name: /rename new name.');
@@ -1168,7 +1178,7 @@ class Engine {
     insist(answerRule(this.rules().rules.find(r => r.chat === d.chat)) === answerRule(d.rule), 'RULE_CHANGED', 'Rule changed since intake');
     insist(d.own || !d.rule?.expiresAt || Date.parse(d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before the response');
     // A chat command's script is not an agent, so its output carries no agent's name or id.
-    const formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target);
+    const formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target, undefined, undefined, d.chat);
     d.responded = true; this.save();
     if(d.mode==='listen'){
       insist(d.replyRequested,'CONTEXT_ONLY','Wait for the owner to request a private answer');

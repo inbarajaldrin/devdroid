@@ -63,6 +63,8 @@ their own allow lists, defaulting to owner only. List both phone and LID when ne
 they identify one person, not two invitations. Expiry disables other people's access,
 never the owner's messages or stamped replies.
 
+aiName (optional, up to 40 characters) is the label the chat's messages start with in place of the general prefix; setup asks for it for every chat with other people.
+
 answerMode is required for a shared chat, including a chat where no outsider is
 currently allowed. Ask the user to choose answer, draft, listen or tell-me. A private
 group can omit it. The saved chat mode applies to owner requests too; draft stays held, listen answers only privately when asked, and tell-me only notifies. A confirmed answer

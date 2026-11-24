@@ -19,6 +19,7 @@ target once on WhatsApp. Recommend draft when that target also holds private own
 The rule says what wakes the agent, who may ask, and what it may do.
 When a chat includes other people, ask which answer mode to use, with a recommendation;
 the user chooses. There is no default. The chat’s saved mode applies whoever speaks, including the owner.
+Also ask what the AI is called in that chat (`aiName`, e.g. a short label); its messages there carry that label, never the session's name or id.
 Keep a chat’s saved behaviour until the user asks to change it.
 
 A draft or change waits for the user. When they are at the screen where the engine runs, a window
