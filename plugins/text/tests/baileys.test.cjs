@@ -210,3 +210,18 @@ test('a ✅ reaction goes on the exact message, and its echo is not input', asyn
   assert.deepEqual(f.sends.at(-1).content, { react: { text: '✅', key } });
   assert.equal(normalize({ key: { ...key, id: 'ECHO1' }, message: { reactionMessage: { key, text: '✅' } } }, []).text, '');
 });
+test('WhatsApp actions pass through by name: forwarding a recent message, older history, and plain JSON answers', async t => {
+  const f = await fixture(t);
+  await assert.rejects(f.wa.act('noSuchMethod', []), { code: 'UNKNOWN_ACTION' });
+  f.handlers['messages.upsert']({ messages: [{ key: { remoteJid: 'project@g.us', id: 'SEEN1', participant: 'friend@lid' }, message: { conversation: 'forward me' } }] });
+  await f.wa.act('sendMessage', ['owner@lid', { forward: { remoteJid: 'project@g.us', id: 'SEEN1' } }, { messageId: 'D3D0' + '1'.repeat(28) }]);
+  assert.equal(f.sends.at(-1).content.forward.message.conversation, 'forward me');assert.equal(f.sends.at(-1).options.messageId, 'D3D0' + '1'.repeat(28));
+  await assert.rejects(f.wa.act('sendMessage', ['owner@lid', { forward: { remoteJid: 'project@g.us', id: 'NEVER' } }]), { code: 'FORWARD_UNKNOWN' });
+  f.sock.groupInviteCode = async () => 'CODE123';f.sock.profilePictureUrl = async () => ({ thumb: Buffer.from('ab') });
+  assert.equal(await f.wa.act('groupInviteCode', ['project@g.us']), 'CODE123');
+  assert.deepEqual(await f.wa.act('profilePictureUrl', ['friend@lid']), { thumb: Buffer.from('ab').toString('base64') });
+  f.deps.proto = { HistorySync: { HistorySyncType: { ON_DEMAND: 6 } } };
+  f.sock.fetchMessageHistory = async (count, key) => { queueMicrotask(() => f.handlers['messaging-history.set']({ syncType: 6, messages: [{ key: { remoteJid: key.remoteJid, id: 'OLD1', participant: 'friend@lid' }, messageTimestamp: 5, message: { conversation: 'from last year' } }] })); };
+  const history = await f.wa.act('fetchMessageHistory', [10, { remoteJid: 'project@g.us', id: 'SEEN1', fromMe: false }, 1000]);
+  assert.deepEqual(history.messages.map(m => [m.id, m.text]), [['OLD1', 'from last year']]);
+});

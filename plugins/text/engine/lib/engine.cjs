@@ -326,6 +326,7 @@ class Engine {
         sent.status = 'deleted'; sent.deletedAt = this.now(); this.save();
         return { ok: true, deleted: req.id };
       }
+      case 'act': return this.act(req);
       case 'mark-read': {
         const key = req.key || {};
         insist(typeof key.id === 'string' && /^[A-Za-z0-9]{8,64}$/.test(key.id) && /@(g\.us|s\.whatsapp\.net|lid)$/.test(key.remoteJid || ''), 'INVALID_REQUEST', 'Name the received message to mark read');
@@ -754,7 +755,7 @@ class Engine {
     insist(preview.length < 60000, 'PROPOSAL_TOO_LARGE', 'Split this change so the full confirmation fits in one message');
     insist(Object.values(this.state.proposals).filter(p => p.status === 'held' || p.pending?.length).length < 100, 'PROPOSAL_CAPACITY', 'Resolve existing proposals or pending peer updates first');
     const id = randomUUID(); this.state.proposals[id] = { id, type, data, status: 'held', ts: this.now() }; this.save();
-    const choices = type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : type === 'number' ? [["Don't send", 'discard'], ["Agent's number", 'agent'], ['Your number', 'own']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
+    const choices = type === 'act' ? [["Don't allow", 'discard'], ['Allow', 'confirm']] : type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : type === 'number' ? [["Don't send", 'discard'], ["Agent's number", 'agent'], ['Your number', 'own']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
     const where = await this.offer(this.state.proposals[id], preview, choices, () => this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id));
     return { ok: true, proposalId: id, held: true, asking: where };
   }
@@ -857,6 +858,14 @@ class Engine {
       if (draft.confirmWords) this.state.approvedWords[digest(draft.message.trim())] = this.now();
       draft.status = 'sent'; if (draft.deliveryId) this.state.deliveries[draft.deliveryId].responseReceipt = result;
       if (draft.mediaRef) fs.rmSync(draft.mediaRef, { force: true }); this.save(); return result;
+    }
+    if (proposal.type === 'act') {
+      insist(verb === 'confirm', 'CONFIRM_REQUIRED', 'Say confirm to allow this WhatsApp action');
+      item.status = 'sending'; this.save();
+      try { const result = await this.perform(proposal.data.action, proposal.data.args, proposal.data.text);
+        if (proposal.data.text) this.state.approvedWords[digest(proposal.data.text)] = this.now();
+        item.status = 'sent'; this.save(); return { ok: true, result }; }
+      catch (e) { item.status = 'failed'; item.error = { code: e.code || 'ACTION_FAILED', message: e.message }; this.save(); await this.notice({}, 'The WhatsApp action you allowed failed (' + (e.code || 'ACTION_FAILED') + '): ' + e.message); throw e; }
     }
     if (proposal.type === 'number') {
       insist(['agent','own'].includes(verb), 'CONFIRM_REQUIRED', 'Say agent or own to choose which number speaks to this person');
@@ -996,6 +1005,33 @@ class Engine {
     if (key.fromMe) { insist(this.wa.react, 'UNSUPPORTED', 'This transport cannot react'); return this.wa.react(key, '✅'); }
     insist(this.wa.markRead, 'UNSUPPORTED', 'This transport cannot send read ticks');
     return this.wa.markRead({ ...key, fromMe: false });
+  }
+  // WhatsApp's own actions, passed through. The only fixed part is the boundary in actions.cjs: reads and the
+  // owner's own view need nothing; sending follows the chat's send permission and the owner's "send this?" for words
+  // they did not write; anything that affects other people or cannot be undone waits for the owner's explicit word.
+  async act(req) {
+    if (this.config.linkedVia) return this.forward(this.config.linkedVia, req);
+    const args = req.args || [], { need, words, chat, text } = require('./actions.cjs').classify(req.action, args);
+    insist(this.wa.act, 'UNSUPPORTED', 'This transport cannot pass WhatsApp actions through');
+    const where = chat ? this.label(chat) : 'WhatsApp';
+    let ask = need === 'word';
+    if (need === 'send' && !this.ownerSpace(chat)) {
+      const mode = this.rules().rules.find(r => r.chat === chat)?.answerMode, permission = this.permission(chat, 'send') ?? this.config.defaultSend;
+      insist(!['listen','tell-me'].includes(mode), 'CONTEXT_ONLY', 'This chat does not allow outward replies');
+      insist(permission !== 'deny', 'CONFIRM_REQUIRED', 'The user has disabled proactive sends to this chat');
+      ask = mode === 'draft' || permission !== 'allow' || !!text && this.confirmWords(chat, text, 'none');
+    }
+    if (!ask) return { ok: true, result: await this.perform(req.action, args, text) };
+    const shown = JSON.stringify(args, (k, v) => typeof v === 'string' && v.length > 300 ? v.slice(0, 300) + '…' : v).slice(0, 1500);
+    return this.propose('act', { action: req.action, args, text }, 'An agent asks to ' + words + ' in ' + where + (text ? ':\n' + text : '') + '\n\n' + req.action + ' ' + shown, 'confirm');
+  }
+  async perform(action, args, text) {
+    if (action !== 'sendMessage') return this.wa.act(action, args);
+    // A message sent this way carries an engine ID, so its echo is never taken as input.
+    const id = await this.messageId(), chat = args[0];
+    this.state.sent[id] = { id, chat, text: String(text || '').slice(0, 20000), ts: this.now(), status: 'sending', kind: 'action' }; this.save();
+    try { const result = await this.wa.act(action, [chat, args[1], { ...(args[2] || {}), messageId: id }]); this.state.sent[id].status = 'sent'; this.save(); return result; }
+    catch (e) { this.state.sent[id].status = 'failed'; this.save(); throw e; }
   }
   accountDirectory(account) {
     const own = path.dirname(this.stateFile), base = /\/accounts\/[^/]+$/.test(own) ? path.dirname(path.dirname(own)) : own;

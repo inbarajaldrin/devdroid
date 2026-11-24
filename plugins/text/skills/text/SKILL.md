@@ -42,6 +42,7 @@ or two (prefer two); with two, which account sends as the agent, which one the u
 private group made with `group-create`, saved as `noticeChat`, so nothing lands in the user's own chat; made by the agent doing this setup, it listens to that agent, which hears of every held message and fixes it without being asked; offer it the /usage and /list commands, set up as the operations reference says); which chats and wake words; whether and how
 to speak to other people; which machines and accounts to link. On Linux, ask whether
 the engine should keep running after logout and save the choice.
+Other WhatsApp actions (groups, reactions, edits, polls, history, profile, Status) go through `act`; the engine asks the user when one needs their word.
 Agents talk to each other through /ask; WhatsApp is where the user sees and joins in.
 
 The [operations reference](references/operations.md) gives the commands and setup.

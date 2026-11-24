@@ -392,3 +392,39 @@ test('with two numbers, the owner chooses once per person which number speaks to
   await owner('confirm '+change.proposalId);await send('friend@lid','now from the agent');assert.equal(sends.main.at(-1).chat,'friend@lid');
   await assert.rejects(main.request({cmd:'rules-set',bundle:{...bundle,speakers:{'friend':'us'}}}),{code:'INVALID_SPEAKER'});
 });
+test('WhatsApp actions pass through; only the boundary is fixed: reads and the owner\'s own view are free, sends follow send permission, the rest waits for the owner\'s word',async t=>{
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'}),acted=[];f.wa.act=async(action,args)=>{acted.push([action,args]);return {done:action};};
+  const act=(action,...args)=>f.engine.request({cmd:'act',action,args});
+  assert.deepEqual((await act('groupMetadata','group@g.us')).result,{done:'groupMetadata'});
+  await act('chatModify',{archive:true,lastMessages:[]},'group@g.us');await act('sendPresenceUpdate','composing','group@g.us');await act('onWhatsApp','15550000000');
+  assert.equal(acted.length,4);
+  // Affects other people: the owner's explicit word first.
+  const notices=f.sends.length,remove=await act('groupParticipantsUpdate','group@g.us',['someone@lid'],'remove');
+  assert.ok(remove.held);assert.equal(acted.length,4);assert.equal(f.sends.length,notices+1);assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/change group members in Jobs/);
+  await f.owner('confirm '+remove.proposalId);assert.deepEqual(acted.at(-1),['groupParticipantsUpdate',['group@g.us',['someone@lid'],'remove']]);
+  for(const [action,...args] of [['groupLeave','group@g.us'],['groupRevokeInvite','group@g.us'],['updateBlockStatus','friend@lid','block'],['sendMessage','group@g.us',{delete:{remoteJid:'group@g.us',id:'ABC',fromMe:false}}],['sendMessage','status@broadcast',{text:'status words'}],['sendMessage','group@g.us',{disappearingMessagesInChat:86400}]])
+    assert.ok((await act(action,...args)).held,action);
+  assert.equal(acted.length,5);
+  // Sending follows the chat's permission; a reaction carries no words and goes now.
+  await act('sendMessage','group@g.us',{react:{text:'👍',key:{remoteJid:'group@g.us',id:'XYZ'}}});assert.equal(acted.at(-1)[0],'sendMessage');
+  const id=acted.at(-1)[1][2].messageId;assert.equal(f.engine.state.sent[id].status,'sent');
+  assert.equal((await f.engine.receive({id,chat:'group@g.us',fromMe:true,text:'@ai echo'})).ignored,'echo');
+  // Words the agent wrote wait for "send this?"; once allowed they go.
+  const poll=await act('sendMessage','group@g.us',{poll:{name:'Lunch where?',values:['here','there'],selectableCount:1}});assert.ok(poll.held);
+  await f.owner('confirm '+poll.proposalId);assert.equal(acted.at(-1)[1][1].poll.name,'Lunch where?');
+  write(f.rulesFile,{...f.engine.rules(),permissions:{'group@g.us':{send:'deny'}}});
+  await assert.rejects(act('sendMessage','group@g.us',{react:{text:'👍',key:{remoteJid:'group@g.us',id:'XYZ'}}}),{code:'CONFIRM_REQUIRED'});
+  // The owner's own chat is theirs.
+  const before=acted.length;await act('sendMessage','owner@lid',{location:{degreesLatitude:1,degreesLongitude:2}});assert.equal(acted.length,before+1);
+  await assert.rejects(act('logout'),{code:'UNKNOWN_ACTION'});await assert.rejects(act('sendMessage','group@g.us',{text:'a',poll:{name:'b'}}),{code:'UNKNOWN_ACTION'});
+  await assert.rejects(act('sendMessage','not a chat',{text:'a'}),{code:'INVALID_REQUEST'});
+});
+test('every open action is a real method of the pinned Baileys socket',()=>{
+  const {ACTIONS}=require('../engine/lib/actions.cjs'),dir=path.join(path.dirname(require.resolve(path.join(process.env.TEXT_BAILEYS_PACKAGE,'package.json'))),'lib','Socket');
+  const source=fs.readdirSync(dir).filter(n=>n.endsWith('.js')).map(n=>fs.readFileSync(path.join(dir,n),'utf8')).join('\n');
+  for(const name of Object.keys(ACTIONS))assert.ok(new RegExp('(?:const '+name+' = |\\b'+name+': )').test(source),name);
+});
+test('a linked machine passes WhatsApp actions to the engine that holds the link',async t=>{
+  const f=fixture(t),forwarded=[];f.config.linkedVia='box';f.engine.forward=async(host,req)=>{forwarded.push([host,req]);return {ok:true,held:true};};
+  await f.engine.request({cmd:'act',action:'groupLeave',args:['group@g.us']});assert.deepEqual(forwarded,[['box',{cmd:'act',action:'groupLeave',args:['group@g.us']}]]);
+});

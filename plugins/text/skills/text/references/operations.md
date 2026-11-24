@@ -68,6 +68,7 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | respond-none | deliveryId, reason | closes a delivery that needs no answer; nothing is posted, the reason is kept |
 | unsend | chat, id, confirmed | deletes a message this engine sent, for everyone, within about two days; cannot be undone, so pass `confirmed` only with the owner's explicit word for that message |
 | group-leave | chat, confirmed, removeEveryone? | leaves a group; with `removeEveryone` (needs admin) first removes every other member, which ends the group. Refused while a rule or the notice chat uses it. Cannot be undone: pass `confirmed` only with the owner's explicit word for that group |
+| act | action, args | any WhatsApp action by its Baileys name, arguments as Baileys takes them (see below) |
 | index / find / resolve / members / roster | query or chat | discovery |
 | rules-get | none | saved bundle and revision |
 | rules-set | bundle | exact private diff; one WhatsApp confirmation per change |
@@ -82,6 +83,20 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | failure-notices | none | announce unresolved, unannounced failures privately |
 | listening | none | retained context and private reply handles |
 | publication-status | id | persisted status and whether the call remains in flight |
+
+`act` opens WhatsApp's own actions instead of fixed commands: group members (add, remove,
+promote, demote), subject, description, settings, invite links, leaving, joining by invite and
+join requests; reactions, edits (`{"text":..,"edit":KEY}`), deleting others' messages as admin,
+forwarding a recent message (`{"forward":KEY}`), polls, locations, contact cards, stickers and voice
+notes (files as `{"url":PATH}`); older history (`fetchMessageHistory` returns the messages);
+checking numbers (`onWhatsApp`); typing (`sendPresenceUpdate`); pin, mute, archive and star;
+blocking; profile name, photo and About; disappearing messages; and Status posts (`sendMessage` to
+`status@broadcast`). For example `{"cmd":"act","action":"groupUpdateSubject","args":["GROUP@g.us","New name"]}`.
+The one fixed part is the boundary in `engine/lib/actions.cjs`: reads and the owner's own view need
+nothing; sending follows the chat's send permission, and words the owner did not write wait for their
+"send this?"; anything that affects other people or cannot be undone waits for the owner's explicit word
+(a window at the screen, WhatsApp when away), and the receipt says `held` until then. An action not in
+that table is refused.
 
 Receipts have `ok`, an ID or a typed `code` and `error`. Held failures include
 `held:true` and `failureId`, including when the CLI exits 1. JSON media contains
