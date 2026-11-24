@@ -174,7 +174,6 @@ export async function enroll(file,name,site,{check:observe=check}={}){
 export const handoffOwner=(file,name,a,site)=>({file:canonical(file),account:name,site,machine:a.machine.id,profile:canonical(a.bridge.profileDir),port:a.bridge.port});
 export const signInFile=(file,name,a,site,root=HOME)=>path.join(root,'sign-ins',crypto.createHash('sha256').update(JSON.stringify(handoffOwner(file,name,a,site))).digest('hex')+'.json');
 export async function updateHandoff(file,generation,change){return stateLocked(file,()=>{const s=read(file);if(s.generation!==generation)return null;const next=change(s);if(next)atomicJSON(file,next);return next;});}
-export async function parkHandoff(stateFile,start,a,park=launch){return stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===start.generation&&a.bridge.offscreen)await park(start.file,start.account,'park');});}
 export async function window(file,name,a,site,dependencies={}) {
   drivable(a);insist(local(a.machine),'WRONG_MACHINE','Sign-in window must open on its holding machine');
   const d={root:HOME,guard:privateHolder,verify,execute:oc,worker,notify:scheduleNotification,...dependencies};await d.guard(a.machine);
@@ -199,9 +198,9 @@ export async function window(file,name,a,site,dependencies={}) {
     const current=await updateHandoff(stateFile,state.generation,s=>({...s,pid:child.pid,workerStart:s.workerStart||processStart(child.pid),status:s.status==='opening'?'waiting-for-user':s.status}));
     insist(current,'HANDOFF_CHANGED','A different hand-off replaced this request');
     return {account:name,site:key,status:current.status,session:current.session,generation:current.generation,keeperPid:child.pid};
-  }catch(e){await updateHandoff(stateFile,state.generation,s=>['completed','cancelled'].includes(s.status)?s:{...s,status:'attention-required',code:s.code||e.code||'KEEPER_START_FAILED'});try{await parkHandoff(stateFile,state,a);}finally{await d.notify(stateFile,state.generation);}throw e;}
+  }catch(e){await updateHandoff(stateFile,state.generation,s=>['completed','cancelled'].includes(s.status)?s:{...s,status:'attention-required',code:s.code||e.code||'KEEPER_START_FAILED'});await d.notify(stateFile,state.generation);throw e;}
 }
-export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>setTimeout(r,ms)),park=launch,ready=()=>{},notify=notifyHandoff}={}) {
+export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>setTimeout(r,ms)),ready=()=>{},notify=notifyHandoff}={}) {
   const start=read(stateFile),data=(await import('./accounts.mjs')).load(start.file),a=data.accounts[start.account],s=a.sites[start.site];
   insist(start.generation&&JSON.stringify(start.owner)===JSON.stringify(handoffOwner(start.file,start.account,a,start.site)),'HANDOFF_OWNER','Keeper state does not match its account source');
   const keeperStart=processStart(process.pid);insist(keeperStart,'KEEPER_OWNER','Cannot identify the keeper process');
@@ -225,18 +224,18 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
       }catch(e){await updateHandoff(stateFile,start.generation,s=>['opening','waiting-for-user'].includes(s.status)?{...s,status:'attention-required',code:e.code||'KEEPER_FAILED'}:null);break;}
       await delay(3000);
     }
-  }finally{try{await parkHandoff(stateFile,start,a,park);}finally{await notify(stateFile,start.generation);}}
+  }finally{await notify(stateFile,start.generation);}
 }
-export async function cancelHandoff(stateFile,state,a,{park=launch,notify=scheduleNotification}={}){
+export async function cancelHandoff(stateFile,state,a,{notify=scheduleNotification}={}){
   const changed=await updateHandoff(stateFile,state.generation,s=>['completed','cancelled'].includes(s.status)?s:{...s,status:'cancelled'});
   insist(changed,'HANDOFF_CHANGED','A different handoff replaced this cancellation');
-  try{await parkHandoff(stateFile,state,a,park);}finally{await notify(stateFile,state.generation);}
+  await notify(stateFile,state.generation);
   return changed;
 }
 export async function finish(file,name,a,site) {
   if(!local(a.machine))return remote(a,['finish',name,'--site',site||a.primary]);
   const [key]=siteAt(a,site),stateFile=signInFile(file,name,a,key),before=fs.existsSync(stateFile)?read(stateFile):null,proof=await check(file,name,a,key,{record:!!before&&['opening','waiting-for-user'].includes(before.status),handoff:before?{file:stateFile,generation:before.generation}:null});
-  if(before){insist(before.contextId===proof.contextId,'HANDOFF_CONTEXT','The human tab belongs to another context');const result=await updateHandoff(stateFile,before.generation,s=>s.status==='cancelled'?null:{...s,status:'completed'});insist(result,'HANDOFF_CHANGED','The hand-off changed or was cancelled during finish');try{await parkHandoff(stateFile,before,a);}finally{await scheduleNotification(stateFile,before.generation);}}return proof;
+  if(before){insist(before.contextId===proof.contextId,'HANDOFF_CONTEXT','The human tab belongs to another context');const result=await updateHandoff(stateFile,before.generation,s=>s.status==='cancelled'?null:{...s,status:'completed'});insist(result,'HANDOFF_CHANGED','The hand-off changed or was cancelled during finish');await scheduleNotification(stateFile,before.generation);}return proof;
 }
 export async function expireTunnel(stateFile,{start,delay=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now,ready=()=>{}}={}) {
   const state=read(stateFile);

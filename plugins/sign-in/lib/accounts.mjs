@@ -21,7 +21,9 @@ export function validate(file) {
     keys(a,['label','machine','bridge','primary','sites','permissions','google']);
     insist(slug(name)&&a&&a.machine&&/^[a-f0-9]{64}$/.test(a.machine.id||'')&&path.isAbsolute(a.machine.cli||''), 'ACCOUNTS_FORMAT','Account needs a stable machine id and absolute CLI path');
     const b=a.bridge;
-    keys(a.machine,['id','exclusive','ssh','cli','accounts','label']);keys(b,['name','profileDir','port','offscreen','headless','driveBlocked','contextIds','migrated']);
+    keys(a.machine,['id','exclusive','ssh','cli','accounts','label']);
+    // Older records carry offscreen; it is accepted and ignored, since windows always open on screen.
+    keys(b,['name','profileDir','port','offscreen','headless','driveBlocked','contextIds','migrated']);
     insist(b&&b.name===name&&path.isAbsolute(b.profileDir||'')&&Number.isInteger(b.port)&&b.port>=1024&&b.port<=65535,'ACCOUNTS_FORMAT','Bridge name must match account; absolute profile and valid port required');
     for(const [set,value]of [[names,name],[ports,b.port],[profiles,canonical(b.profileDir)]]){const key=a.machine.id+':'+value;insist(!set.has(key),'ACCOUNTS_CONFLICT','Account name, port or profile collides');set.add(key);}
     insist(a.sites&&Object.hasOwn(a.sites,a.primary),'ACCOUNTS_FORMAT','Choose a primary site');
@@ -76,7 +78,7 @@ export async function addSite(file,name,site,origin,{exclusive=false}={}){
     let port=19340;while(locals.some(a=>a.bridge.port===port))port++;
     insist(port<=65535,'ACCOUNTS_CONFLICT','No configured bridge port remains');
     const identity={kind:'generic',url:url.origin+'/',expected:{}};
-    data.accounts[name]={label:name,machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(HOME,'runtime/scripts/sign-in.mjs'),accounts:path.resolve(file)},bridge:{name,profileDir,port,offscreen:true,driveBlocked:false,contextIds:[]},primary:site,sites:{[site]:{signInUrl:identity.url,identity}},permissions:[]};
+    data.accounts[name]={label:name,machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(HOME,'runtime/scripts/sign-in.mjs'),accounts:path.resolve(file)},bridge:{name,profileDir,port,driveBlocked:false,contextIds:[]},primary:site,sites:{[site]:{signInUrl:identity.url,identity}},permissions:[]};
     validate(data);if(fs.existsSync(file))atomicJSON(file,data);else writeNew(file,data);
     return {login:name,account:name,site,origin:url.origin,...identityAssurance(identity),signInRequired:true};
   });
@@ -96,7 +98,7 @@ export async function splitAccount(file,name,{keep,names={}}={}){
       const profileDir=path.join(path.dirname(file),'profiles',login);insist(!fs.existsSync(profileDir),'MIGRATION_REQUIRED','A split profile already exists; nothing was changed');
       let port=19340;while(Object.values(data.accounts).some(b=>b.machine.id===a.machine.id&&b.bridge.port===port))port++;
       const s=structuredClone(a.sites[site]);if(s.identity){s.identity.expected={};delete s.identity.recordedAt;}
-      data.accounts[login]={label:login,machine:structuredClone(a.machine),bridge:{name:login,profileDir,port,offscreen:a.bridge.offscreen,driveBlocked:a.bridge.driveBlocked,contextIds:[]},primary:site,sites:{[site]:s},permissions:[]};
+      data.accounts[login]={label:login,machine:structuredClone(a.machine),bridge:{name:login,profileDir,port,driveBlocked:a.bridge.driveBlocked,contextIds:[]},primary:site,sites:{[site]:s},permissions:[]};
       created.push({login,site,signInRequired:true});
     }
     a.sites={[keep]:a.sites[keep]};a.primary=keep;a.permissions=a.permissions.filter(p=>p.via==='google'||p.site===keep);

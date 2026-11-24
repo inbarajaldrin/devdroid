@@ -15,7 +15,7 @@ export function convert(registry,base,{id=machineId(),cli=path.join(HOME,'runtim
     }
     let primary=details.primary||b.primary||Object.keys(accountSites)[0];
     if(!Object.keys(accountSites).length){primary='unconfigured';accountSites.unconfigured={signInUrl:'https://example.invalid/',identity:genericIdentity({url:'https://example.invalid/'})};}
-    data.accounts[name]={label:name,machine:{id,exclusive,cli,ssh:null},bridge:{name,profileDir:path.resolve(base,b.profileDir),port:b.remoteDebuggingPort,offscreen:!!b.offscreen,driveBlocked:!!b.driveBlocked,contextIds:aliases[name]?[aliases[name]]:[],migrated:true},primary,sites:accountSites,permissions:[]};
+    data.accounts[name]={label:name,machine:{id,exclusive,cli,ssh:null},bridge:{name,profileDir:path.resolve(base,b.profileDir),port:b.remoteDebuggingPort,driveBlocked:!!b.driveBlocked,contextIds:aliases[name]?[aliases[name]]:[],migrated:true},primary,sites:accountSites,permissions:[]};
   }
   return validate(data);
 }

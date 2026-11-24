@@ -71,9 +71,10 @@ is asked in chat or a terminal. `finish LOGIN` can check and complete a waiting
 hand-off; `cancel-sign-in LOGIN` cancels it. Neither closes the human tab directly.
 Reopening a live hand-off reuses it and retains its original opener.
 
-The keeper parks an offscreen browser after completion, cancellation or a failure
-that needs attention. The browser closes after its work leases and idle grace
-expire. An obsolete keeper cannot record identity or park a replacement hand-off.
+A login's browser windows open in a normal place behind the person's work and
+stay wherever the person moves them; sign-in never moves them off-screen. The
+browser closes after its work leases and idle grace expire. An obsolete keeper
+cannot record identity for a replacement hand-off.
 
 # Notify the calling agent
 
@@ -211,7 +212,7 @@ reuse the browser. The keeper then closes the owned process. A leased or uncerta
 bridge is never stopped. `overview` and `doctor` show running processes, work
 reasons, watcher health and idle deadlines without starting a browser.
 
-Explicit `bridge`, `bridge-up-all`, `show`, `park` and `wake` share this lifecycle.
+Explicit `bridge`, `bridge-up-all`, `show` and `wake` share this lifecycle.
 `bridge-down` requires a matching process ownership receipt and no active leases.
 An existing browser can enter the managed lifecycle only after its exact profile,
 port, extension and alias are proved. Unrelated browsers stay protected.
@@ -305,6 +306,6 @@ node <plugin>/scripts/runtime-check.mjs
 `OPENCLI_BIN`, `SIGN_IN_LAUNCHER`, `SSH_BIN`, `CHROME_OPEN_BIN` and `ASK_SCRIPT`
 are trusted executable configuration. The control service uses
 `127.0.0.1:47616`; `SIGN_IN_CONTROL_PORT` overrides its port. `extctl list|state`
-and `invoke bridge.ACCOUNT.up|show|park` use it. It is never started implicitly.
+and `invoke bridge.ACCOUNT.up|show` use it. It is never started implicitly.
 After changing runtime files, run `runtime-check.mjs --update` and then verify
 with `runtime-check.mjs`.

@@ -49,7 +49,7 @@ export function launchArgs(b) {
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
     ...((b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY)) ? ['--headless=new'] : []),
-    ...(b.offscreen ? ['--window-position=-32000,-32000', '--window-size=1280,860'] : []), 'about:blank'];
+    'about:blank'];
 }
 export async function wake(port, fetcher = fetch) {
   const response = await fetcher(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) });
@@ -61,20 +61,16 @@ export async function wake(port, fetcher = fetch) {
   insist(newTab.ok, 'CDP_FAILED', 'Cannot wake bridge');
   return { openedBlankTab: true };
 }
-export async function show(port, cdp = browserCDP, mode = 'show') {
+// A login's windows stay wherever the person puts them; showing only restores a minimized window.
+export async function show(port, cdp = browserCDP) {
   return cdp(port, async send => {
     const { targetInfos } = await send('Target.getTargets');
     const ids = new Set();
     for (const t of targetInfos.filter(t => t.type === 'page')) ids.add((await send('Browser.getWindowForTarget', { targetId: t.targetId })).windowId);
-    let index = 0;
-    for (const windowId of ids) {
-      await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
-      await send('Browser.setWindowBounds', { windowId, bounds: { left: mode==='park'?-32000:80+30*index++, top: mode==='park'?-32000:60, width: 1280, height: 860 } });
-    }
+    for (const windowId of ids) await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
     return { windows: ids.size };
   });
 }
-export const park = (port, cdp=browserCDP)=>show(port,cdp,'park');
 export async function recoverChromeLock(profile, {alive=pid=>{try{process.kill(pid,0);return true;}catch(e){if(e.code==='ESRCH')return false;throw e;}}, hosts=[os.hostname()]}={}) {
   const lock=path.join(profile,'SingletonLock');let stat;
   try{stat=fs.lstatSync(lock);}catch(e){if(e.code==='ENOENT')return false;throw e;}
@@ -111,7 +107,7 @@ export async function verifyBridge(b, dependencies = {}) {
   return { name: b.name, port: b.port, pid, contextId, verified: true };
 }
 export async function up(name, b, dependencies = {}) {
-  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, spawn, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock, park,
+  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, spawn, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock,
     ownership:async(profile,pid,port)=>await profilePid(profile,run,port)===pid?processStart(pid):null,
     probe: async port => {
       const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) });
@@ -167,7 +163,6 @@ export async function up(name, b, dependencies = {}) {
     return result.profiles?.find(p => p.contextId === contextId && p.alias === name && p.connected === true);
   });
   insist(connected, 'BRIDGE_DISCONNECTED', `The OpenCLI extension in ${browser || 'Google Chrome'} did not connect to OpenCLI`);
-  if(b.offscreen)await d.park(b.port);
   return { name, pid, launched, adopted: !launched, contextId, port: b.port, ...(browser ? { chrome: browser } : {}), ...woke };
 }
 export async function command(accountsFile, cmd, name, {leaseLocked=false}={}) {
@@ -188,8 +183,7 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false}={}) {
     await recordContext(accountsFile,name,result.contextId);return result;
   });}
   if (cmd === 'show') return show(a.bridge.port);
-  if (cmd === 'park') return park(a.bridge.port);
-  if (cmd === 'wake') {const result=await wake(a.bridge.port);if(a.bridge.offscreen)await park(a.bridge.port);return result;}
+  if (cmd === 'wake') return wake(a.bridge.port);
   if(cmd==='bridge-down'){
     const close=async()=>{
     insist(!bridgeWork(a).reasons.length,'BRIDGE_LEASED','Another operation or human handoff holds this bridge');
@@ -213,8 +207,8 @@ export function control(socket, accountsFile, execute = command) {
       socket.setTimeout(180000, () => socket.destroy());
       try {
         const req = JSON.parse(buf.split('\n')[0]);
-        if (req.cmd === 'list') return socket.end(JSON.stringify({ ok: true, data: Object.keys(load(accountsFile).accounts).flatMap(name => ['up', 'show','park'].map(action => ({ id: `bridge.${name}.${action}`, type: 'action' }))) }) + '\n');
-        const id = req.id?.match(/^bridge\.([a-z][a-z0-9-]*)\.(up|show|park)$/);
+        if (req.cmd === 'list') return socket.end(JSON.stringify({ ok: true, data: Object.keys(load(accountsFile).accounts).flatMap(name => ['up', 'show'].map(action => ({ id: `bridge.${name}.${action}`, type: 'action' }))) }) + '\n');
+        const id = req.id?.match(/^bridge\.([a-z][a-z0-9-]*)\.(up|show)$/);
         const data = req.cmd === 'state' ? await execute(accountsFile, 'state')
           : req.cmd === 'invoke' && id ? execute===command
             ? await (await import('../scripts/sign-in.mjs')).main(['--accounts',accountsFile,id[2]==='up'?'bridge':id[2],id[1]])

@@ -367,7 +367,7 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
       throw e;
     } finally {
       // On failure the person's tab remains available for inspection. Never click a consent button.
-      if(opened)await stateLocked(bridgeOperation(a),async()=>{try{if(success)await d.oc(a,[...args,'close'],proof.contextId);}finally{if(a.bridge.offscreen)await d.launch(file,name,'park');}});
+      if(opened)await stateLocked(bridgeOperation(a),async()=>{if(success)await d.oc(a,[...args,'close'],proof.contextId);});
     }
   });
 }

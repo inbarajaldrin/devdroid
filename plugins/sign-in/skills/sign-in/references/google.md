@@ -129,10 +129,10 @@ verb refuses them, independent of session spelling. Generic drive also refuses
 unregistered Console or Google sign-in targets before returning content. There is
 no `drive state`, extraction, locator or screenshot escape for a private client tab.
 The Console Desktop step returns no snapshot. Its private worker only heartbeats a
-fixed no-op; the tab is shown and kept alive until human finish or its one-hour bound,
-then parked. It never navigates, accepts or downloads anything.
-Human finish also validates the account source and physical holder and parks the
-window itself, so a dead keeper cannot strand a shown offscreen bridge.
+fixed no-op; the tab is shown and kept alive until human finish or its one-hour bound.
+It never navigates, accepts or downloads anything.
+Human finish also validates the account source and physical holder and closes the
+handoff itself, so a dead keeper cannot strand it.
 Source ownership is recorded before navigation/actions and before worker startup;
 failed startup or an unsupported transition is recovered only from that source.
 Navigation payloads are discarded and the actual destination is checked before
@@ -169,7 +169,7 @@ its project comparison is only against the local Desktop config, not Google.
 Before adding a service, the working encrypted login/key/cache are saved in memory;
 wrong identity, partial consent or failed recording restores them. Successful
 re-consent moves only the owned token_cache.json aside before reading new scopes.
-Failure parks an offscreen bridge and leaves the private human tab unread.
+Failure leaves the private human tab open and unread.
 
 Admin output or a narrowly observed error code stops consent. A silent timeout is
 unresolved, not permission to retry: blocked/unresolved status is saved and every

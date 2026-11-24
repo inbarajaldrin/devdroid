@@ -24,24 +24,25 @@ test('crash singleton symlinks recover only same-host dead owners; live/foreign/
   fs.symlinkSync(os.hostname()+'-1',lock);await assert.rejects(recoverChromeLock(dir,{alive:()=>true}),{code:'PROFILE_LOCKED'});assert.ok(fs.lstatSync(lock));fs.unlinkSync(lock);
   fs.symlinkSync('another-host-99999999',lock);await assert.rejects(recoverChromeLock(dir,{alive:()=>false}),{code:'PROFILE_LOCKED'});assert.ok(fs.lstatSync(lock));
 });
-test('park mirrors show and never closes a window; headless args are supported without a display',async()=>{
+test('windows are never moved: show only restores, launch never places them off-screen; headless args are supported without a display',async()=>{
   const bounds=[];const cdp=async(port,work)=>work(async(method,p)=>method==='Target.getTargets'?{targetInfos:[{type:'page',targetId:'tab'}]}:method==='Browser.getWindowForTarget'?{windowId:1}:(bounds.push(p.bounds),{}));
-  await show(1,cdp,'park');assert.equal(bounds[1].left,-32000);assert.equal(bounds[1].top,-32000);
+  await show(1,cdp);assert.deepEqual(bounds,[{windowState:'normal'}]);
+  const legacy=launchArgs({profileDir:'/tmp/demo',port:19340,offscreen:true});assert.ok(!legacy.some(v=>v.startsWith('--window-position')||v.startsWith('--window-size')),'an old offscreen record opens on screen');
   const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:true},'/extension');assert.ok(args.includes('--headless=new'));assert.ok(args.includes('--remote-debugging-address=127.0.0.1'));
   assert.ok(!args.some(v=>v.startsWith('--load-extension')),'Chrome 137+ ignores --load-extension');assert.ok(args.includes('--remote-debugging-pipe')&&args.includes('--enable-unsafe-extension-debugging'));
 });
 test('wake opens only a blank tab when empty',async()=>{let puts=0;const fake=async(url,o)=>{if(o?.method==='PUT')puts++;return {ok:true,json:async()=>[]};};await wake(1,fake);assert.equal(puts,1);await wake(1,async()=>({ok:true,json:async()=>[{type:'page'}]}));assert.equal(puts,1);});
-test('up starts daemon, preserves running PID and parks an offscreen bridge without alias overwrite',async t=>{
+test('up starts daemon, preserves running PID and leaves an old offscreen bridge where it is, without alias overwrite',async t=>{
   const dir=temp(t),ext=fs.realpathSync(dir);fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:'1.0.26'}));
-  const commands=[],methods=[];let started=false,parked=false;
+  const commands=[],methods=[];let started=false;
   const cdp=async(port,work)=>work(async(method)=>{
     methods.push(method);if(method==='Extensions.getExtensions')return {extensions:[{id:'official',path:ext,enabled:true,version:'1.0.26'}]};
     if(method==='Target.getTargets')return {targetInfos:[{type:'service_worker',targetId:'worker',url:'chrome-extension://official/dist/background.js'}]};
     if(method==='Target.attachToTarget')return {sessionId:'sw'};if(method==='Runtime.evaluate')return {result:{value:{opencli_context_id_v1:'ctx'}}};return {};
   });
   const execute=async(bin,args)=>{commands.push(args);return {stdout:JSON.stringify({profiles:[{alias:'work',contextId:'ctx',connected:true,extensionVersion:'1.0.26'}]})};};
-  const result=await up('work',{profileDir:'/profile',port:19340,offscreen:true,contextIds:['ctx']},{root:dir,pid:async()=>1234,compatible:async()=>{started=true;},spawn:()=>assert.fail('must not relaunch'),layer:{extension:ext},probe:async()=>true,ready:f=>f(),wake:async()=>({openedBlankTab:false}),park:async()=>{parked=true;},cdp,execute});
-  assert.equal(result.pid,1234);assert.equal(started,true);assert.equal(parked,true);assert.ok(!commands.some(a=>a.includes('rename')));assert.ok(!methods.includes('Extensions.loadUnpacked'));
+  const result=await up('work',{profileDir:'/profile',port:19340,offscreen:true,contextIds:['ctx']},{root:dir,pid:async()=>1234,compatible:async()=>{started=true;},spawn:()=>assert.fail('must not relaunch'),layer:{extension:ext},probe:async()=>true,ready:f=>f(),wake:async()=>({openedBlankTab:false}),cdp,execute});
+  assert.equal(result.pid,1234);assert.equal(started,true);assert.ok(!methods.includes('Browser.setWindowBounds'));assert.ok(!commands.some(a=>a.includes('rename')));assert.ok(!methods.includes('Extensions.loadUnpacked'));
   await assert.rejects(verifyBridge({name:'different',profileDir:'/profile',port:19340},{pid:async()=>1234,layer:{extension:ext},cdp,execute}),{code:'BRIDGE_ALIAS_MISMATCH'});
 });
 test('alias collision refuses before a new browser launch',async()=>{
@@ -71,15 +72,15 @@ test('check settles twice in a unique disposable session, always closes only wha
   calls.length=0;await assert.rejects(check(file,'work',a,'portal',{...deps,execute:async(a,args)=>{calls.push(args);return args.includes('eval')?{state:'signed-out',identity:{}}:{};}}),{code:'SIGNED_OUT'});assert.equal(calls.at(-1).at(-1),'close');
 });
 test('driveBlocked prevents any identity navigation',async t=>{const {a,file}=config(t);a.bridge.driveBlocked=true;await assert.rejects(check(file,'work',a),{code:'DRIVE_BLOCKED'});});
-test('keeper keeps its human lease alive past ten minutes, never navigates, then parks',async t=>{
+test('keeper keeps its human lease alive past ten minutes and never navigates',async t=>{
   const {a,file,dir}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'portal'),generation:'test-generation',account:'work',site:'portal',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
-  let reads=0,time=0,parked=false;
-  await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));assert.equal(args[args.indexOf('--session')+1],'login-human');reads++;return {state:'signed-out',identity:{}};},delay:async ms=>{time+=ms;if(time>600000)atomicJSON(stateFile,{...read(stateFile),status:'cancelled'});},park:async()=>{parked=true;}});
-  assert.ok(reads>200);assert.ok(time>600000);assert.equal(parked,true);
+  let reads=0,time=0;
+  await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));assert.equal(args[args.indexOf('--session')+1],'login-human');reads++;return {state:'signed-out',identity:{}};},delay:async ms=>{time+=ms;if(time>600000)atomicJSON(stateFile,{...read(stateFile),status:'cancelled'});}});
+  assert.ok(reads>200);assert.ok(time>600000);
 });
 test('keeper completes only after two identity observations and leaves the human tab open',async t=>{
   const {file,dir,a}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'portal'),generation:'test-generation',account:'work',site:'portal',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});let reads=0;
-  await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(!args.includes('close'));reads++;return observed;},delay:async()=>{},park:async()=>{}});assert.equal(reads,2);assert.equal(read(stateFile).status,'completed');
+  await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(!args.includes('close'));reads++;return observed;},delay:async()=>{}});assert.equal(reads,2);assert.equal(read(stateFile).status,'completed');
 });
 test('tunnel watchdog expires only its unique SSH master',async t=>{
   const dir=temp(t),file=path.join(dir,'tunnel.json'),close=['ssh','-S','/private/unique.sock','-O','exit','--','holder'];atomicJSON(file,{close,expiresAt:100,status:'opening'});let now=0,stopped=0;

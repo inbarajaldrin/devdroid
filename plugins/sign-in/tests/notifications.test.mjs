@@ -30,26 +30,26 @@ test('open records Claude and Codex openers before starting the keeper, and expl
 });
 test('completion sends exactly one short notice after the handoff is already complete',async t=>{
   const f=fixture(t),messages=[],send=async(recipient,message)=>{assert.equal(read(f.stateFile).status,'completed');assert.deepEqual(recipient,{kind:'codex',id:codex});messages.push(message);return {status:'delivered'};};
-  await keepSignIn(f.stateFile,{execute:async()=>observed,delay:async()=>{},park:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send})});
+  await keepSignIn(f.stateFile,{execute:async()=>observed,delay:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send})});
   await notifyHandoff(f.stateFile,f.state.generation,{send});
   assert.deepEqual(messages,['Signed in: login work (www.example.org). It is ready for drive.']);
   assert.equal(read(f.stateFile).notification.status,'delivered');assert.equal(messages.join('').includes(observed.identity.profile),false);
 });
 test('cancellation notifies even without a live keeper, and the keeper cannot send a duplicate',async t=>{
   const f=fixture(t),messages=[],send=async(_recipient,message)=>{messages.push(message);return {status:'delivered'};},notify=(file,generation)=>notifyHandoff(file,generation,{send});
-  await cancelHandoff(f.stateFile,f.state,f.a,{park:async()=>{},notify});
-  await keepSignIn(f.stateFile,{execute:async()=>assert.fail('cancelled handoff must not read'),park:async()=>{},notify});
+  await cancelHandoff(f.stateFile,f.state,f.a,{notify});
+  await keepSignIn(f.stateFile,{execute:async()=>assert.fail('cancelled handoff must not read'),notify});
   assert.deepEqual(messages,['Sign-in cancelled: login work (www.example.org).']);assert.equal(read(f.stateFile).status,'cancelled');
 });
 test('a keeper failure reports only an allowed reason code, with no page or identity values',async t=>{
   const f=fixture(t),messages=[];
-  await keepSignIn(f.stateFile,{execute:async()=>{throw Object.assign(Error('invented private page text'),{code:'IDENTITY_MISMATCH'});},park:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send:async(_recipient,message)=>{messages.push(message);return {status:'delivered'};}})});
+  await keepSignIn(f.stateFile,{execute:async()=>{throw Object.assign(Error('invented private page text'),{code:'IDENTITY_MISMATCH'});},notify:(file,generation)=>notifyHandoff(file,generation,{send:async(_recipient,message)=>{messages.push(message);return {status:'delivered'};}})});
   assert.equal(read(f.stateFile).status,'attention-required');assert.deepEqual(messages,['Sign-in needs attention: login work (www.example.org). Reason: IDENTITY_MISMATCH.']);
   assert.equal(JSON.stringify(read(f.stateFile).notification).includes('invented private'),false);
 });
 test('without an opener, completion skips delivery without looking for an ask script',async t=>{
   const f=fixture(t);atomicJSON(f.stateFile,{...f.state,opener:null,notify:null,notification:{status:'skipped',code:'NO_OPENER'}});
-  await keepSignIn(f.stateFile,{execute:async()=>observed,delay:async()=>{},park:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send:async()=>assert.fail('no recipient')})});
+  await keepSignIn(f.stateFile,{execute:async()=>observed,delay:async()=>{},notify:(file,generation)=>notifyHandoff(file,generation,{send:async()=>assert.fail('no recipient')})});
   assert.equal(read(f.stateFile).status,'completed');assert.deepEqual(read(f.stateFile).notification,{status:'skipped',code:'NO_OPENER'});
 });
 test('delivery failure is recorded, never retried, and never changes the completed handoff',async t=>{
@@ -68,7 +68,7 @@ test('concurrent completion and cancellation paths claim one delivery; a replace
 test('notification-worker failure does not block cancellation and is visible as a failed notice',async t=>{
   const f=fixture(t);let attempts=0;
   const notify=(file,generation)=>scheduleNotification(file,generation,{start:async()=>{attempts++;throw Error('fixture worker failed');}});
-  await cancelHandoff(f.stateFile,f.state,f.a,{park:async()=>{},notify});await notify(f.stateFile,f.state.generation);
+  await cancelHandoff(f.stateFile,f.state,f.a,{notify});await notify(f.stateFile,f.state.generation);
   assert.equal(read(f.stateFile).status,'cancelled');assert.equal(read(f.stateFile).notification.code,'NOTIFICATION_KEEPER_FAILED');assert.equal(attempts,1);
 });
 test('ask lookup honours the override, installed session-tools and the enclosing marketplace',t=>{
