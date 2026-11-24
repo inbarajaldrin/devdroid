@@ -145,7 +145,8 @@ Baileys journals every backlog item synchronously on arrival; agent work and med
 downloads share a bounded pool. Waiting items remain on disk across shutdown.
 Unrouted strangers' chatter creates no holds or owner notices. Routed intake is
 journaled before dispatch; active input is not charged against held capacity. Recovery
-runs before socket sends are admitted and holds interrupted forwards as uncertain.
+runs before socket sends are admitted and holds interrupted forwards as uncertain; an incoming
+message the engine stopped on before handing it to any agent is retried by itself.
 A replay ignored by a peer is a refusal, not delivery. Expiry stops outside input and
 late outside answers; owner work remains answerable. Reactions/protocol events are
 ignored. Locations/contact cards are typed text; attachments keep their type and voice
@@ -162,7 +163,7 @@ separate 32-character hex identifier with a reserved 48-bit engine tag and
 64 bits from the native random suffix, so another machine suppresses captionless echoes
 without contacting a sleeping peer. Ordinary untagged phone IDs remain input.
 
-Only typed `WA_RECONNECTING` with proven pre-submission non-delivery retries
+Only typed `WA_RECONNECTING`, `SSH_UNREACHABLE` or `INTAKE_INTERRUPTED` with proven non-delivery retries
 automatically. A disconnected link spends no attempts; reconnect drains pending work.
 The bound is 120 actual attempts or seven days, checked when the link returns. Other
 failures tell the owner the cause, original content and held ID. Notice publication is

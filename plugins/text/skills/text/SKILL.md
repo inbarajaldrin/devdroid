@@ -28,8 +28,9 @@ their notice chat, where they say send or confirm, revise or discard. A local co
 access or authority needs the user’s confirmation too. Explain rules and introduce the
 AI to new people only after confirmation; /help follows its saved allow, ask or deny choice.
 
-A failure keeps the message and tells the user why. Only proven temporary transport
-failures retry on their own; other messages wait until their cause is fixed.
+A failure keeps the message and tells the user why. Only proven non-delivery with a passing
+cause (a reconnect, an unreachable machine, a restart before an incoming message reached its
+agent) retries on its own; other messages wait until their cause is fixed.
 “Fix /text” means run doctor, repair the cause in place, including customized code,
 and check again. Inspect unclear acceptance first. Preserve the user’s changes.
 After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; if it was handled another way, close it with failure-discard and the reason. Never ask the user to resend or discard.

@@ -201,22 +201,31 @@ test('an accepted agent reply reconciles a lost ask acknowledgement instead of r
   assert.equal(f.e.state.deliveries[d.id].receipt.evidence,'agent-response');assert.equal(f.e.state.failures[held.id].status,'sent');
   assert.equal(f.sends.filter(s=>s.chat==='jobs@g.us').length,1);await assert.rejects(f.owner('resend '+held.id),{code:'RESEND_ALREADY_RELEASED'});
 });
-test('crash before prompt creation retains the genuine intake and releases it only once',async t=>{
+test('a message the engine stopped on before dispatch retries by itself, once, with no hold or notice',async t=>{
   const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});
   void f.receive({id:'before-prompt'}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.restart();await f.e.retry();const held=Object.values(f.e.state.failures);assert.equal(held.length,1);assert.equal(held[0].error.code,'INTAKE_INTERRUPTED');assert.equal(held[0].acceptance,'not-delivered');
-  f.ask.inspect=async()=>({});await f.owner('resend '+held[0].id);assert.equal(f.asks.length,1);assert.match(f.asks[0][1],/original question/);
-  await assert.rejects(f.owner('resend '+held[0].id),{code:'RESEND_ALREADY_RELEASED'});assert.equal(fs.readdirSync(f.e.intakeDirectory).length,0);
+  f.ask.inspect=async()=>({});f.restart();await f.e.retry();
+  const failures=Object.values(f.e.state.failures);assert.equal(failures.length,1);assert.equal(failures[0].error.code,'INTAKE_INTERRUPTED');assert.equal(failures[0].status,'sent');
+  assert.equal(f.asks.length,1);assert.match(f.asks[0][1],/original question/);assert.equal(f.sends.length,0);
+  await assert.rejects(f.owner('resend '+failures[0].id),{code:'RESEND_ALREADY_RELEASED'});assert.equal(fs.readdirSync(f.e.intakeDirectory).length,0);
+  f.restart();await f.e.retry();assert.equal(f.asks.length,1);
+});
+test('an interrupted message whose retry fails for another reason is held and reported',async t=>{
+  const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});
+  void f.receive({id:'before-prompt'}).catch(()=>{});await new Promise(r=>setImmediate(r));
+  f.ask.inspect=async()=>({});f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};f.restart();await f.e.retry();
+  const held=Object.values(f.e.state.failures).find(x=>x.status==='held');assert.ok(held);assert.match(f.sends.at(-1).text,/original question/);
+  f.ask.deliver=async(...a)=>{f.asks.push(a);return {status:'delivered'};};await f.owner('resend '+held.id);assert.equal(f.asks.length,1);
 });
 test('WhatsApp redelivery before the first retry tick cannot erase interrupted intake',async t=>{
   const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});void f.receive({id:'redelivered'}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.restart();const duplicate=await f.receive({id:'redelivered'});assert.equal(duplicate.duplicate,true);assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(f.asks.length,0);
-  f.ask.inspect=async()=>({});await f.owner('resend '+Object.values(f.e.state.failures)[0].id);assert.equal(f.asks.length,1);
+  f.ask.inspect=async()=>({});f.restart();const duplicate=await f.receive({id:'redelivered'});assert.equal(duplicate.duplicate,true);
+  assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(f.asks.length,1);
 });
 test('interrupted DM intake replays through its canonical phone/LID address',async t=>{
   const f=fixture(t),rule=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...rule,chat:'friend@s.whatsapp.net',aliases:['friend@lid']}]});
   f.ask.inspect=()=>new Promise(()=>{});void f.receive({id:'aliased',chat:'friend@lid',chatAliases:['friend@lid','friend@s.whatsapp.net']}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.restart();await f.e.retry();const held=Object.values(f.e.state.failures)[0];f.ask.inspect=async()=>({});await f.owner('resend '+held.id);assert.equal(f.asks.length,1);
+  f.ask.inspect=async()=>({});f.restart();await f.e.retry();assert.equal(f.asks.length,1);
 });
 test('attachment intake failures hold text and raw metadata until one genuine resend recovers all content',async t=>{
   const f=fixture(t);f.wa.download=async()=>{throw new Error('attachment fetch refused');};
