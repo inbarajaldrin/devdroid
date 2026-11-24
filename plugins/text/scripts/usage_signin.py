@@ -573,7 +573,9 @@ class Screen:
 
     def _entry(self, title, text, value, cancel, ok):
         if self.platform == "darwin":
-            return self._start(["osascript", "-e", MAC_ENTRY, title, text, value, cancel, ok, str(POPUP_WAIT_S)])
+            popup = self._start(["osascript", "-e", MAC_ENTRY, title, text, value, cancel, ok, str(POPUP_WAIT_S)])
+            popup.ok_label = ok  # the button that means "use what's typed"; any other button cancels
+            return popup
         return self._start(["zenity", "--entry", "--title", title, "--text", text, "--entry-text", value,
                             "--ok-label", ok, "--cancel-label", cancel, "--width", "640",
                             "--timeout", str(POPUP_WAIT_S)])
@@ -595,8 +597,10 @@ class Screen:
         if self.platform == "darwin":
             button, _, words = out.partition("\n")
             button = button.strip()
-            if button in ("Sign in", "Hide"):
-                return ("text", words.strip()) if button == "Sign in" else ("hide",)
+            if button == "Hide":
+                return ("hide",)
+            if button and button == getattr(popup, "ok_label", None):
+                return ("text", words.strip())
             return ("cancel",)
         if popup.returncode == 0:
             return ("text", out.strip())
@@ -628,6 +632,9 @@ class Screen:
                 popup = self._start(["osascript", "-e", MAC_BUTTONS, title,
                                      f"Add an account for /usage to read ({count} added so far), or Done when all are added.", "Done", "Codex", "Claude"])
                 provider = (popup.communicate()[0] or "").strip().lower()
+                if provider == "timeout":
+                    self.info(title, "This box waited 10 minutes with no answer, so adding accounts stopped. Ask again whenever you're ready.")
+                    return None
                 if provider not in ("claude", "codex"):
                     return None
                 label = self.ask(title, f"A short name for this {provider.capitalize()} account. Two accounts on one email need different names.",

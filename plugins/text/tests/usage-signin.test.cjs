@@ -322,3 +322,23 @@ print(json.dumps([u.same_organization('claude', u.folder_of({'label': 'new-same'
   assert.deepEqual(out, [['org-a plan', 'team'], ['org-b plan', null]]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+test('on macOS, the button that means "use what is typed" keeps the answer, and an account can be added', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-mac-'));
+  // A stand-in osascript that answers each dialog the way a person clicking would.
+  fs.writeFileSync(path.join(dir, 'osascript'), `#!/usr/bin/env python3
+import sys, os
+argv = sys.argv[3:]
+log = os.path.join(${JSON.stringify(dir)}, 'n'); n = int(open(log).read()) if os.path.exists(log) else 0; open(log, 'w').write(str(n + 1))
+if 'Done' in argv: print('Claude' if n == 0 else 'Done')            # first: Claude; later: Done
+elif argv[-2] == 'Next': print('Next\\n' + ('lab' if 'short name' in argv[1] else 'person@example.edu'))
+else: print(argv[-2] + '\\n')
+`, { mode: 0o755 });
+  const script = `
+import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '../scripts'))})
+import usage_signin as u, os
+s = u.Screen(platform='darwin', env=dict(os.environ, PATH=${JSON.stringify(dir)} + ':' + os.environ['PATH']))
+print(json.dumps([s.account(0), s.account(1)]))`;
+  const out = JSON.parse(require('node:child_process').execFileSync('python3', ['-c', script], { encoding: 'utf8' }));
+  assert.deepEqual(out, [{ provider: 'claude', label: 'lab', email: 'person@example.edu' }, null]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
