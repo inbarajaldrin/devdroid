@@ -304,7 +304,7 @@ test('owner /help in a chat only they read lists what they can do there, without
   await f.receive({senders:['owner@lid'],text:'/help'});
   const shown=f.sends.at(-1);assert.equal(shown.chat,f.rule.chat);assert.equal(f.sends.length,1);
   // Approvals work in a private chat too, so its help names them.
-  for(const part of [/^AI: Desk: only you read devdroid here\./,/plan\/47 \(Claude on mac\)/,/\/rename/,/\/help, \/usage/,/Approvals:/])assert.match(shown.text,part);
+  for(const part of [/^AI: Only you are in this chat/,/plan\/47 \(Claude on mac\)/,/\/rename/,/\/help, \/usage/,/Approvals:/])assert.match(shown.text,part);
   await f.owner('/help');assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/Approvals:/);
 });
 test('a chat with other people shows the AI under the label chosen for it, never a session name or id',async t=>{
@@ -427,4 +427,12 @@ test('every open action is a real method of the pinned Baileys socket',()=>{
 test('a linked machine passes WhatsApp actions to the engine that holds the link',async t=>{
   const f=fixture(t),forwarded=[];f.config.linkedVia='box';f.engine.forward=async(host,req)=>{forwarded.push([host,req]);return {ok:true,held:true};};
   await f.engine.request({cmd:'act',action:'groupLeave',args:['group@g.us']});assert.deepEqual(forwarded,[['box',{cmd:'act',action:'groupLeave',args:['group@g.us']}]]);
+});
+test("with two numbers in a chat, only the number holding the chat's rule answers /help",async t=>{
+  const f=fixture(t);f.config.account='us';
+  const before=f.sends.length;
+  await f.engine.receive({id:'h-us',chat:'other@g.us',senders:['owner@lid'],text:'/help'});
+  assert.equal(f.sends.length,before,'the second number stays silent in a chat it has no rule for');
+  await f.engine.receive({id:'h-us2',chat:'group@g.us',senders:['owner@lid'],text:'/help'});
+  assert.equal(f.sends.length,before+1,'it still answers in a chat whose rule it holds');
 });

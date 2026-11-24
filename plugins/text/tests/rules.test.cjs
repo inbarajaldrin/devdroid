@@ -80,9 +80,9 @@ test('only the owner renames, and only the session they addressed', () => {
 test('owner help is generated from the chat rule; shared help still hides private details', () => {
   const r = { ...rule, private: true, allow: [], label: 'Desk', commands: { '/usage': { type: 'script', host: 'box', argv: ['/usr/bin/uptime'] } } };
   const owner = help(r, { owner: true, approvals: true, names: { [target.id]: 'plan/47' } });
-  for (const part of [/^Desk: only you read devdroid here\./, /plan\/47 \(Claude on mac\)/, /@ai/, /@codex reaches/, /Swipe-reply/, /\/rename new name/, /\/help, \/usage/, /Approvals:/]) assert.match(owner, part);
+  for (const part of [/^Only you are in this chat/, /plan\/47 \(Claude on mac\)/, /@ai/, /@codex reaches/, /Swipe-reply/, /\/rename new name/, /\/help, \/usage/, /Approvals:/]) assert.match(owner, part);
   assert.ok(owner.split('\n').length <= 8);
   assert.doesNotMatch(help(r, { owner: true }), /Approvals/);
-  assert.match(help(undefined, { owner: true, approvals: true }), /^This chat: only you read devdroid here\.\nSwipe-reply/);
+  assert.match(help(undefined, { owner: true, approvals: true }), /^Only you are in this chat[^\n]*\nSwipe-reply/);
   assert.doesNotMatch(help(r, { owner: true, shared: true }), /\/rename|Approvals|11111111|box|mac/);
 });

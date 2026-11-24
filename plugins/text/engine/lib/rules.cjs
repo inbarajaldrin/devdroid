@@ -165,7 +165,7 @@ function ownerHelp(rule, { approvals = false, names = {} } = {}) {
   const agent = t => (names[t.id] || t.name || t.homeKey || String(t.id || t.cwd).slice(0, 8)) + ' (' + (t.agent === 'codex' ? 'Codex' : 'Claude') + ' on ' + t.host + ')';
   const t = rule?.triggers || {};
   const wake = [...(t.keywords || []), ...(t.mention ? ['mentioning this account'] : []), ...(t.every || t.ownerEvery ? ['any message'] : [])];
-  const lines = [(rule?.label || 'This chat') + ': only you read devdroid here.'];
+  const lines = ['Only you are in this chat, so this lists everything you can do here.'];
   if (rule) lines.push('Default agent: ' + agent(rule.target) + (wake.length ? '. Reach it with ' + wake.join(', ') : '. Nothing here wakes it on its own') + (t.ownerContext ? '; your other messages reach it as context only.' : '.'));
   for (const [name, target] of Object.entries(rule?.named || {})) lines.push('@' + name + ' reaches ' + agent(target) + '.');
   lines.push('Swipe-reply to an agent’s message to answer that exact session.');

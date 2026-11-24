@@ -1152,6 +1152,8 @@ class Engine {
         this.state.inbound[key].status = 'accepted'; this.save(); return result;
       }
       if (decision.kind === 'help') {
+        // With two numbers in one chat, both engines see /help; the second number's engine answers only a chat whose rule it holds.
+        if ((this.config.account || 'main') !== 'main' && !decision.rule) { this.state.inbound[key].status = 'ignored'; this.save(); return { ok: true, ignored: 'help-on-main' }; }
         // The owner, in a chat only they read, sees everything they can do there; anyone else sees the shared explanation.
         const mine = decision.own && ownerOnly(decision.rule, m, this.config);
         const message = mine ? help(decision.rule, { owner: true, approvals: this.ownerSpace(m.chat), names: await this.agentLabels(decision.rule) }) : help(decision.rule, { shared: m.chat !== this.config.ownerChat });
