@@ -89,8 +89,11 @@ class RemoteInstallRecordTests(unittest.TestCase):
         self.assertIn("box", str(stop.exception))
         self.assertIn(cq.REMOTE_PATH, str(stop.exception))
 
-    def test_no_record_lets_a_caller_with_its_own_fallback_continue(self):
-        self.assertIsNone(self.run_remote(["search", "q"], fallback_ok=True))
+    def test_search_and_provenance_stop_without_a_record_too(self):
+        for argv in (["search", "q"], ["provenance", "x.py", "--json"]):
+            with self.assertRaises(SystemExit) as stop:
+                self.run_remote(argv)
+            self.assertIn("box", str(stop.exception))
 
 
 if __name__ == "__main__":

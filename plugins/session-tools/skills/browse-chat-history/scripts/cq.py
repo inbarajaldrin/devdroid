@@ -1844,7 +1844,8 @@ def cmd_search_remote(args):
     # Prefer the remote's own cq: ranked FTS hits, same flags as local. The
     # grep chain below is the fallback for hosts without a cq install — it
     # returned no hits for 59% of remote searches.
-    rc = _run_remote_cq(args.host, args._argv, fallback_ok=True)
+    # A host is searched only through its own cq and index; without an install record it is an error (owner, 2026-11-24).
+    rc = _run_remote_cq(args.host, args._argv)
     if rc is not None:
         sys.exit(rc)
     if not args.query:
@@ -3814,7 +3815,7 @@ def cmd_provenance(args):
     for h in hosts:
         # Prefer the remote's own cq (walks its Claude AND Codex transcripts
         # in place); fall back to fetching its Claude JSONLs here.
-        got = _run_remote_cq(h, ["provenance", path_query, "--json"], fallback_ok=True, capture=True)
+        got = _run_remote_cq(h, ["provenance", path_query, "--json"], capture=True)
         if got is not None and got[0] == 0:
             try:
                 doc = json.loads(got[1])
