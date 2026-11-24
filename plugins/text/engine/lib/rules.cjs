@@ -8,6 +8,8 @@ function targetOK(t) {
     (t.kind === 'home' ? typeof t.cwd === 'string' && t.cwd.startsWith('/') : typeof t.id === 'string' && !!t.id.trim()) &&
     (t.kind === 'home' || t.kind !== 'live' && t.agent!=='codex' || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(t.id));
 }
+// A message's header: the chat's label (the default), owner-chosen text, or none at all.
+const headerOK = h => h === undefined || h === 'label' || h === 'none' || !!h && typeof h === 'object' && Object.keys(h).join() === 'text' && typeof h.text === 'string' && /^[^\n`]{1,60}$/.test(h.text.trim());
 function validate(bundle) {
   insist(bundle?.version === 1 && Array.isArray(bundle.rules), 'INVALID_RULES', 'Expected version: 1 and rules array');
   const chats = new Set();
@@ -15,6 +17,8 @@ function validate(bundle) {
     insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && permissions && typeof permissions==='object','INVALID_PERMISSION','Permission needs an exact chat');
     for(const [kind,choice] of Object.entries(permissions))insist(['help','send'].includes(kind)&&['allow','ask','deny'].includes(choice),'INVALID_PERMISSION','Save allow, ask or deny for help/send');
   }
+  // With two numbers, the number the owner chose to speak to each person, by exact chat.
+  for(const [chat,account] of Object.entries(bundle.speakers || {}))insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(account),'INVALID_SPEAKER','speakers maps an exact chat to an account name');
   for (const r of bundle.rules) {
     insist(typeof r.chat === 'string' && /@(g\.us|s\.whatsapp\.net|lid)$/.test(r.chat) && !chats.has(r.chat), 'INVALID_RULE', 'Each chat must have one rule with an exact JID');
     chats.add(r.chat);
@@ -26,6 +30,7 @@ function validate(bundle) {
     }
     insist(!r.controlHost || hostOK(r.controlHost), 'INVALID_HOST', 'Invalid control host');
     insist(r.expiresAt === undefined || typeof r.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(r.expiresAt) && Number.isFinite(Date.parse(r.expiresAt)), 'INVALID_EXPIRY', 'Expiry must be an ISO timestamp');
+    insist(r.aiName === undefined || typeof r.aiName === 'string' && /^[^\n`]{1,40}$/.test(r.aiName.trim()), 'INVALID_AI_NAME', 'aiName is a short label, up to 40 characters, on one line');
     insist(r.answerMode === undefined || MODES.includes(r.answerMode), 'INVALID_MODE', 'Unknown answer mode');
     const otherPeople = (r.allow || []).length || Object.values(r.commands || {}).some(c => c.allow?.length);
     insist(r.private === true && !otherPeople || MODES.includes(r.answerMode), 'MODE_REQUIRED', 'Choose an answer mode for every chat with other people');
@@ -48,6 +53,7 @@ function validate(bundle) {
       insist(c.timeoutSeconds === undefined || c.type === 'script' && Number.isInteger(c.timeoutSeconds) && c.timeoutSeconds >= 1 && c.timeoutSeconds <= 600,
         'INVALID_COMMAND', 'A script timeout is 1 to 600 seconds');
       insist(c.image === undefined || c.type === 'script' && c.image === 'first-line', 'INVALID_COMMAND', 'A script image is "first-line": its first output line names the image');
+      insist(headerOK(c.header), 'INVALID_HEADER', 'A header is "label", "none" or {"text": up to 60 characters on one line}');
     }
   }
   return bundle;
@@ -183,4 +189,4 @@ function help(rule, { shared = false, owner = false, approvals = false, names } 
   }
   return result;
 }
-module.exports = { validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly };
+module.exports = { headerOK, validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly };

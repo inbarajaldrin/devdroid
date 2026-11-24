@@ -63,6 +63,8 @@ their own allow lists, defaulting to owner only. List both phone and LID when ne
 they identify one person, not two invitations. Expiry disables other people's access,
 never the owner's messages or stamped replies.
 
+aiName (optional, up to 40 characters) is the label the chat's messages start with in place of the general prefix; setup asks for it for every chat with other people.
+
 answerMode is required for a shared chat, including a chat where no outsider is
 currently allowed. Ask the user to choose answer, draft, listen or tell-me. A private
 group can omit it. The saved chat mode applies to owner requests too; draft stays held, listen answers only privately when asked, and tell-me only notifies. A confirmed answer
@@ -88,7 +90,9 @@ user replacing the runtime or editing its state.
 
 style is stamped or plain. Plain always gets the AI prefix; project-group notifications
 honor the rule's chosen stamped style. Script commands use absolute argv without a
-shell; arguments are appended as one literal argument. A script may set `timeoutSeconds` (1 to 600, default 60) and `"image":"first-line"`: its first output line names an image file to attach and the rest is the caption. Instruction commands expand
+shell; arguments are appended as one literal argument. A script may set `timeoutSeconds` (1 to 600, default 60) and `"image":"first-line"`: its first output line names an image file to attach and the rest is the caption. A command's `header` is
+chosen at setup: `"label"` (the chat's label, the default), `{"text":"..."}` (the owner's own
+words, up to 60 characters) or `"none"`. Instruction commands expand
 their text and go through /ask on the target host. /help is reserved and uses no agent.
 Shared help omits phone numbers, participant IDs, session IDs, paths and hosts; it is
 proposed privately until the owner saves allow, ask (each post), or deny. The choice is not re-asked.
@@ -104,6 +108,7 @@ A bundle may also contain `permissions`, keyed by exact chat, for example:
 {"version":1,"rules":[],"permissions":{"project@g.us":{"help":"allow","send":"ask"}}}
 ~~~
 
+With two numbers, `speakers` maps an exact chat to the account that speaks to it, as the owner chose.
 Each help/send choice is allow, ask or deny. Missing choices are asked once; ask is
 itself a saved choice. A rules-set diff includes permission changes. Widening authority
 requires one genuine owner confirmation per change, and never releases a draft.

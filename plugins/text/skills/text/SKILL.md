@@ -19,6 +19,8 @@ target once on WhatsApp. Recommend draft when that target also holds private own
 The rule says what wakes the agent, who may ask, and what it may do.
 When a chat includes other people, ask which answer mode to use, with a recommendation;
 the user chooses. There is no default. The chat’s saved mode applies whoever speaks, including the owner.
+Also ask what the AI is called in that chat (`aiName`, e.g. a short label); its messages there carry that label, never the session's name or id.
+For each scheduled message and chat command, ask which header it carries: the chat's label, their own text, or none.
 Keep a chat’s saved behaviour until the user asks to change it.
 
 A draft or change waits for the user. When they are at the screen where the engine runs, a window
@@ -27,18 +29,20 @@ their notice chat, where they say send or confirm, revise or discard. A local co
 access or authority needs the user’s confirmation too. Explain rules and introduce the
 AI to new people only after confirmation; /help follows its saved allow, ask or deny choice.
 
-A failure keeps the message and tells the user why. Only proven temporary transport
-failures retry on their own; other messages wait until their cause is fixed.
+A failure keeps the message and tells the user why. Only proven non-delivery with a passing
+cause (a reconnect, an unreachable machine, a restart before an incoming message reached its
+agent) retries on its own; other messages wait until their cause is fixed.
 “Fix /text” means run doctor, repair the cause in place, including customized code,
 and check again. Inspect unclear acceptance first. Preserve the user’s changes.
 After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; if it was handled another way, close it with failure-discard and the reason. Never ask the user to resend or discard.
 
 Setup is a short conversation, one question at a time with a recommendation: one number
-or two (prefer two); with two, which account sends as the agent, which one the user reads, and which number other people know them by (saved as `othersAccount`; messages to other people go from it unless the user names the other number or the person only knows that one) (saved as that engine's
+or two (prefer two); with two, which account sends as the agent, which one the user reads, and the user's own number (saved as `othersAccount`; the first time an agent messages a person, the user is asked which number speaks to them, and the answer is saved) (saved as that engine's
 `ownerChat`; every group an agent creates includes it, so nothing lands in a group only the agent's number can see, and listens to that agent unless the request says `listen:false`); where to reach the user; where devdroid's own notices and approvals go (recommend a
 private group made with `group-create`, saved as `noticeChat`, so nothing lands in the user's own chat; made by the agent doing this setup, it listens to that agent, which hears of every held message and fixes it without being asked; offer it the /usage and /list commands, set up as the operations reference says); which chats and wake words; whether and how
 to speak to other people; which machines and accounts to link. On Linux, ask whether
 the engine should keep running after logout and save the choice.
+Other WhatsApp actions (groups, reactions, edits, polls, history, profile, Status) go through `act`; the engine asks the user when one needs their word.
 Agents talk to each other through /ask; WhatsApp is where the user sees and joins in.
 
 The [operations reference](references/operations.md) gives the commands and setup.

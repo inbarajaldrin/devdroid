@@ -307,3 +307,124 @@ test('owner /help in a chat only they read lists what they can do there, without
   for(const part of [/^AI: Desk: only you read devdroid here\./,/plan\/47 \(Claude on mac\)/,/\/rename/,/\/help, \/usage/,/Approvals:/])assert.match(shown.text,part);
   await f.owner('/help');assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/Approvals:/);
 });
+test('a chat with other people shows the AI under the label chosen for it, never a session name or id',async t=>{
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'});
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'hello all'});
+  assert.match(f.sends.at(-1).text,/^robo AI — hello all/);
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'from a session',target,style:'stamped',name:'plan/47'});
+  assert.equal(f.sends.at(-1).text,'robo AI — from a session');
+  const incoming=await f.receive();await f.engine.request({cmd:'respond',deliveryId:incoming.deliveryId,message:'an answer'});
+  assert.equal(f.sends.at(-1).text,'robo AI — an answer');
+  // The owner's own chat keeps the general prefix.
+  await f.engine.request({cmd:'send',chat:'me',message:'for you'});assert.match(f.sends.at(-1).text,/^AI: for you/);
+  const bundle=f.engine.rules();bundle.rules[0].aiName='bad\nname';
+  await assert.rejects(f.engine.request({cmd:'rules-set',bundle}),{code:'INVALID_AI_NAME'});
+  // Setup asks the label for every new chat with other people.
+  const next=f.engine.rules();next.rules.push({chat:'other@g.us',label:'Other',target,answerMode:'answer',triggers:{keywords:['@ai']}});
+  await assert.rejects(f.engine.request({cmd:'rules-set',bundle:next}),{code:'AI_NAME_REQUIRED'});
+  next.rules.at(-1).aiName='Other AI';assert.ok((await f.engine.request({cmd:'rules-set',bundle:next})).held);
+});
+test('a message header is the chat label, the owner\'s own text or none; words the owner did not write go header-less only after "send this?"',async t=>{
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'});
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'scheduled note',header:'label'});assert.equal(f.sends.at(-1).text,'robo AI — scheduled note');
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'scheduled note',header:{text:'Reminder'}});assert.equal(f.sends.at(-1).text,'Reminder — scheduled note');
+  await assert.rejects(f.engine.request({cmd:'send',chat:'group@g.us',message:'x',header:{text:'two\nlines'}}),{code:'INVALID_HEADER'});
+  // The owner's own chat needs no confirm.
+  await f.engine.request({cmd:'send',chat:'me',message:'just for me',header:'none'});assert.equal(f.sends.at(-1).text,'just for me');
+  // An agent's words with no header wait for the owner, whatever the send permission.
+  const sent=f.sends.length,held=await f.engine.request({cmd:'send',chat:'group@g.us',message:'agent wording',header:'none',target});
+  assert.ok(held.held);assert.equal(f.sends.length,sent+1);assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/with no header\? These are not your exact words/);
+  await assert.rejects(f.engine.request({cmd:'draft-send',draftId:held.draftId}),{code:'CONFIRM_REQUIRED'});
+  await f.owner('send '+held.draftId);assert.equal(f.sends.at(-1).chat,'group@g.us');assert.equal(f.sends.at(-1).text,'agent wording');
+  // Once confirmed, the same words are the owner's; so are words from one of the owner's own messages.
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'agent wording',header:'none',target});assert.equal(f.sends.at(-1).text,'agent wording');
+  await f.owner('text the group for me: running ten minutes late');
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'running ten minutes late',header:'none',target});
+  assert.equal(f.sends.at(-1).chat,'group@g.us');assert.equal(f.sends.at(-1).text,'running ten minutes late');
+  // Someone else's words in the chat are not the owner's.
+  await f.receive({text:'friend says this'});const other=await f.engine.request({cmd:'send',chat:'group@g.us',message:'friend says this',header:'none',target});assert.ok(other.held);
+});
+test('a chat command answers under the header chosen for it at setup',async t=>{
+  const usage={type:'script',host:'mac',argv:['/usr/bin/true']};
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI',allow:['friend@lid'],commands:{'/usage':{...usage,header:{text:'Usage'}},'/quiet':{...usage,header:'none'},'/plain':usage}});
+  await f.receive({text:'/usage',senders:['owner@lid']});assert.equal(f.sends.at(-1).text,'Usage — script output');assert.equal(f.sends.at(-1).chat,'group@g.us');
+  await f.receive({text:'/plain',senders:['owner@lid']});assert.equal(f.sends.at(-1).text,'robo AI — script output');
+  const before=f.sends.length;await f.receive({text:'/quiet',senders:['owner@lid']});
+  assert.equal(f.sends.length,before+1);assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/with no header\?/);
+  const draft=Object.values(f.engine.state.drafts).find(d=>d.confirmWords&&d.status==='held');await f.owner('send '+draft.id);
+  assert.equal(f.sends.at(-1).chat,'group@g.us');assert.equal(f.sends.at(-1).text,'script output');
+  const bundle=f.engine.rules();bundle.rules[0].commands['/quiet'].header='loud';
+  await assert.rejects(f.engine.request({cmd:'rules-set',bundle}),{code:'INVALID_HEADER'});
+  const {parse}=require('../scripts/text.cjs');
+  assert.equal(parse(['send','me','hi','--header','none'],{}).payload.header,'none');
+  assert.deepEqual(parse(['send','me','hi','--header-text','From the desk'],{}).payload.header,{text:'From the desk'});
+  assert.throws(()=>parse(['send','me','hi','--header','loud'],{}),{code:'OPTION_VALUE'});
+});
+test('with two numbers, the owner chooses once per person which number speaks to them, and can change it',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-numbers-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const usDir=path.join(dir,'accounts','us');fs.mkdirSync(usDir,{recursive:true});
+  write(path.join(usDir,'contacts.json'),{'friend@lid':'Friend'});
+  const sends={main:[],us:[]},engines={};
+  for(const [account,where] of [['main',dir],['us',usDir]]){
+    const rulesFile=path.join(where,'rules.json');write(rulesFile,{version:1,rules:[]});
+    const config={host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',defaultSend:'allow',account,...(account==='main'?{othersAccount:'us'}:{})};
+    engines[account]=new Engine({config,rulesFile,stateFile:path.join(where,'state.json'),ask:{deliver:async()=>({status:'delivered'})},reachAccount:(name,req)=>engines[name].request(req),
+      wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c==='me'?'owner@lid':c,send:async(chat,text,options)=>{sends[account].push({chat,text});return {key:{id:options.id}};}}});
+  }
+  const main=engines.main,send=(chat,message,extra={})=>main.request({cmd:'send',chat,message,chooseNumber:true,target,...extra});
+  const owner=(text)=>main.receive({id:'o'+Math.random().toString(16).slice(2,10),chat:'owner@lid',senders:['owner@lid'],text});
+  const first=await send('friend@lid','hello');assert.ok(first.held);
+  assert.match(sends.main.at(-1).text,/Which number should speak to Friend\?/);assert.match(sends.main.at(-1).text,/The agent's number has never talked to them\./);assert.doesNotMatch(sends.main.at(-1).text,/Your number has never/);
+  const second=await send('friend@lid','and again');assert.equal(second.proposalId,first.proposalId);
+  const quiet=sends.main.length;assert.ok((await owner('own')).ignored);assert.equal(sends.main.length,quiet);
+  await owner('own '+first.proposalId);
+  assert.deepEqual(sends.us.map(x=>x.chat),['friend@lid','friend@lid']);assert.match(sends.us[0].text,/hello/);assert.match(sends.us[1].text,/and again/);
+  assert.deepEqual(main.rules().speakers,{'friend@lid':'us'});
+  const third=await send('friend@lid','third');assert.equal(third.account,'us');assert.equal(sends.us.length,3);
+  // The agent's number for someone else; the owner's own chat and the agent's own number are never asked about.
+  const other=await send('stranger@lid','hi stranger');await owner('agent '+other.proposalId);assert.equal(sends.main.filter(x=>x.chat==='stranger@lid').length,1);
+  assert.match(sends.main.find(x=>/stranger/.test(x.text)&&/Which number/.test(x.text)).text,/Your number has never talked to them/);
+  const asked=Object.keys(main.state.proposals).length;await send('me','for the owner');await send('friend@lid','reply here',{replyTo:undefined,chooseNumber:false});
+  assert.equal(Object.keys(main.state.proposals).length,asked);
+  // Changing the saved choice is a rule change the owner confirms.
+  const bundle=main.rules();bundle.speakers['friend@lid']='main';const change=await main.request({cmd:'rules-set',bundle});assert.ok(change.held);
+  assert.match(sends.main.at(-1).text,/Messages to friend@lid go from the main number instead of the us number/);
+  await owner('confirm '+change.proposalId);await send('friend@lid','now from the agent');assert.equal(sends.main.at(-1).chat,'friend@lid');
+  await assert.rejects(main.request({cmd:'rules-set',bundle:{...bundle,speakers:{'friend':'us'}}}),{code:'INVALID_SPEAKER'});
+});
+test('WhatsApp actions pass through; only the boundary is fixed: reads and the owner\'s own view are free, sends follow send permission, the rest waits for the owner\'s word',async t=>{
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'}),acted=[];f.wa.act=async(action,args)=>{acted.push([action,args]);return {done:action};};
+  const act=(action,...args)=>f.engine.request({cmd:'act',action,args});
+  assert.deepEqual((await act('groupMetadata','group@g.us')).result,{done:'groupMetadata'});
+  await act('chatModify',{archive:true,lastMessages:[]},'group@g.us');await act('sendPresenceUpdate','composing','group@g.us');await act('onWhatsApp','15550000000');
+  assert.equal(acted.length,4);
+  // Affects other people: the owner's explicit word first.
+  const notices=f.sends.length,remove=await act('groupParticipantsUpdate','group@g.us',['someone@lid'],'remove');
+  assert.ok(remove.held);assert.equal(acted.length,4);assert.equal(f.sends.length,notices+1);assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/change group members in Jobs/);
+  await f.owner('confirm '+remove.proposalId);assert.deepEqual(acted.at(-1),['groupParticipantsUpdate',['group@g.us',['someone@lid'],'remove']]);
+  for(const [action,...args] of [['groupLeave','group@g.us'],['groupRevokeInvite','group@g.us'],['updateBlockStatus','friend@lid','block'],['sendMessage','group@g.us',{delete:{remoteJid:'group@g.us',id:'ABC',fromMe:false}}],['sendMessage','status@broadcast',{text:'status words'}],['sendMessage','group@g.us',{disappearingMessagesInChat:86400}]])
+    assert.ok((await act(action,...args)).held,action);
+  assert.equal(acted.length,5);
+  // Sending follows the chat's permission; a reaction carries no words and goes now.
+  await act('sendMessage','group@g.us',{react:{text:'👍',key:{remoteJid:'group@g.us',id:'XYZ'}}});assert.equal(acted.at(-1)[0],'sendMessage');
+  const id=acted.at(-1)[1][2].messageId;assert.equal(f.engine.state.sent[id].status,'sent');
+  assert.equal((await f.engine.receive({id,chat:'group@g.us',fromMe:true,text:'@ai echo'})).ignored,'echo');
+  // Words the agent wrote wait for "send this?"; once allowed they go.
+  const poll=await act('sendMessage','group@g.us',{poll:{name:'Lunch where?',values:['here','there'],selectableCount:1}});assert.ok(poll.held);
+  await f.owner('confirm '+poll.proposalId);assert.equal(acted.at(-1)[1][1].poll.name,'Lunch where?');
+  write(f.rulesFile,{...f.engine.rules(),permissions:{'group@g.us':{send:'deny'}}});
+  await assert.rejects(act('sendMessage','group@g.us',{react:{text:'👍',key:{remoteJid:'group@g.us',id:'XYZ'}}}),{code:'CONFIRM_REQUIRED'});
+  // The owner's own chat is theirs.
+  const before=acted.length;await act('sendMessage','owner@lid',{location:{degreesLatitude:1,degreesLongitude:2}});assert.equal(acted.length,before+1);
+  await assert.rejects(act('logout'),{code:'UNKNOWN_ACTION'});await assert.rejects(act('sendMessage','group@g.us',{text:'a',poll:{name:'b'}}),{code:'UNKNOWN_ACTION'});
+  await assert.rejects(act('sendMessage','not a chat',{text:'a'}),{code:'INVALID_REQUEST'});
+});
+test('every open action is a real method of the pinned Baileys socket',()=>{
+  const {ACTIONS}=require('../engine/lib/actions.cjs'),dir=path.join(path.dirname(require.resolve(path.join(process.env.TEXT_BAILEYS_PACKAGE,'package.json'))),'lib','Socket');
+  const source=fs.readdirSync(dir).filter(n=>n.endsWith('.js')).map(n=>fs.readFileSync(path.join(dir,n),'utf8')).join('\n');
+  for(const name of Object.keys(ACTIONS))assert.ok(new RegExp('(?:const '+name+' = |\\b'+name+': )').test(source),name);
+});
+test('a linked machine passes WhatsApp actions to the engine that holds the link',async t=>{
+  const f=fixture(t),forwarded=[];f.config.linkedVia='box';f.engine.forward=async(host,req)=>{forwarded.push([host,req]);return {ok:true,held:true};};
+  await f.engine.request({cmd:'act',action:'groupLeave',args:['group@g.us']});assert.deepEqual(forwarded,[['box',{cmd:'act',action:'groupLeave',args:['group@g.us']}]]);
+});

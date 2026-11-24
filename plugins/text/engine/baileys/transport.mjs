@@ -71,6 +71,9 @@ export async function transport({ directory, config, login = false, phone, onMes
   const INBOUND_MEDIA_LIMIT = 2 * 1024 * 1024 * 1024;
   const GROUP_LIST_TTL = 5 * 60 * 1000; let groupsFetchedAt = 0;
   const linked = [];
+  // Recent messages, so an agent can forward one by its key; and the waiters for older history it asked for.
+  const recent = new Map(), historyWaiters = [];
+  const remember = m => { if (!m?.key?.id) return; recent.set(m.key.remoteJid + ':' + m.key.id, m); if (recent.size > 1000) recent.delete(recent.keys().next().value); };
   function requireReady() {
     if (ready) return;
     const error = new errors.Refusal(closed ? 'LOGIN_EXPIRED' : 'WA_RECONNECTING', closed ? 'WhatsApp login expired; link again with the user present' : 'WhatsApp is reconnecting; nothing was submitted');
@@ -129,10 +132,16 @@ export async function transport({ directory, config, login = false, phone, onMes
       store.write(contactsFile, contacts);
     }
     sock.ev.on('contacts.upsert', note); sock.ev.on('contacts.update', note); sock.ev.on('groups.update', note);
-    sock.ev.on('messaging-history.set', ({ contacts: cs = [], chats = [] }) => note([...cs, ...chats]));
+    sock.ev.on('messaging-history.set', ({ contacts: cs = [], chats = [], messages = [], syncType }) => {
+      note([...cs, ...chats]);
+      for (const m of messages) remember(m);
+      // Older messages an agent asked for arrive here (on-demand history); hand them to whoever is waiting.
+      if (syncType === deps.proto?.HistorySync?.HistorySyncType?.ON_DEMAND || syncType === 'ON_DEMAND') for (const waiter of historyWaiters.splice(0)) waiter(messages);
+    });
     sock.ev.on('group-participants.update', ({ id }) => groups.delete(id));
     sock.ev.on('messages.upsert', ({ messages }) => {
       if(login)return;
+      for(const m of messages)remember(m);
       // Status posts and channels are broadcasts, never a chat anyone wrote to; they reach no agent.
       const batch=messages.filter(m=>m.message && !/@(broadcast|newsletter)$/.test(m.key?.remoteJid||'') && !guard.consumeDaemonSend(m.key?.id)).map(raw=>({raw,file:intakeFiles.retain(path.join(directory,'intake'),normalization.normalize(raw,linked)).file}));
       if(onBatch){intake=intake.then(async()=>{if(closed)return;const results=await onBatch(batch.map(m=>m.raw),linked);for(let i=0;i<batch.length;i++)if(results?.[i]?.status!=='rejected')fs.rmSync(batch[i].file,{force:true});}).catch(onError);return;}
@@ -175,6 +184,33 @@ export async function transport({ directory, config, login = false, phone, onMes
     },
     // Read ticks are the owner's sign that an agent accepted the message.
     async markRead(key) { requireReady(); await sock.readMessages([key]); },
+    // WhatsApp's own actions, by their Baileys name; the engine decides which need the owner's word.
+    async act(method, args = []) {
+      requireReady();
+      insist(typeof sock[method] === 'function', 'UNKNOWN_ACTION', 'WhatsApp has no action ' + method);
+      if (method === 'fetchMessageHistory') {
+        const [count, key, timestamp] = args;
+        const arrived = new Promise((resolve, reject) => { const timer = setTimeout(() => { historyWaiters.splice(historyWaiters.indexOf(done), 1); reject(new errors.Refusal('HISTORY_TIMEOUT', 'The phone did not send older messages in time; it must be online')); }, config.historyTimeoutMs || 30000); const done = messages => { clearTimeout(timer); resolve(messages); }; historyWaiters.push(done); });
+        await sock.fetchMessageHistory(count, key, timestamp);
+        return { messages: (await arrived).filter(m => m.message).map(m => { const n = normalization.normalize(m, linked); return { id: n.id, chat: n.chat, fromMe: n.fromMe, senders: n.senders, senderLabel: n.senderLabel, timestamp: n.timestamp, text: n.text, media: n.media?.kind }; }) };
+      }
+      if (method === 'sendMessage') {
+        let [chat, content, options = {}] = args;
+        if (content.forward) {
+          const original = recent.get(content.forward.remoteJid + ':' + content.forward.id);
+          insist(original, 'FORWARD_UNKNOWN', 'That message is not among the recent ones this engine saw');
+          content = { ...content, forward: original };
+        }
+        if (options.messageId) guard.noteDaemonSend(options.messageId);
+        const sent = await sock.sendMessage(chat, content, options);
+        return { key: sent?.key };
+      }
+      const result = await sock[method](...args);
+      if (method.startsWith('group') && typeof args[0] === 'string') groups.delete(args[0]);
+      // Bytes come back as base64, so the answer is plain JSON.
+      return result === undefined ? null : JSON.parse(JSON.stringify(result, (k, v) => v && v.type === 'Buffer' && Array.isArray(v.data) ? Buffer.from(v.data).toString('base64') : v));
+    },
+    async react(key, emoji) { requireReady(); await sock.sendMessage(key.remoteJid, { react: { text: emoji, key } }, {}); },
     // Deletes a message this account sent, for everyone in the chat.
     async unsend(chat, id) { requireReady(); await sock.sendMessage(chat, { delete: { remoteJid: chat, fromMe: true, id } }); },
     async createGroup(subject, participants = []) {

@@ -11,7 +11,7 @@ function parse(argv, env = process.env) {
   const cmd = argv[0];
   const flags = {}, positional = [];
   const booleans = new Set(['--plain', '--confirmed', '--relay', '--ptt','--stdin']);
-  const values = new Set(['--account', '--via', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--image', '--video', '--gif', '--sticker', '--file', '--audio', '--delivery-id']);
+  const values = new Set(['--account', '--via', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--image', '--video', '--gif', '--sticker', '--file', '--audio', '--delivery-id', '--header', '--header-text']);
   for (let i = 1; i < argv.length; i++) {
     const value = argv[i];
     if (booleans.has(value)) { insist(!flags[value], 'DUPLICATE_OPTION', value); flags[value] = true; }
@@ -21,7 +21,7 @@ function parse(argv, env = process.env) {
   }
   const mediaOptions = ['--image', '--video', '--gif', '--sticker', '--file', '--audio'];
   const options = {
-    send: ['--via', '--plain', '--confirmed', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--ptt', ...mediaOptions],
+    send: ['--via', '--plain', '--confirmed', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--ptt', '--header', '--header-text', ...mediaOptions],
     respond: ['--delivery-id', '--stdin', '--ptt', ...mediaOptions], request: ['--via', '--relay'],
     find: ['--via'], members: ['--via'], resolve: ['--via'], ping: ['--via'], status: ['--via'], index: ['--via'], roster: ['--via'], agents: [], unsend: ['--via', '--confirmed'], 'rules-get': [],
   };
@@ -40,12 +40,15 @@ function parse(argv, env = process.env) {
     media = { kind, name: path.basename(file), source: path.resolve(file), size, ...(inline ? { data: fs.readFileSync(file).toString('base64') } : {}), ...(flags['--ptt'] ? { ptt: true } : {}) };
   }
   insist(!flags['--ptt'] || media?.kind === 'audio', 'MEDIA_CONFLICT', '--ptt requires --audio');
+  // The header chosen for this message at setup: the chat's label, the owner's own text, or none.
+  insist(!(flags['--header'] && flags['--header-text']) && [undefined, 'label', 'none'].includes(flags['--header']), 'OPTION_VALUE', '--header takes label or none; custom text uses --header-text');
+  const header = flags['--header-text'] !== undefined ? { text: flags['--header-text'] } : flags['--header'];
   const id = flags['--uuid'] || env.CODEX_THREAD_ID || env.CODEX_SESSION_ID || env.CLAUDE_CODE_SESSION_ID;
   const agent = flags['--agent'] || (env.CODEX_THREAD_ID || env.CODEX_SESSION_ID ? 'codex' : 'claude');
   let inherited;
   if (env.TEXT_TARGET) { try { inherited = JSON.parse(env.TEXT_TARGET); } catch { insist(false, 'INVALID_TARGET', 'TEXT_TARGET must contain JSON'); } }
   const target = inherited || (id ? { kind: 'live', agent, host: flags['--target-host'] || env.TEXT_HOST || os.hostname(), id } : undefined);
-  const payload = cmd === 'send' ? { cmd, chat: positional[0], message: positional[1] || '', style: flags['--plain'] ? 'plain' : undefined, confirmed: !!flags['--confirmed'], replyTo: flags['--reply-to'], target, name: flags['--as'] || (target && identity(target, env)), media }
+  const payload = cmd === 'send' ? { cmd, chat: positional[0], message: positional[1] || '', style: flags['--plain'] ? 'plain' : undefined, confirmed: !!flags['--confirmed'], replyTo: flags['--reply-to'], target, name: flags['--as'] || (target && identity(target, env)), media, ...(header ? { header } : {}) }
     : cmd === 'respond' ? { cmd, deliveryId: flags['--delivery-id'], message: positional[0] || '', media, ...(id ? {receipt:agent === 'codex' ? {threadId:id} : {sessionId:id}} : {}) }
     : cmd === 'unsend' ? { cmd, chat: positional[0], id: positional[1], confirmed: !!flags['--confirmed'] }
     : cmd === 'find' ? { cmd, query: positional[0] || '' }
@@ -57,7 +60,7 @@ function parse(argv, env = process.env) {
   return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], caller: target && { target, name: identity(target, env) } };
 }
 async function main(argv = process.argv.slice(2)) {
-  if (argv.length === 1 && argv[0] === '--help') { console.log('text send <chat> <message> | respond --stdin --delivery-id ID < answer.txt | find <name> | resolve <name> | members <chat> | ping | status | index | roster | rules-get | request < JSON\nPlace options after the command: --account NAME --via HOST --plain --confirmed --reply-to ID --as NAME --uuid ID --agent claude|codex --target-host HOST\nMedia: --image PATH --video PATH --gif PATH --sticker PATH --file PATH --audio PATH [--ptt]\nrequest reads {"cmd":"operation",...}; operation-specific options are documented in references/operations.md.'); return; }
+  if (argv.length === 1 && argv[0] === '--help') { console.log('text send <chat> <message> | respond --stdin --delivery-id ID < answer.txt | find <name> | resolve <name> | members <chat> | ping | status | index | roster | rules-get | request < JSON\nPlace options after the command: --account NAME --via HOST --plain --confirmed --reply-to ID --as NAME --uuid ID --agent claude|codex --target-host HOST --header label|none --header-text TEXT\nMedia: --image PATH --video PATH --gif PATH --sticker PATH --file PATH --audio PATH [--ptt]\nrequest reads {"cmd":"operation",...}; operation-specific options are documented in references/operations.md.'); return; }
   const base = process.env.TEXT_HOME;
   const installedDirectory = path.resolve(__dirname, '../..');
   const installed = read(path.join(installedDirectory, 'config.json'), {});
@@ -80,16 +83,11 @@ async function main(argv = process.argv.slice(2)) {
       parsed.account=parsed.payload.account;directory = runtimeDirectory(base, parsed.account, installedDirectory);
     }
   }
-  let routed = null;
-  if (!argv.includes('--account') && !process.env.TEXT_ACCOUNT && argv[0] !== 'request') {
-    const choice = othersAccount(parsed.payload, config, directory, base, installedDirectory);
-    if (choice) { routed = choice; parsed.account = choice.account; directory = choice.directory; }
-  }
+  if (!argv.includes('--account') && !process.env.TEXT_ACCOUNT && argv[0] !== 'request') twoNumbers(parsed.payload, config, directory, base, installedDirectory);
   if (parsed.account !== 'main') parsed.payload.account = parsed.account;
   const via = parsed.via;
   // Responses and local rule edits always enter the engine that owns the agent.
   const result = via ? await remote(via, parsed.payload) : await request(path.join(directory, 'engine.sock'), parsed.payload);
-  if (routed && result.ok) result.account = routed.account;
   // Removing a group's members needs its admin; when that is the owner's other number, use it.
   if (!result.ok && result.code === 'NOT_GROUP_ADMIN' && !via && !argv.includes('--account') && !process.env.TEXT_ACCOUNT) {
     for (const other of ['main', config.othersAccount].filter(a => a && a !== parsed.account)) {
@@ -103,26 +101,18 @@ async function main(argv = process.argv.slice(2)) {
   if (parsed.payload.cmd === 'agents' && result.ok) console.log(result.text); else console.log(JSON.stringify(result));
   if (!result.ok) process.exitCode = 1;
 }
-// With two numbers, messages to other people go from the number they know (config.othersAccount),
-// and the agent's own number keeps texting the owner. A chat this engine has a rule for, a reply to a
-// received message, or a recipient the other account has never seen stays on this account.
-function othersAccount(payload, config, directory, base, installedDirectory) {
+// With two numbers, the engine asks the owner the first time an agent messages a person which number
+// speaks to them, and saves the answer. A name only the other number knows is resolved here to its chat.
+function twoNumbers(payload, config, directory, base, installedDirectory) {
   const other = config.othersAccount;
-  if (payload.cmd !== 'send' || !other || other === (config.account || 'main') || payload.replyTo) return null;
+  if (payload.cmd !== 'send' || !other || other === (config.account || 'main') || payload.replyTo) return;
+  payload.chooseNumber = true;
   const chat = String(payload.chat || '');
-  if (!chat || chat === 'me' || chat === config.ownerChat || chat === config.noticeChat || chat === config.userChat) return null;
-  const rules = read(path.join(directory, 'rules.json'), { rules: [] });
-  // A chat given by name ("AgentOS test") counts as the chat it names on this account.
-  const mine = read(path.join(directory, 'contacts.json'), {});
-  const named = chat.includes('@') ? [chat] : Object.keys(mine).filter(id => String(mine[id]).toLowerCase() === chat.toLowerCase());
-  if ((rules.rules || []).some(rule => named.includes(rule.chat) || String(rule.label || '').toLowerCase() === chat.toLowerCase())) return null;
-  if (named.some(id => id === config.ownerChat || id === config.noticeChat || id === config.userChat)) return null;
-  const otherDirectory = runtimeDirectory(base, other, installedDirectory);
-  const known = read(path.join(otherDirectory, 'contacts.json'), {});
-  const bare = value => String(value).split('@')[0].split(':')[0];
-  const seen = Object.keys(known).some(id => id === chat || bare(id) === bare(chat)) ||
-    (!chat.includes('@') && Object.values(known).some(name => String(name).toLowerCase() === chat.toLowerCase()));
-  return seen ? { account: other, directory: otherDirectory } : null;
+  if (!chat || chat === 'me' || chat.includes('@')) return;
+  const named = (contacts) => Object.keys(contacts).filter(id => String(contacts[id]).toLowerCase() === chat.toLowerCase());
+  if (named(read(path.join(directory, 'contacts.json'), {})).length) return;
+  const theirs = named(read(path.join(runtimeDirectory(base, other, installedDirectory), 'contacts.json'), {}));
+  if (theirs.length === 1) payload.chat = theirs[0];
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'CLIENT_FAILED', error: e.message })); process.exitCode = 1; });
 function responseFromStdin(payload,text){

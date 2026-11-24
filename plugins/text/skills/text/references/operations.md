@@ -23,6 +23,13 @@ Other-person messages use the visible AI prefix. A private project group can use
 stamp. The CLI reads a Claude session name or Codex thread title; `--as` overrides it.
 `--uuid`, `--agent` and `--target-host` supply an explicit origin.
 
+A scheduled message or a send for the owner carries the header chosen for it at setup:
+`--header label` (the chat's label, the default), `--header-text TEXT`, or `--header none`
+(JSON `header`: `"label"`, `{"text":TEXT}` or `"none"`). Any header may go anywhere. Where other
+people read it, a header-less message whose words are not the owner's exact words (from one of
+their messages, or confirmed before) waits for the owner's "send this?" through the usual approval;
+the engine's own notices keep `aiPrefix`.
+
 `--reply-to ID` keeps the exact chat thread; an unknown ID refuses. Inbound messages
 carry a delivery ID: `respond` enforces its mode and original quote. `--stdin` reads
 literal response text in `respond --stdin --delivery-id ID`. The other form,
@@ -38,11 +45,15 @@ sharp; video/GIF conversion needs ffmpeg. MIME matching is case insensitive. SSH
 transfers bytes and all options. Audio/stickers get a separate text message. Both
 message IDs must receive a server acknowledgement. A partial publication is uncertain.
 
-`--account second` selects `<TEXT_HOME>/accounts/second`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the number other people know: `send` to anyone but the owner goes from it automatically, unless `--account` is given, the chat has a rule on the agent account, the message replies to one received on the agent number, or that account has never seen the recipient. The receipt names the sending account.
+`--account second` selects `<TEXT_HOME>/accounts/second`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the owner's own number. The first time an agent's `send` (or a JSON send with `chooseNumber:true`) goes to a person, the owner is asked which number speaks to them (`agent ID` or `own ID`, or a window at the screen), noting a number that has never talked to them; the message waits and the answer is saved in the rules as `speakers` (`{"person@lid":"ACCOUNT"}`), changed like any rule. `--account`, a chat with a rule on the agent account, the owner's own chats and a reply to a received message are never asked about. The receipt names the sending account.
 The installed account copy selects itself without nesting accounts twice. `--via HOST`
 uses the same JSON entrance over SSH. Normally an agent calls its local owning engine;
 `linkedVia` delegates only the WhatsApp transport. `index`, `find`, `resolve`, `members`
 and `roster` supply discovery. Aliases learned from WhatsApp cannot bypass draft rules.
+
+When an agent picks up the owner's message, the owner sees it: read ticks when they wrote from
+another number, or a ✅ reaction on their message when they share the agent's account (one number),
+whose own messages never show read ticks.
 
 An agent gets the full answering guidance on its first message, and again after a compaction, after a day, or after a failed delivery. Every message keeps its sender, fence, delivery ID and mode.
 
@@ -57,11 +68,12 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | respond-none | deliveryId, reason | closes a delivery that needs no answer; nothing is posted, the reason is kept |
 | unsend | chat, id, confirmed | deletes a message this engine sent, for everyone, within about two days; cannot be undone, so pass `confirmed` only with the owner's explicit word for that message |
 | group-leave | chat, confirmed, removeEveryone? | leaves a group; with `removeEveryone` (needs admin) first removes every other member, which ends the group. Refused while a rule or the notice chat uses it. Cannot be undone: pass `confirmed` only with the owner's explicit word for that group |
+| act | action, args | any WhatsApp action by its Baileys name, arguments as Baileys takes them (see below) |
 | index / find / resolve / members / roster | query or chat | discovery |
 | rules-get | none | saved bundle and revision |
 | rules-set | bundle | exact private diff; one WhatsApp confirmation per change |
 | announce | chat | private proposal for that chat's explanation |
-| send | chat, message, target?, style?, confirmed?, replyTo?, media? | send permission checked; draft rules always hold |
+| send | chat, message, target?, style?, header?, confirmed?, replyTo?, media? | send permission checked; draft rules always hold |
 | respond | deliveryId, message, receipt?, media? | answer using the delivery's mode |
 | draft-revise | draftId, message, media? | new draft; the old release is invalid |
 | discard | id | discard held work without sending it |
@@ -71,6 +83,20 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | failure-notices | none | announce unresolved, unannounced failures privately |
 | listening | none | retained context and private reply handles |
 | publication-status | id | persisted status and whether the call remains in flight |
+
+`act` opens WhatsApp's own actions instead of fixed commands: group members (add, remove,
+promote, demote), subject, description, settings, invite links, leaving, joining by invite and
+join requests; reactions, edits (`{"text":..,"edit":KEY}`), deleting others' messages as admin,
+forwarding a recent message (`{"forward":KEY}`), polls, locations, contact cards, stickers and voice
+notes (files as `{"url":PATH}`); older history (`fetchMessageHistory` returns the messages);
+checking numbers (`onWhatsApp`); typing (`sendPresenceUpdate`); pin, mute, archive and star;
+blocking; profile name, photo and About; disappearing messages; and Status posts (`sendMessage` to
+`status@broadcast`). For example `{"cmd":"act","action":"groupUpdateSubject","args":["GROUP@g.us","New name"]}`.
+The one fixed part is the boundary in `engine/lib/actions.cjs`: reads and the owner's own view need
+nothing; sending follows the chat's send permission, and words the owner did not write wait for their
+"send this?"; anything that affects other people or cannot be undone waits for the owner's explicit word
+(a window at the screen, WhatsApp when away), and the receipt says `held` until then. An action not in
+that table is refused.
 
 Receipts have `ok`, an ID or a typed `code` and `error`. Held failures include
 `held:true` and `failureId`, including when the CLI exits 1. JSON media contains
@@ -85,6 +111,7 @@ Only a genuine owner message arriving through WhatsApp in `ownerChat` releases w
 - `confirm ID` approves those exact rule changes once.
 - `reply ID`, or quote a listening notice and say `reply`, requests an answer.
 - `allow ID`, `ask ID` or `deny ID` saves an unanswered help permission choice.
+- `agent ID` or `own ID` chooses which number speaks to a person, and sends what waited.
 
 A first shared `/help` asks privately which permission to save; duplicate requests
 reuse the pending question. `allow` authorizes the redacted explanation now and later;
@@ -145,7 +172,8 @@ Baileys journals every backlog item synchronously on arrival; agent work and med
 downloads share a bounded pool. Waiting items remain on disk across shutdown.
 Unrouted strangers' chatter creates no holds or owner notices. Routed intake is
 journaled before dispatch; active input is not charged against held capacity. Recovery
-runs before socket sends are admitted and holds interrupted forwards as uncertain.
+runs before socket sends are admitted and holds interrupted forwards as uncertain; an incoming
+message the engine stopped on before handing it to any agent is retried by itself.
 A replay ignored by a peer is a refusal, not delivery. Expiry stops outside input and
 late outside answers; owner work remains answerable. Reactions/protocol events are
 ignored. Locations/contact cards are typed text; attachments keep their type and voice
@@ -162,7 +190,7 @@ separate 32-character hex identifier with a reserved 48-bit engine tag and
 64 bits from the native random suffix, so another machine suppresses captionless echoes
 without contacting a sleeping peer. Ordinary untagged phone IDs remain input.
 
-Only typed `WA_RECONNECTING` with proven pre-submission non-delivery retries
+Only typed `WA_RECONNECTING`, `SSH_UNREACHABLE` or `INTAKE_INTERRUPTED` with proven non-delivery retries
 automatically. A disconnected link spends no attempts; reconnect drains pending work.
 The bound is 120 actual attempts or seven days, checked when the link returns. Other
 failures tell the owner the cause, original content and held ID. Notice publication is

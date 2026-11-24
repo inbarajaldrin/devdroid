@@ -209,23 +209,21 @@ test('SSH bounds an unresponsive peer without calling an uncertain send non-deli
   await assert.rejects(remote('box',{cmd:'resolve',chat:'me'},execute,{timeoutMs:5}),e=>e.code==='SSH_ACCEPTANCE_UNKNOWN'&&e.notDelivered===true);
   assert.ok(children.every(c=>c.signal==='SIGTERM'));
 });
-test('with two numbers, a message to someone else goes from the number they know; the owner and rule chats stay on the agent number',async t=>{
+test('with two numbers, the CLI leaves the choice of number to the engine and resolves a name only the other number knows',async t=>{
   const dir=temp(t),usDir=path.join(dir,'accounts','us');fs.mkdirSync(usDir,{recursive:true});
   const seen={main:[],us:[]};
   const serve=async(name,where)=>{const s=net.createServer(c=>c.once('data',d=>{seen[name].push(JSON.parse(d));c.end('{"ok":true,"id":"X"}\n');}));await new Promise(r=>s.listen(require('../engine/lib/socket.cjs').address(path.join(where,'engine.sock')),r));t.after(()=>s.close());};
   await serve('main',dir);await serve('us',usDir);
   fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({account:'main',ownerChat:'owner@s.whatsapp.net',othersAccount:'us'}));
-  fs.writeFileSync(path.join(dir,'rules.json'),JSON.stringify({version:1,rules:[{chat:'project@g.us',label:'project group'}]}));
   fs.writeFileSync(path.join(dir,'contacts.json'),JSON.stringify({'project@g.us':'Project'}));
   fs.writeFileSync(path.join(usDir,'contacts.json'),JSON.stringify({'friend@s.whatsapp.net':'Friend','project@g.us':'Project'}));
   const env={...process.env,TEXT_HOME:dir};delete env.TEXT_ACCOUNT;
   const send=async(...args)=>JSON.parse((await promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),'send',...args,'--plain'],{env})).stdout);
-  assert.equal((await send('friend@s.whatsapp.net','hi')).account,'us');
-  assert.equal((await send('Friend','hi')).account,'us');
-  await send('me','note');await send('owner@s.whatsapp.net','note');await send('project@g.us','update');await send('stranger@s.whatsapp.net','unknown to us');
-  await send('Project','update by name');await send('project group','update by label');
-  await send('friend@s.whatsapp.net','from the agent number','--account','main');
-  assert.equal(seen.us.length,2);assert.equal(seen.main.length,7);assert.ok(seen.us.every(p=>p.account==='us'));
+  await send('friend@s.whatsapp.net','hi');await send('Friend','hi by name');await send('Project','update by name');
+  await send('friend@s.whatsapp.net','chosen number','--account','us');await send('friend@s.whatsapp.net','agent number','--account','main');
+  assert.equal(seen.us.length,1);assert.equal(seen.us[0].account,'us');assert.equal(seen.us[0].chooseNumber,undefined);
+  assert.equal(seen.main.length,4);assert.deepEqual(seen.main.slice(0,3).map(p=>[p.chat,p.chooseNumber]),[['friend@s.whatsapp.net',true],['friend@s.whatsapp.net',true],['Project',true]]);
+  assert.equal(seen.main[3].chooseNumber,undefined);
 });
 test('SSH that never reached the other machine counts as not delivered and is retried by itself',async()=>{
   const {transient}=require('../engine/lib/failure.cjs');
