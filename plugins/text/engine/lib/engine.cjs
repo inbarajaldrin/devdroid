@@ -1008,6 +1008,9 @@ class Engine {
             const payload = { ...forwarded,replay };
             if (forwarded.attachmentFile) payload.forwardedAttachment = fs.readFileSync(forwarded.attachmentFile).toString('base64');
             const result=await this.relay(decision.host,'inbound',payload);
+            // A message nothing here should wake is only passed on in case the peer knows better; its "no match" is
+            // the expected answer, not a failure. A peer refusing what this engine meant to deliver is still held.
+            if(result.ignored && decision.kind==='none'){this.state.inbound[key].status='ignored';this.state.inbound[key].peerIgnored=result.ignored;this.save();return result;}
             if(result.ignored){const e=new Refusal('ROUTE_CLOSED','Peer ignored the input: '+result.ignored);e.notDelivered=true;throw e;}
             this.state.inbound[key].status='forwarded';this.save();return result;
           } catch (e) {

@@ -273,3 +273,14 @@ test('a linked engine forwards respond for a delivery it does not hold to the ma
   const alone=new Engine({config:{...common,host:'mac'},rulesFile,stateFile:path.join(dir,'mac.json'),wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async()=>({key:{id:'x'}})},forward:async()=>assert.fail('home has no link'),ask:{deliver:async()=>({status:'delivered'})}});
   await assert.rejects(alone.request({cmd:'respond',deliveryId:'nobody',message:'x'}),{code:'UNKNOWN_DELIVERY'});
 });
+test('a message nothing should wake is passed on quietly: the peer\'s "no match" is not a failure',async t=>{
+  const dir=temp(t),engines={},sent=[];
+  const target={kind:'live',agent:'claude',id:'11111111-1111-4111-8111-111111111111',host:'box'};
+  const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'group@g.us',label:'Group',target,answerMode:'answer',allow:['friend@lid'],triggers:{keywords:['@ai']}}]});
+  const network=async(host,req)=>engines[host].request(req);
+  for(const host of ['mac','box'])engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: ',...(host==='mac'?{proxyReceivers:['box']}:{linkedVia:'mac'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+    wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c,send:async(chat,text,options)=>{sent.push({chat,text});return {key:{id:options.id}};}},ask:{deliver:async()=>({status:'delivered'})}});
+  await engines.mac.receive({id:'plain-1',chat:'group@g.us',senders:['owner@lid'],text:'just a link, no wake word'});
+  assert.equal(Object.values(engines.mac.state.failures).length,0,'nothing held');
+  assert.equal(sent.length,0,'no error posted');
+});
