@@ -314,8 +314,7 @@ class Engine {
       case 'mark-read': {
         const key = req.key || {};
         insist(typeof key.id === 'string' && /^[A-Za-z0-9]{8,64}$/.test(key.id) && /@(g\.us|s\.whatsapp\.net|lid)$/.test(key.remoteJid || ''), 'INVALID_REQUEST', 'Name the received message to mark read');
-        insist(this.wa.markRead, 'UNSUPPORTED', 'This transport cannot send read ticks');
-        await this.wa.markRead({ remoteJid: key.remoteJid, id: key.id, participant: key.participant, fromMe: false });
+        await this.acknowledge({ remoteJid: key.remoteJid, id: key.id, participant: key.participant, fromMe: key.fromMe === true });
         return { ok: true };
       }
       case 'group-leave': {
@@ -956,6 +955,14 @@ class Engine {
     }
     return {kind:'deliver',target,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
   }
+  // The owner sees that an agent picked up their message. From another number, read ticks show it. When the owner
+  // and the agent share one account, their own messages can never show read ticks, so the message gets a ✅ instead.
+  async acknowledge(key) {
+    if (this.wa.acknowledge) return this.wa.acknowledge(key);
+    if (key.fromMe) { insist(this.wa.react, 'UNSUPPORTED', 'This transport cannot react'); return this.wa.react(key, '✅'); }
+    insist(this.wa.markRead, 'UNSUPPORTED', 'This transport cannot send read ticks');
+    return this.wa.markRead({ ...key, fromMe: false });
+  }
   async notice(m, message) {
     await this.post(this.noticeChat(), this.config.aiPrefix + message, null);
   }
@@ -1165,7 +1172,7 @@ class Engine {
       try{
         const first=eligible[0].d,prompt=eligible.map(({d,requested})=>d.prompt+(requested?'\n[The owner now asks for a private reply.]':'')).join('\n\n');
         const receipt=await this.ask.deliver(first.target,prompt,this.state.homes,{deliveryId:first.id,deliveryIds:eligible.map(({d})=>d.id),account:this.config.account});
-        for(const {d,resolve} of eligible){d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';d.receipt=receipt;const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;resolve(receipt);if(d.own&&d.messageKey&&!d.messageKey.fromMe&&['accepted','context'].includes(d.status))void Promise.resolve(this.wa.markRead?.(d.messageKey)).catch(()=>{});}
+        for(const {d,resolve} of eligible){d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';d.receipt=receipt;const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;resolve(receipt);if(d.own&&d.messageKey&&['accepted','context'].includes(d.status))void this.acknowledge(d.messageKey).catch(()=>{});}
       }catch(e){for(const {d,resolve,reject} of eligible){if(d.responded || d.receipt?.evidence==='agent-response')resolve(d.receipt);else{d.status='failed';reject(Object.assign(new Refusal(e.code || 'ASK_FAILED',e.message),{notDelivered:e.notDelivered,retryable:false}));}}}
       this.save();
     });});

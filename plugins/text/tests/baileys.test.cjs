@@ -204,3 +204,9 @@ test('several attachments go out as consecutive messages, the caption on the fir
   assert.equal(sent.length, 2); assert.equal(sent[0].content.caption, 'AI: two clips'); assert.ok(!sent[1].content.caption);
   assert.notEqual(sent[0].options.messageId, sent[1].options.messageId);
 });
+test('a ✅ reaction goes on the exact message, and its echo is not input', async t => {
+  const f = await fixture(t), key = { remoteJid: 'project@g.us', id: 'OWNERMSG1', fromMe: true };
+  await f.wa.react(key, '✅');
+  assert.deepEqual(f.sends.at(-1).content, { react: { text: '✅', key } });
+  assert.equal(normalize({ key: { ...key, id: 'ECHO1' }, message: { reactionMessage: { key, text: '✅' } } }, []).text, '');
+});

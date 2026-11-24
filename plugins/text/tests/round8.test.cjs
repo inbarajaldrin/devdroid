@@ -228,6 +228,20 @@ test('an owner message gets read ticks once accepted; other people and failures 
  f.ask.deliver=async()=>({status:'delivered'});
  await f.e.receive(f.message({id:'theirs',key:{id:'theirs'},senderLabel:'Friend'})).catch(()=>{});await new Promise(r=>setImmediate(r));assert.ok(!read.includes('theirs'));
 });
+test('with one shared account, the owner\'s own message gets a ✅ when an agent picks it up, in their chat and in groups',async t=>{
+ const f=fixture(t),read=[],reacted=[];write(f.rulesFile,{version:1,rules:[f.rule,{chat:'owner@lid',target:f.target,private:true,triggers:{ownerEvery:true}}]});f.wa.markRead=async key=>{read.push(key.id);};f.wa.react=async(key,emoji)=>{reacted.push([key.id,key.remoteJid,key.fromMe,emoji]);};
+ await f.e.receive(f.message({id:'group-mine',key:{id:'group-mine',remoteJid:'room@g.us',fromMe:true},fromMe:true,senders:[],text:'hello'}));
+ await f.e.receive(f.message({id:'chat-mine',chat:'owner@lid',key:{id:'chat-mine',remoteJid:'owner@lid',fromMe:true},fromMe:true,senders:[],text:'hello there'}));
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(reacted,[['group-mine','room@g.us',true,'✅'],['chat-mine','owner@lid',true,'✅']]);assert.deepEqual(read,[]);
+ // From the owner's other number, read ticks show it and nothing reacts.
+ await f.e.receive(f.message({id:'other-number',key:{id:'other-number',remoteJid:'room@g.us'},senders:['owner@lid'],text:'hi'}));await new Promise(r=>setImmediate(r));
+ assert.deepEqual(read,['other-number']);assert.equal(reacted.length,2);
+ // A linked machine asks the owning engine, which reacts for it.
+ const calls=[];const {proxy}=require('../engine/lib/proxy.cjs');const p=proxy({host:'h',directory:'/unused',send:async(host,payload)=>{calls.push(payload);return {ok:true};}});
+ await p.acknowledge({id:'ABCDEF1234',remoteJid:'room@g.us',fromMe:true});
+ assert.equal((await f.e.request(calls[0])).ok,true);assert.deepEqual(reacted.at(-1),['ABCDEF1234','room@g.us',true,'✅']);
+});
 test('the last Codex compaction is read from the rollout, and new ones are noticed',t=>{
  const {codexCompactedAt}=require('../engine/lib/ask.cjs'),home=fs.mkdtempSync(path.join(os.tmpdir(),'codex-home-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
  const day=path.join(home,'sessions/2026/11/02');fs.mkdirSync(day,{recursive:true});const id='44444444-4444-4444-8444-444444444444',file=path.join(day,`rollout-2026-01-01T00-00-00-${id}.jsonl`);
