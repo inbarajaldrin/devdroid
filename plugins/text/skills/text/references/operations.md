@@ -23,6 +23,13 @@ Other-person messages use the visible AI prefix. A private project group can use
 stamp. The CLI reads a Claude session name or Codex thread title; `--as` overrides it.
 `--uuid`, `--agent` and `--target-host` supply an explicit origin.
 
+A scheduled message or a send for the owner carries the header chosen for it at setup:
+`--header label` (the chat's label, the default), `--header-text TEXT`, or `--header none`
+(JSON `header`: `"label"`, `{"text":TEXT}` or `"none"`). Any header may go anywhere. Where other
+people read it, a header-less message whose words are not the owner's exact words (from one of
+their messages, or confirmed before) waits for the owner's "send this?" through the usual approval;
+the engine's own notices keep `aiPrefix`.
+
 `--reply-to ID` keeps the exact chat thread; an unknown ID refuses. Inbound messages
 carry a delivery ID: `respond` enforces its mode and original quote. `--stdin` reads
 literal response text in `respond --stdin --delivery-id ID`. The other form,
@@ -65,7 +72,7 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | rules-get | none | saved bundle and revision |
 | rules-set | bundle | exact private diff; one WhatsApp confirmation per change |
 | announce | chat | private proposal for that chat's explanation |
-| send | chat, message, target?, style?, confirmed?, replyTo?, media? | send permission checked; draft rules always hold |
+| send | chat, message, target?, style?, header?, confirmed?, replyTo?, media? | send permission checked; draft rules always hold |
 | respond | deliveryId, message, receipt?, media? | answer using the delivery's mode |
 | draft-revise | draftId, message, media? | new draft; the old release is invalid |
 | discard | id | discard held work without sending it |

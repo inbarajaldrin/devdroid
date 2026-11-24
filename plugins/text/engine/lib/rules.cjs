@@ -8,6 +8,8 @@ function targetOK(t) {
     (t.kind === 'home' ? typeof t.cwd === 'string' && t.cwd.startsWith('/') : typeof t.id === 'string' && !!t.id.trim()) &&
     (t.kind === 'home' || t.kind !== 'live' && t.agent!=='codex' || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(t.id));
 }
+// A message's header: the chat's label (the default), owner-chosen text, or none at all.
+const headerOK = h => h === undefined || h === 'label' || h === 'none' || !!h && typeof h === 'object' && Object.keys(h).join() === 'text' && typeof h.text === 'string' && /^[^\n`]{1,60}$/.test(h.text.trim());
 function validate(bundle) {
   insist(bundle?.version === 1 && Array.isArray(bundle.rules), 'INVALID_RULES', 'Expected version: 1 and rules array');
   const chats = new Set();
@@ -49,6 +51,7 @@ function validate(bundle) {
       insist(c.timeoutSeconds === undefined || c.type === 'script' && Number.isInteger(c.timeoutSeconds) && c.timeoutSeconds >= 1 && c.timeoutSeconds <= 600,
         'INVALID_COMMAND', 'A script timeout is 1 to 600 seconds');
       insist(c.image === undefined || c.type === 'script' && c.image === 'first-line', 'INVALID_COMMAND', 'A script image is "first-line": its first output line names the image');
+      insist(headerOK(c.header), 'INVALID_HEADER', 'A header is "label", "none" or {"text": up to 60 characters on one line}');
     }
   }
   return bundle;
@@ -184,4 +187,4 @@ function help(rule, { shared = false, owner = false, approvals = false, names } 
   }
   return result;
 }
-module.exports = { validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly };
+module.exports = { headerOK, validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly };

@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
-const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly } = require('./rules.cjs');
+const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly, headerOK } = require('./rules.cjs');
 const { insist, Refusal } = require('./errors.cjs');
 const { read, write } = require('./store.cjs');
 const { quotedStub, quotedBlock } = require('./quoted.cjs');
@@ -68,7 +68,7 @@ const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.c
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
 // What wakes which agent does not change where an answer may go, so editing it keeps work in flight.
 const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined}):digest(rule);
-const requestKey=req=>digest([req.cmd,req.chat,req.deliveryId,req.message,req.replyTo,req.style,req.media?{...req.media,source:undefined}:null,req.confirmed,req.target]);
+const requestKey=req=>digest([req.cmd,req.chat,req.deliveryId,req.message,req.replyTo,req.style,req.media?{...req.media,source:undefined}:null,req.confirmed,req.target,...(req.header?[req.header]:[])]);
 const inputRefusal=e=>requestRefusal(e)&&!e.code.startsWith('INVALID_');
 const BEFORE_SEND = ['CHAT_RECONFIRM_REQUIRED', 'RULE_CHANGED'];
 class Engine {
@@ -82,7 +82,7 @@ class Engine {
     this.state.firstSeenAt ||= Math.floor(now() / 1000);
     this.state.lastHandledTs ||= this.state.firstSeenAt;
     this.catchupCutoff = this.state.lastHandledTs;
-    for (const key of ['origins','proposals','transactions','aliases','deferred','failures']) this.state[key] ||= {};
+    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords']) this.state[key] ||= {};
     this.recovery = Object.fromEntries(['sent','deliveries','failures'].map(key => [key,new Set(Object.keys(this.state[key]))]));
     this.intakeDirectory=path.join(path.dirname(stateFile),'intake');
     fs.mkdirSync(this.intakeDirectory,{recursive:true,mode:0o700});
@@ -135,7 +135,7 @@ class Engine {
   save() {
     const held = [...Object.values(this.state.failures || {}),...Object.values(this.state.drafts || {})].filter(v => !terminal(v));
     const pins = new Set(held.filter(v => v.chat && v.replyTo).map(v => v.chat+':'+v.replyTo));
-    for (const field of ['origins', 'transactions', 'aliases']) {
+    for (const field of ['origins', 'transactions', 'aliases', 'approvedWords']) {
       const keys = Object.keys(this.state[field] || {});
       if (keys.length > 600) for (const key of keys.filter(k=>!this.state.proposals?.[k]?.pending?.length).slice(0, keys.length - 500)) delete this.state[field][key];
     }
@@ -208,6 +208,15 @@ class Engine {
   // A chat with other people names its AI with the label the owner chose for that chat, never a session's name or id.
   // The owner's own spaces keep the general prefix, so their notices never depend on readable rules.
   aiName(chat) { return this.ownerSpace(chat) ? undefined : this.rules().rules.find(r => r.chat === chat)?.aiName?.trim() || undefined; }
+  // Words with no header read as the owner's own. Where other people read them, words the owner did not write
+  // (an agent's, or a script's) wait for the owner's "send this?"; the owner's exact words, from one of their
+  // messages or confirmed before, go without asking.
+  confirmWords(chat, text, header) {
+    if (header !== 'none' || this.ownerSpace(chat)) return false;
+    const words = String(text || '').trim();
+    if (!words || this.state.approvedWords[digest(words)]) return false;
+    return !Object.values(this.state.inbound).some(i => i.message?.own && String(i.message.text || '').includes(words));
+  }
   label(chat) { return this.rules().rules.find(r => r.chat === chat)?.label || (chat === this.config.ownerChat ? 'your own chat' : 'a WhatsApp chat'); }
   canonical(chat, aliases = []) {
     const all = new Set([chat, ...(aliases || []), this.state.aliases[chat]].filter(Boolean));
@@ -420,9 +429,10 @@ class Engine {
         }
         const rule = this.rules().rules.find(r => r.chat === d.chat);
         insist(rule?.answerMode !== 'draft', 'DRAFT_MODE', 'This chat is in draft mode; only the owner releases its drafts');
+        insist(!d.confirmWords, 'CONFIRM_REQUIRED', 'Only the owner confirms words sent with no header');
         insist((this.permission(d.chat,'send') ?? this.config.defaultSend) === 'allow', 'CONFIRM_REQUIRED', 'Sending to this chat is not allowed yet');
         const media = d.mediaRef ? read(d.mediaRef, null) : null;
-        const result = await this.post(d.chat, this.format(d.message, d.style, d.target, undefined, undefined, d.chat), d.replyTo, media, d.target, { kind: 'saved-permission', itemId: d.id });
+        const result = await this.post(d.chat, this.format(d.message, d.style, d.target, undefined, undefined, d.chat, d.header), d.replyTo, media, d.target, { kind: 'saved-permission', itemId: d.id });
         d.status = 'sent'; this.save(); return result;
       }
       case 'draft-revise': {
@@ -475,6 +485,7 @@ class Engine {
         return this.response(d, req.message, req.media);
       }
       case 'send': {
+        insist(headerOK(req.header), 'INVALID_HEADER', 'A header is "label", "none" or {"text": up to 60 characters on one line}');
         const resolved = await this.wa.resolve(req.chat);
         req.chat = resolved; // A held operation retains the confirmed address, never a name that can resolve differently later.
         const aliases = this.wa.aliases ? await this.wa.aliases(resolved) : [];
@@ -485,7 +496,7 @@ class Engine {
         const pending = Object.values(this.state.deliveries).find(d => d.chat === chat && d.replyTo === req.replyTo);
         if (chat !== this.config.ownerChat && (rule?.answerMode === 'draft' || pending?.mode === 'draft')) {
           return this.hold({ chat, target: req.target || pending?.target || rule.target, style: req.style || rule.style || 'plain',
-            replyTo: req.replyTo, rule, own: false }, req.message, req.media);
+            replyTo: req.replyTo, rule, own: false, header: req.header }, req.message, req.media);
         }
         if (['listen','tell-me'].includes(rule?.answerMode)) insist(false, 'CONTEXT_ONLY', 'This chat does not allow outward replies');
         // A chat's own saved choice wins; otherwise the owner's saved default applies.
@@ -498,18 +509,22 @@ class Engine {
         const own = personal || rule?.private || (!rule && chat.endsWith('@g.us') && await this.ownerOnlyGroup(chat));
         const style = req.style || rule?.style || (own && target ? 'stamped' : 'plain');
         insist(String(req.message || '').trim() || req.media, 'MESSAGE_REQUIRED', 'A message needs text or an attachment');
-        if(!personal && permission!=='allow')return this.hold({chat,target,style,replyTo:req.replyTo,rule,own:false},req.message,req.media);
-        return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined, chat), req.replyTo, req.media, target, { kind: 'explicit-send' });
+        const confirmWords=this.confirmWords(chat,req.message,req.header);
+        if(!personal && (permission!=='allow' || confirmWords))return this.hold({chat,target,style,replyTo:req.replyTo,rule,own:false,header:req.header,confirmWords},req.message,req.media);
+        return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined, chat, req.header), req.replyTo, req.media, target, { kind: 'explicit-send' });
       }
       default: insist(false, 'UNKNOWN_COMMAND', 'Unknown engine command ' + req.cmd);
     }
   }
-  format(text, style, target, name, about, chat) {
+  format(text, style, target, name, about, chat, header) {
     insist(typeof text === 'string', 'MESSAGE_REQUIRED', 'Expected message text');
     insist(['plain','stamped'].includes(style), 'INVALID_STYLE', 'Expected plain or stamped');
-    if (chat && this.aiName(chat)) style = 'plain';
     // An attachment sent on its own goes without a caption or header.
     if (!text.trim()) return '';
+    // A header chosen at setup: none, the owner's own text, or the chat's label in place of any agent stamp.
+    if (header === 'none') return text;
+    if (header?.text) return header.text.trim() + ' — ' + text;
+    if (header === 'label' || chat && this.aiName(chat)) style = 'plain';
     if (style === 'plain') return text.startsWith(this.config.aiPrefix) ? text : this.config.aiPrefix + text;
     insist(targetOK(target), 'TARGET_REQUIRED', 'A stamped send needs its originating target');
     if (target.kind === 'home') {
@@ -759,10 +774,11 @@ class Engine {
     }
     const draft = { ...d, id, message, media: undefined, mediaRef, rule: this.rules().rules.find(r => r.chat === d.chat), status: 'held', ts: this.now() };
     this.state.drafts[id] = draft; this.save();
-    const toWhatsApp = () => this.post(this.noticeChat(), this.config.aiPrefix + 'Draft for ' + this.label(d.chat) + ':\n' + (message.trim() || '[the attachment only, no caption]') + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id);
+    const title = d.confirmWords ? 'Send this to ' + this.label(d.chat) + ' with no header? These are not your exact words' : 'Draft for ' + this.label(d.chat);
+    const toWhatsApp = () => this.post(this.noticeChat(), this.config.aiPrefix + title + ':\n' + (message.trim() || '[the attachment only, no caption]') + '\n\nSay send ' + id + ' to post it. You can revise or discard it.', null, media, d.target, null, null, id);
     let where;
     // An attachment can't be shown in the window, so a draft carrying one goes to WhatsApp.
-    try { where = media ? (await toWhatsApp(), 'whatsapp') : await this.offer(draft, 'Draft for ' + this.label(d.chat) + ':\n\n' + message, [["Don't send", 'discard'], ['Send', 'send']], toWhatsApp); }
+    try { where = media ? (await toWhatsApp(), 'whatsapp') : await this.offer(draft, title + ':\n\n' + message, [["Don't send", 'discard'], ['Send', 'send']], toWhatsApp); }
     catch (e) { this.save(); throw e; }
     return { ok: true, draftId: id, held: true, asking: where };
   }
@@ -830,7 +846,8 @@ class Engine {
       insist(digest(this.rules().rules.find(r => r.chat === draft.chat)) === digest(draft.rule), 'RULE_CHANGED', 'Rule changed since this draft was prepared');
       draft.status = 'sending'; this.save();
       const media = draft.mediaRef ? read(draft.mediaRef, null) : null;
-      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target, undefined, undefined, draft.chat), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: approvalId, itemId:draft.id });
+      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target, undefined, undefined, draft.chat, draft.header), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: approvalId, itemId:draft.id });
+      if (draft.confirmWords) this.state.approvedWords[digest(draft.message.trim())] = this.now();
       draft.status = 'sent'; if (draft.deliveryId) this.state.deliveries[draft.deliveryId].responseReceipt = result;
       if (draft.mediaRef) fs.rmSync(draft.mediaRef, { force: true }); this.save(); return result;
     }
@@ -1000,7 +1017,7 @@ class Engine {
     if (this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'))) return { ok: true, ignored: 'echo' };
     const key = m.chat+':'+m.id;
     if (this.state.inbound[key]) return { ok: true, duplicate: true, status: this.state.inbound[key].status };
-    const stub = { id: m.id, chat: m.chat, key: m.key, text: String(m.text || '').slice(0,20000), fromMe: m.fromMe, kind: m.media?.kind };
+    const stub = { id: m.id, chat: m.chat, key: m.key, text: String(m.text || '').slice(0,20000), fromMe: m.fromMe, kind: m.media?.kind, own: isOwner(m, this.config) };
     this.state.inbound[key] = { message: stub, status: 'dispatching', ts: this.now() }; this.save();
     if (m.timestamp > this.state.lastHandledTs) this.state.lastHandledTs = m.timestamp;
     try {
@@ -1185,14 +1202,15 @@ class Engine {
     insist(answerRule(this.rules().rules.find(r => r.chat === d.chat)) === answerRule(d.rule), 'RULE_CHANGED', 'Rule changed since intake');
     insist(d.own || !d.rule?.expiresAt || Date.parse(d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before the response');
     // A chat command's script is not an agent, so its output carries no agent's name or id.
-    const formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target, undefined, undefined, d.chat);
+    const header = d.command?.header, formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target, undefined, undefined, d.chat, header);
     d.responded = true; this.save();
     if(d.mode==='listen'){
       insist(d.replyRequested,'CONTEXT_ONLY','Wait for the owner to request a private answer');
       const result=await this.post(this.noticeChat(d.chat),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target);d.responseReceipt=result;this.save();return result;
     }
     if (d.revisingDraftId) return this.request({ cmd: 'draft-revise', draftId: d.revisingDraftId, message, media });
-    if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft')) return this.hold({ ...d, deliveryId: d.id }, message, media);
+    const confirmWords = this.confirmWords(d.chat, message, header);
+    if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft' || confirmWords)) return this.hold({ ...d, deliveryId: d.id, header, confirmWords }, message, media);
     const result = await this.post(d.chat, formatted, d.replyTo, media, d.target,
       { kind: d.own ? 'owner-request' : 'confirmed-answer-rule', revision: digest(d.rule), deliveryId:d.id });
     d.responseReceipt = result; this.save(); return result;

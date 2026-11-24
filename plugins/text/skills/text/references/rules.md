@@ -90,7 +90,9 @@ user replacing the runtime or editing its state.
 
 style is stamped or plain. Plain always gets the AI prefix; project-group notifications
 honor the rule's chosen stamped style. Script commands use absolute argv without a
-shell; arguments are appended as one literal argument. A script may set `timeoutSeconds` (1 to 600, default 60) and `"image":"first-line"`: its first output line names an image file to attach and the rest is the caption. Instruction commands expand
+shell; arguments are appended as one literal argument. A script may set `timeoutSeconds` (1 to 600, default 60) and `"image":"first-line"`: its first output line names an image file to attach and the rest is the caption. A command's `header` is
+chosen at setup: `"label"` (the chat's label, the default), `{"text":"..."}` (the owner's own
+words, up to 60 characters) or `"none"`. Instruction commands expand
 their text and go through /ask on the target host. /help is reserved and uses no agent.
 Shared help omits phone numbers, participant IDs, session IDs, paths and hosts; it is
 proposed privately until the owner saves allow, ask (each post), or deny. The choice is not re-asked.

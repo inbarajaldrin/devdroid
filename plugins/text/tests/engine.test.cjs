@@ -324,3 +324,39 @@ test('a chat with other people shows the AI under the label chosen for it, never
   await assert.rejects(f.engine.request({cmd:'rules-set',bundle:next}),{code:'AI_NAME_REQUIRED'});
   next.rules.at(-1).aiName='Other AI';assert.ok((await f.engine.request({cmd:'rules-set',bundle:next})).held);
 });
+test('a message header is the chat label, the owner\'s own text or none; words the owner did not write go header-less only after "send this?"',async t=>{
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'});
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'scheduled note',header:'label'});assert.equal(f.sends.at(-1).text,'robo AI — scheduled note');
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'scheduled note',header:{text:'Reminder'}});assert.equal(f.sends.at(-1).text,'Reminder — scheduled note');
+  await assert.rejects(f.engine.request({cmd:'send',chat:'group@g.us',message:'x',header:{text:'two\nlines'}}),{code:'INVALID_HEADER'});
+  // The owner's own chat needs no confirm.
+  await f.engine.request({cmd:'send',chat:'me',message:'just for me',header:'none'});assert.equal(f.sends.at(-1).text,'just for me');
+  // An agent's words with no header wait for the owner, whatever the send permission.
+  const sent=f.sends.length,held=await f.engine.request({cmd:'send',chat:'group@g.us',message:'agent wording',header:'none',target});
+  assert.ok(held.held);assert.equal(f.sends.length,sent+1);assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/with no header\? These are not your exact words/);
+  await assert.rejects(f.engine.request({cmd:'draft-send',draftId:held.draftId}),{code:'CONFIRM_REQUIRED'});
+  await f.owner('send '+held.draftId);assert.equal(f.sends.at(-1).chat,'group@g.us');assert.equal(f.sends.at(-1).text,'agent wording');
+  // Once confirmed, the same words are the owner's; so are words from one of the owner's own messages.
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'agent wording',header:'none',target});assert.equal(f.sends.at(-1).text,'agent wording');
+  await f.owner('text the group for me: running ten minutes late');
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'running ten minutes late',header:'none',target});
+  assert.equal(f.sends.at(-1).chat,'group@g.us');assert.equal(f.sends.at(-1).text,'running ten minutes late');
+  // Someone else's words in the chat are not the owner's.
+  await f.receive({text:'friend says this'});const other=await f.engine.request({cmd:'send',chat:'group@g.us',message:'friend says this',header:'none',target});assert.ok(other.held);
+});
+test('a chat command answers under the header chosen for it at setup',async t=>{
+  const usage={type:'script',host:'mac',argv:['/usr/bin/true']};
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI',allow:['friend@lid'],commands:{'/usage':{...usage,header:{text:'Usage'}},'/quiet':{...usage,header:'none'},'/plain':usage}});
+  await f.receive({text:'/usage',senders:['owner@lid']});assert.equal(f.sends.at(-1).text,'Usage — script output');assert.equal(f.sends.at(-1).chat,'group@g.us');
+  await f.receive({text:'/plain',senders:['owner@lid']});assert.equal(f.sends.at(-1).text,'robo AI — script output');
+  const before=f.sends.length;await f.receive({text:'/quiet',senders:['owner@lid']});
+  assert.equal(f.sends.length,before+1);assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/with no header\?/);
+  const draft=Object.values(f.engine.state.drafts).find(d=>d.confirmWords&&d.status==='held');await f.owner('send '+draft.id);
+  assert.equal(f.sends.at(-1).chat,'group@g.us');assert.equal(f.sends.at(-1).text,'script output');
+  const bundle=f.engine.rules();bundle.rules[0].commands['/quiet'].header='loud';
+  await assert.rejects(f.engine.request({cmd:'rules-set',bundle}),{code:'INVALID_HEADER'});
+  const {parse}=require('../scripts/text.cjs');
+  assert.equal(parse(['send','me','hi','--header','none'],{}).payload.header,'none');
+  assert.deepEqual(parse(['send','me','hi','--header-text','From the desk'],{}).payload.header,{text:'From the desk'});
+  assert.throws(()=>parse(['send','me','hi','--header','loud'],{}),{code:'OPTION_VALUE'});
+});
