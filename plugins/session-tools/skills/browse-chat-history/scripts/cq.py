@@ -1844,7 +1844,7 @@ def cmd_search_remote(args):
     # Prefer the remote's own cq: ranked FTS hits, same flags as local. The
     # grep chain below is the fallback for hosts without a cq install — it
     # returned no hits for 59% of remote searches.
-    # A host is searched only through its own cq and index; without an install record it is an error (owner, 2026-11-24).
+    # A host is searched only through its own cq and index; without an install record it is an error.
     rc = _run_remote_cq(args.host, args._argv)
     if rc is not None:
         sys.exit(rc)

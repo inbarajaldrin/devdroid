@@ -570,7 +570,7 @@ def start_remote(record):
 
 # Run on the host: mark the carried name as the person's own, in the background job state and the live
 # registry, as /rename does. Without this, Claude treats a name it read back from the transcript as its
-# own guess and replaces it with a generated one (seen 2026-11-20: a moved session renamed itself).
+# own guess and replaces it with a generated one.
 PIN_NAME = r"""
 import json, pathlib, sys
 sid, name = sys.argv[1], sys.argv[2]
