@@ -249,14 +249,16 @@ The notice group is the natural home for two owner-only script commands, offered
 `RUNTIME` is the absolute installed copy (`~/.devdroid/text/runtime`) and `NODE` the absolute
 node path on that host. /list answers with the running agents. /usage answers with a picture of
 how much of each Claude and Codex subscription is used and when each limit resets, captioned
-with the same numbers; it needs Python with Pillow. Without a declaration it reads that host's
-own Claude Code and Codex sign-ins. Several accounts per provider are declared in the owner's
-`~/.devdroid/usage/accounts.json`, by label and where each sign-in lives; the script's opening
-comment gives the format and says plainly which reading is documented and which is not. Each
-account the owner wants listed must be signed in by the owner on that host (Claude Code's own
-login, a `claude setup-token` token saved to a private file, or a Codex sign-in in its own
-`CODEX_HOME`); setup never signs in, copies a credential, or moves a Codex `auth.json` between
-machines. An account that cannot be read is a line saying why, never a guess.
+with the same numbers; it needs Python with Pillow. Every reading is free: none spends tokens.
+Without a declaration it reads that host's own Claude Code and Codex sign-ins. Several accounts
+per provider are declared in the owner's `~/.devdroid/usage/accounts.json`, by label and where
+each sign-in lives; the script's opening comment gives the format and says plainly which reading
+is documented and which is not. Each Claude account is one normal Claude Code sign-in in its own
+config folder, made by the owner on that host by running `claude` once with `CLAUDE_CONFIG_DIR`
+set to that folder; only /usage uses the folder, so /usage renews that sign-in itself when it
+expires. Each Codex account is a Codex sign-in in its own `CODEX_HOME`. Setup never signs in,
+copies a credential, or moves a Codex `auth.json` between machines. An account that cannot be
+read says "sign in for /usage" (or why else it could not be read), never a guess.
 
 Each machine runs its own engine for its local agents. An unlinked machine selects
 `linkedVia`; its sender lists it in `proxyReceivers`. Configure the same `machines`

@@ -7,39 +7,35 @@ Prints the path of a PNG on its first line, then the same numbers as text, so a 
 Accounts are declared in the person's own workspace, ~/.devdroid/usage/accounts.json (or --accounts):
 
   {"version": 1, "timezone": "America/New_York", "accounts": [
-    {"provider": "claude", "label": "main", "login": "~/.claude"},
-    {"provider": "claude", "label": "lab", "tokenFile": "~/.devdroid/usage/lab.token",
-     "probe": {"model": "MODEL-ID"}},
-    {"provider": "claude", "label": "laptop", "statusline": "~/.devdroid/usage/laptop.json"},
+    {"provider": "claude", "label": "main", "login": "~/.devdroid/usage/claude-main"},
     {"provider": "codex", "label": "personal", "home": "~/.codex"}]}
 
 Without that file, the Claude Code login and the Codex login of this user account are read.
 
-How each kind is read. This script never signs in, signs out or renews a login itself, and no
-credential is printed, logged or written anywhere:
+Every reading is free: none spends tokens. No credential is printed, logged or copied anywhere,
+and nothing here signs in or out. An account that cannot be read says "sign in for /usage".
 
-  claude login       Claude Code's own sign-in (its .credentials.json, or the macOS keychain item
-                     Claude Code keeps). One GET of the usage endpoint Claude Code's /usage screen
-                     shows; it spends no tokens. That endpoint is NOT in Anthropic's documentation.
-                     An expired sign-in is reported, not renewed: Claude Code renews it when used.
-  claude tokenFile   A long-lived token from `claude setup-token`, in a file. The same endpoint is
-                     tried; such tokens may only make model requests, so it usually answers 403.
-                     With "probe": {"model": ...} the account is read instead from the rate-limit
-                     headers of a one-token model request: this SPENDS one output token per read and
-                     the headers are NOT documented either.
-  claude statusline  A file written by `usage.py statusline-save FILE` from a Claude Code status
-                     line. Its `rate_limits` field is documented
-                     (https://code.claude.com/docs/en/statusline), but it is only as fresh as the
-                     last reply of a session on that account.
-  codex home         A CODEX_HOME holding a Codex sign-in. `codex app-server` is asked
-                     account/read (refreshToken false) and account/rateLimits/read, the documented
-                     app-server methods; they spend no tokens. Codex manages that login itself and
-                     may renew it in place as any Codex use would, so declare only a home that is
-                     this machine's own sign-in, never a copy of another machine's auth.json.
+  claude login  A Claude Code config folder holding one normal Claude Code sign-in, made once by
+                running `claude` with CLAUDE_CONFIG_DIR set to that folder. One GET of the usage
+                endpoint Claude Code's own /usage screen reads; that endpoint is NOT in
+                Anthropic's documentation. Only /usage uses a declared folder, so when its sign-in
+                has expired this script renews it the way Claude Code does (its stored refresh
+                token sent to Claude Code's OAuth token endpoint, also undocumented) and writes
+                the renewed sign-in back into that folder's .credentials.json. The default
+                ~/.claude, which Claude Code itself uses, is read but never renewed here, and
+                neither is a sign-in kept in the macOS keychain: those say "expired — run claude
+                in that folder once" until Claude Code renews them.
+  codex home    A CODEX_HOME holding a Codex sign-in. `codex app-server` is asked account/read
+                (refreshToken false) and account/rateLimits/read, the documented app-server
+                methods. Codex manages that login itself and may renew it in place as any Codex
+                use would, so declare only a home that is this machine's own sign-in, never a
+                copy of another machine's auth.json.
 """
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -48,6 +44,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -59,11 +56,14 @@ KEEP_IMAGES = 20
 TIMEOUT_S = 20.0
 # Tests point this at a local server; nothing else should set it.
 API_BASE = os.environ.get("DEVDROID_USAGE_CLAUDE_BASE", "https://api.anthropic.com").rstrip("/")
+# Claude Code's own OAuth client and token endpoint, as its build carries them.
+TOKEN_URL = os.environ.get("DEVDROID_USAGE_CLAUDE_TOKEN_URL", "https://platform.claude.com/v1/oauth/token")
+CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 OAUTH_BETA = "oauth-2025-04-20"
-CLAUDE_CODE_SYSTEM = "You are Claude Code, Anthropic's official CLI for Claude."
 KEYCHAIN_SERVICE = "Claude Code-credentials"
-HEADER = "anthropic-ratelimit-unified-"
-HEADER_WINDOWS = {"5h": "5-hour", "7d": "weekly", "7d_oi": "weekly, this model"}
+RENEW_MARGIN_S = 300
+SIGN_IN = "sign in for /usage"
+EXPIRED = "expired — run claude in that folder once"
 GROUP_NAMES = {"session": "5-hour", "five_hour": "5-hour", "weekly": "weekly", "seven_day": "weekly"}
 LEGACY_KEYS = {"five_hour": "5-hour", "seven_day": "weekly", "seven_day_opus": "weekly Opus",
                "seven_day_sonnet": "weekly Sonnet"}
@@ -180,40 +180,113 @@ def parse_claude_usage(body):
     return found
 
 
-def parse_claude_headers(headers):
-    """Windows from the `anthropic-ratelimit-unified-<window>-utilization|reset` answer headers."""
-    found = []
-    for key, value in headers.items():
-        key = key.lower()
-        if not (key.startswith(HEADER) and key.endswith("-utilization")):
-            continue
-        short = key[len(HEADER):-len("-utilization")]
-        fraction = number(value)
-        if fraction is None:
-            continue
-        found.append(window(HEADER_WINDOWS.get(short, short), fraction * 100.0, number(headers.get(f"{HEADER}{short}-reset"))))
-    order = {"5h": 0, "7d": 1}
-    found.sort(key=lambda w: (order.get(next((k for k, v in HEADER_WINDOWS.items() if v == w["name"]), w["name"]), 2), w["name"]))
-    return found
+def keychain_service(directory):
+    """The keychain item Claude Code keeps a sign-in under on macOS: a config folder other than the
+    default is told apart by the start of the SHA-256 of its path."""
+    if directory == HOME / ".claude":
+        return KEYCHAIN_SERVICE
+    digest = hashlib.sha256(unicodedata.normalize("NFC", str(directory)).encode()).hexdigest()[:8]
+    return f"{KEYCHAIN_SERVICE}-{digest}"
 
 
 def login_credentials(directory):
-    """Claude Code's stored sign-in for a config directory, held only in memory."""
+    """(Claude Code's stored sign-in for a config folder, where it is kept: "file" or
+    "keychain"), held only in memory."""
     file = directory / ".credentials.json"
     if file.is_file():
         try:
-            return json.loads(file.read_text()).get("claudeAiOauth") or {}
+            return json.loads(file.read_text()).get("claudeAiOauth") or {}, "file"
         except (OSError, ValueError, AttributeError):
             raise Unreadable("Claude Code's sign-in file is unreadable") from None
-    if sys.platform == "darwin" and directory == HOME / ".claude" and shutil.which("security"):
-        result = subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+    if sys.platform == "darwin" and shutil.which("security"):
+        result = subprocess.run(["security", "find-generic-password", "-s", keychain_service(directory), "-w"],
                                 capture_output=True, text=True, timeout=30)
         if result.returncode == 0:
             try:
-                return json.loads(result.stdout).get("claudeAiOauth") or {}
+                return json.loads(result.stdout).get("claudeAiOauth") or {}, "keychain"
             except (ValueError, AttributeError):
                 raise Unreadable("Claude Code's keychain sign-in is unreadable") from None
-    raise Unreadable(f"not signed in here (no Claude Code sign-in in {directory})")
+    raise Unreadable(SIGN_IN)
+
+
+def write_credentials(directory, oauth):
+    """Put a renewed sign-in back into the folder's .credentials.json, keeping everything else in
+    it, privately and all at once."""
+    file = directory / ".credentials.json"
+    stored = json.loads(file.read_text())
+    stored["claudeAiOauth"] = oauth
+    handle, temporary = tempfile.mkstemp(prefix=".credentials.", dir=directory)
+    try:
+        os.fchmod(handle, 0o600)
+        with os.fdopen(handle, "w") as stream:
+            json.dump(stored, stream)
+        os.replace(temporary, file)
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+        stored.clear()
+
+
+def renew(directory, oauth):
+    """Renew an expired sign-in as Claude Code does: its refresh token, OAuth client and scopes sent
+    to Claude Code's token endpoint. Returns the renewed sign-in, already saved in the folder."""
+    if not oauth.get("refreshToken"):
+        raise Unreadable(SIGN_IN)
+    scopes = oauth.get("scopes") if isinstance(oauth.get("scopes"), list) else []
+    body = json.dumps({"grant_type": "refresh_token", "refresh_token": oauth["refreshToken"],
+                       "client_id": oauth.get("clientId") or CLIENT_ID, "scope": " ".join(scopes)}).encode()
+    try:
+        status, _headers, answer = http("POST", TOKEN_URL, {"Content-Type": "application/json",
+                                                            "Accept": "application/json",
+                                                            "User-Agent": "devdroid-usage"}, body)
+    finally:
+        del body
+    if status in (400, 401):
+        raise Unreadable(SIGN_IN)  # the refresh token is spent or revoked: only a new sign-in helps
+    if status != 200:
+        raise Unreadable(f"could not renew the sign-in (HTTP {status})")
+    try:
+        granted = json.loads(answer.decode("utf-8"))
+    except ValueError:
+        granted = None
+    if not isinstance(granted, dict) or not granted.get("access_token") or number(granted.get("expires_in")) is None:
+        raise Unreadable("could not renew the sign-in (unexpected answer)")
+    now_ms = time.time() * 1000
+    renewed = dict(oauth, accessToken=granted["access_token"],
+                   refreshToken=granted.get("refresh_token") or oauth["refreshToken"],
+                   expiresAt=int(now_ms + number(granted["expires_in"]) * 1000))
+    if number(granted.get("refresh_token_expires_in")) is not None:
+        renewed["refreshTokenExpiresAt"] = int(now_ms + number(granted["refresh_token_expires_in"]) * 1000)
+    if isinstance(granted.get("scope"), str) and granted["scope"].strip():
+        renewed["scopes"] = granted["scope"].split()
+    granted.clear()
+    try:
+        write_credentials(directory, renewed)
+    except (OSError, ValueError):
+        raise Unreadable("renewed the sign-in but could not save it; run claude in that folder once") from None
+    return renewed
+
+
+def fresh_login(directory, renewable):
+    """The folder's sign-in, renewed first when it is about to expire and this script may renew it.
+    One renewal at a time per folder: a refresh token is spent when it is used."""
+    oauth, kept_in = login_credentials(directory)
+    if not oauth.get("accessToken"):
+        raise Unreadable(SIGN_IN)
+    expires = epoch(oauth.get("expiresAt"))
+    if expires is None or expires > time.time() + RENEW_MARGIN_S:
+        return oauth
+    if not renewable or kept_in != "file":
+        if expires > time.time():
+            return oauth
+        raise Unreadable(EXPIRED)
+    with open(directory / ".usage-renew.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        oauth, _ = login_credentials(directory)  # another reading may have renewed it meanwhile
+        expires = epoch(oauth.get("expiresAt"))
+        if oauth.get("accessToken") and expires is not None and expires > time.time() + RENEW_MARGIN_S:
+            return oauth
+        return renew(directory, oauth)
 
 
 def login_profile(directory, claude):
@@ -245,74 +318,22 @@ def usage_endpoint(token):
 
 
 def read_claude(account, claude_cli):
-    row = {}
-    if account.get("login") is not None or not (account.get("tokenFile") or account.get("statusline")):
-        directory = expand(account.get("login") or os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
-        oauth = login_credentials(directory)
-        expires = epoch(oauth.get("expiresAt"))
-        token = oauth.get("accessToken")
-        row["plan"] = oauth.get("rateLimitTier") or oauth.get("subscriptionType")
-        del oauth
-        if not token:
-            raise Unreadable(f"not signed in here (no Claude Code sign-in in {directory})")
-        if expires is not None and expires <= time.time():
-            raise Unreadable("the sign-in here has expired; using Claude Code on this machine renews it")
-        row.update({k: v for k, v in login_profile(directory, claude_cli).items() if v})
-        status, _headers, body = usage_endpoint(token)
-        del token
-        if status != 200:
-            raise Unreadable(f"the usage endpoint answered HTTP {status}")
-        row["windows"] = parse_claude_usage(json.loads(body.decode("utf-8")))
-        row["source"] = "usage endpoint"
-        return row
-    if account.get("statusline"):
-        file = expand(account["statusline"])
-        try:
-            saved = json.loads(file.read_text())
-        except FileNotFoundError:
-            raise Unreadable("no status-line reading saved yet (a Claude Code reply on that account writes one)") from None
-        except (OSError, ValueError):
-            raise Unreadable("the saved status-line reading is unreadable") from None
-        limits = saved.get("rate_limits") or {}
-        windows = []
-        for key, name in (("five_hour", "5-hour"), ("seven_day", "weekly")):
-            block = limits.get(key)
-            if isinstance(block, dict) and number(block.get("used_percentage")) is not None:
-                windows.append(window(name, number(block.get("used_percentage")), block.get("resets_at")))
-        if not windows:
-            raise Unreadable("the saved status-line reading carries no limits")
-        return {"windows": windows, "source": "status line", "as_of": epoch(saved.get("saved_at"))}
-    file = expand(account["tokenFile"])
-    try:
-        token = file.read_text().strip()
-    except OSError:
-        raise Unreadable(f"not signed in here (no token file at {file})") from None
-    if not token:
-        raise Unreadable(f"the token file {file} is empty")
-    try:
-        status, _headers, body = usage_endpoint(token)
-        if status == 200:
-            return {"windows": parse_claude_usage(json.loads(body.decode("utf-8"))), "source": "usage endpoint"}
-        probe = account.get("probe") if isinstance(account.get("probe"), dict) else None
-        if not probe or not probe.get("model"):
-            if status in (401, 403):
-                raise Unreadable(f"this token cannot read usage (HTTP {status}); declare a probe to read it")
-            raise Unreadable(f"the usage endpoint answered HTTP {status}")
-        headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA,
-                   "anthropic-version": "2023-06-01", "content-type": "application/json",
-                   "User-Agent": "devdroid-usage"}
-        payload = json.dumps({"model": probe["model"], "max_tokens": 1, "system": CLAUDE_CODE_SYSTEM,
-                              "messages": [{"role": "user", "content": "."}]}).encode()
-        try:
-            status, answered, _body = http("POST", f"{API_BASE}/v1/messages", headers, payload)
-        finally:
-            headers.clear()
-    finally:
-        del token
-    windows = parse_claude_headers(answered)
-    if not windows:
-        raise Unreadable(f"the one-token request answered HTTP {status} without rate-limit headers")
-    return {"windows": windows, "source": "one-token request"}
+    folder = account.get("login")
+    directory = expand(folder or os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+    oauth = fresh_login(directory, renewable=bool(folder) and directory != HOME / ".claude")
+    token = oauth["accessToken"]
+    row = {"plan": oauth.get("rateLimitTier") or oauth.get("subscriptionType")}
+    oauth.clear()
+    row.update({k: v for k, v in login_profile(directory, claude_cli).items() if v})
+    status, _headers, body = usage_endpoint(token)
+    del token
+    if status == 401:
+        raise Unreadable(SIGN_IN)
+    if status != 200:
+        raise Unreadable(f"the usage endpoint answered HTTP {status}")
+    row["windows"] = parse_claude_usage(json.loads(body.decode("utf-8")))
+    row["source"] = "usage endpoint"
+    return row
 
 
 # ------------------------------------------------------------------ Codex
@@ -447,7 +468,7 @@ def read_codex(account):
     home = expand(account.get("home") or os.environ.get("CODEX_HOME") or HOME / ".codex")
     auth = home / "auth.json"
     if not auth.is_file():
-        raise Unreadable(f"not signed in here (no Codex sign-in in {home})")
+        raise Unreadable(SIGN_IN)
     binary = codex_binary(account)
     if not binary:
         raise Unreadable("Codex is not installed on this machine")
@@ -462,7 +483,7 @@ def read_codex(account):
         profile = server.request("account/read", {"refreshToken": False})
         account_info = profile.get("account") if isinstance(profile.get("account"), dict) else None
         if not account_info:
-            raise Unreadable(f"not signed in here (Codex in {home} reports no account)")
+            raise Unreadable(SIGN_IN)
         if account_info.get("type") not in (None, "chatgpt"):
             raise Unreadable(f"Codex in {home} is signed in with {account_info.get('type')}, not a ChatGPT plan")
         windows, plan = parse_codex_limits(server.request("account/rateLimits/read", {}))
@@ -494,6 +515,9 @@ def declared(path):
             raise SystemExit(f"ERROR: {path}: provider must be claude or codex, not {account.get('provider')!r}")
         if not isinstance(account.get("label"), str) or not account["label"].strip():
             raise SystemExit(f"ERROR: {path}: every account needs a label")
+        if account["provider"] == "claude" and not (isinstance(account.get("login"), str) and account["login"].strip()):
+            raise SystemExit(f"ERROR: {path}: Claude account {account['label']!r} needs \"login\", "
+                             "the Claude Code config folder it is signed in to")
     return accounts, data.get("timezone")
 
 
@@ -598,12 +622,7 @@ def caption(rows, now, tz):
             lines.append(f"{head}: {row['reason']}")
             continue
         body = ", ".join(window_words(w, now, tz) for w in row["windows"])
-        extra = []
-        if row.get("as_of"):
-            extra.append(f"as of {clock(local(row['as_of'], tz))}")
-        if row.get("notice"):
-            extra.append(row["notice"])
-        lines.append(f"{head}: {body}" + (f" [{'; '.join(extra)}]" if extra else ""))
+        lines.append(f"{head}: {body}" + (f" [{row['notice']}]" if row.get("notice") else ""))
     return "\n".join(lines)
 
 
@@ -654,7 +673,7 @@ def render(rows, now, tz, out_dir):
         if row["state"] != "read":
             heights.append((92 if subtitle(row) else 64) + 44)
             continue
-        heights.append(90 + 62 * len(row["windows"]) + (28 if row.get("notice") or row.get("as_of") else 0))
+        heights.append(90 + 62 * len(row["windows"]) + (28 if row.get("notice") else 0))
     height = 110 + sum(heights) + 18 * len(rows) + 50
     image = Image.new("RGB", (width, height), PAPER)
     draw = ImageDraw.Draw(image)
@@ -696,9 +715,8 @@ def render(rows, now, tz, out_dir):
                     if when:
                         draw.text((pad + 8, ty + 30), when, font=font(18), fill=MUTED)
                 ty += 62
-            extra = [e for e in ((f"as of {clock(local(row['as_of'], tz))}" if row.get("as_of") else None), row.get("notice")) if e]
-            if extra:
-                draw.text((pad + 8, ty), fit(" · ".join(extra), 18, width - 2 * pad - 20), font=font(18), fill=MUTED)
+            if row.get("notice"):
+                draw.text((pad + 8, ty), fit(row["notice"], 18, width - 2 * pad - 20), font=font(18), fill=MUTED)
         y += block + 18
     draw.text((pad, height - 40), "green under 60% · orange under 85% · red 85% and over", font=font(16), fill=FAINT)
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -712,39 +730,10 @@ def render(rows, now, tz, out_dir):
     return file
 
 
-# ------------------------------------------------------------------ status-line readings
-
-def statusline_save(target):
-    """Keep only `rate_limits` from a Claude Code status line's input (read on stdin)."""
-    try:
-        data = json.loads(sys.stdin.read() or "{}")
-    except ValueError:
-        return 0
-    limits = data.get("rate_limits") if isinstance(data, dict) else None
-    if not isinstance(limits, dict):
-        return 0
-    target = expand(target)
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    handle, temporary = tempfile.mkstemp(prefix=".statusline.", dir=target.parent)
-    try:
-        os.fchmod(handle, 0o600)
-        with os.fdopen(handle, "w") as stream:
-            json.dump({"saved_at": time.time(), "rate_limits": limits}, stream)
-        os.replace(temporary, target)
-    finally:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
-    return 0
-
-
 def main(argv=None):
     import argparse
 
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["statusline-save"]:
-        if len(argv) != 2:
-            raise SystemExit("usage: usage.py statusline-save FILE  (Claude Code status-line JSON on stdin)")
-        return statusline_save(argv[1])
     parser = argparse.ArgumentParser(description="Usage and resets of each signed-in Claude and Codex account.")
     parser.add_argument("--accounts", default=str(DEFAULT_ACCOUNTS), help="the declaration (default %(default)s)")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="where the picture is written (default %(default)s)")

@@ -11,18 +11,21 @@ const script = path.resolve(__dirname, '../scripts/usage.py');
 const python = spawnSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' });
 const skip = python.status === 0 ? false : 'python3 with Pillow is not available';
 const FAR = '2099-01-05T15:00:00.000000+00:00'; // a Monday, 3 PM UTC
-const SECRETS = ['fixture-login-token', 'fixture-legacy-token', 'fixture-setup-token', 'fixture-probe-token', 'fixture-codex-access'];
+const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
+const SECRETS = ['fixture-login-token', 'fixture-legacy-token', 'fixture-stale-token', 'fixture-refresh-good',
+  'fixture-refresh-next', 'fixture-renewed-token', 'fixture-refresh-revoked', 'fixture-home-token',
+  'fixture-home-refresh', 'fixture-codex-access', 'fixture-mcp-token'];
 
 function claudeServer() {
   const seen = [];
   const server = http.createServer((req, res) => {
     const token = (req.headers.authorization || '').replace(/^Bearer /, '');
-    seen.push({ method: req.method, url: req.url, token });
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, token, body });
       if (req.method === 'GET' && req.url === '/api/oauth/usage') {
-        if (token === 'fixture-login-token') return json(res, 200, {
+        if (token === 'fixture-login-token' || token === 'fixture-renewed-token') return json(res, 200, {
           five_hour: { utilization: 41, resets_at: new Date(Date.now() + 9000e3).toISOString() },
           seven_day: { utilization: 62, resets_at: FAR },
           limits: [
@@ -32,16 +35,14 @@ function claudeServer() {
           ],
         });
         if (token === 'fixture-legacy-token') return json(res, 200, { five_hour: null, seven_day: { utilization: 7, resets_at: FAR }, seven_day_opus: { utilization: 12.5, resets_at: FAR } });
-        return json(res, 403, { error: { type: 'permission_error' } });
+        return json(res, 401, { error: { type: 'authentication_error' } });
       }
-      if (req.method === 'POST' && req.url === '/v1/messages' && token === 'fixture-probe-token') {
-        assert.equal(JSON.parse(body).max_tokens, 1);
-        res.writeHead(200, {
-          'content-type': 'application/json',
-          'anthropic-ratelimit-unified-5h-utilization': '0.25', 'anthropic-ratelimit-unified-5h-reset': String(Date.parse(FAR) / 1000),
-          'anthropic-ratelimit-unified-7d-utilization': '0.5', 'anthropic-ratelimit-unified-7d-reset': String(Date.parse(FAR) / 1000),
-        });
-        return res.end('{}');
+      if (req.method === 'POST' && req.url === '/v1/oauth/token') {
+        const asked = JSON.parse(body);
+        if (asked.grant_type === 'refresh_token' && asked.refresh_token === 'fixture-refresh-good') {
+          return json(res, 200, { access_token: 'fixture-renewed-token', refresh_token: 'fixture-refresh-next', expires_in: 28800, scope: asked.scope });
+        }
+        return json(res, 400, { error: 'invalid_grant' });
       }
       json(res, 404, {});
     });
@@ -70,10 +71,9 @@ function workspace(t, base) {
   const later = Date.now() + 3600e3;
   put('logins/main/.credentials.json', { claudeAiOauth: { accessToken: 'fixture-login-token', expiresAt: later, subscriptionType: 'max', rateLimitTier: 'default_claude_max_5x' } });
   put('logins/legacy/.credentials.json', { claudeAiOauth: { accessToken: 'fixture-legacy-token', expiresAt: later, subscriptionType: 'pro' } });
-  put('logins/stale/.credentials.json', { claudeAiOauth: { accessToken: 'fixture-stale-token', expiresAt: Date.now() - 1000 } });
-  put('tokens/setup.token', 'fixture-setup-token\n');
-  put('tokens/probe.token', 'fixture-probe-token\n');
-  put('statusline/laptop.json', { saved_at: Date.now() / 1000, rate_limits: { five_hour: { used_percentage: 12, resets_at: Date.parse(FAR) / 1000 }, seven_day: { used_percentage: 34, resets_at: Date.parse(FAR) / 1000 } } });
+  put('logins/stale/.credentials.json', { claudeAiOauth: { accessToken: 'fixture-stale-token', refreshToken: 'fixture-refresh-good', expiresAt: Date.now() - 1000, scopes: ['user:inference', 'user:profile'], subscriptionType: 'max' }, mcpOAuth: { other: { accessToken: 'fixture-mcp-token' } } });
+  put('logins/revoked/.credentials.json', { claudeAiOauth: { accessToken: 'fixture-stale-token', refreshToken: 'fixture-refresh-revoked', expiresAt: Date.now() - 1000, scopes: ['user:inference'] } });
+  fs.mkdirSync(path.join(home, 'logins/never'), { recursive: true });
   const codex = put('bin/codex', `#!${process.execPath}\n${FAKE_CODEX}`, 0o700);
   const limits = (five, week, extra) => ({ rateLimits: { limitId: 'codex', primary: { usedPercent: five, windowDurationMins: 300, resetsAt: Date.parse(FAR) / 1000 }, secondary: { usedPercent: week, windowDurationMins: 10080, resetsAt: Date.parse(FAR) / 1000 }, planType: 'plus' }, rateLimitsByLimitId: extra || null });
   put('codex-a/auth.json', { tokens: { access_token: 'fixture-codex-access' } });
@@ -85,27 +85,30 @@ function workspace(t, base) {
     { provider: 'claude', label: 'main', login: path.join(home, 'logins/main') },
     { provider: 'claude', label: 'old plan', login: path.join(home, 'logins/legacy') },
     { provider: 'claude', label: 'stale', login: path.join(home, 'logins/stale') },
-    { provider: 'claude', label: 'setup only', tokenFile: path.join(home, 'tokens/setup.token') },
-    { provider: 'claude', label: 'probed', tokenFile: path.join(home, 'tokens/probe.token'), probe: { model: 'fixture-model' } },
-    { provider: 'claude', label: 'laptop', statusline: path.join(home, 'statusline/laptop.json') },
-    { provider: 'claude', label: 'missing', tokenFile: path.join(home, 'tokens/none.token') },
+    { provider: 'claude', label: 'revoked', login: path.join(home, 'logins/revoked') },
+    { provider: 'claude', label: 'never', login: path.join(home, 'logins/never') },
     { provider: 'codex', label: 'personal', home: path.join(home, 'codex-a'), codex },
     { provider: 'codex', label: 'team', home: path.join(home, 'codex-b'), codex },
     { provider: 'codex', label: 'unsigned', home: path.join(home, 'codex-empty'), codex },
   ] });
-  const env = { HOME: home, PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(':'), DEVDROID_USAGE_CLAUDE_BASE: base, LANG: 'C.UTF-8' };
+  const env = { HOME: home, PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(':'), DEVDROID_USAGE_CLAUDE_BASE: base,
+    DEVDROID_USAGE_CLAUDE_TOKEN_URL: `${base}/v1/oauth/token`, LANG: 'C.UTF-8' };
   return { home, accounts, env };
 }
 
-function run(args, env, input) {
+function run(args, env) {
   return new Promise(resolve => {
     const child = spawn('python3', [script, ...args], { env });
     let stdout = '', stderr = '';
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
     child.on('close', status => resolve({ status, stdout, stderr }));
-    child.stdin.end(input || '');
+    child.stdin.end();
   });
+}
+
+function assertNoSecret(result) {
+  for (const secret of SECRETS) assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret), secret);
 }
 
 test('usage: every declared account is one line in the declared order, beside a picture with the same numbers', { skip }, async t => {
@@ -113,6 +116,7 @@ test('usage: every declared account is one line in the declared order, beside a 
   t.after(() => server.close());
   const { home, accounts, env } = workspace(t, base);
   const authBefore = fs.readFileSync(path.join(home, 'codex-a/auth.json'), 'utf8');
+  const revokedBefore = fs.readFileSync(path.join(home, 'logins/revoked/.credentials.json'), 'utf8');
   const out = path.join(home, 'images');
   const result = await run(['--accounts', accounts, '--out', out], env);
   assert.equal(result.status, 0, result.stderr);
@@ -121,22 +125,60 @@ test('usage: every declared account is one line in the declared order, beside a 
   assert.deepEqual([...fs.readFileSync(image).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.match(words[0], /^Usage · /);
   const lines = words.slice(1);
-  assert.equal(lines.length, 10);
+  assert.equal(lines.length, 8);
   assert.match(lines[0], /^Claude · main \(Max 5x\): 5-hour 41% \(resets in 2h (29|30)m, at [0-9:]+ [AP]M\), weekly 62% \(resets Mon 3 PM\), weekly Fable 91% \(resets Mon 3 PM\)$/);
   assert.match(lines[1], /^Claude · old plan \(Pro\): 5-hour not started, weekly 7% \(resets Mon 3 PM\), weekly Opus 12.5% \(resets Mon 3 PM\)$/);
-  assert.match(lines[2], /^Claude · stale: the sign-in here has expired; using Claude Code on this machine renews it$/);
-  assert.match(lines[3], /^Claude · setup only: this token cannot read usage \(HTTP 403\); declare a probe to read it$/);
-  assert.match(lines[4], /^Claude · probed: 5-hour 25% \(resets Mon 3 PM\), weekly 50% \(resets Mon 3 PM\)$/);
-  assert.match(lines[5], /^Claude · laptop: 5-hour 12% \(resets Mon 3 PM\), weekly 34% \(resets Mon 3 PM\) \[as of /);
-  assert.match(lines[6], /^Claude · missing: not signed in here \(no token file at /);
-  assert.match(lines[7], /^Codex · personal \(som…ple@example.com · Pro\): 5-hour 5% \(resets Mon 3 PM\), weekly 48% \(resets Mon 3 PM\), weekly Other model 70% \(resets Mon 3 PM\)$/);
-  assert.match(lines[8], /^Codex · team \(a…@example.org · Plus\): 5-hour 88% .*\[Codex renewed this sign-in in place while reading\]$/);
-  assert.match(lines[9], /^Codex · unsigned: not signed in here \(no Codex sign-in in /);
-  // No credential leaves the process; the stale login is never sent; the usage read spends no token.
-  for (const secret of [...SECRETS, 'fixture-stale-token']) assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret), secret);
+  assert.match(lines[2], /^Claude · stale \(Max\): 5-hour 41% .*weekly Fable 91% \(resets Mon 3 PM\)$/);
+  assert.equal(lines[3], 'Claude · revoked: sign in for /usage');
+  assert.equal(lines[4], 'Claude · never: sign in for /usage');
+  assert.match(lines[5], /^Codex · personal \(som…ple@example.com · Pro\): 5-hour 5% \(resets Mon 3 PM\), weekly 48% \(resets Mon 3 PM\), weekly Other model 70% \(resets Mon 3 PM\)$/);
+  assert.match(lines[6], /^Codex · team \(a…@example.org · Plus\): 5-hour 88% .*\[Codex renewed this sign-in in place while reading\]$/);
+  assert.equal(lines[7], 'Codex · unsigned: sign in for /usage');
+  assertNoSecret(result);
+  // Only reads and Claude Code's own renewal request: no model request, no expired token sent anywhere.
+  assert.ok(!seen.some(s => s.url === '/v1/messages'));
   assert.ok(!seen.some(s => s.token === 'fixture-stale-token'));
-  assert.deepEqual(seen.filter(s => s.method === 'POST').map(s => s.token), ['fixture-probe-token']);
+  const renewals = seen.filter(s => s.method === 'POST').map(s => JSON.parse(s.body));
+  assert.deepEqual(renewals.map(r => [r.grant_type, r.client_id, r.scope]).sort(),
+    [['refresh_token', CLIENT_ID, 'user:inference'], ['refresh_token', CLIENT_ID, 'user:inference user:profile']]);
+  // The renewed sign-in is kept in its own folder, privately, with the rest of that file untouched.
+  const stale = path.join(home, 'logins/stale/.credentials.json');
+  const saved = JSON.parse(fs.readFileSync(stale, 'utf8'));
+  assert.equal(saved.claudeAiOauth.accessToken, 'fixture-renewed-token');
+  assert.equal(saved.claudeAiOauth.refreshToken, 'fixture-refresh-next');
+  assert.ok(saved.claudeAiOauth.expiresAt > Date.now() + 7 * 3600e3);
+  assert.deepEqual(saved.claudeAiOauth.scopes, ['user:inference', 'user:profile']);
+  assert.equal(saved.claudeAiOauth.subscriptionType, 'max');
+  assert.equal(saved.mcpOAuth.other.accessToken, 'fixture-mcp-token');
+  assert.equal(fs.statSync(stale).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(path.dirname(stale)).filter(n => n.startsWith('.credentials.') && n !== '.credentials.json'), []);
+  assert.equal(fs.readFileSync(path.join(home, 'logins/revoked/.credentials.json'), 'utf8'), revokedBefore);
   assert.equal(fs.readFileSync(path.join(home, 'codex-a/auth.json'), 'utf8'), authBefore);
+
+  // The next reading uses the renewed sign-in as it is: one renewal, not one per reading.
+  const again = await run(['--accounts', accounts, '--json'], env);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(JSON.parse(again.stdout).accounts[2].state, 'read');
+  assert.equal(seen.filter(s => s.method === 'POST' && JSON.parse(s.body).refresh_token === 'fixture-refresh-good').length, 1);
+  assert.ok(!seen.some(s => s.method === 'POST' && JSON.parse(s.body).refresh_token === 'fixture-refresh-next'));
+  assertNoSecret(again);
+});
+
+test('usage: the default ~/.claude, which Claude Code itself uses, is read but never renewed here', { skip }, async t => {
+  const { server, seen, base } = await claudeServer();
+  t.after(() => server.close());
+  const { home, env } = workspace(t, base);
+  const file = path.join(home, '.claude/.credentials.json');
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-home-token', refreshToken: 'fixture-home-refresh', expiresAt: Date.now() - 1000 } }), { mode: 0o600 });
+  const before = fs.readFileSync(file, 'utf8');
+  const result = await run(['--json'], env);
+  assert.equal(result.status, 0, result.stderr);
+  const rows = JSON.parse(result.stdout).accounts;
+  assert.equal(rows[0].reason, 'expired — run claude in that folder once');
+  assert.equal(seen.length, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assertNoSecret(result);
 });
 
 test('usage: --json gives the same readings for an agent, and with no declaration this user\'s own logins are read', { skip }, async t => {
@@ -150,7 +192,7 @@ test('usage: --json gives the same readings for an agent, and with no declaratio
   const rows = JSON.parse(result.stdout).accounts;
   assert.deepEqual(rows.map(r => [r.provider, r.label, r.state]), [['claude', 'this machine', 'read'], ['codex', 'this machine', 'unreadable']]);
   assert.deepEqual(rows[0].windows.map(w => [w.name, w.percent]), [['5-hour', 41], ['weekly', 62], ['weekly Fable', 91]]);
-  assert.match(rows[1].reason, /^not signed in here/);
+  assert.equal(rows[1].reason, 'sign in for /usage');
 });
 
 test('usage: the picture is written even when no account can be read, and a chat command\'s extra words are ignored', { skip }, async t => {
@@ -159,8 +201,8 @@ test('usage: the picture is written even when no account can be read, and a chat
   assert.equal(result.status, 0, result.stderr);
   const [image, , claude, codex] = result.stdout.trim().split('\n');
   assert.ok(fs.existsSync(image));
-  assert.match(claude, /^Claude · this machine: not signed in here/);
-  assert.match(codex, /^Codex · this machine: not signed in here/);
+  assert.equal(claude, 'Claude · this machine: sign in for /usage');
+  assert.equal(codex, 'Codex · this machine: sign in for /usage');
 });
 
 test('usage: an invalid declaration is refused by name', { skip }, async t => {
@@ -170,20 +212,8 @@ test('usage: an invalid declaration is refused by name', { skip }, async t => {
   const result = await run(['--accounts', file], env);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /provider must be claude or codex/);
-});
-
-test('usage: statusline-save keeps only the documented rate_limits, privately', { skip }, async t => {
-  const { home, env } = workspace(t, 'http://127.0.0.1:9');
-  const target = path.join(home, 'saved/line.json');
-  const input = JSON.stringify({ session_id: 'fixture-session', cwd: '/tmp/project', rate_limits: { five_hour: { used_percentage: 3, resets_at: 4102444800 } } });
-  const result = await run(['statusline-save', target], env, input);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, '');
-  const saved = JSON.parse(fs.readFileSync(target, 'utf8'));
-  assert.deepEqual(Object.keys(saved).sort(), ['rate_limits', 'saved_at']);
-  assert.equal(saved.rate_limits.five_hour.used_percentage, 3);
-  assert.equal(fs.statSync(target).mode & 0o777, 0o600);
-  const none = await run(['statusline-save', path.join(home, 'saved/other.json')], env, JSON.stringify({ session_id: 'x' }));
-  assert.equal(none.status, 0);
-  assert.ok(!fs.existsSync(path.join(home, 'saved/other.json')));
+  fs.writeFileSync(file, JSON.stringify({ accounts: [{ provider: 'claude', label: 'lab' }] }));
+  const noFolder = await run(['--accounts', file], env);
+  assert.notEqual(noFolder.status, 0);
+  assert.match(noFolder.stderr, /Claude account 'lab' needs "login", the Claude Code config folder/);
 });
