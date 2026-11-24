@@ -1,6 +1,9 @@
 import importlib.util
 import json
+import os
 import unittest
+
+os.environ["MOVE_SESSION_QUIET"] = "1"  # tests never send WhatsApp notices
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/move_session.py"
@@ -154,8 +157,52 @@ class RsyncTests(unittest.TestCase):
         self.assertNotIn("openrsync", subprocess.run([path, "--version"], capture_output=True, text=True).stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class LeavingTests(unittest.TestCase):
+    """Leaving = between turns (idle, or shell: background command running) with no one attached."""
+
+    def run_wait(self, states, attached, limit=3600):
+        from unittest.mock import patch
+        states, attached, told = iter(states), iter(attached), []
+        clock = iter(range(0, 10 ** 6, 3))
+        with patch.object(move, "running", side_effect=lambda sid, host=None: next(states)), \
+             patch.object(move, "viewers", side_effect=lambda sid, host=None: next(attached)), \
+             patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
+            result = move.wait_left("abcdefgh-1111", limit, host="inspiron", tell=told.append)
+        return result, told
+
+    def test_waits_while_attached_or_busy_and_tells_the_owner_once(self):
+        busy, shell = {"status": "busy", "kind": "bg"}, {"status": "shell", "kind": "bg"}
+        result, told = self.run_wait([busy, shell, shell, shell, shell], [0, 1, 1, 0, 0])
+        self.assertEqual(result, shell)
+        self.assertEqual(len(told), 1)
+        self.assertIn("/exit", told[0])
+        self.assertIn("on inspiron", told[0])
+
+    def test_one_left_reading_is_not_enough(self):
+        idle, busy = {"status": "idle", "kind": "bg"}, {"status": "busy", "kind": "bg"}
+        result, _ = self.run_wait([idle, busy, idle, idle], [0, 0, 0, 0])
+        self.assertEqual(result, idle)
+
+    def test_a_closed_session_has_been_left(self):
+        self.assertEqual(self.run_wait([None], [])[0], None)
+
+    def test_gives_up_with_the_reason(self):
+        attached = {"status": "idle", "kind": "bg"}
+        with self.assertRaisesRegex(move.Refused, "not left within 5s .*still attached"):
+            self.run_wait([attached] * 10, [1] * 10, limit=5)
+
+    def test_stop_here_accepts_a_session_with_background_commands(self):
+        from unittest.mock import patch
+        states = iter([{"pid": 1, "status": "shell", "kind": "bg"}, None])
+        with patch.object(move, "running", side_effect=lambda sid: next(states)), \
+             patch.object(move.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            move.stop_here("abcdefgh-1111")
+            self.assertEqual(run.call_args[0][0], ["claude", "stop", "abcdefgh"])
+
+    def test_notice_is_skipped_when_quiet(self):
+        self.assertFalse(move.notify("anything"))
+
 
 
 class NameTests(unittest.TestCase):
@@ -196,11 +243,14 @@ class BackgroundSessionTests(unittest.TestCase):
         self.assertEqual(move.sidecar_at("/home/r", "tasks", "abcdefgh-1111", None), Path("/home/r/.claude/tasks/abcdefgh-1111"))
         self.assertEqual(move.sidecar_at("/home/r", "projects_subdir", "abcdefgh-1111", "keep"), "keep")
 
-    def test_after_exit_refuses_a_background_session_at_once(self):
+    def test_after_exit_stops_a_background_session_once_it_is_left(self):
         from unittest.mock import patch
-        with patch.object(move, "running", return_value={"pid": 1, "status": "idle", "kind": "bg"}):
-            with self.assertRaisesRegex(move.Refused, "background session.*--stop"):
-                move.wait_closed("abcdefgh-1111", 3600)
+        left = {"pid": 1, "status": "shell", "kind": "bg"}
+        with patch.object(move, "running", return_value=left), patch.object(move, "viewers", return_value=0), \
+             patch.object(move.time, "sleep"), patch.object(move, "stop_here") as stop:
+            self.assertEqual(move.wait_closed("abcdefgh-1111", 3600),
+                             {"stopped_here": True, "background_commands_stopped": True})
+            stop.assert_called_once_with("abcdefgh-1111")
 
     def test_stop_here_only_stops_an_idle_background_session(self):
         from unittest.mock import patch
@@ -246,3 +296,7 @@ class JobStateTests(unittest.TestCase):
                 self.assertEqual(move.session_name("e0d9abb3-x", [{"type": "agent-name", "agentName": "other"}]), "robosort")
             finally:
                 move.CLAUDE_DIR = saved
+
+
+if __name__ == "__main__":
+    unittest.main()

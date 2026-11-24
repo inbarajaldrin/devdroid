@@ -56,19 +56,32 @@ Put the decision for each session in one table for the user, then move them.
 A session open on this machine is refused: ask the user to `/exit` it (or close its window) first,
 since a session left open here would carry on separately.
 
-`plan` says how the session runs (`running.kind`): `interactive` is a terminal session; `bg` is a
-background session (`claude --bg`, listed in `claude agents`, often with an in-session cron). A
-background session never closes on `/exit`, which only detaches a viewer: move it with `out --stop`,
-which closes it here with `claude stop` once it is idle, then sends it. Its job folder
-(`~/.claude/jobs/<id8>`) travels with it, so it resumes there as a background session with its saved
-options. Crons it created with CronCreate live in the process and do not travel: tell the session
-after the move, so it can recreate them.
+### Leaving is the same in both directions
 
-To move the terminal session you are running in, add `--after-exit SECONDS`: the command returns at once
-and leaves a detached waiter (log in `~/.devdroid/move-session/<id>/out-waiter.log`) that moves the
-session within seconds of it closing here. Then ask the user to `/exit`.
+The user leaves a session with `/exit`, and it reopens at its destination. A waiter decides the user
+has left when the session is **between turns** and **no one is attached**, seen twice 3 s apart:
 
-Tell the user before they exit what will happen, since you will not be there to report it: a
+- A terminal session (`running.kind` `interactive` in `plan`) closes on `/exit`.
+- A background session (`bg`: started with `claude --bg`, listed in `claude agents`) only *detaches*
+  the viewer on `/exit` and keeps running. The waiter then stops it with `claude stop`. "Between
+  turns" is status `idle`, or `shell`: no turn is running but a background command still is. Moving
+  stops the process and those commands with it; the result and the notice say so.
+- Viewers are counted from `claude attach <id8>` processes on the session's machine, including the
+  desktop window a move opens, so every viewer has to be left. A viewer opened from inside the
+  `claude agents` screen is not seen.
+
+The waiter tells the user on WhatsApp (when /text is installed, as `move-session`) that it is waiting
+and why (viewers attached, or a turn running), and again when the session has moved or the waiter gave
+up; `MOVE_SESSION_QUIET=1` silences it. Its log is `~/.devdroid/move-session/<id>/<verb>-waiter.log`.
+
+To move the session you are running in, start `out <your-id> --host <host> --after-exit 86400` (it
+returns at once and leaves the waiter), then ask the user to `/exit`. To move another session the user
+is still in, use the same command. A background session nobody is in can be moved at once with
+`out --stop` (refused while a turn runs). Crons it created with CronCreate live in the process and
+do not travel: tell the session after the move, so it can recreate them. Its job folder
+(`~/.claude/jobs/<id8>`) travels, so it resumes there as a background session with its saved options.
+
+Before the user exits, tell them what will happen, since you will not be there to report it: a
 terminal window opens on the host's desktop attached to the session (or, with no one logged in
 there, `ssh -t <host> claude attach <id8>`; `claude agents` there lists it).
 
@@ -92,9 +105,13 @@ Run `check` after a move when the user will not be attaching soon.
 
 If `~/.devdroid/move-session/<your session id>/home.json` exists on the machine you run on, you were
 moved here. To go home when the user asks, run its `back` command (it ssh-es home and runs
-`back <id> --stop --after-idle 900` there, which returns at once), then end your turn: home waits
-until you are idle, closes you here, brings the session home and opens it in a Terminal there. The
-user needs no `/exit`. Do not write your own script for this.
+`back <id> --stop --after-idle 86400` there, which returns at once), then ask the user to `/exit`,
+exactly as when leaving for here, and end your turn. Home waits until you are between turns with no
+one attached (see "Leaving is the same in both directions"), stops you here, brings the session home
+and opens it in a Terminal there. Tell the user: every window attached to you (theirs over ssh and
+the desktop window the move opened) has to be exited or closed; until then they get a WhatsApp notice
+that the move is waiting, and another when it is done. Do not write your own script for this, and do
+not start a background command that waits for the move: it keeps you from being between turns.
 
 ### From home
 

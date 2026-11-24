@@ -395,14 +395,60 @@ def remap_local_job(record):
     return "job state already local"
 
 
+# Claude reports `shell` for a session between turns that still has a background command running;
+# only `idle` has none. Both mean no turn is in progress. A move stops the process, and with it any
+# background command, so the result says when that happened.
+BETWEEN_TURNS = ("idle", "shell")
+
+
+def viewers(session_id, host=None):
+    """How many `claude attach <id8>` processes show this session: someone is still in it.
+
+    A viewer that attached through `claude agents` instead does not show up here."""
+    command = "pgrep -f {} | wc -l".format(shlex.quote("^(\\S*/)?claude attach {}( |$)".format(session_id[:8])))
+    if host:
+        out = ssh(host, command, check=False)
+    else:
+        out = subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout
+    try:
+        return int(out.strip() or 0)
+    except ValueError:
+        return 0
+
+
+def wait_left(session_id, limit, host=None, tell=None):
+    """Block until the owner has left the session: it is between turns and no viewer is attached,
+    seen twice, or it has closed. This is what /exit produces, for a terminal or a background session."""
+    where = " on " + host if host else ""
+    deadline, seen, told = time.monotonic() + limit, 0, False
+    while True:
+        state = running(session_id, host)
+        if not state:
+            return None
+        attached = viewers(session_id, host)
+        left = state.get("status") in BETWEEN_TURNS and not attached
+        seen = seen + 1 if left else 0
+        if seen >= 2:
+            return state
+        if not told and tell and not left:
+            tell("{} is waiting for you to leave it{} ({}): type /exit in it. It moves as soon as it is "
+                 "between turns with no one attached.".format(session_id[:8], where,
+                 "{} viewer(s) attached".format(attached) if attached else "a turn is in progress"))
+            told = True
+        if time.monotonic() > deadline:
+            raise Refused("session {}{} was not left within {}s ({}); nothing moved".format(
+                session_id[:8], where, limit, "still attached" if attached else "still " + str(state.get("status"))))
+        time.sleep(3)
+
+
 def stop_here(session_id, wait=30):
-    """Close a background session on this machine with `claude stop`, only when it is idle."""
+    """Close a background session on this machine with `claude stop`, only between turns."""
     state = running(session_id)
     if not state:
         return
     if state.get("kind") != "bg":
         raise Refused("session {} is open here in a terminal; exit it (/exit) first".format(session_id[:8]))
-    if state.get("status") != "idle":
+    if state.get("status") not in BETWEEN_TURNS:
         raise Refused("session {} is {} here; let it finish first".format(session_id[:8], state.get("status")))
     done = subprocess.run(["claude", "stop", session_id[:8]], capture_output=True, text=True)
     if done.returncode:
@@ -414,20 +460,21 @@ def stop_here(session_id, wait=30):
         time.sleep(1)
 
 
-def wait_closed(session_id, limit):
-    """Block until the session is no longer open here: how a session moves itself."""
+def wait_closed(session_id, limit, tell=None):
+    """Block until the owner has left the session here: how a session moves itself.
+
+    A terminal session closes on /exit. A background session only detaches on /exit, so once it is
+    between turns with no one attached it is stopped here; the result says so."""
+    state = wait_left(session_id, limit, tell=tell)
+    if state and state.get("kind") == "bg":
+        stop_here(session_id)
+        return {"stopped_here": True, "background_commands_stopped": state.get("status") == "shell"}
     deadline = time.monotonic() + limit
-    while True:
-        state = running(session_id)
-        if not state:
-            return
-        if state.get("kind") == "bg":
-            raise Refused("session {} is a background session: /exit only detaches from it, so it never "
-                          "closes on its own. Rerun with --stop (closes it here once idle); nothing moved"
-                          .format(session_id[:8]))
+    while running(session_id):
         if time.monotonic() > deadline:
             raise Refused("session {} still open after {}s; nothing moved".format(session_id[:8], limit))
         time.sleep(2)
+    return {}
 
 
 def remote_facts(host):
@@ -449,9 +496,13 @@ def remote_facts(host):
 def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False):
     path = source_path(source)
     sid = path.stem
+    left = {}
     if after_exit:
-        wait_closed(sid, after_exit)
-    name_before = session_name(sid, [])  # the registry entry goes with the process
+        name_before = session_name(sid, [])
+        left = wait_closed(sid, after_exit, tell=notify)
+    else:
+        name_before = None
+    name_before = name_before or session_name(sid, [])  # the registry entry goes with the process
     if stop:
         stop_here(sid)
     if running(sid):
@@ -636,13 +687,28 @@ print("opened {} on {}".format(term, run.get("DISPLAY") or run.get("WAYLAND_DISP
 
 def open_window(record):
     """A terminal on the remote desktop attached to the session; closing it only detaches."""
-    inner = 'claude attach {0} || read -p "claude attach {0} failed; press Enter to close"'.format(record["id"][:8])
+    inner = ('claude attach {0}; code=$?; [ $code -eq 0 ] && exit 0; '
+             'read -p "claude attach {0} ended (exit $code: detached, stopped or moved). Press Enter to close."'
+             ).format(record["id"][:8])
     return ssh(record["host"], "python3 -c {} {}".format(shlex.quote(WINDOW_PY), shlex.quote(inner))).strip()
 
 
 def remote_claude(host, cwd, *args, timeout=120):
     return ssh(host, "cd {} && bash -lc {}".format(
         shlex.quote(cwd), shlex.quote(" ".join(["claude"] + [shlex.quote(a) for a in args]))), timeout=timeout)
+
+
+def notify(text):
+    """Tell the owner on WhatsApp through /text when it is installed here; a move never depends on it."""
+    script = Path.home() / ".devdroid" / "text" / "runtime" / "scripts" / "text.cjs"
+    if not script.is_file() or os.environ.get("MOVE_SESSION_QUIET"):
+        return False
+    try:
+        done = subprocess.run(["node", str(script), "send", "me", "move-session: " + text, "--as", "move-session"],
+                              capture_output=True, text=True, timeout=120)
+        return done.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def home_note(record):
@@ -654,7 +720,7 @@ def home_note(record):
         me = os.uname().nodename
     here = "{}@{}".format(getpass.getuser(), me)
     remote_cmd = " ".join(shlex.quote(a) for a in ["python3", str(Path(__file__).resolve()), "back", record["id"],
-                                                     "--stop", "--after-idle", "900"])
+                                                     "--stop", "--after-idle", "86400"])
     note = {"id": record["id"], "home": here, "back": "ssh {} {}".format(here, shlex.quote(remote_cmd))}
     path = "{}/{}/{}/home.json".format(record["remote_home"], REMOTE_LEDGER, record["id"])
     ssh(record["host"], "mkdir -p {} && cat > {}".format(shlex.quote(str(Path(path).parent)), shlex.quote(path)),
@@ -687,12 +753,13 @@ def start_remote(record):
 
 
 def stop_remote(record, wait=30):
-    """Close the remote session with `claude stop`, only when it is idle."""
+    """Close the remote session with `claude stop`, only between turns. Says whether background
+    commands were running, since stopping the session stops them."""
     host, sid = record["host"], record["id"]
     state = running(sid, host)
     if not state:
-        return
-    if state.get("status") != "idle":
+        return None
+    if state.get("status") not in BETWEEN_TURNS:
         raise Refused("session is {} on {}; let it finish first".format(state.get("status"), host))
     remote_claude(host, record["remote_cwd"], "stop", sid[:8])
     deadline = time.monotonic() + wait
@@ -700,6 +767,7 @@ def stop_remote(record, wait=30):
         if time.monotonic() > deadline:
             raise Refused("session still open on {} {}s after claude stop; exit it there".format(host, wait))
         time.sleep(1)
+    return {"stopped_on": host, "background_commands_stopped": state.get("status") == "shell"}
 
 
 def commit_transcript(local, text):
@@ -711,19 +779,6 @@ def commit_transcript(local, text):
         os.fsync(stream.fileno())
     tmp.chmod(local.stat().st_mode & 0o777)
     os.replace(str(tmp), str(local))
-
-
-def wait_idle(record, limit):
-    """Block until the remote session is idle (seen twice) or closed: how a moved session goes home."""
-    deadline, idle_seen = time.monotonic() + limit, 0
-    while True:
-        state = running(record["id"], record["host"])
-        idle_seen = idle_seen + 1 if not state or state.get("status") == "idle" else 0
-        if idle_seen >= 2:
-            return
-        if time.monotonic() > deadline:
-            raise Refused("session still busy on {} after {}s; nothing moved".format(record["host"], limit))
-        time.sleep(3)
 
 
 def open_home_window(record):
@@ -748,13 +803,14 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         raise Refused("no move record says {} is away".format(session_id))
     host, sid = record["host"], record["id"]
     if after_exit:
-        wait_closed(sid, after_exit)
+        wait_closed(sid, after_exit, tell=notify)
     if running(sid):
         raise Refused("session is open on this machine too; exit it here first")
     if after_idle:
-        wait_idle(record, after_idle)
-    if stop:
-        stop_remote(record)
+        wait_left(sid, after_idle, host=host, tell=notify)
+    stopped = None
+    if stop or after_idle:
+        stopped = stop_remote(record)
     elif running(sid, host):
         raise Refused("session is still open on {}; exit it there or pass --stop".format(host))
     trip = LEDGER / sid / ("back-" + stamp())
@@ -804,8 +860,14 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
               "pulled": {k: (len(v) if isinstance(v, list) else v) for k, v in pulled.items()},
               "workspace_changes": pulled.get("workspace", [])[:40],
               "resume": "cd {} && claude --resume {}".format(shlex.quote(record["local_cwd"]), sid)}
+    if stopped:
+        result["stopped"] = stopped
     if window:
         result["window"] = open_home_window(record)
+    notify("{} is home from {} ({}).{}{}".format(
+        sid[:8], host, ", ".join("{} {}".format(v, k.replace("_", " ")) for k, v in merged.items()),
+        " " + result["window"].capitalize() + "." if result.get("window") else "",
+        " Background commands it had running there were stopped." if (stopped or {}).get("background_commands_stopped") else ""))
     return result
 
 
@@ -835,6 +897,12 @@ def check(session_id):
     text = content if isinstance(content, str) else " ".join(
         b.get("text", "") for b in content or [] if isinstance(b, dict))
     return {"remote_answer": answer.strip(), "local_first_message": " ".join(text.split()[:12])}
+
+
+def report_refusal(error):
+    """A detached waiter has no one reading its stdout: a refusal also goes to the owner."""
+    if os.environ.get("MOVE_SESSION_WAITER"):
+        notify("gave up, nothing moved: {}".format(error))
 
 
 def detach_waiter(session_id, verb):
@@ -929,4 +997,5 @@ if __name__ == "__main__":
         main()
     except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
         print("REFUSED: {}".format(error), file=sys.stderr)
+        report_refusal(error)
         sys.exit(1)
