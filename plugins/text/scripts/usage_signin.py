@@ -615,22 +615,28 @@ class Screen:
                 popup.kill()
 
     def ask(self, title, text, value=""):
-        popup = self._entry(title, text, value, "Skip", "OK")
+        popup = self._entry(title, text, value, "Back", "Next")
         kind = self.outcome(popup)
         return kind[1] if kind[0] == "text" and kind[1] else None
 
-    def account(self):
-        """One more account to add, or None when the owner is done."""
+    def account(self, count=0):
+        """One more account to add; None when the owner is done. Back on a later question returns to the
+        first one instead of ending, so no single button throws the run away."""
         title = "Accounts for /usage"
         if self.platform == "darwin":
-            popup = self._start(["osascript", "-e", MAC_BUTTONS, title,
-                                 "Add an account for /usage to read, or Done when all are added.", "Done", "Codex", "Claude"])
-            provider = (popup.communicate()[0] or "").strip().lower()
-            if provider not in ("claude", "codex"):
-                return None
-            label = self.ask(title, f"A short label for this {provider.capitalize()} account (main, work, …)")
-            email = label and self.ask(title, f"The email {provider.capitalize()} · {label} signs in with")
-            return {"provider": provider, "label": label, "email": email} if label and email else None
+            while True:
+                popup = self._start(["osascript", "-e", MAC_BUTTONS, title,
+                                     f"Add an account for /usage to read ({count} added so far), or Done when all are added.", "Done", "Codex", "Claude"])
+                provider = (popup.communicate()[0] or "").strip().lower()
+                if provider not in ("claude", "codex"):
+                    return None
+                label = self.ask(title, f"A short name for this {provider.capitalize()} account. Two accounts on one email need different names.",
+                                 f"{provider}-{count + 1}")
+                if not label:
+                    continue
+                email = self.ask(title, f"The email {provider.capitalize()} · {label} signs in with")
+                if email:
+                    return {"provider": provider, "label": label, "email": email}
         popup = self._start(["zenity", "--forms", "--title", title,
                              "--text", "Add an account for /usage to read: its service, a short label and its email.\nDone when all are added.",
                              "--add-combo", "Service", "--combo-values", "Claude|Codex", "--add-entry", "Label",
@@ -722,12 +728,13 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
             say(f"No accounts are declared in {listed['file']}; asking for them on your screen.")
             added = []
             while True:
-                entry = screen.account()
+                entry = screen.account(len(added))
                 if not entry:
                     break
                 added.append(entry)
             if not added:
                 say("No account was added; nothing to sign in.")
+                screen.info("Accounts for /usage", "No account was added, so nothing was signed in. Ask again whenever you're ready.")
                 return 1
             send({"op": "declare", "accounts": added})
             listed = expect("accounts")
