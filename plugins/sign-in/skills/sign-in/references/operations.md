@@ -45,7 +45,14 @@ installation. An identical installed extension is reused; changed bytes
 refuse replacement. Runtime upgrades keep the previous runtime folder and preserve
 accounts and profiles. Setup never starts a browser or daemon. On KDE Plasma,
 setup offers one KWin window rule (in the approval window) so login windows never
-take focus; it keeps a copy of the rules file and changes nothing else. Doctor checks
+take focus; it keeps a copy of the rules file and changes nothing else. On GNOME,
+setup offers a small GNOME Shell extension (`devdroid-signin-focus@devdroid.org`,
+in the format of the running shell) for the same purpose: with the owner's yes it
+goes into the owner's GNOME Shell extensions folder and onto the enabled list (a
+copy of that list is kept as `gnome-shell/enabled-extensions.before-signin`), and
+setup reports `restart`: GNOME Shell loads it after one restart (X11: Alt+F2, `r`,
+Enter; Wayland: log out and back in). Running setup again refreshes the extension's
+files and says whether the shell has loaded it. Doctor checks
 integrity before executing installed binaries, then reports daemon and bridge
 status. It does not repair or restart them.
 
@@ -92,7 +99,15 @@ window without taking focus. A pointer press is the exception: on Linux (X11)
 Chrome raises and focuses the window when an agent clicks in it (`click`,
 `dblclick`, `drag`, and `type`, which clicks first), so prefer `fill` for text.
 On KDE Plasma with setup's window rule, clicks take no focus either, and KWin
-brings the login's window forward when the person must act. The browser closes after its work leases and idle grace expire. An obsolete keeper
+brings the login's window forward when the person must act. On GNOME with
+setup's extension loaded, Chrome still takes focus for an instant on a click,
+and the extension hands it straight back (a minimized login window is minimized
+again); the owner's own clicks, Alt+Tab and the overview still bring a login
+window forward, and when the person must act the extension does
+(`org.devdroid.FocusGuard` on the session bus). Without the extension, GNOME
+behaves like other desktops and Chrome brings the page forward itself. Where
+the login keyring is locked, launching Chrome on GNOME may show a keyring
+prompt that takes focus. The browser closes after its work leases and idle grace expire. An obsolete keeper
 cannot record identity for a replacement hand-off.
 
 # Notify the calling agent

@@ -5,15 +5,20 @@ import { ROOT, HOME, insist, Refusal, run, json, read, privateDir, writeNew, loc
 import { load,validate } from './accounts.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 import { daemonStatus, sharedUsers } from './daemon.mjs';
-import { focusRule, focusRuleQuestion } from '../browser/desktop.mjs';
-// On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus; the person
-// answers in a window on their screen. Elsewhere nothing is asked or changed.
+import { focusRule, focusRuleQuestion, focusGuard, focusGuardQuestion, kdePlasma, gnome } from '../browser/desktop.mjs';
+// On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus, and on GNOME the
+// shell extension that does the same; the person answers in a window on their screen. Elsewhere nothing is
+// asked or changed.
 async function desktopFocus() {
-  return focusRule({ ask: async () => {
-    try { return await (await import('./approval.mjs')).approveOnScreen('Sign-in setup', focusRuleQuestion()); }
+  const ask = question => async () => {
+    try { return await (await import('./approval.mjs')).approveOnScreen('Sign-in setup', question()); }
     catch { return 'no-window'; }
-  } });
+  };
+  if (await kdePlasma()) return focusRule({ ask: ask(focusRuleQuestion) });
+  if (await gnome()) return focusGuard({ ask: ask(focusGuardQuestion) });
+  return { desktop: 'other', changed: false };
 }
+const focusReport = focus => focus.desktop === 'other' ? {} : { focusRule: focus };
 export const digest = (bytes, algorithm = 'sha256', encoding = 'hex') => crypto.createHash(algorithm).update(bytes).digest(encoding);
 export function checksum(bytes, expected, algorithm = 'sha256', encoding = 'hex') {
   insist(digest(bytes, algorithm, encoding) === expected, 'CHECKSUM_MISMATCH', `${algorithm} checksum mismatch`);
@@ -92,8 +97,8 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
     insist(!imported, 'ALREADY_INSTALLED', 'Use create for a new account on an installed browser layer');
     const upgraded = await upgradeRuntime(d, receiptFile);
     const report = await doctor(accountsFile, { ...d, connectivity: false });
-    const focus = await d.focusRule().catch(e => ({ desktop: 'kde-plasma', rule: 'unknown', changed: false, error: e.message }));
-    return { ...report, ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...(focus.desktop === 'kde-plasma' ? { focusRule: focus } : {}) };
+    const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
+    return { ...report, ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
   }
   return locked(path.join(d.root, 'setup'), async () => {
     const relative = components();
@@ -139,8 +144,8 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
         writeNew(receiptFile, receipt);
       };
       if (imported) await locked(accountsFile, publish); else publish();
-      const focus = await d.focusRule().catch(e => ({ desktop: 'kde-plasma', rule: 'unknown', changed: false, error: e.message }));
-      return { ...(focus.desktop === 'kde-plasma' ? { focusRule: focus } : {}), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
+      const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
+      return { ...focusReport(focus), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }

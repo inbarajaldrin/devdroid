@@ -22,13 +22,13 @@ test('KDE Plasma is recognized from the session or a running KWin; macOS and oth
   assert.equal(await kdePlasma({ platform: 'darwin', env: { XDG_CURRENT_DESKTOP: 'KDE' }, execute: kwin }), false);
 });
 
-test('only on Plasma do login browsers carry their own window class', () => {
+test('only on Plasma and GNOME do login browsers carry their own window class', () => {
   const b = { profileDir: '/tmp/demo', port: 19340, headless: false };
-  assert.ok(launchArgs(b, { plasma: true }).includes('--class=devdroid-signin'));
+  assert.ok(launchArgs(b, { ownClass: true }).includes('--class=devdroid-signin'));
   assert.ok(!launchArgs(b).some(a => a.startsWith('--class')));
-  assert.ok(!launchArgs({ ...b, headless: true }, { plasma: true }).some(a => a.startsWith('--class')));
+  assert.ok(!launchArgs({ ...b, headless: true }, { ownClass: true }).some(a => a.startsWith('--class')));
   // The class goes after the profile, so the profile is still read back exactly.
-  assert.ok(launchArgs(b, { plasma: true }).indexOf('--class=devdroid-signin') > launchArgs(b, { plasma: true }).indexOf('--user-data-dir=/tmp/demo'));
+  assert.ok(launchArgs(b, { ownClass: true }).indexOf('--class=devdroid-signin') > launchArgs(b, { ownClass: true }).indexOf('--user-data-dir=/tmp/demo'));
 });
 
 test('the focus rule is added beside the person\'s own rules, once, and read back as installed', () => {
@@ -106,9 +106,9 @@ test('showing a sign-in on Plasma raises it through KWin; elsewhere Chrome bring
   });
   const raised = [];
   const raise = async target => { raised.push(target); return { raised: true, by: 'kwin' }; };
-  assert.deepEqual(await show(1, cdp, { session: 'login-work-1', extension: '/official', pid: 7, plasma: async () => true, raise }), { found: true, windowId: 4, ownWindow: true, moved: true, raised: true, by: 'kwin' });
+  assert.deepEqual(await show(1, cdp, { session: 'login-work-1', extension: '/official', pid: 7, desktop: async () => 'kde-plasma', raise }), { found: true, windowId: 4, ownWindow: true, moved: true, raised: true, by: 'kwin' });
   assert.deepEqual(raised, [{ pid: 7, title: 'Sign in', bounds: { left: 1, top: 2, width: 3, height: 4 } }]);
-  const plain = await show(1, cdp, { session: 'login-work-1', extension: '/official', pid: 7, plasma: async () => false, raise });
+  const plain = await show(1, cdp, { session: 'login-work-1', extension: '/official', pid: 7, desktop: async () => 'other', raise });
   assert.equal(raised.length, 1); assert.equal(plain.raised, undefined);
 });
 
@@ -116,7 +116,7 @@ test('a login browser launched on Plasma carries the class', async t => {
   const dir = temp(t), ext = path.join(dir, 'ext'); fs.mkdirSync(ext); fs.writeFileSync(path.join(ext, 'manifest.json'), '{"version":"1.0.26"}');
   let launched;
   const deps = {
-    root: dir, plasma: async () => true, pid: async () => null, compatible: async () => {}, portFree: async () => {}, recover: async () => {},
+    root: dir, desktop: async () => 'kde-plasma', pid: async () => null, compatible: async () => {}, portFree: async () => {}, recover: async () => {},
     execute: async () => ({ stdout: JSON.stringify({ profiles: [] }) }), layer: { extension: ext, binary: () => '/bin/chrome' },
     pipe: () => ({ stdio: [], send: async () => {}, close() {} }), ownership: async () => 'start',
     spawn: (bin, args) => { launched = args; const child = { pid: 1, once: (e, f) => { if (e === 'spawn') f(); return child; }, unref() {} }; return child; },
