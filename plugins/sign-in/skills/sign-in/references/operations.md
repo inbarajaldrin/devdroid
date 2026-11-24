@@ -185,8 +185,7 @@ each command instead of closing when idle. If the browser has closed since, the
 person signs in again. Grants and the stops inside the page apply as for any tab.
 
 The page must stay on the login's HTTPS site and be signed in, checked before and
-after every command; Google Console and Google sign-in pages refuse. `open` refuses
-an address whose path names a final, legal or sign-out action.
+after every command; Google Console and Google sign-in pages refuse.
 
 Reading, moving around, `run` and `eval` need no grant. Every other command changes the page
 and needs the person's standing grant for that part of the site. Ask for it with
@@ -199,18 +198,20 @@ with `GRANT_REQUIRED` and prints the request; a `run` or `eval` script without o
 read-only, and any click, submit, typing or value change it attempts is blocked in the
 page and reported.
 
-With a grant, the page itself stops what stays with the person, whatever command or
-script reaches it: final or legal buttons and links (submit, publish, send, pay, order,
-delete, sign out, agree, terms, consent, license), agreement or license boxes, and
-password or code fields. Password, code and agreement fields are also compared before
-and after each action and any change is undone. When a command clicks one control that looks final (a
-link or button naming submit, publish, delete and so on), a window on the person's
-screen asks about that exact control, and their Allow lets that one click through;
-this covers links that only open a form. Otherwise a stop refuses with `PERSON_ONLY`,
-naming what was stopped; anything else the command did stands, so check the page
-state. Known limit: a script can still reach a form's submit through another frame's
-functions, and a submitted page cannot be undone; scripts are logged for that reason.
-`PAGE_ACTION_FAILED` carries the browser's own reason.
+With a grant, agents decide when to ask, as in Claude in Chrome. Before anything
+final, paid, legal or hard to undo (submitting, publishing, sending, paying,
+deleting, signing out, accepting terms or a license), ask the person first:
+`ask LOGIN --why "what you are about to do"` shows the question in a window on their
+screen and returns `allowed` only after a click on Allow; it is never saved, so the
+next such step asks again. Asking in chat works too.
+
+The page itself keeps only the identity boundaries, whatever command or script
+reaches it: nothing types into or sets a password or code field (they are also
+compared before and after each action and any change is undone), and an agent's
+script reads neither those fields nor the page's cookies. A stop refuses with
+`PERSON_ONLY`, naming what was stopped; anything else the command did stands, so
+check the page state. Between agent commands the guard is idle, so the person's own
+typing is never touched. `PAGE_ACTION_FAILED` carries the browser's own reason.
 
 A generic site is checked on the page where sign-in finished (recorded at
 hand-off), because some sites keep a public "Log in" link on cached pages even

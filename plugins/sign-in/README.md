@@ -14,8 +14,9 @@ or is cancelled, so it can carry on. Browsers start when needed and close after
 two idle minutes; `overview` shows which logins are running and why.
 
 Any website works by its address. To change pages on a site, your agent asks for your
-permission for that part of the site in a window on your screen. Final submissions,
-payments, deletions, agreements and passwords stay with you.
+permission for that part of the site in a window on your screen. Before anything
+final, paid, legal or hard to undo, it asks you first, in chat or with one click in a
+window. Passwords and codes stay with you.
 
 Google Workspace access (Gmail, Drive, Calendar through Google's API) is another
 feature, with its own consent and scope choices. Setup asks what you want and

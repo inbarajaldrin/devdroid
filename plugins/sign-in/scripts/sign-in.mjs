@@ -24,6 +24,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
   split ACCOUNT --keep SITE [--names JSON_FILE]
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
+  ask LOGIN --why TEXT (before anything final, paid, legal or hard to undo: one Allow in a window on the person's screen, never saved)
   enroll LOGIN [--site SITE] (re-record observable identity, no questions)
   propose ACCOUNT [--site SITE] [--via google]
   permission ACCOUNT --site SITE --action ACTION [--resource EXACT_RESOURCE] [--via google]
@@ -55,7 +56,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
+    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
@@ -154,6 +155,14 @@ async function dispatch(argv){
     return grant(file,name,{...o,prove,ask:async()=>{const answer=await approveOnScreen('Sign-in permission',grantMessage({name,...o}));if(answer==='allow')return `I allow this in the sign-in approval window (${new Date().toISOString()})`;
       // A decline or an unanswered window answers only this request; nothing is saved, so the agent can ask again later.
       throw new Refusal(answer==='no'?'GRANT_DECLINED':'GRANT_UNANSWERED',answer==='no'?'The person did not allow this; nothing was changed':'Nobody answered the approval window within 10 minutes; nothing was changed');}});
+  }
+  if(cmd==='ask'){
+    insist(typeof o.why==='string'&&o.why.trim(),'USAGE','Say what you are about to do with --why');
+    // One question, one answer, nothing saved: the next final step asks again.
+    insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Ask on the machine that holds this sign-in, or ask the person in chat');
+    const {approveOnScreen,askMessage}=await import('../lib/approval.mjs');
+    const answer=await approveOnScreen('Sign-in: your agent asks first',askMessage({name,why:o.why}));
+    return {account:name,allowed:answer==='allow',answer:answer==='allow'?'allowed':answer==='no'?'declined':'unanswered',saved:false};
   }
   if(cmd==='revoke')return human(async()=>{insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
   if(cmd==='enroll')return enroll(file,name,o.site);

@@ -205,7 +205,8 @@ test('drive passes any browser command through, holds back the ones that reach t
   assert.deepEqual(readCommand(['browser','--session','t','eval','document.title'],site).change,{op:'eval',action:'fill',script:'return (document.title\n);'});
   assert.equal(readCommand(['browser','--session','t','eval','const n=document.links.length; return n'],site).change.script,'const n=document.links.length; return n');
   for(const bad of [['eval','a\nb'],['eval','x','--frame','1'],['eval','(((']])assert.throws(()=>readCommand(['browser','--session','t',...bad],site),{code:'DRIVE_ARGS'});
-  assert.throws(()=>readCommand(['browser','--session','t','open',origin+'/account/logout'],site),{code:'PERSON_ONLY'});
+  // Agents decide when to ask; no address is refused for its wording.
+  assert.equal(readCommand(['browser','--session','t','open',origin+'/account/logout'],site).change,null);
   assert.throws(()=>readCommand(['browser','--session','t','click','x','--prof=other'],site),{code:'DRIVE_ARGS'});
 });
 test('a change needs the grant for that part of the site; a script without one runs read-only; a stop inside the page is reported',async t=>{
@@ -224,8 +225,10 @@ test('a change needs the grant for that part of the site; a script without one r
   const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow filling the form',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
   reply={result:null,error:null,blocked:[]};
   const done=await go(['select','#select_arch','Computer Science']);assert.ok(JSON.stringify(done).includes('"mode":"fill"'));
-  reply={result:null,error:null,blocked:['a final submit "Submit"']};
-  await assert.rejects(go(['click','#submit']),e=>e.code==='PERSON_ONLY'&&/final submit/.test(e.message));
+  reply={result:null,error:null,blocked:[]};
+  assert.ok(JSON.stringify(await go(['click','#submit'])).includes('"done":"click"'),'a final-looking click is the agent\'s call, asked first');
+  reply={result:null,error:null,blocked:['a password or code field']};
+  await assert.rejects(go(['fill','#password','x']),e=>e.code==='PERSON_ONLY'&&/password or code/.test(e.message));
   const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
 });
 test('eval runs under the page guards and is logged; network capture and every result are shown without login tokens; a dialog is answered without touching the held page',async t=>{

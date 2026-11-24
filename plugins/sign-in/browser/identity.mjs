@@ -12,7 +12,7 @@ function genericPage(origin, marker) {
   if(['console.cloud.google.com','accounts.google.com'].includes(location.hostname))return empty('private');
   if(location.origin!==origin)return empty('signed-out','left the site: '+location.origin);
   const title=normal(document.title), text=(document.body?.innerText||'').slice(0,16000);
-  if(/captcha|verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|captcha|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked','challenge wording or path');
+  if(/verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked','challenge wording or path');
   if(/\/(?:login|signin|sign-in|sign_in|auth|oauth|authorize|saml|sso)(?:\/|$)/i.test(location.pathname))return empty('signed-out','sign-in path '+location.pathname);
   const visible=el=>{
     if(el.closest('[hidden], [aria-hidden="true"], [inert]')||!el.getClientRects().length)return false;
@@ -51,7 +51,7 @@ export function expression(i) {
     const href = location.href, title = document.title.toLowerCase();
     if(href==='about:blank'||document.readyState==='loading')return {state:'loading',identity:{}};
     const text = (document.body?.innerText || '').slice(0,4000).toLowerCase();
-    const blocked = /verify you are human|unusual traffic|security check required|access denied|captcha/.test(text+' '+title);
+    const blocked = /verify you are human|unusual traffic|security check required|access denied/.test(text+' '+title);
     const out = location.origin !== expectedOrigin || !!document.querySelector('input[type=password]') ||
       /\/login|\/signin|\/sign-in|\/sign_in|\/auth|shibboleth|\/cas\/login|duosecurity|\/saml/.test(href.toLowerCase()) ||
       /sign in|log in|login|sign up|join now/.test(title);

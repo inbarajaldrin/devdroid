@@ -5,7 +5,7 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare,redactSecrets } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
-import { PERSON_ONLY, arm, report, runScript } from '../browser/guard.mjs';
+import { arm, report, runScript } from '../browser/guard.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
 import { privateHolder } from './daemon.mjs';
 import {worker} from './bridge-lifecycle.mjs';
@@ -111,7 +111,7 @@ export async function bridge(file,name,a) {
 export async function navigate(a,args,url,context,execute=oc) {
   for(let attempt=0;attempt<2;attempt++){
     try{return await execute(a,[...args,'open',url],context);}
-    catch(e){if(attempt||!/no (active )?page|not attached|target closed|frame.*detached|err_aborted|navigation.*race/i.test(e.message)||/auth|sign.?in|captcha|challenge/i.test(e.message))throw e;}
+    catch(e){if(attempt||!/no (active )?page|not attached|target closed|frame.*detached|err_aborted|navigation.*race/i.test(e.message)||/auth|sign.?in|challenge/i.test(e.message))throw e;}
   }
 }
 export async function check(file,name,a,site,dependencies={}) {
@@ -299,7 +299,7 @@ export function readCommand(args,site){
   if(Object.hasOwn(OFF_LIMITS,op))throw new Refusal('OFF_LIMITS',`${op} is not available here: ${OFF_LIMITS[op]}`);
   // Also refuses abbreviations (--pro=…), which some option parsers would accept.
   insist(!rest.some(v=>{const o=/^--([a-z-]{2,})(?:=|$)/.exec(v)?.[1];return !!o&&['profile','window','session'].some(k=>k.startsWith(o));}),'DRIVE_ARGS','Profile, window and session cannot be set inside the command');
-  if(op==='open'){let url;try{url=new URL(rest[0]);}catch{}insist(rest.length===1&&url?.protocol==='https:'&&!url.username&&!url.password&&url.origin===new URL(site.identity.url).origin,'DRIVE_ARGS','open takes one HTTPS address on the signed-in site');insist(!PERSON_ONLY.test(url.pathname),'PERSON_ONLY','That address performs a final, legal or sign-out action; the person opens it');}
+  if(op==='open'){let url;try{url=new URL(rest[0]);}catch{}insist(rest.length===1&&url?.protocol==='https:'&&!url.username&&!url.password&&url.origin===new URL(site.identity.url).origin,'DRIVE_ARGS','open takes one HTTPS address on the signed-in site');}
   let script;
   if(op==='eval'){insist(rest.length===1,'DRIVE_ARGS','eval takes one line of JavaScript and no options');script=evalScript(rest[0]);}
   // Network capture is read in one go; following it never ends.
@@ -368,24 +368,10 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
       let blocked=outcome.blocked;if(!blocked){try{blocked=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));}catch{blocked=[];}}
       const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
       if(s.identity.kind==='generic')judge(s.identity,afterPage,{taskPage:true});else genericObservation(afterPage,s.identity);
-      // A stopped final-looking click is the person's call: ask them on their screen about that exact control, and on
-      // Allow let that one click through. Agreements, licenses and passwords stay theirs to do themselves.
-      const finals=[...new Set((blocked||[]).map(b=>/^a final or legal action "(.*)"$/.exec(b)?.[1]).filter(Boolean))];
-      if(mode==='fill'&&c.script===undefined&&finals.length===1&&blocked.every(b=>/^a final (?:or legal action|submit) /.test(b))){
-        const {approveOnScreen,canAskOnScreen}=await import('./approval.mjs');let allowed=false;
-        try{canAskOnScreen();allowed=await approveOnScreen('Sign-in: one click',`Your agent wants to click "${finals[0]}" on ${after.host}${after.pathname}, using your "${name}" sign-in.\n\nThis may submit, finalize or start something. Allow this one click?`)==='allow';}catch{}
-        if(allowed){
-          await execute(a,[...task,'eval',arm('fill',finals[0])],proof.contextId);
-          try{outcome={result:await execute(a,command,proof.contextId)};}catch(e){throw new Refusal('PAGE_ACTION_FAILED','The approved click did not complete; check the page state');}
-          const again=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));
-          if(!again.length)return untrusted({done:c.op,mode,personApproved:finals[0],page:location(await execute(a,[...task,'get','url'],proof.contextId)).pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result},'browser-action');
-          blocked=again;
-        }
-      }
       if(blocked?.length){
         const what=[...new Set(blocked)].slice(0,5).join('; ');
         if(mode==='read')throw new Refusal('GRANT_REQUIRED',`The script tried to change the page (${what}); nothing it tried to change was changed. To change it, ask for the person's grant with: ${request}`);
-        throw new Refusal('PERSON_ONLY',`Stopped in the page: ${what}. The person does these themselves; anything else the command did stands, so check the page state`);
+        throw new Refusal('PERSON_ONLY',`Stopped in the page: ${what}. The person types passwords and codes themselves; anything else the command did stands, so check the page state`);
       }
       return untrusted(redactSecrets({done:c.op,mode,page:after.pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result,...(outcome.error?{scriptError:outcome.error}:{})}),'browser-action');
     }
