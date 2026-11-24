@@ -42,24 +42,25 @@ async function portFree(port) {
   });
 }
 // The extension is loaded over the DevTools pipe on every launch; the port serves OpenCLI's own checks.
+// A visible browser starts with no window, so launching never takes the person's focus: agent work opens
+// its own unfocused window behind theirs.
 export function launchArgs(b) {
+  const headless = b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY);
   return [`--user-data-dir=${b.profileDir}`,
     `--remote-debugging-port=${b.port}`, '--remote-debugging-address=127.0.0.1',
     '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
-    ...((b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY)) ? ['--headless=new'] : []),
-    'about:blank'];
+    ...(headless ? ['--headless=new', 'about:blank'] : ['--no-startup-window'])];
 }
-export async function wake(port, fetcher = fetch) {
-  const response = await fetcher(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) });
-  insist(response.ok, 'CDP_FAILED', 'Cannot list bridge tabs');
-  const tabs = await response.json();
-  insist(Array.isArray(tabs), 'CDP_FAILED', 'Invalid tab list');
-  if (tabs.some(t => t.type === 'page')) return { openedBlankTab: false };
-  const newTab = await fetcher(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT', signal: AbortSignal.timeout(5000) });
-  insist(newTab.ok, 'CDP_FAILED', 'Cannot wake bridge');
-  return { openedBlankTab: true };
+// A browser with no page gets one blank window, opened behind the person's work without focus.
+export async function wake(port, cdp = browserCDP) {
+  return cdp(port, async send => {
+    const { targetInfos } = await send('Target.getTargets');
+    if (targetInfos.some(t => t.type === 'page')) return { openedBlankTab: false };
+    await send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true });
+    return { openedBlankTab: true };
+  });
 }
 // A login's windows stay wherever the person puts them; showing only restores a minimized window.
 export async function show(port, cdp = browserCDP) {
@@ -148,7 +149,8 @@ export async function up(name, b, dependencies = {}) {
     catch (e) { throw extensionRefusal(browser, e.message); }
     finally { pipe.close(); }
   }
-  const woke = await d.wake(b.port);
+  // A fresh launch has no window to add; an adopted browser left with none gets a background one.
+  const woke = launched ? { openedBlankTab: false } : await d.wake(b.port);
   // An adopted browser keeps what it loaded at launch; a missing extension is loaded over the port.
   await d.cdp(b.port, send => ensureExtension(send, extension, browser));
   let contextId;

@@ -240,4 +240,7 @@ test('an agent can work in the tab where the person signed in, only after they f
   calls.length=0;
   const out=await go();assert.ok(JSON.stringify(out).includes('state of the page'));
   assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--session')+1]==='login-work-abc'),'every command ran in the sign-in tab');
+  calls.length=0;
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','signin','click','#next'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute}),{code:'GRANT_REQUIRED'});
+  assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--window')+1]==='background'),'agent work in the sign-in tab never brings its window forward');
 });

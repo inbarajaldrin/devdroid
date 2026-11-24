@@ -73,7 +73,12 @@ Reopening a live hand-off reuses it and retains its original opener.
 
 A login's browser windows open in a normal place behind the person's work and
 stay wherever the person moves them; sign-in never moves them off-screen. The
-browser closes after its work leases and idle grace expire. An obsolete keeper
+browser starts with no window, and agent commands run with `--window
+background` in an unfocused window, so agent work never takes focus. Only when
+the person must act (signing in, a password or code, an approval in the page)
+does sign-in bring that window forward. Reading and typing work in a covered
+window; on Linux (X11) Chrome itself raises and focuses a window when an agent
+clicks in it. The browser closes after its work leases and idle grace expire. An obsolete keeper
 cannot record identity for a replacement hand-off.
 
 # Notify the calling agent

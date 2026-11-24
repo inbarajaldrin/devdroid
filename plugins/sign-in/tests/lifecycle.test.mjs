@@ -31,7 +31,14 @@ test('windows are never moved: show only restores, launch never places them off-
   const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:true},'/extension');assert.ok(args.includes('--headless=new'));assert.ok(args.includes('--remote-debugging-address=127.0.0.1'));
   assert.ok(!args.some(v=>v.startsWith('--load-extension')),'Chrome 137+ ignores --load-extension');assert.ok(args.includes('--remote-debugging-pipe')&&args.includes('--enable-unsafe-extension-debugging'));
 });
-test('wake opens only a blank tab when empty',async()=>{let puts=0;const fake=async(url,o)=>{if(o?.method==='PUT')puts++;return {ok:true,json:async()=>[]};};await wake(1,fake);assert.equal(puts,1);await wake(1,async()=>({ok:true,json:async()=>[{type:'page'}]}));assert.equal(puts,1);});
+test('wake opens only a blank background window when empty, never taking focus',async()=>{
+  const created=[];const cdp=pages=>async(port,work)=>work(async(method,p)=>{if(method==='Target.getTargets')return {targetInfos:pages};if(method==='Target.createTarget'){created.push(p);return {targetId:'t'};}assert.fail(method);});
+  assert.equal((await wake(1,cdp([]))).openedBlankTab,true);assert.deepEqual(created,[{url:'about:blank',newWindow:true,background:true}]);
+  assert.equal((await wake(1,cdp([{type:'page'}]))).openedBlankTab,false);assert.equal(created.length,1);
+});
+test('a visible login browser starts with no window of its own, so launching takes no focus',()=>{
+  const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:false});assert.ok(args.includes('--no-startup-window'));assert.ok(!args.includes('about:blank'));
+});
 test('up starts daemon, preserves running PID and leaves an old offscreen bridge where it is, without alias overwrite',async t=>{
   const dir=temp(t),ext=fs.realpathSync(dir);fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:'1.0.26'}));
   const commands=[],methods=[];let started=false;
