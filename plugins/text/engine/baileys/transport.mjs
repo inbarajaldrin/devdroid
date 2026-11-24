@@ -189,10 +189,26 @@ export async function transport({ directory, config, login = false, phone, onMes
       requireReady();
       insist(typeof sock[method] === 'function', 'UNKNOWN_ACTION', 'WhatsApp has no action ' + method);
       if (method === 'fetchMessageHistory') {
-        const [count, key, timestamp] = args;
+        const [count, given = {}, timestamp] = args;
+        // A direct chat answers history requests only at its phone-number address, and an empty participant breaks the request.
+        const key = { remoteJid: given.remoteJid, id: given.id, fromMe: !!given.fromMe, ...(given.participant ? { participant: given.participant } : {}) };
+        if (/@lid$/.test(key.remoteJid || '')) { const pn = given.remoteJidAlt || await sock.signalRepository?.lidMapping?.getPNForLID?.(key.remoteJid).catch?.(() => null); if (pn) key.remoteJid = String(pn).replace(/:\d+@/, '@'); }
+        // The phone sends each stretch of history once, so what arrives is kept and later requests continue from it.
+        const seconds = n => { const v = Number(n) || 0; return v > 1e12 ? Math.floor(v / 1000) : v; };
+        const keptFile = path.join(directory, 'history', createHash('sha256').update(key.remoteJid || '').digest('hex').slice(0, 24) + '.json');
+        const kept = store.read(keptFile, { messages: [] }), known = new Map(kept.messages.map(m => [m.id, m]));
+        const before = limit => [...known.values()].filter(m => seconds(m.timestamp) < seconds(timestamp)).sort((x, y) => seconds(y.timestamp) - seconds(x.timestamp)).slice(0, limit);
+        if (before(count).length >= count) return { messages: before(count), kept: true };
+        const oldest = before(Infinity).at(-1), anchor = oldest ? oldest.key : key, anchorTime = oldest ? seconds(oldest.timestamp) : seconds(timestamp);
         const arrived = new Promise((resolve, reject) => { const timer = setTimeout(() => { historyWaiters.splice(historyWaiters.indexOf(done), 1); reject(new errors.Refusal('HISTORY_TIMEOUT', 'The phone did not send older messages in time; it must be online')); }, config.historyTimeoutMs || 30000); const done = messages => { clearTimeout(timer); resolve(messages); }; historyWaiters.push(done); });
-        await sock.fetchMessageHistory(count, key, timestamp);
-        return { messages: (await arrived).filter(m => m.message).map(m => { const n = normalization.normalize(m, linked); return { id: n.id, chat: n.chat, fromMe: n.fromMe, senders: n.senders, senderLabel: n.senderLabel, timestamp: n.timestamp, text: n.text, media: n.media?.kind }; }) };
+        await sock.fetchMessageHistory(count, anchor, anchorTime);
+        for (const m of (await arrived).filter(m => m.message)) {
+          const n = normalization.normalize(m, linked);
+          known.set(n.id, { id: n.id, chat: n.chat, fromMe: n.fromMe, senders: n.senders, senderLabel: n.senderLabel, timestamp: n.timestamp, text: n.text, media: n.media?.kind,
+            key: { remoteJid: key.remoteJid, id: n.id, fromMe: !!n.fromMe, ...(m.key?.participant ? { participant: m.key.participant } : {}) } });
+        }
+        fs.mkdirSync(path.dirname(keptFile), { recursive: true, mode: 0o700 }); store.write(keptFile, { messages: [...known.values()] });
+        return { messages: before(count) };
       }
       if (method === 'sendMessage') {
         let [chat, content, options = {}] = args;

@@ -224,4 +224,12 @@ test('WhatsApp actions pass through by name: forwarding a recent message, older 
   f.sock.fetchMessageHistory = async (count, key) => { queueMicrotask(() => f.handlers['messaging-history.set']({ syncType: 6, messages: [{ key: { remoteJid: key.remoteJid, id: 'OLD1', participant: 'friend@lid' }, messageTimestamp: 5, message: { conversation: 'from last year' } }] })); };
   const history = await f.wa.act('fetchMessageHistory', [10, { remoteJid: 'project@g.us', id: 'SEEN1', fromMe: false }, 1000]);
   assert.deepEqual(history.messages.map(m => [m.id, m.text]), [['OLD1', 'from last year']]);
+  // Asked again, what was kept answers without the phone, which sends each stretch only once.
+  let asked = 0; f.sock.fetchMessageHistory = async () => { asked++; };
+  const again = await f.wa.act('fetchMessageHistory', [1, { remoteJid: 'project@g.us', id: 'SEEN1', fromMe: false }, 1000]);
+  assert.deepEqual(again.messages.map(m => m.id), ['OLD1']); assert.equal(asked, 0);
+  // A direct chat is asked at its phone-number address, and an empty participant is dropped.
+  let sentKey; f.sock.fetchMessageHistory = async (count, key) => { sentKey = key; queueMicrotask(() => f.handlers['messaging-history.set']({ syncType: 6, messages: [] })); };
+  await f.wa.act('fetchMessageHistory', [5, { remoteJid: '123@lid', remoteJidAlt: '15550@s.whatsapp.net', id: 'D1', fromMe: false, participant: '' }, 1000]);
+  assert.deepEqual(sentKey, { remoteJid: '15550@s.whatsapp.net', id: 'D1', fromMe: false });
 });
