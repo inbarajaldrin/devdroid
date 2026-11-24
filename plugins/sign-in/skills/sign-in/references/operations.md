@@ -43,7 +43,9 @@ Setup finds the installed Chrome (it never downloads one) and verifies
 downloads, pinned dependency integrity and runtime checksums before
 installation. An identical installed extension is reused; changed bytes
 refuse replacement. Runtime upgrades keep the previous runtime folder and preserve
-accounts and profiles. Setup never starts a browser or daemon. Doctor checks
+accounts and profiles. Setup never starts a browser or daemon. On KDE Plasma,
+setup offers one KWin window rule (in the approval window) so login windows never
+take focus; it keeps a copy of the rules file and changes nothing else. Doctor checks
 integrity before executing installed binaries, then reports daemon and bridge
 status. It does not repair or restart them.
 
@@ -88,7 +90,9 @@ already waiting in the background, since Chrome on Linux raises a window when a
 new active tab opens in it. Reading, `fill`, `keys` and `hover` work in a covered
 window without taking focus. A pointer press is the exception: on Linux (X11)
 Chrome raises and focuses the window when an agent clicks in it (`click`,
-`dblclick`, `drag`, and `type`, which clicks first), so prefer `fill` for text. The browser closes after its work leases and idle grace expire. An obsolete keeper
+`dblclick`, `drag`, and `type`, which clicks first), so prefer `fill` for text.
+On KDE Plasma with setup's window rule, clicks take no focus either, and KWin
+brings the login's window forward when the person must act. The browser closes after its work leases and idle grace expire. An obsolete keeper
 cannot record identity for a replacement hand-off.
 
 # Notify the calling agent
@@ -173,8 +177,11 @@ Chrome rather than the login's browser: `bind`, `unbind` and `chrome`.
 commands do not cover. `eval 'ONE LINE'` does the same for one line (an expression
 returns its value). Both run under the page guards, and every script is logged with
 its page and mode in `drive-scripts.log` in the browser folder, so the person can
-review what ran. `dialog accept|dismiss` answers an alert, confirm or prompt; it
-changes the page, so it needs the grant. `network` reads the captured requests and
+review what ran. An open alert, confirm or prompt holds the page: a command that
+opens one returns at once with the dialog's type and text, and every other command
+refuses with `DIALOG_OPEN` until `dialog accept`, `dialog accept --text TEXT` (a
+prompt) or `dialog dismiss` answers it. Answering changes the page, so it needs the
+grant. A dialog that opened before agents worked in the tab is the person's to answer. `network` reads the captured requests and
 responses (`--follow` never ends and refuses). Login tokens, cookies, authorization
 headers and passwords are blanked in everything drive shows, network capture and
 script results included.

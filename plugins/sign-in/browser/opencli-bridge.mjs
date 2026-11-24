@@ -142,7 +142,8 @@ const PERSON_WINDOW = session => `(async () => {
     await chrome.windows.update(windowId, current.state === 'minimized' ? { state: 'normal', focused: true } : { focused: true });
   }
   await chrome.tabs.update(tab.id, { active: true });
-  return { found: true, windowId, ownWindow: true, moved };
+  const placed = await chrome.windows.get(windowId);
+  return { found: true, windowId, ownWindow: true, moved, title: tab.title || '', bounds: { left: placed.left, top: placed.top, width: placed.width, height: placed.height } };
 })()`;
 export async function personWindow(send, extensionPath, session) {
   const result = await inWorker(send, extensionPath, PERSON_WINDOW(session), 'Cannot give the sign-in tab its own window');
@@ -178,4 +179,56 @@ const SELECT_TAB = session => `(async () => {
 })()`;
 export async function selectTab(send, extensionPath, session) {
   return (await inWorker(send, extensionPath, SELECT_TAB(session), 'Cannot select the task tab')) || { selected: false };
+}
+// An open alert, confirm or prompt holds every script in its page, and DevTools offers it only to a client whose
+// Page domain was on when it opened. OpenCLI's debugger session on a task tab turns Page on here, so the dialog
+// is seen and answered through that session from the extension's worker; nothing evaluates in the page. OpenCLI
+// itself must not touch a held page: its attach check would time out and re-attach, and the dialog would be lost.
+const LEASED_TAB = session => `const key = 'opencli_target_lease_registry_v2', registry = (await chrome.storage.session.get(key))[key] || {};
+  const lease = Object.values(registry.leases || {}).find(l => l && l.session === ${JSON.stringify(session)} && typeof l.preferredTabId === 'number');
+  const tab = lease && await chrome.tabs.get(lease.preferredTabId).catch(() => null);
+  const target = tab && { tabId: tab.id };
+  const within = (work, ms) => Promise.race([work.then(() => 'done', e => 'failed: ' + e.message), new Promise(r => setTimeout(() => r('timeout'), ms))]);
+  const g = globalThis;
+  if (!g.__signInDialogs) {
+    g.__signInDialogs = new Map();
+    chrome.debugger.onEvent.addListener((source, method, params) => {
+      if (method === 'Page.javascriptDialogOpening') g.__signInDialogs.set(source.tabId, { type: params.type, message: params.message, defaultPrompt: params.defaultPrompt || '' });
+      else if (method === 'Page.javascriptDialogClosed' || method === 'Page.frameNavigated' && !params.frame.parentId) g.__signInDialogs.delete(source.tabId);
+    });
+    chrome.debugger.onDetach.addListener(source => g.__signInDialogs.delete(source.tabId));
+  }`;
+const DIALOG_WATCH = session => `(async () => {
+  ${LEASED_TAB(session)}
+  if (!target) return { watching: false };
+  return { watching: await within(chrome.debugger.sendCommand(target, 'Page.enable'), 2000) === 'done' };
+})()`;
+// Whether the task's page is held by a dialog: one seen opening, or a page that does not answer at all.
+const DIALOG_STATE = session => `(async () => {
+  ${LEASED_TAB(session)}
+  if (!target) return { open: false };
+  const seen = g.__signInDialogs.get(tab.id);
+  if (seen) return { open: true, seen: true, url: tab.url, ...seen };
+  const probe = () => within(chrome.debugger.sendCommand(target, 'Runtime.evaluate', { expression: '1', returnByValue: true }), 1500);
+  let answer = await probe(), attached = false;
+  if (/not attached/i.test(answer)) { attached = true; await chrome.debugger.attach(target, '1.3'); answer = await probe(); }
+  if (attached) await chrome.debugger.detach(target).catch(() => {});
+  return { open: answer === 'timeout', seen: false, url: tab.url };
+})()`;
+const DIALOG_ANSWER = (session, accept, text) => `(async () => {
+  ${LEASED_TAB(session)}
+  if (!target) return { answered: false, why: 'no task tab' };
+  try { await chrome.debugger.sendCommand(target, 'Page.handleJavaScriptDialog', ${JSON.stringify({ accept, ...(text === undefined ? {} : { promptText: text }) })}); }
+  catch (e) { return { answered: false, why: e.message }; }
+  g.__signInDialogs.delete(tab.id);
+  return { answered: true };
+})()`;
+export async function watchDialogs(send, extensionPath, session) {
+  return (await inWorker(send, extensionPath, DIALOG_WATCH(session), 'Cannot watch the task tab for dialogs')) || { watching: false };
+}
+export async function dialogState(send, extensionPath, session) {
+  return (await inWorker(send, extensionPath, DIALOG_STATE(session), 'Cannot check the task tab for a dialog')) || { open: false };
+}
+export async function answerDialog(send, extensionPath, session, accept, text) {
+  return (await inWorker(send, extensionPath, DIALOG_ANSWER(session, accept, text), 'Cannot answer the dialog')) || { answered: false, why: 'no extension' };
 }

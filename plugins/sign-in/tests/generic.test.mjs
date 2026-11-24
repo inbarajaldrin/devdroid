@@ -199,7 +199,10 @@ test('drive passes any browser command through, holds back the ones that reach t
   assert.equal(readCommand(['browser','--session','t','upload','input[type=file]','/tmp/x'],site).change.action,'upload');
   for(const op of ['chrome','bind','unbind'])assert.throws(()=>readCommand(['browser','--session','t',op,'x'],site),{code:'OFF_LIMITS'});
   // Dialogs and one-line eval are changes under the grant; network capture is a read.
-  assert.deepEqual(readCommand(['browser','--session','t','dialog','accept'],site).change,{op:'dialog',action:'fill',script:undefined});
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','accept'],site).change,{op:'dialog',action:'fill',script:undefined,answer:{accept:true}});
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','accept','--text','Avery'],site).change.answer,{accept:true,text:'Avery'});
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','dismiss'],site).change.answer,{accept:false});
+  for(const bad of [['dialog'],['dialog','yes'],['dialog','dismiss','--text','x'],['dialog','accept','--text']])assert.throws(()=>readCommand(['browser','--session','t',...bad],site),{code:'DRIVE_ARGS'});
   assert.equal(readCommand(['browser','--session','t','network','--all'],site).change,null);
   assert.throws(()=>readCommand(['browser','--session','t','network','--follow'],site),{code:'DRIVE_ARGS'});
   assert.deepEqual(readCommand(['browser','--session','t','eval','document.title'],site).change,{op:'eval',action:'fill',script:'return (document.title\n);'});
@@ -232,19 +235,45 @@ test('a change needs the grant for that part of the site; a script without one r
   const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
 });
 test('eval runs under the page guards and is logged; network capture and every result are shown without login tokens; a dialog is answered without touching the held page',async t=>{
-  const f=await fixture(t),dir=f.dir;f.a.sites.music.identity.expected={marker};const calls=[];let dialogOpen=false;
-  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/submit/1';
-    if(args.includes('eval')){assert.ok(!dialogOpen,'no script runs while a dialog holds the page');const js=String(args.at(-1));if(js.includes('async()=>'))return JSON.stringify({result:{title:'Submit',session_token:'abc123'},error:null,blocked:[]});if(js.includes('__signInGuard')&&js.startsWith('JSON'))return '[]';if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+  const f=await fixture(t),dir=f.dir;f.a.sites.music.identity.expected={marker};const calls=[];let dialogOpen=false;const answers=[];
+  // The extension's worker sees the dialog and answers it; the page itself is never asked anything meanwhile.
+  const bridge={dialogState:async()=>dialogOpen?{open:true,seen:true,url:origin+'/submit/1',type:'confirm',message:'Send it?'}:{open:false,url:origin+'/submit/1'},watchDialogs:async()=>({watching:true}),selectTab:async()=>({selected:true}),answerDialog:async(send,ext,session,accept,text)=>{answers.push({session,accept,text});dialogOpen=false;return {answered:true};}};
+  const care=async(a,work)=>work(null,'/official',bridge);
+  const execute=async(a,args)=>{calls.push(args);assert.ok(!dialogOpen,'nothing reaches the page while a dialog holds it');if(args.at(-1)==='url')return origin+'/submit/1';
+    if(args.includes('eval')){const js=String(args.at(-1));if(js.includes('async()=>'))return JSON.stringify({result:{title:'Submit',session_token:'abc123'},error:null,blocked:[]});if(js.includes('__signInGuard')&&js.startsWith('JSON'))return '[]';if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
     if(args.includes('network'))return [{url:origin+'/api?access_token=secret-value',requestHeaders:{Cookie:'sid=secret-value',Accept:'json'},responseBody:'{"password":"secret-value","items":[1]}'}];
-    if(args.includes('dialog')){dialogOpen=false;return {accepted:true};}return {};};
-  const go=args=>drive(f.file,'work',f.a,'music',['browser','--session','form',...args],{root:dir,check:async()=>({contextId:'verified-context'}),execute});
+    assert.ok(!args.includes('dialog'),'dialogs are never answered through the page');return {};};
+  const go=args=>drive(f.file,'work',f.a,'music',['browser','--session','form',...args],{root:dir,check:async()=>({contextId:'verified-context'}),execute,care});
   const out=await go(['eval','document.title']);assert.ok(JSON.stringify(out).includes('"mode":"read"'));assert.ok(!JSON.stringify(out).includes('abc123'));
   assert.ok(calls.some(c=>String(c.at(-1)).includes('return (document.title')),'the line runs inside the guarded page script');
   assert.match((await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8'),/return \(document\.title/);
   const net=JSON.stringify(await go(['network']));assert.ok(!net.includes('secret-value'),net);assert.ok(net.includes('json')&&net.includes('items'));
-  await assert.rejects(go(['dialog','accept']),{code:'GRANT_REQUIRED'});
+  dialogOpen=true;await assert.rejects(go(['dialog','accept']),{code:'GRANT_REQUIRED'});assert.equal(answers.length,0);dialogOpen=false;
   const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow it',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
-  dialogOpen=true;assert.ok(JSON.stringify(await go(['dialog','accept'])).includes('"done":"dialog"'));assert.equal(dialogOpen,false);
+  await assert.rejects(go(['dialog','accept']),{code:'NO_DIALOG'});
+  dialogOpen=true;
+  // Any other command reports the open dialog instead of waiting on the held page.
+  await assert.rejects(go(['get','url']),e=>e.code==='DIALOG_OPEN'&&/confirm/.test(e.message)&&/Send it\?/.test(e.message));
+  await assert.rejects(go(['click','#x']),{code:'DIALOG_OPEN'});
+  const calledBefore=calls.length;
+  assert.ok(JSON.stringify(await go(['dialog','accept','--text','Avery'])).includes('"done":"dialog"'));assert.equal(dialogOpen,false);
+  assert.deepEqual(answers.at(-1),{session:'form',accept:true,text:'Avery'});
+  assert.ok(calls.slice(calledBefore).every(c=>!c.includes('dialog')));
+  // A dialog that opened before the tab was watched cannot be answered by agents.
+  bridge.dialogState=async()=>({open:true,seen:false,url:origin+'/submit/1'});bridge.answerDialog=async()=>({answered:false,why:'No dialog is showing'});
+  await assert.rejects(go(['get','url']),e=>e.code==='DIALOG_OPEN'&&/person/.test(e.message));
+  await assert.rejects(go(['dialog','dismiss']),{code:'DIALOG_PERSON_ONLY'});
+});
+test('a command whose click opens a dialog reports the dialog at once and stops waiting on the held page',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};let dialogOpen=false,stopped=false;
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow it',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  const bridge={dialogState:async()=>dialogOpen?{open:true,seen:true,url:origin+'/submit/1',type:'confirm',message:'Delete access_token=abc123?'}:{open:false,url:origin+'/submit/1'},watchDialogs:async()=>({watching:true}),selectTab:async()=>({selected:true})};
+  const execute=async(a,args)=>{if(args.at(-1)==='url')return origin+'/submit/1';if(args.includes('eval')){const js=String(args.at(-1));if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+    if(args.includes('click')){dialogOpen=true;return new Promise((resolve,reject)=>args.signal.addEventListener('abort',()=>{stopped=true;reject(new Error('aborted'));}));}return {};};
+  const started=Date.now();
+  const out=await drive(f.file,'work',f.a,'music',['browser','--session','form','click','#delete'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute,care:async(a,work)=>work(null,'/official',bridge)});
+  assert.ok(Date.now()-started<5000);assert.ok(stopped,'the waiting command is stopped');
+  assert.equal(out.data.dialog.type,'confirm');assert.equal(out.data.stoppedAt,'a dialog opened');assert.ok(!JSON.stringify(out).includes('abc123'));
 });
 test('a sign-in address is never kept as the check page',async t=>{
   const f=await fixture(t),i=load(f.file).accounts.work.sites.music.identity;

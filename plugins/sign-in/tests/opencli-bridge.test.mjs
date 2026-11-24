@@ -62,7 +62,7 @@ function worker({ tabs, leases, container }) {
     },
     windows: {
       create: async p => { const id = nextWindow++; tabs.find(t => t.id === p.tabId).windowId = id; log.push(['window', { ...p }]); return { id }; },
-      get: async id => ({ id, state: 'normal' }),
+      get: async id => ({ id, state: 'normal', left: 10, top: 20, width: 800, height: 600 }),
       update: async (id, p) => { log.push(['focus', id, { ...p }]); return {}; },
     },
   };
@@ -79,7 +79,7 @@ function worker({ tabs, leases, container }) {
 test('the person\'s sign-in tab gets its own window and comes forward; agents keep their window and leases', async () => {
   // Alone in OpenCLI's window: a blank tab stays behind so OpenCLI keeps that window and its other leases.
   let w = worker({ container: 1, tabs: [{ id: 10, windowId: 1 }], leases: { 'browser:login-work-1': { session: 'login-work-1', preferredTabId: 10 } } });
-  assert.deepEqual(await personWindow(w.send, '/official', 'login-work-1'), { found: true, windowId: 100, ownWindow: true, moved: true });
+  assert.deepEqual(await personWindow(w.send, '/official', 'login-work-1'), { found: true, windowId: 100, ownWindow: true, moved: true, title: '', bounds: { left: 10, top: 20, width: 800, height: 600 } });
   assert.deepEqual(w.log.slice(0, 2), [['tab', { windowId: 1, url: 'about:blank', active: false }], ['window', { tabId: 10, focused: true }]]);
   assert.equal(w.tabs.filter(t => t.windowId === 1).length, 1);
   // Sharing a window with agent tabs: only the person's tab moves.
@@ -88,7 +88,7 @@ test('the person\'s sign-in tab gets its own window and comes forward; agents ke
   assert.equal(w.tabs.find(t => t.id === 11).windowId, 1); assert.ok(!w.log.some(e => e[0] === 'tab'));
   // Already in a window of its own: brought forward where the person left it, never moved.
   w = worker({ container: 1, tabs: [{ id: 10, windowId: 7 }, { id: 11, windowId: 1 }], leases: { b: { session: 'login-work-3', preferredTabId: 10 } } });
-  assert.deepEqual(await personWindow(w.send, '/official', 'login-work-3'), { found: true, windowId: 7, ownWindow: true, moved: false });
+  assert.deepEqual(await personWindow(w.send, '/official', 'login-work-3'), { found: true, windowId: 7, ownWindow: true, moved: false, title: '', bounds: { left: 10, top: 20, width: 800, height: 600 } });
   assert.deepEqual(w.log[0], ['focus', 7, { focused: true }]);
   assert.deepEqual(await personWindow(w.send, '/official', 'unknown-session'), { found: false });
 });

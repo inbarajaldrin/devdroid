@@ -10,6 +10,7 @@ import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
 import { compatible, privateHolder } from '../lib/daemon.mjs';
 import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow } from './opencli-bridge.mjs';
 import { binary, pins } from './settings.mjs';
+import { kdePlasma, raiseWindow, WINDOW_CLASS } from './desktop.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 
 // Login browsers adopt by exact profile; only positively owned processes may stop.
@@ -44,13 +45,15 @@ async function portFree(port) {
 // The extension is loaded over the DevTools pipe on every launch; the port serves OpenCLI's own checks.
 // A visible browser starts with no window, so launching never takes the person's focus: agent work opens
 // its own unfocused window behind theirs.
-export function launchArgs(b) {
+// On KDE Plasma a window class of their own lets one KWin rule keep login windows from taking focus.
+export function launchArgs(b, { plasma = false } = {}) {
   const headless = b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY);
   return [`--user-data-dir=${b.profileDir}`,
     `--remote-debugging-port=${b.port}`, '--remote-debugging-address=127.0.0.1',
     '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    ...(plasma && !headless ? [`--class=${WINDOW_CLASS}`] : []),
     ...(headless ? ['--headless=new', 'about:blank'] : ['--no-startup-window'])];
 }
 // A browser with no page gets one blank window, opened behind the person's work without focus.
@@ -64,8 +67,15 @@ export async function wake(port, cdp = browserCDP) {
 }
 // A login's windows stay wherever the person puts them. Showing a session is for when the person must act:
 // that session's tab moves to a window of its own and comes forward. Showing the browser restores a minimized window.
-export async function show(port, cdp = browserCDP, { session, extension } = {}) {
-  if (session) return cdp(port, send => personWindow(send, extension, session));
+// On KDE Plasma the focus rule stops Chrome bringing its own window forward, so KWin does it for this login's
+// browser process (pid).
+export async function show(port, cdp = browserCDP, { session, extension, pid, plasma = kdePlasma, raise = raiseWindow } = {}) {
+  if (session) {
+    const shown = await cdp(port, send => personWindow(send, extension, session));
+    if (!shown.found || !pid || !await plasma()) return shown;
+    const { title, bounds, ...rest } = shown;
+    return { ...rest, ...await raise({ pid, title, bounds }) };
+  }
   return cdp(port, async send => {
     const { targetInfos } = await send('Target.getTargets');
     const ids = new Set();
@@ -110,7 +120,7 @@ export async function verifyBridge(b, dependencies = {}) {
   return { name: b.name, port: b.port, pid, contextId, verified: true };
 }
 export async function up(name, b, dependencies = {}) {
-  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, spawn, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock,
+  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, spawn, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock, plasma: kdePlasma,
     ownership:async(profile,pid,port)=>await profilePid(profile,run,port)===pid?processStart(pid):null,
     probe: async port => {
       const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) });
@@ -134,7 +144,7 @@ export async function up(name, b, dependencies = {}) {
     const output = fs.openSync(path.join(d.root, 'logs', `${name}.log`), 'a', 0o600);
     try {
       pipe = d.pipe();
-      const child = d.spawn(chrome, launchArgs(b), { detached: true, stdio: ['ignore', output, output, ...pipe.stdio] });
+      const child = d.spawn(chrome, launchArgs(b, { plasma: await d.plasma() }), { detached: true, stdio: ['ignore', output, output, ...pipe.stdio] });
       // An executable failure is observed before readiness polling starts.
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       child.once('exit', () => { exited = true; });
@@ -188,7 +198,7 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false,sessio
     if(result.adopted){const start=processStart(result.pid);insist(start&&await profilePid(a.bridge.profileDir,run,a.bridge.port)===result.pid,'BRIDGE_OWNERSHIP_UNKNOWN','Adopted bridge could not be positively identified');atomicJSON(path.join(HOME,'owned',name+'.json'),{pid:result.pid,start,profile:a.bridge.profileDir,port:a.bridge.port});}
     await recordContext(accountsFile,name,result.contextId);return result;
   });}
-  if (cmd === 'show') return show(a.bridge.port, browserCDP, session ? { session, extension: fs.realpathSync(layer().extension) } : {});
+  if (cmd === 'show') return show(a.bridge.port, browserCDP, session ? { session, extension: fs.realpathSync(layer().extension), pid: await profilePid(a.bridge.profileDir, run, a.bridge.port) } : {});
   if (cmd === 'wake') return wake(a.bridge.port);
   if(cmd==='bridge-down'){
     const close=async()=>{

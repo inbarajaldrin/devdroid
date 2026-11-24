@@ -10,7 +10,8 @@ test('F1 read parser rejects profile overrides in every position and mutation co
     ...['chrome','bind','unbind'].map(op=>['browser','--session','task',op,'[1]']),['browser','--session','login-human','extract'],
   ])assert.throws(()=>readCommand(args,s));
   // Commands that change the page parse, and are marked as needing the person's grant.
-  for(const op of ['check','uncheck','select','click','drag','keys','upload','dialog','some-future-command'])assert.ok(readCommand(['browser','--session','task',op,'[1]'],s).change);
+  for(const op of ['check','uncheck','select','click','drag','keys','upload','some-future-command'])assert.ok(readCommand(['browser','--session','task',op,'[1]'],s).change);
+  assert.ok(readCommand(['browser','--session','task','dialog','accept','--text','Avery'],s).change);
   assert.deepEqual(readCommand(['browser','--session','task','extract'],s),['browser','--session','task','--window','background','extract']);
 });
 test('F2 obsolete keeper cannot complete or heartbeat a replacement generation',async t=>{

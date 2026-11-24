@@ -162,7 +162,8 @@ export async function ocPrivate(account, args, contextId) {
     await (await import('./daemon.mjs')).compatible();
     // A session's first command takes a waiting background tab instead of opening a new, focus-taking one.
     if(i>=0&&op!=='close')await tabCare(account,(send,extension,bridge)=>bridge.spareTab(send,extension));
-    const options=op==='close'?{env:{...process.env,OPENCLI_CLOSE_OWNED_TAB:'1'}}:{};
+    // A command may carry a stop signal (a dialog it opened holds it): stopping ends this process, not the page.
+    const options={...(op==='close'?{env:{...process.env,OPENCLI_CLOSE_OWNED_TAB:'1'}}:{}),...(args.signal?{signal:args.signal}:{})};
     const result=json((await run(opencli(), ['--profile', contextId, ...args],options)).stdout);
     if(!sensitive)return result;
     if(opaque)return {controlled:true};
