@@ -1,7 +1,7 @@
 import './environment.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import { setup,doctor,fileHashes,download,digest,verifyRuntime } from '../lib/setup.mjs';
-import { pins } from '../browser/settings.mjs';import { read,ROOT } from '../lib/core.mjs';import {layer} from './support.mjs';
+import { pins,chromeCandidates } from '../browser/settings.mjs';import { read,ROOT } from '../lib/core.mjs';import {layer} from './support.mjs';
 test('runtime is pinned and every npm dependency has integrity',()=>{const files=verifyRuntime();assert.ok(files['scripts/keeper.mjs']);const lock=read(path.join(ROOT,'browser/package-lock.json'));for(const [key,p]of Object.entries(lock.packages))if(key)assert.ok(p.integrity&&p.resolved.startsWith('https://registry.npmjs.org/'));});
 test('setup installs browser layer only in a temporary root, no daemon or website command',async t=>{
   const f=layer(t),r=await setup(f.file,f.source,f.deps);assert.equal(r.installed,true);assert.equal(r.bridgesStarted,false);assert.equal(fs.existsSync(path.join(f.root,'profiles')),false);assert.ok(fs.existsSync(path.join(f.root,'runtime/scripts/keeper.mjs')));assert.deepEqual(read(f.file),read(f.source));
@@ -44,4 +44,25 @@ test('a newer plugin upgrades only the installed runtime folder and keeps the ol
   assert.deepEqual(read(manifest),read(path.join(ROOT,'browser/runtime.sha256.json')));
   assert.deepEqual(fileHashes(path.join(f.root,'opencli')),opencli);
   assert.equal((await setup(f.file,null,f.deps)).runtimeUpgraded,undefined);
+});
+test('setup uses the installed Google Chrome and explains how to install it when missing',async t=>{
+  const f=layer(t);const r=await setup(f.file,f.source,f.deps);assert.equal(r.chrome.path,f.deps.chrome);assert.match(r.chrome.version,/^Google Chrome \d+\./);
+  assert.ok(!f.calls.some(c=>c.url?.includes('chrome')),'no browser download');
+  assert.equal(fs.existsSync(path.join(f.root,'chrome')),false);
+  const g=layer(t),empty=path.join(g.dir,'no-chrome');fs.mkdirSync(empty);
+  const before={PATH:process.env.PATH,SIGN_IN_CHROME:process.env.SIGN_IN_CHROME};process.env.PATH=empty;delete process.env.SIGN_IN_CHROME;
+  try{await assert.rejects(setup(g.file,g.source,{...g.deps,chrome:null}),e=>e.code==='CHROME_MISSING'&&/Install/.test(e.message));}finally{process.env.PATH=before.PATH;if(before.SIGN_IN_CHROME)process.env.SIGN_IN_CHROME=before.SIGN_IN_CHROME;}
+  assert.equal(fs.existsSync(path.join(g.root,'install.json')),false);
+});
+test('Chrome is found where each system installs it',()=>{
+  assert.deepEqual(chromeCandidates({system:'darwin',env:{},home:'/Users/someone'}),['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Users/someone/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']);
+  assert.deepEqual(chromeCandidates({system:'linux',env:{PATH:'/usr/bin:/opt/bin'}}),['/usr/bin/google-chrome-stable','/usr/bin/google-chrome','/opt/bin/google-chrome-stable','/opt/bin/google-chrome']);
+  assert.deepEqual(chromeCandidates({system:'linux',env:{SIGN_IN_CHROME:'/custom/chrome',PATH:'/usr/bin'}}),['/custom/chrome']);
+});
+test('an install that downloaded Chrome for Testing keeps working: its receipt drops that copy and leaves the folder',async t=>{
+  const f=layer(t);await setup(f.file,f.source,f.deps);const receiptFile=path.join(f.root,'install.json'),old=read(receiptFile);
+  const cft=path.join(f.root,'chrome/149.0.7827.22');fs.mkdirSync(cft,{recursive:true});fs.writeFileSync(path.join(cft,'chrome'),'old browser');
+  fs.writeFileSync(receiptFile,JSON.stringify({...old,pins:{...old.pins,chrome:{version:'149.0.7827.22',md5:{}}},files:{...old.files,'chrome/149.0.7827.22':{chrome:'x'}}}));
+  assert.equal((await doctor(f.file,f.deps)).healthy,true);
+  await setup(f.file,null,f.deps);assert.deepEqual(read(receiptFile),old);assert.ok(fs.existsSync(path.join(cft,'chrome')));
 });

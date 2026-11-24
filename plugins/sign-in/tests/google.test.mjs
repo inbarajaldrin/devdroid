@@ -127,7 +127,7 @@ test('connect preserves the human tab until callback, resets only owned stale ca
   const f=fixture(t),{deps,calls,configDir}=connectionDeps(f);fs.writeFileSync(path.join(configDir,'token_cache.json'),'old scopes and fake token',{mode:0o600});
   deps.execute=async()=>{assert.equal(fs.existsSync(path.join(configDir,'token_cache.json')),false);assert.equal(calls.some(c=>c.callback),true);return {stdout:JSON.stringify(report())};};
   const result=await connect(f.file,'work',f.a,{service:'calendar',api:'calendar-json.googleapis.com',scope},deps);assert.equal(result.status,'signed-in');assert.equal(read(f.file).accounts.work.google.services.calendar.scopes[0],scope);
-  assert.equal(calls.filter(c=>Array.isArray(c)&&c.at(-1)==='close').length,1);assert.deepEqual(calls.filter(c=>c.window).map(c=>c.window),['show','park']);assert.equal(fs.readdirSync(configDir).filter(v=>v.startsWith('token_cache.json.before-')).length,1);
+  assert.equal(calls.filter(c=>Array.isArray(c)&&c.at(-1)==='close').length,1);assert.deepEqual(calls.filter(c=>c.window).map(c=>c.window),['show']);assert.equal(fs.readdirSync(configDir).filter(v=>v.startsWith('token_cache.json.before-')).length,1);
   assert.equal(JSON.stringify(result).includes('private OAuth'),false);
 });
 test('adding one service requests the union once, never defaults; failed identity leaves service unrecorded and human tab alive',async t=>{
@@ -139,14 +139,14 @@ test('console adapter uses the verified account, named elements, and stops at hu
   const f=fixture(t),calls=[];let location;const deps={root:f.dir,launch:async()=>{},handoff:async()=>{},guard:async()=>{},check:async()=>({contextId:'proved-context'}),navigate:async(a,args,url,ctx)=>{location=url;calls.push({url,ctx});},oc:async(a,args,ctx)=>{calls.push({args,ctx});return args.includes('get')?location:{url:location,snapshot:'fake console state'};}};
   const state=await consoleStep(f.file,'work',f.a,{step:'api',api:'calendar-json.googleapis.com'},deps);assert.equal(state.content.trust,'untrusted');assert.equal(state.content.data.snapshot,'fake console state');assert.equal(calls[0].ctx,'proved-context');
   await consoleStep(f.file,'work',f.a,{step:'consent'},deps);
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});
+  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);
   await consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps);assert.ok(calls.some(c=>c.args?.includes('--name')&&c.args?.includes('App name')));
   for(const step of ['production','iam','desktop'])await assert.rejects(consoleStep(f.file,'work',f.a,{step,click:step==='desktop'?'Download JSON':'Confirm'},deps),{code:'GOOGLE_HUMAN_GATE'});
   await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'Password',value:'never'},deps),{code:'GOOGLE_CONSOLE_FIELD'});
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});
+  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);
   const desktop=await consoleStep(f.file,'work',f.a,{step:'desktop'},deps);assert.equal(desktop.state,undefined);
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});
-  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});location=location.replace('sample-owned-project','another-project');await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps),{code:'GOOGLE_CONSOLE_LOCATION'});
+  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);
+  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);location=location.replace('sample-owned-project','another-project');await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps),{code:'GOOGLE_CONSOLE_LOCATION'});
 });
 test('API reads go through isolated gws after identity/scope proof and cannot enter auth or helper/write commands',async t=>{
   const f=fixture(t,{connected:true}),calls=[];const deps={root:f.dir,guard:async()=>{},install:async()=>'/fake/gws',execute:async(bin,args)=>{calls.push(args);return {stdout:JSON.stringify(args[0]==='auth'?report():{items:[]})};}};

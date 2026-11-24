@@ -17,8 +17,17 @@ node <plugin>/scripts/sign-in.mjs overview
 node <plugin>/scripts/sign-in.mjs doctor
 ```
 
-Node 22+ and the browser's OS libraries are required. Supported systems are
-macOS arm64/x64 and Linux x64. Use a private machine. Other local people can
+Node 22+ and Google Chrome are required. Supported systems are macOS arm64/x64
+(Chrome in Applications) and Linux x64 (`google-chrome-stable` or
+`google-chrome` on the PATH; `SIGN_IN_CHROME` names another Chrome).
+Each login runs in that Chrome with its own profile. Chrome updates itself, so
+its version is reported, not pinned; the OpenCLI extension is loaded over
+Chrome's DevTools pipe each time a login's browser starts. When a Chrome update
+stops the extension from loading or running, startup refuses with
+`EXTENSION_LOAD_FAILED` or `EXTENSION_NOT_RUNNING` and names the Chrome version.
+Profiles made by the earlier Chrome for Testing open in Google Chrome, but
+Chrome for Testing kept saved sign-ins under Chromium's keychain entry, which
+Google Chrome does not read; such a login may need one fresh sign-in. Use a private machine. Other local people can
 reach a browser's loopback control port; a private directory alone does not
 isolate it. Configure private network access and SSH before using a remote holder.
 
@@ -27,8 +36,9 @@ question at a time. Save the person's answers and reuse them. Setup choices do
 not grant permission to change website data. `ruling KEY` changes or removes a
 saved answer. The [Google Workspace guide](google.md) covers that feature and its consent rules.
 
-Setup verifies downloads, pinned dependency integrity and runtime checksums
-before installation. An identical installed extension is reused; changed bytes
+Setup finds the installed Chrome (it never downloads one) and verifies
+downloads, pinned dependency integrity and runtime checksums before
+installation. An identical installed extension is reused; changed bytes
 refuse replacement. Runtime upgrades keep the previous runtime folder and preserve
 accounts and profiles. Setup never starts a browser or daemon. Doctor checks
 integrity before executing installed binaries, then reports daemon and bridge
@@ -54,16 +64,29 @@ node <plugin>/scripts/sign-in.mjs open example-work
 Complete any identity-provider steps inside the site's own profile. Never copy
 another login's cookies or sessions. The person enters every password and code.
 
-Open creates a separate human sign-in tab. Its keeper reads the page every three
+Open creates a separate human sign-in tab in a window of its own and brings that
+window forward. Agents work in another window of the same browser, so their new
+tabs never switch the person's tab away and they can keep working while the
+person signs in. Google consent and Console hand-offs get their own window the
+same way. Its keeper reads the page every three
 seconds without navigating while the person types. Two matching observations
 record the exposed identity and complete the hand-off. No identity confirmation
 is asked in chat or a terminal. `finish LOGIN` can check and complete a waiting
 hand-off; `cancel-sign-in LOGIN` cancels it. Neither closes the human tab directly.
 Reopening a live hand-off reuses it and retains its original opener.
 
-The keeper parks an offscreen browser after completion, cancellation or a failure
-that needs attention. The browser closes after its work leases and idle grace
-expire. An obsolete keeper cannot record identity or park a replacement hand-off.
+A login's browser windows open in a normal place behind the person's work and
+stay wherever the person moves them; sign-in never moves them off-screen. The
+browser starts with no window, and agent commands run with `--window
+background` in an unfocused window, so agent work never takes focus. Only when
+the person must act (signing in, a password or code, an approval in the page)
+does sign-in bring that window forward. A new task session takes a blank tab
+already waiting in the background, since Chrome on Linux raises a window when a
+new active tab opens in it. Reading, `fill`, `keys` and `hover` work in a covered
+window without taking focus. A pointer press is the exception: on Linux (X11)
+Chrome raises and focuses the window when an agent clicks in it (`click`,
+`dblclick`, `drag`, and `type`, which clicks first), so prefer `fill` for text. The browser closes after its work leases and idle grace expire. An obsolete keeper
+cannot record identity for a replacement hand-off.
 
 # Notify the calling agent
 
@@ -140,12 +163,18 @@ On a mismatch, stop and involve the person rather than silently re-recording.
 Drive passes any OpenCLI `browser` command through to the login's task session:
 `drive LOGIN -- browser --session TASK COMMAND …` (see `opencli browser --help` for
 what it offers). Only `--session` and `--window background` come before the command;
-profiles cannot be changed. Held back, because they reach past the page or its
-protections: `eval` (use `run`), `network`, `bind`, `unbind`, `chrome` and `dialog`.
+profiles cannot be changed. Held back, because they reach the person's everyday
+Chrome rather than the login's browser: `bind`, `unbind` and `chrome`.
 `run FILE` runs your own JavaScript in the page: the file's body may `await` and
 `return` a value, which comes back as untrusted data. Use it for anything the
-commands do not cover. Every script is logged with its page and mode in
-`drive-scripts.log` in the browser folder, so the person can review what ran.
+commands do not cover. `eval 'ONE LINE'` does the same for one line (an expression
+returns its value). Both run under the page guards, and every script is logged with
+its page and mode in `drive-scripts.log` in the browser folder, so the person can
+review what ran. `dialog accept|dismiss` answers an alert, confirm or prompt; it
+changes the page, so it needs the grant. `network` reads the captured requests and
+responses (`--follow` never ends and refuses). Login tokens, cookies, authorization
+headers and passwords are blanked in everything drive shows, network capture and
+script results included.
 
 Some older sites keep the person signed in only inside the page where they signed
 in, so a fresh tab always looks signed out. Use the session name `signin` to work in
@@ -156,32 +185,33 @@ each command instead of closing when idle. If the browser has closed since, the
 person signs in again. Grants and the stops inside the page apply as for any tab.
 
 The page must stay on the login's HTTPS site and be signed in, checked before and
-after every command; Google Console and Google sign-in pages refuse. `open` refuses
-an address whose path names a final, legal or sign-out action.
+after every command; Google Console and Google sign-in pages refuse.
 
-Reading, moving around and `run` need no grant. Every other command changes the page
+Reading, moving around, `run` and `eval` need no grant. Every other command changes the page
 and needs the person's standing grant for that part of the site. Ask for it with
 `grant LOGIN --site SITE --action fill --resource example.invalid/path/ --why "what you
 will do"` (`--action upload` for `upload`): a window on the person's screen shows the
 request and the reason, and only a click on Allow records it. Don't allow, or no
 answer within ten minutes, changes nothing and is not saved. A machine with no screen
 falls back to the person typing in a terminal there. Without a grant, a change refuses
-with `GRANT_REQUIRED` and prints the request; a `run` script without one runs
+with `GRANT_REQUIRED` and prints the request; a `run` or `eval` script without one runs
 read-only, and any click, submit, typing or value change it attempts is blocked in the
 page and reported.
 
-With a grant, the page itself stops what stays with the person, whatever command or
-script reaches it: final or legal buttons and links (submit, publish, send, pay, order,
-delete, sign out, agree, terms, consent, license), agreement or license boxes, and
-password or code fields. Password, code and agreement fields are also compared before
-and after each action and any change is undone. When a command clicks one control that looks final (a
-link or button naming submit, publish, delete and so on), a window on the person's
-screen asks about that exact control, and their Allow lets that one click through;
-this covers links that only open a form. Otherwise a stop refuses with `PERSON_ONLY`,
-naming what was stopped; anything else the command did stands, so check the page
-state. Known limit: a script can still reach a form's submit through another frame's
-functions, and a submitted page cannot be undone; scripts are logged for that reason.
-`PAGE_ACTION_FAILED` carries the browser's own reason.
+With a grant, agents decide when to ask, as in Claude in Chrome. Before anything
+final, paid, legal or hard to undo (submitting, publishing, sending, paying,
+deleting, signing out, accepting terms or a license), ask the person first:
+`ask LOGIN --why "what you are about to do"` shows the question in a window on their
+screen and returns `allowed` only after a click on Allow; it is never saved, so the
+next such step asks again. Asking in chat works too.
+
+The page itself keeps only the identity boundaries, whatever command or script
+reaches it: nothing types into or sets a password or code field (they are also
+compared before and after each action and any change is undone), and an agent's
+script reads neither those fields nor the page's cookies. A stop refuses with
+`PERSON_ONLY`, naming what was stopped; anything else the command did stands, so
+check the page state. Between agent commands the guard is idle, so the person's own
+typing is never touched. `PAGE_ACTION_FAILED` carries the browser's own reason.
 
 A generic site is checked on the page where sign-in finished (recorded at
 hand-off), because some sites keep a public "Log in" link on cached pages even
@@ -201,7 +231,7 @@ reuse the browser. The keeper then closes the owned process. A leased or uncerta
 bridge is never stopped. `overview` and `doctor` show running processes, work
 reasons, watcher health and idle deadlines without starting a browser.
 
-Explicit `bridge`, `bridge-up-all`, `show`, `park` and `wake` share this lifecycle.
+Explicit `bridge`, `bridge-up-all`, `show` and `wake` share this lifecycle.
 `bridge-down` requires a matching process ownership receipt and no active leases.
 An existing browser can enter the managed lifecycle only after its exact profile,
 port, extension and alias are proved. Unrelated browsers stay protected.
@@ -295,6 +325,6 @@ node <plugin>/scripts/runtime-check.mjs
 `OPENCLI_BIN`, `SIGN_IN_LAUNCHER`, `SSH_BIN`, `CHROME_OPEN_BIN` and `ASK_SCRIPT`
 are trusted executable configuration. The control service uses
 `127.0.0.1:47616`; `SIGN_IN_CONTROL_PORT` overrides its port. `extctl list|state`
-and `invoke bridge.ACCOUNT.up|show|park` use it. It is never started implicitly.
+and `invoke bridge.ACCOUNT.up|show` use it. It is never started implicitly.
 After changing runtime files, run `runtime-check.mjs --update` and then verify
 with `runtime-check.mjs`.

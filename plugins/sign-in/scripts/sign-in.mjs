@@ -18,12 +18,13 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   list | overview | bridge-up-all
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
     open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only] [--notify NAME_OR_ID]
-  bridge|show|park|wake|bridge-down ACCOUNT
+  bridge|show|wake|bridge-down ACCOUNT
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
   create ACCOUNT --from ACCOUNT_JSON
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
   split ACCOUNT --keep SITE [--names JSON_FILE]
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
+  ask LOGIN --why TEXT (before anything final, paid, legal or hard to undo: one Allow in a window on the person's screen, never saved)
   enroll LOGIN [--site SITE] (re-record observable identity, no questions)
   propose ACCOUNT [--site SITE] [--via google]
   permission ACCOUNT --site SITE --action ACTION [--resource EXACT_RESOURCE] [--via google]
@@ -44,7 +45,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   google change ACCOUNT [--email EMAIL | --client-file PRIVATE_DOWNLOAD | --block admin|unknown|clear]
   google revoke ACCOUNT [--service WORD [--scope SCOPE | --action ACTION --resource EXACT_RESOURCE]]
   google sync ACCOUNT (controller: copy nonsecret metadata from its proven holder)
-  google console ACCOUNT --finish (human: complete handoff and park)
+  google console ACCOUNT --finish (human: complete handoff)
   revoke ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--via google] (human)
 Permissions are advisory rules for agents, not a shell security boundary.
 No command enters credentials or writes instructions. QR-on-the-same-phone is unsupported.`;
@@ -54,8 +55,8 @@ export function parse(argv){
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
-    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],park:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
+    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
+    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
@@ -131,7 +132,7 @@ async function dispatch(argv){
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
   if(cmd==='drive'){insist(!o.policy||o.policy==='private-pages-v1','PAGE_POLICY_MISMATCH','Unsupported private-page policy');const result=await drive(file,name,a,o.site,rest);return o.policy?{pagePolicy:'private-pages-v1',result}:result;}
-  if(['show','park','wake','bridge-down'].includes(cmd)){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,[cmd,name]);return launch(file,name,cmd);}
+  if(['show','wake','bridge-down'].includes(cmd)){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,[cmd,name]);return launch(file,name,cmd);}
   if(cmd==='sign-in-status'||cmd==='cancel-sign-in'){
     if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,[cmd,name,'--site',o.site||a.primary]);
     const [key]=siteAt(a,o.site),stateFile=signInFile(file,name,a,key),state=read(stateFile);
@@ -155,6 +156,14 @@ async function dispatch(argv){
       // A decline or an unanswered window answers only this request; nothing is saved, so the agent can ask again later.
       throw new Refusal(answer==='no'?'GRANT_DECLINED':'GRANT_UNANSWERED',answer==='no'?'The person did not allow this; nothing was changed':'Nobody answered the approval window within 10 minutes; nothing was changed');}});
   }
+  if(cmd==='ask'){
+    insist(typeof o.why==='string'&&o.why.trim(),'USAGE','Say what you are about to do with --why');
+    // One question, one answer, nothing saved: the next final step asks again.
+    insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Ask on the machine that holds this sign-in, or ask the person in chat');
+    const {approveOnScreen,askMessage}=await import('../lib/approval.mjs');
+    const answer=await approveOnScreen('Sign-in: your agent asks first',askMessage({name,why:o.why}));
+    return {account:name,allowed:answer==='allow',answer:answer==='allow'?'allowed':answer==='no'?'declined':'unanswered',saved:false};
+  }
   if(cmd==='revoke')return human(async()=>{insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
   if(cmd==='enroll')return enroll(file,name,o.site);
   if(cmd==='propose'){insist(!o.via||o.via==='google','USAGE','Unknown access route');const proposals=await import('../lib/sign-in.mjs');if(data.rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return proposals.instructionProposal(name,o.site||a.primary,{},data.rulings);if(o.via==='google'){const proof=await (await import('../lib/google.mjs')).checkGoogle(file,name,a,o.site);return proposals.instructionProposal(name,o.site,proof,data.rulings);}return propose(file,name,a,o.site);}
@@ -169,7 +178,7 @@ async function dispatch(argv){
 export async function main(argv,dependencies={}){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv);
   const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
-  const managed=['check','observe','open','window','finish','enroll','drive','bridge','show','park','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
+  const managed=['check','observe','open','window','finish','enroll','drive','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
   if(!managed)return dispatch(argv);
   if(cmd==='open'||cmd==='window')notificationRequest(process.env,o.notify);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
@@ -177,7 +186,7 @@ export async function main(argv,dependencies={}){
   if(['grant','propose'].includes(cmd)&&o.via==='google')return dispatch(argv);
   if(cmd==='propose'&&load(file).rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return dispatch(argv);
   if(!local(a.machine))return dispatch(argv);
-  if(!['bridge','show','park','wake'].includes(cmd))drivable(a);
+  if(!['bridge','show','wake'].includes(cmd))drivable(a);
   if(['check','observe','open','window','finish','enroll','drive','cancel-sign-in'].includes(cmd))siteAt(a,o.site);
   if(cmd==='drive'){
     const s=siteAt(a,o.site)[1];insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');

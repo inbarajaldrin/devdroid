@@ -108,7 +108,7 @@ test('an avatar/account-control label is session evidence without claiming a per
 test('generic site records observable identity without questions and supports every read verb',async t=>{
   const f=await fixture(t);
   const opened=await signInWindow(f.file,'work',f.a,'music',{...f.deps,root:f.dir,worker:async()=>({pid:process.pid})});
-  assert.ok(opened.session.startsWith('login-'));assert.ok(f.calls[0].includes('foreground'));assert.equal(f.calls[0].at(-1),origin+'/');
+  assert.ok(opened.session.startsWith('login-'));assert.equal(f.calls[0][f.calls[0].indexOf('--window')+1],'background','the sign-in tab opens without focus; showing it gives it its own window');assert.equal(f.calls[0].at(-1),origin+'/');
   const observation=await f.observe(f.file,'work',f.a,'music',{observe:true});assert.equal(observation.assurance,'generic-lower');assert.equal(observation.page.title,'Music library');
   await assert.rejects(f.observe(f.file,'work',f.a,'music'),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
   const enrolled=await enroll(f.file,'work','music',{check:f.observe,ask:async()=>assert.fail('no identity confirmation')});
@@ -156,8 +156,8 @@ test('generic drive preserves same-origin, read-only and private-lease refusals 
 test('generic keeper reads the human tab without navigating and completes only on an enrolled marker',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};atomicJSON(f.file,{version:1,accounts:{work:f.a}});
   const stateFile=path.join(f.dir,'keeper.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'music'),generation:'generic-test',file:f.file,account:'work',site:'music',session:'login-human',contextId:'verified-context',status:'waiting-for-user'});
-  let reads=0,parks=0;await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{},park:async()=>{parks++;}});
-  assert.equal(reads,3);assert.equal(parks,1);assert.equal(read(stateFile).status,'completed');
+  let reads=0;await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{}});
+  assert.equal(reads,3);assert.equal(read(stateFile).status,'completed');
 });
 test('CLI creates a separate login, labels list and re-records identity without a terminal',async t=>{
   const f=fakeCLI(t),exec=promisify(execFile),invoke=async args=>{try{return JSON.parse((await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:f.env})).stdout);}catch(e){return JSON.parse(e.stderr);}};
@@ -192,13 +192,21 @@ test('the hand-off remembers the page where sign-in finished, never a sign-out o
   const g=await fixture(t),j=load(g.file).accounts.work.sites.music.identity;
   assert.equal((await recordIdentity(g.file,'work','music',j,{marker:'My account'},undefined,'/logout')).url,origin+'/');
 });
-test('drive passes any browser command through, holds back the ones that reach past the page, and marks changes',()=>{
+test('drive passes any browser command through, holds back the ones that reach the person\'s own Chrome, and marks changes',()=>{
   const site={identity:generic()};
   assert.equal(readCommand(['browser','--session','t','scroll','down'],site).change,null);
   assert.deepEqual(readCommand(['browser','--session','t','select','#select_arch','Computer Science'],site).change,{op:'select',action:'fill',script:undefined});
   assert.equal(readCommand(['browser','--session','t','upload','input[type=file]','/tmp/x'],site).change.action,'upload');
-  for(const op of ['eval','network','dialog'])assert.throws(()=>readCommand(['browser','--session','t',op,'x'],site),{code:'OFF_LIMITS'});
-  assert.throws(()=>readCommand(['browser','--session','t','open',origin+'/account/logout'],site),{code:'PERSON_ONLY'});
+  for(const op of ['chrome','bind','unbind'])assert.throws(()=>readCommand(['browser','--session','t',op,'x'],site),{code:'OFF_LIMITS'});
+  // Dialogs and one-line eval are changes under the grant; network capture is a read.
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','accept'],site).change,{op:'dialog',action:'fill',script:undefined});
+  assert.equal(readCommand(['browser','--session','t','network','--all'],site).change,null);
+  assert.throws(()=>readCommand(['browser','--session','t','network','--follow'],site),{code:'DRIVE_ARGS'});
+  assert.deepEqual(readCommand(['browser','--session','t','eval','document.title'],site).change,{op:'eval',action:'fill',script:'return (document.title\n);'});
+  assert.equal(readCommand(['browser','--session','t','eval','const n=document.links.length; return n'],site).change.script,'const n=document.links.length; return n');
+  for(const bad of [['eval','a\nb'],['eval','x','--frame','1'],['eval','(((']])assert.throws(()=>readCommand(['browser','--session','t',...bad],site),{code:'DRIVE_ARGS'});
+  // Agents decide when to ask; no address is refused for its wording.
+  assert.equal(readCommand(['browser','--session','t','open',origin+'/account/logout'],site).change,null);
   assert.throws(()=>readCommand(['browser','--session','t','click','x','--prof=other'],site),{code:'DRIVE_ARGS'});
 });
 test('a change needs the grant for that part of the site; a script without one runs read-only; a stop inside the page is reported',async t=>{
@@ -217,9 +225,26 @@ test('a change needs the grant for that part of the site; a script without one r
   const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow filling the form',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
   reply={result:null,error:null,blocked:[]};
   const done=await go(['select','#select_arch','Computer Science']);assert.ok(JSON.stringify(done).includes('"mode":"fill"'));
-  reply={result:null,error:null,blocked:['a final submit "Submit"']};
-  await assert.rejects(go(['click','#submit']),e=>e.code==='PERSON_ONLY'&&/final submit/.test(e.message));
+  reply={result:null,error:null,blocked:[]};
+  assert.ok(JSON.stringify(await go(['click','#submit'])).includes('"done":"click"'),'a final-looking click is the agent\'s call, asked first');
+  reply={result:null,error:null,blocked:['a password or code field']};
+  await assert.rejects(go(['fill','#password','x']),e=>e.code==='PERSON_ONLY'&&/password or code/.test(e.message));
   const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
+});
+test('eval runs under the page guards and is logged; network capture and every result are shown without login tokens; a dialog is answered without touching the held page',async t=>{
+  const f=await fixture(t),dir=f.dir;f.a.sites.music.identity.expected={marker};const calls=[];let dialogOpen=false;
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/submit/1';
+    if(args.includes('eval')){assert.ok(!dialogOpen,'no script runs while a dialog holds the page');const js=String(args.at(-1));if(js.includes('async()=>'))return JSON.stringify({result:{title:'Submit',session_token:'abc123'},error:null,blocked:[]});if(js.includes('__signInGuard')&&js.startsWith('JSON'))return '[]';if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+    if(args.includes('network'))return [{url:origin+'/api?access_token=secret-value',requestHeaders:{Cookie:'sid=secret-value',Accept:'json'},responseBody:'{"password":"secret-value","items":[1]}'}];
+    if(args.includes('dialog')){dialogOpen=false;return {accepted:true};}return {};};
+  const go=args=>drive(f.file,'work',f.a,'music',['browser','--session','form',...args],{root:dir,check:async()=>({contextId:'verified-context'}),execute});
+  const out=await go(['eval','document.title']);assert.ok(JSON.stringify(out).includes('"mode":"read"'));assert.ok(!JSON.stringify(out).includes('abc123'));
+  assert.ok(calls.some(c=>String(c.at(-1)).includes('return (document.title')),'the line runs inside the guarded page script');
+  assert.match((await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8'),/return \(document\.title/);
+  const net=JSON.stringify(await go(['network']));assert.ok(!net.includes('secret-value'),net);assert.ok(net.includes('json')&&net.includes('items'));
+  await assert.rejects(go(['dialog','accept']),{code:'GRANT_REQUIRED'});
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow it',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  dialogOpen=true;assert.ok(JSON.stringify(await go(['dialog','accept'])).includes('"done":"dialog"'));assert.equal(dialogOpen,false);
 });
 test('a sign-in address is never kept as the check page',async t=>{
   const f=await fixture(t),i=load(f.file).accounts.work.sites.music.identity;
@@ -240,4 +265,7 @@ test('an agent can work in the tab where the person signed in, only after they f
   calls.length=0;
   const out=await go();assert.ok(JSON.stringify(out).includes('state of the page'));
   assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--session')+1]==='login-work-abc'),'every command ran in the sign-in tab');
+  calls.length=0;
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','signin','click','#next'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute}),{code:'GRANT_REQUIRED'});
+  assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--window')+1]==='background'),'agent work in the sign-in tab never brings its window forward');
 });

@@ -19,13 +19,13 @@ test('human keeper readiness deadline is testable without waiting for wall time'
 test('human lease recovery accepts the same private root through a symlink alias',async t=>{
  const f=config(t),actual=canonical(f.dir),alias=path.join(f.dir,'root-alias');fs.symlinkSync(actual,alias);const session='google-console-work',clock=manualClock();protectSession(f.a,session,'desktop',alias);setSessionState(f.a,session,{humanActive:true,sourceFile:canonical(f.file),sourceAccount:'work'},alias);
  const start=()=>{const c=new EventEmitter();c.disconnect=()=>{};c.unref=()=>{};c.kill=()=>{};queueMicrotask(()=>c.emit('message',{ready:true}));return c;};
- await handoff(f.file,'work',f.a,session,'verified',alias,{start,clock});let parks=0;await finishHuman(f.file,'work',f.a,actual,{park:async file=>{assert.equal(file,canonical(f.file));parks++;}});assert.equal(parks,1);assert.equal(sessionState(f.a,session,actual).humanActive,false);
+ await handoff(f.file,'work',f.a,session,'verified',alias,{start,clock});assert.deepEqual(await finishHuman(f.file,'work',f.a,actual),{finished:true});assert.equal(sessionState(f.a,session,actual).humanActive,false);
 });
 test('human finish canonicalizes legacy lease pointer and source spellings before ownership checks',async t=>{
  const f=config(t),actual=canonical(f.dir),alias=path.join(f.dir,'legacy-alias');fs.symlinkSync(actual,alias);const session='google-console-work',file=path.join(actual,'human-leases','legacy.json');
  fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({file:path.join(alias,'accounts.json'),name:'work',session,owner:{machine:f.a.machine.id,port:f.a.bridge.port,profile:f.a.bridge.profileDir},status:'waiting'}));
  setSessionState(f.a,session,{sourceFile:canonical(f.file),sourceAccount:'work',humanActive:true,handoffFile:path.join(alias,'human-leases','legacy.json')},actual);
- let parks=0;await finishHuman(f.file,'work',f.a,actual,{park:async()=>{parks++;}});assert.equal(parks,1);assert.equal(JSON.parse(fs.readFileSync(file)).status,'completed');
+ await finishHuman(f.file,'work',f.a,actual);assert.equal(JSON.parse(fs.readFileSync(file)).status,'completed');
 });
 test('a timed hold keeps the browser open until it expires, then the usual idle close applies', async t => {
   const { holdFor, lifecycleFile, reapBridge } = await import('../lib/bridge-lifecycle.mjs');

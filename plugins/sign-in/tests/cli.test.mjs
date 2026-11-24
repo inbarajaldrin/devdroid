@@ -30,7 +30,7 @@ test('delegated scalar results retain their type inside the verified holder enve
 });
 test('local sign-in gets an acknowledged keeper and a distinct human session',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['open','work']);assert.equal(r.ok,true);assert.ok(r.data.session.startsWith('login-'));assert.ok(r.data.keeperPid>0);
-  const calls=f.calls();assert.ok(calls.some(c=>c.bin===f.bins.keeper&&c.args[0]==='sign-in'));assert.ok(calls.some(c=>c.args.includes('show')));assert.ok(!calls.some(c=>c.args.includes('close')));
+  const calls=f.calls();assert.ok(calls.some(c=>c.bin===f.bins.keeper&&c.args[0]==='sign-in'));assert.ok(calls.some(c=>c.args.includes('show')&&c.args[c.args.indexOf('--session')+1]?.startsWith('login-')),'the person\'s sign-in tab is the one shown');assert.ok(!calls.some(c=>c.args.includes('close')));
 });
 test('remote sign-in creates an expiring loopback tunnel with an acknowledged watchdog',async t=>{
   const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);

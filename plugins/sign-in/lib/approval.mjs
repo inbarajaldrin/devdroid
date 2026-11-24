@@ -1,5 +1,6 @@
-// The person approves a standing grant with one click in a window on their own screen, instead of typing
-// in a terminal. The window is opened by this process; the agent that asked cannot answer it.
+// The person approves a standing grant, or an agent's question before something final, with one click in a
+// window on their own screen instead of typing in a terminal. The window is opened by this process; the agent
+// that asked cannot answer it.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Refusal } from './core.mjs';
@@ -32,6 +33,9 @@ export async function approveOnScreen(title, message, { platform = process.platf
   throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; the person approves in a terminal on it instead');
 }
 
+export function askMessage({ name, why }) {
+  return [`Your agent asks, using your "${name}" sign-in:`, '', String(why).replace(/\s+/g, ' ').trim().slice(0, 600), '', 'Allow it to go ahead this once?'].join('\n');
+}
 export function grantMessage({ name, site, action, resource, why }) {
   const doing = { fill: 'fill in and click through forms', upload: 'attach files' }[action] || action;
   return [
@@ -39,7 +43,7 @@ export function grantMessage({ name, site, action, resource, why }) {
     '',
     `Allow agents to ${doing} on ${resource} using your "${name}" sign-in (${site})?`,
     '',
-    'Final Submit, Publish, Send, Pay and Delete, agreements, licenses, terms and passwords always stay with you.',
+    'Before anything final, paid, legal or hard to undo, your agent asks you first. Passwords and codes stay with you.',
     'You can take this back with revoke.',
   ].join('\n');
 }

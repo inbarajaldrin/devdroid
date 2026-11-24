@@ -5,10 +5,10 @@ import net from 'node:net';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HOME, insist, run, json, privateDir, locked, opencli, read, local, hostKey, processStart, atomicJSON } from '../lib/core.mjs';
+import { HOME, insist, Refusal, run, json, privateDir, locked, opencli, read, local, hostKey, processStart, atomicJSON } from '../lib/core.mjs';
 import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
 import { compatible, privateHolder } from '../lib/daemon.mjs';
-import { browserCDP, ensureExtension, extensionContext } from './opencli-bridge.mjs';
+import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow } from './opencli-bridge.mjs';
 import { binary, pins } from './settings.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 
@@ -41,38 +41,39 @@ async function portFree(port) {
     s.listen(port, '127.0.0.1', () => s.close(resolve));
   });
 }
-export function launchArgs(b, extension) {
-  return [`--user-data-dir=${b.profileDir}`, `--load-extension=${extension}`,
+// The extension is loaded over the DevTools pipe on every launch; the port serves OpenCLI's own checks.
+// A visible browser starts with no window, so launching never takes the person's focus: agent work opens
+// its own unfocused window behind theirs.
+export function launchArgs(b) {
+  const headless = b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY);
+  return [`--user-data-dir=${b.profileDir}`,
     `--remote-debugging-port=${b.port}`, '--remote-debugging-address=127.0.0.1',
+    '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
-    ...((b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY)) ? ['--headless=new'] : []),
-    ...(b.offscreen ? ['--window-position=-32000,-32000', '--window-size=1280,860'] : []), 'about:blank'];
+    ...(headless ? ['--headless=new', 'about:blank'] : ['--no-startup-window'])];
 }
-export async function wake(port, fetcher = fetch) {
-  const response = await fetcher(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) });
-  insist(response.ok, 'CDP_FAILED', 'Cannot list bridge tabs');
-  const tabs = await response.json();
-  insist(Array.isArray(tabs), 'CDP_FAILED', 'Invalid tab list');
-  if (tabs.some(t => t.type === 'page')) return { openedBlankTab: false };
-  const newTab = await fetcher(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT', signal: AbortSignal.timeout(5000) });
-  insist(newTab.ok, 'CDP_FAILED', 'Cannot wake bridge');
-  return { openedBlankTab: true };
+// A browser with no page gets one blank window, opened behind the person's work without focus.
+export async function wake(port, cdp = browserCDP) {
+  return cdp(port, async send => {
+    const { targetInfos } = await send('Target.getTargets');
+    if (targetInfos.some(t => t.type === 'page')) return { openedBlankTab: false };
+    await send('Target.createTarget', { url: 'about:blank', newWindow: true, background: true });
+    return { openedBlankTab: true };
+  });
 }
-export async function show(port, cdp = browserCDP, mode = 'show') {
+// A login's windows stay wherever the person puts them. Showing a session is for when the person must act:
+// that session's tab moves to a window of its own and comes forward. Showing the browser restores a minimized window.
+export async function show(port, cdp = browserCDP, { session, extension } = {}) {
+  if (session) return cdp(port, send => personWindow(send, extension, session));
   return cdp(port, async send => {
     const { targetInfos } = await send('Target.getTargets');
     const ids = new Set();
     for (const t of targetInfos.filter(t => t.type === 'page')) ids.add((await send('Browser.getWindowForTarget', { targetId: t.targetId })).windowId);
-    let index = 0;
-    for (const windowId of ids) {
-      await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
-      await send('Browser.setWindowBounds', { windowId, bounds: { left: mode==='park'?-32000:80+30*index++, top: mode==='park'?-32000:60, width: 1280, height: 860 } });
-    }
+    for (const windowId of ids) await send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
     return { windows: ids.size };
   });
 }
-export const park = (port, cdp=browserCDP)=>show(port,cdp,'park');
 export async function recoverChromeLock(profile, {alive=pid=>{try{process.kill(pid,0);return true;}catch(e){if(e.code==='ESRCH')return false;throw e;}}, hosts=[os.hostname()]}={}) {
   const lock=path.join(profile,'SingletonLock');let stat;
   try{stat=fs.lstatSync(lock);}catch(e){if(e.code==='ENOENT')return false;throw e;}
@@ -91,7 +92,7 @@ export async function recoverChromeLock(profile, {alive=pid=>{try{process.kill(p
 function layer() {
   return {
     extension: path.join(HOME, 'opencli-extension', pins.extension.version),
-    binary: binary(),
+    binary: () => binary(),
   };
 }
 export async function verifyBridge(b, dependencies = {}) {
@@ -109,7 +110,7 @@ export async function verifyBridge(b, dependencies = {}) {
   return { name: b.name, port: b.port, pid, contextId, verified: true };
 }
 export async function up(name, b, dependencies = {}) {
-  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, spawn, layer: layer(), compatible, recover:recoverChromeLock, park,
+  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, spawn, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock,
     ownership:async(profile,pid,port)=>await profilePid(profile,run,port)===pid?processStart(pid):null,
     probe: async port => {
       const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) });
@@ -117,6 +118,7 @@ export async function up(name, b, dependencies = {}) {
     }, ...dependencies };
   let pid = await d.pid(b.profileDir, d.execute, b.port);
   const launched = !pid;
+  let pipe = null, exited = false;
   await d.compatible({start:true});
   if (launched) {
     const aliases=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
@@ -124,23 +126,38 @@ export async function up(name, b, dependencies = {}) {
     insist(!reserved||(b.contextIds||[]).includes(reserved.contextId),'ALIAS_COLLISION','Alias is already reserved; migrate it before launch');
     await d.portFree(b.port);
     await d.recover(b.profileDir);
-    insist(fs.existsSync(d.layer.binary) && fs.existsSync(path.join(d.layer.extension, 'manifest.json')), 'SETUP_REQUIRED', 'Run sign-in setup on the holding machine');
+    insist(fs.existsSync(path.join(d.layer.extension, 'manifest.json')), 'SETUP_REQUIRED', 'Run sign-in setup on the holding machine');
+    const chrome = d.layer.binary();
     privateDir(b.profileDir); privateDir(path.join(d.root, 'logs'));
     const output = fs.openSync(path.join(d.root, 'logs', `${name}.log`), 'a', 0o600);
     try {
-      const child = d.spawn(d.layer.binary, launchArgs(b, d.layer.extension), { detached: true, stdio: ['ignore', output, output] });
+      pipe = d.pipe();
+      const child = d.spawn(chrome, launchArgs(b), { detached: true, stdio: ['ignore', output, output, ...pipe.stdio] });
       // An executable failure is observed before readiness polling starts.
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+      child.once('exit', () => { exited = true; });
       child.unref(); pid = child.pid;
       const start=await d.ownership(b.profileDir,pid,b.port);
       insist(start,'BRIDGE_OWNERSHIP_UNKNOWN','Launched process could not be positively identified; inspect it before retrying');
       privateDir(path.join(d.root,'owned'));atomicJSON(path.join(d.root,'owned',name+'.json'),{pid,start,profile:b.profileDir,port:b.port});
-    } finally { fs.closeSync(output); }
+    } catch (e) { pipe?.close(); throw e; } finally { fs.closeSync(output); }
   }
-  await d.ready(() => d.probe(b.port));
-  const woke = await d.wake(b.port);
-  await d.cdp(b.port, send => ensureExtension(send, fs.realpathSync(d.layer.extension)));
-  const contextId = await d.ready(() => d.cdp(b.port, send => extensionContext(send, fs.realpathSync(d.layer.extension))));
+  let browser;
+  try { browser = await d.ready(() => d.probe(b.port)); } catch (e) { pipe?.close(); throw e; }
+  if (typeof browser !== 'string') browser = undefined;
+  const extension = fs.realpathSync(d.layer.extension);
+  if (pipe) {
+    try { await pipe.send('Extensions.loadUnpacked', { path: extension }, { exited: () => exited }); }
+    catch (e) { throw extensionRefusal(browser, e.message); }
+    finally { pipe.close(); }
+  }
+  // A fresh launch has no window to add; an adopted browser left with none gets a background one.
+  const woke = launched ? { openedBlankTab: false } : await d.wake(b.port);
+  // An adopted browser keeps what it loaded at launch; a missing extension is loaded over the port.
+  await d.cdp(b.port, send => ensureExtension(send, extension, browser));
+  let contextId;
+  try { contextId = await d.ready(() => d.cdp(b.port, send => extensionContext(send, extension))); }
+  catch { throw new Refusal('EXTENSION_NOT_RUNNING', `The OpenCLI extension is loaded in ${browser || 'Google Chrome'} but its background worker never started. Chrome updates itself; a newer Chrome may have changed how extensions run. Check for a sign-in update`); }
   const before=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
   const existing=before.find(p=>p.alias===name);
   insist(!existing||existing.contextId===contextId||(b.contextIds||[]).includes(existing.contextId),'ALIAS_COLLISION','Alias belongs to an unrecognized browser; nothing was renamed');
@@ -149,11 +166,10 @@ export async function up(name, b, dependencies = {}) {
     const result = json((await d.execute(opencli(), ['profile', 'list'], { timeout: 10000 })).stdout);
     return result.profiles?.find(p => p.contextId === contextId && p.alias === name && p.connected === true);
   });
-  insist(connected, 'BRIDGE_DISCONNECTED', 'Extension context is not connected');
-  if(b.offscreen)await d.park(b.port);
-  return { name, pid, launched, adopted: !launched, contextId, port: b.port, ...woke };
+  insist(connected, 'BRIDGE_DISCONNECTED', `The OpenCLI extension in ${browser || 'Google Chrome'} did not connect to OpenCLI`);
+  return { name, pid, launched, adopted: !launched, contextId, port: b.port, ...(browser ? { chrome: browser } : {}), ...woke };
 }
-export async function command(accountsFile, cmd, name, {leaseLocked=false}={}) {
+export async function command(accountsFile, cmd, name, {leaseLocked=false,session}={}) {
   const data = load(accountsFile);
   const pairs = Object.entries(data.accounts);
   const entry = pairs.find(([account]) => account === name);
@@ -170,9 +186,8 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false}={}) {
     if(result.adopted){const start=processStart(result.pid);insist(start&&await profilePid(a.bridge.profileDir,run,a.bridge.port)===result.pid,'BRIDGE_OWNERSHIP_UNKNOWN','Adopted bridge could not be positively identified');atomicJSON(path.join(HOME,'owned',name+'.json'),{pid:result.pid,start,profile:a.bridge.profileDir,port:a.bridge.port});}
     await recordContext(accountsFile,name,result.contextId);return result;
   });}
-  if (cmd === 'show') return show(a.bridge.port);
-  if (cmd === 'park') return park(a.bridge.port);
-  if (cmd === 'wake') {const result=await wake(a.bridge.port);if(a.bridge.offscreen)await park(a.bridge.port);return result;}
+  if (cmd === 'show') return show(a.bridge.port, browserCDP, session ? { session, extension: fs.realpathSync(layer().extension) } : {});
+  if (cmd === 'wake') return wake(a.bridge.port);
   if(cmd==='bridge-down'){
     const close=async()=>{
     insist(!bridgeWork(a).reasons.length,'BRIDGE_LEASED','Another operation or human handoff holds this bridge');
@@ -196,8 +211,8 @@ export function control(socket, accountsFile, execute = command) {
       socket.setTimeout(180000, () => socket.destroy());
       try {
         const req = JSON.parse(buf.split('\n')[0]);
-        if (req.cmd === 'list') return socket.end(JSON.stringify({ ok: true, data: Object.keys(load(accountsFile).accounts).flatMap(name => ['up', 'show','park'].map(action => ({ id: `bridge.${name}.${action}`, type: 'action' }))) }) + '\n');
-        const id = req.id?.match(/^bridge\.([a-z][a-z0-9-]*)\.(up|show|park)$/);
+        if (req.cmd === 'list') return socket.end(JSON.stringify({ ok: true, data: Object.keys(load(accountsFile).accounts).flatMap(name => ['up', 'show'].map(action => ({ id: `bridge.${name}.${action}`, type: 'action' }))) }) + '\n');
+        const id = req.id?.match(/^bridge\.([a-z][a-z0-9-]*)\.(up|show)$/);
         const data = req.cmd === 'state' ? await execute(accountsFile, 'state')
           : req.cmd === 'invoke' && id ? execute===command
             ? await (await import('../scripts/sign-in.mjs')).main(['--accounts',accountsFile,id[2]==='up'?'bridge':id[2],id[1]])
@@ -218,8 +233,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   let file;
   if (args[0] === '--accounts') { args.shift(); file = args.shift(); }
+  const at = args.indexOf('--session'), options = at < 0 ? {} : { session: args.splice(at, 2)[1] };
   if (args[0] === 'serve') {
     load(accountsPath(file));
     serve(accountsPath(file)).on('error', e => { console.error(JSON.stringify({ ok: false, error: e.message })); process.exitCode = 1; });
-  } else command(accountsPath(file), ...args).then(data => console.log(JSON.stringify({ ok: true, data }))).catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'LAUNCHER_FAILED', error: e.message })); process.exitCode = 1; });
+  } else command(accountsPath(file), args[0], args[1], options).then(data => console.log(JSON.stringify({ ok: true, data }))).catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'LAUNCHER_FAILED', error: e.message })); process.exitCode = 1; });
 }

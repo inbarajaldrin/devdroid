@@ -71,7 +71,7 @@ test('plugin locks recover only proven dead owners, preserve live/unknown locks,
 test('an agent-requested grant is approved with one click in a window, and a decline saves nothing',async t=>{
   const {approveOnScreen,grantMessage}=await import('../lib/approval.mjs');
   const msg=grantMessage({name:'example',site:'example',action:'fill',resource:'example.invalid/submit/',why:'Fill your submission\nfor review'});
-  assert.match(msg,/fill in and click through forms on example\.invalid\/submit\//);assert.match(msg,/Final Submit/);assert.match(msg,/Fill your submission for review/);
+  assert.match(msg,/fill in and click through forms on example\.invalid\/submit\//);assert.match(msg,/asks you first/);assert.doesNotMatch(msg,/Final Submit|Delete|license/i);assert.match(msg,/Fill your submission for review/);
   const calls=[];const say=out=>async(bin,args)=>{calls.push([bin,...args]);if(out instanceof Error)throw out;return {stdout:out};};
   assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say('Allow\n')}),'allow');
   assert.equal(calls[0][0],'osascript');assert.ok(calls[0].includes('m'),'the message travels as an argument, never inside the script');
@@ -80,4 +80,13 @@ test('an agent-requested grant is approved with one click in a window, and a dec
   assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say("Don't allow\n")}),'no');
   assert.ok(!/default button|cancel button/.test(calls[0][2]),'only a click answers; Return and Escape do nothing');
   await assert.rejects(approveOnScreen('t','m',{platform:'linux',env:{}}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
+});
+test('an agent asks before anything final in the same one-click window; the answer is never saved',async t=>{
+  const {askMessage}=await import('../lib/approval.mjs');
+  const msg=askMessage({name:'example',why:'Press   Submit on the\nreview form'});assert.match(msg,/"example" sign-in/);assert.match(msg,/Press Submit on the review form/);assert.match(msg,/this once/);
+  const f=config(t),{execFile}=await import('node:child_process'),{promisify}=await import('node:util'),before=fs.readFileSync(f.file,'utf8');
+  const ask=args=>promisify(execFile)(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:{...process.env,SIGN_IN_NO_WINDOW:'1'}}).catch(e=>JSON.parse(e.stderr));
+  assert.equal((await ask(['ask','work'])).code,'USAGE');
+  assert.equal((await ask(['ask','work','--why','Submit the form'])).code,'APPROVAL_WINDOW_UNAVAILABLE');
+  assert.equal(fs.readFileSync(f.file,'utf8'),before);
 });

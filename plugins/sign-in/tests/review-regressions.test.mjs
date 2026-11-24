@@ -7,17 +7,17 @@ test('F1 read parser rejects profile overrides in every position and mutation co
   const {a}=config(t),s=a.sites.portal;
   for(const args of [
     ['browser','--session','task','extract','--profile=foreign'],['browser','--profile','foreign','--session','task','extract'],['browser','--session','task','extract','--pro=foreign'],
-    ...['dialog','eval','chrome','network','bind','unbind'].map(op=>['browser','--session','task',op,'[1]']),['browser','--session','login-human','extract'],
+    ...['chrome','bind','unbind'].map(op=>['browser','--session','task',op,'[1]']),['browser','--session','login-human','extract'],
   ])assert.throws(()=>readCommand(args,s));
   // Commands that change the page parse, and are marked as needing the person's grant.
-  for(const op of ['check','uncheck','select','click','drag','keys','upload','some-future-command'])assert.ok(readCommand(['browser','--session','task',op,'[1]'],s).change);
+  for(const op of ['check','uncheck','select','click','drag','keys','upload','dialog','some-future-command'])assert.ok(readCommand(['browser','--session','task',op,'[1]'],s).change);
   assert.deepEqual(readCommand(['browser','--session','task','extract'],s),['browser','--session','task','--window','background','extract']);
 });
-test('F2 obsolete keeper cannot complete, heartbeat or park a replacement generation',async t=>{
+test('F2 obsolete keeper cannot complete or heartbeat a replacement generation',async t=>{
   const {file,dir,a}=config(t),stateFile=path.join(dir,'handoff.json');
-  const state={owner:handoffOwner(file,'work',a,'portal'),generation:'old',account:'work',site:'portal',file,session:'login-old',contextId:'ctx',status:'waiting-for-user'};atomicJSON(stateFile,state);let calls=0,parks=0;
-  await keepSignIn(stateFile,{execute:async()=>{if(++calls===2)atomicJSON(stateFile,{...state,generation:'new',session:'login-new',status:'waiting-for-user'});return observed;},delay:async()=>{},park:async()=>{parks++;}});
-  assert.equal(read(stateFile).generation,'new');assert.equal(read(stateFile).status,'waiting-for-user');assert.equal(read(stateFile).heartbeatAt,undefined);assert.equal(parks,0);
+  const state={owner:handoffOwner(file,'work',a,'portal'),generation:'old',account:'work',site:'portal',file,session:'login-old',contextId:'ctx',status:'waiting-for-user'};atomicJSON(stateFile,state);let calls=0;
+  await keepSignIn(stateFile,{execute:async()=>{if(++calls===2)atomicJSON(stateFile,{...state,generation:'new',session:'login-new',status:'waiting-for-user'});return observed;},delay:async()=>{}});
+  assert.equal(read(stateFile).generation,'new');assert.equal(read(stateFile).status,'waiting-for-user');assert.equal(read(stateFile).heartbeatAt,undefined);
 });
 test('F3 state namespace includes account source and physical bridge, and reuse verifies the bridge',async t=>{
   const {file,dir,a}=config(t),second=path.join(dir,'second.json'),b=structuredClone(a);b.bridge.profileDir=path.join(dir,'different-profile');atomicJSON(second,{version:1,accounts:{work:b}});
@@ -33,7 +33,7 @@ test('F5 unknown process inspection never steals a live operation lock',async t=
 test('F6 verified ownership survives initial readiness failure and a retry',async t=>{
   const dir=temp(t),extension=path.join(dir,'ext'),binary=path.join(dir,'chrome');fs.mkdirSync(extension);fs.writeFileSync(path.join(extension,'manifest.json'),JSON.stringify({version:'1.0.26'}));fs.writeFileSync(binary,'fake');
   const b={profileDir:path.join(dir,'profile'),port:19340,contextIds:[]};
-  const deps={root:dir,pid:async()=>null,compatible:async()=>{},execute:async()=>({stdout:JSON.stringify({profiles:[]})}),portFree:async()=>{},recover:async()=>{},layer:{binary,extension},ownership:async()=> 'owned-start',spawn:()=>{const c=new EventEmitter();c.pid=12345;c.unref=()=>{};queueMicrotask(()=>c.emit('spawn'));return c;},ready:f=>f(),probe:async()=>{throw Error('not ready');}};
+  const deps={root:dir,pid:async()=>null,compatible:async()=>{},execute:async()=>({stdout:JSON.stringify({profiles:[]})}),portFree:async()=>{},recover:async()=>{},layer:{binary:()=>binary,extension},pipe:()=>({stdio:[],send:async()=>assert.fail('not ready yet'),close:()=>{}}),ownership:async()=> 'owned-start',spawn:()=>{const c=new EventEmitter();c.pid=12345;c.unref=()=>{};queueMicrotask(()=>c.emit('spawn'));return c;},ready:f=>f(),probe:async()=>{throw Error('not ready');}};
   await assert.rejects(up('work',b,deps),/not ready/);const receipt=path.join(dir,'owned/work.json');assert.equal(read(receipt).start,'owned-start');
   await assert.rejects(up('work',b,{...deps,pid:async()=>12345}),/not ready/);assert.equal(read(receipt).pid,12345);
 });

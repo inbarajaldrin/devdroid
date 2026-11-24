@@ -85,7 +85,7 @@ test('the watcher acknowledges without a lock race, then exits after idle shutdo
 test('opening a generic login automatically records its visible name and later refuses a different identity',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.primary='music';d.accounts.work.sites={music:site()};atomicJSON(f.file,d);f.a=d.accounts.work;
   const stateFile=path.join(f.dir,'signin.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'music'),generation:'auto-record',account:'work',site:'music',file:f.file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
-  let reads=0;await keepSignIn(stateFile,{execute:async()=>{reads++;return reads<=2?{state:reads===1?'signed-out':'private',identity:{}}:{state:'ready',identity:{},page:{title:'Music library',candidates:['Avery Example']}};},delay:async()=>{},park:async()=>{}});
+  let reads=0;await keepSignIn(stateFile,{execute:async()=>{reads++;return reads<=2?{state:reads===1?'signed-out':'private',identity:{}}:{state:'ready',identity:{},page:{title:'Music library',candidates:['Avery Example']}};},delay:async()=>{}});
   const identity=load(f.file).accounts.work.sites.music.identity;assert.equal(reads,4);assert.equal(read(stateFile).status,'completed');assert.deepEqual(identity.expected,{marker:'Avery Example'});assert.ok(identity.recordedAt);
   assert.equal(judge(identity,{state:'ready',identity:{marker:'Avery Example'}}).status,'signed-in');assert.throws(()=>judge(identity,{state:'ready',identity:{marker:'Morgan Example'}}),{code:'IDENTITY_MISMATCH'});
   assert.throws(()=>judge(identity,{state:'ready',identity:{},page:{title:'Music library',candidates:['Morgan Example']}}),{code:'IDENTITY_MISMATCH'});
@@ -94,14 +94,14 @@ test('opening an upgraded login records fresh page evidence without any identity
   const f=config(t),d=read(f.file);d.accounts.work.sites.portal.identity={kind:'handshake',url:d.accounts.work.sites.portal.identity.url,expected:{name:'Old identity'},recordedAt:'2026-11-01T00:00:00Z'};atomicJSON(f.file,d);f.a=load(f.file).accounts.work;
   assert.deepEqual(f.a.sites.portal.identity.expected,{});assert.equal(f.a.sites.portal.identity.recordedAt,undefined);
   const stateFile=path.join(f.dir,'signin.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'portal'),generation:'generic-record',account:'work',site:'portal',file:f.file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
-  await keepSignIn(stateFile,{execute:async()=>observed,delay:async()=>{},park:async()=>{}});
+  await keepSignIn(stateFile,{execute:async()=>observed,delay:async()=>{}});
   assert.deepEqual(load(f.file).accounts.work.sites.portal.identity.expected,observed.identity);assert.equal(read(stateFile).status,'completed');
 });
-test('an obsolete handoff cannot automatically record identity or park its replacement',async t=>{
+test('an obsolete handoff cannot automatically record identity for its replacement',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.sites.portal.identity.expected={};atomicJSON(f.file,d);f.a=d.accounts.work;
   const stateFile=path.join(f.dir,'signin.json'),state={owner:handoffOwner(f.file,'work',f.a,'portal'),generation:'old',account:'work',site:'portal',file:f.file,session:'login-old',contextId:'ctx',status:'waiting-for-user'};atomicJSON(stateFile,state);
-  let reads=0,parks=0;await keepSignIn(stateFile,{execute:async()=>{if(++reads===2)atomicJSON(stateFile,{...state,generation:'replacement',session:'login-new'});return observed;},delay:async()=>{},park:async()=>{parks++;}});
-  assert.equal(read(stateFile).generation,'replacement');assert.deepEqual(load(f.file).accounts.work.sites.portal.identity.expected,{});assert.equal(parks,0);
+  let reads=0;await keepSignIn(stateFile,{execute:async()=>{if(++reads===2)atomicJSON(stateFile,{...state,generation:'replacement',session:'login-new'});return observed;},delay:async()=>{}});
+  assert.equal(read(stateFile).generation,'replacement');assert.deepEqual(load(f.file).accounts.work.sites.portal.identity.expected,{});
 });
 test('generic recording with no exposed identity stays lower assurance and never fabricates personal facts',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.primary='music';d.accounts.work.sites={music:site()};atomicJSON(f.file,d);f.a=d.accounts.work;let time=0;
