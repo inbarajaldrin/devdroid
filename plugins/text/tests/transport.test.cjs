@@ -284,3 +284,13 @@ test('a message nothing should wake is passed on quietly: the peer\'s "no match"
   assert.equal(Object.values(engines.mac.state.failures).length,0,'nothing held');
   assert.equal(sent.length,0,'no error posted');
 });
+test('a held-message report reaches the fixing agent on a machine linked to the home',async t=>{
+  const dir=temp(t),engines={},asked=[];
+  const target={kind:'live',agent:'claude',id:'11111111-1111-4111-8111-111111111111',host:'box'};
+  const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'notice@g.us',label:'Notices',private:true,target,triggers:{ownerEvery:true}}]});
+  const network=async(host,req)=>engines[host].request(req);
+  for(const host of ['mac','box'])engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],noticeChat:'notice@g.us',machines:['mac','box'],aiPrefix:'AI: ',...(host==='mac'?{proxyReceivers:['box']}:{linkedVia:'mac'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+    wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c,send:async(chat,text,options)=>({key:{id:options.id}})},ask:{deliver:async(t2,prompt)=>{asked.push(prompt);return {status:'delivered'};}}});
+  await engines.mac.reportFailure({host:'mac',code:'SSH_UNREACHABLE',id:'f-1',reason:'link down'});
+  assert.equal(asked.length,1);assert.match(asked[0],/Failure id: f-1/);
+});

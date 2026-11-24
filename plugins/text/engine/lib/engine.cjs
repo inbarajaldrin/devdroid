@@ -266,7 +266,8 @@ class Engine {
           return this.post(p.data.chat, p.data.text, p.data.replyTo, p.data.media, p.data.target, p.data.authorization, p.data.id, p.data.approvalId, true,p.data.diagnostic);
         }
         if (p.kind === 'failure-report') {
-          insist((this.config.proxyReceivers || []).includes(p.from), 'UNTRUSTED_RELAY', 'Peer is not an authorized receiver');
+          // The home reports held messages to the agent that fixes them, which may live on a machine linked to it.
+          insist((this.config.proxyReceivers || []).includes(p.from) || p.from === this.config.linkedVia, 'UNTRUSTED_RELAY', 'Peer is not an authorized receiver');
           return this.reportFailure(p.data);
         }
         if (p.kind === 'rules-prepare') {
