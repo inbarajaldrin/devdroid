@@ -2221,28 +2221,79 @@ def cmd_search(args):
 
 
 REMOTE_PATH = "skills/browse-chat-history/scripts/cq.py"
-REMOTE_CQ = "~/.claude/" + REMOTE_PATH
+INSTALL_RECORD = "~/.claude/plugins/installed_plugins.json"
+NO_RECORD, NO_CQ = 86, 87
+
+
+def _session_tools_install(record):
+    """The installPath of the session-tools plugin that Claude Code loads
+    outside any project, from a parsed installed_plugins.json: a user-scope
+    install first, then a managed one; between marketplaces, the most recently
+    updated. Project and local installs belong to one folder, so they do not
+    count. None when there is no such install."""
+    best = None
+    for plugin_id, entries in (record.get("plugins") or {}).items():
+        if plugin_id.rpartition("@")[0] != "session-tools" or not isinstance(entries, list):
+            continue
+        for e in entries:
+            if not isinstance(e, dict) or not e.get("installPath"):
+                continue
+            rank = {"user": 2, "managed": 1}.get(e.get("scope"))
+            if rank is None:
+                continue
+            key = (rank, e.get("lastUpdated") or "")
+            if best is None or key > best[0]:
+                best = (key, e["installPath"])
+    return best and best[1]
+
+
+# Runs on the other machine as `python3 -c`: finds cq through Claude Code's
+# install record, then replaces itself with it. The function above is sent
+# along so both machines choose the install the same way.
+_REMOTE_LAUNCH = """
+import json, os, sys
+try:
+    record = json.load(open(os.path.expanduser(%r)))
+except (OSError, ValueError):
+    sys.exit(%d)
+%s
+path = _session_tools_install(record)
+if not path:
+    sys.exit(%d)
+cq = os.path.join(path, %r)
+if not os.path.isfile(cq):
+    sys.stderr.write(cq + "\\n")
+    sys.exit(%d)
+os.execvp("python3", ["python3", cq] + sys.argv[1:])
+"""
+
+
+def _remote_launch_script():
+    import inspect
+    return _REMOTE_LAUNCH % (INSTALL_RECORD, NO_RECORD, inspect.getsource(_session_tools_install),
+                             NO_RECORD, REMOTE_PATH, NO_CQ)
 
 
 def _run_remote_cq(host, argv, timeout=240, fallback_ok=False, capture=False):
     """Run cq itself on `host` (its own index, its own non-blocking refresh)
-    and stream the output. Returns the exit code, or None when the remote has
-    no cq install and `fallback_ok` lets the caller fall back. With capture=True
-    returns (exit code, stdout) instead of printing."""
-    # A plugin install keeps cq in the plugin cache (newest copy first); a loose skill keeps it in ~/.claude/skills.
-    remote = ("f=$(ls -t ~/.claude/plugins/cache/*/session-tools/*/" + REMOTE_PATH + " "
-              "~/.codex/plugins/cache/*/session-tools/*/" + REMOTE_PATH + " " + REMOTE_CQ + " 2>/dev/null | head -1); "
-              "[ -n \"$f\" ] || exit 86; "
-              f"exec python3 \"$f\" {' '.join(shlex.quote(a) for a in argv)}")
+    and stream the output. cq is found only through the session-tools entry
+    in the host's Claude Code install record. Returns the exit code, or None
+    when the host has no such install and `fallback_ok` lets the caller fall
+    back. With capture=True returns (exit code, stdout) instead of printing."""
+    remote = ("exec python3 -c " + shlex.quote(_remote_launch_script()) + " "
+              + " ".join(shlex.quote(a) for a in argv))
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -lc " + shlex.quote(remote)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         sys.exit(f"error: cq on {host} timed out (>{timeout}s)")
-    if r.returncode == 86:
+    if r.returncode in (NO_RECORD, NO_CQ):
+        why = (f"no session-tools plugin in {host}'s {INSTALL_RECORD}" if r.returncode == NO_RECORD else
+               f"{host}'s session-tools install has no cq at {r.stderr.strip()[-300:]}")
         if fallback_ok:
+            print(f"# {why}; searching {host} without cq", file=sys.stderr)
             return None
-        sys.exit(f"error: no cq install on {host} (no session-tools plugin, and {REMOTE_CQ} missing)")
+        sys.exit(f"error: cannot run cq on {host}: {why}. Install the session-tools plugin there.")
     if r.returncode == 255:
         if fallback_ok:
             print(f"# ssh {host} failed: {r.stderr.strip()[-200:]}", file=sys.stderr)
