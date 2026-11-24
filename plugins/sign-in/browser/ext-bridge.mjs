@@ -118,7 +118,7 @@ export async function up(name, b, dependencies = {}) {
     }, ...dependencies };
   let pid = await d.pid(b.profileDir, d.execute, b.port);
   const launched = !pid;
-  let pipe = null, exited = false;
+  let pipe = null, exited = false, carried = null;
   await d.compatible({start:true});
   if (launched) {
     const aliases=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
@@ -128,6 +128,8 @@ export async function up(name, b, dependencies = {}) {
     await d.recover(b.profileDir);
     insist(fs.existsSync(path.join(d.layer.extension, 'manifest.json')), 'SETUP_REQUIRED', 'Run sign-in setup on the holding machine');
     const chrome = d.layer.binary();
+    // The first time Chrome opens a profile Chrome for Testing made, its sign-in carries over first.
+    if (d.carry) carried = await d.carry();
     privateDir(b.profileDir); privateDir(path.join(d.root, 'logs'));
     const output = fs.openSync(path.join(d.root, 'logs', `${name}.log`), 'a', 0o600);
     try {
@@ -167,7 +169,7 @@ export async function up(name, b, dependencies = {}) {
     return result.profiles?.find(p => p.contextId === contextId && p.alias === name && p.connected === true);
   });
   insist(connected, 'BRIDGE_DISCONNECTED', `The OpenCLI extension in ${browser || 'Google Chrome'} did not connect to OpenCLI`);
-  return { name, pid, launched, adopted: !launched, contextId, port: b.port, ...(browser ? { chrome: browser } : {}), ...woke };
+  return { name, pid, launched, adopted: !launched, contextId, port: b.port, ...(browser ? { chrome: browser } : {}), ...(carried ? { carried } : {}), ...woke };
 }
 export async function command(accountsFile, cmd, name, {leaseLocked=false,session}={}) {
   const data = load(accountsFile);
@@ -180,7 +182,7 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false,sessio
   insist(local(a.machine), 'WRONG_MACHINE', 'Run the launcher on the holding machine');
   if (cmd === 'verify') {await compatible();return verifyBridge(a.bridge);}
   if (cmd === 'bridge-up') {await privateHolder(a.machine);return locked(path.join(HOME, 'locks', a.bridge.name), async()=>{
-    const result=await up(a.bridge.name,a.bridge);
+    const result=await up(a.bridge.name,a.bridge,{carry:async()=>(await import('../lib/carry.mjs')).firstOpen(name,a)});
     // A verified adoption enters this login's managed lifecycle too. Preserve the
     // exact PID/start/profile proof; an arbitrary browser can never be claimed.
     if(result.adopted){const start=processStart(result.pid);insist(start&&await profilePid(a.bridge.profileDir,run,a.bridge.port)===result.pid,'BRIDGE_OWNERSHIP_UNKNOWN','Adopted bridge could not be positively identified');atomicJSON(path.join(HOME,'owned',name+'.json'),{pid:result.pid,start,profile:a.bridge.profileDir,port:a.bridge.port});}

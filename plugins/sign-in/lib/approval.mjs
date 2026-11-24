@@ -47,3 +47,6 @@ export function grantMessage({ name, site, action, resource, why }) {
     'You can take this back with revoke.',
   ].join('\n');
 }
+export function carryMessage({ name, host, origins }) {
+  return [`Your agent asks to carry your "${name}" sign-in to the machine ${host}.`, '', `That machine will then be signed in as you on ${origins.map(o => new URL(o).host).join(', ')}. The sign-in travels over ssh and is not kept anywhere else.`, '', 'Allow it this once?'].join('\n');
+}

@@ -27,7 +27,10 @@ stops the extension from loading or running, startup refuses with
 `EXTENSION_LOAD_FAILED` or `EXTENSION_NOT_RUNNING` and names the Chrome version.
 Profiles made by the earlier Chrome for Testing open in Google Chrome, but
 Chrome for Testing kept saved sign-ins under Chromium's keychain entry, which
-Google Chrome does not read; such a login may need one fresh sign-in. Use a private machine. Other local people can
+Google Chrome does not read. The first time Chrome opens such a login, its
+cookies, localStorage and IndexedDB carry over through the browsers themselves
+(see Carrying a login); when Chrome for Testing is no longer installed, the
+result says to sign in again once. Use a private machine. Other local people can
 reach a browser's loopback control port; a private directory alone does not
 isolate it. Configure private network access and SSH before using a remote holder.
 
@@ -296,6 +299,43 @@ can close the tunnel sooner. Display-free Linux uses headless Chrome. If a nativ
 dialog cannot appear, use a laptop-local login or a supported phone approval.
 Phone hand-off supports an already displayed approve-on-phone prompt through
 `open LOGIN --device phone --approve`. A QR sign-in needs a second screen.
+
+# Carrying a login
+
+A login's signed-in state is its cookies plus the page storage (localStorage and
+IndexedDB) of its own origins. Each browser encrypts cookies with its own key, and
+the key differs between Chrome for Testing and Google Chrome and between machines,
+so state never moves as files: the browser that can read it reads it over
+DevTools, and the receiving Google Chrome writes it. Both run headless with every
+host name unresolvable; page storage is read and written in a page the browser
+serves itself for each origin, so no site is contacted.
+
+```sh
+node <plugin>/scripts/sign-in.mjs carry LOGIN
+node <plugin>/scripts/sign-in.mjs carry LOGIN --to SSH_ALIAS
+```
+
+Without `--to`, the one-time Chrome for Testing carry runs, or runs again after it
+failed. It happens on its own the first time Google Chrome starts a profile Chrome
+for Testing last opened, when that browser is still where setup installed it
+(`chrome/VERSION` beside the accounts file). Chrome for Testing reads a private
+copy of the profile's cookie database and page storage, never the profile itself;
+the copy is deleted once Chrome holds the state and kept for `carry LOGIN` if
+anything failed. `bridge` reports `carried`; `list` shows `carry: carried` or
+`carry: sign-in-again`. Every profile Chrome opens is marked, so this happens once.
+
+With `--to`, the login is copied to another of the owner's machines over ssh. An
+agent may only name an ssh alias a remote login already records, and the owner
+approves it in the approval window; the owner running it in a terminal is not
+asked and may name any alias. The running login closes first (refused while work
+holds it). The state travels on ssh's standard input to `carry-in` on the other
+machine, never in arguments, logs or files, and is written straight into Chrome
+there. A login missing on that machine is made with the same sites and recorded
+check, without grants or Google Workspace access; the machine must already be
+confirmed private. The result reports, per origin, how many localStorage keys and
+IndexedDB databases carried (values that cannot be copied, such as non-extractable
+keys, are listed as skipped), how many cookies carried, and whether sign-in's own
+`check` passed there.
 
 # Permissions and saved instructions
 

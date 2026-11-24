@@ -29,7 +29,8 @@ and [Google Workspace guide](skills/sign-in/references/google.md) explain these 
 Requires Node 22+ and Google Chrome on macOS arm64/x64 or Linux x64. Every
 login runs in the installed Google Chrome with its own profile; setup tells you
 how to install Chrome if it is missing. Keep logins on a private machine;
-remote access uses SSH. Some native sign-in dialogs require a laptop. The
+remote access uses SSH, and `carry LOGIN --to SSH_ALIAS` copies a login to another
+of your machines. Some native sign-in dialogs require a laptop. The
 browser profiles and account data default to `~/.devdroid/browser`.
 
 The verified installation pins OpenCLI 2.0.2 and the official extension

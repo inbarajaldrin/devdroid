@@ -10,6 +10,7 @@ import {notificationRequest,validateNotificationRequest} from '../lib/notificati
 import {withBridge} from '../lib/bridge-lifecycle.mjs';
 import {identityAssurance} from '../browser/identity.mjs';
 import { migrate } from '../lib/migrate.mjs';
+import { readMarker } from '../lib/carry.mjs';
 import { setupInterview,scopeDenied } from '../lib/google-contract.mjs';
 import {setupChoices,remember} from '../lib/rulings.mjs';
 export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
@@ -23,6 +24,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   create ACCOUNT --from ACCOUNT_JSON
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
   split ACCOUNT --keep SITE [--names JSON_FILE]
+  carry LOGIN [--to SSH_ALIAS] (bring a Chrome for Testing login's sign-in into Google Chrome; with --to, copy it to another of the owner's machines: asked in an approval window unless the owner runs it)
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
   ask LOGIN --why TEXT (before anything final, paid, legal or hard to undo: one Allow in a window on the person's screen, never saved)
   enroll LOGIN [--site SITE] (re-record observable identity, no questions)
@@ -49,6 +51,8 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   revoke ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--via google] (human)
 Permissions are advisory rules for agents, not a shell security boundary.
 No command enters credentials or writes instructions. QR-on-the-same-phone is unsupported.`;
+// Whether a login came over from Chrome for Testing, or needs one fresh sign-in because it could not.
+function carryState(a){if(!local(a.machine))return {};const m=readMarker(a.bridge.profileDir);return m?.signInAgain?{carry:'sign-in-again'}:m?.carried?{carry:'carried'}:{};}
 export function parse(argv){
   const args=[...argv];let file,onHolder=false;
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
@@ -56,7 +60,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],show:[1,[]],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
+    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
@@ -105,8 +109,10 @@ async function dispatch(argv){
   if(cmd==='create'){insist(o.from,'USAGE','Supply --from');return create(file,name,read(path.resolve(o.from)));}
   if(cmd==='add-site')return addSite(file,name,o.site,o.origin,{exclusive:!!o['private-machine']});
   if(cmd==='split')return splitAccount(file,name,{keep:o.keep,names:o.names?read(path.resolve(o.names)):{}});
+  // The receiving end of carry --to: the carried state arrives on stdin over ssh, never as an argument.
+  if(cmd==='carry-in'){const carry=await import('../lib/carry.mjs');return carry.receive(file,name,await carry.readPayload());}
   const data=load(file);
-  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,legacyMultiSite:Object.keys(a.sites).length>1,...(Object.keys(a.sites).length>1?{splitCommand:`split ${account} --keep SITE`}:{}),sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,probeKind:s.identity?.kind||null,...identityAssurance(s.identity),identityRecorded:!!s.identity?.recordedAt,identityEnrolled:s.identity?.kind!=='generic'&&!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),...(s.identity?.kind==='generic'?{markerEnrolled:!!s.identity.expected?.marker}:{})})),...(a.google?{google:{person:a.google.person,identity:a.google.expectedEmail,project:a.google.project,services:a.google.services}}:{}),permissions:a.permissions}));
+  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,legacyMultiSite:Object.keys(a.sites).length>1,...(Object.keys(a.sites).length>1?{splitCommand:`split ${account} --keep SITE`}:{}),sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,probeKind:s.identity?.kind||null,...identityAssurance(s.identity),identityRecorded:!!s.identity?.recordedAt,identityEnrolled:s.identity?.kind!=='generic'&&!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),...(s.identity?.kind==='generic'?{markerEnrolled:!!s.identity.expected?.marker}:{})})),...(a.google?{google:{person:a.google.person,identity:a.google.expectedEmail,project:a.google.project,services:a.google.services}}:{}),permissions:a.permissions,...carryState(a)}));
   if(cmd==='overview')return (await import('../browser/ext-bridge.mjs')).command(file,'state');
   if(cmd==='bridge-up-all'){const result=[];for(const [login,a]of Object.entries(data.accounts))if(local(a.machine))result.push(await main(['--accounts',file,'bridge',login]));return result;}
   const a=accountAt(data,name);insist(!onHolder||(local(a.machine)&&machineId()===onHolder),'WRONG_MACHINE','Delegated command reached the wrong stable machine; correct SSH routing');
@@ -126,6 +132,7 @@ async function dispatch(argv){
     if(route==='change')return human(ask=>g.changeGoogle(file,name,o,{ask}));
     if(route==='revoke')return human(()=>g.revokeGoogle(file,name,o));
   }
+  if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
   if(cmd==='check'||cmd==='observe')return check(file,name,a,o.site,{observe:cmd==='observe'});
   if(cmd==='open')return open(file,name,a,o.site,o);
   if(cmd==='bridge')return bridge(file,name,a);
