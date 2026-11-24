@@ -7,16 +7,21 @@ Prints the path of a PNG on its first line, then the same numbers as text, so a 
 Accounts are declared in the person's own workspace, ~/.devdroid/usage/accounts.json (or --accounts):
 
   {"version": 1, "timezone": "America/New_York", "accounts": [
-    {"provider": "claude", "label": "main", "login": "~/.devdroid/usage/claude-main"},
-    {"provider": "codex", "label": "personal", "home": "~/.codex"}]}
+    {"provider": "claude", "label": "main", "email": "you@example.com", "login": "~/.devdroid/usage/claude-main"},
+    {"provider": "codex", "label": "personal", "email": "you@example.com", "home": "~/.devdroid/usage/codex-personal"}]}
 
 Without that file, the Claude Code login and the Codex login of this user account are read.
 
 Every reading is free: none spends tokens. No credential is printed, logged or copied anywhere,
-and nothing here signs in or out. An account that cannot be read says "sign in for /usage".
+and a reading never signs in or out. An account that cannot be read says "sign in for /usage".
 
-  claude login  A Claude Code config folder holding one normal Claude Code sign-in, made once by
-                running `claude` with CLAUDE_CONFIG_DIR set to that folder. One GET of the usage
+`--sign-in HOST` signs every declared account in on HOST, the machine /usage runs on, with each
+step shown as a pop-up on the screen of the machine it is run from (usage_signin.py says how).
+Each account then also names its "email", which every new login is checked against.
+
+  claude login  A Claude Code config folder holding one normal Claude Code sign-in, made by
+                --sign-in (or by running `claude` with CLAUDE_CONFIG_DIR set to that folder) on the
+                machine that reads it, and never copied anywhere else. One GET of the usage
                 endpoint Claude Code's own /usage screen reads; that endpoint is NOT in
                 Anthropic's documentation. Only /usage uses a declared folder, so when its sign-in
                 has expired this script renews it the way Claude Code does (its stored refresh
@@ -738,8 +743,17 @@ def main(argv=None):
     parser.add_argument("--accounts", default=str(DEFAULT_ACCOUNTS), help="the declaration (default %(default)s)")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="where the picture is written (default %(default)s)")
     parser.add_argument("--json", action="store_true", help="print the readings as JSON instead of a picture")
+    parser.add_argument("--sign-in", metavar="HOST", help="sign the accounts in on HOST (local for this machine)")
+    parser.add_argument("--again", action="store_true", help="with --sign-in: sign in accounts already signed in too")
+    parser.add_argument("--add", action="append", default=[], metavar="PROVIDER:LABEL:EMAIL",
+                        help="with --sign-in: declare an account first (repeatable)")
     parser.add_argument("extra", nargs="*", help=argparse.SUPPRESS)  # a chat command appends its words
     args = parser.parse_args(argv)
+    if args.sign_in:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import usage_signin
+        given = args.accounts if args.accounts != str(DEFAULT_ACCOUNTS) else None
+        return usage_signin.run(args.sign_in, again=args.again, adds=args.add, accounts=given)
     accounts, timezone = declared(expand(args.accounts))
     tz = zone(timezone or os.environ.get("DEVDROID_USAGE_TZ"))
     now = time.time()

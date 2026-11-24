@@ -288,6 +288,13 @@ expires. Each Codex account is a Codex sign-in in its own `CODEX_HOME`. Setup ne
 copies a credential, or moves a Codex `auth.json` between machines. An account that cannot be
 read says "sign in for /usage" (or why else it could not be read), never a guess.
 
+When the owner asks to set up or sign in the /usage accounts, run from the machine they are at
+`python3 TEXT/scripts/usage.py --sign-in HOST` (TEXT is this plugin's folder or RUNTIME; HOST
+the /usage host, `local` for this one; `--add claude:LABEL:EMAIL` declares one first, `--again`
+redoes accounts already signed in). It signs each declared account in on HOST, one by one, each
+step a pop-up on the owner's screen (with nothing declared it asks for the accounts there), keeps
+a login only if it is the declared email's, then shows which are ready and a first reading.
+
 Each machine runs its own engine for its local agents. An unlinked machine selects
 `linkedVia`; its sender lists it in `proxyReceivers`. Configure the same `machines`
 list. Confirmed rules apply to available machines; pending peers and errors are saved
