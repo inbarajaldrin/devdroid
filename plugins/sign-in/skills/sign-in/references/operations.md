@@ -64,7 +64,11 @@ node <plugin>/scripts/sign-in.mjs open example-work
 Complete any identity-provider steps inside the site's own profile. Never copy
 another login's cookies or sessions. The person enters every password and code.
 
-Open creates a separate human sign-in tab. Its keeper reads the page every three
+Open creates a separate human sign-in tab in a window of its own and brings that
+window forward. Agents work in another window of the same browser, so their new
+tabs never switch the person's tab away and they can keep working while the
+person signs in. Google consent and Console hand-offs get their own window the
+same way. Its keeper reads the page every three
 seconds without navigating while the person types. Two matching observations
 record the exposed identity and complete the hand-off. No identity confirmation
 is asked in chat or a terminal. `finish LOGIN` can check and complete a waiting
@@ -76,9 +80,12 @@ stay wherever the person moves them; sign-in never moves them off-screen. The
 browser starts with no window, and agent commands run with `--window
 background` in an unfocused window, so agent work never takes focus. Only when
 the person must act (signing in, a password or code, an approval in the page)
-does sign-in bring that window forward. Reading and typing work in a covered
-window; on Linux (X11) Chrome itself raises and focuses a window when an agent
-clicks in it. The browser closes after its work leases and idle grace expire. An obsolete keeper
+does sign-in bring that window forward. A new task session takes a blank tab
+already waiting in the background, since Chrome on Linux raises a window when a
+new active tab opens in it. Reading, `fill`, `keys` and `hover` work in a covered
+window without taking focus. A pointer press is the exception: on Linux (X11)
+Chrome raises and focuses the window when an agent clicks in it (`click`,
+`dblclick`, `drag`, and `type`, which clicks first), so prefer `fill` for text. The browser closes after its work leases and idle grace expire. An obsolete keeper
 cannot record identity for a replacement hand-off.
 
 # Notify the calling agent

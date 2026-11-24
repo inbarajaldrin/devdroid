@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage } from './core.mjs';
+import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { PERSON_ONLY, arm, report, runScript } from '../browser/guard.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
@@ -96,9 +96,9 @@ function lowerAssuranceError(i,e){
   }
   return e;
 }
-export async function launch(file,name,cmd='bridge-up') {
+export async function launch(file,name,cmd='bridge-up',session) {
   const script=process.env.SIGN_IN_LAUNCHER||path.join(ROOT,'browser/ext-bridge.mjs');
-  return json((await run(process.execPath,[script,'--accounts',file,cmd,name],{timeout:180000})).stdout);
+  return json((await run(process.execPath,[script,'--accounts',file,cmd,name,...(session?['--session',session]:[])],{timeout:180000})).stdout);
 }
 export async function verify(file,name,a) {
   const p=await launch(file,name,'verify');
@@ -193,7 +193,7 @@ export async function window(file,name,a,site,dependencies={}) {
   });
   if(state.reused)return {account:name,site:key,status:state.status,session:state.session,generation:state.generation,reused:true};
   try{
-    await stateLocked(bridgeOperation(a),()=>navigate(a,['browser','--session',state.session,'--window','foreground'],s.signInUrl,proof.contextId,d.execute),180000);
+    await stateLocked(bridgeOperation(a),()=>navigate(a,['browser','--session',state.session,'--window','background'],s.signInUrl,proof.contextId,d.execute),180000);
     const child=await d.worker('sign-in',stateFile);
     const current=await updateHandoff(stateFile,state.generation,s=>({...s,pid:child.pid,workerStart:s.workerStart||processStart(child.pid),status:s.status==='opening'?'waiting-for-user':s.status}));
     insist(current,'HANDOFF_CHANGED','A different hand-off replaced this request');
@@ -256,7 +256,7 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
   insist(device==='laptop','DEVICE_UNKNOWN','Choose laptop or phone');
   await bridge(file,name,a);
   if(local(a.machine)&&inspectOnly){const inspect='chrome://inspect/#devices';await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);return {account:name,inspect,target:`localhost:${a.bridge.port}`,newSignInTab:false};}
-  if(local(a.machine)){const result=await window(file,name,a,key,{request}),stateFile=signInFile(file,name,a,key);await stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===result.generation&&current.status==='waiting-for-user')await launch(file,name,'show');});return result;}
+  if(local(a.machine)){const result=await window(file,name,a,key,{request}),stateFile=signInFile(file,name,a,key);await stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===result.generation&&current.status==='waiting-for-user')await launch(file,name,'show',result.session);});return result;}
   const seconds=Number(ttl);insist(Number.isInteger(seconds)&&seconds>=60&&seconds<=3600,'TUNNEL_TTL','Tunnel lifetime must be 60–3600 seconds');
   const port=await freePort(),dir=path.join(HOME,'tunnels');privateDir(dir);
   const token=crypto.randomBytes(6).toString('hex'),control=path.join(dir,token+'.sock'),ssh=process.env.SSH_BIN||'ssh';
@@ -332,6 +332,8 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
     if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
     if(opening)return untrusted({opened:true},'browser-navigation');
+    // Pointer input needs the task's page to be its window's visible tab; selecting it takes no focus.
+    await tabCare(a,(send,extension,bridge)=>bridge.selectTab(send,extension,session));
     if(command.change){
       const here=location(await execute(a,[...task,'get','url'],proof.contextId)),c=command.change;
       // A grant names a part of the site as host and path (arxiv.org/submit/), with or without https://.

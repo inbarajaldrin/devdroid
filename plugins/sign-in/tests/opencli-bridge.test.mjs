@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { ensureExtension, extensionContext, devtoolsPipe, extensionRefusal } from '../browser/opencli-bridge.mjs';
+import vm from 'node:vm';
+import { ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow, spareTab, selectTab } from '../browser/opencli-bridge.mjs';
 
 test('adopt the registered version without reloading a live extension', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencli-test-'));
@@ -45,6 +46,69 @@ test('read context only from the configured extension, even with an old worker',
   };
   assert.equal(await extensionContext(send, '/official'), 'new-context');
   assert.equal(await extensionContext(send, '/missing'), null);
+});
+
+// The extension's worker, with OpenCLI's lease registry and just enough of chrome.tabs/windows to watch moves.
+function worker({ tabs, leases, container }) {
+  const log = [];
+  let nextWindow = 100, nextTab = 900;
+  const chrome = {
+    storage: { session: { get: async key => ({ [key]: { leases, ownedContainers: { interactive: { windowId: container }, automation: { windowId: null } } } }) } },
+    tabs: {
+      get: async id => ({ ...tabs.find(t => t.id === id) }),
+      query: async ({ windowId }) => tabs.filter(t => t.windowId === windowId),
+      create: async p => { const t = { id: nextTab++, windowId: p.windowId, url: p.url }; tabs.push(t); log.push(['tab', { ...p }]); return t; },
+      update: async (id, p) => { log.push(['activate', id, { ...p }]); return {}; },
+    },
+    windows: {
+      create: async p => { const id = nextWindow++; tabs.find(t => t.id === p.tabId).windowId = id; log.push(['window', { ...p }]); return { id }; },
+      get: async id => ({ id, state: 'normal' }),
+      update: async (id, p) => { log.push(['focus', id, { ...p }]); return {}; },
+    },
+  };
+  const send = async (method, params) => {
+    if (method === 'Extensions.getExtensions') return { extensions: [{ id: 'official', path: '/official', enabled: true }] };
+    if (method === 'Target.getTargets') return { targetInfos: [{ type: 'service_worker', targetId: 'w', url: 'chrome-extension://official/dist/background.js' }] };
+    if (method === 'Target.attachToTarget') return { sessionId: 's' };
+    if (method === 'Target.detachFromTarget') return {};
+    if (method === 'Runtime.evaluate') return { result: { value: JSON.parse(JSON.stringify(await vm.runInNewContext(params.expression, { chrome }))) } };
+    throw new Error(method);
+  };
+  return { send, log, tabs };
+}
+test('the person\'s sign-in tab gets its own window and comes forward; agents keep their window and leases', async () => {
+  // Alone in OpenCLI's window: a blank tab stays behind so OpenCLI keeps that window and its other leases.
+  let w = worker({ container: 1, tabs: [{ id: 10, windowId: 1 }], leases: { 'browser:login-work-1': { session: 'login-work-1', preferredTabId: 10 } } });
+  assert.deepEqual(await personWindow(w.send, '/official', 'login-work-1'), { found: true, windowId: 100, ownWindow: true, moved: true });
+  assert.deepEqual(w.log.slice(0, 2), [['tab', { windowId: 1, url: 'about:blank', active: false }], ['window', { tabId: 10, focused: true }]]);
+  assert.equal(w.tabs.filter(t => t.windowId === 1).length, 1);
+  // Sharing a window with agent tabs: only the person's tab moves.
+  w = worker({ container: 1, tabs: [{ id: 10, windowId: 1 }, { id: 11, windowId: 1 }], leases: { a: { session: 'task', preferredTabId: 11 }, b: { session: 'login-work-2', preferredTabId: 10 } } });
+  assert.equal((await personWindow(w.send, '/official', 'login-work-2')).moved, true);
+  assert.equal(w.tabs.find(t => t.id === 11).windowId, 1); assert.ok(!w.log.some(e => e[0] === 'tab'));
+  // Already in a window of its own: brought forward where the person left it, never moved.
+  w = worker({ container: 1, tabs: [{ id: 10, windowId: 7 }, { id: 11, windowId: 1 }], leases: { b: { session: 'login-work-3', preferredTabId: 10 } } });
+  assert.deepEqual(await personWindow(w.send, '/official', 'login-work-3'), { found: true, windowId: 7, ownWindow: true, moved: false });
+  assert.deepEqual(w.log[0], ['focus', 7, { focused: true }]);
+  assert.deepEqual(await personWindow(w.send, '/official', 'unknown-session'), { found: false });
+});
+test('a new agent session finds a background tab waiting, so no new active tab takes focus', async () => {
+  let w = worker({ container: null, tabs: [], leases: {} });
+  assert.deepEqual(await spareTab(w.send, '/official'), { spare: false }, 'OpenCLI opens its first window unfocused itself');
+  w = worker({ container: 1, tabs: [{ id: 10, windowId: 1, url: 'https://site.invalid/' }], leases: { a: { session: 'task', preferredTabId: 10 } } });
+  assert.deepEqual(await spareTab(w.send, '/official'), { spare: true, created: true });
+  assert.deepEqual(w.log, [['tab', { windowId: 1, url: 'about:blank', active: false }]]);
+  assert.deepEqual(await spareTab(w.send, '/official'), { spare: true, created: false }, 'one waiting tab is enough');
+  // A blank tab that belongs to a session is not spare.
+  w = worker({ container: 1, tabs: [{ id: 10, windowId: 1, url: 'about:blank' }], leases: { a: { session: 'task', preferredTabId: 10 } } });
+  assert.equal((await spareTab(w.send, '/official')).created, true);
+});
+test('a task tab is made the visible tab of its window without focusing the window', async () => {
+  const w = worker({ container: 1, tabs: [{ id: 10, windowId: 1 }], leases: { a: { session: 'task', preferredTabId: 10 } } });
+  assert.deepEqual(await selectTab(w.send, '/official', 'task'), { selected: true });
+  assert.deepEqual(w.log, [['activate', 10, { active: true }]]);
+  assert.ok(!w.log.some(e => e[0] === 'focus' || e[0] === 'window'));
+  assert.deepEqual(await selectTab(w.send, '/official', 'other'), { selected: false });
 });
 
 // A stand-in browser that answers on fd 4 and exits the moment fd 3 reaches end-of-file, as Chrome does.

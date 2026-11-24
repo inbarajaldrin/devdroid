@@ -349,7 +349,7 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
     try {
       currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===ruleBaseline,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during browser proof; no OAuth listener was started');
       await d.login(bin,env,scopes,client.client_id,async url=>{
-        await stateLocked(bridgeOperation(a),async()=>{await d.navigate(a,args,url,proof.contextId,d.oc);opened=true;await d.launch(file,name,'show');});
+        await stateLocked(bridgeOperation(a),async()=>{await d.navigate(a,args,url,proof.contextId,d.oc);opened=true;await d.launch(file,name,'show',session);});
       },{observe:()=>d.oc(a,[...args,'eval',oauthOutcome],proof.contextId)});
       inspectTree(home);
       const cache=path.join(env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR,'token_cache.json');
@@ -426,14 +426,14 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     // A snapshot of Desktop clients can contain a secret. Only return the state on other steps.
     if(step==='desktop'){
       if(label!=='Create')setSessionState(a,session,{pendingAction:null},d.root);
-      await (d.launch||launch)(file,name,'show');
+      await (d.launch||launch)(file,name,'show',session);
       setSessionState(a,session,{humanActive:true},d.root);humanLease=[file,name,a,session,proof.contextId,d.root];
       return {step,gate:'Private human lease: choose/download the client yourself. Finish the handoff explicitly; no page-reading verb can expose this tab.'};
     }
     if(label||field){try{await checkLocation();}catch(e){e.detail={actionAttempted:true,retry:false,unverified:true,needsHuman:true};throw e;}}
     setSessionState(a,session,{sensitive:false,pendingAction:null},d.root);
     if(['production','iam','consent','project'].includes(step)){
-      await (d.launch||launch)(file,name,'show');setSessionState(a,session,{humanActive:true},d.root);humanLease=[file,name,a,session,proof.contextId,d.root];
+      await (d.launch||launch)(file,name,'show',session);setSessionState(a,session,{humanActive:true},d.root);humanLease=[file,name,a,session,proof.contextId,d.root];
     }
     return {step,url:url.href,content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console'),...(step==='production'||step==='iam'?{gate:'Person approval required here; no automated publish or IAM grant.'}:{})};
   });

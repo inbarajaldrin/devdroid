@@ -100,7 +100,8 @@ export async function ensureExtension(send, extensionPath, browser) {
   try { return (await send('Extensions.loadUnpacked', { path: extensionPath })).id; } catch (e) { throw extensionRefusal(browser, e.message); }
 }
 
-export async function extensionContext(send, extensionPath) {
+// Runs one expression in the extension's background worker; null when the extension or its worker is absent.
+async function inWorker(send, extensionPath, expression, failure) {
   const { extensions } = await send('Extensions.getExtensions');
   const current = extensions.find(e => e.path === extensionPath && e.enabled);
   if (!current) return null;
@@ -110,12 +111,68 @@ export async function extensionContext(send, extensionPath) {
   if (!worker) return null;
   const { sessionId } = await send('Target.attachToTarget', { targetId: worker.targetId, flatten: true });
   try {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', {
-      expression: "chrome.storage.local.get(['opencli_context_id_v1','context_id','contextId'])",
-      awaitPromise: true, returnByValue: true,
-    }, sessionId);
-    if (exceptionDetails) throw new Error('Cannot read OpenCLI context storage');
-    const data = result.value || {};
-    return data.opencli_context_id_v1 || data.context_id || data.contextId || null;
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+    if (exceptionDetails) throw new Error(failure);
+    return result.value ?? {};
   } finally { await send('Target.detachFromTarget', { sessionId }); }
+}
+export async function extensionContext(send, extensionPath) {
+  const data = await inWorker(send, extensionPath, "chrome.storage.local.get(['opencli_context_id_v1','context_id','contextId'])", 'Cannot read OpenCLI context storage');
+  if (!data) return null;
+  return data.opencli_context_id_v1 || data.context_id || data.contextId || null;
+}
+// The person's tab gets a window of its own and comes forward: agents keep working in OpenCLI's window,
+// whose new tabs then never switch the person's tab away. OpenCLI records each session's tab in its lease
+// registry; that window keeps at least one tab, so OpenCLI keeps its window and every other lease.
+const PERSON_WINDOW = session => `(async () => {
+  const key = 'opencli_target_lease_registry_v2', registry = (await chrome.storage.session.get(key))[key] || {};
+  const lease = Object.values(registry.leases || {}).find(l => l && l.session === ${JSON.stringify(session)} && typeof l.preferredTabId === 'number');
+  if (!lease) return { found: false };
+  const tab = await chrome.tabs.get(lease.preferredTabId), owned = Object.values(registry.ownedContainers || {}).map(c => c && c.windowId);
+  const siblings = (await chrome.tabs.query({ windowId: tab.windowId })).length;
+  let windowId = tab.windowId, moved = false;
+  if (siblings > 1 || owned.includes(tab.windowId)) {
+    if (siblings === 1) await chrome.tabs.create({ windowId: tab.windowId, url: 'about:blank', active: false });
+    windowId = (await chrome.windows.create({ tabId: tab.id, focused: true })).id; moved = true;
+  } else {
+    const current = await chrome.windows.get(windowId);
+    await chrome.windows.update(windowId, current.state === 'minimized' ? { state: 'normal', focused: true } : { focused: true });
+  }
+  await chrome.tabs.update(tab.id, { active: true });
+  return { found: true, windowId, ownWindow: true, moved };
+})()`;
+export async function personWindow(send, extensionPath, session) {
+  const result = await inWorker(send, extensionPath, PERSON_WINDOW(session), 'Cannot give the sign-in tab its own window');
+  return result || { found: false };
+}
+// On Linux, Chrome activates and raises a window when a new active tab opens in it, and OpenCLI opens each new
+// session's tab that way. With a spare blank tab waiting in the agents' window, OpenCLI reuses it instead, and
+// a tab added in the background takes no focus. Before OpenCLI's first window exists there is nothing to do:
+// it opens that window unfocused.
+const SPARE_TAB = `(async () => {
+  const key = 'opencli_target_lease_registry_v2', registry = (await chrome.storage.session.get(key))[key] || {};
+  const windowId = registry.ownedContainers && registry.ownedContainers.interactive && registry.ownedContainers.interactive.windowId;
+  if (typeof windowId !== 'number') return { spare: false };
+  try { await chrome.windows.get(windowId); } catch { return { spare: false }; }
+  const leased = new Set(Object.values(registry.leases || {}).map(l => l && l.preferredTabId));
+  const tabs = await chrome.tabs.query({ windowId });
+  if (tabs.some(t => !leased.has(t.id) && (!t.url || t.url === 'about:blank') && (!t.pendingUrl || t.pendingUrl === 'about:blank'))) return { spare: true, created: false };
+  await chrome.tabs.create({ windowId, url: 'about:blank', active: false });
+  return { spare: true, created: true };
+})()`;
+export async function spareTab(send, extensionPath) {
+  return (await inWorker(send, extensionPath, SPARE_TAB, 'Cannot prepare a background tab')) || { spare: false };
+}
+// Pointer input needs the session's page to be the visible tab of its window. Selecting a tab in a window
+// that is not focused leaves the window where it is and takes no focus.
+const SELECT_TAB = session => `(async () => {
+  const key = 'opencli_target_lease_registry_v2', registry = (await chrome.storage.session.get(key))[key] || {};
+  const lease = Object.values(registry.leases || {}).find(l => l && l.session === ${JSON.stringify(session)} && typeof l.preferredTabId === 'number');
+  if (!lease) return { selected: false };
+  const tab = await chrome.tabs.get(lease.preferredTabId);
+  if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
+  return { selected: true };
+})()`;
+export async function selectTab(send, extensionPath, session) {
+  return (await inWorker(send, extensionPath, SELECT_TAB(session), 'Cannot select the task tab')) || { selected: false };
 }

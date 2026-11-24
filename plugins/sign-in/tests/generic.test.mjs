@@ -108,7 +108,7 @@ test('an avatar/account-control label is session evidence without claiming a per
 test('generic site records observable identity without questions and supports every read verb',async t=>{
   const f=await fixture(t);
   const opened=await signInWindow(f.file,'work',f.a,'music',{...f.deps,root:f.dir,worker:async()=>({pid:process.pid})});
-  assert.ok(opened.session.startsWith('login-'));assert.ok(f.calls[0].includes('foreground'));assert.equal(f.calls[0].at(-1),origin+'/');
+  assert.ok(opened.session.startsWith('login-'));assert.equal(f.calls[0][f.calls[0].indexOf('--window')+1],'background','the sign-in tab opens without focus; showing it gives it its own window');assert.equal(f.calls[0].at(-1),origin+'/');
   const observation=await f.observe(f.file,'work',f.a,'music',{observe:true});assert.equal(observation.assurance,'generic-lower');assert.equal(observation.page.title,'Music library');
   await assert.rejects(f.observe(f.file,'work',f.a,'music'),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
   const enrolled=await enroll(f.file,'work','music',{check:f.observe,ask:async()=>assert.fail('no identity confirmation')});

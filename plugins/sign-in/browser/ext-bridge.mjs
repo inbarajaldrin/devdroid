@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { HOME, insist, Refusal, run, json, privateDir, locked, opencli, read, local, hostKey, processStart, atomicJSON } from '../lib/core.mjs';
 import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
 import { compatible, privateHolder } from '../lib/daemon.mjs';
-import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, extensionRefusal } from './opencli-bridge.mjs';
+import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow } from './opencli-bridge.mjs';
 import { binary, pins } from './settings.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 
@@ -62,8 +62,10 @@ export async function wake(port, cdp = browserCDP) {
     return { openedBlankTab: true };
   });
 }
-// A login's windows stay wherever the person puts them; showing only restores a minimized window.
-export async function show(port, cdp = browserCDP) {
+// A login's windows stay wherever the person puts them. Showing a session is for when the person must act:
+// that session's tab moves to a window of its own and comes forward. Showing the browser restores a minimized window.
+export async function show(port, cdp = browserCDP, { session, extension } = {}) {
+  if (session) return cdp(port, send => personWindow(send, extension, session));
   return cdp(port, async send => {
     const { targetInfos } = await send('Target.getTargets');
     const ids = new Set();
@@ -167,7 +169,7 @@ export async function up(name, b, dependencies = {}) {
   insist(connected, 'BRIDGE_DISCONNECTED', `The OpenCLI extension in ${browser || 'Google Chrome'} did not connect to OpenCLI`);
   return { name, pid, launched, adopted: !launched, contextId, port: b.port, ...(browser ? { chrome: browser } : {}), ...woke };
 }
-export async function command(accountsFile, cmd, name, {leaseLocked=false}={}) {
+export async function command(accountsFile, cmd, name, {leaseLocked=false,session}={}) {
   const data = load(accountsFile);
   const pairs = Object.entries(data.accounts);
   const entry = pairs.find(([account]) => account === name);
@@ -184,7 +186,7 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false}={}) {
     if(result.adopted){const start=processStart(result.pid);insist(start&&await profilePid(a.bridge.profileDir,run,a.bridge.port)===result.pid,'BRIDGE_OWNERSHIP_UNKNOWN','Adopted bridge could not be positively identified');atomicJSON(path.join(HOME,'owned',name+'.json'),{pid:result.pid,start,profile:a.bridge.profileDir,port:a.bridge.port});}
     await recordContext(accountsFile,name,result.contextId);return result;
   });}
-  if (cmd === 'show') return show(a.bridge.port);
+  if (cmd === 'show') return show(a.bridge.port, browserCDP, session ? { session, extension: fs.realpathSync(layer().extension) } : {});
   if (cmd === 'wake') return wake(a.bridge.port);
   if(cmd==='bridge-down'){
     const close=async()=>{
@@ -231,8 +233,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   let file;
   if (args[0] === '--accounts') { args.shift(); file = args.shift(); }
+  const at = args.indexOf('--session'), options = at < 0 ? {} : { session: args.splice(at, 2)[1] };
   if (args[0] === 'serve') {
     load(accountsPath(file));
     serve(accountsPath(file)).on('error', e => { console.error(JSON.stringify({ ok: false, error: e.message })); process.exitCode = 1; });
-  } else command(accountsPath(file), ...args).then(data => console.log(JSON.stringify({ ok: true, data }))).catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'LAUNCHER_FAILED', error: e.message })); process.exitCode = 1; });
+  } else command(accountsPath(file), args[0], args[1], options).then(data => console.log(JSON.stringify({ ok: true, data }))).catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'LAUNCHER_FAILED', error: e.message })); process.exitCode = 1; });
 }
