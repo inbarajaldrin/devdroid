@@ -28,6 +28,7 @@ test('park mirrors show and never closes a window; headless args are supported w
   const bounds=[];const cdp=async(port,work)=>work(async(method,p)=>method==='Target.getTargets'?{targetInfos:[{type:'page',targetId:'tab'}]}:method==='Browser.getWindowForTarget'?{windowId:1}:(bounds.push(p.bounds),{}));
   await show(1,cdp,'park');assert.equal(bounds[1].left,-32000);assert.equal(bounds[1].top,-32000);
   const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:true},'/extension');assert.ok(args.includes('--headless=new'));assert.ok(args.includes('--remote-debugging-address=127.0.0.1'));
+  assert.ok(!args.some(v=>v.startsWith('--load-extension')),'Chrome 137+ ignores --load-extension');assert.ok(args.includes('--remote-debugging-pipe')&&args.includes('--enable-unsafe-extension-debugging'));
 });
 test('wake opens only a blank tab when empty',async()=>{let puts=0;const fake=async(url,o)=>{if(o?.method==='PUT')puts++;return {ok:true,json:async()=>[]};};await wake(1,fake);assert.equal(puts,1);await wake(1,async()=>({ok:true,json:async()=>[{type:'page'}]}));assert.equal(puts,1);});
 test('up starts daemon, preserves running PID and parks an offscreen bridge without alias overwrite',async t=>{

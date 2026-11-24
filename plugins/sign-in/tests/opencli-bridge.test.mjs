@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureExtension, extensionContext } from '../browser/opencli-bridge.mjs';
+import { spawn } from 'node:child_process';
+import { ensureExtension, extensionContext, devtoolsPipe, extensionRefusal } from '../browser/opencli-bridge.mjs';
 
 test('adopt the registered version without reloading a live extension', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencli-test-'));
@@ -44,4 +45,25 @@ test('read context only from the configured extension, even with an old worker',
   };
   assert.equal(await extensionContext(send, '/official'), 'new-context');
   assert.equal(await extensionContext(send, '/missing'), null);
+});
+
+// A stand-in browser that answers on fd 4 and exits the moment fd 3 reaches end-of-file, as Chrome does.
+const FAKE_BROWSER = `const fs=require('fs');let buf='';const s=fs.createReadStream(null,{fd:3});
+s.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\\0'))>=0){const m=JSON.parse(buf.slice(0,i));buf=buf.slice(i+1);
+fs.writeSync(4,JSON.stringify(m.method==='Extensions.loadUnpacked'?{id:m.id,result:{id:'loaded:'+m.params.path}}:{id:m.id,error:{message:'Method not available'}})+'\\0');}});
+s.on('end',()=>process.exit(3));setInterval(()=>{},1000);`;
+test('the DevTools pipe loads the extension and outlives the launcher that opened it', async t => {
+  const pipe = devtoolsPipe(), child = spawn(process.execPath, ['-e', FAKE_BROWSER], { stdio: ['ignore', 'ignore', 'inherit', ...pipe.stdio] });
+  let exited = false; child.once('exit', () => { exited = true; }); t.after(() => { if (!exited) child.kill(); });
+  assert.deepEqual(await pipe.send('Extensions.loadUnpacked', { path: '/ext' }, { exited: () => exited }), { id: 'loaded:/ext' });
+  await assert.rejects(pipe.send('Extensions.uninstall', {}, { exited: () => exited }), /Method not available/);
+  pipe.close();
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(exited, false, 'the browser keeps both pipe ends open after the launcher lets go');
+});
+test('a load that is never answered refuses and names the Chrome version', async () => {
+  const pipe = devtoolsPipe();
+  try { await assert.rejects(pipe.send('Extensions.loadUnpacked', { path: '/ext' }, { timeout: 200 }), /got no answer/); } finally { pipe.close(); }
+  const e = extensionRefusal('Chrome/158.0.8127.88', 'Method not available');
+  assert.equal(e.code, 'EXTENSION_LOAD_FAILED'); assert.match(e.message, /Chrome\/158\.0\.8127\.88.*updates itself/);
 });

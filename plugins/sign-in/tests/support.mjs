@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT, machineId, writeNew } from '../lib/core.mjs';
-import { pins, platform, binary } from '../browser/settings.mjs';
+import { pins, platform } from '../browser/settings.mjs';
 export function temp(t){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sign-in-test-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return dir;}
 let syntheticPort=10000+(process.pid%1000)*50;
 export function account(dir,name='work') {return {label:'Synthetic account',machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(dir,'runtime/scripts/sign-in.mjs')},bridge:{name,profileDir:path.join(dir,'profiles',name),port:syntheticPort++,offscreen:true,driveBlocked:false,contextIds:['ctx-work']},primary:'portal',sites:{portal:{signInUrl:'https://portal.example.invalid/login',identity:{kind:'generic',url:'https://portal.example.invalid/settings',expected:{marker:'Avery Example'}}}},permissions:[]};}
@@ -10,13 +10,13 @@ export function config(t){const dir=temp(t),a=account(dir),file=path.join(dir,'a
 export const observed={state:'ready',identity:{marker:'Avery Example'}};
 export function layer(t){
   const dir=temp(t),root=path.join(dir,'browser'),file=path.join(root,'accounts.json'),calls=[];
-  const deps={root,target:platform(),shared:async()=>[],status:async()=>({daemonVersion:pins.opencli.version,profiles:[]}),execute:async(bin,args)=>{
+  const chrome=path.join(dir,'Google Chrome');fs.writeFileSync(chrome,'fake Chrome',{mode:0o700});
+  const deps={root,target:platform(),chrome,shared:async()=>[],status:async()=>({daemonVersion:pins.opencli.version,profiles:[]}),execute:async(bin,args)=>{
     calls.push({bin,args});if(bin==='npm'){const prefix=args[args.indexOf('--prefix')+1];fs.mkdirSync(path.join(prefix,'node_modules/.bin'),{recursive:true});fs.writeFileSync(path.join(prefix,'node_modules/.bin/opencli'),'fake CLI');return {stdout:''};}
     if(args.includes('doctor'))throw Error('Doctor must not call stock doctor');
-    return {stdout:bin.endsWith('opencli')?pins.opencli.version:`Google Chrome for Testing ${pins.chrome.version}`};
+    return {stdout:bin.endsWith('opencli')?pins.opencli.version:'Google Chrome 158.0.8127.88'};
   },download:async(url,dest,hash)=>{calls.push({url,hash});fs.writeFileSync(dest,'fake verified archive');},extract:async(zip,dest)=>{
-    fs.mkdirSync(dest,{recursive:true});if(zip.endsWith('extension.zip'))fs.writeFileSync(path.join(dest,'manifest.json'),JSON.stringify({version:pins.extension.version}));
-    else{const bin=binary(path.dirname(zip),platform());fs.mkdirSync(path.dirname(bin),{recursive:true});fs.writeFileSync(bin,'fake Chrome');}
+    fs.mkdirSync(dest,{recursive:true});fs.writeFileSync(path.join(dest,'manifest.json'),JSON.stringify({version:pins.extension.version}));
   }};
   const source=path.join(dir,'input.json');writeNew(source,{version:1,accounts:{work:account(dir)}});
   return {dir,root,file,source,calls,deps};

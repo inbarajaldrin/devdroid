@@ -25,11 +25,15 @@ and [Google Workspace guide](skills/sign-in/references/google.md) explain these 
 
 ## Technical details
 
-Requires Node 22+ on macOS arm64/x64 or Linux x64. Keep logins on a private
-machine; remote access uses SSH. Some native sign-in dialogs require a laptop.
-The browser profile and account data default to `~/.devdroid/browser`.
+Requires Node 22+ and Google Chrome on macOS arm64/x64 or Linux x64. Every
+login runs in the installed Google Chrome with its own profile; setup tells you
+how to install Chrome if it is missing. Keep logins on a private machine;
+remote access uses SSH. Some native sign-in dialogs require a laptop. The
+browser profiles and account data default to `~/.devdroid/browser`.
 
-The verified installation pins OpenCLI 2.0.2, Chrome for Testing 149.0.7827.22
-and the official extension 1.0.26. gws 0.22.5 installs the first time
-you use Google Workspace access.
+The verified installation pins OpenCLI 2.0.2 and the official extension
+1.0.26, which is loaded into Chrome each time a login's browser starts. Chrome
+updates itself; if an update stops the extension from loading, sign-in says so
+instead of opening the site. gws 0.22.5 installs the first time you use Google
+Workspace access.
 License information is in [LICENSE](LICENSE) and [NOTICE](NOTICE).

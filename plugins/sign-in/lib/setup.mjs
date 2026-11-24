@@ -33,7 +33,20 @@ export function verifyRuntime(root = ROOT) {
   }
   return expected;
 }
-const components = () => ['opencli', `chrome/${pins.chrome.version}`, `opencli-extension/${pins.extension.version}`, 'runtime'];
+const components = () => ['opencli', `opencli-extension/${pins.extension.version}`, 'runtime'];
+// Installs from before regular Chrome also recorded a downloaded Chrome for Testing. That copy is no longer
+// used: its pin and receipt entry are set aside here, and its folder is left on disk untouched.
+export function currentReceipt(receipt) {
+  if (!receipt?.pins?.chrome) return receipt;
+  const { chrome, ...rest } = receipt.pins;
+  return { ...receipt, pins: rest, files: Object.fromEntries(Object.entries(receipt.files || {}).filter(([item]) => !item.startsWith('chrome/'))) };
+}
+// Google Chrome updates itself, so its version is reported, never pinned.
+export async function chromeVersion(execute = run, chrome = binary()) {
+  const version = (await execute(chrome, ['--version'])).stdout.trim();
+  insist(/Google Chrome \d+\./.test(version), 'CHROME_VERSION', `${chrome} is not Google Chrome (${version || 'no version'})`);
+  return version;
+}
 export async function download(url, dest, hash, algorithm = 'sha256', encoding = 'hex', fetcher = fetch) {
   const response = await fetcher(url, { signal: AbortSignal.timeout(300000) });
   insist(response.ok, 'DOWNLOAD_FAILED', `Download failed (${response.status}): ${url}`);
@@ -53,9 +66,10 @@ function dependencyLock() {
   for (const [name, entry] of Object.entries(lock.packages)) if (name) insist(entry.integrity && entry.resolved?.startsWith('https://registry.npmjs.org/'), 'LOCK_MISMATCH', 'Every npm dependency must have registry URL and integrity');
 }
 export async function setup(accountsFile, accountsFrom, dependencies = {}) {
-  const d = { execute: run, download, extract, root: HOME, target: platform(), ...dependencies };
+  const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, ...dependencies };
   insist(Number(process.versions.node.split('.')[0]) >= 22, 'NODE_VERSION', 'Node 22 or newer is required');
   verifyRuntime(); dependencyLock();
+  const chrome = d.chrome || binary();
   // Validate every supplied input before staging or installing anything.
   const imported = accountsFrom ? validate(read(path.resolve(accountsFrom))) : null;
   insist(!imported||!Object.keys(imported.rulings||{}).length&&Object.values(imported.accounts).every(a=>!a.google&&!a.permissions.length),'SETUP_AUTHORIZATION_IMPORT','Setup cannot import authorization, grants, Production attestations or rulings; use human steps');
@@ -81,9 +95,6 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       const cliDir = path.join(stage, 'opencli'); privateDir(cliDir);
       for (const name of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(ROOT, 'browser', name), path.join(cliDir, name));
       await d.execute('npm', ['ci', '--prefix', cliDir, '--ignore-scripts', '--no-audit', '--no-fund'], { timeout: 300000 });
-      const zip = path.join(stage, 'chrome.zip');
-      await d.download(`https://storage.googleapis.com/chrome-for-testing-public/${pins.chrome.version}/${d.target}/chrome-${d.target}.zip`, zip, pins.chrome.md5[d.target], 'md5', 'base64');
-      await d.extract(zip, path.join(stage, 'chrome', pins.chrome.version)); fs.unlinkSync(zip);
       const extZip = path.join(stage, 'extension.zip'), extDir = path.join(stage, 'opencli-extension', pins.extension.version);
       await d.download(pins.extension.url, extZip, pins.extension.sha256);
       await d.extract(extZip, extDir); fs.unlinkSync(extZip);
@@ -92,8 +103,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       if(fs.existsSync(existingExtension))verifyFiles(existingExtension,fileHashes(extDir));
       const version = (await d.execute(path.join(cliDir, 'node_modules/.bin/opencli'), ['--version'])).stdout.trim();
       insist(version === pins.opencli.version, 'OPENCLI_VERSION', 'Wrong installed OpenCLI version');
-      const chromeVersion = (await d.execute(binary(stage, d.target), ['--version'])).stdout.trim();
-      insist(chromeVersion.includes(pins.chrome.version), 'CHROME_VERSION', 'Wrong Chrome for Testing version');
+      const browser = await chromeVersion(d.execute, chrome);
       const runtime = path.join(stage, 'runtime'); privateDir(runtime);
       for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
       for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE']) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
@@ -119,15 +129,16 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
         writeNew(receiptFile, receipt);
       };
       if (imported) await locked(accountsFile, publish); else publish();
-      return { installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins };
+      return { installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }
 // A newer plugin replaces only the installed runtime folder, after verifying it; the pinned browser, OpenCLI,
 // extension, accounts and profiles are never touched. The previous runtime is kept beside it.
 async function upgradeRuntime(d, receiptFile) {
-  const receipt = read(receiptFile);
+  const recorded = read(receiptFile), receipt = currentReceipt(recorded);
   insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no upgrade was attempted');
+  if (receipt !== recorded) atomicJSON(receiptFile, receipt);
   const installed = path.join(d.root, 'runtime');
   const source = JSON.stringify(read(path.join(ROOT, 'browser/runtime.sha256.json')));
   let current = null;
@@ -150,7 +161,7 @@ async function upgradeRuntime(d, receiptFile) {
   });
 }
 export async function doctor(accountsFile, dependencies = {}) {
-  const d = { root: HOME, execute: run, connectivity: true, status:daemonStatus, shared:sharedUsers, ...dependencies }, checks = [];
+  const d = { root: HOME, execute: run, connectivity: true, status:daemonStatus, shared:sharedUsers, chrome: null, ...dependencies }, checks = [];
   const examine = async (name, work) => {
     try { checks.push({ name, ok: true, detail: await work() }); return true; }
     catch (e) { checks.push({ name, ok: false, code: e.code || 'CHECK_FAILED', error: e.message }); return false; }
@@ -160,9 +171,9 @@ export async function doctor(accountsFile, dependencies = {}) {
   await examine('google-workspace', async () => (await import('./google.mjs')).doctorGoogle(d.root));
   await examine('private-holder',async()=>{const others=await d.shared();insist(!others.length,'SHARED_HOST','Other human users can reach localhost DevTools; do not hold accounts here');return 'No other local human accounts found; private-machine ownership must also be confirmed';});
   const installedOK = await examine('installed-files', () => {
-    const receipt = read(path.join(d.root, 'install.json'));
+    const receipt = currentReceipt(read(path.join(d.root, 'install.json')));
     insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no repair was attempted');
-    insist(receipt.files && JSON.stringify(Object.keys(receipt.files).sort()) === JSON.stringify(components().sort()) && components().every(item => Object.keys(receipt.files[item]).length > 0), 'INSTALL_RECEIPT', 'Installation receipt must cover all four components');
+    insist(receipt.files && JSON.stringify(Object.keys(receipt.files).sort()) === JSON.stringify(components().sort()) && components().every(item => Object.keys(receipt.files[item]).length > 0), 'INSTALL_RECEIPT', 'Installation receipt must cover all three components');
     for (const [item, hashes] of Object.entries(receipt.files)) verifyFiles(path.join(d.root, item), hashes);
     for (const [file, hash] of Object.entries(verifyRuntime())) checksum(fs.readFileSync(path.join(d.root, 'runtime', file)), hash);
     return { platform: receipt.platform, components: Object.keys(receipt.files) };
@@ -180,10 +191,7 @@ export async function doctor(accountsFile, dependencies = {}) {
     const version = read(path.join(d.root, 'opencli-extension', pins.extension.version, 'manifest.json')).version;
     insist(version === pins.extension.version, 'EXTENSION_VERSION', `Found ${version}`); return version;
   });
-  await examine('chrome-version', async () => {
-    const version = (await d.execute(binary(d.root), ['--version'])).stdout.trim();
-    insist(version.includes(pins.chrome.version), 'CHROME_VERSION', `Found ${version}`); return version;
-  });
+  await examine('chrome-version', async () => chromeVersion(d.execute, d.chrome || binary()));
   if (d.connectivity) await examine('daemon-status', async () => {
     const report=await d.status();
     insist(report?.daemonVersion===pins.opencli.version,'DAEMON_CONFLICT','Matching daemon is not running; doctor does not start or replace it');

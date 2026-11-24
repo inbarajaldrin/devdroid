@@ -17,8 +17,17 @@ node <plugin>/scripts/sign-in.mjs overview
 node <plugin>/scripts/sign-in.mjs doctor
 ```
 
-Node 22+ and the browser's OS libraries are required. Supported systems are
-macOS arm64/x64 and Linux x64. Use a private machine. Other local people can
+Node 22+ and Google Chrome are required. Supported systems are macOS arm64/x64
+(Chrome in Applications) and Linux x64 (`google-chrome-stable` or
+`google-chrome` on the PATH; `SIGN_IN_CHROME` names another Chrome).
+Each login runs in that Chrome with its own profile. Chrome updates itself, so
+its version is reported, not pinned; the OpenCLI extension is loaded over
+Chrome's DevTools pipe each time a login's browser starts. When a Chrome update
+stops the extension from loading or running, startup refuses with
+`EXTENSION_LOAD_FAILED` or `EXTENSION_NOT_RUNNING` and names the Chrome version.
+Profiles made by the earlier Chrome for Testing open in Google Chrome, but
+Chrome for Testing kept saved sign-ins under Chromium's keychain entry, which
+Google Chrome does not read; such a login may need one fresh sign-in. Use a private machine. Other local people can
 reach a browser's loopback control port; a private directory alone does not
 isolate it. Configure private network access and SSH before using a remote holder.
 
@@ -27,8 +36,9 @@ question at a time. Save the person's answers and reuse them. Setup choices do
 not grant permission to change website data. `ruling KEY` changes or removes a
 saved answer. The [Google Workspace guide](google.md) covers that feature and its consent rules.
 
-Setup verifies downloads, pinned dependency integrity and runtime checksums
-before installation. An identical installed extension is reused; changed bytes
+Setup finds the installed Chrome (it never downloads one) and verifies
+downloads, pinned dependency integrity and runtime checksums before
+installation. An identical installed extension is reused; changed bytes
 refuse replacement. Runtime upgrades keep the previous runtime folder and preserve
 accounts and profiles. Setup never starts a browser or daemon. Doctor checks
 integrity before executing installed binaries, then reports daemon and bridge
