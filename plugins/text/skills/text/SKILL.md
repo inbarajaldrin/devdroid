@@ -37,7 +37,7 @@ and check again. Inspect unclear acceptance first. Preserve the user’s changes
 After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; if it was handled another way, close it with failure-discard and the reason. Never ask the user to resend or discard.
 
 Setup is a short conversation, one question at a time with a recommendation: one number
-or two (prefer two); with two, which account sends as the agent, which one the user reads, and which number other people know them by (saved as `othersAccount`; messages to other people go from it unless the user names the other number or the person only knows that one) (saved as that engine's
+or two (prefer two); with two, which account sends as the agent, which one the user reads, and the user's own number (saved as `othersAccount`; the first time an agent messages a person, the user is asked which number speaks to them, and the answer is saved) (saved as that engine's
 `ownerChat`; every group an agent creates includes it, so nothing lands in a group only the agent's number can see, and listens to that agent unless the request says `listen:false`); where to reach the user; where devdroid's own notices and approvals go (recommend a
 private group made with `group-create`, saved as `noticeChat`, so nothing lands in the user's own chat; made by the agent doing this setup, it listens to that agent, which hears of every held message and fixes it without being asked; offer it the /usage and /list commands, set up as the operations reference says); which chats and wake words; whether and how
 to speak to other people; which machines and accounts to link. On Linux, ask whether

@@ -83,16 +83,11 @@ async function main(argv = process.argv.slice(2)) {
       parsed.account=parsed.payload.account;directory = runtimeDirectory(base, parsed.account, installedDirectory);
     }
   }
-  let routed = null;
-  if (!argv.includes('--account') && !process.env.TEXT_ACCOUNT && argv[0] !== 'request') {
-    const choice = othersAccount(parsed.payload, config, directory, base, installedDirectory);
-    if (choice) { routed = choice; parsed.account = choice.account; directory = choice.directory; }
-  }
+  if (!argv.includes('--account') && !process.env.TEXT_ACCOUNT && argv[0] !== 'request') twoNumbers(parsed.payload, config, directory, base, installedDirectory);
   if (parsed.account !== 'main') parsed.payload.account = parsed.account;
   const via = parsed.via;
   // Responses and local rule edits always enter the engine that owns the agent.
   const result = via ? await remote(via, parsed.payload) : await request(path.join(directory, 'engine.sock'), parsed.payload);
-  if (routed && result.ok) result.account = routed.account;
   // Removing a group's members needs its admin; when that is the owner's other number, use it.
   if (!result.ok && result.code === 'NOT_GROUP_ADMIN' && !via && !argv.includes('--account') && !process.env.TEXT_ACCOUNT) {
     for (const other of ['main', config.othersAccount].filter(a => a && a !== parsed.account)) {
@@ -106,26 +101,18 @@ async function main(argv = process.argv.slice(2)) {
   if (parsed.payload.cmd === 'agents' && result.ok) console.log(result.text); else console.log(JSON.stringify(result));
   if (!result.ok) process.exitCode = 1;
 }
-// With two numbers, messages to other people go from the number they know (config.othersAccount),
-// and the agent's own number keeps texting the owner. A chat this engine has a rule for, a reply to a
-// received message, or a recipient the other account has never seen stays on this account.
-function othersAccount(payload, config, directory, base, installedDirectory) {
+// With two numbers, the engine asks the owner the first time an agent messages a person which number
+// speaks to them, and saves the answer. A name only the other number knows is resolved here to its chat.
+function twoNumbers(payload, config, directory, base, installedDirectory) {
   const other = config.othersAccount;
-  if (payload.cmd !== 'send' || !other || other === (config.account || 'main') || payload.replyTo) return null;
+  if (payload.cmd !== 'send' || !other || other === (config.account || 'main') || payload.replyTo) return;
+  payload.chooseNumber = true;
   const chat = String(payload.chat || '');
-  if (!chat || chat === 'me' || chat === config.ownerChat || chat === config.noticeChat || chat === config.userChat) return null;
-  const rules = read(path.join(directory, 'rules.json'), { rules: [] });
-  // A chat given by name ("AgentOS test") counts as the chat it names on this account.
-  const mine = read(path.join(directory, 'contacts.json'), {});
-  const named = chat.includes('@') ? [chat] : Object.keys(mine).filter(id => String(mine[id]).toLowerCase() === chat.toLowerCase());
-  if ((rules.rules || []).some(rule => named.includes(rule.chat) || String(rule.label || '').toLowerCase() === chat.toLowerCase())) return null;
-  if (named.some(id => id === config.ownerChat || id === config.noticeChat || id === config.userChat)) return null;
-  const otherDirectory = runtimeDirectory(base, other, installedDirectory);
-  const known = read(path.join(otherDirectory, 'contacts.json'), {});
-  const bare = value => String(value).split('@')[0].split(':')[0];
-  const seen = Object.keys(known).some(id => id === chat || bare(id) === bare(chat)) ||
-    (!chat.includes('@') && Object.values(known).some(name => String(name).toLowerCase() === chat.toLowerCase()));
-  return seen ? { account: other, directory: otherDirectory } : null;
+  if (!chat || chat === 'me' || chat.includes('@')) return;
+  const named = (contacts) => Object.keys(contacts).filter(id => String(contacts[id]).toLowerCase() === chat.toLowerCase());
+  if (named(read(path.join(directory, 'contacts.json'), {})).length) return;
+  const theirs = named(read(path.join(runtimeDirectory(base, other, installedDirectory), 'contacts.json'), {}));
+  if (theirs.length === 1) payload.chat = theirs[0];
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'CLIENT_FAILED', error: e.message })); process.exitCode = 1; });
 function responseFromStdin(payload,text){

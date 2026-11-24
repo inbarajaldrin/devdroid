@@ -45,7 +45,7 @@ sharp; video/GIF conversion needs ffmpeg. MIME matching is case insensitive. SSH
 transfers bytes and all options. Audio/stickers get a separate text message. Both
 message IDs must receive a server acknowledgement. A partial publication is uncertain.
 
-`--account second` selects `<TEXT_HOME>/accounts/second`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the number other people know: `send` to anyone but the owner goes from it automatically, unless `--account` is given, the chat has a rule on the agent account, the message replies to one received on the agent number, or that account has never seen the recipient. The receipt names the sending account.
+`--account second` selects `<TEXT_HOME>/accounts/second`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the owner's own number. The first time an agent's `send` (or a JSON send with `chooseNumber:true`) goes to a person, the owner is asked which number speaks to them (`agent ID` or `own ID`, or a window at the screen), noting a number that has never talked to them; the message waits and the answer is saved in the rules as `speakers` (`{"person@lid":"ACCOUNT"}`), changed like any rule. `--account`, a chat with a rule on the agent account, the owner's own chats and a reply to a received message are never asked about. The receipt names the sending account.
 The installed account copy selects itself without nesting accounts twice. `--via HOST`
 uses the same JSON entrance over SSH. Normally an agent calls its local owning engine;
 `linkedVia` delegates only the WhatsApp transport. `index`, `find`, `resolve`, `members`
@@ -96,6 +96,7 @@ Only a genuine owner message arriving through WhatsApp in `ownerChat` releases w
 - `confirm ID` approves those exact rule changes once.
 - `reply ID`, or quote a listening notice and say `reply`, requests an answer.
 - `allow ID`, `ask ID` or `deny ID` saves an unanswered help permission choice.
+- `agent ID` or `own ID` chooses which number speaks to a person, and sends what waited.
 
 A first shared `/help` asks privately which permission to save; duplicate requests
 reuse the pending question. `allow` authorizes the redacted explanation now and later;

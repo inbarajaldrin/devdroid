@@ -21,7 +21,7 @@ const briefingKey = target => digest([target.agent, target.host, target.id || ta
 const ACCESS={'danger-full-access':'full access to this computer','workspace-write':'write access to its own folder','read-only':'read-only access','bypassPermissions':'full access to this computer','default':'access that asks before acting'};
 const accessWords=p=>ACCESS[p?.sandbox||p?.permissionMode]||'no saved access choice';
 const homeStoreKey=target=>createHash('sha256').update(JSON.stringify([target.host,target.agent,target.kind,target.kind==='home'?target.cwd:target.id,...(target.homeKey?[target.homeKey]:[])])).digest('hex');
-function describeRuleChanges(changes,permissions,names){
+function describeRuleChanges(changes,permissions,names,speakers={}){
   const agent=target=>target?names[target.id||target.homeKey]||target.id||target.homeKey:'nobody';
   const words=value=>value===undefined||value===null||value===''?'nothing':Array.isArray(value)?value.join(', ')||'nothing':typeof value==='object'?JSON.stringify(value):String(value);
   const wake=rule=>{const t=rule?.triggers||{};return [...(t.keywords||[]),...(t.mention?['a mention']:[]),...(t.every?['every message']:[]),...(t.ownerEvery?['every message from you']:[])].join(', ')||'swipe-replies only';};
@@ -52,6 +52,10 @@ function describeRuleChanges(changes,permissions,names){
       lines.push(`${name}: ${field} changes from ${words(before[field])} to ${words(after[field])}.`);}
   }
   if(digest(permissions.before)!==digest(permissions.after))lines.push(`Permissions change from ${words(permissions.before)} to ${words(permissions.after)}.`);
+  for(const chat of new Set([...Object.keys(speakers.before||{}),...Object.keys(speakers.after||{})])){
+    const was=speakers.before?.[chat],now=speakers.after?.[chat];
+    if(was!==now)lines.push(now?`Messages to ${chat} go from the ${now} number${was?` instead of the ${was} number`:''}.`:`Messages to ${chat}: which number speaks is asked again.`);
+  }
   return lines.join('\n');
 }
 const fullAccess = target => target?.permissions?.sandbox === 'danger-full-access' || target?.permissions?.permissionMode === 'bypassPermissions';
@@ -73,8 +77,10 @@ const inputRefusal=e=>requestRefusal(e)&&!e.code.startsWith('INVALID_');
 const BEFORE_SEND = ['CHAT_RECONFIRM_REQUIRED', 'RULE_CHANGED'];
 class Engine {
   #relay;
-  constructor({ config, rulesFile, stateFile, wa, ask, runScript, forward, screen, now = Date.now }) {
+  constructor({ config, rulesFile, stateFile, wa, ask, runScript, forward, screen, reachAccount, now = Date.now }) {
     this.screen = screen || null; this.windows = [];
+    // Another account's engine on this machine, reached through its socket.
+    this.reachAccount = reachAccount || ((account, req) => require('./client.cjs').request(path.join(this.accountDirectory(account), 'engine.sock'), req));
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
@@ -405,14 +411,14 @@ class Engine {
           const t=c.after.target,name=c.after.label||'This chat',level=ACCESS[t.permissions?.sandbox||t.permissions?.permissionMode];
           return t.kind==='home'?`${name} has other people in it. Its agent is a fresh agent with ${level||'access set by its saved choice'}.`:`${name} has other people in it, and it goes to your existing session, which can have full access and holds your private work. A fresh agent with its own role keeps that work out of reach.`;
         }).map(line=>'\n\n'+line).join('');
-        const names=await this.agentNames(changes);
-        if(this.config.confirmRuleChanges===false || digest(before.permissions)===digest(bundle.permissions)&&await this.onlyOwnerChats(changes)){
+        const names=await this.agentNames(changes),speakers={before:before.speakers,after:bundle.speakers};
+        if(this.config.confirmRuleChanges===false || digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes)){
           const id=randomUUID(),proposal=this.state.proposals[id]={id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};this.save();
           await this.applyRules(proposal,'saved-owner-choice');
-          await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names)+risk);
+          await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk);
           return {ok:true,applied:true,proposalId:id};
         }
-        return this.propose('rules', { bundle, base: digest(before) }, describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names)+risk, 'confirm');
+        return this.propose('rules', { bundle, base: digest(before) }, describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk, 'confirm');
       }
       case 'announce': {
         const rule = this.rules().rules.find(r => r.chat === req.chat);
@@ -490,6 +496,7 @@ class Engine {
         req.chat = resolved; // A held operation retains the confirmed address, never a name that can resolve differently later.
         const aliases = this.wa.aliases ? await this.wa.aliases(resolved) : [];
         const chat = this.canonical(resolved, aliases), rule = this.rules().rules.find(r => r.chat === chat);
+        if (req.chooseNumber) { const routed = await this.chooseNumber(chat, aliases, rule, req); if (routed) return routed; }
         const guardedDMs = this.rules().rules.some(r => !r.chat.endsWith('@g.us') && ['draft','listen','tell-me'].includes(r.answerMode));
         insist(rule || chat === this.config.ownerChat || chat.endsWith('@g.us') || !guardedDMs || aliases.length > 1, 'ALIASES_UNRESOLVED', 'Resolve phone/LID aliases before sending; a protected contact may use this address');
         const personal = chat === this.config.ownerChat;
@@ -747,7 +754,7 @@ class Engine {
     insist(preview.length < 60000, 'PROPOSAL_TOO_LARGE', 'Split this change so the full confirmation fits in one message');
     insist(Object.values(this.state.proposals).filter(p => p.status === 'held' || p.pending?.length).length < 100, 'PROPOSAL_CAPACITY', 'Resolve existing proposals or pending peer updates first');
     const id = randomUUID(); this.state.proposals[id] = { id, type, data, status: 'held', ts: this.now() }; this.save();
-    const choices = type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
+    const choices = type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : type === 'number' ? [["Don't send", 'discard'], ["Agent's number", 'agent'], ['Your number', 'own']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
     const where = await this.offer(this.state.proposals[id], preview, choices, () => this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id));
     return { ok: true, proposalId: id, held: true, asking: where };
   }
@@ -783,11 +790,11 @@ class Engine {
     return { ok: true, draftId: id, held: true, asking: where };
   }
   async control(m) {
-    const command = String(m.text || '').trim().match(/^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny)(?:\s+([a-f0-9-]+))?$/i);
+    const command = String(m.text || '').trim().match(/^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny|agent|own)(?:\s+([a-f0-9-]+))?$/i);
     if (!command || !this.ownerSpace(m.chat) || !isOwner(m, this.config)) return null;
     if(command[2] && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(command[2]) && ![this.state.drafts,this.state.proposals,this.state.failures,this.state.deliveries].some(items=>items[command[2]]))return null;
     const said = command[1].toLowerCase(), plainApproval = ['approve','approved','yes','ok','okay'].includes(said), verb = plainApproval ? 'confirm' : said, id = command[2] || this.state.sent[m.quotedId]?.approvalId;
-    if (plainApproval && !this.state.proposals[id]) return null;
+    if (plainApproval && !this.state.proposals[id] || ['agent','own'].includes(said) && this.state.proposals[id]?.type !== 'number') return null;
     if (!id) {
       if (indexedRoute(this.state.sent[m.quotedId],this.config) || m.quotedOwn && (parseStamp(m.quotedText) || legacyRoute(m.quotedText, this.config))) return null;
       if(m.quotedId || this.config.host!==this.config.homeHost)return this.forwardControl(m);
@@ -850,6 +857,16 @@ class Engine {
       if (draft.confirmWords) this.state.approvedWords[digest(draft.message.trim())] = this.now();
       draft.status = 'sent'; if (draft.deliveryId) this.state.deliveries[draft.deliveryId].responseReceipt = result;
       if (draft.mediaRef) fs.rmSync(draft.mediaRef, { force: true }); this.save(); return result;
+    }
+    if (proposal.type === 'number') {
+      insist(['agent','own'].includes(verb), 'CONFIRM_REQUIRED', 'Say agent or own to choose which number speaks to this person');
+      const { chat, requests } = proposal.data, account = verb === 'agent' ? this.config.account || 'main' : this.config.othersAccount;
+      const bundle = this.rules(); bundle.speakers = { ...bundle.speakers, [chat]: account };
+      proposal.type = 'rules'; proposal.data = { base: digest(this.rules()), bundle, requests };
+      await this.applyRules(proposal, approvalId);
+      const results = [];
+      for (const req of requests) results.push(await this.request(req).catch(e => ({ ok: false, code: e.code, error: e.message, held: e.held, failureId: e.failureId })));
+      return results.length === 1 ? results[0] : { ok: results.every(r => r.ok), results };
     }
     if (proposal.type === 'rules') {
       insist(verb === 'confirm', 'CONFIRM_REQUIRED', 'Say confirm to approve these exact rule changes'); return this.applyRules(proposal, approvalId);
@@ -979,6 +996,36 @@ class Engine {
     if (key.fromMe) { insist(this.wa.react, 'UNSUPPORTED', 'This transport cannot react'); return this.wa.react(key, '✅'); }
     insist(this.wa.markRead, 'UNSUPPORTED', 'This transport cannot send read ticks');
     return this.wa.markRead({ ...key, fromMe: false });
+  }
+  accountDirectory(account) {
+    const own = path.dirname(this.stateFile), base = /\/accounts\/[^/]+$/.test(own) ? path.dirname(path.dirname(own)) : own;
+    return require('./account.cjs').accountDirectory(base, account);
+  }
+  // With two numbers, the owner chooses once per person which number speaks to them; the choice is saved in the
+  // rules (speakers) and changed like any rule. The owner's own chats, chats with a rule here, and replies stay here.
+  async chooseNumber(chat, aliases, rule, req) {
+    const mine = this.config.account || 'main', other = this.config.othersAccount;
+    if (!other || other === mine || req.replyTo || rule || this.ownerSpace(chat) || [this.config.userChat, ...(this.config.owners || [])].includes(chat)) return null;
+    const speakers = this.rules().speakers || {}, saved = [chat, ...(aliases || [])].map(j => speakers[j]).find(Boolean);
+    if (saved) return saved === mine ? null : this.viaAccount(saved, { ...req, chat });
+    const asking = Object.values(this.state.proposals).find(p => p.type === 'number' && p.status === 'held' && p.data.chat === chat);
+    if (asking) { asking.data.requests.push({ ...req, chat }); this.save(); return { ok: true, held: true, proposalId: asking.id }; }
+    const name = read(path.join(this.accountDirectory(mine), 'contacts.json'), {})[chat] || read(path.join(this.accountDirectory(other), 'contacts.json'), {})[chat] || chat;
+    const strangers = [[mine, "The agent's number"], [other, 'Your number']].filter(([account]) => !this.talkedWith(account, chat)).map(([, who]) => who + ' has never talked to them.');
+    const preview = 'Which number should speak to ' + name + '? An agent wants to send:\n' + (String(req.message || '').trim() || '[an attachment]') +
+      (strangers.length ? '\n\n' + strangers.join(' ') : '') + "\nThe choice is saved for them; you can change it later.";
+    return this.propose('number', { chat, requests: [{ ...req, chat }] }, preview, "agent (the agent's number) or own (your number)");
+  }
+  talkedWith(account, chat) {
+    const dir = this.accountDirectory(account), number = j => String(j || '').split('@')[0].split(':')[0], who = number(chat);
+    const contacts = read(path.join(dir, 'contacts.json'), {}), state = account === (this.config.account || 'main') ? this.state : read(path.join(dir, 'state.json'), {});
+    return Object.keys(contacts).some(id => number(id) === who) ||
+      [...Object.values(state.inbound || {}).map(i => i.message?.chat), ...Object.values(state.sent || {}).map(s => s.chat)].some(c => c && number(c) === who);
+  }
+  async viaAccount(account, req) {
+    const result = await this.reachAccount(account, { ...req, chooseNumber: undefined, account: account === 'main' ? undefined : account });
+    if (!result.ok) { const e = new Refusal(result.code || 'ACCOUNT_FAILED', result.error || 'The ' + account + ' number refused the message'); Object.assign(e, { held: result.held === true, failureId: result.failureId, notDelivered: result.notDelivered === true }); throw e; }
+    return { ...result, account };
   }
   async notice(m, message) {
     await this.post(this.noticeChat(), this.config.aiPrefix + message, null);

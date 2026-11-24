@@ -108,6 +108,7 @@ A bundle may also contain `permissions`, keyed by exact chat, for example:
 {"version":1,"rules":[],"permissions":{"project@g.us":{"help":"allow","send":"ask"}}}
 ~~~
 
+With two numbers, `speakers` maps an exact chat to the account that speaks to it, as the owner chose.
 Each help/send choice is allow, ask or deny. Missing choices are asked once; ask is
 itself a saved choice. A rules-set diff includes permission changes. Widening authority
 requires one genuine owner confirmation per change, and never releases a draft.

@@ -17,6 +17,8 @@ function validate(bundle) {
     insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && permissions && typeof permissions==='object','INVALID_PERMISSION','Permission needs an exact chat');
     for(const [kind,choice] of Object.entries(permissions))insist(['help','send'].includes(kind)&&['allow','ask','deny'].includes(choice),'INVALID_PERMISSION','Save allow, ask or deny for help/send');
   }
+  // With two numbers, the number the owner chose to speak to each person, by exact chat.
+  for(const [chat,account] of Object.entries(bundle.speakers || {}))insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(account),'INVALID_SPEAKER','speakers maps an exact chat to an account name');
   for (const r of bundle.rules) {
     insist(typeof r.chat === 'string' && /@(g\.us|s\.whatsapp\.net|lid)$/.test(r.chat) && !chats.has(r.chat), 'INVALID_RULE', 'Each chat must have one rule with an exact JID');
     chats.add(r.chat);
