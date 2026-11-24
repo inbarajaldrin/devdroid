@@ -163,12 +163,18 @@ On a mismatch, stop and involve the person rather than silently re-recording.
 Drive passes any OpenCLI `browser` command through to the login's task session:
 `drive LOGIN -- browser --session TASK COMMAND …` (see `opencli browser --help` for
 what it offers). Only `--session` and `--window background` come before the command;
-profiles cannot be changed. Held back, because they reach past the page or its
-protections: `eval` (use `run`), `network`, `bind`, `unbind`, `chrome` and `dialog`.
+profiles cannot be changed. Held back, because they reach the person's everyday
+Chrome rather than the login's browser: `bind`, `unbind` and `chrome`.
 `run FILE` runs your own JavaScript in the page: the file's body may `await` and
 `return` a value, which comes back as untrusted data. Use it for anything the
-commands do not cover. Every script is logged with its page and mode in
-`drive-scripts.log` in the browser folder, so the person can review what ran.
+commands do not cover. `eval 'ONE LINE'` does the same for one line (an expression
+returns its value). Both run under the page guards, and every script is logged with
+its page and mode in `drive-scripts.log` in the browser folder, so the person can
+review what ran. `dialog accept|dismiss` answers an alert, confirm or prompt; it
+changes the page, so it needs the grant. `network` reads the captured requests and
+responses (`--follow` never ends and refuses). Login tokens, cookies, authorization
+headers and passwords are blanked in everything drive shows, network capture and
+script results included.
 
 Some older sites keep the person signed in only inside the page where they signed
 in, so a fresh tab always looks signed out. Use the session name `signin` to work in
@@ -182,14 +188,14 @@ The page must stay on the login's HTTPS site and be signed in, checked before an
 after every command; Google Console and Google sign-in pages refuse. `open` refuses
 an address whose path names a final, legal or sign-out action.
 
-Reading, moving around and `run` need no grant. Every other command changes the page
+Reading, moving around, `run` and `eval` need no grant. Every other command changes the page
 and needs the person's standing grant for that part of the site. Ask for it with
 `grant LOGIN --site SITE --action fill --resource example.invalid/path/ --why "what you
 will do"` (`--action upload` for `upload`): a window on the person's screen shows the
 request and the reason, and only a click on Allow records it. Don't allow, or no
 answer within ten minutes, changes nothing and is not saved. A machine with no screen
 falls back to the person typing in a terminal there. Without a grant, a change refuses
-with `GRANT_REQUIRED` and prints the request; a `run` script without one runs
+with `GRANT_REQUIRED` and prints the request; a `run` or `eval` script without one runs
 read-only, and any click, submit, typing or value change it attempts is blocked in the
 page and reported.
 

@@ -192,12 +192,19 @@ test('the hand-off remembers the page where sign-in finished, never a sign-out o
   const g=await fixture(t),j=load(g.file).accounts.work.sites.music.identity;
   assert.equal((await recordIdentity(g.file,'work','music',j,{marker:'My account'},undefined,'/logout')).url,origin+'/');
 });
-test('drive passes any browser command through, holds back the ones that reach past the page, and marks changes',()=>{
+test('drive passes any browser command through, holds back the ones that reach the person\'s own Chrome, and marks changes',()=>{
   const site={identity:generic()};
   assert.equal(readCommand(['browser','--session','t','scroll','down'],site).change,null);
   assert.deepEqual(readCommand(['browser','--session','t','select','#select_arch','Computer Science'],site).change,{op:'select',action:'fill',script:undefined});
   assert.equal(readCommand(['browser','--session','t','upload','input[type=file]','/tmp/x'],site).change.action,'upload');
-  for(const op of ['eval','network','dialog'])assert.throws(()=>readCommand(['browser','--session','t',op,'x'],site),{code:'OFF_LIMITS'});
+  for(const op of ['chrome','bind','unbind'])assert.throws(()=>readCommand(['browser','--session','t',op,'x'],site),{code:'OFF_LIMITS'});
+  // Dialogs and one-line eval are changes under the grant; network capture is a read.
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','accept'],site).change,{op:'dialog',action:'fill',script:undefined});
+  assert.equal(readCommand(['browser','--session','t','network','--all'],site).change,null);
+  assert.throws(()=>readCommand(['browser','--session','t','network','--follow'],site),{code:'DRIVE_ARGS'});
+  assert.deepEqual(readCommand(['browser','--session','t','eval','document.title'],site).change,{op:'eval',action:'fill',script:'return (document.title\n);'});
+  assert.equal(readCommand(['browser','--session','t','eval','const n=document.links.length; return n'],site).change.script,'const n=document.links.length; return n');
+  for(const bad of [['eval','a\nb'],['eval','x','--frame','1'],['eval','(((']])assert.throws(()=>readCommand(['browser','--session','t',...bad],site),{code:'DRIVE_ARGS'});
   assert.throws(()=>readCommand(['browser','--session','t','open',origin+'/account/logout'],site),{code:'PERSON_ONLY'});
   assert.throws(()=>readCommand(['browser','--session','t','click','x','--prof=other'],site),{code:'DRIVE_ARGS'});
 });
@@ -220,6 +227,21 @@ test('a change needs the grant for that part of the site; a script without one r
   reply={result:null,error:null,blocked:['a final submit "Submit"']};
   await assert.rejects(go(['click','#submit']),e=>e.code==='PERSON_ONLY'&&/final submit/.test(e.message));
   const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
+});
+test('eval runs under the page guards and is logged; network capture and every result are shown without login tokens; a dialog is answered without touching the held page',async t=>{
+  const f=await fixture(t),dir=f.dir;f.a.sites.music.identity.expected={marker};const calls=[];let dialogOpen=false;
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/submit/1';
+    if(args.includes('eval')){assert.ok(!dialogOpen,'no script runs while a dialog holds the page');const js=String(args.at(-1));if(js.includes('async()=>'))return JSON.stringify({result:{title:'Submit',session_token:'abc123'},error:null,blocked:[]});if(js.includes('__signInGuard')&&js.startsWith('JSON'))return '[]';if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+    if(args.includes('network'))return [{url:origin+'/api?access_token=secret-value',requestHeaders:{Cookie:'sid=secret-value',Accept:'json'},responseBody:'{"password":"secret-value","items":[1]}'}];
+    if(args.includes('dialog')){dialogOpen=false;return {accepted:true};}return {};};
+  const go=args=>drive(f.file,'work',f.a,'music',['browser','--session','form',...args],{root:dir,check:async()=>({contextId:'verified-context'}),execute});
+  const out=await go(['eval','document.title']);assert.ok(JSON.stringify(out).includes('"mode":"read"'));assert.ok(!JSON.stringify(out).includes('abc123'));
+  assert.ok(calls.some(c=>String(c.at(-1)).includes('return (document.title')),'the line runs inside the guarded page script');
+  assert.match((await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8'),/return \(document\.title/);
+  const net=JSON.stringify(await go(['network']));assert.ok(!net.includes('secret-value'),net);assert.ok(net.includes('json')&&net.includes('items'));
+  await assert.rejects(go(['dialog','accept']),{code:'GRANT_REQUIRED'});
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow it',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  dialogOpen=true;assert.ok(JSON.stringify(await go(['dialog','accept'])).includes('"done":"dialog"'));assert.equal(dialogOpen,false);
 });
 test('a sign-in address is never kept as the check page',async t=>{
   const f=await fixture(t),i=load(f.file).accounts.work.sites.music.identity;

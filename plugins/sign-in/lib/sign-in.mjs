@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare } from './core.mjs';
+import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare,redactSecrets } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { PERSON_ONLY, arm, report, runScript } from '../browser/guard.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
@@ -271,11 +271,19 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
     return {...result,inspect,target:`localhost:${port}`,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'Configure this localhost target, inspect the sign-in target; select popup targets too. Native passkey dialogs require another supported sign-in method. The tunnel expires automatically.'};
   }catch(e){atomicJSON(stateFile,{...read(stateFile),status:'closed'});throw e;}
 }
-// Drive offers whatever the browser tool offers. Only these are held back, because they reach past the
-// login's page or the protections inside it.
-const OFF_LIMITS={eval:'use run, which keeps the protections inside the page',network:'network capture can carry sign-in tokens',bind:"it attaches the person's own tabs",unbind:"it detaches the person's own tabs",chrome:"it manages the person's own browser",dialog:"a confirmation box is the person's to answer"};
+// Drive offers whatever the browser tool offers. Only these are held back, because they reach the person's
+// everyday Chrome rather than the login's own browser.
+const OFF_LIMITS={bind:"it attaches the person's own tabs",unbind:"it detaches the person's own tabs",chrome:"it manages the person's own browser"};
 // Commands that only read or move around; anything else, including commands the tool adds later, changes the page.
-const READS=new Set(['state','extract','find','get','frames','console','screenshot','wait','scroll','hover','focus','back','open','close','tab']);
+const READS=new Set(['state','extract','find','get','frames','console','network','screenshot','wait','scroll','hover','focus','back','open','close','tab']);
+const AsyncFunction=(async()=>{}).constructor;
+// One line of JavaScript becomes a page script: an expression returns its value, statements run as written.
+export function evalScript(line){
+  insist(typeof line==='string'&&line.trim()&&!/[\r\n]/.test(line)&&line.length<=4000,'DRIVE_ARGS','eval takes one line of JavaScript (up to 4000 characters); use run for a longer script');
+  try{new AsyncFunction(`return (${line}\n);`);return `return (${line}\n);`;}catch{}
+  try{new AsyncFunction(line);}catch{throw new Refusal('DRIVE_ARGS','eval could not read that line as JavaScript');}
+  return line;
+}
 export function readCommand(args,site){
   insist(args[0]==='browser','DRIVE_ARGS','Use: browser --session TASK COMMAND …');
   let i=1,session;
@@ -293,6 +301,9 @@ export function readCommand(args,site){
   insist(!rest.some(v=>{const o=/^--([a-z-]{2,})(?:=|$)/.exec(v)?.[1];return !!o&&['profile','window','session'].some(k=>k.startsWith(o));}),'DRIVE_ARGS','Profile, window and session cannot be set inside the command');
   if(op==='open'){let url;try{url=new URL(rest[0]);}catch{}insist(rest.length===1&&url?.protocol==='https:'&&!url.username&&!url.password&&url.origin===new URL(site.identity.url).origin,'DRIVE_ARGS','open takes one HTTPS address on the signed-in site');insist(!PERSON_ONLY.test(url.pathname),'PERSON_ONLY','That address performs a final, legal or sign-out action; the person opens it');}
   let script;
+  if(op==='eval'){insist(rest.length===1,'DRIVE_ARGS','eval takes one line of JavaScript and no options');script=evalScript(rest[0]);}
+  // Network capture is read in one go; following it never ends.
+  if(op==='network')insist(!rest.some(v=>/^--f(?:o(?:l(?:l(?:o(?:w)?)?)?)?)?(?:=|$)/.test(v)),'DRIVE_ARGS','network --follow never finishes; read the capture with network');
   if(op==='run'){insist(rest.length===1&&path.isAbsolute(rest[0])&&fs.existsSync(rest[0])&&fs.statSync(rest[0]).isFile()&&fs.statSync(rest[0]).size<=256*1024,'DRIVE_ARGS','run takes one absolute path to a JavaScript file (up to 256 KB); its body runs in the page and may await and return a value');script=fs.readFileSync(rest[0],'utf8');}
   const command=['browser','--session',session,'--window','background',op,...rest];
   return Object.defineProperty(command,'change',{value:READS.has(op)?null:{op,action:op==='upload'?'upload':'fill',script}});
@@ -329,8 +340,13 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
     // The sign-in tab only exists in the browser run where the person signed in; after a restart it is blank.
     insist(!inSignInTab||opening||start.href!=='about:blank','SIGNIN_TAB_GONE','The tab where the person signed in is gone (the browser restarted); the person signs in again with open');
     if(opening){try{await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_NAVIGATION_FAILED','Task navigation failed; page payload and upstream error withheld');}location(await execute(a,[...task,'get','url'],proof.contextId));}
-    const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
-    if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
+    // An open alert, confirm or prompt holds every script on the page until it is answered, so answering one
+    // is checked by address now and by page after.
+    const answering=command.change?.op==='dialog';
+    if(!answering){
+      const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
+      if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
+    }
     if(opening)return untrusted({opened:true},'browser-navigation');
     // Pointer input needs the task's page to be its window's visible tab; selecting it takes no focus.
     await tabCare(a,(send,extension,bridge)=>bridge.selectTab(send,extension,session));
@@ -339,14 +355,14 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
       // A grant names a part of the site as host and path (arxiv.org/submit/), with or without https://.
       const place=here.host+here.pathname,granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===c.action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>here.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
       const request=`grant ${name} --site ${key} --action ${c.action} --resource ${here.host}${here.pathname.replace(/[^/]*$/,'')} --why "what you will do"`;
-      // A script without a grant still runs, read-only: the page blocks every click, submit and change.
-      insist(granted||c.op==='run','GRANT_REQUIRED',`Changing this page needs the person's standing grant. Ask for it with: ${request}. The person approves it in a window on their screen`);
+      // A script or eval without a grant still runs, read-only: the page blocks every click, submit and change.
+      insist(granted||c.op==='run'||c.op==='eval','GRANT_REQUIRED',`Changing this page needs the person's standing grant. Ask for it with: ${request}. The person approves it in a window on their screen`);
       const mode=granted?'fill':'read';
       if(c.script!==undefined)privateDir(root);fs.appendFileSync(path.join(root,'drive-scripts.log'),JSON.stringify({at:new Date().toISOString(),login:name,page:here.host+here.pathname,mode,script:c.script})+'\n',{mode:0o600});
       let outcome;
       try{
         if(c.script!==undefined)outcome=JSON.parse(await execute(a,[...task,'eval',runScript(c.script,mode)],proof.contextId));
-        else{await execute(a,[...task,'eval',arm(mode)],proof.contextId);outcome={result:await execute(a,command,proof.contextId)};}
+        else{if(!answering)await execute(a,[...task,'eval',arm(mode)],proof.contextId);outcome={result:await execute(a,command,proof.contextId)};}
       }catch(e){const why=String(e.stderr||e.message||'').replace(/\s+/g,' ').trim().slice(0,240);throw new Refusal('PAGE_ACTION_FAILED','The browser did not complete it'+(why?': '+safeMessage(why):'')+'; check the page state before trying again');}
       const after=location(await execute(a,[...task,'get','url'],proof.contextId));
       let blocked=outcome.blocked;if(!blocked){try{blocked=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));}catch{blocked=[];}}
@@ -371,9 +387,9 @@ async function driveSite(file,name,a,site,args,{root,prove,execute}){
         if(mode==='read')throw new Refusal('GRANT_REQUIRED',`The script tried to change the page (${what}); nothing it tried to change was changed. To change it, ask for the person's grant with: ${request}`);
         throw new Refusal('PERSON_ONLY',`Stopped in the page: ${what}. The person does these themselves; anything else the command did stands, so check the page state`);
       }
-      return untrusted({done:c.op,mode,page:after.pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result,...(outcome.error?{scriptError:outcome.error}:{})},'browser-action');
+      return untrusted(redactSecrets({done:c.op,mode,page:after.pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result,...(outcome.error?{scriptError:outcome.error}:{})}),'browser-action');
     }
-    return untrusted(await execute(a,command,proof.contextId),'browser-page');
+    return untrusted(redactSecrets(await execute(a,command,proof.contextId)),'browser-page');
   },180000);
 }
 export async function propose(file,name,a,site){
