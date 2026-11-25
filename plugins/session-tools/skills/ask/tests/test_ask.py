@@ -597,13 +597,15 @@ def test_revive_reopens_only_sessions_with_jobs_that_lost_their_process(tmp_path
     now_ms = int(time.time() * 1000)
     def job(sid, state, tasks, mtime=None):
         folder = tmp_path / ".claude/jobs" / sid[:8]; folder.mkdir(parents=True)
-        (folder / "state.json").write_text(json.dumps({"sessionId": sid, "state": state, "name": sid[:4]}))
-        if mtime:
-            os.utime(folder / "state.json", (mtime, mtime))
+        if state:  # a session started just before a reboot may have no state file yet
+            (folder / "state.json").write_text(json.dumps({"sessionId": sid, "state": state, "name": sid[:4]}))
         project = tmp_path / ".claude/projects/p"; project.mkdir(parents=True, exist_ok=True)
         carry = {"type": "attachment", "uuid": "c", "attachment": {"type": "session_cron_carry", "tasks": tasks}}
-        (project / (sid + ".jsonl")).write_text(json.dumps({"type": "user", "uuid": "u", "cwd": "/w"}) + "\n" +
-                                                (json.dumps(carry) + "\n" if tasks is not None else ""))
+        transcript = project / (sid + ".jsonl")
+        transcript.write_text(json.dumps({"type": "user", "uuid": "u", "cwd": "/w"}) + "\n" +
+                              (json.dumps(carry) + "\n" if tasks is not None else ""))
+        if mtime:
+            os.utime(transcript, (mtime, mtime))
     hourly = [{"id": "aa", "cron": "41 * * * *", "prompt": "hb", "createdAt": now_ms, "recurring": True}]
     job("a" * 8 + "-crashed", "blocked", hourly)                    # reboot left it without a process
     job("b" * 8 + "-stopped", "stopped", hourly)                    # stopped on purpose
@@ -612,6 +614,7 @@ def test_revive_reopens_only_sessions_with_jobs_that_lost_their_process(tmp_path
     job("e" * 8 + "-moved", "done", hourly)
     job("f" * 8 + "-running", "idle", hourly)
     job("9" * 8 + "-old", "idle", hourly, mtime=time.time() - 40 * 86400)  # not touched in 30 days
+    job("1" * 8 + "-nostate", None, hourly)                          # restarted moments before the reboot
     monkeypatch.setattr(ask, "moved_away", lambda sid: "dual-a4500" if sid.startswith("eeee") else None)
     monkeypatch.setattr(ask, "session_inbox", lambda sid: {"pid": 1} if sid.startswith("ffff") else None)
     monkeypatch.setattr(ask, "session_process_running", lambda sid: False)
@@ -621,9 +624,9 @@ def test_revive_reopens_only_sessions_with_jobs_that_lost_their_process(tmp_path
     reopened = []
     monkeypatch.setattr(ask, "reopen_session", lambda args, sid, row: reopened.append(sid) or {})
     report = ask.revive()
-    assert reopened == ["a" * 8 + "-crashed"]
-    assert report == [{"session": "a" * 8 + "-crashed", "name": "aaaa", "jobs": ["41 * * * *"], "reopened": True}]
-    assert ask.revive(dry_run=True)[0]["session"] == "a" * 8 + "-crashed"   # a dry run reopens nothing
-    assert reopened == ["a" * 8 + "-crashed"]
+    assert reopened == ["1" * 8 + "-nostate", "a" * 8 + "-crashed"]
+    assert report[1] == {"session": "a" * 8 + "-crashed", "name": "aaaa", "jobs": ["41 * * * *"], "reopened": True}
+    assert len(ask.revive(dry_run=True)) == 2                               # a dry run reopens nothing
+    assert reopened == ["1" * 8 + "-nostate", "a" * 8 + "-crashed"]
     seen = json.loads((tmp_path / ".devdroid/ask/revive-seen.json").read_text())
     assert seen["cccccccc-nojobs"]["jobs"] == 0                              # unchanged next time: not read again

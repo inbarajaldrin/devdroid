@@ -411,18 +411,25 @@ def revive(dry_run=False):
     def listed(sid):
         rows = native_roster() or []
         return any(r.get("sessionId") == sid for r in rows)
-    for state_path in sorted((Path.home() / ".claude/jobs").glob("*/state.json")):
+    # Every job folder, with or without a state file: a session started moments before a reboot may
+    # not have written one yet. The folder's name is the session id's first 8 characters.
+    for folder in sorted(p for p in (Path.home() / ".claude/jobs").iterdir() if p.is_dir()) \
+            if (Path.home() / ".claude/jobs").is_dir() else []:
         try:
-            state = json.loads(state_path.read_text())
+            state = json.loads((folder / "state.json").read_text())
         except (OSError, ValueError):
+            state = {}
+        if state.get("state") == "stopped":
             continue
         sid = state.get("sessionId")
-        if not sid or state.get("state") == "stopped" or now - state_path.stat().st_mtime > REVIVE_DAYS * 86400:
-            continue
-        transcripts = list((Path.home() / ".claude/projects").glob("*/" + sid + ".jsonl"))
+        pattern = "*/" + (sid or folder.name + "*") + ".jsonl"
+        transcripts = list((Path.home() / ".claude/projects").glob(pattern))
         if len(transcripts) != 1:
             continue
+        sid = sid or transcripts[0].stem
         stat = transcripts[0].stat()
+        if now - stat.st_mtime > REVIVE_DAYS * 86400:
+            continue
         mark = "{}:{}".format(int(stat.st_mtime), stat.st_size)
         if seen.get(sid, {}).get("mark") == mark and not seen[sid]["jobs"]:
             continue  # unchanged, nothing scheduled
