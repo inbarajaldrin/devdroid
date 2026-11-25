@@ -406,6 +406,13 @@ def revive(dry_run=False):
     except (OSError, ValueError):
         seen = {}
     report, now = [], time.time()
+    try:
+        signed_in = json.loads(subprocess.run(["claude", "auth", "status"], capture_output=True, text=True,
+                                              timeout=30).stdout).get("loggedIn")
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        signed_in = None
+    if signed_in is False:  # reopened sessions could not answer; nothing is reopened
+        return [{"error": "Claude is not signed in on this machine: run /login, then --revive again"}]
     # Claude's background service restarts a crashed session by itself while it runs, and lists it in
     # `claude agents` before the session registers again: anything listed is left to it.
     def listed(sid):

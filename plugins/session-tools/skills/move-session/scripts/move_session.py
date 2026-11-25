@@ -885,7 +885,38 @@ def remote_facts(host):
         missing.append("rsync 3.2.3+ (has {})".format(version.strip()))
     if missing:
         raise Refused("{} lacks {}; nothing moved".format(host, ", ".join(missing)))
+    # A session there can do nothing unless Claude is signed in there.
+    status = ssh(host, "bash -lc 'claude auth status'", check=False)
+    try:
+        signed_in = json.loads(status).get("loggedIn")
+    except ValueError:
+        signed_in = None
+    if signed_in is False:
+        raise Refused("Claude is not signed in on {0}: a session there could not answer. Run /login in claude "
+                      "on {0} (or `claude auth login`); nothing moved".format(host))
     return lines[0]
+
+
+BYPASS_ACCEPTED_PY = r"""
+import json, os
+try:
+    print(bool(json.load(open(os.path.expanduser("~/.claude/settings.json"))).get("skipDangerousModePermissionPrompt")))
+except (OSError, ValueError):
+    print(False)
+"""
+
+
+def check_mode_allowed(host, claude_args):
+    """A session in bypass-permissions mode can only run in the background on a machine whose owner has
+    accepted that mode there once (Claude records it as skipDangerousModePermissionPrompt). Refuses
+    before anything moves; accepting it is the owner's choice."""
+    if "--dangerously-skip-permissions" not in claude_args:
+        return
+    accepted = ssh(host, "python3 -c {}".format(shlex.quote(BYPASS_ACCEPTED_PY)), check=False).strip()
+    if accepted != "True":
+        raise Refused("this session runs in bypass-permissions mode, which {0} has not accepted: Claude would "
+                      "refuse to start it there. Run `claude --dangerously-skip-permissions` once on {0} and "
+                      "accept, or ask the user; nothing moved".format(host))
 
 
 def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False,
@@ -923,6 +954,8 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     cwd = first_cwd(records)
     name = title(records, sid)
     home = remote_facts(host)
+    if start:
+        check_mode_allowed(host, permission_args(records))
     if running(sid, host):
         raise Refused("session is open on {}; exit it there first; nothing moved".format(host))
     # A repeat trip to the same host returns to the same place, even if the default name changed.

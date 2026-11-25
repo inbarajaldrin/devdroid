@@ -621,6 +621,9 @@ def test_revive_reopens_only_sessions_with_jobs_that_lost_their_process(tmp_path
     job("7" * 8 + "-respawning", "crashed", hourly)             # Claude is restarting it: listed, left alone
     monkeypatch.setattr(ask, "native_roster", lambda host=None: [{"sessionId": "7" * 8 + "-respawning"}])
     monkeypatch.setattr("time.sleep", lambda s: None)
+    signed_in = type("Done", (), {"stdout": json.dumps({"loggedIn": True}), "returncode": 0})
+    real_run = ask.subprocess.run
+    monkeypatch.setattr(ask.subprocess, "run", lambda argv, **kw: signed_in if argv[:3] == ["claude", "auth", "status"] else real_run(argv, **kw))
     reopened = []
     monkeypatch.setattr(ask, "reopen_session", lambda args, sid, row: reopened.append(sid) or {})
     report = ask.revive()
@@ -630,3 +633,11 @@ def test_revive_reopens_only_sessions_with_jobs_that_lost_their_process(tmp_path
     assert reopened == ["1" * 8 + "-nostate", "a" * 8 + "-crashed"]
     seen = json.loads((tmp_path / ".devdroid/ask/revive-seen.json").read_text())
     assert seen["cccccccc-nojobs"]["jobs"] == 0                              # unchanged next time: not read again
+
+
+
+def test_revive_reopens_nothing_when_claude_is_signed_out(monkeypatch):
+    out = type("Done", (), {"stdout": json.dumps({"loggedIn": False}), "returncode": 0})
+    monkeypatch.setattr(ask.subprocess, "run", lambda argv, **kw: out)
+    monkeypatch.setattr(ask, "reopen_session", lambda *a: (_ for _ in ()).throw(AssertionError("reopened")))
+    assert "not signed in" in ask.revive()[0]["error"]
