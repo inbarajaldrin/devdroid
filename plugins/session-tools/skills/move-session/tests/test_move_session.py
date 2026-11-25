@@ -191,6 +191,20 @@ class LeavingTests(unittest.TestCase):
         with self.assertRaisesRegex(move.Refused, "not left within 5s .*still attached"):
             self.run_wait([attached] * 10, [1] * 10, limit=5)
 
+    def test_a_dropped_connection_is_retried_not_fatal(self):
+        from unittest.mock import patch
+        idle = {"status": "idle", "kind": "bg"}
+        calls = iter([move.Refused("ssh inspiron failed (255): timed out"), idle, idle])
+        def flaky(sid, host=None):
+            value = next(calls)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        clock = iter(range(0, 10 ** 6, 3))
+        with patch.object(move, "running", side_effect=flaky), patch.object(move, "viewers", return_value=0), \
+             patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertEqual(move.wait_left("abcdefgh-1111", 3600, host="inspiron"), idle)
+
     def test_stop_here_accepts_a_session_with_background_commands(self):
         from unittest.mock import patch
         states = iter([{"pid": 1, "status": "shell", "kind": "bg"}, None])

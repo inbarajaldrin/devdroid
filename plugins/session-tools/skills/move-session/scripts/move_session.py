@@ -422,10 +422,18 @@ def wait_left(session_id, limit, host=None, tell=None):
     where = " on " + host if host else ""
     deadline, seen, told = time.monotonic() + limit, 0, False
     while True:
-        state = running(session_id, host)
+        try:
+            state = running(session_id, host)
+            attached = viewers(session_id, host) if state else 0
+        except (Refused, subprocess.TimeoutExpired) as error:
+            # A dropped connection says nothing about the session: keep waiting until the deadline.
+            if time.monotonic() > deadline:
+                raise Refused("could not reach {} for {}s ({}); nothing moved".format(host, limit, error))
+            seen = 0
+            time.sleep(10)
+            continue
         if not state:
             return None
-        attached = viewers(session_id, host)
         left = state.get("status") in BETWEEN_TURNS and not attached
         seen = seen + 1 if left else 0
         if seen >= 2:
