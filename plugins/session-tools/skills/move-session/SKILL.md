@@ -70,9 +70,15 @@ Run `plan` for each session the user names (find ids with browse-chat-history, o
 - **With workspace** (`--workspace <folder>`): the session edits files or runs commands in a folder
   that must come along. `plan` suggests the git root (or cwd) when it saw edits or shell commands
   there, with `suggestion_reason`. The folder must contain the session's cwd. It is copied with
-  rsync, `.git` and uncommitted work included, minus `.venv`, `node_modules`, `__pycache__`,
+  rsync the first time (a clone: `.git` and uncommitted work included), minus `.venv`, `node_modules`, `__pycache__`,
   `.pytest_cache`, `*.pyc`, `.DS_Store`, which are rebuilt on the remote, and the git worktrees in
-  `.claude/worktrees/` and `.git/worktrees/`, which name this machine's paths and stay here. A folder under your home
+  `.claude/worktrees/` and `.git/worktrees/`, which name this machine's paths and stay here.
+  Once both sides have the repo, it travels through git, never by copying `.git`: commits go into the
+  other side's `refs/remotes/<machine>/*` (pushed by `out`, fetched by `back`), the checked-out branch
+  is fast-forwarded only if that side has not moved on, uncommitted edits go as a patch applied only
+  onto the same commit in a clean tree (otherwise kept in the trip folder), and only untracked and
+  ignored files are copied. When both sides committed, `git` in the result says which ref to merge;
+  nothing on the receiving side is replaced. Tell the user that result. A folder under your home
   lands at the same home-relative path there; otherwise under `~/moved-sessions/`. `--to-dir` overrides.
 - Read `writes_outside` and `reads_outside`: files the session used outside the workspace that do
   not travel. Read `mac_only`: tools and commands the remote cannot run (browser automation,

@@ -450,6 +450,85 @@ def excludes():
     return ["--exclude=" + pattern for pattern in EXCLUDES + PATH_EXCLUDES]
 
 
+# ---------- git workspaces ----------
+# Once both sides have the repo, it travels through git: copying .git over the other side replaces
+# that side's branches with these and drops commits made there (seen 2026-11-24).
+
+def at(host, argv, check=False, input=None, timeout=300):
+    """Run argv here (host None) or on a host; (exit code, stdout, stderr)."""
+    if host:
+        done = subprocess.run(["ssh", "-o", "BatchMode=yes", host, " ".join(shlex.quote(a) for a in argv)],
+                              capture_output=True, text=True, input=input, timeout=timeout)
+    else:
+        done = subprocess.run(argv, capture_output=True, text=True, input=input, timeout=timeout)
+    if check and done.returncode:
+        raise Refused("{} failed{}: {}".format(" ".join(argv[:3]), " on " + host if host else "",
+                                               (done.stderr or done.stdout).strip()[-300:]))
+    return done.returncode, done.stdout, done.stderr
+
+
+def is_repo(root, host=None):
+    """Whether root is the top of a git checkout here or on a host."""
+    code, out, _ = at(host, ["git", "-C", root, "rev-parse", "--show-toplevel"])
+    return code == 0 and os.path.normpath(out.strip()) == os.path.normpath(root)
+
+
+def git(root, host, *args, check=True):
+    return at(host, ["git", "-C", root, *args], check=check)
+
+
+def git_sync(src, dst, name, trip, backup_dir):
+    """Bring a git workspace from src to dst, each (host or None, root): commits through git into
+    dst's refs/remotes/<name>/*, the checked-out branch fast-forwarded only when dst has not moved on,
+    src's uncommitted edits as a patch, and untracked or ignored files copied without .git or tracked
+    files. Nothing on dst is lost: a diverged branch stays and the result says what to merge."""
+    (src_host, src_root), (dst_host, dst_root) = src, dst
+    result = {}
+    branch = git(src_root, src_host, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
+    src_head = git(src_root, src_host, "rev-parse", "HEAD")[1].strip()
+    refspec = "+refs/heads/*:refs/remotes/{}/*".format(name)
+    if dst_host:  # out: push from here into the host's remote-tracking refs, never its own branches
+        git(src_root, None, "push", "--quiet", "{}:{}".format(dst_host, dst_root), refspec)
+    else:         # back: fetch from the host into ours
+        git(dst_root, None, "fetch", "--quiet", "{}:{}".format(src_host, src_root), refspec)
+    here_branch = git(dst_root, dst_host, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
+    dst_head = git(dst_root, dst_host, "rev-parse", "HEAD")[1].strip()
+    ref = "refs/remotes/{}/{}".format(name, branch)
+    if here_branch != branch:
+        result["commits"] = "on {} there and {} here; its commits are in {}".format(branch, here_branch, ref)
+    elif dst_head == src_head:
+        result["commits"] = "same commit"
+    elif git(dst_root, dst_host, "merge-base", "--is-ancestor", dst_head, src_head, check=False)[0] == 0:
+        code, _, err = git(dst_root, dst_host, "merge", "--ff-only", "--quiet", ref, check=False)
+        result["commits"] = "fast-forwarded to {}".format(src_head[:8]) if code == 0 else \
+            "not fast-forwarded ({}); its commits are in {}".format(err.strip()[-160:], ref)
+    elif git(dst_root, dst_host, "merge-base", "--is-ancestor", src_head, dst_head, check=False)[0] == 0:
+        result["commits"] = "already ahead of it"
+    else:
+        result["commits"] = "both sides committed: {} is left as it was; merge {} to combine".format(branch, ref)
+    # Uncommitted edits travel as a patch, applied only onto the same commit in a clean tree.
+    patch = git(src_root, src_host, "diff", "HEAD", "--binary")[1]
+    if patch.strip():
+        kept = trip / "uncommitted-{}.patch".format(name)
+        kept.write_text(patch, encoding="utf-8")
+        same = git(dst_root, dst_host, "rev-parse", "HEAD")[1].strip() == src_head
+        clean = git(dst_root, dst_host, "diff", "HEAD", "--quiet", check=False)[0] == 0
+        applied = same and clean and at(dst_host, ["git", "-C", dst_root, "apply", "--binary", "-"],
+                                        input=patch)[0] == 0
+        result["uncommitted"] = "applied" if applied else "kept at {} (not applied: {})".format(
+            kept, "different commit" if not same else "changes here" if not clean else "did not apply")
+    # Untracked and ignored files: everything but .git and what git tracks.
+    tracked = git(src_root, src_host, "ls-files")[1].splitlines()
+    exclude_file = trip / "tracked-{}.txt".format(name)
+    exclude_file.write_text("".join("/" + re.sub(r"([\[\]*?\\])", r"\\\1", f) + "\n" for f in tracked),
+                            encoding="utf-8")
+    source = "{}:{}/".format(src_host, src_root) if src_host else src_root + "/"
+    target = "{}:{}/".format(dst_host, dst_root) if dst_host else dst_root + "/"
+    result["files"] = rsync("--backup", backup_dir, *excludes(), "--exclude=/.git/",
+                            "--exclude-from=" + str(exclude_file), source, target)
+    return result
+
+
 # ---------- ledger ----------
 
 def ledger_path(session_id):
@@ -799,8 +878,12 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     ssh(host, "mkdir -p {} {}".format(shlex.quote(remote_project), shlex.quote(remote_cwd)))
     sent = {}
     if local_root:
-        sent["workspace"] = len(rsync("--backup", backup("workspace"), *excludes(), local_root + "/",
-                                      "{}:{}/".format(host, remote_root)))
+        if is_repo(local_root) and is_repo(remote_root, host):
+            synced = git_sync((None, local_root), (host, remote_root), text_host(), trip, backup("workspace"))
+            sent["workspace"] = dict(synced, files=len(synced["files"]))
+        else:  # the first trip of a repo is a clone: everything, .git included
+            sent["workspace"] = len(rsync("--backup", backup("workspace"), *excludes(), local_root + "/",
+                                          "{}:{}/".format(host, remote_root)))
     remote_sidecars = move_sidecars(Path(remote_project) / (sid + ".jsonl"), sid)
     for (kind, src), (_, dst) in zip(move_sidecars(path, sid), remote_sidecars):
         if src.exists():
@@ -1465,9 +1548,15 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         merged = {"shared": k, "remote_turn_lines": remote_n, "local_turn_lines": local_n, "earlier_first": earlier}
     pulled = {}
     if record["workspace"]:
-        pulled["workspace"] = rsync("--backup", "--backup-dir=" + str(trip / "replaced" / "workspace"),
-                                    *excludes(), "{}:{}/".format(host, record["workspace"]["remote"]),
-                                    record["workspace"]["local"] + "/")
+        local_root, remote_root = record["workspace"]["local"], record["workspace"]["remote"]
+        replaced = "--backup-dir=" + str(trip / "replaced" / "workspace")
+        if is_repo(local_root) and is_repo(remote_root, host):
+            synced = git_sync((host, remote_root), (None, local_root), host, trip, replaced)
+            pulled["workspace"] = synced.pop("files")
+            pulled["git"] = synced
+        else:
+            pulled["workspace"] = rsync("--backup", replaced, *excludes(), "{}:{}/".format(host, remote_root),
+                                        local_root + "/")
     remote_sidecars = move_sidecars(Path(record["remote_transcript"]), sid)
     for (kind, dst), (_, src) in zip(move_sidecars(local, sid), remote_sidecars):
         src = sidecar_at(record["remote_home"], kind, sid, src)
