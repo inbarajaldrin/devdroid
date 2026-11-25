@@ -8,6 +8,8 @@ export const validMarker = value => typeof value==='string' && value===value.tri
 // Fixed DOM observation only: no forms, storage, globals, requests or site selectors.
 function genericPage(origin, marker) {
   const empty=(state,reason)=>({state,identity:{},...(reason?{reason}:{})}), normal=value=>(value||'').replace(/\s+/g,' ').trim();
+  // Some pages hand out elements that throw when read (a sandboxed link); such an element is simply skipped.
+  const attr=(el,name)=>{try{return el?el.getAttribute(name):null;}catch{return null;}};
   if(location.href==='about:blank'||document.readyState==='loading')return empty('loading');
   if(location.origin!==origin)return empty('signed-out','left the site: '+location.origin);
   const title=normal(document.title), text=(document.body?.innerText||'').slice(0,16000);
@@ -19,7 +21,7 @@ function genericPage(origin, marker) {
     return true;
   };
   const controls=[...document.querySelectorAll('button, a, [role="button"], [aria-label], img[alt]')].filter(el=>!['INPUT','TEXTAREA','SELECT'].includes(el.tagName)&&visible(el));
-  const labels=el=>[el.getAttribute('aria-label'),el.getAttribute('title'),el.tagName==='IMG'?el.getAttribute('alt'):el.innerText].map(normal).filter(v=>v&&v.length<=200);
+  const labels=el=>[attr(el,'aria-label'),attr(el,'title'),el.tagName==='IMG'?attr(el,'alt'):el.innerText].map(normal).filter(v=>v&&v.length<=200);
   // Some sites keep a public "Log in" link in a cached header even for a signed-in person;
   // a visible sign-out control is stronger evidence than any of the signed-out signals below.
   const signedIn=controls.flatMap(labels).some(v=>/^(?:log ?out|sign ?out)$/i.test(v));
@@ -36,7 +38,7 @@ function genericPage(origin, marker) {
   // then a name; a generic "account" word comes last. Sentences (a banner, a notice) are never account labels.
   const email=/[^\s@]+@[^\s@]+\.[^\s@]+/, rank=v=>email.test(v)?0:accountLabel.test(v)?2:1;
   // A container whose text mentions "account" (a site menu) is not itself an account label.
-  const candidates=[...new Set(controls.flatMap(el=>{const own=[...labels(el),normal(el.querySelector('img')?.getAttribute?.('alt'))].filter(Boolean),avatar=(el.tagName==='BUTTON'||el.getAttribute('role')==='button')&&el.querySelector('img');return avatar?own:own.filter(v=>accountLabel.test(v));}))].filter(v=>v&&v.length<=80&&v.split(/\s+/).length<=10&&!/[.!?]\s+\S/.test(v)&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>rank(a)-rank(b)).slice(0,12);
+  const candidates=[...new Set(controls.flatMap(el=>{const own=[...labels(el),normal(attr(el.querySelector('img'),'alt'))].filter(Boolean),avatar=(el.tagName==='BUTTON'||attr(el,'role')==='button')&&el.querySelector('img');return avatar?own:own.filter(v=>accountLabel.test(v));}))].filter(v=>v&&v.length<=80&&v.split(/\s+/).length<=10&&!/[.!?]\s+\S/.test(v)&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>rank(a)-rank(b)).slice(0,12);
   let found=false;
   if(marker){
     found=controls.some(el=>labels(el).includes(marker));
@@ -59,8 +61,9 @@ export function expression(i) {
       /sign in|log in|login|sign up|join now/.test(title);
     if (blocked || out) return {state:blocked?'blocked':'signed-out',identity:{}};
     // Only an active account control, never a chooser's list of identifiers.
+    const attr=(el,name)=>{try{return el?el.getAttribute(name):null;}catch{return null;}};
     const controls=[...document.querySelectorAll('a[aria-label*="Google Account"], button[aria-label*="Google Account"]')];
-    const names=[...new Set(controls.flatMap(el=>(el.getAttribute('aria-label')||'').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/ig)||[]))];
+    const names=[...new Set(controls.flatMap(el=>(attr(el,'aria-label')||'').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/ig)||[]))];
     if(names.length!==1)return {state:'unknown',identity:{}};
     return {state:document.readyState==='loading'?'loading':'ready',identity:{name:names[0]}};
   })()`;

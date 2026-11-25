@@ -321,6 +321,11 @@ test('re-recording never keeps an old label: with no label offered now, it recor
 test('a settings page under /auth is not signed out by its address alone',()=>{
   assert.equal(page(generic({marker}),{url:origin+'/auth/overview'}).state,'ready');
 });
+test('an element that throws when read (a sandboxed link) is skipped, not fatal',()=>{
+  const broken={...element('x',{},{tag:'A'}),getAttribute:()=>{throw new TypeError('object is not a function');}};
+  const result=page(generic({marker}),{controls:[broken,element('',{'aria-label':marker},{avatar:true})]});
+  assert.equal(result.state,'ready');assert.deepEqual(result.identity,{marker});
+});
 test('values shown after a secret-type label are blanked in anything an agent is shown',async()=>{
   const {redactSecrets}=await import('../lib/core.mjs');
   const shown=redactSecrets('Client ID 1234-abc.apps.example.com\nClient secret\nXYZW-abcdefghijklmnop1234\nAPI key: AIzaExampleKeyValue0123456789\nName robo app');
