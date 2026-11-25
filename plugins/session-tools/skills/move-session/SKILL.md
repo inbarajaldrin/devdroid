@@ -24,6 +24,13 @@ instead (and Terminal here on return). `--remote-window` also opens the host's d
 `--no-window` shows it nowhere; `start <id>` reopens the session and its tab. Closing a tab only
 detaches.
 
+**WhatsApp chats follow the session.** A /text chat answered by the session names the machine it
+runs on. `out` and `back` point every such chat at the machine the session runs on now, on every
+account, through the home engine (which says so in the notice chat; a chat with other people may
+wait for the owner's confirmation, reported as `waiting_for_owner`). The machine a session left keeps
+a note that it went home, so a stale message reaching it there is forwarded home by /ask instead of
+reopening a copy. `routes <id>` repairs both from the move record, for sessions moved before this.
+
 **Model and name are carried, not left to Claude.** A start names the model the session last
 answered with (`model` in the result), its name and its permission mode. Claude takes a resumed
 session's model from its active chain, and once compaction has cut the model record out of it, falls
@@ -43,6 +50,7 @@ $M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start] [
 $M start <id>                                 # reopen an away session in the background there
 $M check <id>                                 # prove it loads there (one model call)
 $M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S]  # bring it home
+$M routes <id>                                # point its WhatsApp chats at where it runs now
 $M status                                     # every moved session and where it is
 ```
 
