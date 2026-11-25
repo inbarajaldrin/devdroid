@@ -23,6 +23,7 @@
   "lib/carry.mjs": "bc77d2496af231108a7c8a87437ee3bd4f628645a5e5ef3e347606d61d171b86",
   "lib/core.mjs": "8af744651f29ae480bb076290090a4b1d0e2a1f2729aa5bc0b756a22e1d79a7e",
   "lib/daemon.mjs": "f2b93b6b51fdd2e5a0b2f2b239ae637d5a02dfbad969d2dd22a67014d4e09c4f",
+  "lib/download.mjs": "807b5ff5df0f6ef5224f2f4647d628969b0373afb5a9242eb670c4d9096eb88f",
   "lib/google-contract.mjs": "b95df89f34dd926f514a22434cd0d524f9e3415b955236bc9657969fda9189ca",
   "lib/google.mjs": "a11af8b489197ba1db38664e6389d1ff07f4ca2186b5a0799f881f071a0b077c",
   "lib/human-lease.mjs": "16dab8819704eb81ab211083254d9e72ac6e184b6206590fc1c9b925a7d39319",
@@ -36,9 +37,9 @@
   "scripts/keeper.mjs": "78d30c6fb3b9f10ae9f7fb1f66c1291a3a7fde67d243e276740b70c5b27be603",
   "scripts/mutation-check.mjs": "c86c810c6fefe755a1884580185aa5cfb191e7cf811fa1f239a52c5da82b98c3",
   "scripts/runtime-check.mjs": "a76715a8a6c05321493a9ba400a6f8417d2445078cb6a3645e24c15e7e626c24",
-  "scripts/sign-in.mjs": "b63974ff6c5a56f65266d58817979cde68675153ea8bcc83fc16613761ff4ec4",
+  "scripts/sign-in.mjs": "c95b6de75ffc1d48d068b7046bb90b0eaf598d74f045b5c6f34a7e9c8d1568f5",
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
-  "skills/sign-in/SKILL.md": "9ac0070c65b36a42bd0e533adfa993ddbc3d8ad651a8fc2c32fc06eb88cc8084",
+  "skills/sign-in/SKILL.md": "172ca718afe4a66945e8fc1a08ff56a8d2be837e979893a5169c2754977834cf",
   "skills/sign-in/references/google.md": "7aa2bbd43c8c6589fa82a90bc9feffa4c8e79cd553b3da5616400a3819baf8e2",
   "skills/sign-in/references/operations.md": "3c2ec8768e6db1115e926f0bfa6ae1b9580e5f1bf570713f0a6875f2902f715b"
 }
