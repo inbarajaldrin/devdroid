@@ -67,7 +67,10 @@ python3 $ASK --session "<name>" --prompt-file /tmp/ask-prompt-123.txt [--host wo
 A listed session that is not running is reopened in the background and receives the message (`--exact` alone delivers only to a running one). Delivery is enqueue-and-drain: the receiver handles it at its next step and replies arrive in **your**
 session as a cross-session message, not on stdout. `--session` takes a name, unique substring or
 8+ character sessionId prefix; `NAME@HOST` reaches a session on another machine (the same as
-`--host HOST`). For Codex, a partial name matches thread names only, and each send prints the
+`--host HOST`). A name or id that matches nothing here is looked up on the user's other machines
+(`/text`'s machine list and every host move-session has used) and sent where it runs, when that is one
+machine; on several, the error lists each `NAME@HOST`. A session listed twice (an old process of it
+lingering) is one session: its newest process gets the message. For Codex, a partial name matches thread names only, and each send prints the
 thread it matched; give a full thread id with `--exact` for any message carrying instructions.
 A `--steer` to a thread with no running turn goes as a new message, and a turn only seconds
 old is given a moment to settle first. `--self` targets your own session. `--raw` drops the sender header.
@@ -186,11 +189,27 @@ Codex outcomes record auth recovery separately; `code` and `turnId` describe the
 `--queue` leaves an active Codex turn untouched (exit 75, typed `TARGET_BUSY`; the caller retains and drains the input); `--startup-timeout` observes Claude readiness, with `--allowed-tools` and `--permission-mode` for new workers.
 `--mid-turn --exact` delivers to a full Codex UUID without interrupting; Claude `--worker-stream --worker-receipt FILE` keeps one observed worker, and `--worker-input FILE` adds input with replay acknowledgements rather than assuming a spawn accepted it.
 
+## Bring sessions back after a reboot
+
+```bash
+python3 $ASK --revive [--dry-run]     # reopen background sessions that lost their process
+python3 $ASK --revive-install         # run it at boot and every 10 minutes on this machine
+```
+
+`--revive` reopens a background session that still has scheduled jobs and was active in the last 30
+days but has no process (a reboot), with its model, name, permission mode and jobs. It leaves alone a
+session stopped on purpose (`claude stop`), one moved to another machine, one already running, and one
+`claude agents` lists (Claude restarts crashed ones itself). It reopens nothing while Claude is signed
+out on the machine. `--revive-install` sets it up with launchd on macOS and a systemd user timer on
+Linux (lingering, so it runs without a login); the log is `~/.devdroid/ask/revive.log`.
+
 ## Failure handling
 
 | Symptom | Do |
 |---|---|
 | `no unique session matches` | pick a name from the list the error prints |
+| `runs on more than one machine` | use one of the `NAME@HOST` addresses it lists |
+| revive log says `not signed in` | ask the user to `/login` on that machine |
 | `could not read the session roster` (with `--host`) | check `ssh <host> 'bash -lc "claude agents --json"'` |
 | `refusing to send an empty message` | shell quoting ate the text: use `--prompt-file` |
 | `RELAY_NOT_SENT` | the fallback relay did not send (an ambiguous name, or it asked a question): address the session by its full UUID or exact name |

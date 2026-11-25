@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import tempfile
 import unittest
 
 os.environ["MOVE_SESSION_QUIET"] = "1"  # tests never send WhatsApp notices
@@ -681,6 +682,63 @@ class CronTests(unittest.TestCase):
         self.assertEqual(carry["parentUuid"], "last")
         self.assertEqual(carry["attachment"], {"type": "session_cron_carry", "tasks": []})  # an empty list clears a stale one
         self.assertEqual((carry["sessionId"], carry["cwd"]), ("sid", "/w"))
+
+
+
+class WhereTheWorkWasTests(unittest.TestCase):
+    """plan ranks the folders a session worked in, and sees work done on another machine over ssh."""
+
+    def test_ssh_targets_skip_options_and_read_the_folder_cd_into(self):
+        work = move.ssh_work([
+            "ssh dual-a4500 'cd ~/p2p/pose6d && git status'",
+            "ssh -o ConnectTimeout=5 -t dual-a4500 \"cd ~/p2p/pose6d; ls\"",
+            "gtimeout 30 ssh aaugus11@a4500 nvidia-smi",
+            "ls -la && echo sshfs",                     # not an ssh command
+            "ssh dual-a4500 ls; ssh dual-a4500 df",     # one command, counted once
+        ])
+        self.assertEqual(work["dual-a4500"], {"commands": 3, "folders": {"~/p2p/pose6d": 2}})
+        self.assertEqual(work["a4500"]["commands"], 1)
+        self.assertNotIn("sshfs", work)
+
+    def test_local_commands_count_where_they_cd_into(self):
+        with tempfile.TemporaryDirectory() as d:
+            base, other = os.path.join(d, "base"), os.path.join(d, "ios")
+            os.makedirs(base); os.makedirs(other)
+            in_base, elsewhere = move.local_shell_places([
+                "ls", "cd {} && make".format(base), 'cd "{}" && xcodebuild'.format(other),
+                "cd {} && swift test".format(other), "cd /private/tmp/claude-501/x && ls"], base)
+            self.assertEqual((in_base, elsewhere), (2, {other: 2}))
+
+    def test_writes_outside_cluster_by_folder_most_first_and_scratch_is_left_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a"), os.path.join(d, "b")
+            os.makedirs(a); os.makedirs(b)
+            clusters = move.write_clusters([a + "/1", a + "/2", b + "/1", "/private/tmp/claude-501/s/x",
+                                            d + "/base/inside"], d + "/base")
+            self.assertEqual([(c["folder"], c["writes"]) for c in clusters], [(a, 2), (b, 1)])
+
+
+class CarryTests(unittest.TestCase):
+    def test_carry_pairs_place_folders_under_the_hosts_home_unless_told(self):
+        with tempfile.TemporaryDirectory(dir=str(Path.home())) as d:
+            rel = d[len(str(Path.home())):]
+            pairs = move.carry_pairs([d, d + ":~/Documents/x", d + ":/srv/y", d + ":rel/z/"], "/home/u")
+            self.assertEqual([p["remote"] for p in pairs],
+                             ["/home/u" + rel, "/home/u/Documents/x", "/srv/y", "/home/u/rel/z"])
+            self.assertEqual({p["local"] for p in pairs}, {str(Path(d).resolve())})
+
+    def test_a_missing_folder_is_refused(self):
+        with self.assertRaises(move.Refused):
+            move.carry_pairs(["/no/such/folder"], "/home/u")
+
+    def test_fetch_brings_nothing_from_a_folder_gone_there(self):
+        real = move.ssh
+        move.ssh = lambda host, cmd, check=True: ""
+        try:
+            files, synced = move.fetch_folder("h", "/gone", "/tmp", Path("/tmp"), "--backup-dir=/tmp/x")
+        finally:
+            move.ssh = real
+        self.assertEqual((files, synced), ("not pulled: h:/gone no longer exists", None))
 
 
 if __name__ == "__main__":

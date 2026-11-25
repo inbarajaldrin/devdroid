@@ -39,14 +39,20 @@ state with any flag starts a copy under a new id, so a start first sets the job'
 (kept in the move records, `job-state-<time>.json`; the job's other files stay) and then starts with
 the flags. Changing the model later stays `/model` in the session.
 
+Its scheduled jobs (CronCreate) travel with it in both directions, and one deleted while away stays
+deleted (`crons` in the result counts them). Claude still expires a recurring job 30 days after it
+was made.
+
 Claude retires a background session that has been idle for 3 hours (`claude agents --all` then shows
 it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens it, and a
-message through `/ask` or WhatsApp reopens it by itself.
+message through `/ask` or WhatsApp reopens it by itself. One that still has scheduled jobs but lost
+its process (a reboot) is reopened by `/ask --revive`, which runs every 10 minutes on each machine
+(see the ask skill); one stopped with `claude stop` or moved away is left alone.
 
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"
 $M plan <id>                                  # what this session needs; changes nothing
-$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start] [--no-window | --remote-window] [--stop | --after-exit S] [--leaving [--accept-down NAME]...]
+$M out <id> --host <host> [--workspace DIR [--to-dir REMOTE_DIR] | --cwd REMOTE_DIR] [--carry LOCAL[:REMOTE]]... [--no-start] [--no-window | --remote-window] [--stop | --after-exit S] [--leaving [--accept-down NAME]...]
 $M start <id>                                 # reopen an away session in the background there
 $M check <id>                                 # prove it loads there (one model call)
 $M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...]  # bring it home
@@ -59,10 +65,23 @@ refused. Output is JSON. `REFUSED:` on stderr with exit 1 says in its message wh
 changed. A send that failed partway leaves the session `sending` in `status`: rerun the same `out`
 command to finish it (a different host or folder is refused until then).
 
+Before anything is sent, `out` refuses a host where Claude is not signed in (`claude auth status`;
+the user runs `/login` there) and, for a session in bypass-permissions mode, a host whose owner has
+not accepted that mode once (`claude --dangerously-skip-permissions` there). Both are the user's to
+do; never accept on their behalf.
+
 ## Decide per session
 
 Run `plan` for each session the user names (find ids with browse-chat-history, or read
-`~/.claude/sessions/*.json` for the open ones). A move carries only what that session needs:
+`~/.claude/sessions/*.json` for the open ones). A move carries only what that session needs.
+
+The folder it was launched in is often not where its work was. `plan` also reports `ssh_work` (shell
+commands that ran on another machine over ssh, and the folders they `cd`'d into there),
+`write_clusters` (folders outside its own where it wrote files or ran commands, most first), and a
+`proposal` with its `why`. When most of the work ran on one machine over ssh and nothing was edited in
+the launch folder, the proposal is transcript only to that `host` with `cwd` the folder used there;
+the `carry` list names the other folders it worked in. Read it as a starting point and confirm it
+with the user:
 
 - **Transcript only** (no `--workspace`): the session talked, planned or reviewed; `plan` shows no
   edits and no shell commands, or its work lives somewhere the remote already has. It gets an empty
@@ -80,6 +99,13 @@ Run `plan` for each session the user names (find ids with browse-chat-history, o
   ignored files are copied. When both sides committed, `git` in the result says which ref to merge;
   nothing on the receiving side is replaced. Tell the user that result. A folder under your home
   lands at the same home-relative path there; otherwise under `~/moved-sessions/`. `--to-dir` overrides.
+- **Into a folder already there** (`--cwd REMOTE_DIR`, no `--workspace`): the session's work already
+  lives on the remote (it worked there over ssh). It runs in that folder, existing or created; nothing
+  of it is copied or brought back.
+- **Other folders** (`--carry LOCAL[:REMOTE]`, repeatable, with any of the above): a folder the session
+  needs apart from its own, such as a second repo it edited. It travels and comes back like the
+  workspace (git-safe for repos). Without `:REMOTE` it lands at the same home-relative path there;
+  `~` in a remote path is the host's home.
 - Read `writes_outside` and `reads_outside`: files the session used outside the workspace that do
   not travel. Read `mac_only`: tools and commands the remote cannot run (browser automation,
   Fusion, Xcode, osascript). Tell the user what the session will lose before moving it.
@@ -178,7 +204,9 @@ not start a background command that waits for the move: it keeps you from being 
    resumed session wakes on its newest turns. With the local copy
    still open (the session that is asking), use `--keep-both --after-exit 86400` and have the user
    `/exit`.
-2. Pulls the workspace and sidecars back, comparing contents rather than timestamps. Every local
+2. Pulls the workspace, carried folders and sidecars back, comparing contents rather than
+   timestamps. A folder deleted on either side brings nothing (the result says which), and the
+   conversation still comes home. Every local
    file this replaces is copied first into `~/.devdroid/move-session/<id>/back-<time>/replaced/`.
    Files deleted on the remote are not deleted here; list `workspace_changes` for the user.
 3. Writes the transcript last and atomically (old bytes plus the new records), only if the session

@@ -653,14 +653,75 @@ def stamp():
 
 # ---------- verbs ----------
 
+# `ssh [options] [user@]host`: options that take a value are skipped with it, so the host is the word after.
+SSH_TARGET = re.compile(r"(?:^|[\s;&|(`])ssh(?:\s+-[46AaCfGgKkMNnqsTtVvXxYy]+|\s+-[BbcDEeFIiJLlmOoPpQRSWw]\s*[^\s-]\S*)*"
+                        r"\s+(?:[\w.-]+@)?([A-Za-z][\w.-]*)(?:\s+['\"]?(?:cd\s+([^\s;&|'\"]+))?)?")
+
+
+def ssh_work(commands):
+    """{host: {"commands": n, "folders": {folder: n}}} for shell commands that ran on another machine over
+    ssh, with the folders they cd'd into there."""
+    hosts = {}
+    for command in commands:
+        seen = set()
+        for match in SSH_TARGET.finditer(command):
+            host, folder = match.group(1), match.group(2)
+            entry = hosts.setdefault(host, {"commands": 0, "folders": {}})
+            if host not in seen:
+                entry["commands"] += 1
+                seen.add(host)
+            if folder:
+                entry["folders"][folder] = entry["folders"].get(folder, 0) + 1
+    return hosts
+
+
+LEADING_CD = re.compile(r"""^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))""")
+SCRATCH = ("/private/tmp/", "/tmp/", str(Path.home() / ".claude") + "/")
+
+
+def local_shell_places(commands, base):
+    """(commands that worked in the session's folder, {other folder: commands}) for shell commands run on
+    this machine, by the folder each one starts by cd-ing into. Scratch and Claude's own folders are left out."""
+    in_base, elsewhere = 0, {}
+    for command in commands:
+        match = LEADING_CD.match(command)
+        folder = next((g for g in match.groups() if g), None) if match else None
+        folder = os.path.expanduser(folder) if folder else None
+        if not folder or (base and inside(folder, base)):
+            in_base += 1
+        elif not folder.startswith(SCRATCH) and folder.startswith("/"):
+            root = git_root(folder) if os.path.isdir(folder) else None
+            elsewhere[root or folder] = elsewhere.get(root or folder, 0) + 1
+    return in_base, elsewhere
+
+
+def write_clusters(writes, base):
+    """Files written outside the session's folder, grouped by the repo they are in (else their folder),
+    most written first: the folders the work actually needed."""
+    clusters = {}
+    for target in writes:
+        if (base and inside(target, base)) or target.startswith(SCRATCH):
+            continue
+        folder = str(Path(target).parent)
+        while folder != "/" and not os.path.isdir(folder):
+            folder = str(Path(folder).parent)
+        root = git_root(folder) if folder != "/" else None
+        key = root or folder
+        clusters[key] = clusters.get(key, 0) + 1
+    return [{"folder": k, "writes": n, "exists": os.path.isdir(k)}
+            for k, n in sorted(clusters.items(), key=lambda kv: -kv[1]) if k != "/"]
+
+
 def plan(source):
     path = source_path(source)
     records = read_records(path)
     sid, cwd = path.stem, first_cwd(records)
-    writes, reads, mac_only = set(), set(), []
+    writes, reads, mac_only, commands = set(), set(), [], []
     shell = 0
     for name, args in tool_uses(records):
         shell += name == "Bash"
+        if name == "Bash":
+            commands.append(args.get("command") or "")
         target = args.get("file_path") or args.get("notebook_path")
         if target:
             (writes if name in WRITE_TOOLS else reads).add(target)
@@ -672,13 +733,36 @@ def plan(source):
         mac_only += ["Bash: " + marker for marker in MAC_ONLY_COMMANDS if marker in command]
     root = git_root(cwd) if os.path.isdir(cwd) else None
     base = root or cwd
-    # Shell commands can write anywhere and cannot be parsed for it reliably, so
-    # they count as possible workspace edits; the deciding agent weighs the reason.
+    # Shell commands can write anywhere and cannot be parsed for it reliably, so they count as possible
+    # workspace edits, except those that ran on another machine over ssh; the deciding agent weighs it.
+    remote = ssh_work(commands)
+    local_shell, shell_elsewhere = local_shell_places([c for c in commands if not SSH_TARGET.search(c)], base)
     wrote = any(inside(w, base) for w in writes)
-    workspace = base if wrote or shell else None
+    workspace = base if wrote or local_shell else None
+    clusters = write_clusters(writes, base)
+    for folder, n in shell_elsewhere.items():  # folders it ran commands in count as places it worked too
+        hit = next((c for c in clusters if c["folder"] == folder), None)
+        if hit:
+            hit["shell"] = n
+        elif n >= 3 and os.path.isdir(folder):
+            clusters.append({"folder": folder, "writes": 0, "shell": n, "exists": True})
+    clusters.sort(key=lambda c: -(c["writes"] * 3 + c.get("shell", 0)))
+    top = max(remote.items(), key=lambda kv: kv[1]["commands"], default=(None, {"commands": 0}))
+    proposal = {"workspace": workspace, "carry": [c["folder"] for c in clusters
+                                                  if c["exists"] and (c["writes"] or c.get("shell", 0) >= 10)][:5]}
+    if top[0] and top[1]["commands"] >= max(5, local_shell) and not wrote:
+        # Most of its work ran on that machine already: move the conversation only, into the folder it used.
+        folders = sorted(top[1]["folders"].items(), key=lambda kv: -kv[1])
+        proposal = {"workspace": None, "host": top[0], "cwd": folders[0][0] if folders else None,
+                    "carry": proposal["carry"],
+                    "why": "{} shell commands ran on {} over ssh, {} here in {}, and no file was edited "
+                           "there".format(top[1]["commands"], top[0], local_shell, base)}
+    elif clusters and sum(c["writes"] for c in clusters) > sum(1 for w in writes if inside(w, base)):
+        proposal["why"] = "more files were written outside {} than inside it".format(base)
     report = {
-        "suggestion_reason": ("file edits inside" if wrote else "{} shell commands ran".format(shell)
-                              if shell else "no edits or shell commands"),
+        "suggestion_reason": ("file edits inside" if wrote else "{} shell commands ran here".format(local_shell)
+                              if local_shell else "no edits here; shell work ran over ssh" if shell
+                              else "no edits or shell commands"),
         "shell_commands": shell,
         "id": sid, "title": title(records, sid), "name": session_name(sid, records), "cwd": cwd, "git_root": root,
         "transcript_lines": len(records), "transcript_bytes": path.stat().st_size,
@@ -690,6 +774,11 @@ def plan(source):
         "mac_only": sorted(set(mac_only)),
         "host_services": host_services(records),
         "suggested_workspace": workspace,
+        "ssh_work": {h: dict(v, folders=dict(sorted(v["folders"].items(), key=lambda kv: -kv[1])[:5]))
+                     for h, v in sorted(remote.items(), key=lambda kv: -kv[1]["commands"])[:5]},
+        "write_clusters": clusters[:10],
+        # A starting point for out: --cwd for proposal.cwd, --carry for each carry folder.
+        "proposal": proposal,
     }
     if workspace:
         report["workspace_files"], report["workspace_bytes"] = tree_size(workspace)
@@ -919,8 +1008,51 @@ def check_mode_allowed(host, claude_args):
                       "accept, or ask the user; nothing moved".format(host))
 
 
+def send_folder(local_root, host, remote_root, trip, backup_dir):
+    """One folder to the host: git-safe when both sides are repos, else a copy (the first trip of a repo
+    is a clone, .git included). Replaced files there are kept in backup_dir."""
+    if is_repo(local_root) and is_repo(remote_root, host):
+        synced = git_sync((None, local_root), (host, remote_root), text_host(), trip, backup_dir)
+        return dict(synced, files=len(synced["files"]))
+    return len(rsync("--mkpath", "--backup", backup_dir, *excludes(), local_root + "/",
+                     "{}:{}/".format(host, remote_root)))
+
+
+def fetch_folder(host, remote_root, local_root, trip, backup_dir):
+    """One folder home, the same way: (changed files, git report or None), or (a reason, None) when the
+    folder is gone on either side and nothing could be brought."""
+    if not ssh(host, "test -d {} && echo yes".format(shlex.quote(remote_root)), check=False).strip():
+        return "not pulled: {}:{} no longer exists".format(host, remote_root), None
+    if not os.path.isdir(local_root):
+        return "not pulled: {} no longer exists".format(local_root), None
+    if is_repo(local_root) and is_repo(remote_root, host):
+        synced = git_sync((host, remote_root), (None, local_root), host, trip, backup_dir)
+        return synced.pop("files"), synced
+    return rsync("--backup", backup_dir, *excludes(), "{}:{}/".format(host, remote_root), local_root + "/"), None
+
+
+def carry_pairs(carry, home):
+    """--carry LOCAL[:REMOTE] values as [{"local", "remote"}]. Without a remote folder it lands at the same
+    place under the host's home (or ~/moved-sessions/<name> when it is not under this home)."""
+    pairs, local_home = [], str(Path.home())
+    for value in carry or ():
+        local, _, remote = value.partition(":")
+        local = str(Path(local).expanduser().resolve())
+        if not os.path.isdir(local):
+            raise Refused("--carry {}: no such folder here; nothing moved".format(local))
+        if not remote:
+            remote = home + local[len(local_home):] if inside(local, local_home) \
+                else home + "/moved-sessions/" + Path(local).name
+        elif remote == "~" or remote.startswith("~/"):
+            remote = home + remote[1:]
+        elif not remote.startswith("/"):
+            remote = home + "/" + remote
+        pairs.append({"local": local, "remote": remote.rstrip("/")})
+    return pairs
+
+
 def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False,
-             remote_window=False, leaving=False, accept_down=()):
+             remote_window=False, leaving=False, accept_down=(), carry=()):
     path = source_path(source)
     sid = path.stem
     # Settled before anything moves or waits: leaving takes down what the session left running here.
@@ -954,6 +1086,10 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     cwd = first_cwd(records)
     name = title(records, sid)
     home = remote_facts(host)
+    if to_dir:  # a folder on the host: ~ is its home there, and a relative path is under that home
+        to_dir = home + to_dir[1:] if to_dir == "~" or to_dir.startswith("~/") else \
+            to_dir if to_dir.startswith("/") else home + "/" + to_dir
+        to_dir = to_dir.rstrip("/") or "/"
     if start:
         check_mode_allowed(host, permission_args(records))
     if running(sid, host):
@@ -979,6 +1115,9 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
         local_root = remote_root = None
         remote_cwd = to_dir or (last["remote_cwd"] if last and not last.get("workspace")
                                 else home + "/moved-sessions/" + name)
+    carried = carry_pairs(carry, home)
+    if any(c["local"] == local_root for c in carried):
+        raise Refused("{} is already the workspace; carry other folders".format(local_root))
     remote_project = "{}/.claude/projects/{}".format(home, project_key(remote_cwd))
     trip = LEDGER / sid / ("out-" + stamp())
     trip.mkdir(parents=True)
@@ -996,9 +1135,11 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
               "remote_transcript": "{}/{}.jsonl".format(remote_project, sid), "remote_cwd": remote_cwd,
               "remote_home": home, "workspace": {"local": local_root, "remote": remote_root} if local_root else {},
               "claude_args": permission_args(records), "model": session_model(records),
+              "carried": carried,
               "trips": (previous or {}).get("trips", []) + [trip.name]}
-    if resuming and (resuming["remote_cwd"], resuming["workspace"]) != (remote_cwd, record["workspace"]):
-        raise Refused("an unfinished move went to {}; rerun it with the same --workspace/--to-dir"
+    if resuming and (resuming["remote_cwd"], resuming["workspace"], resuming.get("carried") or []) != \
+            (remote_cwd, record["workspace"], carried):
+        raise Refused("an unfinished move went to {}; rerun it with the same --workspace/--to-dir/--carry"
                       .format(resuming["remote_cwd"]))
     # Recorded before the first remote change, so a failed send can be finished by rerunning it.
     save_record(record)
@@ -1009,12 +1150,10 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     ssh(host, "mkdir -p {} {}".format(shlex.quote(remote_project), shlex.quote(remote_cwd)))
     sent = {}
     if local_root:
-        if is_repo(local_root) and is_repo(remote_root, host):
-            synced = git_sync((None, local_root), (host, remote_root), text_host(), trip, backup("workspace"))
-            sent["workspace"] = dict(synced, files=len(synced["files"]))
-        else:  # the first trip of a repo is a clone: everything, .git included
-            sent["workspace"] = len(rsync("--backup", backup("workspace"), *excludes(), local_root + "/",
-                                          "{}:{}/".format(host, remote_root)))
+        sent["workspace"] = send_folder(local_root, host, remote_root, trip, backup("workspace"))
+    for n, pair in enumerate(carried):
+        sent.setdefault("carried", {})[pair["local"]] = send_folder(pair["local"], host, pair["remote"], trip,
+                                                                    backup("carried-{}".format(n)))
     remote_sidecars = move_sidecars(Path(remote_project) / (sid + ".jsonl"), sid)
     for (kind, src), (_, dst) in zip(move_sidecars(path, sid), remote_sidecars):
         if src.exists():
@@ -1683,13 +1822,15 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     if record["workspace"]:
         local_root, remote_root = record["workspace"]["local"], record["workspace"]["remote"]
         replaced = "--backup-dir=" + str(trip / "replaced" / "workspace")
-        if is_repo(local_root) and is_repo(remote_root, host):
-            synced = git_sync((host, remote_root), (None, local_root), host, trip, replaced)
-            pulled["workspace"] = synced.pop("files")
+        # A folder gone on either side brings no files; the conversation still comes home.
+        pulled["workspace"], synced = fetch_folder(host, remote_root, local_root, trip, replaced)
+        if synced:
             pulled["git"] = synced
-        else:
-            pulled["workspace"] = rsync("--backup", replaced, *excludes(), "{}:{}/".format(host, remote_root),
-                                        local_root + "/")
+    for n, pair in enumerate(record.get("carried") or []):
+        files, synced = fetch_folder(host, pair["remote"], pair["local"], trip,
+                                     "--backup-dir=" + str(trip / "replaced" / "carried-{}".format(n)))
+        pulled.setdefault("carried", {})[pair["local"]] = dict(synced or {}, files=(
+            len(files) if isinstance(files, list) else files))
     remote_sidecars = move_sidecars(Path(record["remote_transcript"]), sid)
     for (kind, dst), (_, src) in zip(move_sidecars(local, sid), remote_sidecars):
         src = sidecar_at(record["remote_home"], kind, sid, src)
@@ -1709,7 +1850,7 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     save_record(record)
     result = {"id": sid, "merged": merged, "backups": str(trip),
               "pulled": {k: (len(v) if isinstance(v, list) else v) for k, v in pulled.items()},
-              "workspace_changes": pulled.get("workspace", [])[:40],
+              "workspace_changes": (pulled.get("workspace") if isinstance(pulled.get("workspace"), list) else [])[:40],
               "resume": "cd {} && claude --resume {}".format(shlex.quote(record["local_cwd"]), sid)}
     if stopped:
         result["stopped"] = stopped
@@ -1826,6 +1967,12 @@ def main():
     p.add_argument("--host", required=True)
     p.add_argument("--workspace", help="Local folder to carry with it; must contain the session cwd")
     p.add_argument("--to-dir", help="Remote folder for the workspace (or the cwd, without one)")
+    p.add_argument("--cwd", metavar="REMOTE_DIR",
+                   help="Without --workspace: the folder the session works in there, existing or created "
+                        "(e.g. a checkout already on the host, when the work was done there over ssh)")
+    p.add_argument("--carry", action="append", default=[], metavar="LOCAL[:REMOTE]",
+                   help="Another folder to take along and bring back, apart from the session's cwd (repeatable); "
+                        "REMOTE defaults to the same place under the host's home")
     p.add_argument("--no-start", action="store_true", help="Do not reopen it in the background on the host")
     p.add_argument("--no-window", action="store_true",
                    help="Do not show it: no cmux tab here (or desktop window on the host without cmux)")
@@ -1871,8 +2018,12 @@ def main():
     elif args.verb == "plan":
         result = plan(sid)
     elif args.verb == "out":
-        result = move_out(sid, args.host, args.workspace, args.to_dir, not args.no_start, args.after_exit,
-                          not args.no_window, args.stop, args.remote_window, args.leaving, tuple(args.accept_down))
+        if args.cwd and (args.workspace or args.to_dir):
+            raise Refused("--cwd is the session's folder there when no workspace travels; with --workspace, "
+                          "--to-dir places it")
+        result = move_out(sid, args.host, args.workspace, args.to_dir or args.cwd, not args.no_start, args.after_exit,
+                          not args.no_window, args.stop, args.remote_window, args.leaving, tuple(args.accept_down),
+                          tuple(args.carry))
     elif args.verb == "start":
         result = start_away(sid, not args.no_window)
     elif args.verb == "back":
