@@ -31,6 +31,9 @@ LEDGER = Path.home() / ".devdroid" / "move-session"
 REMOTE_LEDGER = ".devdroid/move-session"  # relative to the remote home
 # Platform-built folders: rebuilt on the target, never carried either way.
 EXCLUDES = [".venv", "venv", "node_modules", "__pycache__", "*.pyc", ".pytest_cache", ".DS_Store"]
+# Git worktrees name their machine's absolute paths (`gitdir: /home/...`), so a copy is a broken
+# checkout on the other machine: they stay where they were made. Anchored at the workspace root.
+PATH_EXCLUDES = ["/.claude/worktrees/", "/.git/worktrees/"]
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 MAC_ONLY_TOOLS = ("mcp__claude-in-chrome", "mcp__plugin_fusion", "mcp__computer-use", "mcp__plugin_kicad")
 MAC_ONLY_COMMANDS = ("xcodebuild", "osascript", "open -a", "pbcopy", "pbpaste", "hdiutil",
@@ -148,24 +151,33 @@ def extension(base, longer):
     return longer[len(base):]
 
 
+def first_time(records):
+    return min((r["timestamp"] for r in records if r.get("timestamp")), default="")
+
+
 def graft(local, remote):
-    """Both sides continued after a shared start: the remote turns go first, then the local ones,
-    whose first records are re-linked from the shared start onto the last remote message."""
+    """Both sides continued after a shared start. The block that began earlier goes first and the
+    later one is re-linked onto its last message, so a resumed session wakes on its newest turns.
+    Returns (shared count, first block, second block, which side came first)."""
     k = 0
     while k < min(len(local), len(remote)) and local[k] == remote[k]:
         k += 1
-    remote_tail, local_tail = remote[k:], copy.deepcopy(local[k:])
+    remote_tail, local_tail = copy.deepcopy(remote[k:]), copy.deepcopy(local[k:])
     if not remote_tail:
-        return k, [], local_tail
-    leaf = next((r["uuid"] for r in reversed(remote_tail) if r.get("uuid") and not r.get("isSidechain")), None)
+        return k, [], local_tail, "remote"
+    if not local_tail:
+        return k, remote_tail, [], "remote"
+    local_first = bool(first_time(local_tail)) and first_time(local_tail) < first_time(remote_tail)
+    first, second = (local_tail, remote_tail) if local_first else (remote_tail, local_tail)
+    leaf = next((r["uuid"] for r in reversed(first) if r.get("uuid") and not r.get("isSidechain")), None)
     if not leaf:
-        raise Refused("the remote turns have no message to attach the local ones to")
-    own = {r["uuid"] for r in local_tail if r.get("uuid")}
-    for record in local_tail:
+        raise Refused("the earlier turns have no message to attach the later ones to")
+    own = {r["uuid"] for r in second if r.get("uuid")}
+    for record in second:
         parent = record.get("parentUuid")
         if parent and parent not in own and not record.get("isSidechain"):
             record["parentUuid"] = leaf
-    return k, remote_tail, local_tail
+    return k, first, second, "local" if local_first else "remote"
 
 
 def dump(records):
@@ -263,7 +275,7 @@ def inside(path, root):
 
 
 def excludes():
-    return ["--exclude=" + pattern for pattern in EXCLUDES]
+    return ["--exclude=" + pattern for pattern in EXCLUDES + PATH_EXCLUDES]
 
 
 # ---------- ledger ----------
@@ -429,7 +441,8 @@ def viewers(session_id, host=None):
     """How many `claude attach <id8>` processes show this session: someone is still in it.
 
     A viewer that attached through `claude agents` instead does not show up here."""
-    command = "pgrep -f {} | wc -l".format(shlex.quote("^(\\S*/)?claude attach {}( |$)".format(session_id[:8])))
+    # POSIX ERE only: macOS pgrep matches nothing for \S, which read every Mac viewer as none.
+    command = "pgrep -f {} | wc -l".format(shlex.quote("^([^ ]*/)?claude attach {}( |$)".format(session_id[:8])))
     if host:
         out = ssh(host, command, check=False)
     else:
@@ -525,11 +538,17 @@ def remote_facts(host):
     return lines[0]
 
 
-def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False):
+def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False,
+             remote_window=False):
     path = source_path(source)
     sid = path.stem
     left = {}
     notice_for(sid)
+    # Where it is shown here now, read while it is still open: the return lands there.
+    try:
+        origin = cmux_place(sid)
+    except (Refused, ValueError, OSError, subprocess.TimeoutExpired):
+        origin = None
     if after_exit:
         name_before = session_name(sid, [])
         left = wait_closed(sid, after_exit, tell=notify)
@@ -630,10 +649,19 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     else:
         try:
             record["started"] = start_remote(record)
-            if window:
-                record["window"] = open_window(record)
+            if window and cmux_bin():
+                try:
+                    record["window"] = land_in_cmux_there(record)
+                except Refused as error:
+                    record["window"] = "cmux tab not opened: {}".format(error)
+            if (window and not cmux_bin()) or remote_window:
+                record["remote_window"] = open_window(record)
         except Refused as error:
             record["started"] = "moved, but starting it failed: {}".format(error)
+    record["cmux"] = origin
+    if origin:
+        record["origin_tab_closed"] = cmux_close_if_idle(origin)
+    save_record(record)
     notice_for(sid, host=host, name=record.get("name"))
     opened = record["started"].startswith("attach:") or record["started"].startswith("already open")
     notify("{} is on {} now, in {}.{}".format(
@@ -870,6 +898,205 @@ def commit_transcript(local, text):
     os.replace(str(tmp), str(local))
 
 
+# ---------- cmux ----------
+# On a machine running cmux, a session is shown in a cmux tab: one running `claude attach <id8>` for a
+# background session. A host's tab goes in that host's persistent `cmux ssh` workspace, which outlives
+# the Mac's connection. Without cmux, the desktop windows below are used instead.
+
+CMUX_APP_BIN = "/Applications/cmux.app/Contents/Resources/bin/cmux"
+SHELLS = {"login", "zsh", "-zsh", "bash", "-bash", "sh", "-sh", "fish", "-fish"}
+
+
+@functools.lru_cache(maxsize=None)
+def cmux_bin():
+    """The cmux CLI when cmux runs on this machine and answers; None otherwise."""
+    for candidate in (shutil.which("cmux"), CMUX_APP_BIN):
+        if candidate and os.path.exists(candidate):
+            try:
+                done = subprocess.run([candidate, "workspace", "list", "--json"], capture_output=True,
+                                      text=True, timeout=15, env=clean_env(CMUX_QUIET="1"))
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            return candidate if done.returncode == 0 else None
+    return None
+
+
+def cmux(*args, timeout=30):
+    binary = cmux_bin()
+    if not binary:
+        raise Refused("cmux is not running on this machine")
+    done = subprocess.run([binary, *args], capture_output=True, text=True, timeout=timeout,
+                          env=clean_env(CMUX_QUIET="1"))
+    if done.returncode:
+        raise Refused("cmux {} failed: {}".format(args[0], (done.stderr or done.stdout).strip()[-300:]))
+    return done.stdout
+
+
+def cmux_layout():
+    """Every workspace: ref, title, remote destination when it is a `cmux ssh` workspace, and its tabs."""
+    remote = {w.get("ref"): (w.get("remote") or {}) for w in json.loads(cmux("workspace", "list", "--json"))
+              .get("workspaces", [])}
+    layout = []
+    for window in json.loads(cmux("tree", "--all", "--json")).get("windows", []):
+        for ws in window.get("workspaces", []):
+            tabs = [s for pane in ws.get("panes", []) for s in pane.get("surfaces", [])]
+            info = remote.get(ws["ref"], {})
+            layout.append({"ref": ws["ref"], "title": ws.get("title"),
+                           "host": info.get("destination"), "connected": bool(info.get("connected")),
+                           "tabs": [{"ref": s["ref"], "tty": s.get("tty")} for s in tabs]})
+    return layout
+
+
+def local_ttys(session_id):
+    """Terminals showing this session here: its own process's, and every `claude attach` to it."""
+    state = running(session_id)
+    pids = [int(state["pid"])] if state and state.get("pid") else []
+    found = subprocess.run(["pgrep", "-f", "^([^ ]*/)?claude attach {}( |$)".format(session_id[:8])],
+                           capture_output=True, text=True).stdout
+    pids += [int(pid) for pid in found.split()]
+    ttys = set()
+    for pid in pids:
+        tty = subprocess.run(["ps", "-o", "tty=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if tty and tty not in ("?", "??"):
+            ttys.add(tty)
+    return ttys
+
+
+def cmux_place(session_id):
+    """The cmux workspace and tab that show this session here, or None."""
+    if not cmux_bin():
+        return None
+    ttys = local_ttys(session_id)
+    for ws in cmux_layout():
+        for tab in ws["tabs"]:
+            if tab["tty"] and tab["tty"] in ttys:
+                return {"workspace": ws["title"], "workspace_ref": ws["ref"], "tab": tab["ref"], "tty": tab["tty"]}
+    return None
+
+
+def cmux_tabs(workspace_ref):
+    return [tab["ref"] for ws in cmux_layout() if ws["ref"] == workspace_ref for tab in ws["tabs"]]
+
+
+def cmux_type(tab, command, wait=20):
+    """Type a command into a tab once its shell has drawn a prompt."""
+    deadline = time.monotonic() + wait
+    while not cmux("read-screen", "--surface", tab, "--lines", "5").strip():
+        if time.monotonic() > deadline:
+            raise Refused("cmux tab {} showed no prompt within {}s".format(tab, wait))
+        time.sleep(1)
+    cmux("send", "--surface", tab, command)
+    cmux("send-key", "--surface", tab, "enter")
+
+
+def cmux_new_tab(workspace_ref, command, wait=30):
+    """Open a tab in a workspace and run a command in it. A tab in a `cmux ssh` workspace is created on
+    the host a moment later and cmux returns no id for it, so the new tab is found by comparison."""
+    before = set(cmux_tabs(workspace_ref))
+    cmux("new-surface", "--workspace", workspace_ref, "--focus", "false")
+    deadline = time.monotonic() + wait
+    while True:
+        new = [ref for ref in cmux_tabs(workspace_ref) if ref not in before]
+        if new:
+            break
+        if time.monotonic() > deadline:
+            raise Refused("cmux opened no tab in {} within {}s".format(workspace_ref, wait))
+        time.sleep(1)
+    cmux_type(new[0], command)
+    return new[0]
+
+
+def cmux_host_workspace(host, wait=150):
+    """The connected `cmux ssh` workspace for a host, opened if there is none. A first connection can
+    take over a minute: cmux uploads its helper to the host."""
+    def find():
+        return next((ws for ws in cmux_layout() if ws["host"] == host and ws["connected"]), None)
+    ws = find()
+    if ws:
+        return ws
+    cmux("ssh", host, "--name", host, "--no-focus", timeout=wait)
+    deadline = time.monotonic() + wait
+    while True:
+        ws = find()
+        if ws:
+            return ws
+        if time.monotonic() > deadline:
+            raise Refused("cmux ssh {} did not connect within {}s".format(host, wait))
+        time.sleep(3)
+
+
+def cmux_close_if_idle(place, wait=20):
+    """Close a tab that showed the session here once only a shell is left in it. `claude attach` lingers
+    a few seconds after its session stops, so the tab is given that long to go idle."""
+    if not place or not place.get("tty"):
+        return False
+    deadline = time.monotonic() + wait
+    while True:
+        names = subprocess.run(["ps", "-t", place["tty"], "-o", "comm="], capture_output=True, text=True).stdout.split()
+        if all(os.path.basename(name) in SHELLS for name in names):
+            break
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(1)
+    # cmux keeps a workspace's last tab open; the workspace goes instead, and the return recreates it
+    # under the same title.
+    only = [tab for tab in cmux_tabs(place["workspace_ref"])] == [place["tab"]]
+    try:
+        if only:
+            cmux("close-workspace", "--workspace", place["workspace_ref"])
+        else:
+            cmux("close-surface", "--surface", place["tab"])
+        return True
+    except Refused:
+        return False
+
+
+def start_here(record, wait=30):
+    """Reopen the session as a background session on this machine, as itself: `claude agents` lists it."""
+    sid = record["id"]
+    if running(sid):
+        return
+    args = ["claude", "--bg", "--resume", sid]
+    # A session that already ran in the background here keeps its saved options; flags would start a copy.
+    if not (CLAUDE_DIR / "jobs" / sid[:8]).is_dir():
+        args += record["claude_args"]
+    done = subprocess.run(args, cwd=record["local_cwd"], capture_output=True, text=True, timeout=120, env=clean_env())
+    started = re.search(r"backgrounded \S+ ([0-9a-f]{8})", done.stdout + done.stderr)
+    if started and started[1] != sid[:8]:
+        subprocess.run(["claude", "stop", started[1]], capture_output=True, text=True, env=clean_env())
+        raise Refused("resuming started a copy ({}), which was stopped".format(started[1]))
+    deadline = time.monotonic() + wait
+    while not running(sid):
+        if time.monotonic() > deadline:
+            raise Refused("claude --bg returned but the session is not open: {}".format(
+                (done.stdout + done.stderr).strip()[-300:]))
+        time.sleep(1)
+
+
+def land_in_cmux_here(record):
+    """Home: the session runs in the background here, shown in a cmux tab in the workspace it left
+    from, recreated under that title if it was closed, else in a new workspace named after it."""
+    start_here(record)
+    attach = "claude attach {}".format(record["id"][:8])
+    left_from = (record.get("cmux") or {}).get("workspace")
+    ws = next((w for w in cmux_layout() if not w["host"] and left_from and w["title"] == left_from), None)
+    if ws:
+        tab = cmux_new_tab(ws["ref"], attach)
+        return "cmux tab {} in workspace {}".format(tab, ws["title"])
+    name = left_from or record.get("name") or record["id"][:8]
+    made = cmux("new-workspace", "--name", name, "--cwd", record["local_cwd"], "--command", attach, "--focus", "false")
+    found = re.search(r"workspace:\d+", made)
+    return "cmux workspace {} ({})".format(name, found.group(0) if found else "new")
+
+
+def land_in_cmux_there(record):
+    """Away: a tab in the host's `cmux ssh` workspace attached to the session running there."""
+    ws = cmux_host_workspace(record["host"])
+    tab = cmux_new_tab(ws["ref"], "claude attach {}".format(record["id"][:8]))
+    record["cmux_remote_tab"] = tab
+    return "cmux tab {} in workspace {}".format(tab, ws["title"])
+
+
 def open_home_window(record):
     """A terminal on this machine's desktop with the session resumed in it."""
     if not os.path.isdir(record["local_cwd"]):
@@ -902,6 +1129,11 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     stopped = None
     if stop or after_idle:
         stopped = stop_remote(record)
+        if record.get("cmux_remote_tab") and cmux_bin():
+            try:
+                cmux("close-surface", "--surface", record["cmux_remote_tab"])  # it showed the stopped session
+            except Refused:
+                pass
     elif running(sid, host):
         raise Refused("session is still open on {}; exit it there or pass --stop".format(host))
     trip = LEDGER / sid / ("back-" + stamp())
@@ -920,13 +1152,14 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         if not keep_both:
             raise Refused("{}. Nothing changed; --keep-both puts the remote turns first and this "
                           "machine's after them".format(diverged))
-        k, remote_tail, local_tail = graft(local_records, remote_records)
+        k, first, second, earlier = graft(local_records, remote_records)
         lines = before.splitlines(keepends=True)
         if len(lines) != len(local_records):
             raise Refused("local transcript lines do not match its records; nothing changed")
         shared = "".join(lines[:k])
-        text = shared + ("" if not shared or shared.endswith("\n") else "\n") + dump(remote_tail) + dump(local_tail)
-        merged = {"shared": k, "remote_turn_lines": len(remote_tail), "local_turn_lines": len(local_tail)}
+        text = shared + ("" if not shared or shared.endswith("\n") else "\n") + dump(first) + dump(second)
+        local_n, remote_n = (len(first), len(second)) if earlier == "local" else (len(second), len(first))
+        merged = {"shared": k, "remote_turn_lines": remote_n, "local_turn_lines": local_n, "earlier_first": earlier}
     pulled = {}
     if record["workspace"]:
         pulled["workspace"] = rsync("--backup", "--backup-dir=" + str(trip / "replaced" / "workspace"),
@@ -954,7 +1187,13 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     if stopped:
         result["stopped"] = stopped
     if window:
-        result["window"] = open_home_window(record)
+        if cmux_bin():
+            try:
+                result["window"] = land_in_cmux_here(record)
+            except Refused as error:
+                result["window"] = "cmux tab not opened: {}; it is in claude agents here".format(error)
+        else:
+            result["window"] = open_home_window(record)
     notice_for(sid)
     notify("{} is home from {} ({}).{}{}".format(
         sid[:8], host, ", ".join("{} {}".format(v, k.replace("_", " ")) for k, v in merged.items()),
@@ -968,9 +1207,12 @@ def start_away(session_id, window=True):
     if not record or record["state"] != "away":
         raise Refused("no move record says {} is away".format(session_id))
     started = start_remote(record)
+    shown = None
+    if window:
+        shown = land_in_cmux_there(record) if cmux_bin() else open_window(record)
     save_record(record)
     return {"id": record["id"], "started": started, "trust": record.get("trust"), "job_state": record.get("job_state"),
-            "window": open_window(record) if window else None}
+            "window": shown}
 
 
 def check(session_id):
@@ -1041,7 +1283,10 @@ def main():
     p.add_argument("--workspace", help="Local folder to carry with it; must contain the session cwd")
     p.add_argument("--to-dir", help="Remote folder for the workspace (or the cwd, without one)")
     p.add_argument("--no-start", action="store_true", help="Do not reopen it in the background on the host")
-    p.add_argument("--no-window", action="store_true", help="Do not open a terminal on the host's desktop")
+    p.add_argument("--no-window", action="store_true",
+                   help="Do not show it: no cmux tab here (or desktop window on the host without cmux)")
+    p.add_argument("--remote-window", action="store_true",
+                   help="Also open a terminal on the host's desktop (a viewer there holds up the return)")
     p.add_argument("--after-exit", type=int, default=0, metavar="SECONDS",
                    help="Wait up to SECONDS for the session to close here, then move it (terminal sessions)")
     p.add_argument("--stop", action="store_true",
@@ -1054,7 +1299,7 @@ def main():
     p.add_argument("--stop", action="store_true", help="Close the remote session first (claude stop) if it is idle")
     p.add_argument("--keep-both", action="store_true",
                    help="If it was continued here too, put the remote turns first and this machine's after them")
-    p.add_argument("--no-window", action="store_true", help="Do not open a Terminal here with the session resumed")
+    p.add_argument("--no-window", action="store_true", help="Do not show it here: no cmux tab (or Terminal window without cmux)")
     p.add_argument("--after-exit", type=int, default=0, metavar="SECONDS",
                    help="Detach; wait up to SECONDS for the session to close on this machine, then bring it home")
     p.add_argument("--after-idle", type=int, default=0, metavar="SECONDS",
@@ -1072,7 +1317,7 @@ def main():
         result = plan(sid)
     elif args.verb == "out":
         result = move_out(sid, args.host, args.workspace, args.to_dir, not args.no_start, args.after_exit,
-                          not args.no_window, args.stop)
+                          not args.no_window, args.stop, args.remote_window)
     elif args.verb == "start":
         result = start_away(sid, not args.no_window)
     elif args.verb == "back":

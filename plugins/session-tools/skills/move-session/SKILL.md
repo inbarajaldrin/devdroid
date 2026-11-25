@@ -11,14 +11,27 @@ Everything runs from this machine (home), which needs rsync 3.2.3 or newer (`bre
 a Mac; the script finds it even when `/usr/bin/rsync`, Apple's older openrsync, is first on PATH).
 The remote needs ssh, rsync 3.2.3+, python3 and `claude`, which `out` checks before changing anything. A move ends with the session open on the remote as a Claude
 background session: `claude agents` there lists it, `claude attach <id8>` opens it in a terminal,
-and `/ask --host <host>` can message it. When someone is logged in to that machine's desktop, `out`
-also opens a terminal window there attached to the session (`window`); closing it only detaches.
-`--no-window` skips it; `start <id>` reopens the session and the window.
+and `/ask --host <host>` can message it. Coming home, it runs here the same way, as a background
+session, never as a plain terminal session.
+
+**Where you see it (`window`):** when cmux runs on this machine, in a cmux tab running
+`claude attach <id8>`. Away, the tab goes in the host's persistent `cmux ssh` workspace (opened with
+`cmux ssh <host>` if there is none), which survives this machine closing. Home, it goes in the cmux
+workspace the session left from, recreated under the same title if it was closed, else a new one
+named after the session. The tab it left from is closed once only a shell is left in it, and the
+host's tab once the session is home. Without cmux here, a terminal opens on the host's desktop
+instead (and Terminal here on return). `--remote-window` also opens the host's desktop terminal;
+`--no-window` shows it nowhere; `start <id>` reopens the session and its tab. Closing a tab only
+detaches.
+
+Claude retires a background session that has been idle for 3 hours (`claude agents --all` then shows
+it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens it, and a
+message through `/ask` or WhatsApp reopens it by itself.
 
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"
 $M plan <id>                                  # what this session needs; changes nothing
-$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start] [--stop | --after-exit S]
+$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start] [--no-window | --remote-window] [--stop | --after-exit S]
 $M start <id>                                 # reopen an away session in the background there
 $M check <id>                                 # prove it loads there (one model call)
 $M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S]  # bring it home
@@ -42,7 +55,8 @@ Run `plan` for each session the user names (find ids with browse-chat-history, o
   that must come along. `plan` suggests the git root (or cwd) when it saw edits or shell commands
   there, with `suggestion_reason`. The folder must contain the session's cwd. It is copied with
   rsync, `.git` and uncommitted work included, minus `.venv`, `node_modules`, `__pycache__`,
-  `.pytest_cache`, `*.pyc`, `.DS_Store`, which are rebuilt on the remote. A folder under your home
+  `.pytest_cache`, `*.pyc`, `.DS_Store`, which are rebuilt on the remote, and the git worktrees in
+  `.claude/worktrees/` and `.git/worktrees/`, which name this machine's paths and stay here. A folder under your home
   lands at the same home-relative path there; otherwise under `~/moved-sessions/`. `--to-dir` overrides.
 - Read `writes_outside` and `reads_outside`: files the session used outside the workspace that do
   not travel. Read `mac_only`: tools and commands the remote cannot run (browser automation,
@@ -66,8 +80,9 @@ has left when the session is **between turns** and **no one is attached**, seen 
   the viewer on `/exit` and keeps running. The waiter then stops it with `claude stop`. "Between
   turns" is status `idle`, or `shell`: no turn is running but a background command still is. Moving
   stops the process and those commands with it; the result and the notice say so.
-- Viewers are counted from `claude attach <id8>` processes on the session's machine, including the
-  desktop window a move opens, so every viewer has to be left. A viewer opened from inside the
+- Viewers are counted from `claude attach <id8>` processes on the session's machine, including a
+  cmux tab in the host's `cmux ssh` workspace (it runs on the host) and a desktop window there, so
+  every viewer has to be left. A viewer opened from inside the
   `claude agents` screen is not seen.
 
 The waiter tells the user on WhatsApp (when /text is installed) that it is waiting
@@ -84,14 +99,14 @@ do not travel: tell the session after the move, so it can recreate them. Its job
 (`~/.claude/jobs/<id8>`) travels, so it resumes there as a background session with its saved options.
 
 Before the user exits, tell them what will happen, since you will not be there to report it: a
-terminal window opens on the host's desktop attached to the session (or, with no one logged in
-there, `ssh -t <host> claude attach <id8>`; `claude agents` there lists it).
+cmux tab opens in the host's workspace attached to the session (without cmux here, a terminal on the
+host's desktop, or `ssh -t <host> claude attach <id8>`; `claude agents` there lists it).
 
 `out` copies the workspace, the sidecars (subagent transcripts, `session-env`, `tasks`,
 `file-history`, and a background session's job folder) and the transcript with each record's `cwd` rewritten to the remote folder; message
 text is left as written. It then reopens the session there with `claude --bg --resume <id>` and the
 permission mode it last used, waits until it is open, prints the attach command (`started`) and
-opens the desktop window. A repeat trip to the same host reuses the previous trip's folder.
+shows it (`window`, above). A repeat trip to the same host reuses the previous trip's folder.
 
 A background session needs a trusted folder. When the source folder (the workspace, or the cwd) or a
 folder above it is trusted on this machine, `out` marks the remote folder trusted in the remote
@@ -110,8 +125,9 @@ moved here. To go home when the user asks, run its `back` command (it ssh-es hom
 `back <id> --stop --after-idle 86400` there, which returns at once), then ask the user to `/exit`,
 exactly as when leaving for here, and end your turn. Home waits until you are between turns with no
 one attached (see "Leaving is the same in both directions"), stops you here, brings the session home
-and opens it in a Terminal there. Tell the user: every window attached to you (theirs over ssh and
-the desktop window the move opened) has to be exited or closed; until then they get a WhatsApp notice
+as a background session there, shown in a cmux tab. Tell the user: every tab or window attached to
+you (the cmux tab in this host's workspace, theirs over ssh, a desktop window) has to be exited or
+closed; until then they get a WhatsApp notice
 that the move is waiting, and another when it is done. Do not write your own script for this, and do
 not start a background command that waits for the move: it keeps you from being between turns.
 
@@ -122,8 +138,9 @@ not start a background command that waits for the move: it keeps you from being 
 
 1. Fetches the remote transcript and appends the lines added there to the local one. If the session
    was also continued here while away, it refuses and changes nothing, unless `--keep-both`: then the
-   transcript becomes the shared start, the remote turns, then this machine's turns re-linked onto
-   the last remote message, so a resume sees the whole story in that order. With the local copy
+   transcript becomes the shared start, then the block of turns that began earlier, then the later
+   block re-linked onto its last message (`merged.earlier_first` says which side came first), so a
+   resumed session wakes on its newest turns. With the local copy
    still open (the session that is asking), use `--keep-both --after-exit 86400` and have the user
    `/exit`.
 2. Pulls the workspace and sidecars back, comparing contents rather than timestamps. Every local
@@ -133,7 +150,8 @@ not start a background command that waits for the move: it keeps you from being 
    is still closed on both machines and the local file has not changed since step 1; otherwise it
    refuses after the file pull and says so. Rerunning `back` is safe.
 
-It ends by opening a Terminal on this machine with the session resumed (`--no-window` skips it).
+It ends with the session running here in the background and shown in a cmux tab (`window`, above;
+`--no-window` skips the tab).
 The remote copies stay where they are. Sending the session out again later extends them.
 
 Report per session: where it went, what travelled, what it lost, and the attach command.

@@ -125,13 +125,13 @@ def msg(uuid, parent, side=None):
 
 
 class GraftTests(unittest.TestCase):
-    def test_local_turns_follow_remote_turns(self):
+    def test_without_timestamps_local_turns_follow_remote_turns(self):
         shared = [msg("a", None), {"type": "mode"}, msg("b", "a")]
         remote = shared + [msg("r1", "b"), msg("r2", "r1")]
         local = shared + [msg("l1", "b"), {"type": "last-prompt", "leafUuid": "l2"}, msg("l2", "l1"),
                           msg("s1", "b", side=True)]
-        k, remote_tail, local_tail = move.graft(local, remote)
-        self.assertEqual(k, 3)
+        k, remote_tail, local_tail, earlier = move.graft(local, remote)
+        self.assertEqual((k, earlier), (3, "remote"))
         self.assertEqual([r["uuid"] for r in remote_tail], ["r1", "r2"])
         parents = {r.get("uuid"): r.get("parentUuid") for r in local_tail}
         self.assertEqual(parents["l1"], "r2")   # re-linked onto the last remote message
@@ -141,9 +141,30 @@ class GraftTests(unittest.TestCase):
 
     def test_nothing_new_remotely_leaves_local_as_is(self):
         shared = [msg("a", None)]
-        k, remote_tail, local_tail = move.graft(shared + [msg("l1", "a")], shared)
+        k, remote_tail, local_tail, _ = move.graft(shared + [msg("l1", "a")], shared)
         self.assertEqual((k, remote_tail), (1, []))
         self.assertEqual(local_tail[0]["parentUuid"], "a")
+
+    def test_the_older_block_goes_first_so_the_session_wakes_on_its_newest_turns(self):
+        def at(r, ts):
+            return dict(r, timestamp=ts)
+        shared = [msg("a", None), msg("b", "a")]
+        # the Mac copy kept going on Nov 20; the host carried on from Nov 21 to Nov 24
+        local = shared + [at(msg("l1", "b"), "2026-11-20T08:15:00Z"), at(msg("l2", "l1"), "2026-11-20T08:17:00Z")]
+        remote = shared + [at(msg("r1", "b"), "2026-11-21T10:00:00Z"), at(msg("r2", "r1"), "2026-11-24T21:00:00Z")]
+        k, first, second, earlier = move.graft(local, remote)
+        self.assertEqual(earlier, "local")
+        self.assertEqual([r["uuid"] for r in first + second], ["l1", "l2", "r1", "r2"])
+        self.assertEqual({r["uuid"]: r["parentUuid"] for r in second}["r1"], "l2")  # newest turns come last
+        self.assertEqual(remote[2]["parentUuid"], "b")  # input untouched
+
+
+class WorktreeTests(unittest.TestCase):
+    def test_git_worktrees_never_travel(self):
+        args = move.excludes()
+        self.assertIn("--exclude=/.claude/worktrees/", args)
+        self.assertIn("--exclude=/.git/worktrees/", args)
+        self.assertIn("--exclude=node_modules", args)
 
 
 class RsyncTests(unittest.TestCase):
@@ -370,6 +391,97 @@ class FreshSessionTests(unittest.TestCase):
         self.assertTrue(line.startswith("unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION "))
         self.assertIn("; cd '/Users/me/untitled folder/devdroid' && claude --resume 0f1b4f77-x --dangerously-skip-permissions", line)
         self.assertNotIn("env -u", line)  # env would bypass the user's claude alias
+
+
+
+class CmuxTests(unittest.TestCase):
+    """cmux on this machine: where a session is shown, and where it lands. A stand-in replaces cmux."""
+
+    LAYOUT = [{"ref": "workspace:2", "title": "agentos", "host": None, "connected": False,
+               "tabs": [{"ref": "surface:6", "tty": "ttys004"}, {"ref": "surface:29", "tty": "ttys000"}]},
+              {"ref": "workspace:7", "title": "inspiron", "host": "inspiron", "connected": True,
+               "tabs": [{"ref": "surface:15", "tty": None}]}]
+
+    def test_place_is_the_tab_whose_terminal_shows_the_session(self):
+        from unittest.mock import patch
+        with patch.object(move, "cmux_bin", return_value="/x/cmux"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
+             patch.object(move, "local_ttys", return_value={"ttys000"}):
+            self.assertEqual(move.cmux_place("0f1b4f77-x"),
+                             {"workspace": "agentos", "workspace_ref": "workspace:2", "tab": "surface:29", "tty": "ttys000"})
+        with patch.object(move, "cmux_bin", return_value=None):
+            self.assertIsNone(move.cmux_place("0f1b4f77-x"))
+
+    def test_a_new_tab_is_found_by_comparison_then_typed_into(self):
+        from unittest.mock import patch
+        tabs = iter([["surface:15"], ["surface:15"], ["surface:15", "surface:31"]])
+        calls = []
+        with patch.object(move, "cmux_tabs", side_effect=lambda ws: next(tabs)), \
+             patch.object(move, "cmux", side_effect=lambda *a, **k: calls.append(a) or "aldrin@host:~$ "), \
+             patch.object(move.time, "sleep"):
+            self.assertEqual(move.cmux_new_tab("workspace:7", "claude attach 0f1b4f77"), "surface:31")
+        self.assertEqual(calls[0], ("new-surface", "--workspace", "workspace:7", "--focus", "false"))
+        self.assertIn(("send", "--surface", "surface:31", "claude attach 0f1b4f77"), calls)
+        self.assertEqual(calls[-1], ("send-key", "--surface", "surface:31", "enter"))
+
+    def test_home_lands_in_the_workspace_it_left_else_a_new_one_named_after_it(self):
+        from unittest.mock import patch
+        record = {"id": "0f1b4f77-x", "name": "devdroid skills marketplace", "local_cwd": "/Users/me/devdroid",
+                  "claude_args": [], "cmux": {"workspace": "agentos"}}
+        with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
+             patch.object(move, "cmux_new_tab", return_value="surface:40") as tab:
+            self.assertEqual(move.land_in_cmux_here(record), "cmux tab surface:40 in workspace agentos")
+            tab.assert_called_once_with("workspace:2", "claude attach 0f1b4f77")
+        gone = dict(record, cmux={"workspace": "inspiron"})  # a remote workspace is never a home landing
+        with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
+             patch.object(move, "cmux", return_value="OK workspace:12") as cmux:
+            self.assertEqual(move.land_in_cmux_here(gone), "cmux workspace inspiron (workspace:12)")
+        closed = dict(record, cmux={"workspace": "agentos-closed"})  # the workspace it left is gone: same title
+        with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
+             patch.object(move, "cmux", return_value="OK workspace:13") as cmux:
+            self.assertEqual(move.land_in_cmux_here(closed), "cmux workspace agentos-closed (workspace:13)")
+            self.assertEqual(cmux.call_args[0], ("new-workspace", "--name", "agentos-closed", "--cwd",
+                                                 "/Users/me/devdroid", "--command", "claude attach 0f1b4f77", "--focus", "false"))
+        nowhere = dict(record, cmux=None)  # never shown in cmux: a workspace named after the session
+        with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
+             patch.object(move, "cmux", return_value="OK workspace:14") as cmux:
+            self.assertEqual(move.land_in_cmux_here(nowhere), "cmux workspace devdroid skills marketplace (workspace:14)")
+
+    def test_away_tab_goes_in_the_hosts_ssh_workspace(self):
+        from unittest.mock import patch
+        record = {"id": "0f1b4f77-x", "host": "inspiron"}
+        with patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
+             patch.object(move, "cmux_new_tab", return_value="surface:41") as tab:
+            self.assertEqual(move.land_in_cmux_there(record), "cmux tab surface:41 in workspace inspiron")
+            tab.assert_called_once_with("workspace:7", "claude attach 0f1b4f77")
+        self.assertEqual(record["cmux_remote_tab"], "surface:41")
+
+    def test_a_tab_is_closed_only_when_just_a_shell_is_left(self):
+        from unittest.mock import patch
+        place = {"tab": "surface:29", "tty": "ttys000", "workspace_ref": "workspace:2"}
+        def ps(names):
+            result = unittest.mock.MagicMock(); result.stdout = names; return result
+        import unittest.mock
+        with patch.object(move.subprocess, "run", return_value=ps("/usr/bin/login\n-zsh\n")), \
+             patch.object(move, "cmux_tabs", return_value=["surface:6", "surface:29"]), patch.object(move, "cmux") as cmux:
+            self.assertTrue(move.cmux_close_if_idle(place))
+            cmux.assert_called_once_with("close-surface", "--surface", "surface:29")
+        # the workspace's only tab: cmux keeps a last tab, so the workspace is closed instead
+        with patch.object(move.subprocess, "run", return_value=ps("-zsh\n")), \
+             patch.object(move, "cmux_tabs", return_value=["surface:29"]), patch.object(move, "cmux") as cmux:
+            self.assertTrue(move.cmux_close_if_idle(place))
+            cmux.assert_called_once_with("close-workspace", "--workspace", "workspace:2")
+        clock = iter(range(0, 10 ** 6, 5))
+        with patch.object(move.subprocess, "run", return_value=ps("-zsh\n/Users/me/.local/bin/claude\n")), \
+             patch.object(move, "cmux") as cmux, patch.object(move.time, "sleep"), \
+             patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertFalse(move.cmux_close_if_idle(place))
+            cmux.assert_not_called()
+        # claude attach lingers after its session stops: the tab is closed once it has gone
+        runs = iter([ps("-zsh\nclaude\n"), ps("-zsh\nclaude\n"), ps("/usr/bin/login\n-zsh\n")])
+        with patch.object(move.subprocess, "run", side_effect=lambda *a, **k: next(runs)), \
+             patch.object(move, "cmux_tabs", return_value=["surface:6", "surface:29"]), \
+             patch.object(move, "cmux") as cmux, patch.object(move.time, "sleep"):
+            self.assertTrue(move.cmux_close_if_idle(place))
 
 
 if __name__ == "__main__":
