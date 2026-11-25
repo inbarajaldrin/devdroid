@@ -589,3 +589,41 @@ def test_a_short_id_finds_a_session_that_moved_away(tmp_path, monkeypatch):
     (tmp_path / ".devdroid/move-session" / "0f1b4f77-other").mkdir()
     (tmp_path / ".devdroid/move-session" / "0f1b4f77-other" / "record.json").write_text("{}")
     assert ask.moved_by_prefix("0f1b4f77") is None          # two matches: no guess
+
+
+def test_revive_reopens_only_sessions_with_jobs_that_lost_their_process(tmp_path, monkeypatch):
+    import time
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    now_ms = int(time.time() * 1000)
+    def job(sid, state, tasks, mtime=None):
+        folder = tmp_path / ".claude/jobs" / sid[:8]; folder.mkdir(parents=True)
+        (folder / "state.json").write_text(json.dumps({"sessionId": sid, "state": state, "name": sid[:4]}))
+        if mtime:
+            os.utime(folder / "state.json", (mtime, mtime))
+        project = tmp_path / ".claude/projects/p"; project.mkdir(parents=True, exist_ok=True)
+        carry = {"type": "attachment", "uuid": "c", "attachment": {"type": "session_cron_carry", "tasks": tasks}}
+        (project / (sid + ".jsonl")).write_text(json.dumps({"type": "user", "uuid": "u", "cwd": "/w"}) + "\n" +
+                                                (json.dumps(carry) + "\n" if tasks is not None else ""))
+    hourly = [{"id": "aa", "cron": "41 * * * *", "prompt": "hb", "createdAt": now_ms, "recurring": True}]
+    job("a" * 8 + "-crashed", "blocked", hourly)                    # reboot left it without a process
+    job("b" * 8 + "-stopped", "stopped", hourly)                    # stopped on purpose
+    job("c" * 8 + "-nojobs", "done", None)                          # nothing scheduled
+    job("d" * 8 + "-expired", "done", [dict(hourly[0], createdAt=now_ms - 40 * 86400000)])
+    job("e" * 8 + "-moved", "done", hourly)
+    job("f" * 8 + "-running", "idle", hourly)
+    job("9" * 8 + "-old", "idle", hourly, mtime=time.time() - 40 * 86400)  # not touched in 30 days
+    monkeypatch.setattr(ask, "moved_away", lambda sid: "dual-a4500" if sid.startswith("eeee") else None)
+    monkeypatch.setattr(ask, "session_inbox", lambda sid: {"pid": 1} if sid.startswith("ffff") else None)
+    monkeypatch.setattr(ask, "session_process_running", lambda sid: False)
+    job("7" * 8 + "-respawning", "crashed", hourly)             # Claude is restarting it: listed, left alone
+    monkeypatch.setattr(ask, "native_roster", lambda host=None: [{"sessionId": "7" * 8 + "-respawning"}])
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    reopened = []
+    monkeypatch.setattr(ask, "reopen_session", lambda args, sid, row: reopened.append(sid) or {})
+    report = ask.revive()
+    assert reopened == ["a" * 8 + "-crashed"]
+    assert report == [{"session": "a" * 8 + "-crashed", "name": "aaaa", "jobs": ["41 * * * *"], "reopened": True}]
+    assert ask.revive(dry_run=True)[0]["session"] == "a" * 8 + "-crashed"   # a dry run reopens nothing
+    assert reopened == ["a" * 8 + "-crashed"]
+    seen = json.loads((tmp_path / ".devdroid/ask/revive-seen.json").read_text())
+    assert seen["cccccccc-nojobs"]["jobs"] == 0                              # unchanged next time: not read again
