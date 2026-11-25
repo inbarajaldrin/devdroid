@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Refusal } from '../lib/core.mjs';
+import { readsVersion } from './extension-reads.mjs';
 
 // Google Chrome 137+ ignores --load-extension; it loads an unpacked extension only through
 // Extensions.loadUnpacked on a DevTools pipe (--remote-debugging-pipe --enable-unsafe-extension-debugging).
@@ -99,7 +100,10 @@ export async function ensureExtension(send, extensionPath, browser) {
   let extensions;
   try { ({ extensions } = await send('Extensions.getExtensions')); } catch (e) { throw extensionRefusal(browser, e.message); }
   const current = extensions.find(e => e.path === extensionPath && e.enabled && e.version === manifest.version);
-  if (current) return current.id;
+  // Chrome keeps running an unpacked extension's cached worker when its files change under the same version.
+  // Loading the folder again is Chrome's own reload: the worker comes back with the files on disk.
+  const wanted = readsVersion(extensionPath);
+  if (current && (wanted === null || await inWorker(send, extensionPath, 'String(globalThis.devdroidReadsVersion || 0)', 'Cannot read the extension version').catch(() => null) === String(wanted))) return current.id;
   try { return (await send('Extensions.loadUnpacked', { path: extensionPath })).id; } catch (e) { throw extensionRefusal(browser, e.message); }
 }
 

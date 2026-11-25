@@ -131,3 +131,22 @@ test('a load that is never answered refuses and names the Chrome version', async
   const e = extensionRefusal('Chrome/158.0.8127.88', 'Method not available');
   assert.equal(e.code, 'EXTENSION_LOAD_FAILED'); assert.match(e.message, /Chrome\/158\.0\.8127\.88.*updates itself/);
 });
+test('a running extension whose worker has an older version of the page-script change is reloaded from its folder', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencli-test-'));t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ version: '1.0.26' }));fs.mkdirSync(path.join(dir, 'dist'));
+  fs.writeFileSync(path.join(dir, 'dist/background.js'), 'globalThis.devdroidReadsVersion = 2;\n');
+  for (const [running, reloads] of [['1', true], ['2', false]]) {
+    const calls = [];
+    const send = async (method, params) => {
+      calls.push(method);
+      if (method === 'Extensions.getExtensions') return { extensions: [{ id: 'official', path: dir, enabled: true, version: '1.0.26' }] };
+      if (method === 'Target.getTargets') return { targetInfos: [{ type: 'service_worker', targetId: 'w', url: 'chrome-extension://official/dist/background.js' }] };
+      if (method === 'Target.attachToTarget') return { sessionId: 's' };
+      if (method === 'Runtime.evaluate') return { result: { value: running } };
+      if (method === 'Extensions.loadUnpacked') return { id: 'official' };
+      return {};
+    };
+    assert.equal(await ensureExtension(send, dir), 'official');
+    assert.equal(calls.includes('Extensions.loadUnpacked'), reloads, `worker at version ${running}`);
+  }
+});

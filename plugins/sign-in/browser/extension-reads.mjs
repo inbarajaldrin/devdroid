@@ -13,7 +13,7 @@ const MARK = '/* devdroid: page scripts read element attributes with the browser
 // the browser's own function under a symbol the page's code never uses; an assignment is left alone, and so is
 // location.href, which is not an element's.
 const METHODS = ['getAttribute'], PROPERTIES = { attributes: ['Element'], href: ['HTMLAnchorElement', 'HTMLAreaElement', 'HTMLLinkElement', 'HTMLBaseElement'] };
-const key = name => `devdroid.${name}`;
+const key = name => `devdroid.${name}`, VERSION = 2;
 // Runs in the page before each script, in this window and in every same-origin frame the script may reach.
 const PRELUDE = `(()=>{const own=w=>{try{const O=w.Object,P=O.prototype;${METHODS.map(m => `{const k=Symbol.for(${JSON.stringify(key(m))});if(w.Element&&!O.prototype.hasOwnProperty.call(P,k)){const f=w.Element.prototype.${m};O.defineProperty(P,k,{configurable:true,value:function(...a){try{return f.apply(this,a);}catch(e){return this.${m}(...a);}}});}}`).join('')}${Object.entries(PROPERTIES).map(([p, owners]) => `{const k=Symbol.for(${JSON.stringify(key(p))});if(!O.prototype.hasOwnProperty.call(P,k)){const g=${JSON.stringify(owners)}.map(c=>w[c]&&O.getOwnPropertyDescriptor(w[c].prototype,${JSON.stringify(p)})).filter(d=>d&&d.get).map(d=>d.get);O.defineProperty(P,k,{configurable:true,get(){for(const f of g){try{return f.call(this);}catch{}}return this.${p};}});}}`).join('')}}catch{}};own(window);try{for(let i=0;i<window.frames.length;i++)own(window.frames[i]);}catch{}})();\n`;
 const CALL = name => `[Symbol.for(${JSON.stringify(key(name))})]`;
@@ -25,7 +25,7 @@ function devdroidReads(expression) {
     .replace(/(\\?\\.|\\.)(${METHODS.join('|')})(\\?\\.)?\\(/g, (m, dot, name, optional) => (dot === "?." ? "?." : "") + '[Symbol.for("devdroid.' + name + '")]' + (optional || "") + "(")
     .replace(/(?<!\\blocation)(\\?\\.|\\.)(${Object.keys(PROPERTIES).join('|')})\\b(?!\\s*(?:[-+*\\/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?!=))/g, (m, dot, name) => (dot === "?." ? "?." : "") + '[Symbol.for("devdroid.' + name + '")]');
 }
-globalThis.devdroidReadsVersion = 2;
+globalThis.devdroidReadsVersion = ${VERSION};
 /* devdroid: end */
 `;
 // Both functions that run the tool's page scripts start here; everything else in the file runs fixed expressions.
@@ -35,6 +35,10 @@ const ENTRIES = [
 ];
 const file = dir => path.join(dir, 'dist', 'background.js');
 export const readsPatched = dir => fs.readFileSync(file(dir), 'utf8').includes(MARK);
+// The version of this change a folder on disk carries, or null for a folder without it.
+export function readsVersion(dir) {
+  try { const m = fs.readFileSync(file(dir), 'utf8').match(/globalThis\.devdroidReadsVersion = (\d+);/); return m ? Number(m[1]) : null; } catch { return null; }
+}
 
 // An earlier version of this change is taken out first, so the file only ever carries the current one.
 function original(source) {
