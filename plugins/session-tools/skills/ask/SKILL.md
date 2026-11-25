@@ -189,27 +189,12 @@ Codex outcomes record auth recovery separately; `code` and `turnId` describe the
 `--queue` leaves an active Codex turn untouched (exit 75, typed `TARGET_BUSY`; the caller retains and drains the input); `--startup-timeout` observes Claude readiness, with `--allowed-tools` and `--permission-mode` for new workers.
 `--mid-turn --exact` delivers to a full Codex UUID without interrupting; Claude `--worker-stream --worker-receipt FILE` keeps one observed worker, and `--worker-input FILE` adds input with replay acknowledgements rather than assuming a spawn accepted it.
 
-## Bring sessions back after a reboot
-
-```bash
-python3 $ASK --revive [--dry-run]     # reopen background sessions that lost their process
-python3 $ASK --revive-install         # run it at boot and every 10 minutes on this machine
-```
-
-`--revive` reopens a background session that still has scheduled jobs and was active in the last 30
-days but has no process (a reboot), with its model, name, permission mode and jobs. It leaves alone a
-session stopped on purpose (`claude stop`), one moved to another machine, one already running, and one
-`claude agents` lists (Claude restarts crashed ones itself). It reopens nothing while Claude is signed
-out on the machine. `--revive-install` sets it up with launchd on macOS and a systemd user timer on
-Linux (lingering, so it runs without a login); the log is `~/.devdroid/ask/revive.log`.
-
 ## Failure handling
 
 | Symptom | Do |
 |---|---|
 | `no unique session matches` | pick a name from the list the error prints |
 | `runs on more than one machine` | use one of the `NAME@HOST` addresses it lists |
-| revive log says `not signed in` | ask the user to `/login` on that machine |
 | `could not read the session roster` (with `--host`) | check `ssh <host> 'bash -lc "claude agents --json"'` |
 | `refusing to send an empty message` | shell quoting ate the text: use `--prompt-file` |
 | `RELAY_NOT_SENT` | the fallback relay did not send (an ambiguous name, or it asked a question): address the session by its full UUID or exact name |

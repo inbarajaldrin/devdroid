@@ -418,168 +418,6 @@ def carry_crons(session_id):
     return len(carry["attachment"]["tasks"])
 
 
-REVIVE_DAYS = 30  # Claude ends a recurring job within 30 days of its creation
-
-
-def active_jobs(transcript):
-    """The session's scheduled jobs that can still fire, read from its transcript with move-session's
-    reading of jobs. A recurring job expires; a one-time job that fired is already gone."""
-    import time
-    try:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "move-session" / "scripts"))
-        import move_session
-    except Exception:
-        return []
-    records = []
-    with open(transcript, encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            if '"Cron' in line or "session_cron_carry" in line or '"tool_result"' in line:
-                try:
-                    records.append(json.loads(line))
-                except ValueError:
-                    continue
-    jobs = move_session.session_crons(records) or []
-    cutoff = (time.time() - REVIVE_DAYS * 86400) * 1000
-    return [job for job in jobs if not job.get("recurring", True) or (job.get("createdAt") or 0) >= cutoff]
-
-
-def revive(dry_run=False):
-    """Reopen background sessions that still have scheduled jobs but no process: after a reboot or a
-    crash, or when Claude retired one whose jobs are hours apart. Never one that was stopped on purpose
-    (`claude stop`), one that moved to another machine, or one with nothing scheduled: a message
-    reopens those. A transcript is read again only when it changed since the last pass."""
-    import time
-    from types import SimpleNamespace
-    cache_path = Path.home() / ".devdroid/ask/revive-seen.json"
-    try:
-        seen = json.loads(cache_path.read_text())
-    except (OSError, ValueError):
-        seen = {}
-    report, now = [], time.time()
-    try:
-        signed_in = json.loads(subprocess.run(["claude", "auth", "status"], capture_output=True, text=True,
-                                              timeout=30).stdout).get("loggedIn")
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        signed_in = None
-    if signed_in is False:  # reopened sessions could not answer; nothing is reopened
-        return [{"error": "Claude is not signed in on this machine: run /login, then --revive again"}]
-    # Claude's background service restarts a crashed session by itself while it runs, and lists it in
-    # `claude agents` before the session registers again: anything listed is left to it.
-    def listed(sid):
-        rows = native_roster() or []
-        return any(r.get("sessionId") == sid for r in rows)
-    # Every job folder, with or without a state file: a session started moments before a reboot may
-    # not have written one yet. The folder's name is the session id's first 8 characters.
-    for folder in sorted(p for p in (Path.home() / ".claude/jobs").iterdir() if p.is_dir()) \
-            if (Path.home() / ".claude/jobs").is_dir() else []:
-        try:
-            state = json.loads((folder / "state.json").read_text())
-        except (OSError, ValueError):
-            state = {}
-        if state.get("state") == "stopped":
-            continue
-        sid = state.get("sessionId")
-        pattern = "*/" + (sid or folder.name + "*") + ".jsonl"
-        transcripts = list((Path.home() / ".claude/projects").glob(pattern))
-        if len(transcripts) != 1:
-            continue
-        sid = sid or transcripts[0].stem
-        stat = transcripts[0].stat()
-        if now - stat.st_mtime > REVIVE_DAYS * 86400:
-            continue
-        mark = "{}:{}".format(int(stat.st_mtime), stat.st_size)
-        if seen.get(sid, {}).get("mark") == mark and not seen[sid]["jobs"]:
-            continue  # unchanged, nothing scheduled
-        jobs = active_jobs(transcripts[0])
-        seen[sid] = {"mark": mark, "jobs": len(jobs)}
-        if not jobs or moved_away(sid) or session_inbox(sid) or session_process_running(sid) or listed(sid):
-            continue
-        entry = {"session": sid, "name": state.get("name"), "jobs": [j.get("cron") for j in jobs]}
-        if not dry_run:
-            time.sleep(5)  # a service just started for the first reopen may still be restarting this one
-            if listed(sid):
-                continue
-            try:
-                reopen_session(SimpleNamespace(cwd=None, permission_mode=None, allowed_tools=[]), sid, None)
-                entry["reopened"] = True
-            except SystemExit as error:
-                entry["reopened"] = False
-                entry["error"] = str(error)[-300:]
-        report.append(entry)
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    cache_path.write_text(json.dumps(seen))
-    return report
-
-
-REVIVE_LAUNCHER = """#!/bin/bash
-# Runs /ask --revive from whichever session-tools is installed now (the install path changes with updates).
-A=$(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.claude/plugins/installed_plugins.json")))["plugins"]["session-tools@devdroid"][0]["installPath"])' 2>/dev/null)
-[ -n "$A" ] || exit 0
-exec python3 "$A/skills/ask/scripts/ask.py" --revive
-"""
-
-
-def revive_install():
-    """Run --revive at login or boot and every 10 minutes: a launchd agent on macOS, a systemd user
-    timer on Linux (which needs lingering to run before anyone logs in)."""
-    home = Path.home()
-    launcher = home / ".devdroid/bin/session-revive"
-    launcher.parent.mkdir(parents=True, exist_ok=True)
-    launcher.write_text(REVIVE_LAUNCHER)
-    launcher.chmod(0o755)
-    log = home / ".devdroid/ask/revive.log"
-    path = ":".join([str(home / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
-    if sys.platform == "darwin":
-        label = "com.devdroid.session-revive"
-        plist = home / "Library/LaunchAgents" / (label + ".plist")
-        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>{label}</string>
-<key>ProgramArguments</key><array><string>{launcher}</string></array>
-<key>StartInterval</key><integer>600</integer>
-<key>RunAtLoad</key><true/>
-<key>EnvironmentVariables</key><dict><key>PATH</key><string>{path}</string></dict>
-<key>StandardOutPath</key><string>{log}</string><key>StandardErrorPath</key><string>{log}</string>
-</dict></plist>
-""")
-        uid = os.getuid()
-        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True)
-        done = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], capture_output=True, text=True)
-        return {"installed": str(plist), "ok": done.returncode == 0, "detail": done.stderr.strip()}
-    units = home / ".config/systemd/user"
-    units.mkdir(parents=True, exist_ok=True)
-    (units / "devdroid-session-revive.service").write_text(f"""[Unit]
-Description=Reopen background Claude sessions that still have scheduled jobs
-
-[Service]
-Type=oneshot
-Environment=PATH={path}
-ExecStart={launcher}
-StandardOutput=append:{log}
-StandardError=append:{log}
-""")
-    (units / "devdroid-session-revive.timer").write_text("""[Unit]
-Description=Reopen background Claude sessions with scheduled jobs, at boot and every 10 minutes
-
-[Timer]
-# OnActiveSec starts the cycle when the timer is enabled; boot alone would leave it waiting forever.
-OnActiveSec=1min
-OnBootSec=2min
-OnUnitActiveSec=10min
-
-[Install]
-WantedBy=timers.target
-""")
-    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
-    done = subprocess.run(["systemctl", "--user", "enable", "--now", "devdroid-session-revive.timer"],
-                          capture_output=True, text=True)
-    linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger", "--value"],
-                            capture_output=True, text=True).stdout.strip()
-    return {"installed": str(units / "devdroid-session-revive.timer"), "ok": done.returncode == 0,
-            "linger": linger, "detail": done.stderr.strip()}
-
-
 def reopen_session(args, session_id, row):
     """Bring a closed Claude session back in the background, with the access it last had."""
     away = moved_away(session_id)
@@ -1091,11 +929,6 @@ def _main():
     p.add_argument("--queue", action="store_true", help="With --codex, leave active turns untouched; caller retains queued input")
     p.add_argument("--exact", action="store_true", help="Require an exact Claude session UUID")
     p.add_argument("--inspect", action="store_true", help="Describe a Claude session and its current continuation without delivering")
-    p.add_argument("--revive", action="store_true",
-                   help="Reopen background sessions that still have scheduled jobs but no process (after a reboot)")
-    p.add_argument("--dry-run", action="store_true", help="With --revive: list what would be reopened")
-    p.add_argument("--revive-install", action="store_true",
-                   help="Run --revive at boot and every 10 minutes on this machine")
     p.add_argument("--rename", metavar="NAME", help="Rename a Claude session (with --session), keeping its id; a background session keeps the name across restarts")
     p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
@@ -1119,9 +952,6 @@ def _main():
     p.add_argument("--allowed-tools", action="append", default=[], help="Allowed tool for a newly started Claude worker; repeatable")
     args = p.parse_args()
     OUTCOME["file"] = args.outcome
-    if args.revive or args.revive_install:
-        print(json.dumps(revive_install() if args.revive_install else revive(args.dry_run), indent=1))
-        return
 
     body = read_body(args)
     sending = body is not None and (args.session or args.self_target or args.start or args.steer)

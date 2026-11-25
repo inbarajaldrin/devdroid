@@ -45,9 +45,7 @@ was made.
 
 Claude retires a background session that has been idle for 3 hours (`claude agents --all` then shows
 it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens it, and a
-message through `/ask` or WhatsApp reopens it by itself. One that still has scheduled jobs but lost
-its process (a reboot) is reopened by `/ask --revive`, which runs every 10 minutes on each machine
-(see the ask skill); one stopped with `claude stop` or moved away is left alone.
+message through `/ask` or WhatsApp reopens it by itself. Nothing reopens one after a reboot by itself.
 
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"

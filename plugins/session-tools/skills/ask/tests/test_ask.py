@@ -594,59 +594,6 @@ def test_a_short_id_finds_a_session_that_moved_away(tmp_path, monkeypatch):
     assert ask.moved_by_prefix("0f1b4f77") is None          # two matches: no guess
 
 
-def test_revive_reopens_only_sessions_with_jobs_that_lost_their_process(tmp_path, monkeypatch):
-    import time
-    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
-    now_ms = int(time.time() * 1000)
-    def job(sid, state, tasks, mtime=None):
-        folder = tmp_path / ".claude/jobs" / sid[:8]; folder.mkdir(parents=True)
-        if state:  # a session started just before a reboot may have no state file yet
-            (folder / "state.json").write_text(json.dumps({"sessionId": sid, "state": state, "name": sid[:4]}))
-        project = tmp_path / ".claude/projects/p"; project.mkdir(parents=True, exist_ok=True)
-        carry = {"type": "attachment", "uuid": "c", "attachment": {"type": "session_cron_carry", "tasks": tasks}}
-        transcript = project / (sid + ".jsonl")
-        transcript.write_text(json.dumps({"type": "user", "uuid": "u", "cwd": "/w"}) + "\n" +
-                              (json.dumps(carry) + "\n" if tasks is not None else ""))
-        if mtime:
-            os.utime(transcript, (mtime, mtime))
-    hourly = [{"id": "aa", "cron": "41 * * * *", "prompt": "hb", "createdAt": now_ms, "recurring": True}]
-    job("a" * 8 + "-crashed", "blocked", hourly)                    # reboot left it without a process
-    job("b" * 8 + "-stopped", "stopped", hourly)                    # stopped on purpose
-    job("c" * 8 + "-nojobs", "done", None)                          # nothing scheduled
-    job("d" * 8 + "-expired", "done", [dict(hourly[0], createdAt=now_ms - 40 * 86400000)])
-    job("e" * 8 + "-moved", "done", hourly)
-    job("f" * 8 + "-running", "idle", hourly)
-    job("9" * 8 + "-old", "idle", hourly, mtime=time.time() - 40 * 86400)  # not touched in 30 days
-    job("1" * 8 + "-nostate", None, hourly)                          # restarted moments before the reboot
-    monkeypatch.setattr(ask, "moved_away", lambda sid: "dual-a4500" if sid.startswith("eeee") else None)
-    monkeypatch.setattr(ask, "session_inbox", lambda sid: {"pid": 1} if sid.startswith("ffff") else None)
-    monkeypatch.setattr(ask, "session_process_running", lambda sid: False)
-    job("7" * 8 + "-respawning", "crashed", hourly)             # Claude is restarting it: listed, left alone
-    monkeypatch.setattr(ask, "native_roster", lambda host=None: [{"sessionId": "7" * 8 + "-respawning"}])
-    monkeypatch.setattr("time.sleep", lambda s: None)
-    signed_in = type("Done", (), {"stdout": json.dumps({"loggedIn": True}), "returncode": 0})
-    real_run = ask.subprocess.run
-    monkeypatch.setattr(ask.subprocess, "run", lambda argv, **kw: signed_in if argv[:3] == ["claude", "auth", "status"] else real_run(argv, **kw))
-    reopened = []
-    monkeypatch.setattr(ask, "reopen_session", lambda args, sid, row: reopened.append(sid) or {})
-    report = ask.revive()
-    assert reopened == ["1" * 8 + "-nostate", "a" * 8 + "-crashed"]
-    assert report[1] == {"session": "a" * 8 + "-crashed", "name": "aaaa", "jobs": ["41 * * * *"], "reopened": True}
-    assert len(ask.revive(dry_run=True)) == 2                               # a dry run reopens nothing
-    assert reopened == ["1" * 8 + "-nostate", "a" * 8 + "-crashed"]
-    seen = json.loads((tmp_path / ".devdroid/ask/revive-seen.json").read_text())
-    assert seen["cccccccc-nojobs"]["jobs"] == 0                              # unchanged next time: not read again
-
-
-
-def test_revive_reopens_nothing_when_claude_is_signed_out(monkeypatch):
-    out = type("Done", (), {"stdout": json.dumps({"loggedIn": False}), "returncode": 0})
-    monkeypatch.setattr(ask.subprocess, "run", lambda argv, **kw: out)
-    monkeypatch.setattr(ask, "reopen_session", lambda *a: (_ for _ in ()).throw(AssertionError("reopened")))
-    assert "not signed in" in ask.revive()[0]["error"]
-
-
-
 def test_one_session_listed_twice_is_one_session_its_newest_process():
     rows = [{"name": "a", "sessionId": "s1", "pid": 1, "startedAt": 100},
             {"name": "a", "sessionId": "s1", "pid": 2, "startedAt": 200},
