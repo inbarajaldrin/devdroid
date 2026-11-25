@@ -12,6 +12,7 @@ import argparse
 import copy
 import functools
 import getpass
+import uuid as uuid_mod
 import json
 import os
 import re
@@ -20,7 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -79,13 +80,6 @@ def clean_env(**extra):
     env = {k: v for k, v in os.environ.items() if k not in SESSION_MARKERS}
     env.update(extra)
     return env
-
-
-def resume_command(session_id, cwd, claude_args):
-    """The shell line that resumes a session as itself: markers unset first, so a terminal that
-    inherited them still saves the transcript; `unset` keeps the user's `claude` alias working."""
-    return "unset {}; cd {} && claude --resume {} {}".format(
-        " ".join(SESSION_MARKERS), shlex.quote(cwd), session_id, " ".join(claude_args)).strip()
 
 
 class Refused(Exception):
@@ -260,6 +254,110 @@ def carry_name(records, session_id, name=None):
     if name and last_of(records, "agent-name", "agentName") != name:
         out.append({"type": "agent-name", "agentName": name, "sessionId": session_id})
     return name, out
+
+
+def _ms(timestamp):
+    try:
+        return int(datetime.strptime(timestamp[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+                   .timestamp() * 1000)
+    except (TypeError, ValueError):
+        return int(time.time() * 1000)
+
+
+def session_crons(records):
+    """The session's scheduled jobs now, or None when it never had any: the newest carry record Claude
+    wrote, then every CronCreate and CronDelete after it. A one-time job whose prompt already arrived
+    has fired and is gone. Jobs keep their creation time, so Claude's expiry still applies."""
+    carry_at = max((i for i, r in enumerate(records) if r.get("type") == "attachment"
+                    and isinstance(r.get("attachment"), dict) and r["attachment"].get("type") == "session_cron_carry"),
+                   default=None)
+    jobs, seen = {}, carry_at is not None
+    if seen:
+        jobs = {task["id"]: dict(task) for task in records[carry_at]["attachment"].get("tasks") or [] if task.get("id")}
+    calls = {}
+    for i, record in enumerate(records[(carry_at or -1) + 1:], start=(carry_at or -1) + 1):
+        content = (record.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("name") in ("CronCreate", "CronDelete"):
+                calls[block.get("id")] = (block["name"], block.get("input") or {}, record.get("timestamp"))
+                seen = True
+            elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls and not block.get("is_error"):
+                name, args, timestamp = calls.pop(block["tool_use_id"])
+                text = json.dumps(block.get("content"))
+                if name == "CronCreate":
+                    found = re.search(r"job ([0-9a-f]{6,})", text)
+                    if found:
+                        jobs[found.group(1)] = {"id": found.group(1), "cron": args.get("cron"),
+                                                "prompt": args.get("prompt", ""), "createdAt": _ms(timestamp),
+                                                "recurring": args.get("recurring", True) is not False, "_at": i}
+                else:
+                    jobs.pop(args.get("id"), None)
+    if not seen:
+        return None
+    for job_id, job in list(jobs.items()):  # a one-time job that has fired
+        if not job.get("recurring", True):
+            after = records[job.get("_at", carry_at or 0) + 1:]
+            if any(r.get("type") == "user" and job["prompt"][:200] in json.dumps((r.get("message") or {}).get("content"))
+                   for r in after):
+                jobs.pop(job_id)
+    return [{k: v for k, v in job.items() if k != "_at"} for job in jobs.values()]
+
+
+def carry_record(records, session_id):
+    """A session_cron_carry record naming the session's jobs now, attached to its newest message, or
+    None when it never had jobs. Claude restores a resumed session's jobs from the newest such record,
+    so a stale one would bring back deleted jobs and drop new ones."""
+    crons = session_crons(records)
+    if crons is None:
+        return None
+    leaf = next((r for r in reversed(records) if r.get("uuid") and not r.get("isSidechain")), None)
+    base = next((r for r in reversed(records) if r.get("cwd")), {})
+    if not leaf:
+        return None
+    return {"parentUuid": leaf["uuid"], "isSidechain": False,
+            "attachment": {"type": "session_cron_carry", "tasks": crons},
+            "type": "attachment", "uuid": str(uuid_mod.uuid4()),
+            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "userType": "external", "entrypoint": "cli", "cwd": base.get("cwd"), "sessionId": session_id,
+            "version": base.get("version")}
+
+
+APPEND_PY = r"""
+import glob, os, sys
+lines = sys.stdin.read()
+paths = glob.glob(os.path.expanduser("~/.claude/projects/*/" + sys.argv[1] + ".jsonl"))
+if len(paths) != 1:
+    sys.exit("transcript not found once: %d" % len(paths))
+with open(paths[0], "a", encoding="utf-8") as f:
+    f.write(lines)
+print("appended")
+"""
+
+
+def carry_crons(record, host=None, records=None):
+    """Before a start: write the session's jobs as they are now into its transcript there, so the start
+    restores exactly those. Returns how many jobs, or None when it never had any. records, when given,
+    are that transcript as just sent, saving a download."""
+    sid = record["id"]
+    if records is not None:
+        pass
+    elif host:
+        text = at(host, ["bash", "-lc", "cat ~/.claude/projects/*/{}.jsonl".format(sid)], timeout=300)[1]
+        records = [json.loads(l) for l in text.splitlines() if l.strip().startswith("{")]
+    else:
+        records = read_records(Path(record["local_transcript"]))
+    carry = carry_record(records, sid)
+    if carry is None:
+        return None
+    line = json.dumps(carry, ensure_ascii=False, separators=(",", ":")) + "\n"
+    if host:
+        ssh(host, "python3 -c {} {}".format(shlex.quote(APPEND_PY), sid), input=line)
+    else:
+        with open(record["local_transcript"], "a", encoding="utf-8") as stream:
+            stream.write(line)
+    return len(carry["attachment"]["tasks"])
 
 
 def tool_uses(records):
@@ -908,7 +1006,7 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
         record["started"] = "not started"
     else:
         try:
-            record["started"] = start_remote(record)
+            record["started"] = start_remote(record, outgoing)
             if window and cmux_bin():
                 try:
                     record["window"] = land_in_cmux_there(record)
@@ -1194,7 +1292,7 @@ def home_note(record):
     return note
 
 
-def start_remote(record):
+def start_remote(record, records=None):
     """Reopen it as a Claude background session there: `claude agents` lists it, `claude attach` opens it."""
     host, sid = record["host"], record["id"]
     if running(sid, host):
@@ -1206,6 +1304,7 @@ def start_remote(record):
     aside = "{}/{}/{}/job-state-{}.json".format(record["remote_home"], REMOTE_LEDGER, sid, stamp())
     ssh(host, "f=~/.claude/jobs/{}/state.json; [ -f \"$f\" ] && mkdir -p {} && mv \"$f\" {}; true".format(
         sid[:8], shlex.quote(str(Path(aside).parent)), shlex.quote(aside)), check=False)
+    record["crons"] = carry_crons(record, host, records)
     args = ["--bg", "--resume", sid] + start_flags(record)
     out = remote_claude(host, record["remote_cwd"], *args)
     started = re.search(r"backgrounded \S+ ([0-9a-f]{8})", out)
@@ -1439,6 +1538,7 @@ def start_here(record, wait=30):
         aside = LEDGER / sid / "job-state-{}.json".format(stamp())
         aside.parent.mkdir(parents=True, exist_ok=True)
         os.replace(str(state), str(aside))
+    record["crons"] = carry_crons(record)
     args = ["claude", "--bg", "--resume", sid] + start_flags(record)
     done = subprocess.run(args, cwd=record["local_cwd"], capture_output=True, text=True, timeout=120, env=clean_env())
     started = re.search(r"backgrounded \S+ ([0-9a-f]{8})", done.stdout + done.stderr)
@@ -1478,10 +1578,10 @@ def land_in_cmux_there(record):
 
 
 def open_home_window(record):
-    """A terminal on this machine's desktop with the session resumed in it."""
+    """Without cmux: a Terminal on this machine attached to the session, which runs in the background."""
     if not os.path.isdir(record["local_cwd"]):
-        return "not opened: {} no longer exists here; resume from another folder".format(record["local_cwd"])
-    command = resume_command(record["id"], record["local_cwd"], record["claude_args"])
+        return "not opened: {} no longer exists here".format(record["local_cwd"])
+    command = "cd {} && claude attach {}".format(shlex.quote(record["local_cwd"]), record["id"][:8])
     if sys.platform == "darwin":
         script = ('on run argv\ntell application "Terminal"\ndo script (item 1 of argv)\nactivate\n'
                   'end tell\nend run')
@@ -1494,7 +1594,7 @@ def open_home_window(record):
 
 
 def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0, after_idle=0,
-              leaving=False, accept_down=()):
+              leaving=False, accept_down=(), start=True):
     rsync_binary()
     record = load_record(session_id)
     if not record or record["state"] != "away":
@@ -1586,7 +1686,16 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
         result["chats"] = "not moved: {}".format(error)
     result["note_on_" + host] = mark_returned(record)
-    if window:
+    # Home it runs in the background, as it did away; the window is only where it is shown.
+    if start:
+        try:
+            start_here(record)
+            result["started"] = "running here in the background"
+        except Refused as error:
+            result["started"] = "not started: {}".format(error)
+        result["model"], result["crons"] = record.get("model"), record.get("crons")
+        save_record(record)
+    if window and start and result["started"].startswith("running"):
         if cmux_bin():
             try:
                 result["window"] = land_in_cmux_here(record)
@@ -1703,6 +1812,7 @@ def main():
     p = sub.add_parser("back", help="Bring an away session home: append new turns, pull files")
     p.add_argument("session")
     p.add_argument("--stop", action="store_true", help="Close the remote session first (claude stop) if it is idle")
+    p.add_argument("--no-start", action="store_true", help="Leave it closed here; a message reopens it")
     p.add_argument("--keep-both", action="store_true",
                    help="If it was continued here too, put the remote turns first and this machine's after them")
     p.add_argument("--no-window", action="store_true", help="Do not show it here: no cmux tab (or Terminal window without cmux)")
@@ -1734,7 +1844,7 @@ def main():
         result = start_away(sid, not args.no_window)
     elif args.verb == "back":
         result = move_back(sid, args.stop, args.keep_both, not args.no_window, args.after_exit, args.after_idle,
-                           args.leaving, tuple(args.accept_down))
+                           args.leaving, tuple(args.accept_down), not args.no_start)
     elif args.verb == "routes":
         result = routes(sid)
     elif args.verb == "check":

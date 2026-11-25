@@ -342,6 +342,32 @@ def moved_by_prefix(text):
     return found[0] if len(found) == 1 else None
 
 
+def carry_crons(session_id):
+    """Before a reopen: write the session's scheduled jobs as they are now into its transcript, since
+    Claude restores them from the newest record of them, which can be stale. Uses move-session's reading
+    of the transcript when that skill is installed beside this one; returns how many jobs, or None."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "move-session" / "scripts"))
+        import move_session
+    except Exception:
+        return None
+    files = sorted((Path.home() / ".claude/projects").glob("*/" + session_id + ".jsonl"), key=lambda f: f.stat().st_mtime)
+    if not files:
+        return None
+    records = []
+    for line in files[-1].read_text(encoding="utf-8").splitlines():
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            continue
+    carry = move_session.carry_record(records, session_id)
+    if carry is None:
+        return None
+    with open(files[-1], "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(carry, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return len(carry["attachment"]["tasks"])
+
+
 def reopen_session(args, session_id, row):
     """Bring a closed Claude session back in the background, with the access it last had."""
     away = moved_away(session_id)
@@ -363,6 +389,7 @@ def reopen_session(args, session_id, row):
         if not opened and not session_process_running(session_id):
             # Everything is named, so nothing is left to Claude's defaults: access, model, name.
             name = set_job_state_aside(session_id) or (row or {}).get("name")
+            carry_crons(session_id)
             cmd = ["claude", "--bg", "--resume", session_id]
             mode = getattr(args, "permission_mode", None) or mode
             if mode:

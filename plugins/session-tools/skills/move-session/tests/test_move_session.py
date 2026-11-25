@@ -392,11 +392,6 @@ class FreshSessionTests(unittest.TestCase):
         ask = importlib.util.module_from_spec(spec); spec.loader.exec_module(ask)
         self.assertEqual(ask.SESSION_MARKERS, move.SESSION_MARKERS)
 
-    def test_resume_command_unsets_markers_before_claude(self):
-        line = move.resume_command("0f1b4f77-x", "/Users/me/untitled folder/devdroid", ["--dangerously-skip-permissions"])
-        self.assertTrue(line.startswith("unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION "))
-        self.assertIn("; cd '/Users/me/untitled folder/devdroid' && claude --resume 0f1b4f77-x --dangerously-skip-permissions", line)
-        self.assertNotIn("env -u", line)  # env would bypass the user's claude alias
 
 
 
@@ -521,8 +516,10 @@ class ModelTests(unittest.TestCase):
                 state = move.CLAUDE_DIR / "jobs/0f1b4f77/state.json"; state.parent.mkdir(parents=True)
                 state.write_text('{"respawnFlags": ["--model", "opus"]}')
                 (state.parent / "tmp").mkdir()
+                transcript = Path(d) / "t.jsonl"; transcript.write_text('{"type":"user","uuid":"u","cwd":"/w"}\n')
                 record = {"id": "0f1b4f77-x", "local_cwd": d, "claude_args": ["--dangerously-skip-permissions"],
-                          "model": "claude-opus-5-5", "name": "devdroid skills marketplace"}
+                          "model": "claude-opus-5-5", "name": "devdroid skills marketplace",
+                          "local_transcript": str(transcript)}
                 opened = iter([None, {"pid": 1, "status": "idle", "kind": "bg"}])
                 with patch.object(move, "running", side_effect=lambda sid: next(opened)), \
                      patch.object(move.subprocess, "run") as run:
@@ -635,6 +632,55 @@ class ServiceTests(unittest.TestCase):
                 move.settle_services([], leaving=True, accept_down=("funnel :10000",))
             self.assertEqual(move.settle_services([], leaving=True,                   # a used service never blocks
                                                   accept_down=("funnel :10000", "worker deployed from x")), live)
+
+
+
+class CronTests(unittest.TestCase):
+    """Scheduled jobs live in the session process; a start restores them from the newest carry record."""
+
+    def carry(self, *tasks):
+        return {"type": "attachment", "uuid": "c", "attachment": {"type": "session_cron_carry", "tasks": list(tasks)}}
+
+    def call(self, n, name, args, result, ts="2026-11-20T10:00:00Z"):
+        return [{"type": "assistant", "uuid": "a%d" % n, "timestamp": ts,
+                 "message": {"content": [{"type": "tool_use", "id": "t%d" % n, "name": name, "input": args}]}},
+                {"type": "user", "uuid": "u%d" % n, "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "t%d" % n, "content": result}]}}]
+
+    def test_jobs_now_are_the_newest_carry_plus_later_creates_and_deletes(self):
+        old = {"id": "fbeb470c", "cron": "47 * * * *", "prompt": "heartbeat", "createdAt": 1, "recurring": True}
+        gone = {"id": "deadbeef", "cron": "5 * * * *", "prompt": "old job", "createdAt": 1, "recurring": True}
+        records = [self.carry(dict(gone, prompt="stale")), {"type": "user", "uuid": "x"},
+                   self.carry(old, gone)] + \
+            self.call(1, "CronCreate", {"cron": "13 9 * * *", "prompt": "daily"}, "Scheduled recurring job 1a2b3c4d (Every day). Next run ...") + \
+            self.call(2, "CronDelete", {"id": "deadbeef"}, "Cancelled job deadbeef")
+        jobs = {j["id"]: j for j in move.session_crons(records)}
+        self.assertEqual(sorted(jobs), ["1a2b3c4d", "fbeb470c"])           # the deleted one stays gone
+        self.assertEqual(jobs["1a2b3c4d"]["cron"], "13 9 * * *")
+        from datetime import datetime, timezone
+        made = int(datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        self.assertEqual(jobs["1a2b3c4d"]["createdAt"], made)              # its creation time is kept
+        self.assertEqual(jobs["fbeb470c"], old)
+
+    def test_a_one_time_job_that_fired_is_gone(self):
+        records = self.call(1, "CronCreate", {"cron": "30 14 25 11 *", "prompt": "check the deploy", "recurring": False},
+                            "Scheduled one-shot job 0badf00d (Nov 25 2:30pm)") + \
+            [{"type": "user", "uuid": "f", "message": {"content": "check the deploy"}}]
+        self.assertEqual(move.session_crons(records), [])
+        self.assertEqual(len(move.session_crons(records[:2])), 1)          # not fired yet: it is kept
+
+    def test_a_session_without_jobs_gets_no_record(self):
+        records = [{"type": "user", "uuid": "u", "message": {"content": "hi"}, "cwd": "/w"}]
+        self.assertIsNone(move.session_crons(records))
+        self.assertIsNone(move.carry_record(records, "s"))
+
+    def test_the_record_is_attached_to_the_newest_message_even_when_empty(self):
+        records = self.call(1, "CronCreate", {"cron": "1 * * * *", "prompt": "p"}, "Scheduled recurring job 11112222 (x)") + \
+            self.call(2, "CronDelete", {"id": "11112222"}, "Cancelled") + [{"type": "assistant", "uuid": "last", "cwd": "/w"}]
+        carry = move.carry_record(records, "sid")
+        self.assertEqual(carry["parentUuid"], "last")
+        self.assertEqual(carry["attachment"], {"type": "session_cron_carry", "tasks": []})  # an empty list clears a stale one
+        self.assertEqual((carry["sessionId"], carry["cwd"]), ("sid", "/w"))
 
 
 if __name__ == "__main__":
