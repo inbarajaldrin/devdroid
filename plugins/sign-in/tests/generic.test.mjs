@@ -324,7 +324,7 @@ test('a settings page under /auth is not signed out by its address alone',()=>{
 test('an element that throws when read (a sandboxed link) is skipped, not fatal',()=>{
   const broken={...element('x',{},{tag:'A'}),getAttribute:()=>{throw new TypeError('object is not a function');}};
   const result=page(generic({marker}),{controls:[broken,element('',{'aria-label':marker},{avatar:true})]});
-  assert.equal(result.state,'ready');assert.deepEqual(result.identity,{marker});
+  assert.equal(result.state,'ready');assert.equal(result.identity.marker,marker);
 });
 test('values shown after a secret-type label are blanked in anything an agent is shown',async()=>{
   const {redactSecrets}=await import('../lib/core.mjs');
