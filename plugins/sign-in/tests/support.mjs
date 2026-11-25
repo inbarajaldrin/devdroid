@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { ROOT, machineId, writeNew } from '../lib/core.mjs';
 import { pins, platform } from '../browser/settings.mjs';
+// The pinned extension's script runner, in the shape setup changes: both functions that run page scripts.
+export const fakeBackground='async function evaluate(tabId, expression, aggressiveRetry = false, timeoutMs = CDP_COMMAND_TIMEOUT_MS) {\n}\nasync function evaluateInFrame(tabId, expression, frameId, aggressiveRetry = false, timeoutMs = CDP_COMMAND_TIMEOUT_MS) {\n}\n';
+export function fakeExtension(dir,manifest=JSON.stringify({version:pins.extension.version})){fs.mkdirSync(path.join(dir,'dist'),{recursive:true});fs.writeFileSync(path.join(dir,'manifest.json'),manifest);fs.writeFileSync(path.join(dir,'dist/background.js'),fakeBackground);}
 export function temp(t){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sign-in-test-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return dir;}
 let syntheticPort=10000+(process.pid%1000)*50;
 export function account(dir,name='work') {return {label:'Synthetic account',machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(dir,'runtime/scripts/sign-in.mjs')},bridge:{name,profileDir:path.join(dir,'profiles',name),port:syntheticPort++,offscreen:true,driveBlocked:false,contextIds:['ctx-work']},primary:'portal',sites:{portal:{signInUrl:'https://portal.example.invalid/login',identity:{kind:'generic',url:'https://portal.example.invalid/settings',expected:{marker:'Avery Example'}}}},permissions:[]};}
@@ -16,7 +19,7 @@ export function layer(t){
     if(args.includes('doctor'))throw Error('Doctor must not call stock doctor');
     return {stdout:bin.endsWith('opencli')?pins.opencli.version:'Google Chrome 158.0.8127.88'};
   },download:async(url,dest,hash)=>{calls.push({url,hash});fs.writeFileSync(dest,'fake verified archive');},extract:async(zip,dest)=>{
-    fs.mkdirSync(dest,{recursive:true});fs.writeFileSync(path.join(dest,'manifest.json'),JSON.stringify({version:pins.extension.version}));
+    fakeExtension(dest);
   }};
   const source=path.join(dir,'input.json');writeNew(source,{version:1,accounts:{work:account(dir)}});
   return {dir,root,file,source,calls,deps};

@@ -1,14 +1,14 @@
 import './environment.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import { setup,doctor,fileHashes,download,digest,verifyRuntime } from '../lib/setup.mjs';
-import { pins,chromeCandidates } from '../browser/settings.mjs';import { read,ROOT } from '../lib/core.mjs';import {layer} from './support.mjs';
+import { pins,chromeCandidates } from '../browser/settings.mjs';import { read,ROOT } from '../lib/core.mjs';import {layer,fakeExtension} from './support.mjs';import {patchExtension,patchSource,readsPatched} from '../browser/extension-reads.mjs';
 test('runtime is pinned and every npm dependency has integrity',()=>{const files=verifyRuntime();assert.ok(files['scripts/keeper.mjs']);const lock=read(path.join(ROOT,'browser/package-lock.json'));for(const [key,p]of Object.entries(lock.packages))if(key)assert.ok(p.integrity&&p.resolved.startsWith('https://registry.npmjs.org/'));});
 test('setup installs browser layer only in a temporary root, no daemon or website command',async t=>{
   const f=layer(t),r=await setup(f.file,f.source,f.deps);assert.equal(r.installed,true);assert.equal(r.bridgesStarted,false);assert.equal(fs.existsSync(path.join(f.root,'profiles')),false);assert.ok(fs.existsSync(path.join(f.root,'runtime/scripts/keeper.mjs')));assert.deepEqual(read(f.file),read(f.source));
   assert.ok(!f.calls.some(c=>c.args?.some(a=>['doctor','bridge-up','browser'].includes(a))));assert.equal((await doctor(f.file,f.deps)).healthy,true);
 });
 test('setup reuses a byte-identical pre-existing official extension without replacing its directory',async t=>{
-  const f=layer(t),ext=path.join(f.root,'opencli-extension',pins.extension.version);fs.mkdirSync(ext,{recursive:true});fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:pins.extension.version}));const inode=fs.statSync(ext).ino;
+  const f=layer(t),ext=path.join(f.root,'opencli-extension',pins.extension.version);fakeExtension(ext);patchExtension(ext);const inode=fs.statSync(ext).ino;
   await setup(f.file,f.source,f.deps);assert.equal(fs.statSync(ext).ino,inode);assert.equal((await doctor(f.file,f.deps)).healthy,true);
 });
 test('setup refuses a differing extension and preserves its existing bytes',async t=>{
@@ -65,4 +65,26 @@ test('an install that downloaded Chrome for Testing keeps working: its receipt d
   fs.writeFileSync(receiptFile,JSON.stringify({...old,pins:{...old.pins,chrome:{version:'149.0.7827.22',md5:{}}},files:{...old.files,'chrome/149.0.7827.22':{chrome:'x'}}}));
   assert.equal((await doctor(f.file,f.deps)).healthy,true);
   await setup(f.file,null,f.deps);assert.deepEqual(read(receiptFile),old);assert.ok(fs.existsSync(path.join(cft,'chrome')));
+});
+test('the extension runs page scripts with the browser\'s own attribute reads, changed once',async t=>{
+  const {fakeBackground}=await import('./support.mjs');
+  const once=patchSource(fakeBackground);assert.equal(patchSource(once),once);
+  assert.equal(once.split('expression = devdroidReads(expression);').length,3);
+  const reads=new Function(once+';return devdroidReads;')();
+  const code=reads('a.getAttribute("x")+b?.getAttribute("y")+c.getAttributeNames()');
+  assert.match(code,/a\[Symbol\.for\("devdroid\.getAttribute"\)\]\("x"\)/);assert.match(code,/b\?\.\[Symbol/);assert.match(code,/c\.getAttributeNames\(\)/);
+  // A page whose own getAttribute throws on one element is still read, through the browser's own function.
+  class Element{getAttribute(n){return 'real '+n;}}const el=new Element();el.getAttribute=()=>{throw new TypeError('object is not a function');};
+  const window={Element,Object,frames:{length:0}};
+  // Chrome returns a script's completion value; eval gives the same.
+  assert.equal(new Function('window','Element','el','code','return eval(code)')(window,Element,el,reads('el.getAttribute("title")')),'real title');
+  assert.throws(()=>patchSource('async function other() {}'),{code:'EXTENSION_PATCH'});
+});
+test('an extension installed before the change gets it at upgrade, checked against its receipt first',async t=>{
+  const f=layer(t);await setup(f.file,f.source,f.deps);
+  const ext=path.join(f.root,'opencli-extension',pins.extension.version),receiptFile=path.join(f.root,'install.json'),receipt=read(receiptFile);
+  fakeExtension(ext);receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(ext);fs.writeFileSync(receiptFile,JSON.stringify(receipt));
+  assert.equal(readsPatched(ext),false);
+  const r=await setup(f.file,null,f.deps);
+  assert.equal(readsPatched(ext),true);assert.match(r.runtimeUpgraded.extension,/next starts/);assert.equal((await doctor(f.file,f.deps)).healthy,true);
 });

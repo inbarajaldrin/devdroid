@@ -5,6 +5,7 @@ import { ROOT, HOME, insist, Refusal, run, json, read, privateDir, writeNew, loc
 import { load,validate } from './accounts.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 import { daemonStatus, sharedUsers } from './daemon.mjs';
+import { patchExtension, readsPatched } from '../browser/extension-reads.mjs';
 import { focusRule, focusRuleQuestion, focusGuard, focusGuardQuestion, kdePlasma, gnome } from '../browser/desktop.mjs';
 // On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus, and on GNOME the
 // shell extension that does the same; the person answers in a window on their screen. Elsewhere nothing is
@@ -114,6 +115,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       await d.download(pins.extension.url, extZip, pins.extension.sha256);
       await d.extract(extZip, extDir); fs.unlinkSync(extZip);
       insist(read(path.join(extDir, 'manifest.json')).version === pins.extension.version, 'EXTENSION_VERSION', 'Wrong extension manifest version');
+      patchExtension(extDir);
       const existingExtension=path.join(d.root,extensionComponent);
       if(fs.existsSync(existingExtension))verifyFiles(existingExtension,fileHashes(extDir));
       const version = (await d.execute(path.join(cliDir, 'node_modules/.bin/opencli'), ['--version'])).stdout.trim();
@@ -155,11 +157,23 @@ async function upgradeRuntime(d, receiptFile) {
   const recorded = read(receiptFile), receipt = currentReceipt(recorded);
   insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no upgrade was attempted');
   if (receipt !== recorded) atomicJSON(receiptFile, receipt);
+  // An extension installed before its page-script change gets it now: checked against its receipt first,
+  // then changed and hashed again. Chrome runs the new code from the next browser start.
+  const extensionKey = `opencli-extension/${pins.extension.version}`, extensionDir = path.join(d.root, extensionKey);
+  let extension = null;
+  if (receipt.files?.[extensionKey] && fs.existsSync(extensionDir) && !readsPatched(extensionDir)) {
+    extension = await locked(path.join(d.root, 'setup'), async () => {
+      verifyFiles(extensionDir, receipt.files[extensionKey]);
+      patchExtension(extensionDir);
+      atomicJSON(receiptFile, { ...read(receiptFile), files: { ...read(receiptFile).files, [extensionKey]: fileHashes(extensionDir) } });
+      return { extension: 'page scripts read attributes safely; takes effect when the login browser next starts' };
+    });
+  }
   const installed = path.join(d.root, 'runtime');
   const source = JSON.stringify(read(path.join(ROOT, 'browser/runtime.sha256.json')));
   let current = null;
   try { current = JSON.stringify(read(path.join(installed, 'browser/runtime.sha256.json'))); } catch { /* absent runtime is repaired by doctor's report */ }
-  if (current === source) return null;
+  if (current === source) return extension;
   return locked(path.join(d.root, 'setup'), async () => {
     const stage = fs.mkdtempSync(path.join(d.root, '.upgrade-'));
     fs.chmodSync(stage, 0o700);
@@ -171,8 +185,9 @@ async function upgradeRuntime(d, receiptFile) {
       const backup = path.join(d.root, 'runtime-backup-' + Date.now());
       if (fs.existsSync(installed)) fs.renameSync(installed, backup);
       fs.renameSync(runtime, installed);
-      atomicJSON(receiptFile, { ...receipt, files: { ...receipt.files, runtime: fileHashes(installed) } });
-      return { from: current ? 'older runtime' : 'missing runtime', backup: fs.existsSync(backup) ? backup : null };
+      const now = read(receiptFile);
+      atomicJSON(receiptFile, { ...now, files: { ...now.files, runtime: fileHashes(installed) } });
+      return { from: current ? 'older runtime' : 'missing runtime', backup: fs.existsSync(backup) ? backup : null, ...(extension || {}) };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }
