@@ -592,5 +592,50 @@ class ChatRouteTests(unittest.TestCase):
             request.assert_not_called()
 
 
+
+class ServiceTests(unittest.TestCase):
+    """What a session leaves running on the machine it leaves, found in its commands."""
+
+    def bash(self, command):
+        return {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]}}
+
+    def test_started_and_used_services_are_told_apart(self):
+        records = [self.bash("cp $P ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.robochain.app.plist"),
+                   self.bash("P=~/Library/LaunchAgents/com.x.wa.plist; launchctl bootstrap gui/$(id -u) $P"),
+                   self.bash("launchctl kickstart -k gui/$(id -u)/com.codexagents.daemon"),
+                   self.bash("launchctl kickstart -k gui/$(id -u)/com.robochain.app"),
+                   self.bash("systemctl --user enable --now app.service; systemctl --user restart other.service"),
+                   self.bash("docker run -d --rm --name app-chat-realtest --network app-chats img\ndocker run --rm --name once img"),
+                   self.bash("tailscale funnel --bg --https=10000 http://127.0.0.1:8788"),
+                   self.bash("cd ~/robo-chain/app/edge && npx -y wrangler deploy 2>&1 | tail -8"),
+                   self.bash("crontab -l; (crontab -l; echo '0 * * * * x') | crontab -"),
+                   self.bash("nohup python3 server.py --port 9000 > log 2>&1 &")]
+        found = {(c["kind"], c["name"]): c["started"] for c in move.service_claims(records)}
+        self.assertEqual(found, {
+            ("launchd", "com.robochain.app"): True,      # started, even though it was also kickstarted
+            ("launchd", "com.x.wa"): True,               # $P resolved from the same command
+            ("launchd", "com.codexagents.daemon"): False,
+            ("systemd", "app.service"): True, ("systemd", "other.service"): False,
+            ("docker", "app-chat-realtest"): True,       # detached; the foreground one is not a service
+            ("tailscale", "funnel :10000"): True,
+            ("cloudflare", "worker deployed from ~/robo-chain/app/edge"): True,
+            ("cron", "crontab"): True,
+            ("process", "python3 server.py --port 9000"): True})
+
+    def test_leaving_refuses_while_a_started_service_runs_unless_accepted_down(self):
+        from unittest.mock import patch
+        live = [{"kind": "tailscale", "name": "funnel :10000", "started": True, "live": True, "evidence": ""},
+                {"kind": "cloudflare", "name": "worker deployed from x", "started": True, "live": None, "evidence": ""},
+                {"kind": "launchd", "name": "com.codexagents.daemon", "started": False, "live": True, "evidence": ""}]
+        with patch.object(move, "host_services", return_value=live):
+            self.assertEqual(move.settle_services([], leaving=False), live)          # reported, never refused
+            with self.assertRaisesRegex(move.Refused, "funnel :10000 \\(running\\).*worker deployed from x \\(unknown\\)"):
+                move.settle_services([], leaving=True)
+            with self.assertRaisesRegex(move.Refused, "worker deployed from x"):
+                move.settle_services([], leaving=True, accept_down=("funnel :10000",))
+            self.assertEqual(move.settle_services([], leaving=True,                   # a used service never blocks
+                                                  accept_down=("funnel :10000", "worker deployed from x")), live)
+
+
 if __name__ == "__main__":
     unittest.main()

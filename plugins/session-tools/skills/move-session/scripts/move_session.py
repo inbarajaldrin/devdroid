@@ -271,6 +271,156 @@ def tool_uses(records):
                 yield block.get("name") or "", block.get("input") or {}
 
 
+# ---------- services the session leaves behind ----------
+# A move often means the machine is about to go off. Anything the session started there that outlives
+# it (an agent, a container, a funnel, a deployed route to it) goes down with that machine, so it is
+# found in the transcript, checked live on that machine, and settled before the session leaves.
+
+def _expand(token, command):
+    """A $VAR token resolved from a VAR=value assignment earlier in the same command."""
+    if not token.startswith("$"):
+        return token
+    found = re.search(r"\b{}=(\"[^\"]*\"|'[^']*'|[^\s;&|]+)".format(re.escape(token[1:].strip("{}"))), command)
+    return found.group(1).strip("\"'") if found else None
+
+
+def service_claims(records):
+    """What the session started (blocks leaving while live) or only restarted (reported), by its commands."""
+    claims = {}
+    def add(kind, name, started, evidence):
+        key = (kind, name)
+        if key not in claims or (started and not claims[key]["started"]):
+            claims[key] = {"kind": kind, "name": name, "started": started, "evidence": evidence[:160]}
+    for name, args in tool_uses(records):
+        if name != "Bash":
+            continue
+        command = args.get("command") or ""
+        for line in command.splitlines():
+            # the launchd domain is often written gui/$(id -u), with a space inside
+            domain = r"(?:gui|user)/(?:\$\(id -u\)|\$UID|\d+)"
+            for m in re.finditer(r"launchctl\s+(?:bootstrap\s+" + domain + r"|load(?:\s+-w)?)\s+(\S+)", line):
+                plist = _expand(m.group(1).strip("\"'"), command)
+                if plist and plist.endswith(".plist"):
+                    add("launchd", os.path.basename(plist)[:-len(".plist")], True, line)
+            for m in re.finditer(r"launchctl\s+kickstart\s+(?:-k\s+)?" + domain + r"/([\w.-]+)", line):
+                add("launchd", m.group(1), False, line)
+            for m in re.finditer(r"systemctl\s+--user\s+(enable|start|restart)(?:\s+--now)?\s+([\w@.-]+)", line):
+                add("systemd", m.group(2), m.group(1) != "restart", line)
+            if re.search(r"docker\s+run\b", line) and re.search(r"\s(-d|--detach)\b", line):
+                m = re.search(r"--name[ =]([\w.-]+)", line)
+                if m:
+                    add("docker", m.group(1), True, line)
+            for m in re.finditer(r"tailscale\s+(funnel|serve)\s+(?:--bg\s+)?--(?:https|http|tcp)[ =]?(\d+)", line):
+                add("tailscale", "{} :{}".format(m.group(1), m.group(2)), True, line)
+            if re.search(r"wrangler\s+(deploy|publish)\b", line):
+                folder = re.search(r"\bcd\s+(\S+)\s*&&", line)
+                add("cloudflare", "worker deployed from " + (folder.group(1) if folder else "?"), True, line)
+            if re.search(r"(^|[;&|]\s*)crontab\s+(?!-l\b)", line):
+                add("cron", "crontab", True, line)
+            for m in re.finditer(r"\b(?:nohup|setsid)\s+([^&>|;\n]+)", line):
+                add("process", m.group(1).strip()[:60], True, line)
+    return list(claims.values())
+
+
+# Runs on the machine the session is leaving: which of its services are still there, right now.
+SERVICES_PY = r"""
+import glob, json, os, socket, subprocess, sys
+claims = json.load(sys.stdin)
+def out(*argv):
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+        return done.returncode, done.stdout + done.stderr
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+cache = {}
+def once(key, *argv):
+    if key not in cache:
+        cache[key] = out(*argv)
+    return cache[key]
+for c in claims:
+    kind, name, live = c["kind"], c["name"], None
+    if kind == "launchd":
+        # listed with a PID means running; "-" is loaded but not running
+        code, text = once("launchd", "launchctl", "list")
+        rows = [l.split("\t") for l in text.splitlines()]
+        live = None if code is None else any(r[-1] == name and r[0].strip().isdigit() for r in rows if len(r) == 3)
+    elif kind == "systemd":
+        code, text = out("systemctl", "--user", "is-active", name)
+        live = None if code is None else text.strip() == "active"
+    elif kind == "docker":
+        # no docker, or a docker daemon that is not running, runs no containers
+        code, text = once("docker", "docker", "ps", "--format", "{{.Names}}")
+        live = False if code is None or "Cannot connect to the Docker daemon" in text else (
+            None if code else name in text.split())
+    elif kind == "tailscale":
+        mode, port = name.split(" :")
+        code, text = out("tailscale", mode, "status")
+        live = None if code is None else (":" + port) in text
+    elif kind == "cloudflare":
+        # a worker whose config names this machine's address routes its traffic here
+        folder = os.path.expanduser(name.split("worker deployed from ", 1)[-1])
+        code, status = once("tailscale", "tailscale", "status", "--self", "--json")
+        names = {socket.gethostname().split(".")[0].lower()}
+        try:
+            names.add(json.loads(status)["Self"]["DNSName"].rstrip(".").lower())
+        except (ValueError, KeyError, TypeError):
+            pass
+        config = ""
+        for f in glob.glob(os.path.join(folder, "wrangler.*")):
+            try:
+                config += open(f).read().lower()
+            except OSError:
+                pass
+        if config and any(n and n in config for n in names):
+            live, c["depends_on_this_machine"] = True, True
+        elif ".ts.net" in config:
+            live = False  # it routes to another machine's address
+        else:
+            live = None
+    elif kind == "cron":
+        code, text = out("crontab", "-l")
+        live = None if code is None else any(l.strip() and not l.lstrip().startswith("#") for l in text.splitlines())
+    elif kind == "process":
+        code, text = once("ps", "ps", "-axo", "command")
+        live = None if code is None else any(name in l for l in text.splitlines())
+    c["live"] = live
+print(json.dumps(claims))
+"""
+
+
+def host_services(records, host=None):
+    """The session's services on this machine (host None) or on a host, each marked live True/False, or
+    None when it cannot be checked here (a Cloudflare route). Gone ones are dropped."""
+    claims = service_claims(records)
+    if not claims:
+        return []
+    payload = json.dumps(claims)
+    if host:
+        text = ssh(host, "python3 -c {}".format(shlex.quote(SERVICES_PY)), input=payload, check=False)
+    else:
+        text = subprocess.run([sys.executable, "-c", SERVICES_PY], input=payload, capture_output=True, text=True,
+                              timeout=120).stdout
+    try:
+        checked = json.loads(text)
+    except ValueError:
+        checked = [dict(c, live=None) for c in claims]
+    return [c for c in checked if c["live"] is not False]
+
+
+def settle_services(records, host=None, leaving=False, accept_down=()):
+    """What leaving would take down. With leaving, refuses while a service the session started is still
+    there and not accepted down by name: move it or hand it over first."""
+    services = host_services(records, host)
+    blocking = [s for s in services if s["started"] and s["name"] not in accept_down]
+    if leaving and blocking:
+        raise Refused("this session started services that still run {}: {}. Move or hand each over first, "
+                      "or name it with --accept-down to let it go down; nothing moved".format(
+                          "on " + host if host else "here",
+                          "; ".join("{} {} ({})".format(s["kind"], s["name"], "running" if s["live"] else "unknown")
+                                    for s in blocking)))
+    return services
+
+
 # ---------- workspace ----------
 
 def git_root(path):
@@ -361,6 +511,7 @@ def plan(source):
         "writes_outside": sorted(w for w in writes if not inside(w, base)),
         "reads_outside": sorted(r for r in reads if not inside(r, base)),
         "mac_only": sorted(set(mac_only)),
+        "host_services": host_services(records),
         "suggested_workspace": workspace,
     }
     if workspace:
@@ -561,9 +712,11 @@ def remote_facts(host):
 
 
 def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False,
-             remote_window=False):
+             remote_window=False, leaving=False, accept_down=()):
     path = source_path(source)
     sid = path.stem
+    # Settled before anything moves or waits: leaving takes down what the session left running here.
+    services = settle_services(read_records(path), leaving=leaving, accept_down=accept_down)
     left = {}
     notice_for(sid)
     # Where it is shown here now, read while it is still open: the return lands there.
@@ -574,6 +727,8 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     if after_exit:
         name_before = session_name(sid, [])
         left = wait_closed(sid, after_exit, tell=notify)
+        # It may have started something while the owner was still in it.
+        services = settle_services(read_records(path), leaving=leaving, accept_down=accept_down)
     else:
         name_before = None
     name_before = name_before or session_name(sid, [])  # the registry entry goes with the process
@@ -687,6 +842,8 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
         record["chats"] = retarget_chats(sid, host)
     except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
         record["chats"] = "not moved: {}".format(error)
+    record["left_running_here"] = services
+    record["accepted_down"] = sorted(accept_down)
     save_record(record)
     notice_for(sid, host=host, name=record.get("name"))
     opened = record["started"].startswith("attach:") or record["started"].startswith("already open")
@@ -1253,7 +1410,8 @@ def open_home_window(record):
     return done.stdout.strip() or done.stderr.strip()
 
 
-def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0, after_idle=0):
+def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0, after_idle=0,
+              leaving=False, accept_down=()):
     rsync_binary()
     record = load_record(session_id)
     if not record or record["state"] != "away":
@@ -1266,6 +1424,11 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         raise Refused("session is open on this machine too; exit it here first")
     if after_idle:
         wait_left(sid, after_idle, host=host, tell=notify)
+    # What it started on the host while away, checked there and settled before it is stopped there.
+    seen = LEDGER / sid / "services-{}.jsonl".format(stamp())
+    rsync("{}:{}".format(host, record["remote_transcript"]), str(seen))
+    left_there = settle_services(read_records(seen)[record.get("local_lines", 0):], host=host,
+                                 leaving=leaving, accept_down=accept_down)
     stopped = None
     if stop or after_idle:
         stopped = stop_remote(record)
@@ -1328,6 +1491,7 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
               "resume": "cd {} && claude --resume {}".format(shlex.quote(record["local_cwd"]), sid)}
     if stopped:
         result["stopped"] = stopped
+    result["left_running_on_" + host] = left_there
     try:
         result["chats"] = retarget_chats(sid, (text_config() or {}).get("host") or text_host())
     except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
@@ -1440,6 +1604,10 @@ def main():
                    help="Wait up to SECONDS for the session to close here, then move it (terminal sessions)")
     p.add_argument("--stop", action="store_true",
                    help="Close a background session here first (claude stop) if it is idle")
+    p.add_argument("--leaving", action="store_true",
+                   help="This machine is going offline: refuse while a service the session started still runs here")
+    p.add_argument("--accept-down", action="append", default=[], metavar="NAME",
+                   help="With --leaving: let this service go down with the machine (repeatable)")
     p = sub.add_parser("start", help="Reopen an away session in the background on its host")
     p.add_argument("session")
     p.add_argument("--no-window", action="store_true", help="Do not open a terminal on the host's desktop")
@@ -1449,6 +1617,10 @@ def main():
     p.add_argument("--keep-both", action="store_true",
                    help="If it was continued here too, put the remote turns first and this machine's after them")
     p.add_argument("--no-window", action="store_true", help="Do not show it here: no cmux tab (or Terminal window without cmux)")
+    p.add_argument("--leaving", action="store_true",
+                   help="The host is going offline: refuse while a service the session started there still runs")
+    p.add_argument("--accept-down", action="append", default=[], metavar="NAME",
+                   help="With --leaving: let this service go down with the host (repeatable)")
     p.add_argument("--after-exit", type=int, default=0, metavar="SECONDS",
                    help="Detach; wait up to SECONDS for the session to close on this machine, then bring it home")
     p.add_argument("--after-idle", type=int, default=0, metavar="SECONDS",
@@ -1468,11 +1640,12 @@ def main():
         result = plan(sid)
     elif args.verb == "out":
         result = move_out(sid, args.host, args.workspace, args.to_dir, not args.no_start, args.after_exit,
-                          not args.no_window, args.stop, args.remote_window)
+                          not args.no_window, args.stop, args.remote_window, args.leaving, tuple(args.accept_down))
     elif args.verb == "start":
         result = start_away(sid, not args.no_window)
     elif args.verb == "back":
-        result = move_back(sid, args.stop, args.keep_both, not args.no_window, args.after_exit, args.after_idle)
+        result = move_back(sid, args.stop, args.keep_both, not args.no_window, args.after_exit, args.after_idle,
+                           args.leaving, tuple(args.accept_down))
     elif args.verb == "routes":
         result = routes(sid)
     elif args.verb == "check":

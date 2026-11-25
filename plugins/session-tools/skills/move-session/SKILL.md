@@ -46,10 +46,10 @@ message through `/ask` or WhatsApp reopens it by itself.
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"
 $M plan <id>                                  # what this session needs; changes nothing
-$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start] [--no-window | --remote-window] [--stop | --after-exit S]
+$M out <id> --host <host> [--workspace DIR] [--to-dir REMOTE_DIR] [--no-start] [--no-window | --remote-window] [--stop | --after-exit S] [--leaving [--accept-down NAME]...]
 $M start <id>                                 # reopen an away session in the background there
 $M check <id>                                 # prove it loads there (one model call)
-$M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S]  # bring it home
+$M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...]  # bring it home
 $M routes <id>                                # point its WhatsApp chats at where it runs now
 $M status                                     # every moved session and where it is
 ```
@@ -78,6 +78,19 @@ Run `plan` for each session the user names (find ids with browse-chat-history, o
   not travel. Read `mac_only`: tools and commands the remote cannot run (browser automation,
   Fusion, Xcode, osascript). Tell the user what the session will lose before moving it.
 - Report the `workspace_bytes` and ask before moving a very large folder, or pick a narrower one.
+- **Ask whether the machine it leaves is going offline.** A move often means it is. `host_services`
+  lists what the session left running there that outlives it, from its own commands, checked live:
+  launchd agents, user systemd units, detached Docker containers, `tailscale funnel`/`serve`, crontab,
+  `nohup`/`setsid` processes, and Cloudflare Workers whose config routes to this machine
+  (`depends_on_this_machine`). `started` ones are the session's own; the others it only restarted.
+  `live` is `true` (running), or `null` when it cannot be checked here. Never tell the user a service
+  will keep running without knowing the machine stays up. If it is going offline, settle each
+  `started` one with the user before moving: move it to the destination or an always-on machine (and
+  repoint what routes to it, such as a Worker's origin), hand it to another machine, or let it go down.
+  Then move with `--leaving`, naming each one let go with `--accept-down NAME`: `out --leaving` (and
+  `back --leaving` for the host it leaves) refuses while one is still running and not accepted down.
+  What was left running is in the record (`left_running_here`, `left_running_on_<host>`). A service
+  started some other way (a script that starts a container) is not seen; ask about it.
 
 Put the decision for each session in one table for the user, then move them.
 
