@@ -505,6 +505,7 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     path = source_path(source)
     sid = path.stem
     left = {}
+    notice_for(sid)
     if after_exit:
         name_before = session_name(sid, [])
         left = wait_closed(sid, after_exit, tell=notify)
@@ -609,6 +610,11 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
                 record["window"] = open_window(record)
         except Refused as error:
             record["started"] = "moved, but starting it failed: {}".format(error)
+    notice_for(sid, host=host, name=record.get("name"))
+    opened = record["started"].startswith("attach:") or record["started"].startswith("already open")
+    notify("{} is on {} now, in {}.{}".format(
+        sid[:8], host, remote_cwd,
+        " Swipe-reply to reach it there." if opened else " It is not running there yet: " + record["started"]))
     return record
 
 
@@ -706,14 +712,39 @@ def remote_claude(host, cwd, *args, timeout=120):
         shlex.quote(cwd), shlex.quote(" ".join(["claude"] + [shlex.quote(a) for a in args]))), timeout=timeout)
 
 
+# The session a notice is about: set as soon as a verb knows it, moved with the session.
+NOTICE_FOR = {}
+
+
+def text_host():
+    """This machine's name in /text, the host a notice's return address names for a session here."""
+    try:
+        return json.loads((Path.home() / ".devdroid" / "text" / "config.json").read_text())["host"]
+    except (OSError, ValueError, KeyError):
+        return os.uname().nodename
+
+
+def notice_for(session_id, host=None, name=None):
+    """Point notices at this session on this machine (host None) or on a host: a swipe-reply reaches it."""
+    NOTICE_FOR.update(id=session_id, host=host or text_host(),
+                      name=name or NOTICE_FOR.get("name") or session_name(session_id, []) or session_id[:8])
+
+
 def notify(text):
-    """Tell the owner on WhatsApp through /text when it is installed here; a move never depends on it."""
+    """Tell the owner on WhatsApp through /text when it is installed here; a move never depends on it.
+
+    The notice is stamped as the session it is about, at the machine it runs on now, so a swipe-reply
+    reaches that session; the session that started the move may be gone."""
     script = Path.home() / ".devdroid" / "text" / "runtime" / "scripts" / "text.cjs"
     if not script.is_file() or os.environ.get("MOVE_SESSION_QUIET"):
         return False
+    argv = ["node", str(script), "send", "me", "move-session: " + text]
+    if NOTICE_FOR.get("id"):
+        argv += ["--uuid", NOTICE_FOR["id"], "--agent", "claude", "--target-host", NOTICE_FOR["host"],
+                 "--as", NOTICE_FOR["name"]]
+    env = {k: v for k, v in os.environ.items() if k != "TEXT_TARGET"}
     try:
-        done = subprocess.run(["node", str(script), "send", "me", "move-session: " + text, "--as", "move-session"],
-                              capture_output=True, text=True, timeout=120)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=120, env=env)
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -836,6 +867,7 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     if not record or record["state"] != "away":
         raise Refused("no move record says {} is away".format(session_id))
     host, sid = record["host"], record["id"]
+    notice_for(sid, host=host, name=record.get("name"))
     if after_exit:
         wait_closed(sid, after_exit, tell=notify)
     if running(sid):
@@ -898,6 +930,7 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         result["stopped"] = stopped
     if window:
         result["window"] = open_home_window(record)
+    notice_for(sid)
     notify("{} is home from {} ({}).{}{}".format(
         sid[:8], host, ", ".join("{} {}".format(v, k.replace("_", " ")) for k, v in merged.items()),
         " " + result["window"].capitalize() + "." if result.get("window") else "",

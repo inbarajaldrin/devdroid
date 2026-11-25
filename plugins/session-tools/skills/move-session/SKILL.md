@@ -70,9 +70,11 @@ has left when the session is **between turns** and **no one is attached**, seen 
   desktop window a move opens, so every viewer has to be left. A viewer opened from inside the
   `claude agents` screen is not seen.
 
-The waiter tells the user on WhatsApp (when /text is installed, as `move-session`) that it is waiting
+The waiter tells the user on WhatsApp (when /text is installed) that it is waiting
 and why (viewers attached, or a turn running), and again when the session has moved or the waiter gave
-up; `MOVE_SESSION_QUIET=1` silences it. Its log is `~/.devdroid/move-session/<id>/<verb>-waiter.log`.
+up, and `out` says when the session is running on the host. Each notice is stamped with the moved
+session's own name and return address at the machine it is on, so a swipe-reply reaches that session
+(not whoever started the move). `MOVE_SESSION_QUIET=1` silences them. Its log is `~/.devdroid/move-session/<id>/<verb>-waiter.log`.
 
 To move the session you are running in, start `out <your-id> --host <host> --after-exit 86400` (it
 returns at once and leaves the waiter), then ask the user to `/exit`. To move another session the user

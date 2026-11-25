@@ -214,6 +214,29 @@ class LeavingTests(unittest.TestCase):
             move.stop_here("abcdefgh-1111")
             self.assertEqual(run.call_args[0][0], ["claude", "stop", "abcdefgh"])
 
+    def test_notice_is_stamped_as_the_moved_session_where_it_runs(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / ".devdroid/text/runtime/scripts/text.cjs"; script.parent.mkdir(parents=True); script.write_text("")
+            (Path(d) / ".devdroid/text/config.json").write_text(json.dumps({"host": "mac"}))
+            env = {k: v for k, v in os.environ.items() if k != "MOVE_SESSION_QUIET"}
+            env["TEXT_TARGET"] = '{"kind":"live","id":"the-caller"}'
+            with patch.object(move.Path, "home", return_value=Path(d)), patch.dict(os.environ, env, clear=True), \
+                 patch.object(move.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                move.NOTICE_FOR.clear()
+                move.notice_for("0f1b4f77-aaaa", host="inspiron", name="devdroid skills marketplace")
+                self.assertTrue(move.notify("waiting"))
+                argv, kwargs = run.call_args[0][0], run.call_args[1]
+                self.assertEqual(argv[-8:], ["--uuid", "0f1b4f77-aaaa", "--agent", "claude", "--target-host", "inspiron",
+                                             "--as", "devdroid skills marketplace"])
+                self.assertNotIn("TEXT_TARGET", kwargs["env"])   # the caller's identity never leaks in
+                move.notice_for("0f1b4f77-aaaa")                 # home again: this machine, same name
+                move.notify("home")
+                self.assertEqual(run.call_args[0][0][-3:], ["mac", "--as", "devdroid skills marketplace"])
+            move.NOTICE_FOR.clear()
+
     def test_notice_is_skipped_when_quiet(self):
         self.assertFalse(move.notify("anything"))
 
