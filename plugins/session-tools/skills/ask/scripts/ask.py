@@ -314,12 +314,21 @@ def set_job_state_aside(session_id):
 
 
 def moved_away(session_id):
-    """The machine move-session sent this session to, while it is away; otherwise None."""
+    """The machine this session runs on when move-session took it from here, otherwise None: on its
+    home machine, the move record says it is away; on a machine it visited, the note it left there
+    says it went home. A stale copy here is never reopened."""
+    folder = Path.home() / ".devdroid/move-session" / session_id
     try:
-        record = json.loads((Path.home() / ".devdroid/move-session" / session_id / "record.json").read_text())
+        record = json.loads((folder / "record.json").read_text())
+    except (OSError, ValueError):
+        record = None
+    if record and record.get("state") == "away":
+        return record.get("host")
+    try:
+        note = json.loads((folder / "home.json").read_text())
     except (OSError, ValueError):
         return None
-    return record.get("host") if record.get("state") == "away" else None
+    return note.get("home", "").rpartition("@")[2] or None if note.get("returned") else None
 
 
 def reopen_session(args, session_id, row):

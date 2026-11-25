@@ -683,6 +683,10 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     record["cmux"] = origin
     if origin:
         record["origin_tab_closed"] = cmux_close_if_idle(origin)
+    try:
+        record["chats"] = retarget_chats(sid, host)
+    except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+        record["chats"] = "not moved: {}".format(error)
     save_record(record)
     notice_for(sid, host=host, name=record.get("name"))
     opened = record["started"].startswith("attach:") or record["started"].startswith("already open")
@@ -822,6 +826,115 @@ def notify(text):
         return done.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+# ---------- /text routes ----------
+# A WhatsApp chat answered by a session names the machine that session runs on. A move changes that
+# machine, so the chat's route moves with it; otherwise messages reach a stale copy on the machine it
+# left, or wait while that machine is off.
+
+TEXT_HOME = Path.home() / ".devdroid" / "text"
+
+
+def text_config():
+    try:
+        return json.loads((TEXT_HOME / "config.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def text_request(payload, account=None):
+    """One /text request, answered by the home engine: it owns the rules and tells the owner of changes."""
+    config = text_config()
+    if not config:
+        raise Refused("/text is not set up here")
+    script = ".devdroid/text/runtime/scripts/text.cjs" if not account else \
+        ".devdroid/text/accounts/{}/runtime/scripts/text.cjs".format(account)
+    home = config.get("homeHost")
+    if home and home != config.get("host"):
+        out = ssh(home, "bash -lc {}".format(shlex.quote("node ~/" + script + " request")), input=json.dumps(payload))
+    else:
+        out = subprocess.run(["node", str(Path.home() / script), "request"], input=json.dumps(payload),
+                             capture_output=True, text=True, timeout=120, env=clean_env()).stdout
+    return json.loads(out)
+
+
+def text_accounts():
+    accounts = [None]
+    if (TEXT_HOME / "accounts").is_dir():
+        accounts += sorted(p.name for p in (TEXT_HOME / "accounts").iterdir() if p.is_dir())
+    return accounts
+
+
+def retarget_chats(session_id, host_now):
+    """Point every /text chat answered by this session at the machine it runs on now, on every account.
+    Returns what changed per account; None without /text."""
+    if not text_config():
+        return None
+    results = {}
+    for account in text_accounts():
+        label = account or "main"
+        try:
+            bundle = text_request({"cmd": "rules-get"}, account).get("bundle") or {}
+        except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+            results[label] = "rules not read: {}".format(error)
+            continue
+        changed = []
+        for rule in bundle.get("rules", []):
+            target = rule.get("target") or {}
+            if target.get("kind") == "live" and target.get("id") == session_id and target.get("host") != host_now:
+                target["host"] = host_now
+                changed.append(rule.get("label") or rule.get("chat"))
+        if not changed:
+            continue
+        try:
+            answer = text_request({"cmd": "rules-set", "bundle": bundle}, account)
+        except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+            results[label] = {"chats": changed, "error": str(error)}
+            continue
+        results[label] = {"chats": changed, "to": host_now,
+                          "applied": bool(answer.get("applied") or answer.get("unchanged")),
+                          "waiting_for_owner": bool(answer.get("ok") and not answer.get("applied") and not answer.get("unchanged")),
+                          **({"error": answer.get("error")} if not answer.get("ok") else {})}
+    return results
+
+
+RETURNED_PY = r"""
+import json, os, sys
+path = os.path.expanduser(sys.argv[1])
+try:
+    note = json.load(open(path))
+except (OSError, ValueError):
+    sys.exit(0)
+note["returned"] = True
+tmp = path + ".tmp"
+json.dump(note, open(tmp, "w"), indent=2)
+os.replace(tmp, path)
+print("marked returned")
+"""
+
+
+def mark_returned(record):
+    """On the machine a session left: say it went home, so /ask there forwards instead of reopening a copy."""
+    path = "~/{}/{}/home.json".format(REMOTE_LEDGER, record["id"])
+    return ssh(record["host"], "python3 -c {} {}".format(shlex.quote(RETURNED_PY), shlex.quote(path)),
+               check=False).strip() or "no note there"
+
+
+def routes(session_id):
+    """Repair a session's routes from its move record: chats to where it runs, and the note it left."""
+    record = load_record(session_id)
+    if not record:
+        raise Refused("no move record for {}".format(session_id))
+    config = text_config() or {}
+    here = config.get("host") or text_host()
+    result = {"id": record["id"], "state": record["state"]}
+    if record["state"] == "away":
+        result["chats"] = retarget_chats(record["id"], record["host"])
+    else:
+        result["chats"] = retarget_chats(record["id"], here)
+        result["note_on_" + record["host"]] = mark_returned(record)
+    return result
 
 
 def home_note(record):
@@ -1215,6 +1328,11 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
               "resume": "cd {} && claude --resume {}".format(shlex.quote(record["local_cwd"]), sid)}
     if stopped:
         result["stopped"] = stopped
+    try:
+        result["chats"] = retarget_chats(sid, (text_config() or {}).get("host") or text_host())
+    except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+        result["chats"] = "not moved: {}".format(error)
+    result["note_on_" + host] = mark_returned(record)
     if window:
         if cmux_bin():
             try:
@@ -1336,6 +1454,8 @@ def main():
     p.add_argument("--after-idle", type=int, default=0, metavar="SECONDS",
                    help="Detach; wait up to SECONDS for the remote session to go idle, then bring it home "
                         "(how a moved session asks to go home)")
+    p = sub.add_parser("routes", help="Point its /text chats at where it runs, and repair the note it left")
+    p.add_argument("session")
     p = sub.add_parser("check", help="Prove the away session loads on the host (one model call)")
     p.add_argument("session")
     sub.add_parser("status", help="List moved sessions")
@@ -1353,6 +1473,8 @@ def main():
         result = start_away(sid, not args.no_window)
     elif args.verb == "back":
         result = move_back(sid, args.stop, args.keep_both, not args.no_window, args.after_exit, args.after_idle)
+    elif args.verb == "routes":
+        result = routes(sid)
     elif args.verb == "check":
         result = check(sid)
     else:

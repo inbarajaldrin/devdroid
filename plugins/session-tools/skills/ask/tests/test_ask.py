@@ -566,3 +566,13 @@ def test_a_rename_of_an_away_session_follows_it_to_its_host_and_writes_nothing_h
     assert relayed["host"] == "box" and relayed["rename"] == "new name" and relayed["body"] is None
     assert "--exact" in relayed["argv"] and "--rename" in relayed["argv"]
     assert transcript.read_text() == '{"type":"user"}\n'
+
+
+def test_a_session_that_went_home_is_forwarded_home_from_the_machine_it_left(tmp_path, monkeypatch):
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
+    note = {"id": "abc-uuid", "home": "aldrininbaraj@aldrin-macbook-pro", "back": "ssh ..."}
+    (folder / "home.json").write_text(json.dumps(note))
+    assert ask.moved_away("abc-uuid") is None              # still here: it was moved here and runs here
+    (folder / "home.json").write_text(json.dumps(dict(note, returned=True)))
+    assert ask.moved_away("abc-uuid") == "aldrin-macbook-pro"   # it went home: messages follow it there

@@ -540,5 +540,57 @@ class ModelTests(unittest.TestCase):
                 move.CLAUDE_DIR, move.LEDGER = saved_dir, saved_ledger
 
 
+
+class ChatRouteTests(unittest.TestCase):
+    """A chat answered by a session names its machine; a move moves that route."""
+
+    def bundle(self):
+        return {"version": 1, "rules": [
+            {"chat": "a@g.us", "label": "devdroid", "target": {"kind": "live", "id": "0f1b4f77-x", "host": "inspiron"}},
+            {"chat": "b@g.us", "label": "AgentOS test", "target": {"kind": "live", "id": "0f1b4f77-x", "host": "mac"}},
+            {"chat": "c@g.us", "label": "pose6d", "target": {"kind": "live", "id": "8d65759c-y", "host": "mac"}},
+            {"chat": "d@g.us", "label": "Amma", "target": {"kind": "home", "homeKey": "0f1b4f77-x", "host": "mac"}}]}
+
+    def run_retarget(self, answers, accounts=(None,)):
+        from unittest.mock import patch
+        sent = []
+        def request(payload, account=None):
+            sent.append((payload, account))
+            return answers(payload, account)
+        with patch.object(move, "text_config", return_value={"host": "mac", "homeHost": "dual-a4500"}), \
+             patch.object(move, "text_accounts", return_value=list(accounts)), \
+             patch.object(move, "text_request", side_effect=request):
+            return move.retarget_chats("0f1b4f77-x", "mac"), sent
+
+    def test_only_this_sessions_live_chats_move(self):
+        result, sent = self.run_retarget(lambda p, a: {"ok": True, "bundle": self.bundle()} if p["cmd"] == "rules-get"
+                                         else {"ok": True, "applied": True})
+        self.assertEqual(result, {"main": {"chats": ["devdroid"], "to": "mac", "applied": True, "waiting_for_owner": False}})
+        saved = sent[-1][0]["bundle"]["rules"]
+        self.assertEqual([r["target"]["host"] for r in saved], ["mac", "mac", "mac", "mac"])
+        self.assertEqual(saved[2]["target"]["id"], "8d65759c-y")   # another session's chat is untouched
+
+    def test_nothing_is_written_when_the_routes_are_right(self):
+        right = self.bundle(); right["rules"][0]["target"]["host"] = "mac"
+        result, sent = self.run_retarget(lambda p, a: {"ok": True, "bundle": right})
+        self.assertEqual(result, {})
+        self.assertEqual([p["cmd"] for p, _ in sent], ["rules-get"])
+
+    def test_every_account_is_checked_and_one_failure_does_not_stop_the_rest(self):
+        def answers(p, account):
+            if account == "us":
+                raise move.Refused("ssh dual-a4500 failed (255)")
+            return {"ok": True, "bundle": self.bundle()} if p["cmd"] == "rules-get" else {"ok": True, "proposalId": "p1"}
+        result, _ = self.run_retarget(answers, accounts=(None, "us"))
+        self.assertEqual(result["main"]["waiting_for_owner"], True)   # held for the owner's confirmation
+        self.assertIn("rules not read", result["us"])
+
+    def test_without_text_nothing_is_tried(self):
+        from unittest.mock import patch
+        with patch.object(move, "text_config", return_value=None), patch.object(move, "text_request") as request:
+            self.assertIsNone(move.retarget_chats("0f1b4f77-x", "mac"))
+            request.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
