@@ -7,7 +7,7 @@
   "browser/desktop.mjs": "e0306eb582aa7ba7cdbd5d3b00729806f5f837c15e5b2955094e920db4289ff1",
   "browser/ext-bridge.mjs": "338adef7aeb2b4f8b1681b4fd515507c96bab7a07e4bf2e748acdc17ad9b6de1",
   "browser/extctl": "decc2528b58b4c2b292908fc07682ae2862bbbc1cfaea5ec6f24b23806f598e2",
-  "browser/extension-reads.mjs": "39f65713bd6abc5b0e9a52b8ad6cdb10c8c13b6b496ae556908f0904d9e1ff80",
+  "browser/extension-reads.mjs": "3c711d4a82b78b32dfa82ef91b586e3db865618efa942aafbdf7f269803aa6f1",
   "browser/gnome-focus-guard.js": "facccedd9a6f7e254cee3d006f1bc1c93f79b7f9c82838102ba88d0291a6d5d2",
   "browser/guard.mjs": "6d90de490801654922d1fa0cb867c315c3755df014ec17eebed404098ebd7dfe",
   "browser/gws-versions.json": "0f5b0bbf4f32326a94b48a7b4a4719898e0feedee70efc0b64a24b4e45a2b8c7",

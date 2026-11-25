@@ -69,7 +69,7 @@ test('an install that downloaded Chrome for Testing keeps working: its receipt d
 test('the extension runs page scripts with the browser\'s own attribute reads, changed once',async t=>{
   const {fakeBackground}=await import('./support.mjs');
   const once=patchSource(fakeBackground);assert.equal(patchSource(once),once);
-  assert.equal(once.split('expression = devdroidReads(expression);').length,3);
+  assert.equal(once.split('expression = devdroidReads(devdroidPlain(expression));').length,3);
   const reads=new Function(once+';return devdroidReads;')();
   const code=reads('a.getAttribute("x")+b?.getAttribute("y")+c.getAttributeNames()');
   assert.match(code,/a\[Symbol\.for\("devdroid\.getAttribute"\)\]\("x"\)/);assert.match(code,/b\?\.\[Symbol/);assert.match(code,/c\.getAttributeNames\(\)/);
@@ -83,6 +83,10 @@ test('the extension runs page scripts with the browser\'s own attribute reads, c
   // The first version of this change is replaced, never stacked.
   const first='/* devdroid: page scripts read attributes */\nfunction devdroidReads(expression) {\n  return expression;\n}\n'+fakeBackground.split('{\n').join('{\n  expression = devdroidReads(expression);\n');
   assert.equal(patchSource(first),once);
+  // The tool's stealth script (known by its once-only guard) is left out; what follows it still runs.
+  const plain=new Function(once+';return devdroidPlain;')();
+  const stealth="\n    (() => {\n      const _gProto = EventTarget.prototype;\n      const _gKey = '__lsn';\n      Object.defineProperty(HTMLIFrameElement.prototype,'contentWindow',{});\n      return 'applied';\n    })()\n  ";
+  assert.equal(plain(stealth+';\nsettle()'),"\n    'skipped'\n  ;\nsettle()");assert.equal(plain('settle()'),'settle()');
   assert.throws(()=>patchSource('async function other() {}'),{code:'EXTENSION_PATCH'});
 });
 test('an extension installed before the change gets it at upgrade, checked against its receipt first',async t=>{
