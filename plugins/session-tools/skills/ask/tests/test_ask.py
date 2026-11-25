@@ -21,6 +21,9 @@ def module(name, file):
 
 
 ask = module("ask_under_test", ROOT / "scripts/ask.py")
+# Tests never reach the user's other machines: a lookup elsewhere finds none unless a test says so.
+real_other_machines = ask.other_machines
+ask.other_machines = lambda: []
 codex = module("codex_under_test", ROOT / "scripts/codex/send_to_codex_session.py")
 
 
@@ -641,3 +644,56 @@ def test_revive_reopens_nothing_when_claude_is_signed_out(monkeypatch):
     monkeypatch.setattr(ask.subprocess, "run", lambda argv, **kw: out)
     monkeypatch.setattr(ask, "reopen_session", lambda *a: (_ for _ in ()).throw(AssertionError("reopened")))
     assert "not signed in" in ask.revive()[0]["error"]
+
+
+
+def test_one_session_listed_twice_is_one_session_its_newest_process():
+    rows = [{"name": "a", "sessionId": "s1", "pid": 1, "startedAt": 100},
+            {"name": "a", "sessionId": "s1", "pid": 2, "startedAt": 200},
+            {"name": "b", "sessionId": "s2", "pid": 3, "startedAt": 50}, {"name": "no-id"}]
+    assert ask.one_per_session(rows) == [rows[1], rows[2], rows[3]]
+
+
+def test_a_name_found_on_one_other_machine_is_sent_there(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)   # no real move records or sessions
+    rosters = {"inspiron": [{"name": "robo-chain-87", "sessionId": "505a5cf2-x"}], "dual-a4500": [{"name": "plan47", "sessionId": "d4"}]}
+    monkeypatch.setattr(ask, "other_machines", lambda: ["dual-a4500", "inspiron"])
+    monkeypatch.setattr(ask, "native_roster", lambda host=None: rosters.get(host, []) if host else [])
+    monkeypatch.setattr(ask, "native_self_identity", lambda: None)
+    sent = {}
+    def remote(args, body):
+        sent.update(host=args.host, body=body); raise SystemExit(0)
+    monkeypatch.setattr(ask, "remote_ask", remote)
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "robo-chain-87", "--raw", "--message", "hi"])
+    try:
+        ask.main()
+    except SystemExit as error:
+        assert error.code == 0
+    assert sent == {"host": "inspiron", "body": "hi"}
+    assert "runs on inspiron" in capsys.readouterr().err
+    # an id prefix finds it too, and --inspect only reports where it runs
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "505a5cf2", "--inspect"])
+    ask.main()
+    assert json.loads(capsys.readouterr().out) == {"sessionId": "505a5cf2-x", "name": "robo-chain-87", "host": "inspiron"}
+
+
+def test_a_name_on_two_other_machines_is_refused_with_both_addresses(monkeypatch, tmp_path):
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(ask, "other_machines", lambda: ["a4500", "inspiron"])
+    monkeypatch.setattr(ask, "native_roster", lambda host=None: [{"name": "worker", "sessionId": host + "-id"}] if host else [])
+    monkeypatch.setattr(ask, "native_self_identity", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "worker", "--raw", "--message", "hi"])
+    try:
+        ask.main()
+        raise AssertionError("delivered to one of two")
+    except SystemExit as error:
+        assert "more than one machine" in str(error) and "worker@a4500" in str(error) and "worker@inspiron" in str(error)
+
+
+def test_other_machines_come_from_text_and_move_records(tmp_path, monkeypatch):
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    (tmp_path / ".devdroid/text").mkdir(parents=True)
+    (tmp_path / ".devdroid/text/config.json").write_text(json.dumps({"host": "mac", "machines": ["mac", "dual-a4500", "bad host"]}))
+    (tmp_path / ".devdroid/move-session/s").mkdir(parents=True)
+    (tmp_path / ".devdroid/move-session/s/record.json").write_text(json.dumps({"host": "inspiron"}))
+    assert real_other_machines() == ["dual-a4500", "inspiron"]

@@ -154,7 +154,8 @@ def native_roster(host=None):
     native surface is unavailable (old CLI, no daemon, ssh failure)."""
     # Login shell: a non-interactive ssh shell skips ~/.profile, so `claude` in
     # ~/.local/bin is "command not found" and the roster silently comes back empty.
-    cmd = ["ssh", host, "bash -lc 'claude agents --json'"] if host else ["claude", "agents", "--json"]
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -lc 'claude agents --json'"] \
+        if host else ["claude", "agents", "--json"]
     # Usually well under a second; a busy machine has taken 20 s, so allow longer and try once more.
     for attempt in (1, 2):
         try:
@@ -168,7 +169,24 @@ def native_roster(host=None):
                 return None
         except Exception:
             return None
-    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else None
+    return one_per_session([row for row in rows if isinstance(row, dict)]) if isinstance(rows, list) else None
+
+
+def one_per_session(rows):
+    """One row per session id. A session reopened while an old process of it lingered is listed twice;
+    both are the same conversation, so the newest process (the one in use) stands for it, rather than
+    the session being unreachable as ambiguous. Rows without an id are kept as they are."""
+    newest = {}
+    for row in rows:
+        sid = row.get("sessionId")
+        if not sid:
+            continue
+        kept = newest.get(sid)
+        if kept is None or (row.get("startedAt") or 0) > (kept.get("startedAt") or 0):
+            newest[sid] = row
+    if len(newest) < sum(1 for r in rows if r.get("sessionId")):
+        trace("same session listed more than once; using its newest process")
+    return [row for row in rows if not row.get("sessionId") or newest.get(row["sessionId"]) is row]
 
 
 def native_self_identity():
@@ -237,14 +255,46 @@ def session_continuation(session_id, roster):
 
 
 def session_inbox(session_id):
-    """The running session's record, when its inbox socket is registered and its process is up."""
-    for row in _local_session_files():
-        if row.get("sessionId") != session_id or not row.get("messagingSocketPath"):
+    """The running session's record, when its inbox socket is registered and its process is up; the
+    newest process when an old one of the same session lingers."""
+    live = [row for row in _local_session_files()
+            if row.get("sessionId") == session_id and row.get("messagingSocketPath")
+            and not (row.get("pid") and not _pid_alive(row["pid"]))]
+    return max(live, key=lambda row: row.get("startedAt") or 0) if live else None
+
+
+def other_machines():
+    """The user's other machines: /text's machine list and every host move-session has used."""
+    hosts, me = set(), None
+    try:
+        config = json.loads((Path.home() / ".devdroid/text/config.json").read_text())
+        me = config.get("host")
+        hosts |= set(config.get("machines") or [])
+    except (OSError, ValueError):
+        pass
+    for path in (Path.home() / ".devdroid/move-session").glob("*/record.json"):
+        try:
+            hosts.add(json.loads(path.read_text()).get("host"))
+        except (OSError, ValueError):
             continue
-        if row.get("pid") and not _pid_alive(row["pid"]):
-            continue
-        return row
-    return None
+    hosts.discard(me)
+    hosts.discard(None)
+    return sorted(h for h in hosts if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", h))
+
+
+def find_elsewhere(session_arg):
+    """[(host, row)] for sessions on the other machines whose exact name, or id prefix of 8+, is this."""
+    from concurrent.futures import ThreadPoolExecutor
+    hosts = other_machines()
+    q = (session_arg or "").lower()
+    def look(host):
+        rows = native_roster(host=host) or []
+        return [(host, r) for r in rows if r.get("name") == session_arg
+                or (len(q) >= 8 and (r.get("sessionId") or "").lower().startswith(q))]
+    if not hosts:
+        return []
+    with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
+        return [hit for found in pool.map(look, hosts) for hit in found]
 
 
 def session_process_running(session_id):
@@ -1191,6 +1241,21 @@ def _main():
                 if args.ensure:
                     raise
                 print(f"[ask] could not reopen {closed[:8]} ({error}); trying the relay", file=sys.stderr)
+    # Nothing here by that name or id: it may run on another of the user's machines. Looked up before a
+    # fresh worker would be started under a name that belongs to a session elsewhere.
+    if not args.host and not exact and not named and not native_match(args.session):
+        elsewhere = find_elsewhere(args.session)
+        if len(elsewhere) == 1:
+            host, row = elsewhere[0]
+            if args.inspect:
+                print(json.dumps({"sessionId": row.get("sessionId"), "name": row.get("name"), "host": host}))
+                return
+            print(f"[ask] {args.session!r} runs on {host}; sending it there", file=sys.stderr)
+            args.host = host
+            remote_ask(args, body)
+        elif elsewhere:
+            sys.exit("ERROR: {!r} runs on more than one machine: {}; use --session NAME@HOST".format(
+                args.session, ", ".join("{}@{}".format(r.get("name") or r.get("sessionId", "")[:8], h) for h, r in elsewhere)))
     if args.exact and len(exact) != 1:
         sys.exit("ERROR: exact session UUID is not running")
     target = exact[0].get("name") if len(exact) == 1 else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
