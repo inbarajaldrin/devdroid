@@ -8,17 +8,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Refusal } from '../lib/core.mjs';
 
-const MARK = '/* devdroid: page scripts read attributes with the browser\'s own getAttribute */';
-const KEY = 'devdroid.getAttribute';
-// Runs in the page before each script: a symbol-keyed method, invisible to the page's own code, in this window
-// and in every same-origin frame the script may reach.
-const PRELUDE = `(()=>{const k=Symbol.for(${JSON.stringify(KEY)});const own=w=>{try{const E=w.Element,O=w.Object;if(!E||O.prototype.hasOwnProperty.call(O.prototype,k))return;const read=E.prototype.getAttribute;O.defineProperty(O.prototype,k,{configurable:true,value:function(n){try{return read.call(this,n);}catch(e){return this.getAttribute(n);}}});}catch{}};own(window);try{for(let i=0;i<window.frames.length;i++)own(window.frames[i]);}catch{}})();\n`;
-const CALL = `[Symbol.for(${JSON.stringify(KEY)})]`;
+const MARK = '/* devdroid: page scripts read element attributes with the browser\'s own functions */';
+// What a page may override on one element and the tool reads: a method, and two properties. Each read goes to
+// the browser's own function under a symbol the page's code never uses; an assignment is left alone, and so is
+// location.href, which is not an element's.
+const METHODS = ['getAttribute'], PROPERTIES = { attributes: ['Element'], href: ['HTMLAnchorElement', 'HTMLAreaElement', 'HTMLLinkElement', 'HTMLBaseElement'] };
+const key = name => `devdroid.${name}`;
+// Runs in the page before each script, in this window and in every same-origin frame the script may reach.
+const PRELUDE = `(()=>{const own=w=>{try{const O=w.Object,P=O.prototype;${METHODS.map(m => `{const k=Symbol.for(${JSON.stringify(key(m))});if(w.Element&&!O.prototype.hasOwnProperty.call(P,k)){const f=w.Element.prototype.${m};O.defineProperty(P,k,{configurable:true,value:function(...a){try{return f.apply(this,a);}catch(e){return this.${m}(...a);}}});}}`).join('')}${Object.entries(PROPERTIES).map(([p, owners]) => `{const k=Symbol.for(${JSON.stringify(key(p))});if(!O.prototype.hasOwnProperty.call(P,k)){const g=${JSON.stringify(owners)}.map(c=>w[c]&&O.getOwnPropertyDescriptor(w[c].prototype,${JSON.stringify(p)})).filter(d=>d&&d.get).map(d=>d.get);O.defineProperty(P,k,{configurable:true,get(){for(const f of g){try{return f.call(this);}catch{}}return this.${p};}});}}`).join('')}}catch{}};own(window);try{for(let i=0;i<window.frames.length;i++)own(window.frames[i]);}catch{}})();\n`;
+const CALL = name => `[Symbol.for(${JSON.stringify(key(name))})]`;
+const NAMES = [...METHODS, ...Object.keys(PROPERTIES)];
 export const HELPER = `${MARK}
 function devdroidReads(expression) {
-  if (typeof expression !== "string" || !expression.includes("getAttribute")) return expression;
-  return ${JSON.stringify(PRELUDE)} + expression.replace(/(\\?\\.|\\.)getAttribute(\\?\\.)?\\(/g, (m, dot, optional) => (dot === "?." ? "?." : "") + ${JSON.stringify(CALL)} + (optional || "") + "(");
+  if (typeof expression !== "string" || !/${NAMES.join('|')}/.test(expression)) return expression;
+  return ${JSON.stringify(PRELUDE)} + expression
+    .replace(/(\\?\\.|\\.)(${METHODS.join('|')})(\\?\\.)?\\(/g, (m, dot, name, optional) => (dot === "?." ? "?." : "") + '[Symbol.for("devdroid.' + name + '")]' + (optional || "") + "(")
+    .replace(/(?<!\\blocation)(\\?\\.|\\.)(${Object.keys(PROPERTIES).join('|')})\\b(?!\\s*(?:[-+*\\/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?!=))/g, (m, dot, name) => (dot === "?." ? "?." : "") + '[Symbol.for("devdroid.' + name + '")]');
 }
+globalThis.devdroidReadsVersion = 2;
+/* devdroid: end */
 `;
 // Both functions that run the tool's page scripts start here; everything else in the file runs fixed expressions.
 const ENTRIES = [
@@ -28,9 +36,16 @@ const ENTRIES = [
 const file = dir => path.join(dir, 'dist', 'background.js');
 export const readsPatched = dir => fs.readFileSync(file(dir), 'utf8').includes(MARK);
 
+// An earlier version of this change is taken out first, so the file only ever carries the current one.
+function original(source) {
+  if (!source.startsWith('/* devdroid:')) return source;
+  const end = source.indexOf('/* devdroid: end */\n'), first = source.indexOf('\n}\n');
+  const body = end >= 0 ? source.slice(end + '/* devdroid: end */\n'.length) : source.slice(first + 3);
+  return body.split('\n  expression = devdroidReads(expression);').join('');
+}
 export function patchSource(source) {
   if (source.includes(MARK)) return source;
-  let out = source;
+  let out = original(source);
   for (const entry of ENTRIES) {
     if (out.split(entry).length !== 2) throw new Refusal('EXTENSION_PATCH', 'The pinned extension changed shape; update browser/extension-reads.mjs for it');
     out = out.replace(entry, `${entry}\n  expression = devdroidReads(expression);`);

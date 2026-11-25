@@ -73,11 +73,16 @@ test('the extension runs page scripts with the browser\'s own attribute reads, c
   const reads=new Function(once+';return devdroidReads;')();
   const code=reads('a.getAttribute("x")+b?.getAttribute("y")+c.getAttributeNames()');
   assert.match(code,/a\[Symbol\.for\("devdroid\.getAttribute"\)\]\("x"\)/);assert.match(code,/b\?\.\[Symbol/);assert.match(code,/c\.getAttributeNames\(\)/);
-  // A page whose own getAttribute throws on one element is still read, through the browser's own function.
-  class Element{getAttribute(n){return 'real '+n;}}const el=new Element();el.getAttribute=()=>{throw new TypeError('object is not a function');};
-  const window={Element,Object,frames:{length:0}};
-  // Chrome returns a script's completion value; eval gives the same.
-  assert.equal(new Function('window','Element','el','code','return eval(code)')(window,Element,el,reads('el.getAttribute("title")')),'real title');
+  // A link whose own getAttribute, attributes and href all throw is still read, through the browser's own functions;
+  // location.href and assignments are left as written.
+  class Element{getAttribute(n){return 'real '+n;} get attributes(){return ['real'];}} class HTMLAnchorElement extends Element{get href(){return 'https://real/';}}
+  const el=new HTMLAnchorElement();for(const k of ['getAttribute','attributes','href'])Object.defineProperty(el,k,{get(){throw new TypeError('object is not a function');}});
+  const window={Element,HTMLAnchorElement,Object,frames:{length:0}},run=c=>new Function('window','el','code','return eval(code)')(window,el,reads(c));
+  assert.deepEqual([run('el.getAttribute("title")'),run('el.attributes[0]'),run('el.href')],['real title','real','https://real/']);
+  assert.match(reads('location.href; el.href = 2;'),/location\.href; el\.href = 2;/);
+  // The first version of this change is replaced, never stacked.
+  const first='/* devdroid: page scripts read attributes */\nfunction devdroidReads(expression) {\n  return expression;\n}\n'+fakeBackground.split('{\n').join('{\n  expression = devdroidReads(expression);\n');
+  assert.equal(patchSource(first),once);
   assert.throws(()=>patchSource('async function other() {}'),{code:'EXTENSION_PATCH'});
 });
 test('an extension installed before the change gets it at upgrade, checked against its receipt first',async t=>{
