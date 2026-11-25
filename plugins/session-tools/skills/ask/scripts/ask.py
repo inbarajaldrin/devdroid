@@ -331,6 +331,17 @@ def moved_away(session_id):
     return note.get("home", "").rpartition("@")[2] or None if note.get("returned") else None
 
 
+def moved_by_prefix(text):
+    """The full id of the one moved session whose id starts with text (8+ characters), from the notes
+    move-session keeps on this machine; None otherwise. A short id then finds a session that left."""
+    import re
+    if not re.fullmatch(r"[0-9a-f][0-9a-f-]{7,35}", text or ""):
+        return None
+    found = [d.name for d in (Path.home() / ".devdroid/move-session").glob(text + "*")
+             if (d / "record.json").is_file() or (d / "home.json").is_file()]
+    return found[0] if len(found) == 1 else None
+
+
 def reopen_session(args, session_id, row):
     """Bring a closed Claude session back in the background, with the access it last had."""
     away = moved_away(session_id)
@@ -956,7 +967,8 @@ def _main():
     # is a live session and receives the message here.
     if not args.host:
         known = exact[0] if len(exact) == 1 else (named[0] if len(named) == 1 else None)
-        candidate = (known or {}).get("sessionId") or (args.session if args.exact else None)
+        candidate = (known or {}).get("sessionId") or (args.session if args.exact else None) \
+            or moved_by_prefix(args.session)
         away = moved_away(candidate) if candidate else None
         if away and not session_inbox(candidate) and not _pid_alive((known or {}).get("pid")):
             if args.inspect:

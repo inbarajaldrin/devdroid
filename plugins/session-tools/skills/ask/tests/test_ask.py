@@ -576,3 +576,16 @@ def test_a_session_that_went_home_is_forwarded_home_from_the_machine_it_left(tmp
     assert ask.moved_away("abc-uuid") is None              # still here: it was moved here and runs here
     (folder / "home.json").write_text(json.dumps(dict(note, returned=True)))
     assert ask.moved_away("abc-uuid") == "aldrin-macbook-pro"   # it went home: messages follow it there
+
+
+def test_a_short_id_finds_a_session_that_moved_away(tmp_path, monkeypatch):
+    monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    full = "0f1b4f77-4dd3-4bd8-aef4-6e4e48724381"
+    folder = tmp_path / ".devdroid/move-session" / full; folder.mkdir(parents=True)
+    (folder / "home.json").write_text(json.dumps({"id": full, "home": "me@mac", "returned": True}))
+    assert ask.moved_by_prefix("0f1b4f77") == full
+    assert ask.moved_by_prefix("0f1b") is None              # too short to be an id
+    assert ask.moved_by_prefix("devdroid") is None          # a name, not an id
+    (tmp_path / ".devdroid/move-session" / "0f1b4f77-other").mkdir()
+    (tmp_path / ".devdroid/move-session" / "0f1b4f77-other" / "record.json").write_text("{}")
+    assert ask.moved_by_prefix("0f1b4f77") is None          # two matches: no guess
