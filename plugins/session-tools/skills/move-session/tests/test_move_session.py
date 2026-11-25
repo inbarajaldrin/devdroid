@@ -1,6 +1,9 @@
 import importlib.util
 import json
+import os
 import unittest
+
+os.environ["MOVE_SESSION_QUIET"] = "1"  # tests never send WhatsApp notices
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/move_session.py"
@@ -154,8 +157,66 @@ class RsyncTests(unittest.TestCase):
         self.assertNotIn("openrsync", subprocess.run([path, "--version"], capture_output=True, text=True).stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class LeavingTests(unittest.TestCase):
+    """Leaving = between turns (idle, or shell: background command running) with no one attached."""
+
+    def run_wait(self, states, attached, limit=3600):
+        from unittest.mock import patch
+        states, attached, told = iter(states), iter(attached), []
+        clock = iter(range(0, 10 ** 6, 3))
+        with patch.object(move, "running", side_effect=lambda sid, host=None: next(states)), \
+             patch.object(move, "viewers", side_effect=lambda sid, host=None: next(attached)), \
+             patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
+            result = move.wait_left("abcdefgh-1111", limit, host="inspiron", tell=told.append)
+        return result, told
+
+    def test_waits_while_attached_or_busy_and_tells_the_owner_once(self):
+        busy, shell = {"status": "busy", "kind": "bg"}, {"status": "shell", "kind": "bg"}
+        result, told = self.run_wait([busy, shell, shell, shell, shell], [0, 1, 1, 0, 0])
+        self.assertEqual(result, shell)
+        self.assertEqual(len(told), 1)
+        self.assertIn("/exit", told[0])
+        self.assertIn("on inspiron", told[0])
+
+    def test_one_left_reading_is_not_enough(self):
+        idle, busy = {"status": "idle", "kind": "bg"}, {"status": "busy", "kind": "bg"}
+        result, _ = self.run_wait([idle, busy, idle, idle], [0, 0, 0, 0])
+        self.assertEqual(result, idle)
+
+    def test_a_closed_session_has_been_left(self):
+        self.assertEqual(self.run_wait([None], [])[0], None)
+
+    def test_gives_up_with_the_reason(self):
+        attached = {"status": "idle", "kind": "bg"}
+        with self.assertRaisesRegex(move.Refused, "not left within 5s .*still attached"):
+            self.run_wait([attached] * 10, [1] * 10, limit=5)
+
+    def test_a_dropped_connection_is_retried_not_fatal(self):
+        from unittest.mock import patch
+        idle = {"status": "idle", "kind": "bg"}
+        calls = iter([move.Refused("ssh inspiron failed (255): timed out"), idle, idle])
+        def flaky(sid, host=None):
+            value = next(calls)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        clock = iter(range(0, 10 ** 6, 3))
+        with patch.object(move, "running", side_effect=flaky), patch.object(move, "viewers", return_value=0), \
+             patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertEqual(move.wait_left("abcdefgh-1111", 3600, host="inspiron"), idle)
+
+    def test_stop_here_accepts_a_session_with_background_commands(self):
+        from unittest.mock import patch
+        states = iter([{"pid": 1, "status": "shell", "kind": "bg"}, None])
+        with patch.object(move, "running", side_effect=lambda sid: next(states)), \
+             patch.object(move.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            move.stop_here("abcdefgh-1111")
+            self.assertEqual(run.call_args[0][0], ["claude", "stop", "abcdefgh"])
+
+    def test_notice_is_skipped_when_quiet(self):
+        self.assertFalse(move.notify("anything"))
+
 
 
 class NameTests(unittest.TestCase):
@@ -188,18 +249,85 @@ class NameTests(unittest.TestCase):
         self.assertEqual(move.carry_name([rec(1)], "s3"), (None, [rec(1)]))
 
 
-def test_the_carried_name_is_marked_as_chosen_on_the_host(tmp_path):
-    import json, subprocess, sys
-    home = tmp_path
-    (home / ".claude/jobs/abcd1234").mkdir(parents=True)
-    (home / ".claude/sessions").mkdir(parents=True)
-    sid = "abcd1234-0000-4000-8000-000000000000"
-    (home / ".claude/jobs/abcd1234/state.json").write_text(json.dumps({"sessionId": sid, "name": "a generated guess", "nameSource": "auto"}))
-    (home / ".claude/sessions/42.json").write_text(json.dumps({"sessionId": sid, "name": "a generated guess", "nameSource": "auto"}))
-    (home / ".claude/sessions/43.json").write_text(json.dumps({"sessionId": "other", "name": "keep", "nameSource": "auto"}))
-    script = move.PIN_NAME
-    subprocess.run([sys.executable, "-", sid, "Company context"], input=script, text=True, check=True, env={"HOME": str(home)})
-    for path in ("jobs/abcd1234/state.json", "sessions/42.json"):
-        row = json.loads((home / ".claude" / path).read_text())
-        assert (row["name"], row["nameSource"]) == ("Company context", "user")
-    assert json.loads((home / ".claude/sessions/43.json").read_text())["name"] == "keep"
+class BackgroundSessionTests(unittest.TestCase):
+    def test_job_folder_is_a_sidecar_keyed_by_the_short_id(self):
+        kinds = dict(move.move_sidecars(Path("/x/p/abcdefgh-1111.jsonl"), "abcdefgh-1111"))
+        self.assertEqual(kinds["jobs"], move.CLAUDE_DIR / "jobs" / "abcdefgh")
+        self.assertEqual(move.sidecar_at("/home/r", "jobs", "abcdefgh-1111", None), Path("/home/r/.claude/jobs/abcdefgh"))
+        self.assertEqual(move.sidecar_at("/home/r", "tasks", "abcdefgh-1111", None), Path("/home/r/.claude/tasks/abcdefgh-1111"))
+        self.assertEqual(move.sidecar_at("/home/r", "projects_subdir", "abcdefgh-1111", "keep"), "keep")
+
+    def test_after_exit_stops_a_background_session_once_it_is_left(self):
+        from unittest.mock import patch
+        left = {"pid": 1, "status": "shell", "kind": "bg"}
+        with patch.object(move, "running", return_value=left), patch.object(move, "viewers", return_value=0), \
+             patch.object(move.time, "sleep"), patch.object(move, "stop_here") as stop:
+            self.assertEqual(move.wait_closed("abcdefgh-1111", 3600),
+                             {"stopped_here": True, "background_commands_stopped": True})
+            stop.assert_called_once_with("abcdefgh-1111")
+
+    def test_stop_here_only_stops_an_idle_background_session(self):
+        from unittest.mock import patch
+        with patch.object(move, "running", return_value={"pid": 1, "status": "idle", "kind": "interactive"}):
+            with self.assertRaisesRegex(move.Refused, "in a terminal"):
+                move.stop_here("abcdefgh-1111")
+        with patch.object(move, "running", return_value={"pid": 1, "status": "busy", "kind": "bg"}):
+            with self.assertRaisesRegex(move.Refused, "let it finish"):
+                move.stop_here("abcdefgh-1111")
+        states = iter([{"pid": 1, "status": "idle", "kind": "bg"}, None])
+        with patch.object(move, "running", side_effect=lambda sid: next(states)), \
+             patch.object(move.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            move.stop_here("abcdefgh-1111")
+            self.assertEqual(run.call_args[0][0], ["claude", "stop", "abcdefgh"])
+
+
+class JobStateTests(unittest.TestCase):
+    record = {"id": "e0d9abb3-x", "local_transcript": "/Users/me/.claude/projects/-Users-me-p/e0d9abb3-x.jsonl",
+              "remote_transcript": "/home/r/.claude/projects/-home-r-moved/e0d9abb3-x.jsonl",
+              "local_cwd": "/Users/me/p", "remote_cwd": "/home/r/moved", "remote_home": "/home/r"}
+
+    def test_paths_remap_out_and_back_losslessly(self):
+        from unittest.mock import patch
+        state = {"cwd": "/Users/me/p", "linkScanPath": self.record["local_transcript"], "name": "robosort",
+                 "providerEnv": {"PATH": "/Users/me/.local/bin:/usr/bin"}, "tokens": 3, "respawnFlags": ["--cwd", "/Users/me/p/sub"]}
+        with patch.object(move.Path, "home", return_value=Path("/Users/me")):
+            out = move.remap_paths(state, move.job_mapping(self.record))
+            self.assertEqual(out["cwd"], "/home/r/moved")
+            self.assertEqual(out["linkScanPath"], self.record["remote_transcript"])
+            self.assertEqual(out["providerEnv"]["PATH"], "/home/r/.local/bin:/usr/bin")
+            self.assertEqual(out["respawnFlags"], ["--cwd", "/home/r/moved/sub"])
+            self.assertEqual(out["name"], "robosort")
+            self.assertEqual(move.remap_paths(out, move.job_mapping(self.record, outbound=False)), state)
+
+    def test_name_comes_from_the_job_state_when_the_registry_is_gone(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            saved, move.CLAUDE_DIR = move.CLAUDE_DIR, Path(d)
+            try:
+                (Path(d) / "sessions").mkdir(); (Path(d) / "jobs/e0d9abb3").mkdir(parents=True)
+                (Path(d) / "jobs/e0d9abb3/state.json").write_text(json.dumps({"name": "robosort", "nameSource": "user"}))
+                self.assertEqual(move.session_name("e0d9abb3-x", [{"type": "agent-name", "agentName": "other"}]), "robosort")
+            finally:
+                move.CLAUDE_DIR = saved
+
+class PinNameTests(unittest.TestCase):
+    def test_the_carried_name_is_marked_as_chosen_on_the_host(self):
+        import subprocess, sys, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / ".claude/jobs/abcd1234").mkdir(parents=True)
+            (home / ".claude/sessions").mkdir(parents=True)
+            sid = "abcd1234-0000-4000-8000-000000000000"
+            (home / ".claude/jobs/abcd1234/state.json").write_text(json.dumps({"sessionId": sid, "name": "a generated guess", "nameSource": "auto"}))
+            (home / ".claude/sessions/42.json").write_text(json.dumps({"sessionId": sid, "name": "a generated guess", "nameSource": "auto"}))
+            (home / ".claude/sessions/43.json").write_text(json.dumps({"sessionId": "other", "name": "keep", "nameSource": "auto"}))
+            subprocess.run([sys.executable, "-", sid, "Company context"], input=move.PIN_NAME, text=True, check=True, env={"HOME": str(home)})
+            for path in ("jobs/abcd1234/state.json", "sessions/42.json"):
+                row = json.loads((home / ".claude" / path).read_text())
+                self.assertEqual((row["name"], row["nameSource"]), ("Company context", "user"))
+            self.assertEqual(json.loads((home / ".claude/sessions/43.json").read_text())["name"], "keep")
+
+
+if __name__ == "__main__":
+    unittest.main()
