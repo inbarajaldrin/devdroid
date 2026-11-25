@@ -50,3 +50,7 @@ test('phone hand-off is existing approval guidance only, no message or browser c
   const f=fakeCLI(t);assert.equal((await invoke(f,['open','work','--device','phone','--approve'])).error.code,'LAPTOP_REQUIRED');const d=read(f.file);d.accounts.work.sites.portal.phone={kind:'approve'};atomicJSON(f.file,d);assert.equal((await invoke(f,['open','work','--device','phone','--approve'])).data.method,'approve-on-phone');assert.equal(f.calls().length,0);
 });
 test('errors redact URL query secrets from child process failures',async t=>{const f=fakeCLI(t),r=await invoke(f,['check','work'],{FAIL:'1'});assert.equal(r.ok,false);assert.equal(JSON.stringify(r).includes('never-print'),false);assert.ok(r.error.error.includes('[url:example.invalid]'));});
+test('show --session hands one agent task\'s page to the person',async t=>{
+  const f=fakeCLI(t),r=await invoke(f,['show','work','--session','consent']);assert.equal(r.ok,true);
+  assert.ok(f.calls().some(c=>c.args.includes('show')&&c.args[c.args.indexOf('--session')+1]==='consent'),'the task\'s own tab is the one shown');
+});

@@ -36,7 +36,7 @@
   "scripts/keeper.mjs": "78d30c6fb3b9f10ae9f7fb1f66c1291a3a7fde67d243e276740b70c5b27be603",
   "scripts/mutation-check.mjs": "c86c810c6fefe755a1884580185aa5cfb191e7cf811fa1f239a52c5da82b98c3",
   "scripts/runtime-check.mjs": "a76715a8a6c05321493a9ba400a6f8417d2445078cb6a3645e24c15e7e626c24",
-  "scripts/sign-in.mjs": "1ee0e734733edd26cbbec4fbf1d73da9bea5c851bb4f421ebf6c7a251a58ad5c",
+  "scripts/sign-in.mjs": "b63974ff6c5a56f65266d58817979cde68675153ea8bcc83fc16613761ff4ec4",
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
   "skills/sign-in/SKILL.md": "9ac0070c65b36a42bd0e533adfa993ddbc3d8ad651a8fc2c32fc06eb88cc8084",
   "skills/sign-in/references/google.md": "7aa2bbd43c8c6589fa82a90bc9feffa4c8e79cd553b3da5616400a3819baf8e2",
