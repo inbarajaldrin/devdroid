@@ -54,3 +54,10 @@ test('show --session hands one agent task\'s page to the person',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['show','work','--session','consent']);assert.equal(r.ok,true);
   assert.ok(f.calls().some(c=>c.args.includes('show')&&c.args[c.args.indexOf('--session')+1]==='consent'),'the task\'s own tab is the one shown');
 });
+test('remote sign-in opens the holder\'s sign-in tab live in the person\'s Chrome when the holder allows it',async t=>{
+  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
+  const r=await invoke(f,['open','work','--ttl','60'],{LIVE_VIEW:'1'});assert.equal(r.ok,true);assert.equal(r.data.liveView,true);
+  const tunnel=f.calls().find(c=>c.args.includes('-L')),local=tunnel.args[tunnel.args.indexOf('-L')+1].split(':')[1];
+  assert.equal(r.data.inspect,`devtools://devtools/bundled/inspector.html?ws=127.0.0.1:${local}/devtools/page/TARGET1`);
+  assert.ok(f.calls().some(c=>c.args.includes(r.data.inspect)),'the live view is opened on the person\'s screen');
+});

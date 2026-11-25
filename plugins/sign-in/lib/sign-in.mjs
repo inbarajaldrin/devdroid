@@ -198,7 +198,10 @@ export async function window(file,name,a,site,dependencies={}) {
     const child=await d.worker('sign-in',stateFile);
     const current=await updateHandoff(stateFile,state.generation,s=>({...s,pid:child.pid,workerStart:s.workerStart||processStart(child.pid),status:s.status==='opening'?'waiting-for-user':s.status}));
     insist(current,'HANDOFF_CHANGED','A different hand-off replaced this request');
-    return {account:name,site:key,status:current.status,session:current.session,generation:current.generation,keeperPid:child.pid};
+    // What another machine needs to show this tab to the person: its target, and whether the browser allows the live view.
+    const target=await (d.target||(async()=>(await tabCare(a,(send,extension,bridge)=>bridge.sessionTarget(send,extension,current.session)))||{found:false}))();
+    const liveView=await (d.liveView||(async()=>(await import('../browser/ext-bridge.mjs')).liveViewReady(a.bridge.profileDir).catch(()=>false)))();
+    return {account:name,site:key,status:current.status,session:current.session,generation:current.generation,keeperPid:child.pid,...(target.found?{targetId:target.targetId}:{}),liveView};
   }catch(e){await updateHandoff(stateFile,state.generation,s=>['completed','cancelled'].includes(s.status)?s:{...s,status:'attention-required',code:s.code||e.code||'KEEPER_START_FAILED'});await d.notify(stateFile,state.generation);throw e;}
 }
 export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>setTimeout(r,ms)),ready=()=>{},notify=notifyHandoff}={}) {
@@ -268,7 +271,11 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
   try{
     await worker('tunnel',stateFile);
     const result=inspectOnly?{account:name,newSignInTab:false}:await remote(a,['window',name,'--site',key,'--notification-request',JSON.stringify(request)]);
-    const inspect='chrome://inspect/#devices';await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);
+    // The person sees the sign-in tab itself, live, in their own Chrome; chrome://inspect (configure the target
+    // by hand) only when the holder's browser predates the live view or the tab cannot be found.
+    const live=!!(result.liveView&&result.targetId),inspect=live?`devtools://devtools/bundled/inspector.html?ws=127.0.0.1:${port}/devtools/page/${result.targetId}`:'chrome://inspect/#devices';
+    await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);
+    if(live)return {...result,inspect,liveView:true,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'The sign-in tab is open live in your Chrome; sign in there. Native passkey dialogs need the holding machine.'};
     return {...result,inspect,target:`localhost:${port}`,expiresAt:new Date(expiresAt).toISOString(),closeTunnel:close,note:'Configure this localhost target, inspect the sign-in target; select popup targets too. Native passkey dialogs require another supported sign-in method. The tunnel expires automatically.'};
   }catch(e){atomicJSON(stateFile,{...read(stateFile),status:'closed'});throw e;}
 }

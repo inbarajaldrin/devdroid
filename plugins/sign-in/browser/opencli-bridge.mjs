@@ -149,6 +149,17 @@ const PERSON_WINDOW = session => `(async () => {
   const placed = await chrome.windows.get(windowId);
   return { found: true, windowId, ownWindow: true, moved, title: tab.title || '', bounds: { left: placed.left, top: placed.top, width: placed.width, height: placed.height } };
 })()`;
+// The control-port target of a task's tab, so another machine's inspector can open exactly that tab.
+const SESSION_TARGET = session => `(async () => {
+  const key = 'opencli_target_lease_registry_v2', registry = (await chrome.storage.session.get(key))[key] || {};
+  const lease = Object.values(registry.leases || {}).find(l => l && l.session === ${JSON.stringify(session)} && typeof l.preferredTabId === 'number');
+  if (!lease) return { found: false };
+  const target = (await chrome.debugger.getTargets()).find(t => t.tabId === lease.preferredTabId && t.type === 'page');
+  return target ? { found: true, targetId: target.id } : { found: false };
+})()`;
+export async function sessionTarget(send, extensionPath, session) {
+  return (await inWorker(send, extensionPath, SESSION_TARGET(session), 'Cannot find the task tab')) || { found: false };
+}
 export async function personWindow(send, extensionPath, session) {
   const result = await inWorker(send, extensionPath, PERSON_WINDOW(session), 'Cannot give the sign-in tab its own window');
   return result || { found: false };

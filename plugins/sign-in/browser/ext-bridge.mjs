@@ -46,10 +46,21 @@ async function portFree(port) {
 // A visible browser starts with no window, so launching never takes the person's focus: agent work opens
 // its own unfocused window behind theirs.
 // On KDE Plasma and GNOME a window class of their own lets the desktop keep login windows from taking focus.
+// A person signing in from another machine sees the login's tab through Chrome's own inspector, opened on their
+// screen over the expiring tunnel. Chrome refuses control connections from any page origin it was not started
+// with; only its inspector's origin is allowed, which no website can take on (a localhost or * origin would let any
+// page on either machine take over the login browser).
+export const LIVE_VIEW_ORIGIN = 'devtools://devtools';
+// Whether a running login browser was started allowing the live view (one started before it was added was not).
+export async function liveViewReady(profileDir, execute = run) {
+  const { stdout } = await execute('ps', ['-ww', '-axo', 'pid=,command=']);
+  return stdout.split('\n').some(l => !l.includes('--type=') && l.includes(`--user-data-dir=${profileDir}`) && l.includes(`--remote-allow-origins=${LIVE_VIEW_ORIGIN}`));
+}
 export function launchArgs(b, { ownClass = false } = {}) {
   const headless = b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY);
   return [`--user-data-dir=${b.profileDir}`,
     `--remote-debugging-port=${b.port}`, '--remote-debugging-address=127.0.0.1',
+    `--remote-allow-origins=${LIVE_VIEW_ORIGIN}`,
     '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',

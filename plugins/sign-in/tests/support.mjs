@@ -36,7 +36,7 @@ let data={};
 if(process.argv[1].includes('launcher')){const file=args[args.indexOf('--accounts')+1],name=args[args.indexOf('--accounts')+3],a=JSON.parse(fs.readFileSync(file)).accounts[name];data={name,port:a.bridge.port,contextId:'ctx-work',verified:true};}
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'check'"))data={account:'work',site:'portal',status:'signed-in',identity:{marker:'Avery Example'}};
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'bridge'"))data={name:'work',port:Number(process.env.TEST_PORT),contextId:'ctx-remote'};
-if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'window'"))data={account:'work',site:'portal',status:'waiting-for-user',session:'login-remote'};
+if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'window'"))data={account:'work',site:'portal',status:'waiting-for-user',session:'login-remote',...(process.env.LIVE_VIEW?{targetId:'TARGET1',liveView:true}:{})};
 if(args.includes('eval'))data=JSON.parse(process.env.OBSERVED);
 if(args.includes('eval')&&args.at(-1)==='true')data=true;
 if(process.env.PRIVATE_PAYLOAD&&args.includes('browser')&&!args.includes('url'))data={secret:'PRIVATE-FAKE-SECRET'};

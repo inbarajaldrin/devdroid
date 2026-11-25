@@ -137,3 +137,12 @@ test('on macOS a shown task window is brought forward through System Events, by 
   const out = await show(1, async () => ({ found: true, windowId: 4, ownWindow: true, moved: true, title: 'Task page', bounds: {} }), { session: 'task', extension: '/x', pid: 7, desktop: async () => 'macos', mac: async target => { seen.push(target); return { raised: true, by: 'system-events' }; } });
   assert.deepEqual(seen, [{ pid: 7, title: 'Task page' }]);assert.equal(out.raised, true);assert.equal(out.title, undefined);
 });
+test('login browsers allow control connections only from Chrome\'s own inspector, and a running one is checked for it', async () => {
+  const { launchArgs, liveViewReady, LIVE_VIEW_ORIGIN } = await import('../browser/ext-bridge.mjs');
+  assert.equal(LIVE_VIEW_ORIGIN, 'devtools://devtools');
+  const args = launchArgs({ profileDir: '/tmp/p', port: 9 });assert.deepEqual(args.filter(a => a.startsWith('--remote-allow-origins')), ['--remote-allow-origins=devtools://devtools']);
+  const ps = lines => async () => ({ stdout: lines.join('\n') });
+  assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/p --remote-allow-origins=devtools://devtools'])), true);
+  assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/p --remote-debugging-port=9'])), false);
+  assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/other --remote-allow-origins=devtools://devtools'])), false);
+});
