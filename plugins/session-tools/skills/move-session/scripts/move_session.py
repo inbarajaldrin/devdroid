@@ -61,6 +61,30 @@ for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
 '''
 
 
+# A process started by a Claude session carries these; a session resumed with them believes it is
+# that session's child and runs without saving its transcript (seen 2026-11-24). Settings the user
+# applies to every session (effort, output limits) are not in this list and pass through.
+SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+                   "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+                   "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
+                   "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CODEX_COMPANION_SESSION_ID", "CMUX_SURFACE_ID",
+                   "TEXT_TARGET")
+
+
+def clean_env(**extra):
+    """This process's environment without another session's markers."""
+    env = {k: v for k, v in os.environ.items() if k not in SESSION_MARKERS}
+    env.update(extra)
+    return env
+
+
+def resume_command(session_id, cwd, claude_args):
+    """The shell line that resumes a session as itself: markers unset first, so a terminal that
+    inherited them still saves the transcript; `unset` keeps the user's `claude` alias working."""
+    return "unset {}; cd {} && claude --resume {} {}".format(
+        " ".join(SESSION_MARKERS), shlex.quote(cwd), session_id, " ".join(claude_args)).strip()
+
+
 class Refused(Exception):
     """A precondition or transfer failed; the message says whether anything changed."""
 
@@ -850,14 +874,15 @@ def open_home_window(record):
     """A terminal on this machine's desktop with the session resumed in it."""
     if not os.path.isdir(record["local_cwd"]):
         return "not opened: {} no longer exists here; resume from another folder".format(record["local_cwd"])
-    command = "cd {} && claude --resume {} {}".format(shlex.quote(record["local_cwd"]), record["id"],
-                                                     " ".join(record["claude_args"])).strip()
+    command = resume_command(record["id"], record["local_cwd"], record["claude_args"])
     if sys.platform == "darwin":
         script = ('on run argv\ntell application "Terminal"\ndo script (item 1 of argv)\nactivate\n'
                   'end tell\nend run')
-        done = subprocess.run(["osascript", "-", command], input=script, capture_output=True, text=True)
+        done = subprocess.run(["osascript", "-", command], input=script, capture_output=True, text=True,
+                              env=clean_env())
         return "opened Terminal" if done.returncode == 0 else "Terminal failed: " + done.stderr.strip()
-    done = subprocess.run([sys.executable, "-c", WINDOW_PY, command], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-c", WINDOW_PY, command], capture_output=True, text=True,
+                          env=clean_env())
     return done.stdout.strip() or done.stderr.strip()
 
 
@@ -978,7 +1003,7 @@ def detach_waiter(session_id, verb):
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a") as stream:
         child = subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + sys.argv[1:],
-                                 env=dict(os.environ, MOVE_SESSION_WAITER="1"), stdin=subprocess.DEVNULL,
+                                 env=clean_env(MOVE_SESSION_WAITER="1"), stdin=subprocess.DEVNULL,
                                  stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
     return {"waiting": session_id, "verb": verb, "waiter_pid": child.pid, "log": str(log)}
 

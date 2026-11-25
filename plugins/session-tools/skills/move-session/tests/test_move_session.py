@@ -352,5 +352,25 @@ class PinNameTests(unittest.TestCase):
             self.assertEqual(json.loads((home / ".claude/sessions/43.json").read_text())["name"], "keep")
 
 
+
+class FreshSessionTests(unittest.TestCase):
+    """A resumed session must not inherit the markers of the session that started the move."""
+
+    def test_markers_are_dropped_and_user_settings_kept(self):
+        from unittest.mock import patch
+        env = {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "caller", "CLAUDECODE": "1",
+               "CLAUDE_EFFORT": "high", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000", "HOME": "/h"}
+        with patch.dict(os.environ, env, clear=True):
+            clean = move.clean_env(MOVE_SESSION_WAITER="1")
+        self.assertEqual(clean, {"CLAUDE_EFFORT": "high", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000",
+                                 "HOME": "/h", "MOVE_SESSION_WAITER": "1"})
+
+    def test_resume_command_unsets_markers_before_claude(self):
+        line = move.resume_command("0f1b4f77-x", "/Users/me/untitled folder/devdroid", ["--dangerously-skip-permissions"])
+        self.assertTrue(line.startswith("unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION "))
+        self.assertIn("; cd '/Users/me/untitled folder/devdroid' && claude --resume 0f1b4f77-x --dangerously-skip-permissions", line)
+        self.assertNotIn("env -u", line)  # env would bypass the user's claude alias
+
+
 if __name__ == "__main__":
     unittest.main()
