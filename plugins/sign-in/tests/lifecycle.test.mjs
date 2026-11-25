@@ -58,7 +58,7 @@ test('alias collision refuses before a new browser launch',async()=>{
 test('only generic and Google Workspace checks exist, parse and reject login URLs without returning token/cookie fields',async()=>{
   assert.deepEqual([...kinds],['generic','google']);
   for(const kind of kinds){const js=expression({kind,url:'https://example.invalid/'});new Function('return '+js);
-    const result=await vm.runInNewContext(js,{location:{href:'https://example.invalid/login?token=secret',origin:'https://example.invalid',hostname:'example.invalid',pathname:'/login'},document:{title:'',readyState:'complete',body:{innerText:''},cookie:'secret cookie',querySelector:()=>null}});
+    const result=await vm.runInNewContext(js,{location:{href:'https://example.invalid/login?token=secret',origin:'https://example.invalid',hostname:'example.invalid',pathname:'/login'},document:{title:'Sign in',readyState:'complete',querySelectorAll:()=>[],body:{innerText:''},cookie:'secret cookie',querySelector:()=>null}});
     assert.equal(result.state,'signed-out');assert.equal(JSON.stringify(result).includes('secret'),false);
   }
 });
