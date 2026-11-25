@@ -160,7 +160,8 @@ export async function enroll(file,name,site,{check:observe=check}={}){
   try{
     const observed=await observe(file,name,a,key,{observe:true});let expected;
     if(s.identity?.kind==='generic'){
-      const marker=observed.page.candidates.find(v=>v!==observed.page.title)||observed.identity.marker;expected=marker?{marker}:{};
+      // Re-recording takes only what the page offers now; falling back to the old label would keep a bad one forever.
+      const marker=observed.page.candidates.find(v=>v!==observed.page.title);expected=marker?{marker}:{};
     }else{
       expected=googleIdentity(observed.identity);insist(expected.name,'IDENTITY_LOADING','Google Workspace email is not visible');
     }

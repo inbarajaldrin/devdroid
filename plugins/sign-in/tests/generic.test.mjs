@@ -308,3 +308,12 @@ test('an agent can work in the tab where the person signed in, only after they f
   await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','signin','click','#next'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute}),{code:'GRANT_REQUIRED'});
   assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--window')+1]==='background'),'agent work in the sign-in tab never brings its window forward');
 });
+test('re-recording never keeps an old label: with no label offered now, it records none',async t=>{
+  const f=await fixture(t);
+  await signInWindow(f.file,'work',f.a,'music',{...f.deps,root:f.dir,worker:async()=>({pid:process.pid})});
+  await enroll(f.file,'work','music',{check:f.observe});
+  // The page still shows the old label as text but offers no account-label candidate now.
+  const stale=async(...args)=>{const o=await f.observe(...args);return {...o,identity:{marker:'old banner text'},page:{...o.page,candidates:[]}};};
+  await enroll(f.file,'work','music',{check:stale});
+  assert.deepEqual(load(f.file).accounts.work.sites.music.identity.expected,{});
+});
