@@ -513,6 +513,8 @@ StandardError=append:{log}
 Description=Reopen background Claude sessions with scheduled jobs, at boot and every 10 minutes
 
 [Timer]
+# OnActiveSec starts the cycle when the timer is enabled; boot alone would leave it waiting forever.
+OnActiveSec=1min
 OnBootSec=2min
 OnUnitActiveSec=10min
 
