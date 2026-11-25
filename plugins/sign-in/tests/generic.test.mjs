@@ -145,13 +145,13 @@ test('generic checks close their background tab on refusal and label unsettled o
     assert.equal(calls.at(-1).at(-1),'close');assert.ok(calls.slice(0,-1).every(args=>args.includes('background')));
   }
 });
-test('generic drive refuses login, challenge, marker loss, foreign and Console tasks before any content read',async t=>{
+test('generic drive refuses login, challenge, marker loss and pages off the verified site before any content read',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};let lease=0;
   for(const [url,state,identity,code,others]of [
     [origin+'/login','signed-out',{},'SIGNED_OUT'],[origin+'/','blocked',{},'BLOCKED'],
     [origin+'/','ready',{},'IDENTITY_MISMATCH',['Morgan Example']],['https://other.example.invalid/','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
-    ['https://console.cloud.google.com/auth/clients','ready',{marker},'SENSITIVE_SESSION'],
-    ['https://accounts.google.com/','ready',{marker},'SENSITIVE_SESSION'],
+    ['https://console.cloud.google.com/auth/clients','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
+    ['https://accounts.google.com/','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
   ])for(const tail of [['extract'],['state'],['find','name'],['get','title'],['open',origin+'/library']]){
     const calls=[],execute=async(a,args)=>{calls.push(args);if(args.includes('open'))return {};if(args.at(-1)==='url')return url;if(args.includes('eval'))return {state,identity,page:{title:'Music',candidates:others||[]}};assert.fail('content must not be read');};
     await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','refusal-'+lease++,...tail],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute}),e=>e.code===code&&e.detail.assurance==='generic-lower');
@@ -316,4 +316,10 @@ test('re-recording never keeps an old label: with no label offered now, it recor
   const stale=async(...args)=>{const o=await f.observe(...args);return {...o,identity:{marker:'old banner text'},page:{...o.page,candidates:[]}};};
   await enroll(f.file,'work','music',{check:stale});
   assert.deepEqual(load(f.file).accounts.work.sites.music.identity.expected,{});
+});
+test('values shown after a secret-type label are blanked in anything an agent is shown',async()=>{
+  const {redactSecrets}=await import('../lib/core.mjs');
+  const shown=redactSecrets('Client ID 1234-abc.apps.example.com\nClient secret\nXYZW-abcdefghijklmnop1234\nAPI key: AIzaExampleKeyValue0123456789\nName robo app');
+  assert.ok(!shown.includes('abcdefghijklmnop1234')&&!shown.includes('ExampleKeyValue'),shown);
+  assert.match(shown,/Client ID 1234-abc\.apps\.example\.com/);assert.match(shown,/Name robo app/);
 });

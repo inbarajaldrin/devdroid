@@ -124,6 +124,8 @@ const SECRET_TEXT=[
   [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/g,'$1 [redacted]'],
   [/\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g,'[redacted]'],
   [/([?&;#\s]|^)((?:access_token|refresh_token|id_token|auth_token|token|password|passwd|pwd|secret|client_secret|session_?id|sid|code|csrf_?token|xsrf_?token|api_?key)=)[^&;\s"']*/gim,'$1$2[redacted]'],
+  // A value shown on a page right after a secret-type label ("Client secret", "API key: …"), on the same line or the next.
+  [/\b((?:client[ _-]?secret|secret(?:[ _-]?key)?|api[ _-]?key|private[ _-]?key|access[ _-]?token|refresh[ _-]?token|auth[ _-]?token)\b[^\n\S]*[:=]?[^\S\n]*\n?[^\S\n]*)([A-Za-z0-9][A-Za-z0-9._~+/=-]{15,})/gi,'$1[redacted]'],
 ];
 export function redactSecrets(value,depth=0){
   if(typeof value==='string'){

@@ -354,7 +354,6 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care}){
     const location=raw=>{let url;try{url=new URL(raw);}catch{}
     insist(url,'PAGE_LOCATION_UNKNOWN','Cannot establish the task page location; no content was read');
     insist(url.protocol==='https:'||url.href==='about:blank','PAGE_LOCATION_UNKNOWN','Unsupported page location; no content was read');
-    if(url.hostname==='console.cloud.google.com'||url.hostname==='accounts.google.com'){protectSession(a,session,'private-google',root);throw new Refusal('SENSITIVE_SESSION','This Google control lease is private; no content was read');}
     insist(url.href==='about:blank'||url.origin===new URL(s.identity.url).origin,'PAGE_LOCATION_UNKNOWN','Task navigation left the verified site; no content was read');return url;};
     // A dialog holds every script in its page; only answering it may go ahead, and that never runs in the page.
     const held=await care(a,(send,extension,bridge)=>bridge.dialogState(send,extension,session));
