@@ -86,8 +86,9 @@ test('generic classifier refuses signed-out pages, redirects, challenges and pri
     [{text:'You have been signed out'},'signed-out'],[{text:'Your session has expired'},'signed-out'],
     [{controls:[element('Log in')]},'signed-out'],[{controls:[element('Sign up')]},'signed-out'],
     [{title:'Verify you are human'},'blocked'],[{text:'Please enter your verification code'},'blocked'],
-    [{url:origin+'/challenge'},'blocked'],[{url:'https://console.cloud.google.com/auth/clients'},'private'],
-    [{url:'https://accounts.google.com/'},'private'],
+    [{url:origin+'/challenge'},'blocked'],
+    // No site is named: a page on another origin is simply 'left the site', whatever the site.
+    [{url:'https://other.example/auth/clients'},'signed-out'],
   ];
   for(const [options,state]of cases){const result=page(generic({marker}),options);assert.equal(result.state,state,JSON.stringify(options));assert.deepEqual(Object.keys(result.identity),[]);assert.equal(result.page,undefined);}
   assert.equal(page(generic({marker}),{controls:[element('Log in',{}, {hidden:true}),element(marker)]}).state,'ready');

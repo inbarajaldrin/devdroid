@@ -9,7 +9,6 @@ export const validMarker = value => typeof value==='string' && value===value.tri
 function genericPage(origin, marker) {
   const empty=(state,reason)=>({state,identity:{},...(reason?{reason}:{})}), normal=value=>(value||'').replace(/\s+/g,' ').trim();
   if(location.href==='about:blank'||document.readyState==='loading')return empty('loading');
-  if(['console.cloud.google.com','accounts.google.com'].includes(location.hostname))return empty('private');
   if(location.origin!==origin)return empty('signed-out','left the site: '+location.origin);
   const title=normal(document.title), text=(document.body?.innerText||'').slice(0,16000);
   if(/verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked','challenge wording or path');
