@@ -386,6 +386,12 @@ class FreshSessionTests(unittest.TestCase):
         self.assertEqual(clean, {"CLAUDE_EFFORT": "high", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000",
                                  "HOME": "/h", "MOVE_SESSION_WAITER": "1"})
 
+    def test_ask_drops_the_same_markers(self):
+        # /ask reopens sessions too and keeps its own copy of the list, since it runs alone on other hosts
+        spec = importlib.util.spec_from_file_location("ask_for_markers", Path(__file__).resolve().parents[2] / "ask/scripts/ask.py")
+        ask = importlib.util.module_from_spec(spec); spec.loader.exec_module(ask)
+        self.assertEqual(ask.SESSION_MARKERS, move.SESSION_MARKERS)
+
     def test_resume_command_unsets_markers_before_claude(self):
         line = move.resume_command("0f1b4f77-x", "/Users/me/untitled folder/devdroid", ["--dangerously-skip-permissions"])
         self.assertTrue(line.startswith("unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION "))

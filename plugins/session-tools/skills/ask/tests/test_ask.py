@@ -253,24 +253,31 @@ class AskTests(unittest.TestCase):
                 patch.object(ask, "native_roster", return_value=[row]), \
                 patch.object(ask, "native_self_identity", return_value=None), \
                 patch.object(ask, "session_continuation", return_value=row), \
-                patch.object(ask, "session_last_settings", return_value=("/tmp", "bypassPermissions")), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", "bypassPermissions", "claude-opus-5-5")), \
                 patch.object(ask, "session_process_running", return_value=False), \
                 patch.object(ask, "_local_session_files", side_effect=[[], [], [opened], [opened], [opened]]), \
                 patch.object(ask.subprocess, "run", return_value=launched) as run, \
-                patch.object(ask, "direct_socket_send", return_value=(True, "sent")) as send:
+                patch.object(ask, "direct_socket_send", return_value=(True, "sent")) as send, \
+                patch.dict(os.environ, {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1", "CLAUDE_EFFORT": "high"}):
             ask.main()
-        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid, "--permission-mode", "bypassPermissions"])
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid, "--permission-mode", "bypassPermissions",
+                                                 "--model", "claude-opus-5-5", "--name", "paper"])
         self.assertEqual(run.call_args.kwargs["cwd"], "/tmp")
+        env = run.call_args.kwargs["env"]
+        self.assertNotIn("CLAUDE_CODE_CHILD_SESSION", env)   # it saves its own transcript
+        self.assertNotIn("CLAUDECODE", env)
+        self.assertEqual(env.get("CLAUDE_EFFORT"), "high")   # the user's settings pass through
         self.assertEqual(send.call_args.args[0], "/sock")
 
     def test_closed_session_missing_from_the_list_still_reopens(self):
         sid, _, launched = self._closed_session()
         opened = {"name": "paper", "sessionId": sid, "messagingSocketPath": "/sock", "pid": os.getpid()}
         with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
+                patch.object(ask.Path, "home", return_value=Path("/nonexistent")), \
                 patch.object(ask, "native_roster", return_value=[]), \
                 patch.object(ask, "native_self_identity", return_value=None), \
                 patch.object(ask, "session_continuation", return_value=None), \
-                patch.object(ask, "session_last_settings", return_value=("/tmp", None)), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", None, None)), \
                 patch.object(ask, "session_process_running", return_value=False), \
                 patch.object(ask, "_local_session_files", side_effect=[[], [], [opened], [opened], [opened]]), \
                 patch.object(ask.subprocess, "run", return_value=launched) as run, \
@@ -283,9 +290,10 @@ class AskTests(unittest.TestCase):
         sid, row, _ = self._closed_session()
         with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
                 patch.object(ask, "REOPEN_SECONDS", 0), \
+                patch.object(ask.Path, "home", return_value=Path("/nonexistent")), \
                 patch.object(ask, "native_roster", return_value=[row]), \
                 patch.object(ask, "session_continuation", return_value=row), \
-                patch.object(ask, "session_last_settings", return_value=("/tmp", None)), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", None, None)), \
                 patch.object(ask, "session_process_running", return_value=True), \
                 patch.object(ask, "_local_session_files", return_value=[]), \
                 patch.object(ask.subprocess, "run") as run, \
@@ -302,7 +310,7 @@ class AskTests(unittest.TestCase):
                 patch.object(ask, "native_roster", return_value=[row]), \
                 patch.object(ask, "native_self_identity", return_value=None), \
                 patch.object(ask, "session_continuation", return_value=row), \
-                patch.object(ask, "session_last_settings", return_value=("/tmp", "bypassPermissions")), \
+                patch.object(ask, "session_last_settings", return_value=("/tmp", "bypassPermissions", "claude-opus-5-5")), \
                 patch.object(ask, "session_process_running", return_value=False), \
                 patch.object(ask, "_local_session_files", side_effect=[[], [], [opened], [opened], [opened]]), \
                 patch.object(ask.subprocess, "run", return_value=launched) as run, \
@@ -310,12 +318,19 @@ class AskTests(unittest.TestCase):
             ask.main()
         return run, send
 
-    def test_a_background_session_keeps_its_saved_options(self):
+    def test_a_background_session_is_reopened_with_its_model_and_name_and_no_copy(self):
         sid, row, launched = self._closed_session()
         with tempfile.TemporaryDirectory() as home:
-            (Path(home) / ".claude/jobs" / sid[:8]).mkdir(parents=True)
+            job = Path(home) / ".claude/jobs" / sid[:8]
+            (job / "tmp").mkdir(parents=True)
+            (job / "state.json").write_text(json.dumps({"name": "paper1 main", "respawnFlags": ["--model", "opus"]}))
             run, _ = self._reopen(sid, row, launched, home)
-        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid])
+            self.assertFalse((job / "state.json").exists())   # any flag with a saved state starts a copy
+            self.assertTrue((job / "tmp").is_dir())           # the job's files stay
+            kept = list((Path(home) / ".devdroid/ask/job-states" / sid).glob("state-*.json"))
+            self.assertEqual(len(kept), 1)                    # kept, never deleted
+        self.assertEqual(run.call_args.args[0], ["claude", "--bg", "--resume", sid, "--permission-mode", "default",
+                                                 "--model", "claude-opus-5-5", "--name", "paper1 main"])
 
     def test_a_copy_is_stopped_and_never_receives_the_message(self):
         sid, row, _ = self._closed_session()
@@ -353,11 +368,13 @@ class AskTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home) / ".claude/projects/p"
             folder.mkdir(parents=True)
+            answer = lambda m: json.dumps({"type": "assistant", "message": {"model": m}}, separators=(",", ":"))
             (folder / (sid + ".jsonl")).write_text(
-                json.dumps({"cwd": "/old", "permissionMode": "default"}) + "\n" +
-                json.dumps({"cwd": '/new "quoted"', "permissionMode": "bypassPermissions"}) + "\n")
+                json.dumps({"cwd": "/old", "permissionMode": "default"}) + "\n" + answer("claude-fable-5-1") + "\n" +
+                json.dumps({"cwd": '/new "quoted"', "permissionMode": "bypassPermissions"}) + "\n" +
+                answer("claude-opus-5-5") + "\n" + answer("<synthetic>") + "\n")
             with patch.object(ask.Path, "home", return_value=Path(home)):
-                self.assertEqual(ask.session_last_settings(sid), ('/new "quoted"', "bypassPermissions"))
+                self.assertEqual(ask.session_last_settings(sid), ('/new "quoted"', "bypassPermissions", "claude-opus-5-5"))
 
     def test_roster_failure_does_not_spawn_a_replacement(self):
         with patch("sys.argv", ["ask.py", "--session", "jobs", "--ensure", "--message", "hi"]), \

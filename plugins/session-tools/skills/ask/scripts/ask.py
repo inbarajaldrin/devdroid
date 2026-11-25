@@ -74,6 +74,14 @@ def codex_helper_path():
 
 RELAY_MODEL = os.environ.get("ASK_RELAY_MODEL", "haiku")
 REOPEN_SECONDS = 60
+# A process started by a Claude session carries these. A session reopened with them believes it is
+# that session's child and runs without saving its transcript, so a reopen drops them; settings the
+# user applies to every session pass through. move-session keeps the same list (a test holds them equal).
+SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+                   "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+                   "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
+                   "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CODEX_COMPANION_SESSION_ID", "CMUX_SURFACE_ID",
+                   "TEXT_TARGET")
 STARTED = __import__("time").monotonic()
 
 
@@ -259,19 +267,50 @@ def _pid_alive(pid):
 
 
 def session_last_settings(session_id):
-    """(folder, permission mode) a closed session last ran with, read from the end of its transcript."""
+    """(folder, permission mode, model) a closed session last ran with, from the end of its transcript.
+
+    The model is the one it last answered with: Claude takes a reopened session's model from its
+    active chain and falls back to a default once compaction has cut the model record out of it."""
     import re
     files = sorted((Path.home() / ".claude/projects").glob("*/" + session_id + ".jsonl"),
                    key=lambda f: f.stat().st_mtime)
     if not files:
-        return None, None
+        return None, None, None
     with open(files[-1], "rb") as transcript:
         transcript.seek(0, os.SEEK_END)
         transcript.seek(max(0, transcript.tell() - 16 * 1024 * 1024))
         tail = transcript.read()
     folders = re.findall(rb'"cwd":\s*("(?:[^"\\]|\\.)*")', tail)
     modes = re.findall(rb'"permissionMode":\s*"([A-Za-z]+)"', tail)
-    return (json.loads(folders[-1]) if folders else None), (modes[-1].decode() if modes else None)
+    model = None
+    for line in reversed(tail.splitlines()):
+        if b'"type":"assistant"' not in line:
+            continue
+        try:
+            found = (json.loads(line).get("message") or {}).get("model")
+        except ValueError:
+            continue
+        if isinstance(found, str) and found.startswith("claude-"):
+            model = found
+            break
+    return (json.loads(folders[-1]) if folders else None), (modes[-1].decode() if modes else None), model
+
+
+def set_job_state_aside(session_id):
+    """Resuming a background job that has a saved state with any flag starts a copy under a new id,
+    so the saved state is moved into ~/.devdroid/ask/job-states/ first, kept. Returns its saved name."""
+    import time
+    state = Path.home() / ".claude/jobs" / session_id[:8] / "state.json"
+    if not state.is_file():
+        return None
+    try:
+        name = json.loads(state.read_text()).get("name")
+    except ValueError:
+        name = None
+    keep = Path.home() / ".devdroid/ask/job-states" / session_id
+    keep.mkdir(parents=True, exist_ok=True)
+    os.replace(str(state), str(keep / time.strftime("state-%Y%m%d-%H%M%S.json")))
+    return name
 
 
 def moved_away(session_id):
@@ -292,7 +331,7 @@ def reopen_session(args, session_id, row):
     import fcntl
     import re
     import time
-    folder, mode = session_last_settings(session_id)
+    folder, mode, model = session_last_settings(session_id)
     folder = args.cwd or (row or {}).get("cwd") or folder
     if not folder or not Path(folder).is_dir():
         outcome("not-delivered", "SESSION_FOLDER_MISSING")
@@ -302,17 +341,22 @@ def reopen_session(args, session_id, row):
         fcntl.flock(lock, fcntl.LOCK_EX)
         opened = session_inbox(session_id)
         if not opened and not session_process_running(session_id):
+            # Everything is named, so nothing is left to Claude's defaults: access, model, name.
+            name = set_job_state_aside(session_id) or (row or {}).get("name")
             cmd = ["claude", "--bg", "--resume", session_id]
-            # A session that ran in the background keeps its saved options; flags would start a copy.
-            if not (Path.home() / ".claude/jobs" / session_id[:8]).is_dir():
-                mode = getattr(args, "permission_mode", None) or mode
-                if mode:
-                    cmd += ["--permission-mode", mode]
-                for tool in getattr(args, "allowed_tools", []):
-                    cmd += ["--allowedTools", tool]
+            mode = getattr(args, "permission_mode", None) or mode
+            if mode:
+                cmd += ["--permission-mode", mode]
+            if model:
+                cmd += ["--model", model]
+            if name:
+                cmd += ["--name", name]
+            for tool in getattr(args, "allowed_tools", []):
+                cmd += ["--allowedTools", tool]
+            fresh = {k: v for k, v in os.environ.items() if k not in SESSION_MARKERS}
             try:
                 result = subprocess.run(cmd, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
-                                        text=True, timeout=REOPEN_SECONDS)
+                                        text=True, timeout=REOPEN_SECONDS, env=fresh)
             except (OSError, subprocess.TimeoutExpired) as error:
                 outcome("not-delivered", "SESSION_REOPEN_FAILED")
                 sys.exit(f"ERROR: could not reopen session {session_id}: {error}")
