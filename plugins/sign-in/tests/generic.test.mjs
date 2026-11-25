@@ -81,7 +81,8 @@ test('generic observation returns a bounded title and visible avatar/name candid
 test('generic classifier refuses signed-out pages, redirects, challenges and private Google pages',()=>{
   const cases=[
     [{url:'https://other.example.invalid/'},'signed-out'],
-    [{url:origin+'/login'},'signed-out'],[{url:origin+'/oauth/authorize'},'signed-out'],
+    // A sign-in address with the page's own signs is signed out; the address alone is not (settings live under /auth too).
+    [{url:origin+'/login',controls:[element('Sign in')]},'signed-out'],
     [{title:'Log in to Music'},'signed-out'],[{input:true},'signed-out'],
     [{text:'You have been signed out'},'signed-out'],[{text:'Your session has expired'},'signed-out'],
     [{controls:[element('Log in')]},'signed-out'],[{controls:[element('Sign up')]},'signed-out'],
@@ -316,6 +317,9 @@ test('re-recording never keeps an old label: with no label offered now, it recor
   const stale=async(...args)=>{const o=await f.observe(...args);return {...o,identity:{marker:'old banner text'},page:{...o.page,candidates:[]}};};
   await enroll(f.file,'work','music',{check:stale});
   assert.deepEqual(load(f.file).accounts.work.sites.music.identity.expected,{});
+});
+test('a settings page under /auth is not signed out by its address alone',()=>{
+  assert.equal(page(generic({marker}),{url:origin+'/auth/overview'}).state,'ready');
 });
 test('values shown after a secret-type label are blanked in anything an agent is shown',async()=>{
   const {redactSecrets}=await import('../lib/core.mjs');

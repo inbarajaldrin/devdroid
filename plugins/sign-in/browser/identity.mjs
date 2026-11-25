@@ -12,7 +12,7 @@ function genericPage(origin, marker) {
   if(location.origin!==origin)return empty('signed-out','left the site: '+location.origin);
   const title=normal(document.title), text=(document.body?.innerText||'').slice(0,16000);
   if(/verify (?:that )?you are human|unusual traffic|security check\b|access denied|checking your browser|challenge required|verify your identity|verification code|two.factor authentication/i.test(title+' '+text) || /\/(?:challenge|checkpoint|mfa|verify)(?:\/|$)/i.test(location.pathname))return empty('blocked','challenge wording or path');
-  if(/\/(?:login|signin|sign-in|sign_in|auth|oauth|authorize|saml|sso)(?:\/|$)/i.test(location.pathname))return empty('signed-out','sign-in path '+location.pathname);
+  // An address alone (/auth, /login) proves nothing: settings pages live there too. The page's own signs decide below.
   const visible=el=>{
     if(el.closest('[hidden], [aria-hidden="true"], [inert]')||!el.getClientRects().length)return false;
     for(let node=el;node;node=node.parentElement){const style=getComputedStyle(node);if(['hidden','collapse'].includes(style.visibility)||style.display==='none'||style.opacity==='0')return false;}
