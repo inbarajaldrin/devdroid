@@ -24,6 +24,14 @@ instead (and Terminal here on return). `--remote-window` also opens the host's d
 `--no-window` shows it nowhere; `start <id>` reopens the session and its tab. Closing a tab only
 detaches.
 
+**Model and name are carried, not left to Claude.** A start names the model the session last
+answered with (`model` in the result), its name and its permission mode. Claude takes a resumed
+session's model from its active chain, and once compaction has cut the model record out of it, falls
+back to a default (an Opus session came back as Fable). Resuming a background job that has a saved
+state with any flag starts a copy under a new id, so a start first sets the job's `state.json` aside
+(kept in the move records, `job-state-<time>.json`; the job's other files stay) and then starts with
+the flags. Changing the model later stays `/model` in the session.
+
 Claude retires a background session that has been idle for 3 hours (`claude agents --all` then shows
 it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens it, and a
 message through `/ask` or WhatsApp reopens it by itself.

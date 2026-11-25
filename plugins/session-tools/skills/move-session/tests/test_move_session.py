@@ -484,5 +484,55 @@ class CmuxTests(unittest.TestCase):
             self.assertTrue(move.cmux_close_if_idle(place))
 
 
+
+class ModelTests(unittest.TestCase):
+    """A restart names the model the session last answered with, instead of Claude's fallback."""
+
+    def answer(self, model):
+        return {"type": "assistant", "message": {"model": model}}
+
+    def test_the_last_real_answer_names_the_model(self):
+        records = [self.answer("claude-fable-5-1"), self.answer("claude-opus-5-5"), self.answer("<synthetic>"),
+                   {"type": "user", "message": {"content": "hi"}}]
+        self.assertEqual(move.session_model(records), "claude-opus-5-5")
+        self.assertIsNone(move.session_model([{"type": "user"}]))
+
+    def test_a_start_names_permission_model_and_name(self):
+        record = {"claude_args": ["--dangerously-skip-permissions"], "model": "claude-opus-5-5",
+                  "name": "devdroid skills marketplace"}
+        self.assertEqual(move.start_flags(record), ["--dangerously-skip-permissions", "--model", "claude-opus-5-5",
+                                                    "--name", "devdroid skills marketplace"])
+        self.assertEqual(move.start_flags({"claude_args": []}, [self.answer("claude-sonnet-5-5")]),
+                         ["--model", "claude-sonnet-5-5"])
+
+    def test_start_here_sets_the_saved_job_state_aside_and_starts_with_flags(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            saved_dir, saved_ledger = move.CLAUDE_DIR, move.LEDGER
+            move.CLAUDE_DIR, move.LEDGER = Path(d) / ".claude", Path(d) / "ledger"
+            try:
+                state = move.CLAUDE_DIR / "jobs/0f1b4f77/state.json"; state.parent.mkdir(parents=True)
+                state.write_text('{"respawnFlags": ["--model", "opus"]}')
+                (state.parent / "tmp").mkdir()
+                record = {"id": "0f1b4f77-x", "local_cwd": d, "claude_args": ["--dangerously-skip-permissions"],
+                          "model": "claude-opus-5-5", "name": "devdroid skills marketplace"}
+                opened = iter([None, {"pid": 1, "status": "idle", "kind": "bg"}])
+                with patch.object(move, "running", side_effect=lambda sid: next(opened)), \
+                     patch.object(move.subprocess, "run") as run:
+                    run.return_value.stdout = "backgrounded · 0f1b4f77 (idle)"; run.return_value.stderr = ""
+                    move.start_here(record)
+                self.assertEqual(run.call_args[0][0], ["claude", "--bg", "--resume", "0f1b4f77-x",
+                                                       "--dangerously-skip-permissions", "--model", "claude-opus-5-5",
+                                                       "--name", "devdroid skills marketplace"])
+                self.assertFalse(state.exists())                      # set aside, so the flags start no copy
+                self.assertTrue((state.parent / "tmp").is_dir())      # the job's files stay
+                kept = list((move.LEDGER / "0f1b4f77-x").glob("job-state-*.json"))
+                self.assertEqual(len(kept), 1)                        # never deleted
+                self.assertIn("opus", kept[0].read_text())
+            finally:
+                move.CLAUDE_DIR, move.LEDGER = saved_dir, saved_ledger
+
+
 if __name__ == "__main__":
     unittest.main()

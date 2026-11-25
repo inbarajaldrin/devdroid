@@ -195,6 +195,28 @@ def last_of(records, kind, key):
     return next((r[key] for r in reversed(records) if r.get("type") == kind and r.get(key)), None)
 
 
+def session_model(records):
+    """The model the session last answered with. A restart must name it: Claude takes a resumed
+    session's model from its active chain, and once compaction has cut the model record out of that
+    chain it falls back to a default (seen 2026-11-24: Opus came back as Fable)."""
+    for record in reversed(records):
+        model = (record.get("message") or {}).get("model") if record.get("type") == "assistant" else None
+        if isinstance(model, str) and model.startswith("claude-"):
+            return model
+    return None
+
+
+def start_flags(record, records=None):
+    """Everything a start names, so nothing is left to Claude's defaults: permission, model, name."""
+    model = record.get("model") or (session_model(records) if records else None)
+    flags = list(record.get("claude_args") or [])
+    if model:
+        flags += ["--model", model]
+    if record.get("name"):
+        flags += ["--name", record["name"]]
+    return flags
+
+
 def permission_args(records):
     mode = last_of(records, "permission-mode", "permissionMode")
     if mode == "bypassPermissions":
@@ -608,7 +630,7 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
               "local_transcript": str(path), "local_cwd": cwd, "local_lines": len(records),
               "remote_transcript": "{}/{}.jsonl".format(remote_project, sid), "remote_cwd": remote_cwd,
               "remote_home": home, "workspace": {"local": local_root, "remote": remote_root} if local_root else {},
-              "claude_args": permission_args(records),
+              "claude_args": permission_args(records), "model": session_model(records),
               "trips": (previous or {}).get("trips", []) + [trip.name]}
     if resuming and (resuming["remote_cwd"], resuming["workspace"]) != (remote_cwd, record["workspace"]):
         raise Refused("an unfinished move went to {}; rerun it with the same --workspace/--to-dir"
@@ -826,10 +848,12 @@ def start_remote(record):
         return "already open on {}".format(host)
     record["trust"] = carry_trust(record)
     record["job_state"] = remap_remote_job(record)
-    args = ["--bg", "--resume", sid]
-    # A session that already ran in the background there keeps its saved options; flags would start a copy.
-    if not ssh(host, "test -d ~/.claude/jobs/{} && echo yes".format(sid[:8]), check=False).strip():
-        args += record["claude_args"]
+    # Resuming a background job that has a saved state with any flag starts a copy under a new id, so
+    # the saved state is set aside (kept in the move records) and the start names everything itself.
+    aside = "{}/{}/{}/job-state-{}.json".format(record["remote_home"], REMOTE_LEDGER, sid, stamp())
+    ssh(host, "f=~/.claude/jobs/{}/state.json; [ -f \"$f\" ] && mkdir -p {} && mv \"$f\" {}; true".format(
+        sid[:8], shlex.quote(str(Path(aside).parent)), shlex.quote(aside)), check=False)
+    args = ["--bg", "--resume", sid] + start_flags(record)
     out = remote_claude(host, record["remote_cwd"], *args)
     started = re.search(r"backgrounded \S+ ([0-9a-f]{8})", out)
     if started and started[1] != sid[:8]:
@@ -1056,10 +1080,13 @@ def start_here(record, wait=30):
     sid = record["id"]
     if running(sid):
         return
-    args = ["claude", "--bg", "--resume", sid]
-    # A session that already ran in the background here keeps its saved options; flags would start a copy.
-    if not (CLAUDE_DIR / "jobs" / sid[:8]).is_dir():
-        args += record["claude_args"]
+    # As on the host: a saved job state makes any flag start a copy, so it is set aside, kept.
+    state = CLAUDE_DIR / "jobs" / sid[:8] / "state.json"
+    if state.is_file():
+        aside = LEDGER / sid / "job-state-{}.json".format(stamp())
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(str(state), str(aside))
+    args = ["claude", "--bg", "--resume", sid] + start_flags(record)
     done = subprocess.run(args, cwd=record["local_cwd"], capture_output=True, text=True, timeout=120, env=clean_env())
     started = re.search(r"backgrounded \S+ ([0-9a-f]{8})", done.stdout + done.stderr)
     if started and started[1] != sid[:8]:
@@ -1178,7 +1205,9 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         raise Refused("session was opened during the return; files were pulled (replaced copies in {}), "
                       "transcript unchanged. Exit it and rerun back".format(trip))
     commit_transcript(local, text)
-    record.update(state="home", returned_at=stamp(), merged=merged, trips=record["trips"] + [trip.name])
+    # The newest answer, from either machine, sets the model it comes back on.
+    record.update(state="home", returned_at=stamp(), merged=merged, trips=record["trips"] + [trip.name],
+                  model=session_model(read_records(local)) or record.get("model"))
     save_record(record)
     result = {"id": sid, "merged": merged, "backups": str(trip),
               "pulled": {k: (len(v) if isinstance(v, list) else v) for k, v in pulled.items()},
@@ -1206,6 +1235,8 @@ def start_away(session_id, window=True):
     record = load_record(session_id)
     if not record or record["state"] != "away":
         raise Refused("no move record says {} is away".format(session_id))
+    if not record.get("model"):  # records from before the model was carried
+        record["model"] = session_model(read_records(Path(record["local_transcript"])))
     started = start_remote(record)
     shown = None
     if window:
