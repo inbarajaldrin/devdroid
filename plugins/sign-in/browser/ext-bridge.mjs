@@ -10,7 +10,7 @@ import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
 import { compatible, privateHolder } from '../lib/daemon.mjs';
 import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow } from './opencli-bridge.mjs';
 import { binary, pins } from './settings.mjs';
-import { desktop as currentDesktop, raiseWindow, presentWindow, WINDOW_CLASS } from './desktop.mjs';
+import { desktop as currentDesktop, raiseWindow, presentWindow, macRaise, WINDOW_CLASS } from './desktop.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 
 // Login browsers adopt by exact profile; only positively owned processes may stop.
@@ -67,15 +67,17 @@ export async function wake(port, cdp = browserCDP) {
 }
 // A login's windows stay wherever the person puts them. Showing a session is for when the person must act:
 // that session's tab moves to a window of its own and comes forward. Showing the browser restores a minimized window.
+// On macOS System Events brings it forward (Chrome ignores a page's request there).
 // On KDE Plasma the focus rule stops Chrome bringing its own window forward, so KWin does it for this login's
 // browser process (pid). On GNOME the sign-in extension does it when it is loaded; without it Chrome brings
 // the page forward itself.
-export async function show(port, cdp = browserCDP, { session, extension, pid, desktop = currentDesktop, raise = raiseWindow, present = presentWindow } = {}) {
+export async function show(port, cdp = browserCDP, { session, extension, pid, desktop = currentDesktop, raise = raiseWindow, present = presentWindow, mac = macRaise } = {}) {
   if (session) {
     const shown = await cdp(port, send => personWindow(send, extension, session));
     if (!shown.found) return shown;
     const where = await desktop(), { title, bounds, ...rest } = shown;
     if (where === 'kde-plasma' && pid) return { ...rest, ...await raise({ pid, title, bounds }) };
+    if (where === 'macos' && pid) return { ...rest, ...await mac({ pid, title }) };
     if (where !== 'gnome') return shown;
     const presented = pid ? await present({ pid, title }) : { raised: false };
     if (presented.raised) return { ...rest, ...presented };

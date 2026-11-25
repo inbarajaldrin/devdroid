@@ -125,3 +125,15 @@ test('a login browser launched on Plasma carries the class', async t => {
   await assert.rejects(up('demo', { profileDir: path.join(dir, 'p'), port: 19999, headless: false }, deps), /stop after launch/);
   assert.ok(launched.includes('--class=devdroid-signin'));
 });
+test('on macOS a shown task window is brought forward through System Events, by the login browser\'s pid', async () => {
+  const { show } = await import('../browser/ext-bridge.mjs'), { macRaise, desktop } = await import('../browser/desktop.mjs');
+  assert.equal(await desktop({ platform: 'darwin' }), 'macos');
+  const calls = [];
+  const raised = await macRaise({ pid: 42, title: 'Project configuration – Google Auth Platform' }, { execute: async (bin, args) => calls.push({ bin, args }) });
+  assert.deepEqual(raised, { raised: true, by: 'system-events' });assert.equal(calls[0].bin, 'osascript');assert.deepEqual(calls[0].args.slice(2), ['42', 'Project configuration – Google Auth Platform']);
+  assert.equal((await macRaise({ pid: 42, title: 'x' }, { execute: async () => { throw new Error('not allowed'); } })).raised, false);
+  const cdp = async (port, work) => work(async method => method === 'Extensions.getExtensions' ? { extensions: [] } : {});
+  const seen = [];
+  const out = await show(1, async () => ({ found: true, windowId: 4, ownWindow: true, moved: true, title: 'Task page', bounds: {} }), { session: 'task', extension: '/x', pid: 7, desktop: async () => 'macos', mac: async target => { seen.push(target); return { raised: true, by: 'system-events' }; } });
+  assert.deepEqual(seen, [{ pid: 7, title: 'Task page' }]);assert.equal(out.raised, true);assert.equal(out.title, undefined);
+});

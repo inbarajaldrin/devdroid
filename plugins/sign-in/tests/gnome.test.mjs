@@ -25,7 +25,7 @@ test('GNOME is recognized from the session or a running gnome-shell; Plasma, mac
   assert.equal(await gnome({ platform: 'darwin', env: { XDG_CURRENT_DESKTOP: 'GNOME' }, execute: shell }), false);
   assert.equal(await desktop({ platform: 'linux', env: { XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' }, execute: none }), 'gnome');
   assert.equal(await desktop({ platform: 'linux', env: { XDG_CURRENT_DESKTOP: 'KDE' }, execute: none }), 'kde-plasma');
-  assert.equal(await desktop({ platform: 'darwin', env: {}, execute: none }), 'other');
+  assert.equal(await desktop({ platform: 'darwin', env: {}, execute: none }), 'macos');
 });
 
 test('on GNOME login browsers carry the window class', async t => {

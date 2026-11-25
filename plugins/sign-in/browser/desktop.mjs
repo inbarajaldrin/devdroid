@@ -31,8 +31,9 @@ export async function gnome({ platform = process.platform, env = process.env, ex
   if (!env.DISPLAY && !env.WAYLAND_DISPLAY) return false;
   try { return (await execute('pgrep', ['-u', String(process.getuid?.() ?? ''), '-x', 'gnome-shell'])).stdout.trim().length > 0; } catch { return false; }
 }
-// The desktop whose focus handling sign-in knows: 'kde-plasma', 'gnome' or 'other'.
+// The desktop whose focus handling sign-in knows: 'macos', 'kde-plasma', 'gnome' or 'other'.
 export async function desktop(options = {}) {
+  if ((options.platform || process.platform) === 'darwin') return 'macos';
   if (await kdePlasma(options)) return 'kde-plasma';
   if (await gnome(options)) return 'gnome';
   return 'other';
@@ -239,6 +240,24 @@ export async function focusGuard({ ask, home = os.homedir(), execute = run, env 
 export const focusGuardQuestion = () => ['On this GNOME desktop, Chrome brings a sign-in window in front of your work whenever an agent clicks in it.', '', `Install a small GNOME Shell extension (${GUARD_UUID}) so windows of sign-in's own browsers (window class ${WINDOW_CLASS}) never take focus? Your everyday Chrome and every other window are unaffected; your own clicks, Alt+Tab and the overview still bring a sign-in window forward, and so does sign-in when you need to act. GNOME Shell loads it after one restart. Your list of enabled extensions is copied first.`].join('\n');
 
 // Brings that login's window forward through the extension. Not loaded, or no such window: not presented.
+// On macOS Chrome does not come forward when a page asks; System Events does it for this login's browser
+// process (pid): shown, frontmost, and the window with the task's title raised above Chrome's other windows.
+// It needs the Accessibility permission for whatever runs sign-in; without it the window stays where it is.
+const MAC_RAISE = `on run argv
+  tell application "System Events" to tell (first process whose unix id is (item 1 of argv as integer))
+    set visible to true
+    set frontmost to true
+    try
+      perform action "AXRaise" of (first window whose name contains (item 2 of argv))
+    end try
+  end tell
+end run`;
+export async function macRaise({ pid, title }, { execute = run } = {}) {
+  try {
+    await execute('osascript', ['-e', MAC_RAISE, String(pid), String(title || '').slice(0, 60)], { timeout: 10000 });
+    return { raised: true, by: 'system-events' };
+  } catch (e) { return { raised: false, why: 'macOS did not let sign-in bring the window forward (System Events needs the Accessibility permission)' }; }
+}
 export async function presentWindow({ pid, title }, { execute = run, env = process.env } = {}) {
   try {
     const out = await guardCall(`${GUARD_BUS.iface}.PresentWindow`, [String(pid), JSON.stringify(title || '')], { execute, env });
