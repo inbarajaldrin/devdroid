@@ -100,6 +100,15 @@ test('generic judgment requires a completed sign-in and the exact recorded marke
   assert.throws(()=>judge(generic({marker}),{state:'ready',identity:{marker:'Morgan Example'}}),{code:'IDENTITY_MISMATCH'});
   const result=judge(generic({marker}),page());assert.equal(result.personalIdentityVerified,false);assert.equal(result.assurance,'generic-lower');
 });
+test('a banner that mentions an account is never taken as the account label; an email comes first',()=>{
+  const banner='Your free trial is over, but you can keep using the free products with a full account. Learn more';
+  const observed=page(generic(),{controls:[element(banner,{role:'button'}),element('',{'aria-label':'Account: person@example.org'},{avatar:true}),element('Your account',{'aria-label':'Your account'})]});
+  assert.ok(![...observed.page.candidates].includes(banner),'the banner is not a candidate');
+  assert.equal(observed.page.candidates[0],'Account: person@example.org');
+  // A task page that shows only a banner, no account label, is still a signed-in page.
+  const task=judge(generic({marker:'Account: person@example.org'}),page(generic({marker:'Account: person@example.org'}),{controls:[element(banner,{role:'button'})]}),{taskPage:true});
+  assert.equal(task.status,'signed-in');
+});
 test('an avatar/account-control label is session evidence without claiming a personal name',()=>{
   const i=generic({marker:'Open user menu'}),observation=page(i,{controls:[element('',{'aria-label':'Open user menu'},{avatar:true})]});
   assert.deepEqual([...observation.page.candidates],['Open user menu']);

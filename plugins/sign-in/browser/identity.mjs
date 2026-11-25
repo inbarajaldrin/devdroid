@@ -32,8 +32,11 @@ function genericPage(origin, marker) {
     if(entry)return empty('signed-out','sign-in control "'+entry+'"');
   }
   const accountLabel=/\b(?:account|profile|avatar|user)\b/i;
+  // Account labels are short. A label with an email address is the strongest proof of whose account it is,
+  // then a name; a generic "account" word comes last. Sentences (a banner, a notice) are never account labels.
+  const email=/[^\s@]+@[^\s@]+\.[^\s@]+/, rank=v=>email.test(v)?0:accountLabel.test(v)?2:1;
   // A container whose text mentions "account" (a site menu) is not itself an account label.
-  const candidates=[...new Set(controls.flatMap(el=>{const own=[...labels(el),normal(el.querySelector('img')?.getAttribute?.('alt'))].filter(Boolean),avatar=(el.tagName==='BUTTON'||el.getAttribute('role')==='button')&&el.querySelector('img');return avatar?own:own.filter(v=>accountLabel.test(v));}))].filter(v=>v&&v.length<=200&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>Number(accountLabel.test(a))-Number(accountLabel.test(b))).slice(0,12);
+  const candidates=[...new Set(controls.flatMap(el=>{const own=[...labels(el),normal(el.querySelector('img')?.getAttribute?.('alt'))].filter(Boolean),avatar=(el.tagName==='BUTTON'||el.getAttribute('role')==='button')&&el.querySelector('img');return avatar?own:own.filter(v=>accountLabel.test(v));}))].filter(v=>v&&v.length<=80&&v.split(/\s+/).length<=10&&!/[.!?]\s+\S/.test(v)&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>rank(a)-rank(b)).slice(0,12);
   let found=false;
   if(marker){
     found=controls.some(el=>labels(el).includes(marker));
