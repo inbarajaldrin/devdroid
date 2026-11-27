@@ -54,3 +54,9 @@ test('analytics, advertising and bot-check cookies that appear while signing in 
   const after=['__gads','__gpi','__eoi','FCNEC','_ga_X1','cf_clearance','gc_signed_in'].map(name=>({host:'.example.test',name,expires:now+400*DAY}));
   assert.deepEqual(learn([],after,now).map(c=>c.name),['gc_signed_in']);
 });
+test('before a login\'s browser closes, its own sites\' session cookies get an expiry; other sites\' are left alone',async()=>{
+  const {keepSessions}=await import('../lib/cookies.mjs');let set;
+  const cdp=async(port,work)=>work(async(method,params)=>{if(method==='Storage.getCookies')return {cookies:[{name:'sid',value:'v',domain:'.example.test',path:'/',session:true,expires:-1,size:5},{name:'keep',value:'v',domain:'.example.test',path:'/',session:false,expires:2e9},{name:'other',value:'v',domain:'.elsewhere.test',path:'/',session:true,expires:-1}]};set=params;return {};});
+  assert.equal(await keepSessions(1,['https://www.example.test'],cdp,{now:Date.UTC(2026,10,27)}),1);
+  assert.deepEqual(set.cookies.map(c=>c.name),['sid']);assert.equal(set.cookies[0].expires,Math.floor(Date.UTC(2026,10,27)/1000)+30*86400);assert.equal('session' in set.cookies[0],false);
+});

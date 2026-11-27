@@ -61,3 +61,16 @@ export function verdict(learned, current, now = Date.now()) {
 export function validCookies(list) {
   return Array.isArray(list) && list.length <= 24 && list.every(c => c && typeof c.host === 'string' && typeof c.name === 'string' && Object.keys(c).length === 2 && c.host.length <= 253 && c.name.length <= 200);
 }
+
+// A site that keeps its sign-in only "for this browser session" loses it whenever the login's browser closes.
+// Before sign-in closes a login's browser, those sessions are kept: the site's session cookies are given an expiry,
+// so the next start still holds the sign-in. Only the login's own sites; values never leave the browser.
+export async function keepSessions(port, origins, cdp, { days = 30, now = Date.now() } = {}) {
+  const domains = [...new Set(origins.map(siteDomain))];
+  return cdp(port, async send => {
+    const { cookies = [] } = await send('Storage.getCookies');
+    const kept = cookies.filter(c => c.session && domains.some(d => { const h = String(c.domain).replace(/^\./, ''); return h === d || h.endsWith('.' + d); }));
+    if (kept.length) await send('Storage.setCookies', { cookies: kept.map(({ size, session, expires, partitionKey, ...c }) => ({ ...c, expires: Math.floor(now / 1000) + days * 86400 })) });
+    return kept.length;
+  });
+}

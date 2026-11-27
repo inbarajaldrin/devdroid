@@ -238,7 +238,9 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false,sessio
     const receipt=path.join(HOME,'owned',name+'.json');insist(fs.existsSync(receipt),'EXTERNAL_BRIDGE','Only a positively registered login browser may stop');
     const owned=read(receipt);
     insist(pid===owned.pid&&owned.start&&processStart(pid)===owned.start&&owned.profile===a.bridge.profileDir&&owned.port===a.bridge.port,'EXTERNAL_BRIDGE','The login process is not positively owned; no browser was stopped');
-    await browserCDP(a.bridge.port,send=>send('Browser.close'));return {name,closed:true};
+    // The login's sites keep a sign-in that lives only for the browser session, then Chrome closes properly (writing its cookies).
+    let sessionsKept=0;try{const {keepSessions}=await import('../lib/cookies.mjs'),{loginOrigins}=await import('../lib/carry.mjs');sessionsKept=await keepSessions(a.bridge.port,loginOrigins(a),browserCDP);}catch{ /* closing matters more than keeping */ }
+    await browserCDP(a.bridge.port,send=>send('Browser.close'));return {name,closed:true,...(sessionsKept?{sessionsKept}:{})};
     };return leaseLocked?close():locked(lifecycleFile(a),close);
   }
   throw new Error('Use bridge-up ACCOUNT, verify ACCOUNT, show ACCOUNT, wake ACCOUNT, list, state or serve');

@@ -49,7 +49,7 @@ export async function openPlain(file, name, a, site, d = {}) {
   const stop = new AbortController();
   const message = watch
     ? `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nThis finishes by itself as soon as you are signed in; you can also click Done.`
-    : `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nClick Done only when you are back on ${host} and it shows you signed in (your picture or name). The window then closes by itself and the sign-in is kept.`;
+    : `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nClick Done only when you are back on ${host} and it shows you signed in (your picture or name). The window then closes by itself within about half a minute, once the sign-in is saved.`;
   try {
     const asked = deps.ask(`Sign in: ${host}`, message, { signal: stop.signal });
     // Once this login's sign-in cookies are known, their arrival in the profile is the signal; closing Chrome counts too.
@@ -65,6 +65,15 @@ export async function openPlain(file, name, a, site, d = {}) {
   }
   finally {
     stop.abort();
+    // Chrome writes new cookies to disk only about every 30 seconds; closing it sooner loses a fresh sign-in.
+    // So after Done it stays open until the site's new cookies are on disk (at most 40 seconds), then closes.
+    if (answer === 'done' && alive(pid)) {
+      const had = new Set(before.map(c => `${c.host} ${c.name}`));
+      for (let i = 0; i < 40 && alive(pid); i++) {
+        await sleep(1000);
+        try { if (readCookies().some(c => !had.has(`${c.host} ${c.name}`))) { await sleep(2000); break; } } catch { /* the file is mid-write */ }
+      }
+    }
     // A clean close writes the new sign-in to the profile; the window is never left running unattended.
     if (alive(pid)) { try { process.kill(pid, 'SIGTERM'); } catch {} }
     if (!await exited(pid, 20000, sleep)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
