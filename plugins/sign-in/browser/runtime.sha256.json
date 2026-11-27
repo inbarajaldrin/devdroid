@@ -29,7 +29,7 @@
   "lib/human-lease.mjs": "16dab8819704eb81ab211083254d9e72ac6e184b6206590fc1c9b925a7d39319",
   "lib/migrate.mjs": "da18c4663abee9770efc832b33307e4af7e308f2f4ff72b93e34480f47ce1023",
   "lib/notifications.mjs": "c51147fc0336fec02faf6a43e7f32de70fe9ffc2dd2fef9a1a366fedd59c976e",
-  "lib/plain.mjs": "76abe8e639cf9e53d46cfb5f7e8b375962ea5935ecb269f5b0937916deab0db2",
+  "lib/plain.mjs": "abe9837b491f004ef535ff3e2999e439b31e073fec343a3c9306bd93b3681e09",
   "lib/rulings.mjs": "6df8cf4df6d9f8258a7204f39ac2be93f4ad80481fe77c177ea0852048d08014",
   "lib/setup.mjs": "2355a66e397b01f91b8fcf49e435e49c1887148c59a9215010469b48c7ac9941",
   "lib/sign-in.mjs": "c72626c03c4114d63c71cf59fd51b1b5d93db9af68326dbb6b4a2b89e6c5fc56",

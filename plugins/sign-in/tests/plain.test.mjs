@@ -27,3 +27,7 @@ test('a login held on another machine is refused: plain Chrome opens where the p
   const a=login();a.machine={id:'f'.repeat(64),exclusive:true,ssh:'holder'};
   await assert.rejects(openPlain('accounts.json','tube-login',a,undefined,fakes('done').deps),{code:'WRONG_MACHINE'});
 });
+test('open --plain waits for the login browser to finish exiting before opening plain Chrome',async()=>{
+  const f=fakes('done');let left=3;f.deps.pid=async()=>left-->0?42:null;f.deps.stop=async()=>{f.calls.push('stop');};
+  assert.equal((await openPlain('accounts.json','tube-login',login(),undefined,f.deps)).status,'completed');
+});

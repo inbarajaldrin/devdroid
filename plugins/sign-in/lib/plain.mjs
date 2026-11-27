@@ -31,7 +31,9 @@ export async function openPlain(file, name, a, site, d = {}) {
   };
   // Any sign-in already waiting in the login's own browser gives way first.
   try { const { cancelHandoff, signInFile } = await import('./sign-in.mjs'); const { read } = await import('./core.mjs'); const f = signInFile(file, name, a, key), st = read(f); if (['opening', 'waiting-for-user'].includes(st.status)) await cancelHandoff(f, st, a); } catch { /* no hand-off waiting */ }
+  // Chrome takes a few seconds to exit after the login's browser is closed; the profile is free only then.
   if (await deps.pid()) await deps.stop();
+  for (let i = 0; i < 60 && await deps.pid(); i++) await sleep(250);
   insist(!await deps.pid(), 'BRIDGE_RUNNING', 'The login browser is still open for other work; finish it and try again');
   const pid = deps.launch(await deps.binary(), plainArgs(a.bridge.profileDir, s.signInUrl));
   insist(pid, 'PLAIN_CHROME_FAILED', 'Google Chrome did not start');
