@@ -80,18 +80,25 @@ export async function recordIdentity(file,name,site,i,identity,expectedOwner,whe
     const next={...current,...(page&&new URL(page).origin===new URL(i.url).origin?{url:page}:{}),expected:identity,recordedAt:new Date().toISOString()};data.accounts[name].sites[site].identity=next;validate(data);atomicJSON(file,data);return next;
   });
 }
+// The cookies that appeared while the person signed in become the login's sign-in cookies, at any completed
+// sign-in, unless the login has them already.
+async function learnSignIn(file,name,site,before){
+  if(!Array.isArray(before))return;
+  try{
+    const acc=await import('./accounts.mjs'),a=acc.accountAt(load(file),name),i=a.sites[site]?.identity;
+    if(!i||i.signInCookies?.length)return;
+    const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');
+    const learned=c.learn(before,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));
+    if(learned.length)await acc.recordCookies(file,name,site,learned);
+  }catch{ /* learning is a bonus; the sign-in itself is recorded */ }
+}
 async function recordHandoff(file,name,site,i,identity,handoff,where){
   if(!handoff)return recordIdentity(file,name,site,i,identity,undefined,where);
   return stateLocked(handoff.file,async()=>{
     const current=read(handoff.file);
     insist(current.generation===handoff.generation&&['opening','waiting-for-user','completed'].includes(current.status),'HANDOFF_CHANGED','The sign-in handoff changed; no identity was recorded');
     const recorded=await recordIdentity(file,name,site,i,identity,current.owner,where);
-    // The cookies that appeared while the person signed in become this login's sign-in cookies.
-    if(Array.isArray(current.cookiesBefore)&&!i.signInCookies?.length)try{
-      const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs'),a=(await import('./accounts.mjs')).accountAt(load(file),name);
-      const learned=c.learn(current.cookiesBefore,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));
-      if(learned.length)await (await import('./accounts.mjs')).recordCookies(file,name,site,learned);
-    }catch{ /* learning is a bonus; the sign-in itself is recorded */ }
+    await learnSignIn(file,name,site,current.cookiesBefore);
     return recorded;
   });
 }
@@ -248,7 +255,7 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
         const changed=await updateHandoff(stateFile,start.generation,s=>['opening','waiting-for-user'].includes(s.status)?{...s,pid:process.pid,workerStart:keeperStart,heartbeatAt:new Date().toISOString(),status:hits>=2?'completed':'waiting-for-user'}:null);
         if(!changed)break;
         if(!acknowledged){acknowledged=true;ready();}
-        if(hits>=2)break;
+        if(hits>=2){await learnSignIn(start.file,start.account,start.site,read(stateFile).cookiesBefore);break;}
       }catch(e){await updateHandoff(stateFile,start.generation,s=>['opening','waiting-for-user'].includes(s.status)?{...s,status:'attention-required',code:e.code||'KEEPER_FAILED'}:null);break;}
       await delay(3000);
     }
