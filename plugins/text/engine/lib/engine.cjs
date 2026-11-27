@@ -465,6 +465,8 @@ class Engine {
         insist(!d.responded, 'ALREADY_RESPONDED', 'This delivery already has a response');
         insist(typeof req.reason === 'string' && req.reason.trim().length >= 8, 'REASON_REQUIRED', 'Say why no answer is needed');
         d.responded = true; d.noResponse = { reason: req.reason.trim(), at: this.now() };
+        // Read ticks mean the agent took the message in; queued alone stays delivered (grey).
+        if (d.readOwed) { d.readOwed = false; void this.acknowledge(d.messageKey).catch(() => {}); }
         if (['failed','dispatching'].includes(d.status)) d.status = d.mode === 'listen' ? 'context' : 'accepted';
         this.save(); return { ok: true, closed: d.id };
       }
@@ -1274,7 +1276,7 @@ class Engine {
       try{
         const first=eligible[0].d,prompt=eligible.map(({d,requested})=>d.prompt+(requested?'\n[The owner now asks for a private reply.]':'')).join('\n\n');
         const receipt=await this.ask.deliver(first.target,prompt,this.state.homes,{deliveryId:first.id,deliveryIds:eligible.map(({d})=>d.id),account:this.config.account});
-        for(const {d,resolve} of eligible){d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';d.receipt=receipt;const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;resolve(receipt);if(d.own&&d.messageKey&&['accepted','context'].includes(d.status))void this.acknowledge(d.messageKey).catch(()=>{});}
+        for(const {d,resolve} of eligible){d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';d.receipt=receipt;const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;resolve(receipt);if(d.own&&d.messageKey&&['accepted','context'].includes(d.status))d.readOwed=true;}
       }catch(e){for(const {d,resolve,reject} of eligible){if(d.responded || d.receipt?.evidence==='agent-response')resolve(d.receipt);else{d.status='failed';reject(Object.assign(new Refusal(e.code || 'ASK_FAILED',e.message),{notDelivered:e.notDelivered,retryable:false}));}}}
       this.save();
     });});
@@ -1288,7 +1290,9 @@ class Engine {
     insist(d.own || !d.rule?.expiresAt || Date.parse(d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before the response');
     // A chat command's script is not an agent, so its output carries no agent's name or id.
     const header = d.command?.header, formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target, undefined, undefined, d.chat, header);
-    d.responded = true; this.save();
+    d.responded = true;
+    if (d.readOwed) { d.readOwed = false; void this.acknowledge(d.messageKey).catch(() => {}); }
+    this.save();
     if(d.mode==='listen'){
       insist(d.replyRequested,'CONTEXT_ONLY','Wait for the owner to request a private answer');
       const result=await this.post(this.noticeChat(d.chat),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target);d.responseReceipt=result;this.save();return result;

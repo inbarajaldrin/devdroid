@@ -220,22 +220,24 @@ test('the guidance returns after a compaction, a day, or a delivery that failed'
  brief(now);f.e.state.deliveries.x={status:'failed'};assert.equal(f.e.needsBriefing(d),true);
 });
 
-test('an owner message gets read ticks once accepted; other people and failures do not',async t=>{
+test('an owner message stays delivered while queued and gets read ticks once the agent answers; other people and failures never do',async t=>{
  const f=fixture(t),read=[];f.wa.markRead=async key=>{read.push(key.id);};
- await f.e.receive(f.message({id:'mine',key:{id:'mine'},senders:['owner@lid'],text:'hello'}));await new Promise(r=>setImmediate(r));assert.deepEqual(read,['mine']);
+ const mine=await f.e.receive(f.message({id:'mine',key:{id:'mine'},senders:['owner@lid'],text:'hello'}));await new Promise(r=>setImmediate(r));assert.deepEqual(read,[],'queued for the agent is not read');
+ await f.e.request({cmd:'respond-none',deliveryId:mine.deliveryId,reason:'nothing to answer here'});await new Promise(r=>setImmediate(r));assert.deepEqual(read,['mine']);
  f.ask.deliver=async()=>{throw new Error('refused');};
  await f.e.receive(f.message({id:'lost',key:{id:'lost'},senders:['owner@lid'],text:'again'})).catch(()=>{});await new Promise(r=>setImmediate(r));assert.deepEqual(read,['mine']);
  f.ask.deliver=async()=>({status:'delivered'});
  await f.e.receive(f.message({id:'theirs',key:{id:'theirs'},senderLabel:'Friend'})).catch(()=>{});await new Promise(r=>setImmediate(r));assert.ok(!read.includes('theirs'));
 });
-test('with one shared account, the owner\'s own message gets a ✅ when an agent picks it up, in their chat and in groups',async t=>{
+test('with one shared account, the owner\'s own message gets a ✅ when an agent answers it, in their chat and in groups',async t=>{
  const f=fixture(t),read=[],reacted=[];write(f.rulesFile,{version:1,rules:[f.rule,{chat:'owner@lid',target:f.target,private:true,triggers:{ownerEvery:true}}]});f.wa.markRead=async key=>{read.push(key.id);};f.wa.react=async(key,emoji)=>{reacted.push([key.id,key.remoteJid,key.fromMe,emoji]);};
- await f.e.receive(f.message({id:'group-mine',key:{id:'group-mine',remoteJid:'room@g.us',fromMe:true},fromMe:true,senders:[],text:'hello'}));
- await f.e.receive(f.message({id:'chat-mine',chat:'owner@lid',key:{id:'chat-mine',remoteJid:'owner@lid',fromMe:true},fromMe:true,senders:[],text:'hello there'}));
- await new Promise(r=>setImmediate(r));
+ const g=await f.e.receive(f.message({id:'group-mine',key:{id:'group-mine',remoteJid:'room@g.us',fromMe:true},fromMe:true,senders:[],text:'hello'}));
+ const c=await f.e.receive(f.message({id:'chat-mine',chat:'owner@lid',key:{id:'chat-mine',remoteJid:'owner@lid',fromMe:true},fromMe:true,senders:[],text:'hello there'}));
+ await new Promise(r=>setImmediate(r));assert.deepEqual(reacted,[],'not before the agent answers');
+ for(const x of [g,c])await f.e.request({cmd:'respond-none',deliveryId:x.deliveryId,reason:'nothing to answer here'});await new Promise(r=>setImmediate(r));
  assert.deepEqual(reacted,[['group-mine','room@g.us',true,'✅'],['chat-mine','owner@lid',true,'✅']]);assert.deepEqual(read,[]);
  // From the owner's other number, read ticks show it and nothing reacts.
- await f.e.receive(f.message({id:'other-number',key:{id:'other-number',remoteJid:'room@g.us'},senders:['owner@lid'],text:'hi'}));await new Promise(r=>setImmediate(r));
+ const o=await f.e.receive(f.message({id:'other-number',key:{id:'other-number',remoteJid:'room@g.us'},senders:['owner@lid'],text:'hi'}));await f.e.request({cmd:'respond-none',deliveryId:o.deliveryId,reason:'nothing to answer here'});await new Promise(r=>setImmediate(r));
  assert.deepEqual(read,['other-number']);assert.equal(reacted.length,2);
  // A linked machine asks the owning engine, which reacts for it.
  const calls=[];const {proxy}=require('../engine/lib/proxy.cjs');const p=proxy({host:'h',directory:'/unused',send:async(host,payload)=>{calls.push(payload);return {ok:true};}});
