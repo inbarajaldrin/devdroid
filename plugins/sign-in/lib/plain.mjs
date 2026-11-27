@@ -35,13 +35,36 @@ export async function openPlain(file, name, a, site, d = {}) {
   if (await deps.pid()) await deps.stop();
   for (let i = 0; i < 60 && await deps.pid(); i++) await sleep(250);
   insist(!await deps.pid(), 'BRIDGE_RUNNING', 'The login browser is still open for other work; finish it and try again');
+  // What the profile holds before signing in: to learn the sign-in cookies the first time, and to notice them
+  // arriving once they are learned, so the person need not press Done.
+  const cookies = await import('./cookies.mjs'), origin = s.identity?.url || s.signInUrl;
+  const readCookies = deps.readCookies || (() => cookies.fileCookies(a.bridge.profileDir, origin));
+  const before = readCookies(), learned = s.identity?.signInCookies;
+  const watch = !!learned?.length && cookies.verdict(learned, before) !== 'present';
   const pid = deps.launch(await deps.binary(), plainArgs(a.bridge.profileDir, s.signInUrl));
   insist(pid, 'PLAIN_CHROME_FAILED', 'Google Chrome did not start');
   await sleep(1500); await deps.raise(pid).catch(() => {});
   const host = new URL(s.signInUrl).hostname.replace(/^www\./, '');
   let answer;
-  try { answer = await deps.ask(`Sign in: ${host}`, `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nClick Done only when you are back on ${host} and it shows you signed in (your picture or name). The window then closes by itself and the sign-in is kept.`); }
+  const stop = new AbortController();
+  const message = watch
+    ? `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nThis finishes by itself as soon as you are signed in; you can also click Done.`
+    : `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nClick Done only when you are back on ${host} and it shows you signed in (your picture or name). The window then closes by itself and the sign-in is kept.`;
+  try {
+    const asked = deps.ask(`Sign in: ${host}`, message, { signal: stop.signal });
+    // Once this login's sign-in cookies are known, their arrival in the profile is the signal; closing Chrome counts too.
+    const noticed = !watch ? new Promise(() => {}) : (async () => {
+      while (!stop.signal.aborted) {
+        await sleep(3000);
+        if (!alive(pid)) return 'done';
+        try { if (cookies.verdict(learned, readCookies()) === 'present') { await sleep(3000); return 'done'; } } catch { /* the file is mid-write; look again */ }
+      }
+    })();
+    answer = await Promise.race([asked, noticed]);
+    if (answer === 'finished') answer = 'done';
+  }
   finally {
+    stop.abort();
     // A clean close writes the new sign-in to the profile; the window is never left running unattended.
     if (alive(pid)) { try { process.kill(pid, 'SIGTERM'); } catch {} }
     if (!await exited(pid, 20000, sleep)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
@@ -50,6 +73,8 @@ export async function openPlain(file, name, a, site, d = {}) {
   let checked;
   try { checked = await deps.check(); } catch (e) { return { account: name, site: key, status: 'not-signed-in', method: 'plain-chrome', code: e.code || 'CHECK_FAILED', note: 'Signing in did not finish in that window; open --plain again' }; }
   if (checked?.status !== 'signed-in') return { account: name, site: key, status: 'not-signed-in', method: 'plain-chrome', note: 'Signing in did not finish in that window; open --plain again' };
+  // The first sign-in teaches which cookies mean signed in, for later checks and for finishing without Done.
+  if (!learned?.length) try { const found = cookies.learn(before, readCookies()); if (found.length) await (deps.recordCookies || (async list => (await import('./accounts.mjs')).recordCookies(file, name, key, list)))(found); } catch { /* learning is a bonus */ }
   const identity = await deps.enroll().catch(() => null);
   return { account: name, site: key, status: 'completed', method: 'plain-chrome', ...(identity?.expected ? { recorded: identity.expected } : {}) };
 }

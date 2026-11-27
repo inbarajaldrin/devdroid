@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, machineId, insist, slug, webURL, read, locked, atomicJSON, writeNew, run, json, opencli,grantKey,local } from './core.mjs';
 import { identityFields, kinds, validMarker, identityAssurance } from '../browser/identity.mjs';
+import { validCookies } from './cookies.mjs';
 import { validateGoogle, googleService, validateRulings } from './google-contract.mjs';
 import {upgradeRulings} from './rulings.mjs';
 export const ACTIONS = ['read', 'export', 'edit', 'fill', 'post', 'submit', 'send', 'delete', 'follow', 'buy', 'upload'];
@@ -30,7 +31,7 @@ export function validate(file) {
     for(const [site,s]of Object.entries(a.sites)){
       keys(s,['signInUrl','identity','phone']);
       insist(slug(site)&&webURL(s.signInUrl),'ACCOUNTS_FORMAT','HTTPS sign-in URL required');
-      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt']);
+      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt','signInCookies']);insist(i.signInCookies===undefined||validCookies(i.signInCookies),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');
         // A site check from an older version (any kind but generic or Google) becomes generic and re-records at the next sign-in.
         if(typeof i?.kind==='string'&&!kinds.has(i.kind))i=s.identity=genericIdentity(i);
         insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose generic page evidence or Google Workspace email identity');
@@ -121,6 +122,8 @@ export async function create(file,name,a,{execute=run}={}){
   insist(!aliases.some(p=>p.alias===name||p.contextId===name||p.alias===a.bridge?.name),'ALIAS_COLLISION','Name is already an OpenCLI profile selector; migrate it instead');
   return locked(file,async()=>{const data=fs.existsSync(file)?load(file):{version:1,accounts:{}};insist(!Object.hasOwn(data.accounts,name),'ACCOUNT_EXISTS','Account exists');data.accounts[name]=a;validate(data);if(fs.existsSync(file))atomicJSON(file,data);else writeNew(file,data);return {account:name,file,bridgeCreatedOnOpen:true};});
 }
+// A login's learned sign-in cookies (names and hosts only) are recorded once, at a completed sign-in.
+export async function recordCookies(file,name,site,list){insist(validCookies(list),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');return locked(file,async()=>{const data=load(file),a=accountAt(data,name);insist(a.sites[site]?.identity,'SITE_UNKNOWN','Unknown site');a.sites[site].identity.signInCookies=list;validate(data);atomicJSON(file,data);return list;});}
 export async function recordContext(file,name,contextId){return locked(file,async()=>{const data=load(file),a=accountAt(data,name);a.bridge.contextIds=[...new Set([...(a.bridge.contextIds||[]),contextId])];atomicJSON(file,data);});}
 export async function grant(file,name,{site,action,resource,via,ask,prove}){
   const data=load(file),a=accountAt(data,name);permission(a,site,action,resource,via);drivable(a);

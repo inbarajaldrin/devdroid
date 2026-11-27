@@ -40,15 +40,15 @@ const MAC_DONE = `on run argv
   if gave up of answer then return "timeout"
   return button returned of answer
 end run`;
-export async function doneOnScreen(title, message, { platform = process.platform, env = process.env, execute = run } = {}) {
+export async function doneOnScreen(title, message, { platform = process.platform, env = process.env, execute = run, signal } = {}) {
   canAskOnScreen({ platform, env });
   if (platform === 'darwin') {
-    try { const { stdout } = await execute('osascript', ['-e', MAC_DONE, title, message], { timeout: (DONE_SECONDS + 30) * 1000 }); const b = stdout.trim(); return b === 'Done' ? 'done' : b === 'timeout' ? 'no-answer' : 'cancel'; }
-    catch (e) { if (/User canceled|-128/.test(String(e.stderr || e.message))) return 'cancel'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The window could not be shown on this machine'); }
+    try { const { stdout } = await execute('osascript', ['-e', MAC_DONE, title, message], { timeout: (DONE_SECONDS + 30) * 1000, signal }); const b = stdout.trim(); return b === 'Done' ? 'done' : b === 'timeout' ? 'no-answer' : 'cancel'; }
+    catch (e) { if (signal?.aborted) return 'finished'; if (/User canceled|-128/.test(String(e.stderr || e.message))) return 'cancel'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The window could not be shown on this machine'); }
   }
   if (platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) {
-    try { await execute('zenity', ['--question', '--title', title, '--text', message, '--ok-label', 'Done', '--cancel-label', 'Cancel', '--timeout', String(DONE_SECONDS)], { timeout: (DONE_SECONDS + 30) * 1000 }); return 'done'; }
-    catch (e) { if (e.code === 1) return 'cancel'; if (e.code === 5) return 'no-answer'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The window could not be shown; install zenity'); }
+    try { await execute('zenity', ['--question', '--title', title, '--text', message, '--ok-label', 'Done', '--cancel-label', 'Cancel', '--timeout', String(DONE_SECONDS)], { timeout: (DONE_SECONDS + 30) * 1000, signal }); return 'done'; }
+    catch (e) { if (signal?.aborted) return 'finished'; if (e.code === 1) return 'cancel'; if (e.code === 5) return 'no-answer'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The window could not be shown; install zenity'); }
   }
   throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen; sign in at the machine that holds the login');
 }

@@ -3,7 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import { openPlain, plainArgs } from '../lib/plain.mjs';
 import { machineId } from '../lib/core.mjs';
 const login=()=>({machine:{id:machineId(),exclusive:true,ssh:null},bridge:{profileDir:'/tmp/profile-x',port:19399},primary:'tube',sites:{tube:{signInUrl:'https://www.example.test/signin',identity:{kind:'generic',url:'https://www.example.test/',expected:{}}}}});
-const fakes=(answer,signedIn=true)=>{const calls=[];let running=true;return {calls,deps:{sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>running?42:null,stop:async()=>{calls.push('stop');running=false;},
+const fakes=(answer,signedIn=true)=>{const calls=[];let running=true;return {calls,deps:{readCookies:()=>[],recordCookies:async()=>{},sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>running?42:null,stop:async()=>{calls.push('stop');running=false;},
   launch:(bin,args)=>{calls.push(['launch',bin,args]);return 999999;},raise:async()=>{},ask:async()=>{calls.push('ask');return answer;},
   check:async()=>{calls.push('check');return {status:signedIn?'signed-in':'signed-out'};},enroll:async()=>{calls.push('enroll');return {expected:{marker:'Avery Example'}};}}};};
 

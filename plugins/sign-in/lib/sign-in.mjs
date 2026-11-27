@@ -78,7 +78,14 @@ async function recordHandoff(file,name,site,i,identity,handoff,where){
   return stateLocked(handoff.file,async()=>{
     const current=read(handoff.file);
     insist(current.generation===handoff.generation&&['opening','waiting-for-user','completed'].includes(current.status),'HANDOFF_CHANGED','The sign-in handoff changed; no identity was recorded');
-    return recordIdentity(file,name,site,i,identity,current.owner,where);
+    const recorded=await recordIdentity(file,name,site,i,identity,current.owner,where);
+    // The cookies that appeared while the person signed in become this login's sign-in cookies.
+    if(Array.isArray(current.cookiesBefore)&&!i.signInCookies?.length)try{
+      const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs'),a=(await import('./accounts.mjs')).accountAt(load(file),name);
+      const learned=c.learn(current.cookiesBefore,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));
+      if(learned.length)await (await import('./accounts.mjs')).recordCookies(file,name,site,learned);
+    }catch{ /* learning is a bonus; the sign-in itself is recorded */ }
+    return recorded;
   });
 }
 function genericObservation(raw,i={kind:'generic'}){
@@ -130,6 +137,14 @@ async function checkSite(file,name,a,site,dependencies) {
   await d.guard(a.machine);
   return locked(bridgeOperation(a),async()=>{
     const proof=await d.verify(file,name,a),session=`check-${name}-${crypto.randomUUID()}`;
+    // Learned sign-in cookies decide first: gone or expired is signed out, with no page read; present outweighs a
+    // page that merely looks signed out (its wording), though never a different account's label.
+    const cookieState=i.signInCookies?.length?await (d.cookies||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return c.verdict(i.signInCookies,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));}))().catch(()=>null):null;
+    insist(cookieState!=='missing','SIGNED_OUT','the site\'s sign-in cookies are gone or expired; stop and ask the user');
+    // Without learned cookies, OpenCLI's own check for this site, when it has one, asks the site who is signed in.
+    const asked=cookieState?null:await (d.whoami||(async()=>{const w=await import('./whoami.mjs'),site=w.adapterFor(i.url);return site?w.reading(await d.execute(a,[site,'whoami','-f','json','--window','background','--site-session','ephemeral'],proof.contextId)):null;}))().catch(()=>null);
+    insist(!asked||asked.loggedIn,'SIGNED_OUT','the site reports no signed-in account; stop and ask the user');
+    const evidence=cookieState==='present'?'sign-in cookies':asked?.loggedIn?'the site\'s own account check':null;
     const args=['browser','--session',session,'--window','background'];let opened=false;
     try{
       opened=true;await navigate(a,args,i.url,proof.contextId,d.execute);
@@ -147,7 +162,7 @@ async function checkSite(file,name,a,site,dependencies) {
           hits=fingerprint===last?hits+1:1;last=fingerprint;
           if(hits>=2){if(recording)i=await recordHandoff(file,name,key,i,identity,dependencies.handoff);return {account:name,site:key,contextId:proof.contextId,...result};}
         }
-        catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
+        catch(e){if(evidence&&e.code==='SIGNED_OUT'&&!dependencies.observe)return {account:name,site:key,contextId:proof.contextId,status:'signed-in',identity:{},evidence,...identityAssurance(i)};if(e.code!=='IDENTITY_LOADING')throw e;}
         await d.delay(250);
       }
       throw new Refusal('IDENTITY_UNSETTLED','Identity did not settle; no action was taken');
@@ -180,6 +195,8 @@ export async function window(file,name,a,site,dependencies={}) {
   const d={root:HOME,guard:privateHolder,verify,execute:oc,worker,notify:scheduleNotification,...dependencies};await d.guard(a.machine);
   const request=validateNotificationRequest(d.request||notificationRequest(d.env||process.env,d.notifyTarget));
   const [key,s]=siteAt(a,site),stateFile=signInFile(file,name,a,key,d.root),proof=await d.verify(file,name,a),owner=handoffOwner(file,name,a,key);
+  // What the site had set before the person signs in, so what appears afterwards can be learned as the sign-in.
+  const cookiesBefore=await (d.cookiesNow||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return (await c.liveCookies(a.bridge.port,s.identity?.url||s.signInUrl,b.browserCDP)).map(x=>({host:x.host,name:x.name,expires:x.expires}));}))().catch(()=>[]);
   const state=await stateLocked(stateFile,()=>{
     if(fs.existsSync(stateFile)){
       const old=read(stateFile);insist(JSON.stringify(old.owner)===JSON.stringify(owner),'HANDOFF_OWNER','Sign-in state belongs to another account source');
@@ -190,7 +207,7 @@ export async function window(file,name,a,site,dependencies={}) {
         throw new Refusal('KEEPER_STOPPED','Inspect the existing human tab and finish, or explicitly cancel before a new sign-in');
       }
     }
-    const next={owner,generation:crypto.randomUUID(),account:name,site:key,file,session:`login-${name}-${crypto.randomUUID()}`,contextId:proof.contextId,status:'opening',createdAt:new Date().toISOString(),origin:new URL(s.identity?.url||s.signInUrl).origin,opener:request.opener,notify:request.recipient,notification:{status:request.recipient?'pending':'skipped',...(!request.recipient?{code:'NO_OPENER'}:{})}};atomicJSON(stateFile,next);return next;
+    const next={cookiesBefore,owner,generation:crypto.randomUUID(),account:name,site:key,file,session:`login-${name}-${crypto.randomUUID()}`,contextId:proof.contextId,status:'opening',createdAt:new Date().toISOString(),origin:new URL(s.identity?.url||s.signInUrl).origin,opener:request.opener,notify:request.recipient,notification:{status:request.recipient?'pending':'skipped',...(!request.recipient?{code:'NO_OPENER'}:{})}};atomicJSON(stateFile,next);return next;
   });
   if(state.reused)return {account:name,site:key,status:state.status,session:state.session,generation:state.generation,reused:true};
   try{
