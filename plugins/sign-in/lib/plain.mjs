@@ -40,7 +40,7 @@ export async function openPlain(file, name, a, site, d = {}) {
   await sleep(1500); await deps.raise(pid).catch(() => {});
   const host = new URL(s.signInUrl).hostname.replace(/^www\./, '');
   let answer;
-  try { answer = await deps.ask(`Sign in: ${host}`, `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nWhen you are signed in, click Done. The window closes by itself and the sign-in is kept.`); }
+  try { answer = await deps.ask(`Sign in: ${host}`, `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nClick Done only when you are back on ${host} and it shows you signed in (your picture or name). The window then closes by itself and the sign-in is kept.`); }
   finally {
     // A clean close writes the new sign-in to the profile; the window is never left running unattended.
     if (alive(pid)) { try { process.kill(pid, 'SIGTERM'); } catch {} }
