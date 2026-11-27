@@ -390,3 +390,7 @@ are trusted executable configuration. The control service uses
 and `invoke bridge.ACCOUNT.up|show` use it. It is never started implicitly.
 After changing runtime files, run `runtime-check.mjs --update` and then verify
 with `runtime-check.mjs`.
+
+Local downloaders cannot read a login's cookies on macOS with Chrome 158 or newer: the profile's cookies are
+stored in a format (v11) that tools such as yt-dlp's `--cookies-from-browser` cannot decrypt. A sign-in login
+therefore cannot feed such a tool by its profile alone.
