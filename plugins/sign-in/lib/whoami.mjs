@@ -14,6 +14,7 @@ export function adapterFor(url, manifestFile = path.join(HOME, 'opencli', 'node_
 }
 // { loggedIn: true|false } from the adapter's answer, or null when it gives none.
 export function reading(result) {
-  const row = Array.isArray(result) ? result[0] : result;
+  const body = result && typeof result === 'object' && !Array.isArray(result) && 'data' in result ? result.data : result;
+  const row = Array.isArray(body) ? body[0] : body;
   return typeof row?.logged_in === 'boolean' ? { loggedIn: row.logged_in } : null;
 }

@@ -48,5 +48,5 @@ test('whoami adapters are matched by domain from OpenCLI\'s manifest',async t=>{
   const {adapterFor,reading}=await import('../lib/whoami.mjs'),fs=await import('node:fs'),path=await import('node:path'),{temp}=await import('./support.mjs');
   const file=path.join(temp(t),'m.json');fs.writeFileSync(file,JSON.stringify([{site:'tube',name:'whoami',access:'read',browser:true,domain:'www.tube.test'},{site:'tube',name:'search',access:'read',browser:true,domain:'www.tube.test'}]));
   assert.equal(adapterFor('https://m.tube.test/watch',file),'tube');assert.equal(adapterFor('https://other.test/',file),null);
-  assert.deepEqual(reading([{logged_in:true,name:'A'}]),{loggedIn:true});assert.equal(reading({}),null);
+  assert.deepEqual(reading([{logged_in:true,name:'A'}]),{loggedIn:true});assert.deepEqual(reading({ok:true,data:{logged_in:true,site:'tube'}}),{loggedIn:true});assert.equal(reading({}),null);
 });
