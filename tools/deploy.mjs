@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// Deploy this devdroid checkout to one machine in one step, so no part is left on older code:
+//   sign-in: its installed runtime (setup), on the machine that holds logins;
+//   text: every WhatsApp engine there (the main one and each account), upgraded and restarted;
+//   Claude Code: the devdroid plugins refreshed from this checkout (the Mac running this only).
+// Usage: node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
+const host = opt('--host'), only = new Set((opt('--only') || 'sign-in,text,plugins').split(','));
+const report = [];
+const run = (bin, a, o = {}) => { const r = spawnSync(bin, a, { encoding: 'utf8', timeout: 900000, ...o }); return { ok: r.status === 0, out: (r.stdout || '') + (r.stderr || '') }; };
+const ssh = cmd => run('ssh', ['-o', 'BatchMode=yes', host, cmd]);
+const okJSON = out => { try { const lines = out.trim().split('\n'); for (let i = lines.length; i > 0; i--) { try { return JSON.parse(lines.slice(i - 1).join('\n')); } catch {} } } catch {} return null; };
+const step = (name, r, detail = '') => { report.push({ step: name, ok: r.ok, detail: detail || (r.ok ? '' : r.out.trim().slice(-300)) }); };
+
+if (only.has('sign-in')) {
+  const src = path.join(ROOT, 'plugins', 'sign-in');
+  if (host) {
+    step('sign-in copied', run('rsync', ['-a', '--delete', '--exclude', 'node_modules', src + '/', `${host}:.devdroid/sign-in-src/`]));
+    const r = ssh('cd ~/.devdroid/sign-in-src && bash -lc "node scripts/sign-in.mjs setup"'), j = okJSON(r.out);
+    step('sign-in setup', { ok: r.ok && j?.ok, out: r.out }, j?.data ? `healthy ${j.data.healthy}${j.data.pinsMoved ? ', pins moved' : ''}` : '');
+  } else {
+    const r = run(process.execPath, [path.join(src, 'scripts', 'sign-in.mjs'), 'setup']), j = okJSON(r.out);
+    step('sign-in setup', { ok: r.ok && j?.ok, out: r.out }, j?.data ? `healthy ${j.data.healthy}${j.data.pinsMoved ? ', pins moved' : ''}` : '');
+  }
+}
+
+if (only.has('text')) {
+  const setup = path.join(ROOT, 'plugins', 'text', 'scripts', 'setup.cjs');
+  // The engines there: the main one and each account under accounts/.
+  const list = host ? ssh('cd ~/.devdroid/text 2>/dev/null && ls -d accounts/*/ 2>/dev/null; true').out : (() => { try { return fs.readdirSync(path.join(os.homedir(), '.devdroid/text/accounts')).map(a => `accounts/${a}/`).join('\n'); } catch { return ''; } })();
+  const accounts = ['main', ...list.split('\n').map(s => s.trim()).filter(Boolean).map(s => s.split('/')[1]).filter(Boolean)];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy-text-'));
+  try {
+    for (const acct of accounts) {
+      const rel = acct === 'main' ? '.devdroid/text' : `.devdroid/text/accounts/${acct}`, dir = path.join(tmp, acct); fs.mkdirSync(dir, { mode: 0o700 });
+      let config = path.join(os.homedir(), rel, 'config.json'), rules = path.join(os.homedir(), rel, 'rules.json');
+      if (host) {
+        const c = run('scp', ['-q', `${host}:${rel}/config.json`, `${host}:${rel}/rules.json`, dir + '/']);
+        if (!c.ok) { step(`text ${acct}: fetch its config`, c); continue; }
+        config = path.join(dir, 'config.json'); rules = path.join(dir, 'rules.json');
+      }
+      if (!fs.existsSync(config)) continue;
+      const r = run(process.execPath, [setup, 'install', '--upgrade', ...(host ? ['--host', host] : []), ...(acct === 'main' ? [] : ['--account', acct]), '--config', config, '--rules', rules]);
+      step(`text ${acct} upgraded`, { ok: r.ok && okJSON(r.out)?.ok !== false, out: r.out });
+    }
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  // Restart so the engines run the new code (an upgrade replaces files only).
+  const services = accounts.map(a => a === 'main' ? 'devdroid-text' : `devdroid-text-${a}`);
+  if (host) step('text engines restarted', ssh(`systemctl --user restart ${services.map(s => s + '.service').join(' ')}`));
+  else if (process.platform === 'darwin') step('text engines restarted', run('bash', ['-c', accounts.map(a => `launchctl kickstart -k gui/$(id -u)/com.devdroid.text${a === 'main' ? '' : '.' + a}`).join(' && ')]));
+  else step('text engines restarted', run('systemctl', ['--user', 'restart', ...services.map(s => s + '.service')]));
+}
+
+if (only.has('plugins') && !host) {
+  step('devdroid marketplace refreshed', run('claude', ['plugin', 'marketplace', 'update', 'devdroid']));
+  let installed = [];
+  try { installed = Object.keys(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude/plugins/installed_plugins.json'), 'utf8')).plugins || {}).filter(k => k.endsWith('@devdroid')); } catch {}
+  for (const p of installed) { const r = run('claude', ['plugin', 'update', p]); step(`plugin ${p}`, r, (r.out.match(/updated from \S+ to \S+|already at the latest version/) || [''])[0]); }
+} else if (only.has('plugins')) report.push({ step: 'Claude Code plugins', ok: true, detail: `skipped: ${host} refreshes its plugins from its own checkout` });
+
+for (const r of report) console.log(`${r.ok ? 'ok  ' : 'FAIL'}  ${r.step}${r.detail ? '  —  ' + r.detail.replace(/\s+/g, ' ') : ''}`);
+process.exit(report.every(r => r.ok) ? 0 : 1);

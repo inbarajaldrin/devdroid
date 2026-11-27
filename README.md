@@ -94,3 +94,9 @@ See [NOTICES.md](NOTICES.md).
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+## Deploying to a machine
+
+`node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]` deploys this checkout in one step: sign-in's
+installed runtime, every WhatsApp engine there (upgraded and restarted), and, on the machine running it, Claude
+Code's devdroid plugins. Run it after changes so no part is left on older code.
