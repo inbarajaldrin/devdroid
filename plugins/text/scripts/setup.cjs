@@ -207,6 +207,26 @@ function pairRemote(host, phone, execute = spawn, account = 'main') {
     '"' + runtime + '/bin/text-setup" link --phone-stdin' + (account === 'main' ? '' : ' --account ' + account)], { stdio: ['pipe','inherit','inherit'] });
   child.stdin.end(phone+'\n');return child;
 }
+// A machine that relays through the home keeps the WhatsApp device it was once linked with, unused. Logging it out
+// removes it from the phone's Linked devices; it is done only when this engine relays, its device is the same
+// number's but not the device the home uses, and the person has confirmed, since it cannot be undone.
+async function unlinkStale({directory,confirmed=false,execute=run}){
+  const config=read(path.join(directory,'config.json'),null);
+  insist(config?.linkedVia,'NOT_A_RELAY','This engine holds the WhatsApp link itself; nothing here is stale');
+  const mine=read(path.join(directory,'auth','creds.json'),null)?.me?.id;
+  if(!mine)return {ok:true,status:'nothing-linked'};
+  const account=config.account||'main',rel=account==='main'?'.devdroid/text/auth/creds.json':`.devdroid/text/accounts/${account}/auth/creds.json`;
+  const home=(await execute('ssh',['-o','BatchMode=yes',config.linkedVia,`python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/${rel}'))).get('me',{}).get('id',''))"`],{timeout:30000})).stdout.trim();
+  insist(home,'HOME_UNKNOWN','Could not read the home engine’s device; nothing was changed');
+  const number=x=>x.split('@')[0].split(':')[0],device=x=>x.split('@')[0];
+  insist(number(home)===number(mine),'ACCOUNT_MISMATCH','This folder belongs to a different number than its home account; nothing was changed');
+  insist(device(home)!==device(mine),'SAME_DEVICE','This is the device the home uses; it is not stale');
+  insist(confirmed,'CONFIRMATION_REQUIRED',`Logging out device ${device(mine).split(':')[1]} of the number ending ${number(mine).slice(-4)} removes it from the phone’s Linked devices for good; run again with --confirmed`);
+  const out=JSON.parse((await execute(process.execPath,[path.join(__dirname,'../engine/baileys/unlink.mjs'),path.join(directory,'auth')],{timeout:120000})).stdout.trim().split('\n').pop());
+  insist(['logged-out','already-gone','not-linked'].includes(out.status),'UNLINK_FAILED','WhatsApp did not confirm the logout ('+out.status+'); the credentials were left in place');
+  const moved=path.join(directory,'auth.retired-'+Date.now());fs.renameSync(path.join(directory,'auth'),moved);
+  return {ok:true,status:out.status,device:device(mine).split(':')[1],numberEnding:number(mine).slice(-4),credentialsMovedTo:moved};
+}
 async function installRemote({host,config,bundle,migration,upgrade=false,execute=spawn,env=process.env}){
   insist(hostOK(host),'INVALID_HOST','Choose one SSH host before installing');configOK(config);if(bundle)validate(bundle);
   const stage=fs.mkdtempSync(path.join(env.TMPDIR || os.tmpdir(),'text-remote-install-'));
@@ -242,15 +262,15 @@ async function discover(execute = run,{env=process.env,selected=[]}={}) {
   return { hosts: checked };
 }
 async function main() {
-  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: validate --config FILE --rules FILE\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
+  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: validate --config FILE --rules FILE\nunlink-stale [--directory DIR] [--account NAME] [--confirmed] (log out this relaying machine\'s old, unused WhatsApp device)\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
   const [cmd, ...args] = process.argv.slice(2), flags = {};
   for (let i = 0; i < args.length; i++) {
-    if (['--upgrade','--phone-stdin','--window'].includes(args[i])) {insist(!flags[args[i]],'SETUP_OPTION','Repeated option'); flags[args[i]] = true; continue; }
+    if (['--upgrade','--phone-stdin','--window','--confirmed'].includes(args[i])) {insist(!flags[args[i]],'SETUP_OPTION','Repeated option'); flags[args[i]] = true; continue; }
     insist(args[i]!=='--phone','PHONE_STDIN_REQUIRED','Use --phone-stdin so phone digits never appear in process listings');
     insist(['--directory', '--account', '--config', '--rules', '--source', '--output', '--host', '--round-trip', '--env', '--plist', '--sent-index', '--migration'].includes(args[i]) && args[i + 1] && !flags[args[i]], 'SETUP_OPTION', 'Unknown, repeated or missing setup option'); flags[args[i]] = args[++i];
   }
-  const options = { validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
-  insist(options[cmd], 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules or link');
+  const options = { 'unlink-stale':['--directory','--confirmed'], validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
+  insist(options[cmd], 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules, link or unlink-stale');
   for (const flag of Object.keys(flags)) insist(flag === '--account' || options[cmd].includes(flag), 'OPTION_NOT_APPLICABLE', `${flag} does not apply to ${cmd}`);
   insist(!(['link','install'].includes(cmd) && flags['--host'] && flags['--directory']), 'REMOTE_DIRECTORY_UNSUPPORTED', 'Remote setup uses the host’s installed default runtime');
   const installedDirectory = path.resolve(__dirname, '../..');
@@ -259,6 +279,7 @@ async function main() {
   let result;
   if (cmd === 'install') result = await (flags['--host']?installRemote:install)({ directory,host:flags['--host'], config: { ...read(flags['--config'], null), account: flags['--account'] || process.env.TEXT_ACCOUNT || 'main' }, bundle: flags['--rules'] ? read(flags['--rules'], null) : undefined, upgrade: flags['--upgrade'], migration: flags['--migration'] ? read(flags['--migration'], null) : undefined });
   else if(cmd==='validate'){insist(flags['--config']&&flags['--rules'],'VALIDATE_ARGUMENT','validate needs --config and --rules');const config=configOK(read(flags['--config'],null));result={ok:true,bundle:require('../engine/lib/rules.cjs').validateWiring(config,validate(read(flags['--rules'],null)))};}
+  else if (cmd === 'unlink-stale') result=await unlinkStale({directory,confirmed:!!flags['--confirmed']});
   else if (cmd === 'resume-point') result=await resumePoint({directory});
   else if (cmd === 'doctor') result = await doctor({ directory, roundTripId: flags['--round-trip'] });
   else if (cmd === 'repair') result = await repair({ directory, roundTripId: flags['--round-trip'] });
@@ -315,4 +336,4 @@ async function main() {
   console.log(JSON.stringify(result)); if (result.ok === false) process.exitCode = 1;
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'SETUP_FAILED', error: e.message })); process.exitCode = 1; });
-module.exports = { install, installRemote,doctor, resumePoint,repair, configOK, pairRemote, discover };
+module.exports = { install, installRemote,doctor, resumePoint,repair, configOK, pairRemote, discover, unlinkStale };

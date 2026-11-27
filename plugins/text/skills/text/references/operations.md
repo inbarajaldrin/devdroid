@@ -345,3 +345,8 @@ engine is stopped. It advances the inbound cutoff without starting or changing a
 service. Ordinary restarts retain catch-up; use resume-point only for switch-over.
 A rule edit or expiry while an answer is finishing keeps that answer and cause
 privately for review. Resend cannot bypass the new rule; revise/re-authorize it first.
+
+A machine that relays through the home keeps the WhatsApp device it was linked with before, unused, and it stays
+listed under the phone's Linked devices. `setup.cjs unlink-stale [--account NAME] --confirmed`, run on that machine,
+logs it out: only when the engine relays, the device is the same number's but not the one the home uses, and the
+person has confirmed. Its credentials folder is then moved aside.
