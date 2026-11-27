@@ -825,7 +825,7 @@
     const abadge = $('#abadge');
     abadge.hidden = !active;
     abadge.textContent = String(active);
-    // Listings carries no badge: badges are for things that wait on him (user, 2026-11-01).
+    // Listings carries no badge: badges are for things that wait on him.
     $('#btn-pair').toggleAttribute('aria-current', tab === 'pair');
     chatChrome();
     document.title = open ? `(${open}) Career` : 'Career';
@@ -1066,7 +1066,7 @@
         h('span', { class: 'title' }, p.title),
         h('span', { class: 'sub' }, [p.company, r.why].filter(Boolean).join(' · ')))));
   }
-  // Questions first (user, 2026-11-02): Needs your answer sits with the open questions, the rest goes below them.
+  // Questions first: Needs your answer sits with the open questions, the rest goes below them.
   function answerSection(rows) {
     const answer = rows.filter((p) => ACTION_OF(p) === 'answer');
     return answer.length ? [h('div', { class: 'sec-head ready-head' }, icon('question'), `Needs your answer · ${answer.length}`),
@@ -2111,7 +2111,7 @@
     } catch (e) { toast(e.message, 'error'); }
   }
 
-  // Only the Application preview calls this, from its button at the end of the form (user, 2026-11-01).
+  // Only the Application preview calls this, from its button at the end of the form.
   async function approveSubmit(p, doc) {
     const res = await ask({ title: `Submit ${p.title} at ${p.company}?`, message: "I'll submit it and tell you.", confirm: 'Approve submit' });
     if (!res.ok) return;
@@ -2133,7 +2133,7 @@
   }
 
   // ---------- questions ----------
-  // A question is one thread (user ruling, 2026-10-20). Records with `thread` carry the conversation; older records
+  // A question is one thread. Records with `thread` carry the conversation; older records
   // are read as a chain (`follow_up_of` / `superseded_by`) plus their `events`, so both shapes render the same way.
   const TOPICS = [
     ['application', 'Applications', 'plane'], ['profile', 'Profile', 'person'], ['site', 'Website', 'globe'],

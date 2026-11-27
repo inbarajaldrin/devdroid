@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Filled postings in the Questions tab, sorted by what the user has to do (serve.py `review_summary.action`):
 /// Needs your answer (opens the question) sits with the open questions; Ready to submit (opens the Application preview)
-/// and On hold (the agent is fixing something, or his comment is open) go below them (user, 2026-11-02). Rows open the
-/// application; commenting lives in its preview (user, 2026-11-01). Use inside a List.
+/// and On hold (the agent is fixing something, or his comment is open) go below them. Rows open the
+/// application; commenting lives in its preview. Use inside a List.
 struct ReadySections: View {
     enum Part { case answers, submitAndHold }
 
