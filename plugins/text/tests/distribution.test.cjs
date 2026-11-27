@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-function files(folder){return fs.readdirSync(folder,{withFileTypes:true}).flatMap(e=>e.isDirectory()?files(path.join(folder,e.name)):[path.join(folder,e.name)]);}
+// What ships: Python's compiled caches (__pycache__, ignored by git) are made by running the scripts, never distributed.
+function files(folder){return fs.readdirSync(folder,{withFileTypes:true}).filter(e=>e.name!=='__pycache__').flatMap(e=>e.isDirectory()?files(path.join(folder,e.name)):[path.join(folder,e.name)]);}
 test('L4: the distributable has its declared license and no private identifiers or unpublished citations',()=>{
   assert.match(fs.readFileSync(path.join(root,'LICENSE'),'utf8'),/Apache License/);
   for(const file of files(root)){

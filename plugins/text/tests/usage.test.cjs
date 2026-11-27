@@ -8,7 +8,9 @@ const http = require('node:http');
 const { spawnSync, spawn } = require('node:child_process');
 
 const script = path.resolve(__dirname, '../scripts/usage.py');
-const python = spawnSync('python3', ['-c', 'import PIL'], { encoding: 'utf8' });
+// The one Python the tests run usage.py with: the python3 found first on PATH, resolved once, and checked for Pillow.
+const PYTHON = spawnSync('python3', ['-c', 'import sys;print(sys.executable)'], { encoding: 'utf8' }).stdout.trim() || 'python3';
+const python = spawnSync(PYTHON, ['-c', 'import PIL'], { encoding: 'utf8' });
 const skip = python.status === 0 ? false : 'python3 with Pillow is not available';
 const FAR = '2099-01-05T15:00:00.000000+00:00'; // a Monday, 3 PM UTC
 const CLIENT_ID = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
@@ -98,7 +100,7 @@ function workspace(t, base) {
 
 function run(args, env) {
   return new Promise(resolve => {
-    const child = spawn('python3', [script, ...args], { env });
+    const child = spawn(PYTHON, [script, ...args], { env });
     let stdout = '', stderr = '';
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
