@@ -66,6 +66,9 @@ export function grantMessage({ name, site, action, resource, why }) {
     'You can take this back with revoke.',
   ].join('\n');
 }
+export function cookiesMessage({ name, host, to }) {
+  return `Allow sharing the sign-in of the login "${name}" (${host}) with a tool, as a cookie file only you can read, at:\n${to}\n\nAnyone who can read that file is signed in as you on ${host}. Your answer is remembered for this login and place.`;
+}
 export function carryMessage({ name, host, origins }) {
   return [`Your agent asks to carry your "${name}" sign-in to the machine ${host}.`, '', `That machine will then be signed in as you on ${origins.map(o => new URL(o).host).join(', ')}. The sign-in travels over ssh and is not kept anywhere else.`, '', 'Allow it this once?'].join('\n');
 }

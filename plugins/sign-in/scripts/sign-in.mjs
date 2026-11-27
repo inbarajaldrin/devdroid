@@ -28,6 +28,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   create ACCOUNT --from ACCOUNT_JSON
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
   split ACCOUNT --keep SITE [--names JSON_FILE]
+  cookies LOGIN --to PATH|HOST:PATH [--site SITE] (the login's site cookies as a Netscape file only the owner can read, for a tool such as yt-dlp; allowed once per login and place in a window)
   carry LOGIN [--to SSH_ALIAS] (bring a Chrome for Testing login's sign-in into Google Chrome; with --to, copy it to another of the owner's machines: asked in an approval window unless the owner runs it)
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
   ask LOGIN --why TEXT (before anything final, paid, legal or hard to undo: one Allow in a window on the person's screen, never saved)
@@ -64,7 +65,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],download:[1,['site','session','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
+    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
@@ -136,6 +137,7 @@ async function dispatch(argv){
     if(route==='change')return human(ask=>g.changeGoogle(file,name,o,{ask}));
     if(route==='revoke')return human(()=>g.revokeGoogle(file,name,o));
   }
+  if(cmd==='cookies'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['cookies',name,...(o.site?['--site',o.site]:[]),'--to',o.to]);return (await import('../lib/export-cookies.mjs')).exportCookies(file,name,a,o);}
   if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
   if(cmd==='check'||cmd==='observe')return check(file,name,a,o.site,{observe:cmd==='observe'});
   if(cmd==='open'&&o.plain)return (await import('../lib/plain.mjs')).openPlain(file,name,a,o.site);
@@ -192,7 +194,7 @@ async function dispatch(argv){
 export async function main(argv,dependencies={}){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv);
   const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
-  const managed=['check','observe','open','window','finish','enroll','drive','download','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
+  const managed=['check','observe','open','window','finish','enroll','drive','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
   if(!managed)return dispatch(argv);
   if(cmd==='open'||cmd==='window')notificationRequest(process.env,o.notify);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');

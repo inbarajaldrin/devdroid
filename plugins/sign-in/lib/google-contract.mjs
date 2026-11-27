@@ -10,7 +10,7 @@ const fields = (o, allowed) => insist(o && !Array.isArray(o) && Object.keys(o).e
 export function validateRulings(rulings={}) {
  insist(rulings&&typeof rulings==='object'&&!Array.isArray(rulings),'RULINGS_FORMAT','Expected saved rulings');
  for(const [key,r]of Object.entries(rulings)){
-  insist(/^(setup\.(sites|google)|person|(email|project|production|blocked)\.[a-z][a-z0-9-]*|(service|scope|instructions)\.[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*|grant\.[a-z][a-z0-9-]*\.[a-f0-9]{64})$/.test(key)&&r&&Object.keys(r).every(k=>['value','at','api','scopes'].includes(k))&&Number.isFinite(Date.parse(r.at)),'RULINGS_FORMAT','Invalid saved ruling');
+  insist(/^(setup\.(sites|google)|person|(email|project|production|blocked)\.[a-z][a-z0-9-]*|(service|scope|instructions)\.[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*|grant\.[a-z][a-z0-9-]*\.[a-f0-9]{64}|cookies\.[a-z][a-z0-9-]*\.[a-f0-9]{64})$/.test(key)&&r&&Object.keys(r).every(k=>['value','at','api','scopes'].includes(k))&&Number.isFinite(Date.parse(r.at)),'RULINGS_FORMAT','Invalid saved ruling');
   let valid;
   if(key==='setup.sites')valid=r.value==='ask'||Array.isArray(r.value)&&r.value.every(slug)&&new Set(r.value).size===r.value.length;
   else if(key==='person')valid=slug(r.value);
