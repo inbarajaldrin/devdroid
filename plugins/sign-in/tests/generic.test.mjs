@@ -332,3 +332,9 @@ test('values shown after a secret-type label are blanked in anything an agent is
   assert.ok(!shown.includes('abcdefghijklmnop1234')&&!shown.includes('ExampleKeyValue'),shown);
   assert.match(shown,/Client ID 1234-abc\.apps\.example\.com/);assert.match(shown,/Name robo app/);
 });
+test('account labels come from the page\'s top band, never from content further down (a feed\'s channel avatars)',()=>{
+  const feed={...element('',{'aria-label':'Go to channel Two Minute Papers'},{avatar:true}),getClientRects:()=>[{top:900}]};
+  const header={...element('',{'aria-label':'Avery Example'},{avatar:true}),getClientRects:()=>[{top:12}]};
+  const result=page(generic(),{controls:[feed,header]});
+  assert.ok(!result.page.candidates.includes('Go to channel Two Minute Papers'));assert.ok(result.page.candidates.includes('Avery Example'));
+});

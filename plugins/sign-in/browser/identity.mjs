@@ -37,8 +37,11 @@ function genericPage(origin, marker) {
   // Account labels are short. A label with an email address is the strongest proof of whose account it is,
   // then a name; a generic "account" word comes last. Sentences (a banner, a notice) are never account labels.
   const email=/[^\s@]+@[^\s@]+\.[^\s@]+/, rank=v=>email.test(v)?0:accountLabel.test(v)?2:1;
+  // An account control sits in the page's top band (its header). Images and links further down belong to the
+  // content (a feed's channel avatars, an article's author), never to whoever is signed in.
+  const inHeader=el=>{let r;try{r=el.getClientRects()[0];}catch{return true;}return !r||typeof r.top!=='number'||r.top+((typeof window!=='undefined'&&window.scrollY)||0)<160;};
   // A container whose text mentions "account" (a site menu) is not itself an account label.
-  const candidates=[...new Set(controls.flatMap(el=>{const own=[...labels(el),normal(attr(el.querySelector('img'),'alt'))].filter(Boolean),avatar=(el.tagName==='BUTTON'||attr(el,'role')==='button')&&el.querySelector('img');return avatar?own:own.filter(v=>accountLabel.test(v));}))].filter(v=>v&&v.length<=80&&v.split(/\s+/).length<=10&&!/[.!?]\s+\S/.test(v)&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>rank(a)-rank(b)).slice(0,12);
+  const candidates=[...new Set(controls.filter(inHeader).flatMap(el=>{const own=[...labels(el),normal(attr(el.querySelector('img'),'alt'))].filter(Boolean),avatar=(el.tagName==='BUTTON'||attr(el,'role')==='button')&&el.querySelector('img');return avatar?own:own.filter(v=>accountLabel.test(v));}))].filter(v=>v&&v.length<=80&&v.split(/\s+/).length<=10&&!/[.!?]\s+\S/.test(v)&&!/^(?:menu|settings|home|log ?out|sign out)$/i.test(v)).sort((a,b)=>rank(a)-rank(b)).slice(0,12);
   let found=false;
   if(marker){
     found=controls.some(el=>labels(el).includes(marker));

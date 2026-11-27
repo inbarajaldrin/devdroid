@@ -11,7 +11,7 @@
   "browser/gnome-focus-guard.js": "facccedd9a6f7e254cee3d006f1bc1c93f79b7f9c82838102ba88d0291a6d5d2",
   "browser/guard.mjs": "6d90de490801654922d1fa0cb867c315c3755df014ec17eebed404098ebd7dfe",
   "browser/gws-versions.json": "0f5b0bbf4f32326a94b48a7b4a4719898e0feedee70efc0b64a24b4e45a2b8c7",
-  "browser/identity.mjs": "c0aa7f632ad789ef80205fbf2ce6c9493fdcc20801d6da7c08c314163bd4b3bf",
+  "browser/identity.mjs": "518861a784f099dc33759c28710ada5f56ab28ec71ffc2fe973284a8812ee5a5",
   "browser/opencli-bridge.mjs": "5fd88b3413fd302518d08cd62960152f842faed3ba2cfd67c6805917e1dd248f",
   "browser/package-lock.json": "deee2473f155b618870321a5c8a422329416270680f29ba65158718a2b686b2a",
   "browser/package.json": "00ee06fc12d372f59a42ed0e88ea815a419193d70f4c54ba0a868036831dcfeb",
