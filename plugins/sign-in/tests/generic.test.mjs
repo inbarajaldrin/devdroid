@@ -338,3 +338,11 @@ test('account labels come from the page\'s top band, never from content further 
   const result=page(generic(),{controls:[feed,header]});
   assert.ok(!result.page.candidates.includes('Go to channel Two Minute Papers'));assert.ok(result.page.candidates.includes('Avery Example'));
 });
+test('drive: a page that does not show the account label is allowed only when the login\'s own evidence says signed in',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};
+  const execute=async(a,args)=>{if(args.includes('open'))return {};if(args.at(-1)==='url')return origin+'/library';if(args.includes('eval'))return {state:'ready',identity:{},page:{title:'Music',candidates:[marker]}};return 'page text';};
+  const run=(evidence,n)=>drive(f.file,'work',f.a,'music',['browser','--session','evidence-'+n,'extract'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute,evidence});
+  await assert.rejects(run(async()=>null,1),{code:'MARKER_NOT_ON_PAGE'});
+  await assert.rejects(run(async()=>false,2),{code:'MARKER_NOT_ON_PAGE'});
+  const ok=await run(async()=>true,3);assert.equal(ok.trust,'untrusted');
+});

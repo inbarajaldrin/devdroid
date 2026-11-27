@@ -26,6 +26,13 @@ export function cleanIdentity(raw={}) {
 // A generic site's account label is recorded from the page where sign-in finished. Other pages of the
 // same site (an editor, a JSON view) often never show it, so a task page with no account label at all is
 // accepted as long as it is signed in; any other visible account label still stops the task.
+// Whether the login is still signed in by evidence that does not depend on what a page shows: learned sign-in
+// cookies, then OpenCLI's own account check for the site. true, false, or null when there is no such evidence.
+export async function signedInEvidence(a,i,contextId,execute,{cookies,whoami}={}){
+  if(i.signInCookies?.length){const v=await (cookies||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return c.verdict(i.signInCookies,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));}))().catch(()=>null);if(v)return v==='present';}
+  const asked=await (whoami||(async()=>{const w=await import('./whoami.mjs'),site=w.adapterFor(i.url);return site?w.reading(await execute(a,[site,'whoami','-f','json','--window','background','--site-session','ephemeral'],contextId)):null;}))().catch(()=>null);
+  return asked?asked.loggedIn:null;
+}
 export function judge(i,observed,{taskPage=false}={}) {
   if(i.kind==='generic'){
     const result=genericObservation(observed);
@@ -335,8 +342,8 @@ export function readCommand(args,site){
   const command=['browser','--session',session,'--window','background',op,...rest];
   return Object.defineProperty(command,'change',{value:READS.has(op)?null:{op,action:op==='upload'?'upload':'fill',script,...(answer?{answer}:{})}});
 }
-export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare}={}){
-  try{return await driveSite(file,name,a,site,args,{root,prove,execute,care});}catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
+export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare,evidence=signedInEvidence}={}){
+  try{return await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence});}catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
 }
 // The page's own words in a dialog are page text, shown capped and without login tokens.
 const dialogShown=held=>({type:held.type||'unknown',...(typeof held.message==='string'?{says:redactSecrets(held.message.replace(/\s+/g,' ').slice(0,300))}:{}),...(held.type==='prompt'&&held.defaultPrompt?{prefilled:redactSecrets(String(held.defaultPrompt).slice(0,100))}:{}),answer:'dialog accept, dialog accept --text TEXT (prompt) or dialog dismiss'});
@@ -355,7 +362,7 @@ async function watching(care,a,session,work){
   return first;
 }
 const signalled=(args,signal)=>Object.defineProperty(args,'signal',{value:signal});
-async function driveSite(file,name,a,site,args,{root,prove,execute,care}){
+async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence=signedInEvidence}){
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');const command=readCommand(args,s);
   assertReadable(a,command[command.indexOf('--session')+1],root);
   if(!local(a.machine)){const proof=await remote(a,['drive',name,'--site',key,'--policy','private-pages-v1','--',...command]);insist(proof?.pagePolicy==='private-pages-v1'&&Object.hasOwn(proof,'result'),'PAGE_POLICY_MISMATCH','The holder does not prove private-page read protection; align plugin versions');return untrusted(proof.result,'remote-browser-page');}
@@ -393,7 +400,10 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care}){
     if(!answering)await care(a,(send,extension,bridge)=>bridge.watchDialogs(send,extension,session));
     if(!answering){
       const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
-      if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});else genericObservation(page,s.identity);
+      // A label the page has not drawn yet (or never shows on this page) is not proof of anything; the login's own
+      // evidence decides then, and the refusal stands only when there is none.
+      if(s.identity.kind==='generic')try{judge(s.identity,page,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
+      else genericObservation(page,s.identity);
     }
     if(opening)return untrusted({opened:true},'browser-navigation');
     // Pointer input needs the task's page to be its window's visible tab; selecting it takes no focus.
@@ -426,7 +436,10 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care}){
       const after=location(await execute(a,[...task,'get','url'],proof.contextId));
       let blocked=outcome.blocked;if(!blocked){try{blocked=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));}catch{blocked=[];}}
       const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
-      if(s.identity.kind==='generic')judge(s.identity,afterPage,{taskPage:true});else genericObservation(afterPage,s.identity);
+      // A label the page has not drawn yet (or never shows on this page) is not proof of anything; the login's own
+      // evidence decides then, and the refusal stands only when there is none.
+      if(s.identity.kind==='generic')try{judge(s.identity,afterPage,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
+      else genericObservation(afterPage,s.identity);
       if(blocked?.length){
         const what=[...new Set(blocked)].slice(0,5).join('; ');
         if(mode==='read')throw new Refusal('GRANT_REQUIRED',`The script tried to change the page (${what}); nothing it tried to change was changed. To change it, ask for the person's grant with: ${request}`);
