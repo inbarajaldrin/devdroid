@@ -1065,6 +1065,29 @@ class Engine {
     if (!result.ok) { const e = new Refusal(result.code || 'ACCOUNT_FAILED', result.error || 'The ' + account + ' number refused the message'); Object.assign(e, { held: result.held === true, failureId: result.failureId, notDelivered: result.notDelivered === true }); throw e; }
     return { ...result, account };
   }
+  // The owner's waiting messages, checked against their agent sessions' own history on this machine: read ticks once
+  // an agent takes a message into a turn, and one notice, with the question, when a session is stuck on a question box.
+  async watchSessions(read = require('./watch.cjs')) {
+    let changed = false;
+    for (const d of Object.values(this.state.deliveries)) {
+      if (!d.own || d.responded || d.target?.agent !== 'claude' || !['accepted', 'queued'].includes(d.status) || this.now() - (d.ts || 0) > 2 * 86400000) continue;
+      if (!d.readOwed && d.takenAt) continue;
+      const id = d.receipt?.sessionId || d.target.id, state = id && read.sessionState(id);
+      if (!state) continue;
+      if (!d.takenAt && read.takenIn(state.entries, d.id)) {
+        d.takenAt = this.now(); changed = true;
+        if (d.readOwed) { d.readOwed = false; void this.acknowledge(d.messageKey).catch(() => {}); }
+        continue;
+      }
+      const q = !d.takenAt && read.pendingQuestion(state.entries);
+      if (q && d.questionNoticed !== q.id) {
+        d.questionNoticed = q.id; changed = true;
+        const mine = this.rules().rules.find(r => r.chat === d.chat)?.private;
+        await this.post(mine ? d.chat : this.noticeChat(), this.config.aiPrefix + read.questionNotice(d.target.name, d.target.host, id, q), mine ? d.replyTo : null).catch(() => {});
+      }
+    }
+    if (changed) this.save();
+  }
   async notice(m, message) {
     await this.post(this.noticeChat(), this.config.aiPrefix + message, null);
   }

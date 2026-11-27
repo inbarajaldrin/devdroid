@@ -42,6 +42,8 @@ async function main() {
     },onBatch:async(raws,linked)=>{await listening;const results=await engine.receiveBatch(raws.map(raw=>normalize(raw,linked)));for(const result of results)if(result.status==='rejected')fatal(result.reason);return results;} });
   engine.wa = wa;
   const retryTimer = setInterval(() => engine.retry().catch(fatal), 30000); retryTimer.unref();
+  // Read ticks and stuck-question notices follow the agent sessions on this machine.
+  const watchTimer = setInterval(() => engine.watchSessions().catch(() => {}), 15000); watchTimer.unref();
   const server = net.createServer(conn => {
     let buffer = '', handled = false;
     conn.on('data', async data => {

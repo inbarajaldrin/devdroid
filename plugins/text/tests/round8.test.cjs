@@ -389,3 +389,26 @@ test('a resend refused before sending leaves the same message held, with no new 
  assert.equal(f.e.state.failures.named.status,'held');
  assert.equal(Object.keys(f.e.state.failures).length,count);assert.equal(f.sends.length,sent);
 });
+const watch=require('../engine/lib/watch.cjs');
+test('session history: a user turn carrying the delivery id is taken in; a queued copy is not',()=>{
+ const id='11111111-2222-4333-8444-555555555555';
+ assert.equal(watch.takenIn([{type:'queue-operation',operation:'enqueue',content:'[delivery '+id+']'}],id),false);
+ assert.equal(watch.takenIn([{type:'user',message:{content:[{type:'text',text:'hello [delivery '+id+']'}]}}],id),true);
+ assert.equal(watch.takenIn([{type:'user',toolUseResult:{},message:{content:'[delivery '+id+']'}}],id),false,'a tool result is not a turn');
+});
+test('session history: a question call with no result after it is the question the session waits on',()=>{
+ const ask={type:'assistant',timestamp:'2026-11-26T00:20:00Z',message:{content:[{type:'tool_use',id:'q1',name:'AskUserQuestion',input:{questions:[{question:'What felt wrong?',options:[{label:'Too long'},{label:'Too slow'}]}]}}]}};
+ const q=watch.pendingQuestion([ask,{type:'queue-operation'}]);assert.equal(q.id,'q1');assert.deepEqual(q.questions,[{question:'What felt wrong?',options:['Too long','Too slow']}]);
+ assert.equal(watch.pendingQuestion([ask,{type:'user',message:{content:[{type:'tool_result',tool_use_id:'q1',content:'Too long'}]}}]),null);
+ assert.match(watch.questionNotice('robo-chain','inspiron','505a5cf2-b62f-4bc9-b604-f251d9b99121',q),/@robo-chain is waiting on a question[\s\S]*Too long \/ Too slow[\s\S]*ssh inspiron, then claude attach 505a5cf2/);
+});
+test('the engine ticks a message read when its agent takes it in, and tells the owner once when the agent waits on a question',async t=>{
+ const f=fixture(t),read=[];f.wa.markRead=async key=>{read.push(key.id);};write(f.rulesFile,{version:1,rules:[f.rule,{chat:'owner@lid',target:f.target,private:true,triggers:{ownerEvery:true}}]});
+ const r=await f.e.receive(f.message({id:'mine',chat:'owner@lid',key:{id:'mine',remoteJid:'owner@lid'},senders:['owner@lid'],text:'hello'}));await new Promise(x=>setImmediate(x));
+ let entries=[{type:'assistant',message:{content:[{type:'tool_use',id:'q1',name:'AskUserQuestion',input:{questions:[{question:'Pick one',options:[{label:'A'}]}]}}]}}];
+ const fake={...watch,sessionState:()=>({entries})};
+ await f.e.watchSessions(fake);await f.e.watchSessions(fake);
+ const notices=f.sends.filter(s=>/waiting on a question/.test(s.text));assert.equal(notices.length,1,'told once per question');assert.deepEqual(read,[],'still only queued');
+ entries=[...entries,{type:'user',message:{content:'x'}},{type:'user',message:{content:'[delivery '+r.deliveryId+']'}}];
+ await f.e.watchSessions(fake);await new Promise(x=>setImmediate(x));assert.deepEqual(read,['mine']);
+});
