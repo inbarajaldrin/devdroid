@@ -159,14 +159,44 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
 // stops, since the extension and daemon must match; then the new folders take their places, the old OpenCLI is kept
 // as a backup and the receipt records the new pins and hashes. Browsers and the daemon start again on their next use.
 const ownDaemon = root => path.join(root, 'opencli', 'node_modules', '@jackwener', 'opencli', 'dist', 'src', 'daemon.js');
-async function stopOwnDaemon(root, execute = run) {
-  const { stdout } = await execute('ps', ['-ww', '-axo', 'pid=,command=']);
-  for (const line of stdout.split('\n')) {
-    const m = line.trim().match(/^(\d+)\s+(.+)$/);
-    if (m && m[2].includes(ownDaemon(root))) { try { process.kill(Number(m[1]), 'SIGTERM'); } catch {} }
+// Every OpenCLI on the machine shares the extension's one fixed port, so all must be the pinned version. Another
+// install (the person's own npm one) is found by its `opencli` on PATH; a global npm install is updated in the same
+// step after the person allows it in a window; anything else is named with the command that fixes it.
+async function otherInstalls(root, execute) {
+  let bins = [];
+  try { bins = (await execute('which', ['-a', 'opencli'])).stdout.split('\n').map(x => x.trim()).filter(Boolean); } catch { /* none on PATH */ }
+  const found = new Map();
+  for (const bin of bins) {
+    let dir; try { dir = path.dirname(fs.realpathSync(bin)); } catch { continue; }
+    while (!fs.existsSync(path.join(dir, 'package.json')) && dir !== path.dirname(dir)) dir = path.dirname(dir);
+    if (dir.startsWith(path.join(root, 'opencli') + path.sep) || found.has(dir)) continue;
+    try { const pkg = read(path.join(dir, 'package.json')); if (pkg.name === pins.opencli.package) found.set(dir, { dir, version: pkg.version }); } catch { /* not OpenCLI */ }
   }
-  for (let i = 0; i < 40; i++) { if (!await daemonStatus()) return; await new Promise(r => setTimeout(r, 250)); }
-  insist(!await daemonStatus(), 'DAEMON_RUNNING', 'An OpenCLI daemon still owns its port and is not sign-in\'s own; stop it, then run setup again');
+  return [...found.values()];
+}
+async function alignOthers(root, d) {
+  const stale = (await otherInstalls(root, d.execute)).filter(x => x.version !== pins.opencli.version);
+  const fix = `npm install -g ${pins.opencli.package}@${pins.opencli.version}`;
+  let npmRoot = ''; try { npmRoot = (await d.execute('npm', ['root', '-g'])).stdout.trim(); } catch { /* npm absent */ }
+  for (const x of stale) {
+    insist(npmRoot && x.dir.startsWith(npmRoot + path.sep), 'OPENCLI_OTHER_INSTALL', `Another OpenCLI ${x.version} at ${x.dir} shares the extension's fixed port; update it to ${pins.opencli.version}, then run setup again`);
+    const { approveOnScreen } = await import('./approval.mjs');
+    const answer = await (d.approve || approveOnScreen)('Sign-in: update OpenCLI', `Sign-in is moving to OpenCLI ${pins.opencli.version}. Your other OpenCLI (${x.dir}) is ${x.version}. Both use one fixed port, so they must match.\n\nAllow updating it now with:\n${fix}`);
+    insist(answer === 'allow', 'OPENCLI_OTHER_INSTALL', `Your OpenCLI at ${x.dir} is ${x.version}; run ${fix}, then setup again`);
+    await d.execute('npm', ['install', '-g', `${pins.opencli.package}@${pins.opencli.version}`, '--no-audit', '--no-fund'], { timeout: 300000 });
+  }
+  return stale.map(x => ({ path: x.dir, from: x.version, to: pins.opencli.version }));
+}
+// The daemon on the port stops only when it is out of date and runs from sign-in's own OpenCLI or one it just updated.
+async function stopStaleDaemon(root, execute = run, updated = []) {
+  const current = await daemonStatus();
+  if (!current || current.daemonVersion === pins.opencli.version) return;
+  let command = ''; try { command = (await execute('ps', ['-ww', '-o', 'command=', '-p', String(current.pid)])).stdout.trim(); } catch { /* gone */ }
+  const known = [path.join(root, 'opencli'), ...updated].some(dir => command.includes(dir));
+  insist(known, 'DAEMON_RUNNING', `An OpenCLI ${current.daemonVersion} daemon (${command.slice(0, 160) || 'pid ' + current.pid}) owns the extension's port; update or stop it, then run setup again`);
+  try { process.kill(current.pid, 'SIGTERM'); } catch { /* already gone */ }
+  for (let i = 0; i < 40; i++) { const now = await daemonStatus(); if (!now || now.daemonVersion === pins.opencli.version) return; await new Promise(r => setTimeout(r, 250)); }
+  insist(false, 'DAEMON_RUNNING', 'The old OpenCLI daemon did not stop; stop it, then run setup again');
 }
 async function closeLogins(accountsFile, root) {
   const { command, profilePid } = await import('../browser/ext-bridge.mjs');
@@ -195,8 +225,9 @@ async function movePins(d, receiptFile, accountsFile) {
       await d.extract(zip, extDir); fs.unlinkSync(zip);
       insist(read(path.join(extDir, 'manifest.json')).version === pins.extension.version, 'EXTENSION_VERSION', 'Wrong extension manifest version');
       patchExtension(extDir);
+      const aligned = await (d.alignOthers || alignOthers)(d.root, d);
       await (d.closeLogins || closeLogins)(accountsFile, d.root);
-      await (d.stopDaemon || stopOwnDaemon)(d.root, d.execute);
+      await (d.stopDaemon || stopStaleDaemon)(d.root, d.execute, aligned.map(x => x.path));
       const backup = path.join(d.root, `opencli-backup-${recorded.pins.opencli.version}-${Date.now()}`);
       if (fs.existsSync(path.join(d.root, 'opencli'))) fs.renameSync(path.join(d.root, 'opencli'), backup);
       fs.renameSync(cliDir, path.join(d.root, 'opencli'));
@@ -205,7 +236,7 @@ async function movePins(d, receiptFile, accountsFile) {
       const files = Object.fromEntries(Object.entries(recorded.files).filter(([k]) => !k.startsWith('opencli-extension/')));
       files.opencli = fileHashes(path.join(d.root, 'opencli')); files[extComponent] = fileHashes(target);
       atomicJSON(receiptFile, { ...recorded, pins, files });
-      return { from: { opencli: recorded.pins.opencli.version, extension: recorded.pins.extension.version }, to: { opencli: pins.opencli.version, extension: pins.extension.version }, backup };
+      return { from: { opencli: recorded.pins.opencli.version, extension: recorded.pins.extension.version }, to: { opencli: pins.opencli.version, extension: pins.extension.version }, backup, ...(aligned.length ? { alsoUpdated: aligned } : {}) };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }
