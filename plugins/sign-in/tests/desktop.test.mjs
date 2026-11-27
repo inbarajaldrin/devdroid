@@ -146,3 +146,9 @@ test('login browsers allow control connections only from Chrome\'s own inspector
   assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/p --remote-debugging-port=9'])), false);
   assert.equal(await liveViewReady('/tmp/p', ps(['1 Chrome --user-data-dir=/tmp/other --remote-allow-origins=devtools://devtools'])), false);
 });
+test('a desktop keyring prompt is detected so a stuck start can name it', async () => {
+  const { keyringPrompt } = await import('../browser/ext-bridge.mjs');
+  if (process.platform !== 'linux') { assert.equal(await keyringPrompt(async () => ({ stdout: '123\n' })), false, 'only Linux desktops have it'); return; }
+  assert.equal(await keyringPrompt(async (bin, args) => { assert.ok(args.includes('gcr-prompter')); return { stdout: '123\n' }; }), true);
+  assert.equal(await keyringPrompt(async () => { throw new Error('none'); }), false);
+});

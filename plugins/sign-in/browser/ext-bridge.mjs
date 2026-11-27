@@ -14,6 +14,11 @@ import { desktop as currentDesktop, raiseWindow, presentWindow, macRaise, WINDOW
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 
 // Login browsers adopt by exact profile; only positively owned processes may stop.
+// On a Linux desktop Chrome waits, without a window of its own, while the keyring's password prompt is open.
+export async function keyringPrompt(execute = run) {
+  if (process.platform !== 'linux') return false;
+  try { return (await execute('pgrep', ['-u', String(process.getuid?.() ?? ''), '-x', 'gcr-prompter'])).stdout.trim().length > 0; } catch { return false; }
+}
 export async function profilePid(profileDir, execute = run, expectedPort) {
   const { stdout } = await execute('ps', ['-ww', '-axo', 'pid=,command=']);
   for (const line of stdout.split('\n')) {
@@ -186,7 +191,7 @@ export async function up(name, b, dependencies = {}) {
     } catch (e) { pipe?.close(); throw e; } finally { fs.closeSync(output); }
   }
   let browser;
-  try { browser = await d.ready(() => d.probe(b.port)); } catch (e) { pipe?.close(); throw e; }
+  try { browser = await d.ready(() => d.probe(b.port)); } catch (e) { pipe?.close(); throw (await (d.keyringPrompt || keyringPrompt)()) ? new Refusal('KEYRING_PROMPT', 'Chrome is waiting for the desktop keyring: a password window for the login keyring is open on the screen. Unlock it there (or cancel it), then try again') : e; }
   if (typeof browser !== 'string') browser = undefined;
   const extension = fs.realpathSync(d.layer.extension);
   if (pipe) {
