@@ -1,0 +1,53 @@
+// Some sign-in pages refuse any browser that a tool can control (Google's "This browser or app may not be secure").
+// open --plain lets the person sign in through plain Google Chrome on the same profile instead: the login's own
+// browser closes, Chrome opens the profile with no control port, extension or debugging flags, the person signs in
+// and clicks Done, and Chrome closes cleanly so the sign-in is saved. The login's own browser then starts as usual
+// and the sign-in is checked and recorded exactly as after any hand-off.
+import { spawn } from 'node:child_process';
+import { insist, local, Refusal } from './core.mjs';
+
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function exited(pid, ms, sleep) { for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (!alive(pid)) return true; return !alive(pid); }
+
+export function plainArgs(profileDir, url) {
+  return [`--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', '--new-window', url];
+}
+
+export async function openPlain(file, name, a, site, d = {}) {
+  insist(local(a.machine), 'WRONG_MACHINE', 'Plain sign-in opens Chrome on the machine that holds the login; sign in to a login on this machine and carry it there instead');
+  const sleep = d.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  const { siteAt } = await import('./accounts.mjs');
+  const [key, s] = siteAt(a, site);
+  const deps = {
+    binary: async () => (await import('../browser/settings.mjs')).binary(),
+    stop: async () => (await import('../browser/ext-bridge.mjs')).command(file, 'bridge-down', name),
+    pid: async () => (await import('../browser/ext-bridge.mjs')).profilePid(a.bridge.profileDir),
+    launch: (bin, args) => { const c = spawn(bin, args, { detached: true, stdio: 'ignore' }); c.unref(); return c.pid; },
+    raise: async pid => { if (process.platform === 'darwin') await (await import('../browser/desktop.mjs')).macRaise({ pid, title: '' }); },
+    ask: async (title, message) => (await import('./approval.mjs')).doneOnScreen(title, message),
+    check: async () => (await import('../scripts/sign-in.mjs')).main(['--accounts', file, 'check', name, '--site', key]),
+    enroll: async () => (await import('./sign-in.mjs')).enroll(file, name, key),
+    ...d,
+  };
+  // Any sign-in already waiting in the login's own browser gives way first.
+  try { const { cancelHandoff, signInFile } = await import('./sign-in.mjs'); const { read } = await import('./core.mjs'); const f = signInFile(file, name, a, key), st = read(f); if (['opening', 'waiting-for-user'].includes(st.status)) await cancelHandoff(f, st, a); } catch { /* no hand-off waiting */ }
+  if (await deps.pid()) await deps.stop();
+  insist(!await deps.pid(), 'BRIDGE_RUNNING', 'The login browser is still open for other work; finish it and try again');
+  const pid = deps.launch(await deps.binary(), plainArgs(a.bridge.profileDir, s.signInUrl));
+  insist(pid, 'PLAIN_CHROME_FAILED', 'Google Chrome did not start');
+  await sleep(1500); await deps.raise(pid).catch(() => {});
+  const host = new URL(s.signInUrl).hostname.replace(/^www\./, '');
+  let answer;
+  try { answer = await deps.ask(`Sign in: ${host}`, `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nWhen you are signed in, click Done. The window closes by itself and the sign-in is kept.`); }
+  finally {
+    // A clean close writes the new sign-in to the profile; the window is never left running unattended.
+    if (alive(pid)) { try { process.kill(pid, 'SIGTERM'); } catch {} }
+    if (!await exited(pid, 20000, sleep)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+  }
+  if (answer !== 'done') return { account: name, site: key, status: answer === 'no-answer' ? 'no-answer' : 'cancelled', method: 'plain-chrome' };
+  let checked;
+  try { checked = await deps.check(); } catch (e) { return { account: name, site: key, status: 'not-signed-in', method: 'plain-chrome', code: e.code || 'CHECK_FAILED', note: 'Signing in did not finish in that window; open --plain again' }; }
+  if (checked?.status !== 'signed-in') return { account: name, site: key, status: 'not-signed-in', method: 'plain-chrome', note: 'Signing in did not finish in that window; open --plain again' };
+  const identity = await deps.enroll().catch(() => null);
+  return { account: name, site: key, status: 'completed', method: 'plain-chrome', ...(identity?.expected ? { recorded: identity.expected } : {}) };
+}

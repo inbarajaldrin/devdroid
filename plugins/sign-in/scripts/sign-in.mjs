@@ -18,7 +18,8 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   migrate --registry FILE [--identities FILE] [--sites-from FILE] [--private-machine]
   list | overview | bridge-up-all
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
-    open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only] [--notify NAME_OR_ID]
+    open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only] [--notify NAME_OR_ID] [--plain]
+    open --plain: sign in through plain Chrome on the login's profile, for sites that refuse a controlled browser (Google)
   bridge|show|wake|bridge-down ACCOUNT
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
@@ -61,7 +62,7 @@ export function parse(argv){
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
-    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
+    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],download:[1,['site','session','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
@@ -69,7 +70,7 @@ export function parse(argv){
   };
   insist(definitions[cmd],'USAGE',HELP);const [count,allowed]=definitions[cmd],values=[],options={};let rest=[];
   while(args.length){const item=args.shift();if(item==='--'){insist(cmd==='drive'||cmd==='google','USAGE','Only drive and google read take trailing arguments');rest=args.splice(0);break;}
-    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
+    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
   insist(count===-1?values.length<=1:values.length===count,'USAGE',HELP);
@@ -137,6 +138,7 @@ async function dispatch(argv){
   }
   if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
   if(cmd==='check'||cmd==='observe')return check(file,name,a,o.site,{observe:cmd==='observe'});
+  if(cmd==='open'&&o.plain)return (await import('../lib/plain.mjs')).openPlain(file,name,a,o.site);
   if(cmd==='open')return open(file,name,a,o.site,o);
   if(cmd==='bridge')return bridge(file,name,a);
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
@@ -212,6 +214,8 @@ export async function main(argv,dependencies={}){
   if(cmd==='grant'&&o.via)insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Only the person grants standing permission');
   if(cmd==='grant'&&!(process.stdin.isTTY&&process.stdout.isTTY))(await import('../lib/approval.mjs')).canAskOnScreen();
   if(cmd==='open'&&o.device==='phone')return dispatch(argv);
+  // Plain sign-in closes the login's own browser and runs Chrome without it, so it never holds that browser open.
+  if(cmd==='open'&&o.plain)return dispatch(argv);
   return (dependencies.withBridge||withBridge)(file,name,a,cmd==='google'?`google-${route}`:cmd,()=>dispatch(argv));
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).then(data=>console.log(JSON.stringify({ok:true,data:process.argv.includes('--on-holder')?{holdingMachine:machineId(),result:data}:data},null,2))).catch(e=>{console.error(JSON.stringify({ok:false,code:e.code||'SIGN_IN_FAILED',error:safeMessage(e.message),...(e.detail?{detail:e.detail}:{})},null,2));process.exitCode=1;});

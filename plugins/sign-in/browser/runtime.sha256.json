@@ -18,7 +18,7 @@
   "browser/settings.mjs": "ff48a1ee01338d2612f009a33b26444369fbc3809574b81c8f0ca9fd2d85af3e",
   "browser/versions.json": "b77fc24a56de51b4c4c744aa7580f8355ec4e3a4d176874466ae84ad7b4f8d14",
   "lib/accounts.mjs": "4c214a7b0f2f1adc734b3fe9ca4ff51a406d564f66aae9ad14f2fddb15ffa553",
-  "lib/approval.mjs": "3c36774c258a02a09a2c593eaaa393d1e543a2c84494c29a75f918f62f11da70",
+  "lib/approval.mjs": "83976c4678c494dc4fbb84db5390842974616258a3ed1475b3489496bab97f6f",
   "lib/bridge-lifecycle.mjs": "99424be21ba72d3b9b0955f64c4d422d0e339c82b2576cfc3fe801f590247c7b",
   "lib/carry.mjs": "bc77d2496af231108a7c8a87437ee3bd4f628645a5e5ef3e347606d61d171b86",
   "lib/core.mjs": "8af744651f29ae480bb076290090a4b1d0e2a1f2729aa5bc0b756a22e1d79a7e",
@@ -29,6 +29,7 @@
   "lib/human-lease.mjs": "16dab8819704eb81ab211083254d9e72ac6e184b6206590fc1c9b925a7d39319",
   "lib/migrate.mjs": "da18c4663abee9770efc832b33307e4af7e308f2f4ff72b93e34480f47ce1023",
   "lib/notifications.mjs": "c51147fc0336fec02faf6a43e7f32de70fe9ffc2dd2fef9a1a366fedd59c976e",
+  "lib/plain.mjs": "76abe8e639cf9e53d46cfb5f7e8b375962ea5935ecb269f5b0937916deab0db2",
   "lib/rulings.mjs": "6df8cf4df6d9f8258a7204f39ac2be93f4ad80481fe77c177ea0852048d08014",
   "lib/setup.mjs": "2355a66e397b01f91b8fcf49e435e49c1887148c59a9215010469b48c7ac9941",
   "lib/sign-in.mjs": "c72626c03c4114d63c71cf59fd51b1b5d93db9af68326dbb6b4a2b89e6c5fc56",
@@ -37,9 +38,9 @@
   "scripts/keeper.mjs": "78d30c6fb3b9f10ae9f7fb1f66c1291a3a7fde67d243e276740b70c5b27be603",
   "scripts/mutation-check.mjs": "c86c810c6fefe755a1884580185aa5cfb191e7cf811fa1f239a52c5da82b98c3",
   "scripts/runtime-check.mjs": "a76715a8a6c05321493a9ba400a6f8417d2445078cb6a3645e24c15e7e626c24",
-  "scripts/sign-in.mjs": "c95b6de75ffc1d48d068b7046bb90b0eaf598d74f045b5c6f34a7e9c8d1568f5",
+  "scripts/sign-in.mjs": "e04d7e7bebf13f4be04d38b0fde8d274619549166be9fffc69d8d265ef6aa579",
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
-  "skills/sign-in/SKILL.md": "172ca718afe4a66945e8fc1a08ff56a8d2be837e979893a5169c2754977834cf",
+  "skills/sign-in/SKILL.md": "465f34384ba9ed56ac5adb83d733a11a11d356016d89005c45b007a03016821b",
   "skills/sign-in/references/google.md": "7aa2bbd43c8c6589fa82a90bc9feffa4c8e79cd553b3da5616400a3819baf8e2",
   "skills/sign-in/references/operations.md": "3c2ec8768e6db1115e926f0bfa6ae1b9580e5f1bf570713f0a6875f2902f715b"
 }
