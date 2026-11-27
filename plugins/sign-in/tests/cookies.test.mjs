@@ -50,3 +50,7 @@ test('whoami adapters are matched by domain from OpenCLI\'s manifest',async t=>{
   assert.equal(adapterFor('https://m.tube.test/watch',file),'tube');assert.equal(adapterFor('https://other.test/',file),null);
   assert.deepEqual(reading([{logged_in:true,name:'A'}]),{loggedIn:true});assert.deepEqual(reading({ok:true,data:{logged_in:true,site:'tube'}}),{loggedIn:true});assert.equal(reading({}),null);
 });
+test('analytics, advertising and bot-check cookies that appear while signing in are never learned as the sign-in',()=>{
+  const after=['__gads','__gpi','__eoi','FCNEC','_ga_X1','cf_clearance','gc_signed_in'].map(name=>({host:'.example.test',name,expires:now+400*DAY}));
+  assert.deepEqual(learn([],after,now).map(c=>c.name),['gc_signed_in']);
+});

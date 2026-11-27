@@ -42,10 +42,14 @@ export async function liveCookies(port, origin, cdp) {
   const { cookies = [] } = await cdp(port, send => send('Storage.getCookies'));
   return cookies.filter(c => onSite(c.domain, domain)).map(c => ({ host: c.domain, name: c.name, expires: c.session || c.expires <= 0 ? 0 : c.expires * 1000 }));
 }
+// Analytics, advertising and bot-check cookies come and go on their own while a page is open, so they are never
+// taken for a sign-in. This is a fixed list of tracker names, not of sites.
+const TRACKER = /^(?:_ga|_gid|_gat|_gcl|__gads|__gpi|__eoi|FCNEC|FCCDCF|_fbp|_fbc|_clck|_clsk|_hj|optimizely|_biz|ajs_|mp_|amplitude|__utm|IDE$|NID$|1P_JAR|_uet|_pin|_tt|li_|bcookie|bscookie|__cf_bm|cf_clearance|_cfuvid|aws-waf-token|_dc_gtm|__hs|hubspot|intercom-|_rdt|_scid|ph_phc_)/i;
+export const isTracker = name => TRACKER.test(String(name));
 // The sign-in cookies: names present after signing in that were not there before, persistent for at least a day.
 export function learn(before, after, now = Date.now()) {
   const had = new Set(before.map(key)), seen = new Set(), out = [];
-  for (const c of after) if (!had.has(key(c)) && c.expires > now + DAY && !seen.has(key(c))) { seen.add(key(c)); out.push({ host: String(c.host).replace(/^\./, ''), name: c.name }); }
+  for (const c of after) if (!had.has(key(c)) && !isTracker(c.name) && c.expires > now + DAY && !seen.has(key(c))) { seen.add(key(c)); out.push({ host: String(c.host).replace(/^\./, ''), name: c.name }); }
   return out.sort((a, b) => key(a).localeCompare(key(b))).slice(0, 24);
 }
 // 'present' when every learned cookie is there and unexpired, 'missing' when any is not, null when nothing is learned.
