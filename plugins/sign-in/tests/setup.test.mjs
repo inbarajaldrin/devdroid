@@ -50,8 +50,8 @@ test('setup uses the installed Google Chrome and explains how to install it when
   assert.ok(!f.calls.some(c=>c.url?.includes('chrome')),'no browser download');
   assert.equal(fs.existsSync(path.join(f.root,'chrome')),false);
   const g=layer(t),empty=path.join(g.dir,'no-chrome');fs.mkdirSync(empty);
-  const before={PATH:process.env.PATH,SIGN_IN_CHROME:process.env.SIGN_IN_CHROME};process.env.PATH=empty;delete process.env.SIGN_IN_CHROME;
-  try{await assert.rejects(setup(g.file,g.source,{...g.deps,chrome:null}),e=>e.code==='CHROME_MISSING'&&/Install/.test(e.message));}finally{process.env.PATH=before.PATH;if(before.SIGN_IN_CHROME)process.env.SIGN_IN_CHROME=before.SIGN_IN_CHROME;}
+  // A machine with no Chrome anywhere sign-in looks (searched as on Linux, so a Chrome installed on the test machine never counts).
+  await assert.rejects(setup(g.file,g.source,{...g.deps,chrome:null,chromeSearch:{system:'linux',env:{PATH:empty},home:empty}}),e=>e.code==='CHROME_MISSING'&&/Install/.test(e.message));
   assert.equal(fs.existsSync(path.join(g.root,'install.json')),false);
 });
 test('Chrome is found where each system installs it',()=>{

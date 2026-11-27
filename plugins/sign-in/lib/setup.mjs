@@ -84,7 +84,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, focusRule: desktopFocus, ...dependencies };
   insist(Number(process.versions.node.split('.')[0]) >= 22, 'NODE_VERSION', 'Node 22 or newer is required');
   verifyRuntime(); dependencyLock();
-  const chrome = d.chrome || binary();
+  const chrome = d.chrome || binary(d.chromeSearch);
   // Validate every supplied input before staging or installing anything.
   const imported = accountsFrom ? validate(read(path.resolve(accountsFrom))) : null;
   insist(!imported||!Object.keys(imported.rulings||{}).length&&Object.values(imported.accounts).every(a=>!a.google&&!a.permissions.length),'SETUP_AUTHORIZATION_IMPORT','Setup cannot import authorization, grants, Production attestations or rulings; use human steps');

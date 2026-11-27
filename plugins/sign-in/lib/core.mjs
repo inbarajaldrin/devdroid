@@ -90,7 +90,9 @@ export function webURL(value) {
 export const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 export const hostKey = host => host.toLowerCase().replace(/\.local$/, '');
 export function processStart(pid) {
-  try { return execFileSync('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8' }).trim() || null; } catch { return null; }
+  // By its fixed system path, so a process's identity never depends on PATH (macOS and Linux both have /bin/ps).
+  const ps = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
+  try { return execFileSync(ps, ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8' }).trim() || null; } catch { return null; }
 }
 let stableId;
 export function machineId() {
