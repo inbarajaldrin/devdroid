@@ -413,3 +413,13 @@ test('the engine ticks a message read when its agent takes it in, and tells the 
  entries=[...entries,{type:'user',message:{content:'x'}},{type:'user',message:{content:'[delivery '+r.deliveryId+']'}}];
  await f.e.watchSessions(fake);await new Promise(x=>setImmediate(x));assert.deepEqual(read,['mine']);
 });
+test('a failed message can be closed too, and a message that went out later only leaves its held copy to remove',async t=>{
+ const f=fixture(t),file=name=>{const p=path.join(f.directory,name+'.json');fs.writeFileSync(p,'{}');return p;};
+ f.e.state.failures.failed1={id:'failed1',status:'failed',notice:'sent',file:file('failed1')};
+ f.e.state.failures.sent1={id:'sent1',status:'sent',notice:'sent',file:file('sent1')};
+ f.e.state.failures.done1={id:'done1',status:'discarded',file:file('done1')};f.e.save();
+ await f.e.request({cmd:'failure-discard',id:'failed1',reason:'stale, handled another way'});
+ assert.equal(f.e.state.failures.failed1.status,'discarded');assert.equal(fs.existsSync(f.e.state.failures.failed1.file),false);
+ const r=await f.e.request({cmd:'failure-discard',id:'sent1'});assert.equal(r.cleaned,'sent1');assert.equal(f.e.state.failures.sent1.status,'sent');assert.equal(fs.existsSync(f.e.state.failures.sent1.file),false);
+ await assert.rejects(f.e.request({cmd:'failure-discard',id:'done1',reason:'again, twice over'}),{code:'FAILURE_NOT_HELD'});
+});

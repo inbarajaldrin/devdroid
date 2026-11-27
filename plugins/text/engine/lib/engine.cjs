@@ -372,7 +372,9 @@ class Engine {
       case 'failure-discard': {
         // Whoever handled a held message another way closes it, with the reason kept.
         const failure = this.state.failures[req.id];
-        insist(failure?.status === 'held', 'FAILURE_NOT_HELD', 'Only a held message can be discarded');
+        // A failed message is closed the same way; one that went out later only leaves its held copy behind.
+        insist(['held','failed','sent'].includes(failure?.status), 'FAILURE_NOT_HELD', 'Only a held or failed message can be discarded');
+        if (failure.status === 'sent') { fs.rmSync(failure.file,{force:true}); return { ok: true, cleaned: req.id, note: 'already sent; its leftover copy was removed' }; }
         insist(typeof req.reason === 'string' && req.reason.trim().length >= 8, 'REASON_REQUIRED', 'Say why the held message is no longer needed');
         failure.status = 'discarded'; failure.discardReason = req.reason.trim(); this.save(); fs.rmSync(failure.file,{force:true});
         return { ok: true, discarded: req.id };
