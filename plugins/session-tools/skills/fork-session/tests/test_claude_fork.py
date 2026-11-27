@@ -56,6 +56,43 @@ class ClaudeForkTests(unittest.TestCase):
         self.assertTrue(result["stats"]["chain_reached_root"])
         return result, output
 
+    def parallel_calls(self):
+        """Two tool calls in one reply, as Claude writes them: call B chained after call A, and each
+        result hung off its own call, so result A sits on a side branch (parallel subagents)."""
+        use = lambda tid: [{"type": "tool_use", "id": tid, "name": "Agent", "input": {}}]
+        result = lambda tid: [{"type": "tool_result", "tool_use_id": tid, "content": "done"}]
+        self.records += [self.message("call-a", "active-answer", blocks=use("A")),
+                         self.message("call-b", "call-a", blocks=use("B")),
+                         self.message("result-a", "call-a", "user", result("A")),
+                         {"type": "attachment", "uuid": "hook-a", "parentUuid": "result-a", "sessionId": "original"},
+                         self.message("result-b", "call-b", "user", result("B")),
+                         self.message("after", "result-b")]
+        self.save()
+
+    def test_parallel_tool_results_on_side_branches_are_kept(self):
+        self.parallel_calls()
+        result, records = self.fork()
+        uuids = [r.get("uuid") for r in records]
+        for uid in ("call-a", "call-b", "result-a", "hook-a", "result-b", "after"):
+            self.assertIn(uid, uuids)
+        self.assertNotIn("dead-user", uuids)                 # an abandoned arm still is not
+        self.assertEqual(result["stats"]["parallel_result_records"], 2)
+
+    def test_a_cut_between_parallel_calls_is_still_refused(self):
+        self.parallel_calls()
+        with self.assertRaises(ValueError):                  # call A's result comes after the cut
+            claude.fork_session(self.source, cut_uuid="call-b")
+
+    def test_subagent_transcripts_travel_with_the_fork(self):
+        sub = self.project / "original" / "subagents"
+        sub.mkdir(parents=True)
+        (sub / "agent-a1.jsonl").write_text("{}\n")
+        (sub / "agent-a1.meta.json").write_text('{"worktreePath": "/w/.claude/worktrees/agent-a1"}')
+        result, _ = self.fork()
+        copied = self.project / result["id"] / "subagents"
+        self.assertEqual(sorted(p.name for p in copied.iterdir()), ["agent-a1.jsonl", "agent-a1.meta.json"])
+        self.assertTrue((sub / "agent-a1.jsonl").exists())   # the original keeps its own
+
     def test_midpoint_by_uuid(self):
         result, records = self.fork(cut_uuid="answer")
         self.assertEqual([r["uuid"] for r in records], ["root", "answer"])

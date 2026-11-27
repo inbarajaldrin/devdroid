@@ -64,10 +64,17 @@ preserving that arm, including abandoned history, and excluding sibling arms.
 Line cuts are 1-based and inclusive; the last UUID at or before that line is the
 leaf. Choose a completed assistant reply. A dangling tool call is refused;
 select its completed result/reply instead. Cuts never silently include later turns.
+When one reply made several tool calls (parallel subagents, say), Claude hangs each
+result off its own call, beside the chain; those results are kept
+(`parallel_result_records` in the checks). A cut between such calls is refused.
 
 Backups finish before any fork write, under `~/.devdroid/fork-session/backups/`.
 The helper clones available project/subagent, session-env, tasks and file-history
 sidecars; backup paths include each sidecar's parent kind to avoid collisions.
+The fork gets its own copy of the subagent transcripts, so it continues the
+original's subagents with SendMessage, memory included, and the original's copies
+stay as they were. A subagent that ran in a git worktree keeps working in that
+same worktree from both sessions: tell the user before both continue it.
 It rewrites session IDs in the new transcript, repairs known messageId/parent
 corruption, and prints the new ID, JSONL path, checks and exact resume command:
 

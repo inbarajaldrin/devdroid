@@ -55,6 +55,7 @@ $M start <id>                                 # reopen an away session in the ba
 $M check <id>                                 # prove it loads there (one model call)
 $M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...]  # bring it home
 $M routes <id>                                # point its WhatsApp chats at where it runs now
+$M worktrees <id> [--bring]                   # where its worktree subagents can resume; --bring repairs a past move
 $M status                                     # every moved session and where it is
 ```
 
@@ -121,6 +122,21 @@ with the user:
   `back --leaving` for the host it leaves) refuses while one is still running and not accepted down.
   What was left running is in the record (`left_running_here`, `left_running_on_<host>`). A service
   started some other way (a script that starts a container) is not seen; ask about it.
+
+- **Subagents** travel with the session: their transcripts (`<session>/subagents/`) go out and come
+  back, and the moved session continues them with SendMessage as before, memory included (tested
+  2026-11-27 to inspiron and back). One that ran in a git worktree (`isolation: worktree`) can be
+  resumed only where its worktree is. `plan` lists them in `subagent_worktrees`, and counts work done
+  inside subagents as the session's own. A worktree travels when its repo does (the workspace or a
+  `--carry` folder): through git (its commit pushed, `git worktree add` at the same place in the
+  repo there, then its edits and untracked files like the workspace's), never copied, and its
+  `.meta.json` is pointed at the folder there. `back` brings it home the same way; `subagent_worktrees`
+  in each result says what happened. A worktree whose repo does not travel stays here, and that
+  subagent cannot be resumed there; say so. A subagent still running when the session stops is
+  stopped with it.
+- Sessions moved before 2026-11-27 left their worktrees on the host: `worktrees <id>` shows where each
+  is, and `worktrees <id> --bring` (a session that is home) brings them here. It adds worktree folders
+  to that repo, so ask first.
 
 Put the decision for each session in one table for the user, then move them.
 

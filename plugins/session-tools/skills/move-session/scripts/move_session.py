@@ -360,9 +360,10 @@ def carry_crons(record, host=None, records=None):
     return len(carry["attachment"]["tasks"])
 
 
-def tool_uses(records):
+def tool_uses(records, sidechains=False):
+    """(tool name, input) for each tool call; a subagent's own transcript is all sidechain records."""
     for record in records:
-        if record.get("isSidechain"):
+        if record.get("isSidechain") and not sidechains:
             continue
         for block in (record.get("message") or {}).get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use":
@@ -567,8 +568,10 @@ def at(host, argv, check=False, input=None, timeout=300):
 
 def is_repo(root, host=None):
     """Whether root is the top of a git checkout here or on a host."""
-    code, out, _ = at(host, ["git", "-C", root, "rev-parse", "--show-toplevel"])
-    return code == 0 and os.path.normpath(out.strip()) == os.path.normpath(root)
+    # An empty prefix means root is the top of its checkout, whatever symlinks the path goes through
+    # (macOS /var is /private/var); comparing paths as text missed those.
+    code, out, _ = at(host, ["git", "-C", root, "rev-parse", "--show-prefix"])
+    return code == 0 and out.strip() == ""
 
 
 def git(root, host, *args, check=True):
@@ -622,7 +625,8 @@ def git_sync(src, dst, name, trip, backup_dir):
                             encoding="utf-8")
     source = "{}:{}/".format(src_host, src_root) if src_host else src_root + "/"
     target = "{}:{}/".format(dst_host, dst_root) if dst_host else dst_root + "/"
-    result["files"] = rsync("--backup", backup_dir, *excludes(), "--exclude=/.git/",
+    # /.git without a slash: in a worktree .git is a file naming this machine's repo, never copied.
+    result["files"] = rsync("--backup", backup_dir, *excludes(), "--exclude=/.git",
                             "--exclude-from=" + str(exclude_file), source, target)
     return result
 
@@ -718,7 +722,11 @@ def plan(source):
     sid, cwd = path.stem, first_cwd(records)
     writes, reads, mac_only, commands = set(), set(), [], []
     shell = 0
-    for name, args in tool_uses(records):
+    # A session's own work often ran in its subagents, whose tool calls are in their own transcripts.
+    worked = list(tool_uses(records))
+    for transcript in sorted((path.parent / sid / "subagents").glob("agent-*.jsonl")):
+        worked += tool_uses(read_records(transcript), sidechains=True)
+    for name, args in worked:
         shell += name == "Bash"
         if name == "Bash":
             commands.append(args.get("command") or "")
@@ -737,8 +745,10 @@ def plan(source):
     # workspace edits, except those that ran on another machine over ssh; the deciding agent weighs it.
     remote = ssh_work(commands)
     local_shell, shell_elsewhere = local_shell_places([c for c in commands if not SSH_TARGET.search(c)], base)
+    worktree_agents = subagent_worktrees(path.parent / sid / "subagents")
     wrote = any(inside(w, base) for w in writes)
-    workspace = base if wrote or local_shell else None
+    in_worktree = any(inside(wt, base) and os.path.isdir(wt) for _, _, wt in worktree_agents)
+    workspace = base if wrote or local_shell or in_worktree else None
     clusters = write_clusters(writes, base)
     for folder, n in shell_elsewhere.items():  # folders it ran commands in count as places it worked too
         hit = next((c for c in clusters if c["folder"] == folder), None)
@@ -760,7 +770,8 @@ def plan(source):
     elif clusters and sum(c["writes"] for c in clusters) > sum(1 for w in writes if inside(w, base)):
         proposal["why"] = "more files were written outside {} than inside it".format(base)
     report = {
-        "suggestion_reason": ("file edits inside" if wrote else "{} shell commands ran here".format(local_shell)
+        "suggestion_reason": ("file edits inside" if wrote else "subagents worked in worktrees of it" if in_worktree
+                              else "{} shell commands ran here".format(local_shell)
                               if local_shell else "no edits here; shell work ran over ssh" if shell
                               else "no edits or shell commands"),
         "shell_commands": shell,
@@ -774,6 +785,12 @@ def plan(source):
         "mac_only": sorted(set(mac_only)),
         "host_services": host_services(records),
         "suggested_workspace": workspace,
+        # Subagent transcripts travel with the session. One that ran in a worktree resumes only where its
+        # worktree is: it travels when its repo does (the workspace or a --carry folder).
+        "subagents": len(list((path.parent / sid / "subagents").glob("agent-*.jsonl"))),
+        "subagent_worktrees": [{"agent": agent, "worktree": wt, "exists": os.path.isdir(wt),
+                                "travels_with_workspace": bool(workspace) and inside(wt, workspace)}
+                               for _, agent, wt in worktree_agents],
         "ssh_work": {h: dict(v, folders=dict(sorted(v["folders"].items(), key=lambda kv: -kv[1])[:5]))
                      for h, v in sorted(remote.items(), key=lambda kv: -kv[1]["commands"])[:5]},
         "write_clusters": clusters[:10],
@@ -1031,6 +1048,151 @@ def fetch_folder(host, remote_root, local_root, trip, backup_dir):
     return rsync("--backup", backup_dir, *excludes(), "{}:{}/".format(host, remote_root), local_root + "/"), None
 
 
+# ---------- subagent worktrees ----------
+# A subagent started with `isolation: worktree` works in a git worktree (usually <repo>/.claude/worktrees/
+# agent-<id>), named by its .meta.json. Claude cannot resume it without that folder ("its worktree no
+# longer exists"), and copying a worktree breaks it (.git/worktrees names this machine's paths), so it
+# travels through git: its commit pushed, `git worktree add` there, then the usual git_sync.
+
+WORKTREE_KEYS = ("worktreePath", "inheritedWorktreePath")
+
+
+def subagent_worktrees(subagents_dir):
+    """[(meta path, agent id, worktree path)] for this session's subagents that ran in a worktree."""
+    found = []
+    for meta in sorted(Path(subagents_dir).glob("agent-*.meta.json")):
+        try:
+            data = json.loads(meta.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("worktreePath"):
+            found.append((meta, meta.name[len("agent-"):-len(".meta.json")], data["worktreePath"]))
+    return found
+
+
+def map_path(path, pairs):
+    """path rewritten by the longest matching (from, to) folder prefix, or None when none matches."""
+    for src, dst in sorted(pairs, key=lambda pair: -len(pair[0])):
+        if path == src or path.startswith(src + "/"):
+            return dst + path[len(src):]
+    return None
+
+
+def ensure_worktree(host, repo, worktree, branch, commit):
+    """A worktree of repo at this path, on branch (made from commit when the branch is not there yet),
+    here or on a host. Returns what happened."""
+    if is_repo(worktree, host):
+        return "there"
+    git(repo, host, "worktree", "prune", check=False)
+    code, out, _ = at(host, ["sh", "-c", 'test -d "$1" && ls -A "$1" | head -1', "_", worktree])
+    if out.strip():
+        return "not made: {} is in the way".format(worktree)
+    if branch and branch != "HEAD":
+        has = git(repo, host, "show-ref", "--verify", "--quiet", "refs/heads/" + branch, check=False)[0] == 0
+        args = ["worktree", "add", worktree, branch] if has else ["worktree", "add", "-b", branch, worktree, commit]
+    else:
+        args = ["worktree", "add", "--detach", worktree, commit]
+    code, _, err = git(repo, host, *args, check=False)
+    if code and branch and branch != "HEAD":  # the branch is checked out elsewhere there: work detached
+        code, _, err = git(repo, host, "worktree", "add", "--detach", worktree, commit, check=False)
+    return "made" if code == 0 else "not made: " + err.strip()[-200:]
+
+
+def carry_worktrees(subagents_dir, pairs, src_host, dst_host, name, trip, backup_dir):
+    """Every subagent worktree of the session from one side to the other: (report, meta mapping).
+    pairs maps folders on the source side to the other side (workspace and carried folders)."""
+    report, mapping = {}, []
+    for _, agent, src_wt in subagent_worktrees(subagents_dir):
+        if not is_repo(src_wt, src_host):
+            continue  # removed (Claude removes a worktree left without changes): nothing to carry
+        common = git(src_wt, src_host, "rev-parse", "--path-format=absolute", "--git-common-dir")[1].strip()
+        src_repo = str(Path(common).parent)
+        dst_repo, dst_wt = map_path(src_repo, pairs), map_path(src_wt, pairs)
+        if not dst_repo or not dst_wt or not is_repo(dst_repo, dst_host):
+            report[agent] = "stays: its repo {} did not travel".format(src_repo)
+            continue
+        branch = git(src_wt, src_host, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
+        commit = git(src_wt, src_host, "rev-parse", "HEAD")[1].strip()
+        ref = "+HEAD:refs/remotes/{}/worktree-{}".format(name, agent)
+        if dst_host:  # out: its commit into the host's repo, under a remote-tracking ref
+            git(src_wt, None, "push", "--quiet", "{}:{}".format(dst_host, dst_repo), ref)
+        else:         # back: fetched into ours
+            git(dst_repo, None, "fetch", "--quiet", "{}:{}".format(src_host, src_wt), ref)
+        made = ensure_worktree(dst_host, dst_repo, dst_wt, branch, commit)
+        if made.startswith("not made"):
+            report[agent] = made
+            continue
+        synced = git_sync((src_host, src_wt), (dst_host, dst_wt), name, trip, backup_dir + "-" + agent)
+        report[agent] = dict(synced, files=len(synced["files"]), worktree=made)
+        mapping.append((src_wt, dst_wt))
+    return report, mapping
+
+
+REMAP_METAS_PY = r"""
+import glob, json, sys
+mapping, changed = json.load(sys.stdin), 0
+def fix(v):
+    for src, dst in sorted(mapping, key=lambda p: -len(p[0])):
+        if v == src or v.startswith(src + "/"):
+            return dst + v[len(src):]
+    return v
+for path in glob.glob(sys.argv[1] + "/agent-*.meta.json"):
+    data = json.load(open(path))
+    fixed = dict(data, **{k: fix(data[k]) for k in ("worktreePath", "inheritedWorktreePath") if data.get(k)})
+    if fixed != data:
+        json.dump(fixed, open(path, "w"))
+        changed += 1
+print(changed)
+"""
+
+
+def remap_metas(subagents_dir, mapping, host=None):
+    """Point the subagents' .meta.json worktree paths at the other side's folders (here or on a host)."""
+    if not mapping:
+        return 0
+    if host:
+        out = ssh(host, "python3 -c {} {}".format(shlex.quote(REMAP_METAS_PY), shlex.quote(str(subagents_dir))),
+                  input=json.dumps(mapping), check=False)
+        return int(out.strip() or 0) if out.strip().isdigit() else 0
+    changed = 0
+    for meta in Path(subagents_dir).glob("agent-*.meta.json"):
+        data = json.loads(meta.read_text(encoding="utf-8"))
+        fixed = dict(data, **{k: map_path(data[k], mapping) or data[k] for k in WORKTREE_KEYS if data.get(k)})
+        if fixed != data:
+            meta.write_text(json.dumps(fixed), encoding="utf-8")
+            changed += 1
+    return changed
+
+
+def worktrees(source, bring=False):
+    """Where each worktree subagent of a session can be resumed. With bring, for a session that is home,
+    the worktrees still on the host it came back from (moves before worktrees travelled) are brought
+    here and their metas pointed here."""
+    path = source_path(source)
+    sid, record = path.stem, load_record(path.stem)
+    subagents = path.parent / sid / "subagents"
+    host = record["host"] if record else None
+    pairs = []
+    if record:
+        pairs = ([(record["workspace"]["remote"], record["workspace"]["local"])] if record["workspace"] else []) + \
+            [(c["remote"], c["local"]) for c in record.get("carried") or []]
+    rows = []
+    for _, agent, wt in subagent_worktrees(subagents):
+        here_path = map_path(wt, pairs) or wt
+        rows.append({"agent": agent, "worktree": wt, "here": is_repo(here_path),
+                     "on_" + host if host else "elsewhere": bool(host) and is_repo(wt, host)})
+    report = {"id": sid, "host": host, "state": record and record["state"], "subagent_worktrees": rows}
+    if bring:
+        if not record or record["state"] != "home":
+            raise Refused("bring is for a session that is home; an away one brings them with back")
+        trip = LEDGER / sid / ("worktrees-" + stamp())
+        trip.mkdir(parents=True)
+        report["brought"], mapping = carry_worktrees(subagents, pairs, host, None, host, trip,
+                                                     "--backup-dir=" + str(trip / "replaced" / "worktree"))
+        report["metas_remapped"] = remap_metas(subagents, mapping)
+    return report
+
+
 def carry_pairs(carry, home):
     """--carry LOCAL[:REMOTE] values as [{"local", "remote"}]. Without a remote folder it lands at the same
     place under the host's home (or ~/moved-sessions/<name> when it is not under this home)."""
@@ -1160,6 +1322,13 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
             dst = sidecar_at(home, kind, sid, dst)
             sent[kind] = len(rsync("--mkpath", "--backup", backup(kind), str(src) + "/",
                                    "{}:{}/".format(host, dst)))
+    pairs = ([(local_root, remote_root)] if local_root else []) + [(c["local"], c["remote"]) for c in carried]
+    local_subagents = path.parent / sid / "subagents"
+    if subagent_worktrees(local_subagents):
+        report, mapping = carry_worktrees(local_subagents, pairs, None, host, text_host(), trip,
+                                          backup("worktree"))
+        sent["subagent_worktrees"] = report
+        remap_metas(Path(remote_project) / sid / "subagents", mapping, host)
     staged = trip / (sid + ".jsonl")
     record["name"], outgoing = carry_name(remap(records, cwd, remote_cwd), sid, name_before)
     staged.write_text(dump(outgoing), encoding="utf-8")
@@ -1839,6 +2008,14 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
                                  "{}:{}/".format(host, src), str(dst) + "/")
     if "jobs" in pulled:
         pulled["jobs_state"] = remap_local_job(record)
+    local_subagents = local.parent / sid / "subagents"
+    if subagent_worktrees(local_subagents):  # the pulled metas name the host's worktree paths
+        pairs = ([(record["workspace"]["remote"], record["workspace"]["local"])] if record["workspace"] else []) + \
+            [(c["remote"], c["local"]) for c in record.get("carried") or []]
+        report, mapping = carry_worktrees(local_subagents, pairs, host, None, host, trip,
+                                          "--backup-dir=" + str(trip / "replaced" / "worktree"))
+        pulled["subagent_worktrees"] = report
+        remap_metas(local_subagents, mapping)
     # Files are home; the transcript goes last, only if neither side touched it meanwhile.
     if running(sid) or running(sid, host) or local.read_text(encoding="utf-8") != before:
         raise Refused("session was opened during the return; files were pulled (replaced copies in {}), "
@@ -2007,6 +2184,10 @@ def main():
                         "(how a moved session asks to go home)")
     p = sub.add_parser("routes", help="Point its /text chats at where it runs, and repair the note it left")
     p.add_argument("session")
+    p = sub.add_parser("worktrees", help="Where its worktree subagents can be resumed; --bring repairs a past move")
+    p.add_argument("session")
+    p.add_argument("--bring", action="store_true",
+                   help="For a session that is home: bring its subagent worktrees here from the host")
     p = sub.add_parser("check", help="Prove the away session loads on the host (one model call)")
     p.add_argument("session")
     sub.add_parser("status", help="List moved sessions")
@@ -2033,6 +2214,8 @@ def main():
         result = routes(sid)
     elif args.verb == "check":
         result = check(sid)
+    elif args.verb == "worktrees":
+        result = worktrees(sid, args.bring)
     else:
         result = status()
     print(json.dumps(result, indent=2))

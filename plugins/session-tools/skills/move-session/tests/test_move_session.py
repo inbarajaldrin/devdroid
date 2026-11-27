@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 
@@ -739,6 +740,55 @@ class CarryTests(unittest.TestCase):
         finally:
             move.ssh = real
         self.assertEqual((files, synced), ("not pulled: h:/gone no longer exists", None))
+
+
+
+class SubagentWorktreeTests(unittest.TestCase):
+    """A subagent that worked in a git worktree can be resumed only where that worktree exists."""
+
+    def git(self, *args, cwd):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                       capture_output=True)
+
+    def test_worktree_subagents_are_found_and_metas_remapped(self):
+        with tempfile.TemporaryDirectory() as d:
+            sub = Path(d)
+            (sub / "agent-a1.meta.json").write_text(json.dumps({"worktreePath": "/mac/repo/.claude/worktrees/agent-a1",
+                                                                "description": "x"}))
+            (sub / "agent-a2.meta.json").write_text(json.dumps({"description": "plain"}))
+            self.assertEqual([(a, w) for _, a, w in move.subagent_worktrees(sub)],
+                             [("a1", "/mac/repo/.claude/worktrees/agent-a1")])
+            self.assertEqual(move.remap_metas(sub, [("/mac/repo", "/home/u/repo")]), 1)
+            self.assertEqual(json.loads((sub / "agent-a1.meta.json").read_text())["worktreePath"],
+                             "/home/u/repo/.claude/worktrees/agent-a1")
+            self.assertEqual(json.loads((sub / "agent-a2.meta.json").read_text()), {"description": "plain"})
+
+    def test_map_path_takes_the_longest_folder_prefix_only(self):
+        pairs = [("/a", "/x"), ("/a/b", "/y")]
+        self.assertEqual(move.map_path("/a/b/c", pairs), "/y/c")
+        self.assertEqual(move.map_path("/a/bc", pairs), "/x/bc")
+        self.assertIsNone(move.map_path("/z", pairs))
+
+    def test_ensure_worktree_makes_one_on_its_branch_or_says_why_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.makedirs(repo)
+            self.git("init", "-q", "-b", "main", cwd=repo)
+            Path(repo, "f").write_text("1")
+            self.git("add", ".", cwd=repo)
+            self.git("commit", "-qm", "init", cwd=repo)
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+            wt = os.path.join(repo, ".claude/worktrees/agent-a1")
+            self.assertEqual(move.ensure_worktree(None, repo, wt, "worktree-agent-a1", head), "made")
+            self.assertEqual(move.ensure_worktree(None, repo, wt, "worktree-agent-a1", head), "there")
+            branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=wt, capture_output=True,
+                                    text=True).stdout.strip()
+            self.assertEqual(branch, "worktree-agent-a1")
+            blocked = os.path.join(d, "blocked")
+            os.makedirs(blocked)
+            Path(blocked, "x").write_text("mine")
+            self.assertTrue(move.ensure_worktree(None, repo, blocked, "other", head).startswith("not made"))
+            self.assertEqual(Path(blocked, "x").read_text(), "mine")   # nothing there is touched
 
 
 if __name__ == "__main__":
