@@ -169,7 +169,7 @@ async function checkSite(file,name,a,site,dependencies) {
           hits=fingerprint===last?hits+1:1;last=fingerprint;
           if(hits>=2){if(recording)i=await recordHandoff(file,name,key,i,identity,dependencies.handoff);return {account:name,site:key,contextId:proof.contextId,...result};}
         }
-        catch(e){if(evidence&&e.code==='SIGNED_OUT'&&!dependencies.observe)return {account:name,site:key,contextId:proof.contextId,status:'signed-in',identity:{},evidence,...identityAssurance(i)};if(e.code!=='IDENTITY_LOADING')throw e;}
+        catch(e){if(evidence&&['SIGNED_OUT','MARKER_NOT_ON_PAGE'].includes(e.code)&&!dependencies.observe)return {account:name,site:key,contextId:proof.contextId,status:'signed-in',identity:{},evidence,...identityAssurance(i)};if(e.code!=='IDENTITY_LOADING')throw e;}
         await d.delay(250);
       }
       throw new Refusal('IDENTITY_UNSETTLED','Identity did not settle; no action was taken');
