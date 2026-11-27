@@ -74,7 +74,8 @@ test('only the owner renames, and only the session they addressed', () => {
   const own = match({ version: 1, rules: [] }, { ...msg, chat: 'owner@lid', text: '/rename x' }, { ...config, ownerChat: 'owner@lid' });
   assert.equal(own.kind, 'rename'); assert.equal(own.target, null);
   const mine = { ...rule, chat: 'mine@g.us', private: true, allow: [], answerMode: undefined, triggers: { ownerEvery: true } };
-  assert.equal(run({ chat: mine.chat, text: '/rename x' }, mine).target, null);
+  // A chat that goes to one agent and only the owner reads: a bare /rename renames that agent.
+  const bare = run({ chat: mine.chat, text: '/rename x' }, mine); assert.equal(bare.kind, 'rename'); assert.deepEqual(bare.target, mine.target); assert.equal(bare.name, 'x');
   assert.equal(run({ chat: mine.chat, text: 'hello' }, mine).kind, 'deliver');
 });
 test('owner help is generated from the chat rule; shared help still hides private details', () => {

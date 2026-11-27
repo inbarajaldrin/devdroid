@@ -156,8 +156,10 @@ function match(bundle, m, config, now = Date.now()) {
   }
   // The owner renames the session they addressed, as /rename does in its terminal. Nobody else may.
   const addressed = trigger === 'swipe-reply' ? text : trigger?.startsWith('@') ? text.replace(new RegExp(`(?:^|\\s)${trigger}(?=$|\\s|[,:!?])`, 'i'), ' ').trim() : null;
-  const renaming = /^\/rename(?:[ \t]+(.*))?$/i.exec(addressed ?? (own && ownerOnly(rule, m, config) ? text : ''));
-  if (renaming) return own ? { kind: 'rename', target: addressed === null ? null : target, name: (renaming[1] || '').trim(), rule, host: addressed !== null && target?.host || controlHost, own, style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'rename-not-allowed' };
+  // A bare /rename in a chat that belongs to one agent (only the owner reads it, or it is marked private) renames that agent.
+  const renaming = /^\/rename(?:[ \t]+(.*))?$/i.exec(addressed ?? (own && (ownerOnly(rule, m, config) || rule?.private) ? text : ''));
+  const named = addressed === null ? rule?.target || null : target;
+  if (renaming) return own ? { kind: 'rename', target: named, name: (renaming[1] || '').trim(), rule, host: named?.host || controlHost, own, style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'rename-not-allowed' };
   return target ? { kind: 'deliver', target, rule, host: target.host, trigger, own, mode: answerMode(rule) || (m.chat===config.ownerChat?'answer':'draft'), style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'no-match', own, host: controlHost };
 }
 // What the owner can do in a chat only they read, generated from that chat's rule.

@@ -282,8 +282,9 @@ test('the owner renames a swiped session in place and sees its new stamp',async 
   const said=f.sends.at(-1);assert.equal(said.chat,f.rule.chat);assert.ok(said.text.startsWith('\x60Claude · shiny\x60\n\nRenamed from plan/47 to shiny.'));
   assert.equal(Object.values(f.engine.state.sent).at(-1).target.id,target.id);
   await f.receive({...swipe,senders:['owner@lid'],text:'/rename'});assert.match(f.sends.at(-1).text,/Give the new name/);
-  await f.receive({senders:['owner@lid'],text:'/rename loose'});assert.match(f.sends.at(-1).text,/Say which session/);
-  assert.equal(renames.length,1);
+  // Unaddressed in a chat that goes to one agent and only the owner reads, /rename renames that agent.
+  await f.receive({senders:['owner@lid'],text:'/rename loose'});assert.match(f.sends.at(-1).text,/Renamed from .* to loose/);
+  assert.equal(renames.length,2);
   f.ask.rename=async()=>{throw Object.assign(new Error('no session record found for '+target.id),{code:'RENAME_FAILED'});};
   await f.receive({...swipe,senders:['owner@lid'],text:'/rename again'});
   assert.match(f.sends.at(-1).text,/Could not rename that session: no session record found for its id/);assert.doesNotMatch(f.sends.at(-1).text,/11111111/);

@@ -1265,6 +1265,8 @@ class Engine {
   async rename(m, decision) {
     const say = (text, target, name) => this.post(m.chat, target && decision.style === 'stamped' ? this.format(text, 'stamped', target, name, undefined, m.chat) : this.config.aiPrefix + text, m.id, null, target || null, { kind: 'owner-request' });
     const { target, name } = decision;
+    // With two numbers in one chat both engines read /rename; one without this chat's rule leaves it to the one that holds it.
+    if (!target && !decision.rule && m.chat !== this.config.ownerChat) return { ok: true, ignored: 'rename-not-held' };
     if (!target) return say('Say which session: swipe-reply to its message with /rename new name, or write @name /rename new name.');
     if (!name) return say('Give the new name: /rename new name.');
     if (target.agent !== 'claude' || target.kind !== 'live') return say('Only a Claude session addressed by its id can be renamed from WhatsApp.');
@@ -1312,6 +1314,8 @@ class Engine {
     insist(answerRule(this.rules().rules.find(r => r.chat === d.chat)) === answerRule(d.rule), 'RULE_CHANGED', 'Rule changed since intake');
     insist(d.own || !d.rule?.expiresAt || Date.parse(d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before the response');
     // A chat command's script is not an agent, so its output carries no agent's name or id.
+    // A reply carries the session's current name, however it was renamed since the message arrived.
+    if (d.target?.agent === 'claude' && this.ask.inspect && d.command?.type !== 'script') try { const info = await this.pool.run(() => this.ask.inspect(d.target)); if (info?.name) d.target = { ...d.target, name: info.name }; } catch { /* keep the name it had */ }
     const header = d.command?.header, formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target, undefined, undefined, d.chat, header);
     d.responded = true;
     if (d.readOwed) { d.readOwed = false; void this.acknowledge(d.messageKey).catch(() => {}); }
