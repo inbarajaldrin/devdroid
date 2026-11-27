@@ -96,10 +96,11 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const receiptFile = path.join(d.root, 'install.json');
   if (fs.existsSync(receiptFile)) {
     insist(!imported, 'ALREADY_INSTALLED', 'Use create for a new account on an installed browser layer');
+    const moved = await movePins(d, receiptFile, accountsFile);
     const upgraded = await upgradeRuntime(d, receiptFile);
     const report = await doctor(accountsFile, { ...d, connectivity: false });
     const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
-    return { ...report, ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
+    return { ...report, ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
   }
   return locked(path.join(d.root, 'setup'), async () => {
     const relative = components();
@@ -153,6 +154,61 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
 }
 // A newer plugin replaces only the installed runtime folder, after verifying it; the pinned browser, OpenCLI,
 // extension, accounts and profiles are never touched. The previous runtime is kept beside it.
+// New pins (a newer OpenCLI and extension) move an installation forward in one locked step: both are fetched and
+// verified to the side first; the login browsers close (refused while any is busy) and sign-in's own OpenCLI daemon
+// stops, since the extension and daemon must match; then the new folders take their places, the old OpenCLI is kept
+// as a backup and the receipt records the new pins and hashes. Browsers and the daemon start again on their next use.
+const ownDaemon = root => path.join(root, 'opencli', 'node_modules', '@jackwener', 'opencli', 'dist', 'src', 'daemon.js');
+async function stopOwnDaemon(root, execute = run) {
+  const { stdout } = await execute('ps', ['-ww', '-axo', 'pid=,command=']);
+  for (const line of stdout.split('\n')) {
+    const m = line.trim().match(/^(\d+)\s+(.+)$/);
+    if (m && m[2].includes(ownDaemon(root))) { try { process.kill(Number(m[1]), 'SIGTERM'); } catch {} }
+  }
+  for (let i = 0; i < 40; i++) { if (!await daemonStatus()) return; await new Promise(r => setTimeout(r, 250)); }
+  insist(!await daemonStatus(), 'DAEMON_RUNNING', 'An OpenCLI daemon still owns its port and is not sign-in\'s own; stop it, then run setup again');
+}
+async function closeLogins(accountsFile, root) {
+  const { command, profilePid } = await import('../browser/ext-bridge.mjs');
+  const { local } = await import('./core.mjs');
+  if (!fs.existsSync(accountsFile)) return;
+  for (const [name, a] of Object.entries(load(accountsFile).accounts)) {
+    if (!local(a.machine) || !await profilePid(a.bridge.profileDir)) continue;
+    await command(accountsFile, 'bridge-down', name);
+    for (let i = 0; i < 60 && await profilePid(a.bridge.profileDir); i++) await new Promise(r => setTimeout(r, 250));
+    insist(!await profilePid(a.bridge.profileDir), 'BRIDGE_RUNNING', `The ${name} login browser is busy; finish its work and run setup again`);
+  }
+}
+async function movePins(d, receiptFile, accountsFile) {
+  const recorded = currentReceipt(read(receiptFile));
+  if (recorded.version !== 1 || JSON.stringify(recorded.pins) === JSON.stringify(pins)) return null;
+  return locked(path.join(d.root, 'setup'), async () => {
+    const stage = fs.mkdtempSync(path.join(d.root, '.pins-'));
+    fs.chmodSync(stage, 0o700);
+    try {
+      const cliDir = path.join(stage, 'opencli'); privateDir(cliDir);
+      for (const name of ['package.json', 'package-lock.json']) fs.copyFileSync(path.join(ROOT, 'browser', name), path.join(cliDir, name));
+      await d.execute('npm', ['ci', '--prefix', cliDir, '--ignore-scripts', '--no-audit', '--no-fund'], { timeout: 300000 });
+      insist((await d.execute(path.join(cliDir, 'node_modules/.bin/opencli'), ['--version'])).stdout.trim() === pins.opencli.version, 'OPENCLI_VERSION', 'Wrong downloaded OpenCLI version');
+      const extComponent = `opencli-extension/${pins.extension.version}`, extDir = path.join(stage, extComponent), zip = path.join(stage, 'extension.zip');
+      await d.download(pins.extension.url, zip, pins.extension.sha256);
+      await d.extract(zip, extDir); fs.unlinkSync(zip);
+      insist(read(path.join(extDir, 'manifest.json')).version === pins.extension.version, 'EXTENSION_VERSION', 'Wrong extension manifest version');
+      patchExtension(extDir);
+      await (d.closeLogins || closeLogins)(accountsFile, d.root);
+      await (d.stopDaemon || stopOwnDaemon)(d.root, d.execute);
+      const backup = path.join(d.root, `opencli-backup-${recorded.pins.opencli.version}-${Date.now()}`);
+      if (fs.existsSync(path.join(d.root, 'opencli'))) fs.renameSync(path.join(d.root, 'opencli'), backup);
+      fs.renameSync(cliDir, path.join(d.root, 'opencli'));
+      const target = path.join(d.root, extComponent);
+      if (fs.existsSync(target)) verifyFiles(target, fileHashes(extDir)); else { privateDir(path.dirname(target)); fs.renameSync(extDir, target); }
+      const files = Object.fromEntries(Object.entries(recorded.files).filter(([k]) => !k.startsWith('opencli-extension/')));
+      files.opencli = fileHashes(path.join(d.root, 'opencli')); files[extComponent] = fileHashes(target);
+      atomicJSON(receiptFile, { ...recorded, pins, files });
+      return { from: { opencli: recorded.pins.opencli.version, extension: recorded.pins.extension.version }, to: { opencli: pins.opencli.version, extension: pins.extension.version }, backup };
+    } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  });
+}
 async function upgradeRuntime(d, receiptFile) {
   const recorded = read(receiptFile), receipt = currentReceipt(recorded);
   insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no upgrade was attempted');

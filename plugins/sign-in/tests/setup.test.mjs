@@ -97,3 +97,17 @@ test('an extension installed before the change gets it at upgrade, checked again
   const r=await setup(f.file,null,f.deps);
   assert.equal(readsPatched(ext),true);assert.match(r.runtimeUpgraded.extension,/next starts/);assert.equal((await doctor(f.file,f.deps)).healthy,true);
 });
+test('new pins move an installation forward: logins close, the own daemon stops, the old OpenCLI is kept as a backup',async t=>{
+  const f=layer(t);await setup(f.file,f.source,f.deps);
+  const receiptFile=path.join(f.root,'install.json'),receipt=read(receiptFile),oldExt='opencli-extension/0.9.0';
+  fs.renameSync(path.join(f.root,'opencli-extension',pins.extension.version),path.join(f.root,oldExt));
+  receipt.pins={opencli:{...pins.opencli,version:'1.9.0'},extension:{...pins.extension,version:'0.9.0'}};
+  receipt.files[oldExt]=receipt.files['opencli-extension/'+pins.extension.version];delete receipt.files['opencli-extension/'+pins.extension.version];
+  fs.writeFileSync(receiptFile,JSON.stringify(receipt));
+  const order=[];
+  const r=await setup(f.file,null,{...f.deps,closeLogins:async()=>order.push('close'),stopDaemon:async()=>order.push('daemon')});
+  assert.deepEqual(order,['close','daemon']);
+  assert.deepEqual(r.pinsMoved.to,{opencli:pins.opencli.version,extension:pins.extension.version});
+  assert.ok(fs.existsSync(r.pinsMoved.backup));assert.ok(fs.existsSync(path.join(f.root,'opencli-extension',pins.extension.version,'manifest.json')));
+  assert.deepEqual(read(receiptFile).pins,pins);assert.equal((await doctor(f.file,f.deps)).healthy,true);
+});

@@ -1,4 +1,4 @@
-// Reference: OpenCLI extension 1.0.26, dist/background.js (https://github.com/jackwener/OpenCLI, Apache-2.0)
+// Reference: OpenCLI extension 1.0.27, dist/background.js (https://github.com/jackwener/OpenCLI, Apache-2.0)
 //
 // The browser tool reads page elements with el.getAttribute(). A page may put its own getAttribute on an element
 // (a sandboxed link does), and when that one throws, every read of the whole page fails. So the installed

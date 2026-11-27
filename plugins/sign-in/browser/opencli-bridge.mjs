@@ -99,6 +99,10 @@ export async function ensureExtension(send, extensionPath, browser) {
   const manifest = JSON.parse(fs.readFileSync(`${extensionPath}/manifest.json`, 'utf8'));
   let extensions;
   try { ({ extensions } = await send('Extensions.getExtensions')); } catch (e) { throw extensionRefusal(browser, e.message); }
+  // A version sign-in used before (a sibling folder of this one) is retired, so only the pinned extension runs.
+  for (const old of extensions.filter(e => e.path !== extensionPath && path.dirname(e.path) === path.dirname(extensionPath))) {
+    try { await send('Extensions.uninstall', { id: old.id }); } catch { /* a browser that cannot uninstall keeps it disabled at worst */ }
+  }
   const current = extensions.find(e => e.path === extensionPath && e.enabled && e.version === manifest.version);
   // Chrome keeps running an unpacked extension's cached worker when its files change under the same version.
   // Loading the folder again is Chrome's own reload: the worker comes back with the files on disk.

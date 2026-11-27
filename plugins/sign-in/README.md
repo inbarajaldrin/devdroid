@@ -33,8 +33,8 @@ remote access uses SSH, and `carry LOGIN --to SSH_ALIAS` copies a login to anoth
 of your machines. Some native sign-in dialogs require a laptop. The
 browser profiles and account data default to `~/.devdroid/browser`.
 
-The verified installation pins OpenCLI 2.0.2 and the official extension
-1.0.26, which is loaded into Chrome each time a login's browser starts. Chrome
+The verified installation pins OpenCLI 2.0.3 and the official extension
+1.0.27, which is loaded into Chrome each time a login's browser starts. Chrome
 updates itself; if an update stops the extension from loading, sign-in says so
 instead of opening the site. gws 0.22.5 installs the first time you use Google
 Workspace access.

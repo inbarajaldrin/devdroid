@@ -1,4 +1,5 @@
 import './environment.mjs';
+import { pins } from '../browser/settings.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import vm from 'node:vm';
 import { compatible,privateHolder,sharedUsers } from '../lib/daemon.mjs';
 import { recoverChromeLock,launchArgs,up,show,wake,verifyBridge } from '../browser/ext-bridge.mjs';
@@ -7,7 +8,7 @@ import { check,judge,navigate,keepSignIn,expireTunnel,cleanIdentity,handoffOwner
 import { read,atomicJSON } from '../lib/core.mjs';import {config,temp,observed} from './support.mjs';
 
 test('bridge daemon starts when absent, shares matching version, never replaces a conflict',async()=>{
-  let current=null,starts=0;const deps={execute:async()=>({stdout:'2.0.2'}),status:async()=>current,launch:async()=>{starts++;current={daemonVersion:'2.0.2'};}};
+  let current=null,starts=0;const deps={execute:async()=>({stdout:pins.opencli.version}),status:async()=>current,launch:async()=>{starts++;current={daemonVersion:pins.opencli.version};}};
   await compatible({...deps,start:true});assert.equal(starts,1);await compatible({...deps,start:true});assert.equal(starts,1);
   current={daemonVersion:'1.8.7'};await assert.rejects(compatible({...deps,start:true}),{code:'DAEMON_CONFLICT'});assert.equal(starts,1);
   current=null;await assert.rejects(compatible(deps),{code:'DAEMON_STOPPED'});assert.equal(starts,1);
@@ -40,14 +41,14 @@ test('a visible login browser starts with no window of its own, so launching tak
   const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:false});assert.ok(args.includes('--no-startup-window'));assert.ok(!args.includes('about:blank'));
 });
 test('up starts daemon, preserves running PID and leaves an old offscreen bridge where it is, without alias overwrite',async t=>{
-  const dir=temp(t),ext=fs.realpathSync(dir);fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:'1.0.26'}));
+  const dir=temp(t),ext=fs.realpathSync(dir);fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:pins.extension.version}));
   const commands=[],methods=[];let started=false;
   const cdp=async(port,work)=>work(async(method)=>{
-    methods.push(method);if(method==='Extensions.getExtensions')return {extensions:[{id:'official',path:ext,enabled:true,version:'1.0.26'}]};
+    methods.push(method);if(method==='Extensions.getExtensions')return {extensions:[{id:'official',path:ext,enabled:true,version:pins.extension.version}]};
     if(method==='Target.getTargets')return {targetInfos:[{type:'service_worker',targetId:'worker',url:'chrome-extension://official/dist/background.js'}]};
     if(method==='Target.attachToTarget')return {sessionId:'sw'};if(method==='Runtime.evaluate')return {result:{value:{opencli_context_id_v1:'ctx'}}};return {};
   });
-  const execute=async(bin,args)=>{commands.push(args);return {stdout:JSON.stringify({profiles:[{alias:'work',contextId:'ctx',connected:true,extensionVersion:'1.0.26'}]})};};
+  const execute=async(bin,args)=>{commands.push(args);return {stdout:JSON.stringify({profiles:[{alias:'work',contextId:'ctx',connected:true,extensionVersion:pins.extension.version}]})};};
   const result=await up('work',{profileDir:'/profile',port:19340,offscreen:true,contextIds:['ctx']},{root:dir,pid:async()=>1234,compatible:async()=>{started=true;},spawn:()=>assert.fail('must not relaunch'),layer:{extension:ext},probe:async()=>true,ready:f=>f(),wake:async()=>({openedBlankTab:false}),cdp,execute});
   assert.equal(result.pid,1234);assert.equal(started,true);assert.ok(!methods.includes('Browser.setWindowBounds'));assert.ok(!commands.some(a=>a.includes('rename')));assert.ok(!methods.includes('Extensions.loadUnpacked'));
   await assert.rejects(verifyBridge({name:'different',profileDir:'/profile',port:19340},{pid:async()=>1234,layer:{extension:ext},cdp,execute}),{code:'BRIDGE_ALIAS_MISMATCH'});

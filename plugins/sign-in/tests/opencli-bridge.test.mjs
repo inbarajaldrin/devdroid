@@ -150,3 +150,13 @@ test('a running extension whose worker has an older version of the page-script c
     assert.equal(calls.includes('Extensions.loadUnpacked'), reloads, `worker at version ${running}`);
   }
 });
+test('a previous extension version from sign-in\'s own folder is retired when the pinned one loads', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'opencli-test-'));t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const now = path.join(root, '1.0.27');fs.mkdirSync(now);fs.writeFileSync(path.join(now, 'manifest.json'), JSON.stringify({ version: '1.0.27' }));
+  const calls = [];
+  const send = async (method, params) => { calls.push([method, params]);
+    if (method === 'Extensions.getExtensions') return { extensions: [{ id: 'old', path: path.join(root, '1.0.26'), enabled: true, version: '1.0.26' }, { id: 'other', path: '/elsewhere/ext', enabled: true, version: '9' }] };
+    if (method === 'Extensions.loadUnpacked') return { id: 'new' }; return {}; };
+  assert.equal(await ensureExtension(send, now), 'new');
+  assert.deepEqual(calls.filter(([m]) => m === 'Extensions.uninstall').map(([, p]) => p.id), ['old'], 'only sign-in\'s own older version, never another extension');
+});
