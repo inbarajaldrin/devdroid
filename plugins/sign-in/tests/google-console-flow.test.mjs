@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import observed from './fixtures/google-console.json' with {type:'json'};
 import steps from '../google/console-steps.json' with {type:'json'};
 import {consoleStep} from '../google/workspace.mjs';
-import {consoleWizardStage,consoleLegal} from '../google/identity.mjs';
+import {consoleWizardStage,consoleLegal,consoleAgreement,validAgreement} from '../google/identity.mjs';
 import {atomicJSON,sessionState} from '../lib/core.mjs';
 import {config} from './support.mjs';
 
@@ -14,13 +14,13 @@ function fixture(t){
   f.a.google={person:'owner',expectedEmail:'owner@example.invalid',optIn:{userWords:'yes',at},project:'owned-project',services:{}};
   f.a.sites.google={signInUrl:'https://myaccount.google.com/',identity:{kind:'google',url:'https://myaccount.google.com/',expected:{name:'owner@example.invalid'}}};
   atomicJSON(f.file,{version:1,accounts:{work:f.a},rulings:{'setup.google':{value:'yes',at},'project.owner':{value:'owned-project',at}}});
-  const d={root:f.dir,guard:async()=>{},check:async()=>({contextId:'fixture'}),launch:async()=>{},handoff:async()=>{},
+  const d={root:f.dir,guard:async()=>{},check:async()=>({contextId:'fixture'}),launch:async()=>{},handoff:async()=>{},done:async()=> 'cancel',
     prompt:async(title,message,o)=>{approvals.push(message);return {allowed:true,value:o.value};},
     navigate:async()=>{page=observed.wizard[0];},
     oc:async(a,args)=>{
       calls.push(args);const op=args[5];
       if(args.includes('get'))return `https://console.cloud.google.com${page.path}?project=owned-project&authuser=0`;
-      if(args.includes('eval'))return args.at(-1)===consoleWizardStage?page.id:page.personOnly?'terms-required':'ready';
+      if(args.includes('eval'))return args.at(-1)===consoleAgreement?{links:page.controls.flatMap(c=>c.links||[])}:args.at(-1)===consoleWizardStage?page.id:page.personOnly?'terms-required':'ready';
       if(args.includes('state'))return {snapshot:page.id};
       if(args.includes('find')){const text=args[args.indexOf('--name')+1],role=args[args.indexOf('--role')+1];return {entries:page.controls.filter(c=>args.includes('--text')?c.text===args.at(-1):c.role===role&&c.text===text)};}
       if(args.includes('fill')){filled.push(args.at(-1));assert.ok(page.controls.some(c=>c.role==='textbox'&&c.text===args.at(-2)));return {};}
@@ -41,7 +41,7 @@ test('recorded wizard follows the same URL through its four stages and stops at 
   await f.run({click:'External'});assert.equal((await f.run({click:'Next'})).stage,'contact');
   await f.run({field:'Text field for emails',value:'owner@example.invalid'});assert.equal((await f.run({click:'Next'})).stage,'finish');assert.ok(f.filled.includes('email-chip'));
   const before=f.calls.filter(a=>a.includes('click')).length,prompts=f.approvals.length;
-  const gate=await f.run({click:'Continue'});assert.match(gate.gate,/Google API Services: User Data Policy/);assert.match(gate.gate,/legal agreement in your name/);
+  const gate=await f.run({click:'Continue'});assert.match(gate.gate,/Google API Services: User Data Policy/);assert.match(gate.gate,/legal agreement in your name/);assert.ok(gate.gate.includes(observed.wizard.at(-1).controls[0].links[0].href));
   assert.equal(f.calls.filter(a=>a.includes('click')).length,before);assert.equal(f.approvals.length,prompts);assert.equal(sessionState(f.a,'google-console-work',f.dir).humanActive,true);
 });
 test('Create at the bottom of the first wizard page cannot skip the agreement, and a stage changed during approval refuses',async t=>{
@@ -71,4 +71,29 @@ test('recorded Publish app opens the production dialog and Confirm has its own a
   f.d.oc=async(a,args)=>{const result=await oc(a,args);if(args.includes('click')){if(args.at(-1)==='10')f.page.controls.push({ref:11,role:'button',text:'Confirm',visible:true});else if(args.at(-1)==='11')committed=true;}return result;};
   await f.run({step:'production',click:'Publish app'});assert.equal(committed,false);assert.equal(f.approvals.length,1);
   await f.run({step:'production',click:'Confirm'});assert.equal(committed,true);assert.equal(f.approvals.length,2);assert.match(f.approvals[1],/Push to production\?/);
+});
+
+test('the agreement handoff and field-less pop-up use the page’s adjacent policy link and Done finishes the lease',async t=>{
+  const f=fixture(t);await f.run({});await f.run({click:'Get started'});f.page=structuredClone(observed.wizard.at(-1));
+  const href='https://policy.example.invalid/the-page-provided-link?hl=en';f.page.controls[0].links[0].href=href;let message;
+  f.d.done=async(title,text)=>{message=text;return 'done';};const result=await f.run({click:'Continue'});
+  assert.ok(message.includes(href));assert.ok(result.gate.includes(href));assert.equal(result.agreement.links[0].href,href);assert.equal(result.handoff,'completed');assert.equal(sessionState(f.a,'google-console-work',f.dir).humanActive,false);assert.ok(!f.calls.some(c=>c.includes('click')&&c.at(-1)==='51'));
+});
+test('Google Cloud Terms of Service also use their own page link, with no agreement click by the agent',async t=>{
+  const f=fixture(t),href='https://terms.example.invalid/cloud-terms';let message;
+  f.d.navigate=async()=>{f.page={id:'terms',path:'/auth/clients/create',personOnly:true,controls:[{text:'I agree to the Terms of Service',links:[{label:'Terms of Service',href}]}]};};
+  f.d.done=async(title,text)=>{message=text;return 'cancel';};await f.run({step:'desktop'});const result=await f.run({step:'desktop',click:'Application type'});
+  assert.match(message,/Google Terms of Service/);assert.ok(message.includes(href));assert.equal(result.handoff,'waiting');assert.ok(!f.calls.some(c=>c.includes('click')));
+});
+test('recorded agreement extraction reads adjacent hrefs and rejects missing, private or executable destinations',()=>{
+  const policy=observed.wizard.at(-1).controls[0],anchors=policy.links.map(l=>({textContent:l.label,href:l.href,getClientRects:()=>[{}]}));
+  const label={textContent:policy.text,getClientRects:()=>[{}],querySelectorAll:()=>anchors};
+  const value=vm.runInNewContext(consoleAgreement,{document:{querySelectorAll:()=>[label]},location:{href:'https://console.example.invalid/wizard'},URL,Element:{prototype:{getAttribute:function(){return this.href;}}}});
+  assert.equal(value.links[0].href,policy.links[0].href);assert.equal(validAgreement(value),true);
+  for(const href of ['javascript:alert(1)','http://terms.example.invalid/','https://terms.example.invalid/?token=SYNTHETIC','https://person:password@terms.example.invalid/'])assert.equal(validAgreement({links:[{label:'Terms',href}]}),false);
+  assert.equal(validAgreement({links:[]}),false);assert.equal(validAgreement({...value,pageText:'unrelated private payload'}),false);
+});
+test('without a safely identified agreement link no handoff pop-up or agreement action runs',async t=>{
+  const f=fixture(t);await f.run({});await f.run({click:'Get started'});f.page=structuredClone(observed.wizard.at(-1));delete f.page.controls[0].links;
+  f.d.done=async()=>assert.fail('no link to show');await assert.rejects(f.run({click:'Continue'}),{code:'GOOGLE_AGREEMENT_LINK_MISSING'});assert.ok(!sessionState(f.a,'google-console-work',f.dir).humanActive);
 });

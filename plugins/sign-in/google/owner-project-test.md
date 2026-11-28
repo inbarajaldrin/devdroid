@@ -80,8 +80,11 @@ email, then Next), Audience (External/Internal, then Next), and Contact Informat
 prepares fields with `--field NAME --value TEXT`; `--click NAME` offers editable
 values and approval before filling or clicking. The fourth stage, Finish, asks
 for Google API Services: User Data Policy; the owner completes that legal
-agreement in the browser. Create on an earlier stage cannot skip it. If Google asks for terms,
-the person accepts them in the browser and confirms `console --finish` in a pop-up.
+agreement in the browser. Its own reading link appears in the handoff and the
+Done/Cancel pop-up; Done completes the handoff, while Cancel leaves it waiting.
+Create on an earlier stage cannot skip it. If Google asks for terms,
+the person reads the page-provided link and accepts them in the browser, then
+clicks Done. Use `console --finish` only to recover a handoff left waiting.
 Then:
 
 ```sh
@@ -91,7 +94,10 @@ node scripts/sign-in.mjs google console google-project-test --step desktop
 The Desktop step opens `/auth/clients/create`. The agent uses Application type,
 Desktop app, then Create. Before Create, optionally prepare `Name`; it remains
 editable in that approval window. `--click "Download JSON"` asks once and saves
-the download privately, mode 600; only its path comes back. Never inspect its
+the download privately, mode 600; only its path comes back. An unrecognised
+download is retained in the private take folder, never sent to normal Downloads.
+A keeper holds deny mode after capture; a new private capture reopens downloading
+only into its own private folder. Never inspect its
 contents. The Desktop tab returns no snapshot. Then:
 
 ```sh
