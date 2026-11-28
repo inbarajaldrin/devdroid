@@ -60,8 +60,8 @@
   "scripts/runtime-check.mjs": "47989f70cbfa57afb3342b19c0b3d3291e21e056c49b2bfc53b270a9ee3521ba",
   "scripts/sign-in.mjs": "92100bc94423cb8fe73aa096357acef54fe9843af80e60cb565f3cac8c6470f8",
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
-  "skills/sign-in/SKILL.md": "9bd79fe80f2a5b6965c95737023e9d48084472313419407fe327b52fc1e009ef",
-  "skills/sign-in/references/google.md": "1dbff24747860a31b87b9bb641f97f0b81833944a5c4abb09a6df12fe7063cdc",
+  "skills/sign-in/SKILL.md": "1341b1c3b35d53e81b8464be6487d9e59f3c34201f354355f454c4593c380689",
+  "skills/sign-in/references/google.md": "dd784b2bdc173a56d32bdd866fee4e3ca35e6a42e01f58c90377fa12d48fbdf2",
   "skills/sign-in/references/operations.md": "ee47da82b60a768691dd495ba131a33a2c0b301ffe0fa0e3cd68068249871539",
   "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e"
 }

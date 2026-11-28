@@ -29,8 +29,10 @@ google console ACCOUNT --step api --api calendar-json.googleapis.com
 google console ACCOUNT --step api --api calendar-json.googleapis.com --click Enable
 google console ACCOUNT --step consent
 google console ACCOUNT --step desktop
-google console ACCOUNT --step production
-google project ACCOUNT --project YOUR_OWN_PROJECT --client-file /private/download.json
+google console ACCOUNT --step testusers
+google console ACCOUNT --step testusers --click "Add users"
+google console ACCOUNT --step testusers --click Save
+google project ACCOUNT --project YOUR_OWN_PROJECT --client-file /private/download.json --audience testing
 google connect ACCOUNT --service calendar --api calendar-json.googleapis.com --scope https://www.googleapis.com/auth/calendar.events.readonly
 google check ACCOUNT --service calendar
 google read ACCOUNT --service calendar -- events list --params '{"calendarId":"primary"}'
@@ -39,6 +41,119 @@ grant ACCOUNT --via google --site calendar --action edit --resource primary
 ruling instructions.ACCOUNT.calendar --value no
 propose ACCOUNT --via google --site calendar
 ```
+
+# First-timer paths
+
+Keep the person's existing project. External Testing is a supported no-website
+path: open `--step testusers`, approve Add users and Save. Only the proven account
+is entered, trimmed and lowercase, with real typing and Enter to commit its chip.
+Save must also show that address in the saved Test users table. Import the private
+Desktop download with `--audience testing`; this records Testing, not Production.
+The import window offers both Project ID and Audience as editable values, so an
+existing project can correct its old audience attestation in that same window.
+
+`GOOGLE_TEST_USER_INELIGIBLE` means Google refused the tester. Check the exact
+primary Google account, project/default account, email chip and saved row. An alias,
+group or managed Brand Account is not a substitute tester. Lowercase fixed one
+recorded attempt, but is not a universal remedy. Service eligibility, Workspace
+policy and Advanced Protection can block authorization. If the normalized account
+is still refused, inspect Google's response and seek support; do not repeat consent
+or bypass policy. Clear a saved blocked outcome only after the person reviews it.
+
+Testing authorizations, including offline refresh tokens, expire after seven days
+unless the entire request is identity-only (openid, userinfo.email, userinfo.profile).
+Other non-sensitive scopes do not get that exception. Read/check recognizes
+`invalid_grant` as expired **or revoked**, asks once in a Reconnect window showing
+account, project and the existing exact scope union, then opens the person's OAuth
+consent and retries once. Cancel starts no consent. A second failure stops. Admin
+blocks do not trigger this recovery. [Token lifetime documentation](https://developers.google.com/identity/protocols/oauth2#expiration).
+
+Google also documents a **Personal** audience for a new application, limited to its
+creator and exempt from verification and the Testing expiry. It is a one-time choice:
+existing External/Internal applications cannot convert to Personal. Do not create a
+second project to get it. The documented onboarding is
+`https://console.cloud.google.com/auth/overview/personal`; its UI is not a recorded
+Console step here. An already-created Personal Desktop client can be imported with
+`--audience personal`. The pinned CLI still proves identity and exact scopes;
+compatibility must be checked live. [Google's audience documentation](https://support.google.com/cloud/answer/15549945).
+
+For External Production, publish real homepage/privacy/terms pages under the
+person's control, then fill Branding. Public pages contain the app's own name,
+contact and exact scopes, describe access/storage/sharing/deletion, and link to the
+policy. Review their actual content and the connected tools' practices with the
+person. A generated policy is not evidence that a tool follows it.
+
+```text
+google website ACCOUNT --url https://YOUR_DOMAIN/ --to /YOUR/WEBROOT --app-name "Your app" --contact YOU@YOUR_DOMAIN --scope EXACT_SCOPE
+google website ACCOUNT --url https://YOUR_DOMAIN/ --to SSH_ALIAS:/YOUR/WEBROOT --scope EXACT_SCOPE
+google website ACCOUNT --phase authorize
+google website ACCOUNT --github OWNER/OWNER.github.io --app-name "Your app" --contact YOU@YOUR_DOMAIN --scope EXACT_SCOPE
+google website ACCOUNT --phase check
+google website ACCOUNT --phase apply
+google project ACCOUNT --project YOUR_OWN_PROJECT --client-file /private/download.json --audience production
+```
+
+The agent runs these commands; the person answers the windows. `--phase preview`
+generates private files without publication. The proposed app name, public contact,
+URL, authorized domain and hosting target are editable together. Publication needs
+its own yes naming the public host and preview path. Exact scopes include the CLI's
+three identity scopes. Supply the planned service scopes before connecting; changing
+Production scopes requires reviewing and publishing updated disclosures.
+
+The GitHub route uses the installed GitHub CLI. With `--phase authorize`, sign-in
+asks before starting its browser authorization; the CLI copies its one-time code
+to the clipboard, and the person pastes it and grants consent. No terminal answer
+or code reaches the agent. If an account is needed, show `https://github.com/signup`
+and guide the person through creating it themselves. Never type their credentials,
+create their account or accept their terms. The authenticated GitHub identity must
+own the repository. Repository creation, public file publication, enabling Pages and
+setting a custom domain each have their own approval. Existing content is preserved;
+branch changes use a non-forced update from the inspected revision.
+
+Use `OWNER/OWNER.github.io` so the verification file can be served at the host root;
+app pages go under `signin-PROJECT/`, preserving an existing homepage. A custom domain
+can be supplied with `--url`; the person must own it and its DNS must point to Pages.
+Own-directory targets correspond to the homepage URL, which may be a subdirectory.
+Local/SSH publication does not configure the host's HTTP server or DNS. Pending
+hosting/DNS returns pending; no Branding change occurs until all generated pages
+are publicly reachable without redirects. Check again when hosting is ready.
+
+`--phase apply` uses the same approved Console entrance: Branding fields, developer
+contact, authorized domain, Save, Publish app, then Confirm. It does not accept any
+legal agreement. Google's publishing/verification errors stay visible as typed
+refusals. Public pages and Production do not guarantee verification approval or
+prevent later revocation.
+
+If Google requires domain proof, use `google console ACCOUNT --step domain` for the
+saved site's URL-prefix property. Approve HTML file, then the page's named
+`google....html` download. Sign-in saves that file privately without returning its
+contents. Publish it with `google website ACCOUNT --verification-file PRIVATE_FILE`
+(and `--to HOST_ROOT` for an own-directory site below the host root), then reopen
+the domain step and approve Verify. Only an unchanged Google verification document
+is accepted for publication; arbitrary private files cannot use this route. Inspect
+the verification result before resuming Branding. A child hostname cannot prove an
+authorized parent domain; use that parent's hosting/DNS tools after approval. Do not
+remove a verification file still in use. [Google's verification instructions](https://support.google.com/webmasters/answer/9008080).
+
+# What is known about the production website requirement
+
+Homepage/privacy/domain obligations for app verification existed by
+[September 18, 2019](https://developers.googleblog.com/en/get-smart-about-preparing-your-app-for-oauth-verification/).
+Current [Branding help](https://support.google.com/cloud/answer/15549049) requires
+public links for External Production without a scope exemption. That policy and
+the Console's decision to disable Publish are different facts.
+
+Firsthand reports document the disabled Publish tooltip by
+[August 27, 2026](https://discuss.google.dev/t/cannot-publish-due-to-error-message-your-apps-oauth-configuration-is-incomplete-you-must-enter-the-missing-information-to-proceed-please-visit-the-branding-page-to-finish-configuring-your-app-even-though-all-required-fields-are-complete/392229/6).
+[October reports](https://discuss.google.dev/t/google-auth-platform-publish-app-disabled-for-external-testing-personal-use-oauth-app/402925)
+include Calendar readonly and a Desktop client whose button was disabled before
+restricted scopes were declared. These are reports, not an official rollout date.
+No searched Google changelog/release note established when this particular UI gate
+began. An older production project's blank fields may reflect earlier validation
+or preserved state; that is an inference, not proof of a particular rollout or an
+exemption today. Personal-use verification exceptions do not by themselves prove
+an External project's Publish button should work without URLs. The friend's route
+is unknown.
 
 # Saved rulings and changes
 
@@ -49,7 +164,8 @@ agent-authored file cannot manufacture the person's answers.
 
 A record has `{value, at}`; service choices also bind `api` and `scopes`.
 Keys include `setup.sites`, `setup.google`, `person`, `email.ACCOUNT`,
-`project.PERSON`, `production.PERSON`, `service.ACCOUNT.SERVICE`,
+`project.PERSON`, `audience.PERSON`, `website.PERSON`, the legacy
+`production.PERSON`, `service.ACCOUNT.SERVICE`,
 `scope.ACCOUNT.SERVICE`, `blocked.ACCOUNT`, `instructions.ACCOUNT.WORD` and
 `console.ACCOUNT.STEP` (the non-secret editable setup fields, stored as a JSON string).
 Exact standing-grant decisions use `grant.ACCOUNT.<scope hash>`; the grant command
@@ -57,7 +173,7 @@ returns the key. No / ask grants nothing. Affirmative words start with `I allow 
 Changing that key to no / ask withdraws the corresponding grant.
 Values are typed facts or yes/no/ask. The accounts file never contains a client
 secret, refresh token or encryption key. Human facts are reused across accounts:
-one default person key, one owned project and one publishing attestation per project.
+one default person key, one owned project and its actual audience confirmation.
 The new account's email is asked only if unknown.
 
 `ruling KEY --value ANSWER` changes an answer; `ruling KEY --remove` forgets it.
@@ -91,7 +207,7 @@ person changes that ruling. Revoke without a service disables Google control.
 These are local changes: they do not revoke consent on Google's servers. The person
 can revoke Google consent separately. Rulings preserve unknown facts for future
 interviews; changing a publishing or ownership fact does not mutate Cloud Console.
-Removing the Production attestation stops API use until the person confirms it again
+Removing the audience confirmation (or a legacy Production attestation) stops API use until the person confirms it again
 through `google project --client-file`; the previous timestamp cannot recreate it.
 To move projects, disable all affected Google connections, change the person's
 project ruling, record the new project and rotate to its private Desktop client.
