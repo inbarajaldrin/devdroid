@@ -1,7 +1,7 @@
 // Authentication checks only. No form interaction or site-task automation.
-export const oauthOutcome = `(() => {const code=new URL(location.href).searchParams.get('error');if(['admin_policy_enforced','org_internal'].includes(code))return code;const text=(document.body?.innerText||'').slice(0,6000);return /admin_policy_enforced|org_internal|blocked by.*administrator/i.test(text)?'admin_policy_enforced':'pending';})()`;
-export const identityFields = new Set(['profile', 'name', 'public-id', 'account-id', 'channel-id', 'channel', 'username', 'authenticated', 'site', 'marker']);
-export const kinds = new Set(['generic', 'google']);
+import extension from '../extensions.mjs';
+export {identityFields} from '../lib/identity-facts.mjs';
+export const kinds = new Set(['generic',...Object.keys(extension.identities)]);
 export const identityAssurance = i => i?.kind==='generic' ? {assurance:'generic-lower',personalIdentityVerified:false} : {};
 export const validMarker = value => typeof value==='string' && value===value.trim() && value.length>0 && value.length<=200 && !/[\x00-\x1f\x7f]/.test(value) && !/^(?:menu|settings|home|log ?out|sign out|log ?in|sign in|sign up)$/i.test(value);
 
@@ -53,21 +53,5 @@ function genericPage(origin, marker) {
 export function expression(i) {
   if(!kinds.has(i.kind))throw new Error('Unknown identity kind');
   if(i.kind==='generic')return `(${genericPage.toString()})(${JSON.stringify(new URL(i.url).origin)},${JSON.stringify(i.expected?.marker||'')})`;
-  return String.raw`(async () => {
-    const expectedOrigin = ${JSON.stringify(new URL(i.url).origin)};
-    const href = location.href, title = document.title.toLowerCase();
-    if(href==='about:blank'||document.readyState==='loading')return {state:'loading',identity:{}};
-    const text = (document.body?.innerText || '').slice(0,4000).toLowerCase();
-    const blocked = /verify you are human|unusual traffic|security check required|access denied/.test(text+' '+title);
-    const out = location.origin !== expectedOrigin || !!document.querySelector('input[type=password]') ||
-      /\/login|\/signin|\/sign-in|\/sign_in|\/auth|shibboleth|\/cas\/login|duosecurity|\/saml/.test(href.toLowerCase()) ||
-      /sign in|log in|login|sign up|join now/.test(title);
-    if (blocked || out) return {state:blocked?'blocked':'signed-out',identity:{}};
-    // Only an active account control, never a chooser's list of identifiers.
-    const attr=(el,name)=>{try{return el?el.getAttribute(name):null;}catch{return null;}};
-    const controls=[...document.querySelectorAll('a[aria-label*="Google Account"], button[aria-label*="Google Account"]')];
-    const names=[...new Set(controls.flatMap(el=>(attr(el,'aria-label')||'').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/ig)||[]))];
-    if(names.length!==1)return {state:'unknown',identity:{}};
-    return {state:document.readyState==='loading'?'loading':'ready',identity:{name:names[0]}};
-  })()`;
+  return extension.identities[i.kind].expression(i);
 }
