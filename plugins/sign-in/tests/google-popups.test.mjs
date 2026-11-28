@@ -80,14 +80,14 @@ test('noninteractive CLI opt-in and project use the native answer, including its
   const {fakeCLI}=await import('./support.mjs'),{execFile}=await import('node:child_process'),{promisify}=await import('node:util'),{ROOT}=await import('../lib/core.mjs');
   const f=fakeCLI(t),data=read(f.file),popups=path.join(f.dir,'popups.jsonl');
   data.accounts.work.sites.google={signInUrl:'https://myaccount.google.com/',identity:{kind:'google',url:'https://myaccount.google.com/',expected:{name:'owner@example.invalid'}}};atomicJSON(f.file,data);
-  for(const bin of ['osascript','zenity'])fs.writeFileSync(path.join(f.dir,bin),`#!/usr/bin/env node
-import fs from 'node:fs';fs.appendFileSync(process.env.POPUPS,JSON.stringify(process.argv.slice(2))+'\\n');console.log((process.argv[1].endsWith('osascript')?'allowed\\n':'')+process.env.SCREEN_ANSWER);
+  for(const bin of ['osascript','zenity','ioreg','xprintidle'])fs.writeFileSync(path.join(f.dir,bin),`#!/usr/bin/env node
+import fs from 'node:fs';import {execFileSync} from 'node:child_process';if(process.argv.includes('IOPlatformExpertDevice')){process.stdout.write(execFileSync('/usr/sbin/ioreg',process.argv.slice(2)));process.exit(0);}if(process.argv[1].endsWith('ioreg')){console.log('\"HIDIdleTime\" = 2000000000');process.exit(0);}if(process.argv[1].endsWith('xprintidle')){console.log('2000');process.exit(0);}fs.appendFileSync(process.env.POPUPS,JSON.stringify(process.argv.slice(2))+'\\n');setTimeout(()=>console.log((process.argv[1].endsWith('osascript')?'allowed\\n':'')+process.env.SCREEN_ANSWER),1600);
 `,{mode:0o700});
   const env={...f.env,PATH:f.dir+path.delimiter+f.env.PATH,SIGN_IN_NO_WINDOW:'',DISPLAY:':test',POPUPS:popups};
   const invoke=async(args,answer)=>JSON.parse((await promisify(execFile)(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:{...env,SCREEN_ANSWER:answer}})).stdout).data;
   assert.equal((await invoke(['google','opt-in','work'],'yes')).optedIn,true);
   assert.equal((await invoke(['google','project','work','--project','suggested-project'],'edited-project')).project,'edited-project');
-  const windows=fs.readFileSync(popups,'utf8').trim().split('\n').map(JSON.parse);assert.equal(windows.length,2);assert.ok(windows[1].includes('suggested-project'));assert.ok(windows[1].some(arg=>arg.includes('owner@example.invalid')));
+  const windows=fs.readFileSync(popups,'utf8').trim().split('\n').map(JSON.parse);assert.equal(windows.length,3);assert.ok(windows[1].includes('suggested-project'));assert.ok(windows[1].some(arg=>arg.includes('owner@example.invalid')));
   assert.equal(read(f.file).rulings['project.owner'].value,'edited-project');
 });
 
