@@ -60,3 +60,8 @@ test('before a login\'s browser closes, its own sites\' session cookies get an e
   assert.equal(await keepSessions(1,['https://www.example.test'],cdp,{now:Date.UTC(2026,10,27)}),1);
   assert.deepEqual(set.cookies.map(c=>c.name),['sid']);assert.equal(set.cookies[0].expires,Math.floor(Date.UTC(2026,10,27)/1000)+30*86400);assert.equal('session' in set.cookies[0],false);
 });
+test('a watched plain sign-in gives its pop-up the stop signal, with nothing to confirm: it closes by itself',async()=>{
+  let got,n=0;
+  const later=await openPlain('accounts.json','t',login([{host:'example.test',name:'auth'}]),undefined,deps({ask:(t,m,options)=>{got=options;return new Promise(r=>options.signal.addEventListener('abort',()=>r('finished')));},readCookies:()=>n++<2?[]:[{host:'.example.test',name:'auth',expires:Date.now()+30*DAY,httpOnly:true}]}));
+  assert.ok(got?.signal,'the pop-up is given the stop signal');assert.equal(got.watching,true,'it is the watch-only pop-up');assert.equal(later.status,'completed');
+});

@@ -192,7 +192,7 @@ export async function optIn(file,name,{ask,guard=privateHolder}) {
   insist(await decide(file,'setup.google',ask,`${explanation.api}\n${explanation.permissions}`)==='yes','GOOGLE_DECLINED','Google API control is declined or deferred; change the saved ruling to opt in');
   if(a.google)return {account:name,optedIn:true,reused:true};
   let r=load(file).rulings,person=r.person?.value,expectedEmail=r[`email.${name}`]?.value;
-  if(!person){person=await ask('Choose your one-word person key (saved for all your accounts): ');await remember(file,'person',person);}
+  if(!person){person=await ask('A one-word name for you, the person (for example your first name). Sign-in uses it to know that several Google accounts belong to the same person; it is asked once and saved: ');await remember(file,'person',person);}
   if(!expectedEmail){expectedEmail=await ask('Which Google email should this account prove? ');await remember(file,`email.${name}`,expectedEmail);}
   insist(!Object.entries(load(file).accounts).some(([key,other])=>key!==name&&other.google?.expectedEmail.toLowerCase()===expectedEmail.toLowerCase()),'GOOGLE_CONFLICT','This Google account already has a holder; transfer it rather than create another login');
   await mutate(file,name,(fresh,data)=>{fresh.google={person,expectedEmail,optIn:{userWords:data.rulings['setup.google'].value,at:data.rulings['setup.google'].at},services:{}};});

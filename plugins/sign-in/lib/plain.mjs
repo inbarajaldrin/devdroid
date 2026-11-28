@@ -24,7 +24,7 @@ export async function openPlain(file, name, a, site, d = {}) {
     pid: async () => (await import('../browser/ext-bridge.mjs')).profilePid(a.bridge.profileDir),
     launch: (bin, args) => { const c = spawn(bin, args, { detached: true, stdio: 'ignore' }); c.unref(); return c.pid; },
     raise: async pid => { if (process.platform === 'darwin') await (await import('../browser/desktop.mjs')).macRaise({ pid, title: '' }); },
-    ask: async (title, message) => (await import('./approval.mjs')).doneOnScreen(title, message),
+    ask: async (title, message, options) => (await import('./approval.mjs')).doneOnScreen(title, message, options),
     check: async () => (await import('../scripts/sign-in.mjs')).main(['--accounts', file, 'check', name, '--site', key]),
     enroll: async () => (await import('./sign-in.mjs')).enroll(file, name, key),
     ...d,
@@ -59,10 +59,10 @@ export async function openPlain(file, name, a, site, d = {}) {
   let answer;
   const stop = new AbortController();
   const message = watch
-    ? `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nThis finishes by itself as soon as you are signed in; you can also click Done.`
+    ? `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nNothing to click: this closes by itself once you are signed in (Chrome saves a new sign-in within about half a minute). Click Cancel only to stop.`
     : `Sign in to ${host} in the Chrome window that just opened. It is plain Chrome, which sites that refuse controlled browsers accept.\n\nClick Done only when you are back on ${host} and it shows you signed in (your picture or name). The window then closes by itself within about half a minute, once the sign-in is saved.`;
   try {
-    const asked = deps.ask(`Sign in: ${host}`, message, { signal: stop.signal });
+    const asked = deps.ask(`Sign in: ${host}`, message, { signal: stop.signal, watching: watch });
     // Once this login's sign-in cookies are known, their arrival in the profile is the signal; closing Chrome counts too.
     const noticed = !watch ? new Promise(() => {}) : (async () => {
       while (!stop.signal.aborted) {
