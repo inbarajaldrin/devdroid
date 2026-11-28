@@ -14,7 +14,8 @@ export function parsed(cmd,values,options,rest){
  return cmd==='google'?{name:values[1],route:values[0]}:{name:values[0]};
 }
 export async function setup(file,o,human){
-  const interview=await human(ask=>setupChoices(file,{ask:message=>ask(message,{value:/yes\/no\/ask/.test(message)?o.google||'no':o.sites||'none'})}));
+  // A pop-up is needed only for a choice not saved yet: a machine with no screen sets up from its saved choices.
+  const interview=await setupChoices(file,{ask:message=>human(ask=>ask(message,{value:/yes\/no\/ask/.test(message)?o.google||'no':o.sites||'none'}))});
   if(!interview.complete)return interview;
   return {...await (await import('../lib/setup.mjs')).setup(file,o['accounts-from']),interview};
 }

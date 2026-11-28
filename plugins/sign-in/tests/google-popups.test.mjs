@@ -131,3 +131,9 @@ test('in Testing, only the proven account is added as a test user, after the pop
   const g=fixture(t);await g.run({step:'testusers'});g.d.prompt=async(title,message,o)=>({allowed:true,value:'someone@else.invalid'});
   await assert.rejects(g.run({step:'testusers',click:'Save'}),{code:'GOOGLE_TEST_USER'});
 });
+test('setup on a machine with no screen uses the saved choices and asks nothing',async t=>{
+  const {setup}=await import('../google/cli.mjs');const f=config(t),at=new Date().toISOString();const d=read(f.file);d.rulings={'setup.sites':{value:[],at},'setup.google':{value:'no',at}};atomicJSON(f.file,d);
+  let asked=0;const human=async()=>{asked++;throw Object.assign(new Error('no screen'),{code:'APPROVAL_WINDOW_UNAVAILABLE'});};
+  const r=await setup(f.file,{},human).catch(e=>e);
+  assert.equal(asked,0,'no pop-up is needed when every choice is saved');assert.notEqual(r?.code,'APPROVAL_WINDOW_UNAVAILABLE');
+});
