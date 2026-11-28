@@ -53,14 +53,19 @@ async function keyboardIdle({platform,execute,clock}) {
 async function promptWindow(title,message,{value,accept,alternative,platform,execute}){
   try{
     if(platform==='darwin'){
-      const script=`on run argv
+      const script=`use framework "Foundation"
+use scripting additions
+on run argv
+  set openedAt to current application's NSDate's timeIntervalSinceReferenceDate()
   set answer to display dialog (item 2 of argv) with title (item 1 of argv) ${value===undefined?'':'default answer (item 4 of argv)'} buttons {"Cancel", ${alternative?'"Use proposed", ':''}item 3 of argv} cancel button "Cancel" giving up after ${WAIT_SECONDS}
   if gave up of answer then return "timeout"
+  if (current application's NSDate's timeIntervalSinceReferenceDate()) - openedAt < 1.5 then return "too-fast"
   ${alternative?'if button returned of answer is "Use proposed" then return "proposed"':''}
   return "allowed"${value===undefined?'':' & linefeed & text returned of answer'}
 end run`;
       const {stdout}=await execute('osascript',['-e',script,title,message,accept,...(value===undefined?[]:[String(value)])],{timeout:(WAIT_SECONDS+30)*1000});
       const result=stdout.replace(/\r\n/g,'\n').replace(/\n$/,'');
+      if(result==='too-fast')return {allowed:true,tooFast:true};
       if(alternative&&result==='proposed')return {allowed:true,proposed:true};
       return result==='allowed'||result.startsWith('allowed\n')?{allowed:true,value:value===undefined?'yes':result.slice(8)}:{allowed:false};
     }
@@ -68,6 +73,8 @@ end run`;
     if(alternative&&stdout.trim()==='Use proposed')return {allowed:true,proposed:true};
     return {allowed:true,value:value===undefined?'yes':stdout.replace(/\n$/,'')};
   }catch(e){
+    // Zenity's extra button returns its label on stdout with exit code 1, also used by Cancel.
+    if(platform==='linux'&&alternative&&e.code===1&&e.stdout?.trim()==='Use proposed')return {allowed:true,proposed:true};
     if(e.code===1||e.code===5||/User canceled|-128/.test(String(e.stderr||e.message)))return {allowed:false};
     throw new Refusal('APPROVAL_WINDOW_FAILED','The approval window could not be shown; install zenity on Linux');
   }
@@ -79,7 +86,7 @@ async function deliberateWindow(title,message,options){
     if(options.value!==undefined)await keyboardIdle(options);
     const started=options.clock.now();
     const result=await promptWindow(title,attempt?`${message}\n\nThe last answer was too quick to be deliberate. Please review and click again.`:message,options);
-    if(!result.allowed||options.clock.now()-started>=1500)return result;
+    if(!result.allowed||!result.tooFast&&options.clock.now()-started>=1500)return result;
   }
   throw new Refusal('APPROVAL_TOO_FAST','The window was answered too quickly three times; nothing was approved');
 }

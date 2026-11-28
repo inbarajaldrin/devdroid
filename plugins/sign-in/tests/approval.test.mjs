@@ -12,8 +12,8 @@ function screen(platform,answers=[],idle=[2000]){
       return {stdout:platform==='darwin'?`"HIDIdleTime" = ${v*1e6}`:String(v)};
     }
     const a=answers.shift()||{value:'proposal'};time+=a.ms??1600;
-    if(a.error)throw a.error;if(a.cancel&&platform==='linux')throw {code:1};
-    return {stdout:a.cancel?'timeout\n':a.proposed?(platform==='darwin'?'proposed\n':'Use proposed\n'):platform==='darwin'?`allowed${a.value===undefined?'':'\n'+a.value}\n`:a.value===undefined?'':a.value+'\n'};
+    if(a.proposed&&platform==='linux')throw {code:1,stdout:'Use proposed\n'};if(a.error)throw a.error;if(a.cancel&&platform==='linux')throw {code:1};
+    return {stdout:a.tooFast?'too-fast\n':a.cancel?'timeout\n':a.proposed?(platform==='darwin'?'proposed\n':'Use proposed\n'):platform==='darwin'?`allowed${a.value===undefined?'':'\n'+a.value}\n`:a.value===undefined?'':a.value+'\n'};
   }};
 }
 const windows=s=>s.calls.filter(c=>['osascript','zenity'].includes(c.bin));
@@ -50,6 +50,7 @@ test('a fast answer restores the proposal and re-asks, without accepting the str
   for(const platform of ['darwin','linux']){
     const s=screen(platform,[{value:'stray typing',ms:25},{value:'proposal'}]);assert.deepEqual(await promptOnScreen('t','m',{...s,value:'proposal'}),{allowed:true,value:'proposal'});
     const w=windows(s);assert.equal(w.length,2);assert.ok(w[1].args.includes('proposal'));assert.ok(w[1].args.some(a=>a.includes('too quick')));assert.ok(!w[1].args.includes('stray typing'));
+    if(platform==='darwin'){const startup=screen(platform,[{tooFast:true,ms:5000},{value:'proposal'}]);assert.deepEqual(await promptOnScreen('t','m',{...startup,value:'proposal'}),{allowed:true,value:'proposal'});assert.equal(windows(startup).length,2);}
     const repeated=screen(platform,[{ms:10},{ms:10},{ms:10}]);await assert.rejects(promptOnScreen('t','m',repeated),{code:'APPROVAL_TOO_FAST'});assert.equal(windows(repeated).length,3);
   }
 });
