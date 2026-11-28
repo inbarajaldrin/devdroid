@@ -422,11 +422,14 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     setSessionState(a,session,{sourceFile:canonical(file),sourceAccount:name,handoffFile:null},d.root);
     if(step==='desktop')protectSession(a,`google-console-${name}`,'desktop',d.root);
     if(!label&&!field)await d.navigate(a,args,url.href,proof.contextId,d.oc);
+    // Google rewrites authuser=EMAIL to that account's index; index 0 is the browser's default account, which the
+    // identity check above has just proven to be this email.
+    const sameAccount=au=>au===a.google.expectedEmail||au==='0';
     const checkLocation=async()=>{
       const raw=await d.oc(a,[...args,'get','url'],proof.contextId);let current;try{current=new URL(raw);}catch{}
       const knownPath=step==='desktop'?current?.pathname===url.pathname||current?.pathname===url.pathname+'/create':current?.pathname===url.pathname;
       insist(!current||![...current.searchParams.keys()].some(k=>/secret|token|password|authorization|^code$|^state$/i.test(k)),'GOOGLE_CONSOLE_LOCATION','Console location contains private authorization data; no page content was read');
-      insist(current?.origin===url.origin&&knownPath&&(!project||current.searchParams.get('project')===project)&&current.searchParams.get('authuser')===a.google.expectedEmail,'GOOGLE_CONSOLE_LOCATION','Console tab is not on this account, project and setup step; open and inspect it first');
+      insist(current?.origin===url.origin&&knownPath&&(!project||current.searchParams.get('project')===project)&&sameAccount(current.searchParams.get('authuser')),'GOOGLE_CONSOLE_LOCATION','Console tab is not on this account, project and setup step; open and inspect it first');
     };
     await checkLocation();
     currentGoogle(file,name,a);
