@@ -365,7 +365,7 @@ function checkPayload(p, name) {
   insist(p.from !== machineId(), 'CARRY_SAME_MACHINE', 'A login cannot be carried onto the machine that holds it');
 }
 // A login carried to a machine that does not have it yet is made there with the same sites and recorded
-// identity check; grants and Google API access stay with each machine.
+// identity check; grants and API access stay with each machine.
 async function adopt(file, name, record) {
   return locked(file, () => {
     const data = fs.existsSync(file) ? load(file) : { version: 1, accounts: {} };

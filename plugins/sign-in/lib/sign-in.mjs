@@ -1,3 +1,4 @@
+import extension from '../extensions.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,15 +15,8 @@ export {stateLocked} from './core.mjs';
 
 export const identityExpression=expression;
 export const bridgeOperation=a=>path.join(os.tmpdir(),'devdroid-sign-in',`${a.machine.id}-${a.bridge.port}`);
-export function cleanIdentity(raw={}) {
-  const result={};
-  for(const [k,v]of Object.entries(raw))if(identityFields.has(k)&&(typeof v==='string'||typeof v==='boolean')){
-    if(typeof v==='string'&&!v.trim())continue;
-    if(k==='profile'){try{const u=new URL(v);if(u.protocol==='https:')result[k]=u.origin+u.pathname;}catch{}}
-    else result[k]=typeof v==='string'?v.replace(/[\r\n\t]/g,' ').slice(0,200):v;
-  }
-  return result;
-}
+export {cleanIdentity} from './identity-facts.mjs';
+import {cleanIdentity} from './identity-facts.mjs';
 // A generic site's account label is recorded from the page where sign-in finished. Other pages of the
 // same site (an editor, a JSON view) often never show it, so a task page with no account label at all is
 // accepted as long as it is signed in; any other visible account label still stops the task.
@@ -44,29 +38,18 @@ export function judge(i,observed,{taskPage=false}={}) {
     insist(result.identity.marker===i.expected.marker,'IDENTITY_MISMATCH','Generic site (lower assurance): the confirmed marker differs; stop and ask the user',identityAssurance(i));
     return {status:'signed-in',identity:{marker:result.identity.marker},...identityAssurance(i)};
   }
-  insist(i.kind==='google','IDENTITY_UNKNOWN','Unknown identity kind');
-  if(typeof observed==='string'){try{observed=JSON.parse(observed);}catch{throw new Refusal('IDENTITY_UNKNOWN','Unreadable identity result');}}
-  insist(observed&&['ready','loading','signed-out','blocked','unknown'].includes(observed.state),'IDENTITY_UNKNOWN','Incomplete identity result');
-  insist(observed.state!=='signed-out','SIGNED_OUT','Signed out; stop and ask the user');
-  insist(observed.state!=='blocked','BLOCKED','Site challenge; stop and ask the user');
-  insist(observed.state==='ready','IDENTITY_LOADING','Identity page has not settled');
-  const identity=googleIdentity(observed.identity),expected=i.expected||{};
-  insist(expected.name,'IDENTITY_ENROLLMENT_REQUIRED','Open Google Workspace and sign in by hand first',{identity});
-  insist(Object.keys(expected).every(k=>identity[k]!==undefined&&identity[k]!==''),'IDENTITY_LOADING','Identity facts are not rendered yet');
-  insist(Object.entries(expected).every(([k,v])=>identity[k]===v),'IDENTITY_MISMATCH','Expected identity not proven; stop and ask the user');
-  return {status:'signed-in',identity,...identityAssurance(i)};
+  return extension.identities[i.kind]?.judge(i,observed) ?? (()=>{throw new Refusal('IDENTITY_UNKNOWN','Unknown identity kind');})();
 }
 function pagePath(raw){try{const o=typeof raw==='string'?JSON.parse(raw):raw;return typeof o?.page?.path==='string'?o.page.path:undefined;}catch{return undefined;}}
-function googleIdentity(raw){const identity=cleanIdentity(raw);return identity.name?{name:identity.name}:{};}
+
 function capturedIdentity(i,raw){
   if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{throw new Refusal('IDENTITY_UNKNOWN','Unreadable identity observation');}}
   if(i.kind==='generic'){
     const observed=genericObservation(raw),marker=observed.page.candidates.find(v=>v!==observed.page.title)||observed.identity.marker;
     return marker?{marker}:{};
   }
-  insist(i.kind==='google','IDENTITY_UNKNOWN','Unknown identity kind');
-  insist(raw?.state==='ready',raw?.state==='signed-out'?'SIGNED_OUT':raw?.state==='blocked'?'BLOCKED':'IDENTITY_LOADING','The sign-in page is not ready');
-  const identity=googleIdentity(raw.identity);insist(identity.name,'IDENTITY_LOADING','Google Workspace email is not visible yet');return identity;
+  insist(extension.identities[i.kind],'IDENTITY_UNKNOWN','Unknown identity kind');
+  return extension.identities[i.kind].capture(i,raw);
 }
 export async function recordIdentity(file,name,site,i,identity,expectedOwner,where){
   return locked(file,()=>{
@@ -143,7 +126,7 @@ async function checkSite(file,name,a,site,dependencies) {
   let i=dependencies.observe&&dependencies.marker?{...s.identity,expected:{marker:dependencies.marker}}:s.identity;
   if(!local(a.machine)){
     const proof=await remote(a,[dependencies.observe?'observe':'check',name,'--site',key]);
-    if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:googleIdentity(proof.identity)})};}
+    if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:extension.identities[i.kind].clean(proof.identity)})};}
     insist(proof.account===name&&proof.site===key&&proof.status==='signed-in','REMOTE_IDENTITY_UNKNOWN','Remote identity is not proven');
     return {account:name,site:key,holdingMachine:a.machine.id,...judge(s.identity,{state:'ready',identity:proof.identity})};
   }
@@ -168,7 +151,7 @@ async function checkSite(file,name,a,site,dependencies) {
         if(dependencies.observe){
           if(i.kind==='generic'){
             try{return {account:name,site:key,status:'observed',...genericObservation(observed)};}catch(e){if(e.code!=='IDENTITY_LOADING')throw e;}
-          }else{const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:googleIdentity(o.identity)};}
+          }else{const o=typeof observed==='string'?JSON.parse(observed):observed;insist(o.state==='ready',o.state==='signed-out'?'SIGNED_OUT':'IDENTITY_UNKNOWN','Authentication is not ready; stop and ask the user');return {account:name,site:key,status:'observed',identity:extension.identities[i.kind].clean(o.identity)};}
         }else try{
           const recording=dependencies.record&&!i.recordedAt&&!Object.keys(i.expected||{}).length;
           const identity=recording?capturedIdentity(i,observed):null;
@@ -192,7 +175,7 @@ export async function enroll(file,name,site,{check:observe=check}={}){
       // Re-recording takes only what the page offers now; falling back to the old label would keep a bad one forever.
       const marker=observed.page.candidates.find(v=>v!==observed.page.title);expected=marker?{marker}:{};
     }else{
-      expected=googleIdentity(observed.identity);insist(expected.name,'IDENTITY_LOADING','Google Workspace email is not visible');
+      expected=extension.identities[s.identity.kind].enroll(observed.identity);
     }
     return await locked(file,()=>{
       const fresh=load(file);insist(JSON.stringify(fresh.accounts[name])===before,'ACCOUNT_CHANGED','Account changed during enrollment; no enrollment was recorded');

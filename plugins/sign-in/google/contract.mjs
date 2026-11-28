@@ -1,4 +1,4 @@
-import { insist, slug } from './core.mjs';
+import { insist, slug } from '../lib/core.mjs';
 
 // gws 0.22.5 always adds these three identity scopes to an explicit scope request.
 export const identityScopes = ['openid', 'https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/userinfo.profile'];

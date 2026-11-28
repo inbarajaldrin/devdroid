@@ -1,4 +1,4 @@
-// Some sign-in pages refuse any browser that a tool can control (Google's "This browser or app may not be secure").
+// Some sign-in pages refuse any browser that a tool can control .
 // open --plain lets the person sign in through plain Google Chrome on the same profile instead: the login's own
 // browser closes, Chrome opens the profile with no control port, extension or debugging flags, the person signs in
 // and clicks Done, and Chrome closes cleanly so the sign-in is saved. The login's own browser then starts as usual

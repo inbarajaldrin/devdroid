@@ -4,7 +4,7 @@
 // (a sandboxed link does), and when that one throws, every read of the whole page fails. So the installed
 // extension runs each page script with attribute reads going to the browser's own getAttribute instead.
 // The tool also sends a "stealth" script with every page it opens, which disguises the automated browser from the
-// site's own checks. Sign-in never hides that a tool is driving, and the script breaks sandboxed frames (Google's
+// site's own checks. Sign-in never hides that a tool is driving, and the script breaks sandboxed frames (the page’s
 // console then never loads its data and every save fails), so the extension leaves it out and runs the rest.
 // The change is applied once to the verified download, at setup or upgrade, and the result is what gets hashed.
 import fs from 'node:fs';

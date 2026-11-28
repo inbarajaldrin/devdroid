@@ -13,8 +13,8 @@ import { read, atomicJSON, run, machineId } from '../lib/core.mjs';
 import { validate, permission, grant } from '../lib/accounts.mjs';
 import { main, parse } from '../scripts/sign-in.mjs';
 import { instructionProposal } from '../lib/sign-in.mjs';
-import { setupInterview, identityScopes } from '../lib/google-contract.mjs';
-import { optIn, configureProject, googleHome, isolatedEnv, installGws, doctorGoogle, gwsPin, judgeGoogle, oauthURL, login, connect, checkGoogle, consoleStep, readGoogle, readArgs } from '../lib/google.mjs';
+import { setupInterview, identityScopes } from '../google/contract.mjs';
+import { optIn, configureProject, googleHome, isolatedEnv, installGws, doctorGoogle, gwsPin, judgeGoogle, oauthURL, login, connect, checkGoogle, consoleStep, readGoogle, readArgs } from '../google/workspace.mjs';
 const exec=promisify(execFile), scope='https://www.googleapis.com/auth/calendar.events.readonly', extra='https://www.googleapis.com/auth/tasks.readonly';
 const metadata=()=>({person:'sample-person',expectedEmail:'sample@example.invalid',optIn:{userWords:'I want direct API control with chosen scopes',at:'2026-11-01T00:00:00Z'},project:'sample-owned-project',productionConfirmedAt:'2026-11-01T00:01:00Z',services:{}});
 function fixture(t,{connected=false}={}){
