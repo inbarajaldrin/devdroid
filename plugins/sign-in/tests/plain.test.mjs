@@ -33,7 +33,7 @@ test('open --plain waits for the login browser to finish exiting before opening 
 });
 test('after Done, plain Chrome stays open until the new sign-in is written to the profile, then closes',async()=>{
   const f=fakes('done');let reads=0,slept=0;f.deps.sleep=async ms=>{slept+=ms;};
-  f.deps.readCookies=()=>++reads<6?[]:[{host:'.example.test',name:'auth',expires:Date.now()+9e9}];
+  f.deps.readCookies=()=>++reads<6?[]:[{host:'.example.test',name:'auth',expires:Date.now()+9e9,httpOnly:true}];
   let launched;f.deps.launch=(b,a)=>{launched=process.pid;return process.pid;};
   const kill=process.kill;let killedAt=null;process.kill=(pid,sig)=>{if(pid===process.pid){if(sig===0)return true;killedAt=reads;return true;}return kill(pid,sig);};
   try{await openPlain('accounts.json','tube-login',login(),undefined,f.deps);}finally{process.kill=kill;}

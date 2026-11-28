@@ -21,7 +21,7 @@
   "lib/approval.mjs": "4e37dffccf2c8be11060e62de2c0f1190ca8201a9d0183546b8fcaeec5662763",
   "lib/bridge-lifecycle.mjs": "99424be21ba72d3b9b0955f64c4d422d0e339c82b2576cfc3fe801f590247c7b",
   "lib/carry.mjs": "bc77d2496af231108a7c8a87437ee3bd4f628645a5e5ef3e347606d61d171b86",
-  "lib/cookies.mjs": "1719e0ea7dd223d17903ba53c35a87ebc94d6124f66bf2bcf9b3b93f1dfaf9fe",
+  "lib/cookies.mjs": "0001aba0a7a9570855e6cb424fc12d22b2b0f81b2cd4ed9317844ce1dd0eef9f",
   "lib/core.mjs": "893a96f975712c36a947cfb20c4026d7d992b24956b8aebd6185c9b4af6039d0",
   "lib/daemon.mjs": "ff0938b4dc76c041e682e1cd9afda422c383a04b36dd6ec3258cceefa8e30006",
   "lib/download.mjs": "807b5ff5df0f6ef5224f2f4647d628969b0373afb5a9242eb670c4d9096eb88f",

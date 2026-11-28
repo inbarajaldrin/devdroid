@@ -1,5 +1,5 @@
 // Whether a login is signed in, read from the browser itself instead of words on a page: when a sign-in completes,
-// the cookie names that appeared for the site (persistent, lasting at least a day) are learned as that login's
+// the cookie names that appeared for the site (HttpOnly, persistent, lasting at least a day) are learned as that login's
 // sign-in cookies. Later, all of them present and unexpired means the site still holds the sign-in; any of them gone
 // or expired means it does not. Only names, hosts and expiry are ever read; cookie values never leave the browser.
 import fs from 'node:fs';
@@ -29,7 +29,7 @@ export function fileCookies(profileDir, origin) {
       fs.copyFileSync(db, copy);
       const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
       const sql = new DatabaseSync(copy, { readOnly: true });
-      try { for (const r of sql.prepare('select host_key, name, expires_utc / 1000 as expires_ms, is_persistent from cookies').all()) if (onSite(r.host_key, domain)) out.push({ host: r.host_key, name: r.name, expires: r.is_persistent ? CHROME_EPOCH + Number(r.expires_ms) : 0 }); }
+      try { for (const r of sql.prepare('select host_key, name, expires_utc / 1000 as expires_ms, is_persistent, is_httponly from cookies').all()) if (onSite(r.host_key, domain)) out.push({ host: r.host_key, name: r.name, expires: r.is_persistent ? CHROME_EPOCH + Number(r.expires_ms) : 0, httpOnly: !!r.is_httponly }); }
       finally { sql.close(); }
     } finally { fs.rmSync(path.dirname(copy), { recursive: true, force: true }); }
     return out;
@@ -40,16 +40,14 @@ export function fileCookies(profileDir, origin) {
 export async function liveCookies(port, origin, cdp) {
   const domain = siteDomain(origin);
   const { cookies = [] } = await cdp(port, send => send('Storage.getCookies'));
-  return cookies.filter(c => onSite(c.domain, domain)).map(c => ({ host: c.domain, name: c.name, expires: c.session || c.expires <= 0 ? 0 : c.expires * 1000 }));
+  return cookies.filter(c => onSite(c.domain, domain)).map(c => ({ host: c.domain, name: c.name, expires: c.session || c.expires <= 0 ? 0 : c.expires * 1000, httpOnly: !!c.httpOnly }));
 }
-// Analytics, advertising and bot-check cookies come and go on their own while a page is open, so they are never
-// taken for a sign-in. This is a fixed list of tracker names, not of sites.
-const TRACKER = /^(?:_ga|_gid|_gat|_gcl|__gads|__gpi|__eoi|FCNEC|FCCDCF|_fbp|_fbc|_clck|_clsk|_hj|optimizely|_biz|ajs_|mp_|amplitude|__utm|IDE$|NID$|1P_JAR|_uet|_pin|_tt|li_|bcookie|bscookie|__cf_bm|cf_clearance|_cfuvid|aws-waf-token|_dc_gtm|__hs|hubspot|intercom-|_rdt|_scid|ph_phc_)/i;
-export const isTracker = name => TRACKER.test(String(name));
-// The sign-in cookies: names present after signing in that were not there before, persistent for at least a day.
+// The sign-in cookies: names present after signing in that were not there before, persistent for at least a day, and
+// HttpOnly. A site keeps its sign-in where its pages' scripts cannot read it; analytics and advertising cookies are
+// written by those scripts, so they never qualify. No cookie or site is named.
 export function learn(before, after, now = Date.now()) {
   const had = new Set(before.map(key)), seen = new Set(), out = [];
-  for (const c of after) if (!had.has(key(c)) && !isTracker(c.name) && c.expires > now + DAY && !seen.has(key(c))) { seen.add(key(c)); out.push({ host: String(c.host).replace(/^\./, ''), name: c.name }); }
+  for (const c of after) if (!had.has(key(c)) && c.httpOnly === true && c.expires > now + DAY && !seen.has(key(c))) { seen.add(key(c)); out.push({ host: String(c.host).replace(/^\./, ''), name: c.name }); }
   return out.sort((a, b) => key(a).localeCompare(key(b))).slice(0, 24);
 }
 // 'present' when every learned cookie is there and unexpired, 'missing' when any is not, null when nothing is learned.
