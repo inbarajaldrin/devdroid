@@ -41,9 +41,20 @@ export async function openPlain(file, name, a, site, d = {}) {
   const readCookies = deps.readCookies || (() => cookies.fileCookies(a.bridge.profileDir, origin));
   const before = readCookies(), learned = s.identity?.signInCookies;
   const watch = !!learned?.length && cookies.verdict(learned, before) !== 'present';
+  // The saved sign-ins are copied aside first; a start that comes up without them is stopped and undone.
+  const guard = deps.guard || await import('./cookie-guard.mjs'), snap = guard.snapshot(a.bridge.profileDir);
   const pid = deps.launch(await deps.binary(), plainArgs(a.bridge.profileDir, s.signInUrl));
   insist(pid, 'PLAIN_CHROME_FAILED', 'Google Chrome did not start');
-  await sleep(1500); await deps.raise(pid).catch(() => {});
+  await sleep(snap.count ? 2500 : 1500);
+  const why = guard.lost(a.bridge.profileDir, snap);
+  if (why) {
+    try { process.kill(pid, 'SIGTERM'); } catch {}
+    for (let i = 0; i < 40 && await deps.pid(); i++) await sleep(250);
+    guard.restore(a.bridge.profileDir, snap);
+    throw new Refusal('SIGN_INS_PROTECTED', `${why}. ${guard.STORE_LOST_HELP}`);
+  }
+  guard.discard(snap);
+  await deps.raise(pid).catch(() => {});
   const host = new URL(s.signInUrl).hostname.replace(/^www\./, '');
   let answer;
   const stop = new AbortController();
