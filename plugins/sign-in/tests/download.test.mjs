@@ -105,3 +105,16 @@ test('adapter download refuses wrong profile and origin before transferring a le
   await assert.rejects(privateDownload(f.file,'work',f.a,{adapter:'custom',to:path.join(f.dir,'out')},{...deps,check:async()=>({contextId:'profile'})}),{code:'ADAPTER_ORIGIN'});
   assert.equal(transferred,false);
 });
+test('native download events reject a foreign frame and preserve uncertain capture files',async()=>{
+  const listeners=new Map();let retained=false;
+  const events=downloadEvents((name,listener)=>listeners.set(name,listener),'/private/stage',{frameId:'chosen',retain:()=>{retained=true;},timeout:1000});
+  listeners.get('Browser.downloadWillBegin')({frameId:'other',guid:'guid',suggestedFilename:'part.step'});
+  await assert.rejects(events.completed,{code:'DOWNLOAD_UNRELATED'});assert.equal(retained,true);events.close();
+});
+test('native download events wait for the selected GUID and report Chrome cancellation',async()=>{
+  const listeners=new Map(),events=downloadEvents((name,listener)=>listeners.set(name,listener),'/private/stage',{frameId:'chosen',timeout:1000});
+  listeners.get('Browser.downloadWillBegin')({frameId:'chosen',guid:'selected-guid',suggestedFilename:'part.step'});
+  listeners.get('Browser.downloadProgress')({guid:'another-guid',state:'completed'});
+  listeners.get('Browser.downloadProgress')({guid:'selected-guid',state:'canceled'});
+  await assert.rejects(events.completed,{code:'DOWNLOAD_CANCELED'});events.close();
+});

@@ -26,6 +26,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
   run LOGIN [--site SITE] -- SITE COMMAND args ...
   download LOGIN --session TASK --click TARGET --to PATH|HOST:PATH [--pick FROM=TO,...] [--set KEY=VALUE,...]
+  download LOGIN --adapter SITE [--click TARGET] --to PATH|HOST:PATH
     (a file the page offers goes straight to an owner-only file (600), never through the agent; only field names come back)
   create ACCOUNT --from ACCOUNT_JSON
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]

@@ -192,8 +192,9 @@ returns `ADAPTER_MISSING`; use ordinary `drive` for a site without one.
 Setup installs reviewed repository adapters into `~/.opencli/clis` and records their file hashes
 and compatible OpenCLI version in `adapters/manifest.json`. Local edits are preserved as user code.
 Adapters in `~/.opencli/clis` and `~/.opencli/plugins` are the user's code, with the same grants and
-page guards as `drive`, without an approval gate. Repository adapters also have browser request
-interception for off-origin document navigation and writes outside their read/grant boundary.
+page guards as `drive`, without an approval gate. Repository adapters run in an isolated JavaScript
+world sharing the page DOM, with browser request interception for off-origin main-frame navigation
+and writes outside grants or their pinned adapter's exact read-request rules.
 Page JavaScript is not a sandbox against hostile local code, alternate JavaScript realms, browser
 exploits or code with independent shell/network access.
 

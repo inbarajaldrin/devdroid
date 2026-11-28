@@ -60,7 +60,7 @@ export function downloadEvents(on,dir,{frameId,timeout=60000,retain=()=>{}}){
   let selected,resolve,reject,failure;
   const completed=new Promise((yes,no)=>{resolve=yes;reject=no;});completed.catch(()=>{});
   const fail=error=>{failure=error;reject(error);};
-  const timer=setTimeout(()=>fail(new Refusal('DOWNLOAD_TIMEOUT','No completed download was observed; inspect before retrying')),timeout);
+  const timer=setTimeout(()=>{retain();fail(new Refusal('DOWNLOAD_TIMEOUT',`No completed download was observed; files retained in ${dir}; inspect before retrying`));},timeout);
   on('Browser.downloadWillBegin',p=>{
     if(p.frameId!==frameId){retain();fail(new Refusal('DOWNLOAD_UNRELATED',`Another tab downloaded during capture; files retained in ${dir}`));return;}
     if(selected){retain();fail(new Refusal('DOWNLOAD_AMBIGUOUS',`The click offered multiple files; files retained in ${dir}`));return;}
