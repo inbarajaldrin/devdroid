@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ROOT, HOME, insist, Refusal, run, json, read, privateDir, writeNew, locked,atomicJSON } from './core.mjs';
 import { load,validate } from './accounts.mjs';
+import {installAdapters} from './adapters.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 import { daemonStatus, sharedUsers } from './daemon.mjs';
 import { patchExtension, readsPatched } from '../browser/extension-reads.mjs';
@@ -100,7 +101,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
     const upgraded = await upgradeRuntime(d, receiptFile);
     const report = await doctor(accountsFile, { ...d, connectivity: false });
     const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
-    return { ...report, ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
+    return { ...report, adapters:installAdapters({user:d.adapterDir}), ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
   }
   return locked(path.join(d.root, 'setup'), async () => {
     const relative = components();
@@ -123,7 +124,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       insist(version === pins.opencli.version, 'OPENCLI_VERSION', 'Wrong installed OpenCLI version');
       const browser = await chromeVersion(d.execute, chrome);
       const runtime = path.join(stage, 'runtime'); privateDir(runtime);
-      for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
+      for (const dir of ['lib', 'scripts', 'browser', 'skills', 'adapters', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
       for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE']) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
       verifyRuntime(runtime);
       const receipt = { version: 1, platform: d.target, pins, files: {} };
@@ -148,7 +149,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       };
       if (imported) await locked(accountsFile, publish); else publish();
       const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
-      return { ...focusReport(focus), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
+      return { ...focusReport(focus), adapters:installAdapters({user:d.adapterDir}), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }
@@ -266,7 +267,7 @@ async function upgradeRuntime(d, receiptFile) {
     fs.chmodSync(stage, 0o700);
     try {
       const runtime = path.join(stage, 'runtime'); privateDir(runtime);
-      for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
+      for (const dir of ['lib', 'scripts', 'browser', 'skills', 'adapters', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
       for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE']) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
       verifyRuntime(runtime);
       const backup = path.join(d.root, 'runtime-backup-' + Date.now());

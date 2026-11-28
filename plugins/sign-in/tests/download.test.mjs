@@ -17,7 +17,7 @@ test('a local destination is written owner-only; HOST:PATH goes over ssh with th
   const dir=temp(t),file=path.join(dir,'out.json');
   await place(file,Buffer.from('x'));assert.equal(fs.statSync(file).mode&0o777,0o600);assert.equal(fs.readFileSync(file,'utf8'),'x');
   const calls=[];await place('inspiron:~/app/secrets/google.json',Buffer.from('y'),{execute:async(bin,args,o)=>calls.push({bin,args,input:String(o.input)})});
-  assert.equal(calls[0].bin,'ssh');assert.equal(calls[0].args[0],'inspiron');assert.match(calls[0].args[1],/umask 077 && cat > "\$HOME"\/'app\/secrets\/google\.json'\.part && chmod 600/);assert.equal(calls[0].input,'y');
+  assert.equal(calls[0].bin,'ssh');assert.equal(calls[0].args[0],'inspiron');assert.equal(calls[0].args[1],`umask 077 && set -C && cat > "$HOME"/'app/secrets/google.json'`);assert.equal(calls[0].input,'y');
 });
 test('download clicks through drive, saves into a private folder for that click only, and leaves nothing behind',async t=>{
   const root=temp(t),dest=path.join(root,'client.json'),sent=[];let clicked;

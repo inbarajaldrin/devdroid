@@ -30,6 +30,17 @@ function install() {
   HTMLFormElement.prototype.requestSubmit = function (s) { if (g.mode === 'read') return block('submitting a form (needs the person\'s grant)'); return request.call(this, s); };
   const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
   Object.defineProperty(Document.prototype, 'cookie', { ...cookie, get() { if (g.running) return ''; return cookie.get.call(this); } });
+  // Page scripts need the same grant for request writes as for field and form writes.
+  const canSend=method=>!g.running||g.mode!=='read'||['GET','HEAD','OPTIONS'].includes(String(method||'GET').toUpperCase());
+  const fetch=window.fetch;
+  window.fetch=function(input,init){if(!canSend(init?.method||(input instanceof Request?input.method:'GET'))){block('a request write (needs the person\'s grant)');return Promise.reject(new Error('Request write needs a grant'));}return fetch.call(this,input,init);};
+  const xhrOpen=XMLHttpRequest.prototype.open,xhrSend=XMLHttpRequest.prototype.send,methods=new WeakMap();
+  XMLHttpRequest.prototype.open=function(method,...args){methods.set(this,method);return xhrOpen.call(this,method,...args);};
+  XMLHttpRequest.prototype.send=function(...args){if(!canSend(methods.get(this))){block('a request write (needs the person\'s grant)');throw new Error('Request write needs a grant');}return xhrSend.apply(this,args);};
+  const beacon=navigator.sendBeacon;
+  if(beacon)navigator.sendBeacon=function(...args){if(!canSend('POST')){block('a beacon write (needs the person\'s grant)');return false;}return beacon.apply(this,args);};
+  const socket=WebSocket.prototype.send;
+  WebSocket.prototype.send=function(...args){if(!canSend('POST')){block('a socket write (needs the person\'s grant)');throw new Error('Socket write needs a grant');}return socket.apply(this,args);};
 }
 
 // Whatever route a script takes (even a setter borrowed from another frame), password and code fields are

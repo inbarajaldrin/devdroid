@@ -23,6 +23,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   bridge|show|wake|bridge-down ACCOUNT
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
+  run LOGIN [--site SITE] -- SITE COMMAND args ...
   download LOGIN --session TASK --click TARGET --to PATH|HOST:PATH [--pick FROM=TO,...] [--set KEY=VALUE,...]
     (a file the page offers goes straight to an owner-only file (600), never through the agent; only field names come back)
   create ACCOUNT --from ACCOUNT_JSON
@@ -64,13 +65,13 @@ export function parse(argv){
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
-    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],download:[1,['site','session','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
+    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites','google']],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     google:[args[0]==='explain'?1:2,['service','api','scope','replace-scope','project','client-file','step','field','value','click','expect','email','block','action','resource','finish']],
   };
   insist(definitions[cmd],'USAGE',HELP);const [count,allowed]=definitions[cmd],values=[],options={};let rest=[];
-  while(args.length){const item=args.shift();if(item==='--'){insist(cmd==='drive'||cmd==='google','USAGE','Only drive and google read take trailing arguments');rest=args.splice(0);break;}
+  while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run','google'].includes(cmd),'USAGE','Only drive, run and google read take trailing arguments');rest=args.splice(0);break;}
     if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
@@ -145,7 +146,8 @@ async function dispatch(argv){
   if(cmd==='bridge')return bridge(file,name,a);
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
-  if(cmd==='download'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['download',name,...['site','session','click','to','pick','set'].flatMap(k=>o[k]?['--'+k,o[k]]:[])]);return (await import('../lib/download.mjs')).privateDownload(file,name,a,o);}
+  if(cmd==='run')return (await import('../lib/adapters.mjs')).runAdapter(file,name,a,o.site,rest);
+  if(cmd==='download'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['download',name,...['site','session','adapter','click','to','pick','set'].flatMap(k=>o[k]?['--'+k,o[k]]:[])]);return (await import('../lib/download.mjs')).privateDownload(file,name,a,o);}
   if(cmd==='drive'){insist(!o.policy||o.policy==='private-pages-v1','PAGE_POLICY_MISMATCH','Unsupported private-page policy');const result=await drive(file,name,a,o.site,rest);return o.policy?{pagePolicy:'private-pages-v1',result}:result;}
   // show --session hands one agent task's page to the person (a step only they may take): its tab gets a window of its own.
   if(['show','wake','bridge-down'].includes(cmd)){const session=cmd==='show'?o.session:undefined;if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,[cmd,name,...(session?['--session',session]:[])]);return launch(file,name,cmd,session);}
@@ -194,7 +196,7 @@ async function dispatch(argv){
 export async function main(argv,dependencies={}){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv);
   const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
-  const managed=['check','observe','open','window','finish','enroll','drive','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
+  const managed=['check','observe','open','window','finish','enroll','drive','run','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||cmd==='google'&&['console','connect'].includes(route);
   if(!managed)return dispatch(argv);
   if(cmd==='open'||cmd==='window')notificationRequest(process.env,o.notify);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
@@ -203,8 +205,13 @@ export async function main(argv,dependencies={}){
   if(cmd==='propose'&&load(file).rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return dispatch(argv);
   if(!local(a.machine))return dispatch(argv);
   if(!['bridge','show','wake'].includes(cmd))drivable(a);
-  if(['check','observe','open','window','finish','enroll','drive','download','cancel-sign-in'].includes(cmd))siteAt(a,o.site);
-  if(cmd==='download')assertReadable(a,o.session);
+  if(['check','observe','open','window','finish','enroll','drive','run','download','cancel-sign-in'].includes(cmd))siteAt(a,o.site);
+  if(cmd==='download'&&o.session)assertReadable(a,o.session);
+  if(cmd==='run'){
+    const adapters=await import('../lib/adapters.mjs'),s=siteAt(a,o.site)[1];
+    insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before running an adapter');
+    adapters.commandFor(await adapters.discover(),rest,s.identity.url);
+  }
   if(cmd==='drive'){
     const s=siteAt(a,o.site)[1];insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');
     const command=readCommand(rest,s);assertReadable(a,command[2]);

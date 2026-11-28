@@ -183,6 +183,25 @@ questions, for an intentional identity change. Normal sign-in does not require i
 On a mismatch, stop and involve the person rather than silently re-recording.
 
 Drive passes any OpenCLI `browser` command through to the login's task session:
+
+For an OpenCLI site adapter use `sign-in run LOGIN -- SITE COMMAND args`. The global profile is
+fixed to the proven login. Discovery uses OpenCLI's own order: built-ins, user adapters, then
+plugins. The effective command's origin is checked before starting a browser. A missing adapter
+returns `ADAPTER_MISSING`; use ordinary `drive` for a site without one.
+
+Setup installs reviewed repository adapters into `~/.opencli/clis` and records their file hashes
+and compatible OpenCLI version in `adapters/manifest.json`. Local edits are preserved as user code.
+Adapters in `~/.opencli/clis` and `~/.opencli/plugins` are the user's code, with the same grants and
+page guards as `drive`, without an approval gate. Repository adapters also have browser request
+interception for off-origin document navigation and writes outside their read/grant boundary.
+Page JavaScript is not a sandbox against hostile local code, alternate JavaScript realms, browser
+exploits or code with independent shell/network access.
+
+An adapter can prepare a download selection. `sign-in download LOGIN --adapter SITE --to FILE`
+adopts its tab, validates the offered filename and runs the pinned adapter's content/provenance
+validator. The destination and `.source.json` are created exclusively. Ordinary
+`download LOGIN --session TASK --click TARGET --to FILE` also preserves existing files. Chrome's
+browser-wide download setting is locked from setting it through download completion and restoration.
 `drive LOGIN -- browser --session TASK COMMAND …` (see `opencli browser --help` for
 what it offers). Only `--session` and `--window background` come before the command;
 profiles cannot be changed. Held back, because they reach the person's everyday

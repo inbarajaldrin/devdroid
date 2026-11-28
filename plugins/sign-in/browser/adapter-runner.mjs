@@ -1,0 +1,104 @@
+// The browser boundary is independent of adapter declarations and page-specific selectors.
+import {createRequire} from 'node:module';
+import path from 'node:path';
+import {insist,Refusal,read,redactSecrets} from '../lib/core.mjs';
+import {packageRoot,opencliModule} from '../lib/adapters.mjs';
+import {load} from '../lib/accounts.mjs';
+import {expression} from './identity.mjs';
+import {runScript,arm,report} from './guard.mjs';
+import {browserCDP} from './opencli-bridge.mjs';
+
+export async function parseAdapter(cmd,args){
+  const require=createRequire(path.join(packageRoot(),'package.json'));
+  const {Command}=require('commander'),p=new Command().exitOverride().allowExcessArguments(false);
+  p.configureOutput({writeErr:()=>{},writeOut:()=>{}});
+  for(const arg of cmd.args){
+    if(arg.positional)p.argument(arg.required?'<'+arg.name+'>':'['+arg.name+']');
+    else p.option('--'+arg.name+(arg.type==='boolean'?' [value]':' <value>'));
+  }
+  try{p.parse(args,{from:'user'});}catch{throw new Refusal('ADAPTER_ARGS','Arguments do not match the effective adapter command');}
+  const values=p.opts(),kwargs={};let i=0;
+  for(const arg of cmd.args){const v=arg.positional?p.args[i++]:values[arg.name.replace(/-([a-z])/g,(_,c)=>c.toUpperCase())];if(v!==undefined)kwargs[arg.name]=v;}
+  return (await opencliModule('execution')).prepareCommandArgs(cmd,kwargs);
+}
+export function onOrigin(value,origin){
+  let u;try{u=new URL(value);}catch{}
+  insist(u?.protocol==='https:'&&!u.username&&!u.password&&u.origin===origin,'ADAPTER_ORIGIN','Adapter navigation left the verified origin');
+  return u;
+}
+export function grantedAt(permissions,key,url,action='fill'){
+  const u=new URL(url),place=u.host+u.pathname;
+  return permissions.some(p=>!p.via&&p.site===key&&p.action===action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>u.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
+}
+export function requestAllowed(p,origin,readOnly){
+  if(p.resourceType==='Document'){try{if(new URL(p.request.url).origin!==origin)return false;}catch{return false;}}
+  return !readOnly||['GET','HEAD','OPTIONS'].includes(p.request.method.toUpperCase());
+}
+export function protectedPage(raw,{origin,mode,observe,build,blocked=[]}){
+  const evaluate=raw.evaluate.bind(raw),goto=raw.goto.bind(raw);
+  const location=async()=>onOrigin(await evaluate('location.href'),origin);
+  const evalGuard=async(input,...args)=>{
+    await location();await observe(evaluate);
+    const result=JSON.parse(await evaluate(runScript('return await ('+build(input,args)+');',await mode())));
+    await location();await observe(evaluate);
+    insist(!result.blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a page action outside the login grants');
+    insist(!blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a forbidden browser request');
+    insist(!result.error,'ADAPTER_EVALUATION','Adapter page evaluation failed: '+redactSecrets(result.error));
+    return result.result;
+  };
+  return new Proxy(raw,{get(target,k){
+    if(k==='evaluate'||k==='evaluateOnce')return evalGuard;
+    if(k==='goto')return async(url,options)=>{onOrigin(url,origin);await goto(url,options);await location();await observe(evaluate);insist(!blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a forbidden browser request');};
+    if(['getCookies','cdp','evaluateInFrame','newTab','setActivePage','selectTab','closeTab','setFileInput'].includes(k))return ()=>{throw new Refusal('ADAPTER_BOUNDARY','Use drive for browser control outside the adapter page');};
+    const value=Reflect.get(target,k);
+    if(typeof value!=='function')return value;
+    // Inherited semantic actions use this.evaluate, so they pass the same guard as page scripts.
+    if(['click','clickWithQuads','insertText','pressKey','typeText','fillText','check','uncheck','selectOption','drag'].includes(k))return async(...args)=>{
+      await location();const m=await mode();insist(m==='fill','GRANT_REQUIRED','This page action needs the person’s standing grant');
+      await evaluate(arm(m));try{return await value.apply(target,args);}finally{await location();await observe(evaluate);const b=JSON.parse(await evaluate(report));insist(!b.length,'PERSON_ONLY','Password and code fields belong to the person');}
+    };
+    return value.bind(new Proxy(target,{get(t,key){if(key==='evaluate'||key==='evaluateOnce')return evalGuard;return Reflect.get(t,key);}}));
+  }});
+}
+export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge},work){
+  const {BrowserBridge}=await opencliModule('browser/bridge'),{buildEvaluateExpression}=await opencliModule('browser/utils');
+  const original=BrowserBridge.prototype.connect,origin=new URL(s.identity.url).origin;
+  const sessions=[],blocked=[];
+  return browserCDP(a.bridge.port,async(send,on)=>{
+    on('Fetch.requestPaused',(p,sid)=>{
+      const state=sessions.find(v=>v.sid===sid);if(!state)return;
+      const permissions=load(file).accounts[name]?.permissions||[];
+      const readOnly=cmd.access==='read'||!grantedAt(permissions,key,state.url);
+      const allowed=requestAllowed(p,origin,readOnly);
+      if(!allowed&&p.resourceType==='Document')blocked.push('navigation');
+      send(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:p.requestId}:{requestId:p.requestId,errorReason:'BlockedByClient'},sid).catch(()=>{});
+    });
+    BrowserBridge.prototype.connect=async function(opts){
+      insist(opts.contextId===proof.contextId,'ADAPTER_PROFILE','Adapter selected a different browser profile');
+      const raw=await original.call(this,opts);
+      // A blank page creates the adapter lease without exposing another origin before interception is armed.
+      await raw.goto('about:blank');
+      const mode=async()=>{
+        const here=await raw.evaluate('location.href');
+        return cmd.access==='read'&&trusted?'read':grantedAt(load(file).accounts[name]?.permissions||[],key,here)?'fill':'read';
+      };
+      if(trusted){
+        const targetId=raw.getActivePage(),{sessionId:sid}=await send('Target.attachToTarget',{targetId,flatten:true});
+        const state={sid,url:s.identity.url};sessions.push(state);
+        on('Page.frameNavigated',(p,eventSid)=>{if(eventSid===sid&&!p.frame.parentId)state.url=p.frame.url;});
+        await send('Page.enable',{},sid);
+        await send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]},sid);
+      }
+      const observe=async evaluate=>{
+        const page=await evaluate(expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}}));
+        if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});
+        else (await import('../lib/sign-in.mjs')).genericObservation(page,s.identity);
+      };
+      const page=protectedPage(raw,{origin,mode,observe,build:buildEvaluateExpression,blocked});
+      await page.goto(s.identity.url);
+      return page;
+    };
+    try{const result=await work();insist(!blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a forbidden browser request');return result;}
+    finally{BrowserBridge.prototype.connect=original;for(const {sid}of sessions){await send('Fetch.disable',{},sid).catch(()=>{});await send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}}
+  },{timeout:120000});
+}

@@ -28,6 +28,6 @@ export async function exportCookies(file, name, a, { site, to }, d = {}) {
   const mine = all.filter(c => { const h = String(c.domain).replace(/^\./, ''); return h === domain || h.endsWith('.' + domain); });
   insist(mine.length, 'NO_COOKIES', `This login holds no cookies for ${domain}; sign in first`);
   const { place } = await import('./download.mjs');
-  const where = await place(to, Buffer.from(netscape(mine)), d);
+  const where = await place(to, Buffer.from(netscape(mine)), {...d,replace:true});
   return { login: name, site: key, domain, saved: where, cookies: mine.length, mode: '600' };
 }
