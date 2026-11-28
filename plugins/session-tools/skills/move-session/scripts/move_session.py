@@ -590,7 +590,7 @@ def git(root, host, *args, check=True):
     return at(host, ["git", "-C", root, *args], check=check)
 
 
-def git_sync(src, dst, name, trip, backup_dir):
+def git_sync(src, dst, name, trip, backup_dir, transport=None, extra_excludes=(), follow_worktree=False):
     """Bring a git workspace from src to dst, each (host or None, root): commits through git into
     dst's refs/remotes/<name>/*, the checked-out branch fast-forwarded only when dst has not moved on,
     src's uncommitted edits as a patch, and untracked or ignored files copied without .git or tracked
@@ -600,14 +600,21 @@ def git_sync(src, dst, name, trip, backup_dir):
     branch = git(src_root, src_host, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
     src_head = git(src_root, src_host, "rev-parse", "HEAD")[1].strip()
     refspec = "+refs/heads/*:refs/remotes/{}/*".format(name)
-    if dst_host:  # out: push from here into the host's remote-tracking refs, never its own branches
-        git(src_root, None, "push", "--quiet", "{}:{}".format(dst_host, dst_root), refspec)
+    specs = [refspec] + (["+HEAD:refs/remotes/{}/detached-HEAD".format(name)] if branch == "HEAD" else [])
+    if dst_host and transport == "bundle":
+        bundle = trip / ("sync-" + uuid_mod.uuid4().hex + ".bundle")
+        git(src_root, None, "bundle", "create", str(bundle), "--branches", "HEAD")
+        remote_bundle = backup_dir.removeprefix("--backup-dir=").rstrip("/") + "/" + bundle.name
+        rsync("--mkpath", str(bundle), "{}:{}".format(dst_host, remote_bundle))
+        git(dst_root, dst_host, "fetch", "--quiet", remote_bundle, *specs)
+    elif dst_host:  # out: push from here into the host's remote-tracking refs, never its own branches
+        git(src_root, None, "push", "--quiet", "{}:{}".format(dst_host, dst_root), *specs)
     else:         # back: fetch from the host into ours
-        git(dst_root, None, "fetch", "--quiet", "{}:{}".format(src_host, src_root), refspec)
+        git(dst_root, None, "fetch", "--quiet", "{}:{}".format(src_host, src_root), *specs)
     here_branch = git(dst_root, dst_host, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
     dst_head = git(dst_root, dst_host, "rev-parse", "HEAD")[1].strip()
-    ref = "refs/remotes/{}/{}".format(name, branch)
-    if here_branch != branch:
+    ref = "refs/remotes/{}/{}".format(name, "detached-HEAD" if branch == "HEAD" else branch)
+    if here_branch != branch and not follow_worktree:
         result["commits"] = "on {} there and {} here; its commits are in {}".format(branch, here_branch, ref)
     elif dst_head == src_head:
         result["commits"] = "same commit"
@@ -639,6 +646,7 @@ def git_sync(src, dst, name, trip, backup_dir):
     target = "{}:{}/".format(dst_host, dst_root) if dst_host else dst_root + "/"
     # /.git without a slash: in a worktree .git is a file naming this machine's repo, never copied.
     result["files"] = rsync("--backup", backup_dir, *excludes(), "--exclude=/.git",
+                            *["--exclude=" + pattern for pattern in extra_excludes],
                             "--exclude-from=" + str(exclude_file), source, target)
     return result
 
@@ -728,16 +736,18 @@ def write_clusters(writes, base):
             for k, n in sorted(clusters.items(), key=lambda kv: -kv[1]) if k != "/"]
 
 
-def plan(source):
-    path = source_path(source)
-    records = read_records(path)
-    sid, cwd = path.stem, first_cwd(records)
+def plan(source, context=None):
+    """Analyze session work. Other transcript adapters supply normalized tools in context."""
+    path = Path(context["path"]) if context else source_path(source)
+    records = context["records"] if context else read_records(path)
+    sid, cwd = (context["id"], context["cwd"]) if context else (path.stem, first_cwd(records))
     writes, reads, mac_only, commands = set(), set(), [], []
     shell = 0
     # A session's own work often ran in its subagents, whose tool calls are in their own transcripts.
     worked = list(tool_uses(records))
-    for transcript in sorted((path.parent / sid / "subagents").glob("agent-*.jsonl")):
-        worked += tool_uses(read_records(transcript), sidechains=True)
+    if not context:
+        for transcript in sorted((path.parent / sid / "subagents").glob("agent-*.jsonl")):
+            worked += tool_uses(read_records(transcript), sidechains=True)
     for name, args in worked:
         shell += name == "Bash"
         if name == "Bash":
@@ -757,7 +767,7 @@ def plan(source):
     # workspace edits, except those that ran on another machine over ssh; the deciding agent weighs it.
     remote = ssh_work(commands)
     local_shell, shell_elsewhere = local_shell_places([c for c in commands if not SSH_TARGET.search(c)], base)
-    worktree_agents = subagent_worktrees(path.parent / sid / "subagents")
+    worktree_agents = context.get("worktrees", []) if context else subagent_worktrees(path.parent / sid / "subagents")
     wrote = any(inside(w, base) for w in writes)
     in_worktree = any(inside(wt, base) and os.path.isdir(wt) for _, _, wt in worktree_agents)
     workspace = base if wrote or local_shell or in_worktree else None
@@ -787,10 +797,11 @@ def plan(source):
                               if local_shell else "no edits here; shell work ran over ssh" if shell
                               else "no edits or shell commands"),
         "shell_commands": shell,
-        "id": sid, "title": title(records, sid), "name": session_name(sid, records), "cwd": cwd, "git_root": root,
+        "id": sid, "title": context.get("title") if context else title(records, sid),
+        "name": context.get("name") if context else session_name(sid, records), "cwd": cwd, "git_root": root,
         "transcript_lines": len(records), "transcript_bytes": path.stat().st_size,
-        "running": running(sid), "record": load_record(sid),
-        "job_folder": str(CLAUDE_DIR / "jobs" / sid[:8]) if (CLAUDE_DIR / "jobs" / sid[:8]).is_dir() else None,
+        "running": context.get("running") if context else running(sid), "record": load_record(sid),
+        "job_folder": None if context else str(CLAUDE_DIR / "jobs" / sid[:8]) if (CLAUDE_DIR / "jobs" / sid[:8]).is_dir() else None,
         "writes_inside": sorted(w for w in writes if inside(w, base)),
         "writes_outside": sorted(w for w in writes if not inside(w, base)),
         "reads_outside": sorted(r for r in reads if not inside(r, base)),
@@ -799,7 +810,7 @@ def plan(source):
         "suggested_workspace": workspace,
         # Subagent transcripts travel with the session. One that ran in a worktree resumes only where its
         # worktree is: it travels when its repo does (the workspace or a --carry folder).
-        "subagents": len(list((path.parent / sid / "subagents").glob("agent-*.jsonl"))),
+        "subagents": context.get("subagents", 0) if context else len(list((path.parent / sid / "subagents").glob("agent-*.jsonl"))),
         "subagent_worktrees": [{"agent": agent, "worktree": wt, "exists": os.path.isdir(wt),
                                 "travels_with_workspace": bool(workspace) and inside(wt, workspace)}
                                for _, agent, wt in worktree_agents],
@@ -905,12 +916,17 @@ def remap_local_job(record):
 BETWEEN_TURNS = ("idle", "shell")
 
 
-def viewers(session_id, host=None):
+def viewer_pattern(session_id, kind="claude"):
+    return ("^([^ ]*/)?codex .*resume {}( |$)".format(session_id) if kind == "codex" else
+            "^([^ ]*/)?claude attach {}( |$)".format(session_id[:8]))
+
+
+def viewers(session_id, host=None, kind="claude"):
     """How many `claude attach <id8>` processes show this session: someone is still in it.
 
     A viewer that attached through `claude agents` instead does not show up here."""
     # POSIX ERE only: macOS pgrep matches nothing for \S, which read every Mac viewer as none.
-    command = "pgrep -f {} | wc -l".format(shlex.quote("^([^ ]*/)?claude attach {}( |$)".format(session_id[:8])))
+    command = "pgrep -f {} | wc -l".format(shlex.quote(viewer_pattern(session_id, kind)))
     if host:
         out = ssh(host, command, check=False)
     else:
@@ -921,15 +937,15 @@ def viewers(session_id, host=None):
         return 0
 
 
-def wait_left(session_id, limit, host=None, tell=None):
+def wait_left(session_id, limit, host=None, tell=None, state_reader=None, viewer_reader=None, between=None):
     """Block until the owner has left the session: it is between turns and no viewer is attached,
     seen twice, or it has closed. This is what /exit produces, for a terminal or a background session."""
     where = " on " + host if host else ""
     deadline, seen, told = time.monotonic() + limit, 0, False
     while True:
         try:
-            state = running(session_id, host)
-            attached = viewers(session_id, host) if state else 0
+            state = (state_reader or running)(session_id, host)
+            attached = (viewer_reader or viewers)(session_id, host) if state else 0
         except (Refused, subprocess.TimeoutExpired) as error:
             # A dropped connection says nothing about the session: keep waiting until the deadline.
             if time.monotonic() > deadline:
@@ -939,7 +955,7 @@ def wait_left(session_id, limit, host=None, tell=None):
             continue
         if not state:
             return None
-        left = between_turns(state, session_id, host) and not attached
+        left = (between or between_turns)(state, session_id, host) and not attached
         seen = seen + 1 if left else 0
         if seen >= 2:
             return state
@@ -1045,18 +1061,20 @@ def pause_subagents(session_id, found, host=None, destination=None):
             session_id[:8], (done.stderr or done.stdout).strip()[-200:]))
 
 
-def hold_for_subagents(session_id, mode, host=None, limit=0, tell=None, destination=None):
+def hold_for_subagents(session_id, mode, host=None, limit=0, tell=None, destination=None,
+                       agents=None, pause_request=None):
     """Before a session is stopped: what to do with subagents still working. wait: refuse now, or with a
     limit wait for them to finish; pause: ask the session to have them stop at a safe point, then wait;
     stop: go ahead, and say which were cut off. Returns what happened, for the result."""
-    found = running_subagents(session_id, host)
+    find = agents or running_subagents
+    found = find(session_id, host)
     if not found:
         return {}
     if mode == "stop":
         return {"subagents_cut_off": [a["agent"] for a in found]}
     where = " on " + host if host else ""
     if mode == "pause":
-        pause_subagents(session_id, found, host, destination)
+        (pause_request or pause_subagents)(session_id, found, host, destination)
         limit = max(limit, 900)
     elif not limit:
         raise Refused("{} has subagents still working{}: {}. Nothing moved. Wait for them, or choose "
@@ -1071,7 +1089,7 @@ def hold_for_subagents(session_id, mode, host=None, limit=0, tell=None, destinat
             raise Refused("subagents of {} still working{} after {}s: {}; nothing moved".format(
                 session_id[:8], where, int(limit), subagent_label(found)))
         time.sleep(10)
-        found = running_subagents(session_id, host)
+        found = find(session_id, host)
     return {"subagents_" + ("paused" if mode == "pause" else "waited_for"): True}
 
 
@@ -1274,23 +1292,32 @@ def ensure_worktree(host, repo, worktree, branch, commit):
     return "made" if code == 0 else "not made: " + err.strip()[-200:]
 
 
-def carry_worktrees(subagents_dir, pairs, src_host, dst_host, name, trip, backup_dir):
+def carry_worktrees(subagents_dir, pairs, src_host, dst_host, name, trip, backup_dir,
+                    agents=None, transport=None, fallback_root=None, extra_excludes=()):
     """Every subagent worktree of the session from one side to the other: (report, meta mapping).
     pairs maps folders on the source side to the other side (workspace and carried folders)."""
     report, mapping = {}, []
-    for _, agent, src_wt in subagent_worktrees(subagents_dir):
+    for _, agent, src_wt in (subagent_worktrees(subagents_dir) if agents is None else agents):
         if not is_repo(src_wt, src_host):
             continue  # removed (Claude removes a worktree left without changes): nothing to carry
         common = git(src_wt, src_host, "rev-parse", "--path-format=absolute", "--git-common-dir")[1].strip()
         src_repo = str(Path(common).parent)
         dst_repo, dst_wt = map_path(src_repo, pairs), map_path(src_wt, pairs)
+        if dst_repo and not dst_wt and fallback_root:
+            dst_wt = dst_repo + "/" + fallback_root.strip("/") + "/" + agent
         if not dst_repo or not dst_wt or not is_repo(dst_repo, dst_host):
             report[agent] = "stays: its repo {} did not travel".format(src_repo)
             continue
         branch = git(src_wt, src_host, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
         commit = git(src_wt, src_host, "rev-parse", "HEAD")[1].strip()
         ref = "+HEAD:refs/remotes/{}/worktree-{}".format(name, agent)
-        if dst_host:  # out: its commit into the host's repo, under a remote-tracking ref
+        if dst_host and transport == "bundle":
+            bundle = trip / ("worktree-" + agent + ".bundle")
+            git(src_wt, None, "bundle", "create", str(bundle), "HEAD")
+            remote_bundle = backup_dir.removeprefix("--backup-dir=") + "/" + bundle.name
+            rsync("--mkpath", str(bundle), "{}:{}".format(dst_host, remote_bundle))
+            git(dst_repo, dst_host, "fetch", "--quiet", remote_bundle, ref)
+        elif dst_host:  # out: its commit into the host's repo, under a remote-tracking ref
             git(src_wt, None, "push", "--quiet", "{}:{}".format(dst_host, dst_repo), ref)
         else:         # back: fetched into ours
             git(dst_repo, None, "fetch", "--quiet", "{}:{}".format(src_host, src_wt), ref)
@@ -1298,7 +1325,10 @@ def carry_worktrees(subagents_dir, pairs, src_host, dst_host, name, trip, backup
         if made.startswith("not made"):
             report[agent] = made
             continue
-        synced = git_sync((src_host, src_wt), (dst_host, dst_wt), name, trip, backup_dir + "-" + agent)
+        synced = git_sync((src_host, src_wt), (dst_host, dst_wt), name, trip, backup_dir + "-" + agent,
+                          **({"transport": transport} if transport else {}),
+                          **({"extra_excludes": extra_excludes} if extra_excludes else {}),
+                          **({"follow_worktree": True} if agents is not None else {}))
         report[agent] = dict(synced, files=len(synced["files"]), worktree=made)
         mapping.append((src_wt, dst_wt))
     return report, mapping
@@ -1639,11 +1669,13 @@ print("opened {} on {}".format(term, run.get("DISPLAY") or run.get("WAYLAND_DISP
 """
 
 
-def open_window(record):
+def open_window(record, attach=None):
     """A terminal on the remote desktop attached to the session; closing it only detaches."""
     inner = ('claude attach {0}; code=$?; [ $code -eq 0 ] && exit 0; '
              'read -p "claude attach {0} ended (exit $code: detached, stopped or moved). Press Enter to close."'
              ).format(record["id"][:8])
+    if attach:
+        inner = attach
     return ssh(record["host"], "python3 -c {} {}".format(shlex.quote(WINDOW_PY), shlex.quote(inner))).strip()
 
 
@@ -1664,9 +1696,9 @@ def text_host():
         return os.uname().nodename
 
 
-def notice_for(session_id, host=None, name=None):
+def notice_for(session_id, host=None, name=None, kind="claude"):
     """Point notices at this session on this machine (host None) or on a host: a swipe-reply reaches it."""
-    NOTICE_FOR.update(id=session_id, host=host or text_host(),
+    NOTICE_FOR.update(id=session_id, host=host or text_host(), kind=kind,
                       name=name or NOTICE_FOR.get("name") or session_name(session_id, []) or session_id[:8])
 
 
@@ -1680,7 +1712,7 @@ def notify(text):
         return False
     argv = ["node", str(script), "send", "me", "move-session: " + text]
     if NOTICE_FOR.get("id"):
-        argv += ["--uuid", NOTICE_FOR["id"], "--agent", "claude", "--target-host", NOTICE_FOR["host"],
+        argv += ["--uuid", NOTICE_FOR["id"], "--agent", NOTICE_FOR.get("kind", "claude"), "--target-host", NOTICE_FOR["host"],
                  "--as", NOTICE_FOR["name"]]
     env = {k: v for k, v in os.environ.items() if k != "TEXT_TARGET"}
     try:
@@ -1728,7 +1760,7 @@ def text_accounts():
     return accounts
 
 
-def retarget_chats(session_id, host_now):
+def retarget_chats(session_id, host_now, kind=None):
     """Point every /text chat answered by this session at the machine it runs on now, on every account.
     Returns what changed per account; None without /text."""
     if not text_config():
@@ -1743,10 +1775,14 @@ def retarget_chats(session_id, host_now):
             continue
         changed = []
         for rule in bundle.get("rules", []):
-            target = rule.get("target") or {}
-            if target.get("kind") == "live" and target.get("id") == session_id and target.get("host") != host_now:
-                target["host"] = host_now
-                changed.append(rule.get("label") or rule.get("chat"))
+            targets = [rule.get("target") or {}] + list((rule.get("named") or {}).values())
+            for target in targets:
+                if target.get("kind") == "live" and target.get("id") == session_id and target.get("host") != host_now \
+                        and (kind is None or target.get("agent", "claude") == kind):
+                    target["host"] = host_now
+                    chat_label = rule.get("label") or rule.get("chat")
+                    if chat_label not in changed:
+                        changed.append(chat_label)
         if not changed:
             continue
         try:
@@ -1788,13 +1824,28 @@ def routes(session_id):
     record = load_record(session_id)
     if not record:
         raise Refused("no move record for {}".format(session_id))
+    if record.get("kind") == "codex" and record["state"] not in {"away", "home"}:
+        raise Refused("Codex transfer is unfinished; routes have not been changed")
     config = text_config() or {}
     here = config.get("host") or text_host()
     result = {"id": record["id"], "state": record["state"]}
+    options = {"kind": "codex"} if record.get("kind") == "codex" else {}
+    if options:
+        actions = {"chats": lambda: retarget_chats(record["id"], record["host"] if record["state"] == "away" else here, **options),
+                   "home_note" if record["state"] == "away" else "note_on_" + record["host"]:
+                       lambda: home_note(record) if record["state"] == "away" else mark_returned(record)}
+        for key, action in actions.items():
+            try:
+                result[key] = action()
+            except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+                result[key] = {"error": str(error)}
+        return result
     if record["state"] == "away":
-        result["chats"] = retarget_chats(record["id"], record["host"])
+        result["chats"] = retarget_chats(record["id"], record["host"], **options)
+        if record.get("kind") == "codex":
+            result["home_note"] = home_note(record)
     else:
-        result["chats"] = retarget_chats(record["id"], here)
+        result["chats"] = retarget_chats(record["id"], here, **options)
         result["note_on_" + record["host"]] = mark_returned(record)
     return result
 
@@ -1807,9 +1858,13 @@ def home_note(record):
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         me = os.uname().nodename
     here = "{}@{}".format(getpass.getuser(), me)
-    remote_cmd = " ".join(shlex.quote(a) for a in ["python3", str(Path(__file__).resolve()), "back", record["id"],
-                                                     "--stop", "--after-idle", "86400"])
-    note = {"id": record["id"], "home": here, "back": "ssh {} {}".format(here, shlex.quote(remote_cmd))}
+    kind = record.get("kind", "claude")
+    argv = ["python3", str(Path(__file__).resolve())] + (["--codex"] if kind == "codex" else [])
+    remote_cmd = " ".join(shlex.quote(a) for a in argv + ["back", record["id"], "--stop", "--after-idle", "86400"])
+    if kind == "codex":
+        remote_cmd = "bash -lc " + shlex.quote(remote_cmd)
+    note = {"id": record["id"], "kind": kind, "home": here, "home_host": text_host(),
+            "back": "ssh {} {}".format(here, shlex.quote(remote_cmd))}
     path = "{}/{}/{}/home.json".format(record["remote_home"], REMOTE_LEDGER, record["id"])
     ssh(record["host"], "mkdir -p {} && cat > {}".format(shlex.quote(str(Path(path).parent)), shlex.quote(path)),
         input=json.dumps(note, indent=2) + "\n")
@@ -1947,11 +2002,11 @@ def cmux_layout():
     return layout
 
 
-def local_ttys(session_id):
+def local_ttys(session_id, kind="claude"):
     """Terminals showing this session here: its own process's, and every `claude attach` to it."""
-    state = running(session_id)
+    state = running(session_id) if kind == "claude" else None
     pids = [int(state["pid"])] if state and state.get("pid") else []
-    found = subprocess.run(["pgrep", "-f", "^([^ ]*/)?claude attach {}( |$)".format(session_id[:8])],
+    found = subprocess.run(["pgrep", "-f", viewer_pattern(session_id, kind)],
                            capture_output=True, text=True).stdout
     pids += [int(pid) for pid in found.split()]
     ttys = set()
@@ -1962,11 +2017,11 @@ def local_ttys(session_id):
     return ttys
 
 
-def cmux_place(session_id):
+def cmux_place(session_id, kind="claude"):
     """The cmux workspace and tab that show this session here, or None."""
     if not cmux_bin():
         return None
-    ttys = local_ttys(session_id)
+    ttys = local_ttys(session_id) if kind == "claude" else local_ttys(session_id, kind)
     for ws in cmux_layout():
         for tab in ws["tabs"]:
             if tab["tty"] and tab["tty"] in ttys:
@@ -2025,6 +2080,20 @@ def cmux_host_workspace(host, wait=150):
         time.sleep(3)
 
 
+def cmux_close_surface(tab, workspace=None):
+    """Close a known tab on cmux versions that also require its workspace."""
+    try:
+        return cmux("close-surface", "--surface", tab)
+    except Refused as error:
+        if "requires --workspace or --window" not in str(error):
+            raise
+        workspace = workspace or next((ws["ref"] for ws in cmux_layout()
+                                       if any(item["ref"] == tab for item in ws["tabs"])), None)
+        if not workspace:
+            raise Refused("cmux tab's workspace could not be found: " + tab) from error
+        return cmux("close-surface", "--workspace", workspace, "--surface", tab)
+
+
 def cmux_close_if_idle(place, wait=20):
     """Close a tab that showed the session here once only a shell is left in it. `claude attach` lingers
     a few seconds after its session stops, so the tab is given that long to go idle."""
@@ -2045,7 +2114,7 @@ def cmux_close_if_idle(place, wait=20):
         if only:
             cmux("close-workspace", "--workspace", place["workspace_ref"])
         else:
-            cmux("close-surface", "--surface", place["tab"])
+            cmux_close_surface(place["tab"], place["workspace_ref"])
         return True
     except Refused:
         return False
@@ -2077,11 +2146,12 @@ def start_here(record, wait=30):
         time.sleep(1)
 
 
-def land_in_cmux_here(record):
+def land_in_cmux_here(record, attach=None, start=True):
     """Home: the session runs in the background here, shown in a cmux tab in the workspace it left
     from, recreated under that title if it was closed, else in a new workspace named after it."""
-    start_here(record)
-    attach = "claude attach {}".format(record["id"][:8])
+    if start:
+        start_here(record)
+    attach = attach or "claude attach {}".format(record["id"][:8])
     left_from = (record.get("cmux") or {}).get("workspace")
     ws = next((w for w in cmux_layout() if not w["host"] and left_from and w["title"] == left_from), None)
     if ws:
@@ -2093,19 +2163,22 @@ def land_in_cmux_here(record):
     return "cmux workspace {} ({})".format(name, found.group(0) if found else "new")
 
 
-def land_in_cmux_there(record):
+def land_in_cmux_there(record, attach=None):
     """Away: a tab in the host's `cmux ssh` workspace attached to the session running there."""
     ws = cmux_host_workspace(record["host"])
-    tab = cmux_new_tab(ws["ref"], "claude attach {}".format(record["id"][:8]))
+    tab = cmux_new_tab(ws["ref"], attach or "claude attach {}".format(record["id"][:8]))
     record["cmux_remote_tab"] = tab
+    record["cmux_remote_workspace"] = ws["ref"]
     return "cmux tab {} in workspace {}".format(tab, ws["title"])
 
 
-def open_home_window(record):
+def open_home_window(record, attach=None):
     """Without cmux: a Terminal on this machine attached to the session, which runs in the background."""
     if not os.path.isdir(record["local_cwd"]):
         return "not opened: {} no longer exists here".format(record["local_cwd"])
     command = "cd {} && claude attach {}".format(shlex.quote(record["local_cwd"]), record["id"][:8])
+    if attach:
+        command = attach
     if sys.platform == "darwin":
         script = ('on run argv\ntell application "Terminal"\ndo script (item 1 of argv)\nactivate\n'
                   'end tell\nend run')
@@ -2172,7 +2245,7 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
             stopped.update(held)
         if record.get("cmux_remote_tab") and cmux_bin():
             try:
-                cmux("close-surface", "--surface", record["cmux_remote_tab"])  # it showed the stopped session
+                cmux_close_surface(record["cmux_remote_tab"], record.get("cmux_remote_workspace"))
             except Refused:
                 pass
     elif running(sid, host):
@@ -2331,12 +2404,12 @@ def report_refusal(error):
         notify("gave up, nothing moved: {}".format(error))
 
 
-def detach_waiter(session_id, verb):
+def detach_waiter(session_id, verb, argv=None):
     """Rerun this command in its own process session, so it outlives the session it waits for."""
     log = LEDGER / session_id / (verb + "-waiter.log")
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a") as stream:
-        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + sys.argv[1:],
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + (sys.argv[1:] if argv is None else argv),
                                  env=clean_env(MOVE_SESSION_WAITER="1"), stdin=subprocess.DEVNULL,
                                  stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
     return {"waiting": session_id, "verb": verb, "waiter_pid": child.pid, "log": str(log)}
@@ -2362,7 +2435,8 @@ def status():
             r = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        rows.append({"id": str(r.get("id", path.parent.name))[:8], "kind": r.get("kind", "claude"),
+        # Codex UUIDv7 threads created within a minute can share the first eight characters.
+        rows.append({"id": str(r.get("id", path.parent.name)) if r.get("kind") == "codex" else str(r.get("id", path.parent.name))[:8], "kind": r.get("kind", "claude"),
                      "title": r.get("title"), "state": r.get("state"), "host": r.get("host"),
                      "workspace": bool(r.get("workspace") or r.get("folders")),
                      "since": r.get("returned_at") or r.get("moved_at")})
@@ -2376,7 +2450,8 @@ def codex_main(argv):
     try:
         codex_move.main(argv)
     except (codex_move.Refused, OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
-        print("REFUSED: {}".format(error), file=sys.stderr)
+        print("REFUSED: {}".format(error), file=sys.stderr, flush=True)
+        report_refusal(error)
         sys.exit(1)
 
 

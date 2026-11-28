@@ -252,35 +252,77 @@ Report per session: where it went, what travelled, what it lost, and the attach 
 
 ## Codex threads
 
-`$M --codex <verb> ...` (`--claude`, the default, says Claude explicitly) moves a Codex CLI thread the same way, keeping its thread id (scripts/codex_move.py;
-built and live-tested by a Codex worker, 2026-11-27, three round trips Mac to dual-a4500 and back):
+`$M --codex <verb> ...` (`--claude`, the default, says Claude explicitly) selects
+scripts/codex_move.py and keeps the native Codex thread ID across machines.
 
 ```bash
 $M --codex plan <thread-id>
-$M --codex out <thread-id> --host <host> [--workspace DIR [--to-dir DIR] | --cwd DIR] [--carry LOCAL[:REMOTE]]... [--no-start] [--prompt-file F]
-$M --codex start|check <thread-id> [--prompt-file F]   # continue it there in the native app-server; check waits for the turn
-$M --codex back <thread-id> [--no-start]
+$M --codex out <thread-id> --host <host> [--workspace DIR [--to-dir DIR] | --cwd DIR] [--carry LOCAL[:REMOTE]]... [--stop | --after-exit S] [--subagents wait|pause|stop] [--leaving [--accept-down NAME]...] [--no-start] [--no-window | --remote-window] [--prompt-file F]
+$M --codex start|check <thread-id> [--prompt-file F]   # check waits for the native model turn
+$M --codex back <thread-id> [--stop] [--branch there|here | --keep-both] [--subagents wait|pause|stop] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...] [--no-start] [--no-window]
+$M --codex routes <thread-id>
+$M --codex worktrees <thread-id> [--bring]
 $M --codex status                                       # `status` without --codex lists both kinds
 ```
 
-- The rollout (`~/.codex/sessions/.../rollout-*-<id>.jsonl`) is only created or appended, never
-  replaced: backups first, an exact-prefix check both ways, and a journal so an interrupted append
-  completes. A thread continued on both machines is refused (no `--branch` for Codex yet).
+- A rollout is only created or appended: backups first, checked prefixes and a journal for
+  interrupted appends. Codex also stores native forks/reverts as immutable history references;
+  the transmitted copy contains its inherited history. Native `thread/revert` creates a new
+  revision and retains the old file, so `--branch there` can select the host's history under the
+  original ID while a genuine native fork retains the local branch. `--branch here` forks the
+  host's history instead. `--keep-both` preserves the local bytes and appends the host's turns
+  in a single conversation; the existing local block comes first.
+  Paginated selection uses native immutable `thread/revert`. For legacy history, which that API
+  rejects, the adapter creates a new file containing the checked shared prefix and selects it
+  with native `thread/resume(path=...)` under the same ID. Its original file stays intact. An
+  interrupted prefix copy is completed by append only; destructive rollback is never called.
+  Each child gets the same choice. The other branch gets independent child forks even when a
+  child did not change locally. A branch result's `family_branch` maps old child IDs to fork IDs
+  and their parents. A normal start resumes those native fork children once to establish and
+  check their parent relationships; `--no-start` leaves that confirmation for `start`, retained
+  through later trips. Retrying a return cannot change an already journaled branch choice.
 - Paths in its structured fields (cwd, roots) are remapped; message text is left as written. Image
   assets it refers to travel too. Codex's own databases and indexes are never copied: the app-server
   on the other machine rebuilds them from the rollout when it resumes the thread by id.
-- Codex's writer locks are held on both machines for the whole transfer. An open thread, even an
-  idle one in the daemon, is refused; exit attached clients first. It never stops a shared daemon.
+- Codex's writer locks are held on both machines for the whole transfer, including its children.
+  Exit attached clients first. Waiters observe a finished turn and no attached TUI. `--stop`
+  refuses active parent work and waits for native idle unloading; Codex has no per-thread stop
+  RPC, so a client that keeps a thread subscribed must be exited. A shared daemon is never stopped.
+- Native children retain their IDs, history, names and working folders. Before transfer, finished
+  children are closed through their parent's native agent tools and can be continued there with
+  the native resume/message tools. `--subagents wait` refuses unfinished children on a direct move
+  or waits in a waiter; `pause` asks them to finish/undo their current step and report a safe point;
+  `stop` explicitly cuts them off. Child worktrees travel through git with their carried repository.
+  A worktree used as the workspace travels as a standalone checkout; no `.git` file is copied.
+  Codex's native `resume_agent` can inherit the parent's cwd. Continuation prompts include each
+  carried worktree's actual path so the parent tells the original child to use that directory.
+  Worktrees and children created on the host are discovered again before returning.
 - `start`/`out`/`back` continue the thread in the managed app-server there, watched by an observer on
   that machine until the turn completes (leaving at once would abort the turn). Attach with
   `codex --remote unix:// resume <id>` on that machine. Unattended starts need approval policy
   `never`; with another policy use `--no-start` and attach.
-- Before sending it checks ssh, rsync, Codex 0.172.0 or newer, the login (the same account for an
-  account-scoped thread) and that the model exists there. Today that refuses inspiron (no Codex),
-  a4500 (signed out) and optiplex (0.170.0); dual-a4500 works.
-- Not carried for Codex: threads with attached or spawned subagent threads, runtime tools, pending
-  goals or queued input (refused, not dropped); WhatsApp chat routes; cmux tabs; `--subagents`,
-  `--branch`, `--keep-both`.
+- Before sending it checks ssh, rsync, Codex 0.172.0 or newer, a login and model availability.
+  A different ChatGPT account is allowed and reported as a warning: its access and usage limits
+  apply. Ownership metadata is retained. Signing out still prevents a move.
+- Plan uses the same command/service analysis as Claude: ssh work, outside writes, proposals,
+  host services and subagent worktrees. `--leaving` must settle started services in either direction.
+- The shared helpers carry WhatsApp routes and Codex-addressed notices, write the host's
+  `home.json` return command, and land native attach commands in cmux tabs in either direction.
+  `--no-window` keeps the thread headless. Model, effort and the readable name are explicitly carried.
+  The Codex return command uses a login shell on home so SSH can find Codex. The CLI may require
+  different shared feature settings from an existing daemon: on macOS, Codex 0.172.0 can refuse
+  a server with `computer_use` enabled with “This session requires computer_use to be disabled”.
+  The move does not restart the shared daemon or change its features. Headless continuation and
+  `/ask` remain available; a cmux tab can show that native compatibility prompt until the owner
+  resolves it. Do not approve a shared-server restart on the owner's behalf.
+- Chat rules (including named targets) move in both directions. Forwarding an old stamped
+  Codex reply also needs `/ask` to call `codex_move.moved_destination()` before its host and Codex
+  dispatch. Until that caller is wired, an old quote can reopen the host's stale copy even though
+  the current chat rule and returned home note point home. `routes` repairs those rules and notes;
+  it cannot change an old quote's stored target by itself.
+- Dynamic client tools, attached threads, pending goals and queued input are refused when their
+  native runtime cannot be reconstructed from the rollout. Auth/config, shell environment snapshots
+  and global databases are not copied.
 
 ## Not covered
 

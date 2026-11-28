@@ -966,6 +966,21 @@ def _main():
             args.session, args.host = name, host
     if args.rename is not None:
         rename_name(p, args, body)
+    # A Codex thread moved with move-session runs where its ledger says, whatever --host an old quote names
+    # (Claude sessions are followed further down, by moved_away).
+    if args.codex and args.session:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "move-session" / "scripts"))
+        try:
+            from codex_move import moved_destination, Refused as MoveRefused
+        except ImportError:
+            moved_destination = None
+        if moved_destination:
+            try:
+                destination = moved_destination(args.session)
+            except MoveRefused as error:
+                sys.exit("ERROR: " + str(error))
+            if destination is not None:
+                args.host = destination or None
     if args.host:
         if args.self_target or args.whoami:
             sys.exit("ERROR: --self and --whoami refer to this machine; drop --host")

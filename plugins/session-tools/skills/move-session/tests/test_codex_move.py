@@ -51,7 +51,8 @@ class StoreTests(unittest.TestCase):
         return store.append(str(path or self.path), codex.digest(before), base64.b64encode(tail).decode(), str(self.backup))
 
     def test_create_then_append_keeps_exact_original_bytes_and_backup(self):
-        before = b'{"spacing": true, "unicode": "\\u00e9"}\n'
+        before = ('{"type":"session_meta", "payload":{"id":"' + SID +
+                  '"}, "spacing": true, "unicode": "\\u00e9"}\n').encode()
         with codex.Store(self.home, SID) as store:
             self.append(store, b"", before)
         self.backup = self.root / "trip/second-before.jsonl"
@@ -122,6 +123,146 @@ class StoreTests(unittest.TestCase):
             with self.assertRaisesRegex(codex.Refused, "multiple"):
                 store.snapshot()
 
+    def test_native_revision_pointer_and_inherited_history_are_exported_without_replacing_files(self):
+        self.path.parent.mkdir(parents=True)
+        old = codex.encode(rollout())
+        self.path.write_bytes(old)
+        revised = self.path.with_name(self.path.stem + "_00000001-0001-7000-8000-000000000003.jsonl")
+        header = rollout()[0]
+        header["ordinal"] = 3
+        header["payload"]["history_base"] = {"thread_id": SID, "end_ordinal_exclusive": 3}
+        revised.write_bytes(codex.encode([header, {"type": "event_msg", "ordinal": 4, "payload": {"type": "settings"}}]))
+        db = sqlite3.connect(self.home / "state_5.sqlite")
+        db.execute("create table threads(id text,rollout_path text)")
+        db.execute("insert into threads values (?,?)", (SID, str(revised)))
+        db.commit()
+        db.close()
+        before_revision = revised.read_bytes()
+        store = codex.Store(self.home, SID)
+        exported = store.export()
+        portable = codex.records(base64.b64decode(exported["portable_data"]))
+        self.assertEqual(store.path(), revised)
+        self.assertNotIn("history_base", portable[0]["payload"])
+        self.assertEqual(portable[2]["payload"]["content"], rollout()[2]["payload"]["content"])
+        self.assertEqual([row["ordinal"] for row in portable], list(range(len(portable))))
+        self.assertEqual(self.path.read_bytes(), old)
+        self.assertEqual(revised.read_bytes(), before_revision)
+
+    def test_wrong_uuid_in_rollout_header_is_refused(self):
+        self.path.parent.mkdir(parents=True)
+        data = rollout()
+        data[0]["payload"]["id"] = "00000001-0001-7000-8000-000000000099"
+        self.path.write_bytes(codex.encode(data))
+        with self.assertRaisesRegex(codex.Refused, "metadata"):
+            codex.Store(self.home, SID).snapshot()
+
+
+    def test_hard_link_cannot_append_to_another_rollout(self):
+        self.path.parent.mkdir(parents=True)
+        other = self.path.with_name("real-other.jsonl")
+        before = codex.encode(rollout())
+        other.write_bytes(before)
+        self.path.hardlink_to(other)
+        with codex.Store(self.home, SID) as store:
+            with self.assertRaisesRegex(codex.Refused, "one link"):
+                self.append(store, before, b'{}\n')
+        self.assertEqual(other.read_bytes(), before)
+
+    def test_change_between_journal_and_write_is_refused(self):
+        self.path.parent.mkdir(parents=True)
+        before = codex.encode(rollout())
+        self.path.write_bytes(before)
+        original = codex.Store.write_tail
+        def race(store, path, tail):
+            with path.open("ab") as stream:
+                stream.write(b'{"external":true}\n')
+            original(store, path, tail)
+        with codex.Store(self.home, SID) as store, patch.object(codex.Store, "write_tail", race):
+            with self.assertRaisesRegex(codex.Refused, "changed at append"):
+                self.append(store, before, b'{"move":true}\n')
+        self.assertEqual(self.path.read_bytes(), before + b'{"external":true}\n')
+        self.assertEqual(self.backup.read_bytes(), before)
+
+    def test_creation_race_never_appends_to_the_new_file(self):
+        original = codex.Store.write_tail
+        unexpected = codex.encode(rollout()) + b'{"external":true}\n'
+        def race(store, path, tail):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(unexpected)
+            original(store, path, tail)
+        with codex.Store(self.home, SID) as store, patch.object(codex.Store, "write_tail", race):
+            with self.assertRaises(FileExistsError):
+                self.append(store, b"", codex.encode(rollout()))
+        self.assertEqual(self.path.read_bytes(), unexpected)
+
+    def test_write_boundary_rejects_wrong_thread_metadata(self):
+        rows = rollout()
+        rows[0]["payload"]["id"] = "another-thread"
+        with codex.Store(self.home, SID) as store:
+            with self.assertRaisesRegex(codex.Refused, "metadata"):
+                self.append(store, b"", codex.encode(rows))
+        self.assertFalse(self.path.exists())
+
+    def test_service_analysis_reads_complete_calls_without_altering_a_live_partial_tail(self):
+        self.path.parent.mkdir(parents=True)
+        before = codex.encode(rollout())
+        partial = before + b'{"type":"response_item","payload":'
+        self.path.write_bytes(partial)
+        store = codex.Store(self.home, SID)
+        self.assertEqual(base64.b64decode(store.analysis()["portable_data"]), before)
+        with self.assertRaisesRegex(codex.Refused, "incomplete"):
+            codex.records(base64.b64decode(store.export()["portable_data"]))
+        self.assertEqual(self.path.read_bytes(), partial)
+
+    def test_an_active_ancestor_partial_tail_after_the_fork_cutoff_is_not_needed(self):
+        self.path.parent.mkdir(parents=True)
+        before = codex.encode(rollout()) + b'{"still_writing":'
+        self.path.write_bytes(before)
+        revised = self.path.with_name(self.path.stem + "_00000001-0001-7000-8000-000000000003.jsonl")
+        header = rollout()[0]
+        header["ordinal"] = 3
+        header["payload"]["history_base"] = {"thread_id": SID, "end_ordinal_exclusive": 3}
+        revised.write_bytes(codex.encode([header]))
+        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+            db.execute("create table threads(id text,rollout_path text)")
+            db.execute("insert into threads values (?,?)", (SID, str(revised)))
+        exported = codex.Store(self.home, SID).export()
+        self.assertEqual(len(codex.records(base64.b64decode(exported["portable_data"]))), 3)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_prefix_revision_is_new_and_recovers_a_partial_copy_by_append(self):
+        self.path.parent.mkdir(parents=True)
+        before = codex.encode(rollout())
+        self.path.write_bytes(before)
+        selected = codex.encode(rollout()[:3])
+        revision = self.path.with_name(self.path.stem + "_00000001-0001-7000-8000-000000000003.jsonl")
+        original = codex.Store.write_tail
+        def interrupt(store, path, tail):
+            original(store, path, tail[:11])
+            raise OSError("interrupted prefix copy")
+        args = {"path": str(revision), "data": base64.b64encode(selected).decode(), "expected": codex.digest(before), "backup": str(self.backup)}
+        with codex.Store(self.home, SID) as store:
+            with patch.object(codex.Store, "write_tail", interrupt), self.assertRaisesRegex(OSError, "interrupted prefix"):
+                store.stage_prefix(**args)
+            partial = revision.read_bytes()
+            store.stage_prefix(**args)
+        self.assertEqual(revision.read_bytes(), selected)
+        self.assertTrue(revision.read_bytes().startswith(partial))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.backup.read_bytes(), before)
+
+    def test_prefix_revision_refuses_an_existing_file_without_its_intent(self):
+        self.path.parent.mkdir(parents=True)
+        before = codex.encode(rollout())
+        self.path.write_bytes(before)
+        revision = self.path.with_name(self.path.stem + "_00000001-0001-7000-8000-000000000003.jsonl")
+        revision.write_bytes(before)
+        with codex.Store(self.home, SID) as store:
+            with self.assertRaisesRegex(codex.Refused, "already exists"):
+                store.stage_prefix(str(revision), base64.b64encode(before).decode(), codex.digest(before), str(self.backup))
+        self.assertEqual(revision.read_bytes(), before)
+        self.assertFalse(self.backup.exists())
+
 
 class RoundTripTests(unittest.TestCase):
     def setUp(self):
@@ -145,7 +286,17 @@ class RoundTripTests(unittest.TestCase):
             patch.object(codex, "facts", return_value={"home": str(self.remote_home), "codex_home": str(self.remote_codex)}),
             patch.object(codex.move, "at", side_effect=self.at),
             patch.object(codex, "sync_folder", return_value=[]),
-            patch.object(codex, "preflight_runtime"),
+            patch.object(codex, "preflight_runtime", return_value=[]),
+            patch.object(codex, "prepare_leaving", return_value={}),
+            patch.object(codex, "readonly_store", side_effect=self.readonly),
+            patch.object(codex.move, "cmux_place", return_value=None),
+            patch.object(codex.move, "cmux_bin", return_value=None),
+            patch.object(codex.move, "open_window", return_value="opened test window"),
+            patch.object(codex.move, "open_home_window", return_value="opened test window"),
+            patch.object(codex.move, "retarget_chats", return_value=None),
+            patch.object(codex.move, "home_note", return_value={}),
+            patch.object(codex.move, "mark_returned", return_value="marked returned"),
+            patch.object(codex.move, "notify", return_value=False),
             patch.object(codex, "validate_remote_folders", side_effect=lambda host, pairs, remote, cwd: cwd),
         ]
         for mock in self.patches:
@@ -171,6 +322,9 @@ class RoundTripTests(unittest.TestCase):
                 Path(path).mkdir(parents=True, exist_ok=True)
             return 0, "", ""
         self.fail("unexpected host operation " + repr(argv))
+
+    def readonly(self, sid, host=None, operation="family"):
+        return getattr(codex.Store(self.remote_codex if host else self.home, sid), operation)()
 
     def out(self, **kwargs):
         return codex.move_out(SID, "test-host", start=False, **kwargs)
@@ -432,6 +586,274 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual(codex.move_back(SID, start=False)["state"], "home")
         self.assertTrue(codex.load(SID)["returned_at"])
 
+    def test_canonical_message_destination_tracks_move_and_return(self):
+        self.out()
+        self.assertEqual(codex.moved_destination(SID[:8]), "test-host")
+        codex.move_back(SID, start=False)
+        self.assertEqual(codex.moved_destination(SID), "")
+        record = codex.load(SID)
+        record["state"] = "sending"
+        codex.move.save_record(record)
+        with self.assertRaisesRegex(codex.Refused, "unfinished"):
+            codex.moved_destination(SID)
+
+    def test_status_uses_the_shared_tolerant_kind_listing(self):
+        import contextlib
+        import io
+        self.out()
+        broken = codex.move.LEDGER / "broken" / "record.json"
+        broken.parent.mkdir()
+        broken.write_text("{unfinished")
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = codex.main(["status"])
+        self.assertEqual([row["id"] for row in result], [SID])
+        self.assertEqual(result[0]["kind"], "codex")
+
+    def child(self):
+        sid = "00000001-0001-7000-8000-000000000002"
+        rows = rollout(self.cwd)
+        rows[0]["payload"].update(id=sid, parent_thread_id=SID)
+        path = self.path.with_name("rollout-child-" + sid + ".jsonl")
+        path.write_bytes(codex.encode(rows))
+        db = sqlite3.connect(self.home / "state_5.sqlite")
+        db.execute("create table thread_spawn_edges(parent_thread_id text,child_thread_id text,status text)")
+        db.execute("insert into thread_spawn_edges values (?,?,'closed')", (SID, sid))
+        db.commit()
+        db.close()
+        return sid, path
+
+    def test_subagent_history_makes_a_round_trip_with_the_same_id(self):
+        sid, path = self.child()
+        before = path.read_bytes()
+        result = self.out()
+        child = result["family"][0]
+        self.assertEqual(child["id"], sid)
+        with Path(child["remote_transcript"]).open("ab") as stream:
+            stream.write(codex.encode([{"type": "event_msg", "ordinal": 4, "payload": {"type": "child-answered"}}]))
+        result = codex.move_back(SID, start=False)
+        self.assertTrue(path.read_bytes().startswith(before))
+        self.assertEqual(codex.records(path.read_bytes())[-1]["payload"]["type"], "child-answered")
+        self.assertEqual(result["family_returned"][0]["id"], sid)
+
+    def test_open_child_refuses_before_workspace_transfer(self):
+        sid, path = self.child()
+        with codex.Store(self.home, sid):
+            with self.assertRaisesRegex(codex.Refused, "is open"):
+                self.out(workspace=str(self.workspace))
+        codex.sync_folder.assert_not_called()
+
+    def test_partial_child_return_is_recovered_before_parent_commit(self):
+        sid, path = self.child()
+        result = self.out()
+        child = result["family"][0]
+        with Path(child["remote_transcript"]).open("ab") as stream:
+            stream.write(codex.encode([{"type": "event_msg", "ordinal": 4, "payload": {"type": "child-answered"}}]))
+        original = codex.Store.write_tail
+        def interrupt(store, target, tail):
+            if store.sid == sid and tail:
+                original(store, target, tail[:9])
+                raise OSError("child interrupted")
+            original(store, target, tail)
+        with patch.object(codex.Store, "write_tail", interrupt):
+            with self.assertRaisesRegex(OSError, "child interrupted"):
+                codex.move_back(SID, start=False)
+        result = codex.move_back(SID, start=False)
+        self.assertEqual(result["state"], "home")
+        self.assertEqual(sum(row.get("payload", {}).get("type") == "child-answered" for row in codex.records(path.read_bytes())), 1)
+
+    def test_keep_both_appends_host_turns_without_replacing_local_branch(self):
+        result = self.out()
+        self.remote_turn(result)
+        with self.path.open("ab") as stream:
+            stream.write(codex.encode([{"type": "response_item", "ordinal": 4, "payload": {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "local branch"}]}}]))
+        local = self.path.read_bytes()
+        result = codex.move_back(SID, start=False, keep_both=True)
+        self.assertTrue(self.path.read_bytes().startswith(local))
+        self.assertEqual(result["merged"]["mode"], "keep-both")
+        ordinals = [row["ordinal"] for row in codex.records(self.path.read_bytes())]
+        self.assertEqual(ordinals, sorted(set(ordinals)))
+
+    def test_keep_both_resolves_a_child_that_continued_on_both_machines(self):
+        sid, path = self.child()
+        result = self.out()
+        remote = Path(result["family"][0]["remote_transcript"])
+        local_row = {"type": "event_msg", "ordinal": 4, "payload": {"type": "local-child-checkpoint"}}
+        remote_row = {"type": "event_msg", "ordinal": 4, "payload": {"type": "remote-child-checkpoint"}}
+        with path.open("ab") as stream:
+            stream.write(codex.encode([local_row]))
+        before = path.read_bytes()
+        with remote.open("ab") as stream:
+            stream.write(codex.encode([remote_row]))
+        result = codex.move_back(SID, start=False, keep_both=True)
+        self.assertTrue(path.read_bytes().startswith(before))
+        self.assertEqual(codex.records(path.read_bytes())[-1]["payload"]["type"], "remote-child-checkpoint")
+        self.assertEqual(result["child_merges"][sid]["merged"]["mode"], "keep-both")
+
+    def test_branch_here_preserves_an_unchanged_local_child_and_forks_the_host_child(self):
+        sid, path = self.child()
+        before = path.read_bytes()
+        result = self.out()
+        self.remote_turn(result)
+        with Path(result["family"][0]["remote_transcript"]).open("ab") as stream:
+            stream.write(codex.encode([{"type": "event_msg", "ordinal": 4, "payload": {"type": "host-only-child"}}]))
+        def fork(record, side, trip):
+            self.assertEqual(side, "there")
+            return {"id": "fork-" + record["id"], "path": "saved-native-fork"}
+        with patch.object(codex, "fork_branch", side_effect=fork):
+            result = codex.move_back(SID, start=False, branch="here")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.path.read_bytes(), self.before)
+        self.assertEqual(result["family_branch"]["children"][sid], "fork-" + sid)
+        self.assertFalse(result["family_branch"]["ready"])
+
+    def test_child_only_interrupted_merge_cannot_change_choice_before_replay(self):
+        sid, path = self.child()
+        result = self.out()
+        with path.open("ab") as stream:
+            stream.write(codex.encode([{"type": "event_msg", "ordinal": 4, "payload": {"type": "local-child"}}]))
+        with Path(result["family"][0]["remote_transcript"]).open("ab") as stream:
+            stream.write(codex.encode([{"type": "event_msg", "ordinal": 4, "payload": {"type": "host-child"}}]))
+        original = codex.Store.write_tail
+        def interrupt(store, target, tail):
+            if store.sid == sid and tail:
+                original(store, target, tail[:9])
+                raise OSError("interrupted child merge")
+            original(store, target, tail)
+        with patch.object(codex.Store, "write_tail", interrupt):
+            with self.assertRaisesRegex(OSError, "interrupted child merge"):
+                codex.move_back(SID, start=False, keep_both=True)
+        partial = path.read_bytes()
+        with self.assertRaisesRegex(codex.Refused, "original choice"):
+            codex.move_back(SID, start=False, branch="here")
+        self.assertEqual(path.read_bytes(), partial)
+        self.assertEqual(codex.move_back(SID, start=False, keep_both=True)["state"], "home")
+
+    def test_unconfirmed_fork_family_survives_the_next_trip_without_starting(self):
+        self.out()
+        record = codex.move_back(SID, start=False)
+        record["family_branch"] = {"ready": False, "parent": {"id": "pending-parent"}, "children": {"old": "new"}}
+        codex.move.save_record(record)
+        with patch.object(codex, "app_request") as api:
+            result = self.out()
+        self.assertEqual(result["family_branch"], record["family_branch"])
+        api.assert_not_called()
+
+    def test_chat_failure_does_not_skip_the_returned_note_or_its_repair(self):
+        with patch.object(codex.move, "retarget_chats", side_effect=codex.Refused("engine offline")):
+            record = self.out()
+            codex.move.home_note.assert_called()
+            record = codex.move_back(SID, start=False)
+            codex.move.mark_returned.assert_called()
+            result = codex.move.routes(SID)
+        self.assertEqual(record["state"], "home")
+        self.assertIn("error", result["chats"])
+        self.assertEqual(result["note_on_test-host"], "marked returned")
+
+    def test_branch_there_without_a_native_cut_point_refuses_before_forking(self):
+        self.remote_turn(self.out())
+        with self.path.open("ab") as stream:
+            stream.write(codex.encode([{"type": "response_item", "payload": {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "unmarked local continuation"}]}}]))
+        before = self.path.read_bytes()
+        with patch.object(codex, "app_request") as api:
+            with self.assertRaisesRegex(codex.Refused, "cut point"):
+                codex.move_back(SID, start=False, branch="there")
+        api.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_failed_continuation_keeps_committed_routes_and_home_note(self):
+        with patch.object(codex, "start_thread", side_effect=codex.Refused("model could not start")):
+            with self.assertRaisesRegex(codex.Refused, "model could not start"):
+                codex.move_out(SID, "test-host")
+        result = codex.load(SID)
+        self.assertEqual(result["state"], "away")
+        self.assertIn("model could not start", result["start_error"])
+        codex.move.retarget_chats.assert_called_with(SID, "test-host", kind="codex")
+        codex.move.home_note.assert_called()
+
+    def test_return_address_exists_before_the_first_continuation_turn(self):
+        def start(record, **kwargs):
+            self.assertIn("home_note", record)
+            codex.move.home_note.assert_called()
+            codex.move.retarget_chats.assert_called_with(SID, "test-host", kind="codex")
+            return {"status": "inProgress"}
+        with patch.object(codex, "start_thread", side_effect=start):
+            codex.move_out(SID, "test-host")
+
+    def test_return_checks_the_hosts_current_model_before_any_fork_or_pull(self):
+        record = self.out()
+        remote = Path(record["remote_transcript"])
+        with remote.open("ab") as stream:
+            stream.write(codex.encode([{"type": "turn_context", "ordinal": 4, "payload": {
+                "cwd": record["remote_cwd"], "model": "unavailable-on-home", "approval_policy": "never"}}]))
+        def preflight(info, host):
+            self.assertEqual(info["resume"]["model"], "unavailable-on-home")
+            raise codex.Refused("home does not advertise current model")
+        with patch.object(codex, "preflight_runtime", side_effect=preflight), patch.object(codex, "fork_branch") as fork:
+            with self.assertRaisesRegex(codex.Refused, "current model"):
+                codex.move_back(SID, start=False, branch="there")
+        fork.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), self.before)
+        self.assertEqual(codex.load(SID)["state"], "away")
+
+    def test_return_of_a_new_interactive_policy_requires_no_start_before_copying(self):
+        record = self.out()
+        with Path(record["remote_transcript"]).open("ab") as stream:
+            stream.write(codex.encode([{"type": "turn_context", "ordinal": 4, "payload": {
+                "cwd": record["remote_cwd"], "model": "gpt-test", "approval_policy": "on-request"}}]))
+        with self.assertRaisesRegex(codex.Refused, "use --no-start"):
+            codex.move_back(SID)
+        self.assertEqual(self.path.read_bytes(), self.before)
+        self.assertEqual(codex.load(SID)["state"], "away")
+        self.assertEqual(codex.move_back(SID, start=False)["state"], "home")
+
+    def test_flattened_native_revision_uses_a_findable_name_on_a_clean_receiver(self):
+        revised = self.path.with_name(self.path.stem + "_00000001-0001-7000-8000-000000000003.jsonl")
+        header = rollout(self.cwd)[0]
+        header.update(ordinal=4)
+        header["payload"]["history_base"] = {"thread_id": SID, "end_ordinal_exclusive": 4}
+        revised.write_bytes(codex.encode([header]))
+        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+            db.execute("create table threads(id text,rollout_path text)")
+            db.execute("insert into threads values (?,?)", (SID, str(revised)))
+        before = revised.read_bytes()
+        result = self.out()
+        target = codex.Store(self.remote_codex, SID)
+        self.assertEqual(str(target.path()), result["remote_transcript"])
+        self.assertTrue(target.path().name.endswith("-" + SID + ".jsonl"))
+        result = codex.move_back(SID, start=False)
+        self.assertEqual(result["state"], "home")
+        self.assertEqual(revised.read_bytes(), before)
+        self.assertEqual(self.path.read_bytes(), self.before)
+
+    def test_native_cut_that_retains_a_local_only_row_is_refused(self):
+        self.remote_turn(self.out())
+        local = [
+            {"type": "response_item", "ordinal": 4, "payload": {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "local before task marker"}]}},
+            {"type": "event_msg", "ordinal": 5, "payload": {"type": "task_started", "turn_id": "local-turn"}},
+        ]
+        with self.path.open("ab") as stream:
+            stream.write(codex.encode(local))
+        before = self.path.read_bytes()
+        revised = self.path.with_name(self.path.stem + "_00000001-0001-7000-8000-000000000003.jsonl")
+        def revert(host, operation, params, **kwargs):
+            self.assertEqual(operation, "thread/revert")
+            header = rollout(self.cwd)[0]
+            header["ordinal"] = 5
+            header["payload"]["history_base"] = {"thread_id": SID, "end_ordinal_exclusive": 5}
+            revised.write_bytes(codex.encode([header]))
+            with sqlite3.connect(self.home / "state_5.sqlite") as db:
+                db.execute("create table threads(id text,rollout_path text)")
+                db.execute("insert into threads values (?,?)", (SID, str(revised)))
+            return {"thread": {"path": str(revised)}}
+        with patch.object(codex, "fork_branch", return_value={"id": "saved-fork"}), patch.object(codex, "app_request", side_effect=revert):
+            with self.assertRaisesRegex(codex.Refused, "exactly the shared history"):
+                codex.move_back(SID, start=False, branch="there")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(codex.load(SID)["state"], "away")
+
     def test_preflight_auth_failure_sends_no_files(self):
         with patch.object(codex, "facts", side_effect=codex.Refused("not signed in")):
             with self.assertRaisesRegex(codex.Refused, "signed in"):
@@ -500,6 +922,85 @@ class RoundTripTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_mapped_worktree_can_fast_forward_across_a_detached_fallback_without_changing_claude_default(self):
+        for follow in [False, True]:
+            with self.subTest(follow_worktree=follow), tempfile.TemporaryDirectory() as directory:
+                destination = {"head": "old-commit"}
+                def git(root, host, *args, **kwargs):
+                    if args == ("rev-parse", "--abbrev-ref", "HEAD"):
+                        return 0, "HEAD\n" if root == "/src" else "feature\n", ""
+                    if args == ("rev-parse", "HEAD"):
+                        return 0, ("new-commit" if root == "/src" else destination["head"]) + "\n", ""
+                    if args[:2] == ("diff", "HEAD"):
+                        return 0, "dirty patch" if "--binary" in args else "", ""
+                    if args[0] == "merge":
+                        self.assertIn("--ff-only", args)
+                        destination["head"] = "new-commit"
+                    return 0, "", ""
+                with patch.object(codex.move, "git", side_effect=git), patch.object(codex.move, "at", return_value=(0, "", "")), \
+                        patch.object(codex.move, "rsync", return_value=[]):
+                    result = codex.move.git_sync(("host", "/src"), (None, "/dst"), "host", Path(directory),
+                                                 "--backup-dir=" + directory, follow_worktree=follow)
+                self.assertEqual(destination["head"], "new-commit" if follow else "old-commit")
+                self.assertEqual(result["uncommitted"] == "applied", follow)
+
+    def test_move_control_never_steers_a_newly_active_parent(self):
+        with patch.object(codex, "running", return_value={"status": "busy"}), patch.object(codex, "app_request") as api:
+            with self.assertRaisesRegex(codex.Refused, "started working again"):
+                codex.control_parent(SID, "close children")
+        api.assert_not_called()
+
+    def test_cmux_close_retries_with_the_explicit_known_workspace(self):
+        with patch.object(codex.move, "cmux", side_effect=[codex.Refused("requires --workspace or --window"), "closed"]) as cmux:
+            self.assertEqual(codex.move.cmux_close_surface("surface:4", "workspace:2"), "closed")
+        self.assertEqual(cmux.call_args.args, ("close-surface", "--workspace", "workspace:2", "--surface", "surface:4"))
+
+    def test_busy_stop_refuses_before_issuing_child_controls(self):
+        with patch.object(codex, "readonly_store", return_value=[]), patch.object(codex, "running", return_value={"status": "busy"}), \
+                patch.object(codex.move, "hold_for_subagents") as hold, patch.object(codex, "control_parent") as control:
+            with self.assertRaisesRegex(codex.Refused, "between turns"):
+                codex.prepare_leaving(SID, stop=True, subagents="stop")
+        hold.assert_not_called()
+        control.assert_not_called()
+
+    def test_exit_waiter_does_not_steer_the_users_active_parent_turn(self):
+        order = []
+        with patch.object(codex, "readonly_store", return_value=[]), patch.object(codex, "running", side_effect=[{"status": "busy"}, None]), \
+                patch.object(codex, "wait_left", side_effect=lambda *a: order.append("left")), \
+                patch.object(codex.move, "hold_for_subagents", side_effect=lambda *a, **kw: order.append("children") or {}):
+            codex.prepare_leaving(SID, stop=True, wait=30, subagents="stop")
+        self.assertEqual(order, ["left", "children", "left"])
+
+    def test_javascript_wrapped_patch_is_an_actual_outside_write(self):
+        rows = rollout()
+        patch_text = "*** Begin Patch\n*** Add File: ../extra/proof.txt\n+x\n*** End Patch"
+        rows.append({"type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec",
+            "input": "text(await tools.apply_patch(" + json.dumps(patch_text) + "));"}})
+        tools = list(codex.move.tool_uses(codex.native_tools(rows)))
+        self.assertEqual(tools[-1], ("Write", {"file_path": "/Users/test/extra/proof.txt"}))
+
+    def test_native_commands_and_patch_paths_use_the_shared_analyzer_schema(self):
+        rows = rollout()
+        rows += [{"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+            "arguments": json.dumps({"cmd": "nohup sleep 100 &", "workdir": MAC})}},
+            {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch",
+             "input": "*** Begin Patch\n*** Add File: example.py\n+x\n*** End Patch"}}]
+        tools = list(codex.move.tool_uses(codex.native_tools(rows)))
+        self.assertEqual(tools[-1], ("Write", {"file_path": MAC + "/example.py"}))
+        self.assertEqual(codex.move.service_claims(codex.native_tools(rows))[0]["kind"], "process")
+
+    def test_history_prefix_ignores_native_header_and_ordinal_changes_only(self):
+        old = rollout()
+        new = json.loads(json.dumps(old))
+        new[0]["payload"]["timestamp"] = "native revision"
+        for row in new:
+            row["ordinal"] += 10
+        new.append({"type": "event_msg", "ordinal": 14, "payload": {"type": "new"}})
+        tail = codex.continuation(old, new)
+        self.assertEqual(tail[0]["ordinal"], 4)
+        new[2]["payload"]["content"][0]["text"] = "rewritten conversation"
+        with self.assertRaises(codex.Refused):
+            codex.continuation(old, new)
     def test_structured_paths_travel_and_history_stays_written(self):
         before = rollout()
         before[0]["payload"]["base_instructions"] = {"text": MAC + "/this is instruction text"}
@@ -546,10 +1047,10 @@ class PolicyTests(unittest.TestCase):
             codex.sync_folder({"local": "/repo/a", "remote": "/repo/b"}, "host", Path("/tmp/trip"), "/backup")
         self.assertEqual(sync.call_args.args[:2], ((None, "/repo/a"), ("host", "/repo/b")))
 
-    def test_wrong_account_refuses_before_any_rollout_is_sent(self):
+    def test_different_account_warns_without_refusing(self):
         with patch.object(codex, "app_request", return_value={"userId": "other", "workspaceRouting": {"chatgptAccountId": "other"}}):
-            with self.assertRaisesRegex(codex.Refused, "account differs"):
-                codex.preflight_runtime({"resume": {}, "owner": {"user": "me", "account": "mine"}}, "host")
+            warnings = codex.preflight_runtime({"resume": {}, "owner": {"user": "me", "account": "mine"}}, "host")
+        self.assertIn("different ChatGPT account", warnings[0])
 
     def test_unavailable_model_refuses_before_any_rollout_is_sent(self):
         with patch.object(codex, "app_request", return_value={"data": [{"model": "another-model"}]}):
