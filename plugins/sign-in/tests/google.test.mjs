@@ -36,7 +36,7 @@ test('setup interview offers sites and API up front, one question at a time, wit
   assert.throws(()=>parse(['google','explain','--project','other']),{code:'USAGE'});
 });
 test('only the human opt-in records their words; the account format rejects secrets, invalid scope syntax and project conflicts',async t=>{
-  const {file,a,dir}=config(t),answers=['yes','sample-person','sample@example.invalid'];
+  const {file,a,dir}=config(t),answers=['yes','sample@example.invalid'];
   await optIn(file,'work',{ask:async()=>answers.shift(),guard:async()=>{}});assert.equal(read(file).accounts.work.google.optIn.userWords,'yes');
   const data=read(file);data.accounts.work.google.token='secret';assert.throws(()=>validate(data),{code:'GOOGLE_FORMAT'});delete data.accounts.work.google.token;
   const g=metadata();g.services.calendar={api:'calendar-json.googleapis.com',scopes:['--full']};data.accounts.work.google=g;assert.throws(()=>validate(data),{code:'GOOGLE_FORMAT'});
@@ -155,4 +155,9 @@ test('API reads go through isolated gws after identity/scope proof and cannot en
 });
 test('Google human routes refuse noninteractive CLI before touching a client or auth store',async t=>{
   const {file}=fixture(t);for(const args of [['google','opt-in','work'],['google','project','work','--project','sample-owned-project','--client-file','/no-read'],['google','connect','work','--service','calendar','--api','calendar-json.googleapis.com','--scope',scope]])await assert.rejects(main(['--accounts',file,...args]),{code:'HUMAN_TERMINAL_REQUIRED'});
+});
+test('opt-in takes the email from the recorded sign-in and names the person by the part before the @: no questions beyond yes',async t=>{
+  const {file}=config(t),d=read(file);d.accounts.work.sites[d.accounts.work.primary].identity={kind:'google',url:'https://myaccount.google.com/',expected:{name:'First.Last@Example.invalid'}};atomicJSON(file,d);
+  const asked=[];await optIn(file,'work',{ask:async q=>{asked.push(q);return 'yes';},guard:async()=>{}});
+  const g=read(file).accounts.work.google;assert.equal(g.expectedEmail,'first.last@example.invalid');assert.equal(g.person,'first-last');assert.equal(asked.length,1,'only the yes to Google API control is asked');
 });

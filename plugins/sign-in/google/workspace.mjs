@@ -186,14 +186,27 @@ export async function revokeGoogle(file,name,{service,scope,action,resource}={},
    else {delete fresh.google;fresh.permissions=fresh.permissions.filter(p=>p.via!=='google');data.rulings['setup.google']={value:'no',at:now()};}
  });return {account:name,revoked:true,serverRevocation:false,note:'Local access disabled. The person may separately revoke Google consent; no server action was performed.'};});
 }
+// The Google email a login's sign-in recorded (the account shown on its Google Account page), if any.
+export function signedInEmail(a){
+  for(const s of Object.values(a.sites||{})){const v=s?.identity?.kind==='google'?String(s.identity.expected?.name||''):'';const m=/[^\s()<>,;]+@[^\s()<>,;]+\.[a-z]{2,}/i.exec(v);if(m)return m[0].toLowerCase();}
+  return null;
+}
+// A person key from an email: the part before the @, lowercased, other characters as dashes.
+export function personFrom(email){
+  const k=String(email||'').split('@')[0].toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^[^a-z]+|-+$/g,'').slice(0,63);
+  return /^[a-z][a-z0-9-]{0,62}$/.test(k)?k:null;
+}
 export async function optIn(file,name,{ask,guard=privateHolder}) {
   const a=accountAt(load(file),name);insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Opt in on the account holder');drivable(a);
   await guard(a.machine);
   insist(await decide(file,'setup.google',ask,`${explanation.api}\n${explanation.permissions}`)==='yes','GOOGLE_DECLINED','Google API control is declined or deferred; change the saved ruling to opt in');
   if(a.google)return {account:name,optedIn:true,reused:true};
   let r=load(file).rulings,person=r.person?.value,expectedEmail=r[`email.${name}`]?.value;
-  if(!person){person=await ask('A one-word name for you, the person (for example your first name). Sign-in uses it to know that several Google accounts belong to the same person; it is asked once and saved: ');await remember(file,'person',person);}
-  if(!expectedEmail){expectedEmail=await ask('Which Google email should this account prove? ');await remember(file,`email.${name}`,expectedEmail);}
+  // The email comes from the sign-in itself, and the person is named by the part of it before the @; the person is
+  // asked only when nothing has been signed in yet.
+  const signedIn=signedInEmail(a);
+  if(!expectedEmail){expectedEmail=signedIn||await ask('Which Google email should this account prove? ');await remember(file,`email.${name}`,expectedEmail);}
+  if(!person){person=personFrom(expectedEmail)||await ask('A one-word name for you, the person (for example your first name), shared by all your Google accounts: ');await remember(file,'person',person);}
   insist(!Object.entries(load(file).accounts).some(([key,other])=>key!==name&&other.google?.expectedEmail.toLowerCase()===expectedEmail.toLowerCase()),'GOOGLE_CONFLICT','This Google account already has a holder; transfer it rather than create another login');
   await mutate(file,name,(fresh,data)=>{fresh.google={person,expectedEmail,optIn:{userWords:data.rulings['setup.google'].value,at:data.rulings['setup.google'].at},services:{}};});
   return {account:name,optedIn:true,next:'google console: use your own project, Desktop client and Production audience; then google project'};
