@@ -34,14 +34,14 @@ export function requestAllowed(p,origin,readOnly,mainFrameId){
   if(p.resourceType==='Document'&&(!mainFrameId||p.frameId===mainFrameId)){try{if(new URL(p.request.url).origin!==origin)return false;}catch{return false;}}
   return !readOnly||['GET','HEAD','OPTIONS'].includes(p.request.method.toUpperCase());
 }
-export function protectedPage(raw,{origin,mode,observe,build,blocked=[]}){
-  const evaluate=raw.evaluate.bind(raw),goto=raw.goto.bind(raw);
+export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate=raw.evaluate.bind(raw)}){
+  const goto=raw.goto.bind(raw);
   const location=async()=>onOrigin(await evaluate('location.href'),origin);
   const evalGuard=async(input,...args)=>{
     await location();await observe(evaluate);
     const result=JSON.parse(await evaluate(runScript('return await ('+build(input,args)+');',await mode())));
     await location();await observe(evaluate);
-    insist(!result.blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a page action outside the login grants');
+    insist(!result.blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a page action outside the login grants: '+[...new Set(result.blocked)].slice(0,3).join('; '));
     insist(!blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a forbidden browser request');
     insist(!result.error,'ADAPTER_EVALUATION','Adapter page evaluation failed: '+redactSecrets(result.error));
     return result.result;
@@ -87,6 +87,7 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
         const here=await raw.evaluate('location.href');
         return cmd.access==='read'&&trusted?'read':grantedAt(load(file).accounts[name]?.permissions||[],key,here)?'fill':'read';
       };
+      let evaluate;
       if(trusted){
         const targetId=raw.getActivePage(),{sessionId:sid}=await send('Target.attachToTarget',{targetId,flatten:true});
         const frame=(await send('Page.getFrameTree',{},sid)).frameTree.frame;
@@ -94,13 +95,21 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
         on('Page.frameNavigated',(p,eventSid)=>{if(eventSid===sid&&!p.frame.parentId)state.url=p.frame.url;});
         await send('Page.enable',{},sid);
         await send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]},sid);
+        // A separate JavaScript world shares the DOM but not the site's prototypes or globals. The page's
+        // own rendering and timers keep working while only adapter scripts run under the page guard.
+        evaluate=async(input,...args)=>{
+          const {executionContextId}=await send('Page.createIsolatedWorld',{frameId:state.mainFrameId,worldName:'sign-in-adapter'},sid);
+          const result=await send('Runtime.evaluate',{expression:buildEvaluateExpression(input,args),contextId:executionContextId,awaitPromise:true,returnByValue:true},sid);
+          insist(!result.exceptionDetails,'ADAPTER_EVALUATION','Adapter evaluation failed in its page world');
+          return result.result.value;
+        };
       }
       const observe=async evaluate=>{
         const page=await evaluate(expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}}));
         if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});
         else (await import('../lib/sign-in.mjs')).genericObservation(page,s.identity);
       };
-      const page=protectedPage(raw,{origin,mode,observe,build:buildEvaluateExpression,blocked});
+      const page=protectedPage(raw,{origin,mode,observe,build:buildEvaluateExpression,blocked,...(evaluate?{evaluate}:{})});
       await page.goto(s.identity.url);
       return page;
     };

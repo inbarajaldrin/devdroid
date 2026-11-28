@@ -55,6 +55,16 @@ test('a declared-read adapter page script cannot click or send fetch, XHR or bea
   assert.equal(out.result,0);assert.ok(out.blocked.some(x=>x.includes('clicking')));
   assert.equal(out.blocked.filter(x=>x.includes('write')).length,3);
 });
+test('a shipped adapter guard in an isolated world blocks its writes while the page keeps rendering', {skip:!binary&&'Google Chrome not installed'},async t=>{
+  const b=await browser(t),tree=(await b.send('Page.getFrameTree')).result;
+  const world=(await b.send('Page.createIsolatedWorld',{frameId:tree.frameTree.frame.id,worldName:'sign-in-adapter'})).result.executionContextId;
+  await b.run(`window.pageTick=setInterval(()=>document.getElementById('title').value='page render',5)`);
+  const reply=(await b.send('Runtime.evaluate',{contextId:world,expression:runScript(`document.getElementById('more').click();document.getElementById('title').value='adapter';await new Promise(r=>setTimeout(r,40));return document.getElementById('title').value;`,'read'),awaitPromise:true,returnByValue:true})).result;
+  assert.equal(reply.exceptionDetails,undefined);
+  const out=JSON.parse(reply.result.value);
+  assert.equal(out.result,'page render');assert.equal(out.blocked.length,2);assert.equal(await b.run('window.expanded||0'),0);
+  await b.run('clearInterval(window.pageTick)');
+});
 
 test('with a grant, the page lets every action through except password and code fields, however they are attempted', { skip: !binary && 'Google Chrome not installed' }, async t => {
   const b = await browser(t); await b.run(arm('fill'));
