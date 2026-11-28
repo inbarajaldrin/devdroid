@@ -13,7 +13,7 @@ const guards=[
  ['admin-output','google/workspace.mjs',line=>line.includes('if(/admin_policy_enforced|org_internal/.test(buffer))'),'','admin output'],
  ['browser-identity','google/workspace.mjs',line=>line.includes('const proof=await d.check(file,name,a,gsite[0]),bin='),line=>line.replace('await d.check(file,name,a,gsite[0])',"{contextId:'mutant'}"),'signed-out browser identity'],
  ['environment','google/workspace.mjs',line=>line.includes('return {PATH:process.env.PATH'),line=>line.replace('return {PATH:','return {...process.env,PATH:'),'environment whitelist'],
- ['post-location','google/workspace.mjs',line=>line.includes('if(label||field){try{await checkLocation()')||line.includes('if(label||field)await checkLocation()'),'','post-action project changes'],
+ ['approval','google/workspace.mjs',line=>line.includes('insist(answer?.allowed===true'),'','no commit without'],
  ['concurrent-edit','google/workspace.mjs',line=>line.includes('insist(JSON.stringify(fresh.google)===baseline'),line=>line.replace("insist(JSON.stringify(fresh.google)===baseline,'GOOGLE_ACCOUNT_CHANGED','Google account changed during consent; check before recording');",''),'concurrent Google edits'],
 ];
 let failed=false;
@@ -23,7 +23,7 @@ for(const [name,relative,match,replace,pattern]of guards){
  const next=lines.map(line=>{if(!match(line))return line;changed++;return typeof replace==='function'?replace(line):replace;}).join('\n');
  if(changed!==1)throw Error(`Expected one guard for ${name}, found ${changed}`);
  const home=path.join(dir,'home'),tmp=path.join(dir,'tmp');for(const p of [home,tmp])fs.mkdirSync(p,{mode:0o700});
- const tests=baseline?[path.join(copy,'tests/google.test.mjs'),path.join(copy,'tests/google-review-regressions.test.mjs')]:['--test-name-pattern',pattern,path.join(copy,'tests/round4.test.mjs')];
+ const tests=baseline?[path.join(copy,'tests/google.test.mjs'),path.join(copy,'tests/google-review-regressions.test.mjs')]:['--test-name-pattern',pattern,path.join(copy,'tests/round4.test.mjs'),path.join(copy,'tests/google-popups.test.mjs')];
  const run=()=>spawnSync(process.execPath,['--test',...tests],{encoding:'utf8',env:{PATH:process.env.PATH,LANG:'en_US.UTF-8',HOME:home,TMPDIR:tmp,SIGN_IN_HOME:path.join(home,'browser')}});
  const control=run();if(control.status!==0){console.log(`${name}: INCONCLUSIVE (unmodified control failed)`);console.log(control.stdout,control.stderr);failed=true;continue;}
  fs.writeFileSync(target,next);const result=run();

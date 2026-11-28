@@ -1,3 +1,5 @@
+// Report only whether the visible page asks for a legal agreement; never expose page text.
+export const consoleLegal = `(() => {const visible=e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length);const controls=[...document.querySelectorAll('label,button,[role=checkbox],[role=button]')].filter(visible);return controls.some(e=>/terms of service|terms and conditions|I agree|agree and continue|accept and continue|accept terms/i.test(e.textContent||e.getAttribute('aria-label')||''))?'terms-required':'ready';})()`;
 import {insist,Refusal} from '../lib/core.mjs';
 import {cleanIdentity} from '../lib/identity-facts.mjs';
 export const oauthOutcome = `(() => {const code=new URL(location.href).searchParams.get('error');if(['admin_policy_enforced','org_internal'].includes(code))return code;const text=(document.body?.innerText||'').slice(0,6000);return /admin_policy_enforced|org_internal|blocked by.*administrator/i.test(text)?'admin_policy_enforced':'pending';})()`;

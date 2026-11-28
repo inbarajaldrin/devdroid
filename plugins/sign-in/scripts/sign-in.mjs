@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInterface } from 'node:readline/promises';
+import {canAskOnScreen,promptOnScreen} from '../lib/approval.mjs';
 import { insist, Refusal, read, local, machineId, atomicJSON, locked, safeMessage,processStart,assertReadable } from '../lib/core.mjs';
 import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant,addSite,splitAccount,drivable } from '../lib/accounts.mjs';
 import { check, open, bridge, window, propose, drive, finish, launch, signInFile,handoffOwner,enroll,readCommand,cancelHandoff } from '../lib/sign-in.mjs';
@@ -42,7 +42,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
     Saves each human answer once before installing. Answers are choices, not grants.
 ${siteCLI.help}  doctor
   accounts-upgrade
-  ruling KEY [--value ANSWER] [--remove] (human terminal; yes/no/ask or a fact)
+  ruling KEY [--value ANSWER] [--remove] (on-screen approval; yes/no/ask or a fact)
 Permissions are advisory rules for agents, not a shell security boundary.
 No command enters credentials or writes instructions. QR-on-the-same-phone is unsupported.`;
 // Whether a login came over from Chrome for Testing, or needs one fresh sign-in because it could not.
@@ -66,7 +66,14 @@ export function parse(argv){
   const selected=siteCLI.parsed(cmd,values,options,rest);
   return {cmd,file:accountsPath(file),...selected,options,onHolder,rest};
 }
-async function human(work){insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','This permission or consent step belongs to the person in their terminal');const terminal=createInterface({input:process.stdin,output:process.stdout});try{return await work(prompt=>terminal.question(prompt));}finally{terminal.close();}}
+async function human(work){
+  canAskOnScreen();
+  return work(async(message,options={})=>{
+    const answer=await promptOnScreen('Sign-in',message,{value:'yes',...options});
+    insist(answer.allowed,'APPROVAL_DECLINED','The person cancelled the approval window; nothing was approved');
+    return answer.value;
+  });
+}
 async function dispatch(argv){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return {usage:HELP};
   const {cmd,file,name,route,options:o,onHolder,rest}=parse(argv);
@@ -83,8 +90,8 @@ async function dispatch(argv){
   if(cmd==='ruling')return human(async ask=>{
     const parts=name.split('.'),d=fs.existsSync(file)?load(file):null;
     if([...siteCLI.holderRulings,'instructions','grant'].includes(parts[0])&&d?.accounts[parts[1]])insist(local(d.accounts[parts[1]].machine),'HUMAN_STEP_ON_HOLDER','Change this account ruling on its holder, then sync the controller');
-    if(o.remove)return locked(file,()=>{const d=load(file);delete d.rulings[name];validate(d);atomicJSON(file,d);return {removed:name};});
-    let value=o.value??await ask(`Saved ruling ${name}. Recommendation: allow only what you want; no and ask are saved too. Answer: `);
+    if(o.remove){await ask(`Forget saved ruling ${name}?`,{value:undefined});return locked(file,()=>{const d=load(file);delete d.rulings[name];validate(d);atomicJSON(file,d);return {removed:name};});}
+    let value=await ask(`Saved ruling ${name}. Recommendation: allow only what you want; no and ask are saved too.`,{value:o.value??String(d?.rulings[name]?.value??'yes')});
     if(name==='setup.sites')value=value==='ask'?'ask':value==='none'?[]:value.split(',');
     return {ruling:name,record:await remember(file,name,value)};
   });
@@ -127,9 +134,6 @@ async function dispatch(argv){
     const prove=async()=>{if(o.via)return siteCLI.prove(file,name,a,o.site);
       try{return await check(file,name,a,o.site);}catch(e){if(!['SIGNED_OUT','IDENTITY_LOADING','MARKER_NOT_ON_PAGE'].includes(e.code))throw e;
         try{return await drive(file,name,a,o.site,['browser','--session','signin','get','title']);}catch(tab){if(['SIGNIN_TAB_UNKNOWN','SIGNIN_TAB_NOT_READY'].includes(tab.code))throw e;throw tab;}}};
-    // In a terminal the person types their answer; asked by an agent, a window on the person's screen asks instead.
-    if(process.stdin.isTTY&&process.stdout.isTTY)return human(ask=>grant(file,name,{...o,ask,prove}));
-    insist(!o.via,'HUMAN_TERMINAL_REQUIRED','API grants are approved in a terminal on the holder');
     const {approveOnScreen,grantMessage,canAskOnScreen}=await import('../lib/approval.mjs');canAskOnScreen();
     return grant(file,name,{...o,prove,ask:async()=>{const answer=await approveOnScreen('Sign-in permission',grantMessage({name,...o}));if(answer==='allow')return `I allow this in the sign-in approval window (${new Date().toISOString()})`;
       // A decline or an unanswered window answers only this request; nothing is saved, so the agent can ask again later.
@@ -143,7 +147,7 @@ async function dispatch(argv){
     const answer=await approveOnScreen('Sign-in: your agent asks first',askMessage({name,why:o.why}));
     return {account:name,allowed:answer==='allow',answer:answer==='allow'?'allowed':answer==='no'?'declined':'unanswered',saved:false};
   }
-  if(cmd==='revoke')return human(async()=>{insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
+  if(cmd==='revoke')return human(async ask=>{await ask(`Revoke ${name}/${o.site}, action ${o.action}, resource ${o.resource||'unspecified'}${o.via?' via '+o.via:''}?`,{value:undefined});insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
   if(cmd==='enroll')return enroll(file,name,o.site);
   if(cmd==='propose'){insist(!o.via||siteCLI.via(o.via),'USAGE','Unknown access route');const proposals=await import('../lib/sign-in.mjs');if(data.rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return proposals.instructionProposal(name,o.site||a.primary,{},data.rulings);if(o.via){const proof=await siteCLI.prove(file,name,a,o.site);return proposals.instructionProposal(name,o.site,proof,data.rulings);}return propose(file,name,a,o.site);}
   if(cmd==='permission'){
@@ -179,9 +183,7 @@ export async function main(argv,dependencies={}){
     insist(!o.policy||o.policy==='private-pages-v1','PAGE_POLICY_MISMATCH','Unsupported private-page policy');
   }
   siteCLI.beforeBridge(cmd,route,o);
-  // API grants require the person's terminal; browser grants can use an approval window.
-  if(cmd==='grant'&&o.via)insist(process.stdin.isTTY&&process.stdout.isTTY,'HUMAN_TERMINAL_REQUIRED','Only the person grants standing permission');
-  if(cmd==='grant'&&!(process.stdin.isTTY&&process.stdout.isTTY))(await import('../lib/approval.mjs')).canAskOnScreen();
+  if(cmd==='grant')(await import('../lib/approval.mjs')).canAskOnScreen();
   if(cmd==='open'&&o.device==='phone')return dispatch(argv);
   // Plain sign-in closes the login's own browser and runs Chrome without it, so it never holds that browser open.
   if(cmd==='open'&&o.plain)return dispatch(argv);

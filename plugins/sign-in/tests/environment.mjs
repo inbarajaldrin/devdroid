@@ -7,5 +7,6 @@ for(const dir of [home,tmp])fs.mkdirSync(dir,{recursive:true,mode:0o700});
 process.env.HOME=home;process.env.TMPDIR=tmp;if(!inside(process.env.SIGN_IN_HOME))process.env.SIGN_IN_HOME=path.join(home,'browser');
 // Fixtures never inherit a live agent address or executable notification override.
 for(const key of ['CLAUDE_CODE_SESSION_ID','CODEX_THREAD_ID','ASK_SCRIPT'])delete process.env[key];
+process.env.SIGN_IN_NO_WINDOW='1';
 // Nor the desktop it was started from: no test window or desktop rule ever reaches the screen.
 for(const key of ['DISPLAY','WAYLAND_DISPLAY','XDG_CURRENT_DESKTOP'])delete process.env[key];

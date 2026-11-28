@@ -20,7 +20,9 @@ window. Passwords and codes stay with you.
 
 Google Workspace access (Gmail, Drive, Calendar through Google's API) is another
 feature, with its own consent and scope choices. Setup asks what you want and
-remembers approvals, refusals and ask-every-time preferences.
+remembers approvals, refusals and ask-every-time preferences. Your agent drives
+Cloud setup with an editable approval window before each click. Only you accept
+Google Terms of Service and approve Google’s OAuth consent page in the browser.
 The [skill](skills/sign-in/SKILL.md), [command reference](skills/sign-in/references/operations.md)
 and [Google Workspace guide](skills/sign-in/references/google.md) explain these choices.
 

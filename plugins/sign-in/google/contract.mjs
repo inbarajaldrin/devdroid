@@ -10,9 +10,10 @@ const fields = (o, allowed) => insist(o && !Array.isArray(o) && Object.keys(o).e
 export function validateRulings(rulings={}) {
  insist(rulings&&typeof rulings==='object'&&!Array.isArray(rulings),'RULINGS_FORMAT','Expected saved rulings');
  for(const [key,r]of Object.entries(rulings)){
-  insist(/^(setup\.(sites|google)|person|(email|project|production|blocked)\.[a-z][a-z0-9-]*|(service|scope|instructions)\.[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*|grant\.[a-z][a-z0-9-]*\.[a-f0-9]{64}|cookies\.[a-z][a-z0-9-]*\.[a-f0-9]{64})$/.test(key)&&r&&Object.keys(r).every(k=>['value','at','api','scopes'].includes(k))&&Number.isFinite(Date.parse(r.at)),'RULINGS_FORMAT','Invalid saved ruling');
+  insist(/^(setup\.(sites|google)|person|(email|project|production|blocked)\.[a-z][a-z0-9-]*|(service|scope|instructions)\.[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*|console\.[a-z][a-z0-9-]*\.(project|api|consent|desktop|production|iam)|grant\.[a-z][a-z0-9-]*\.[a-f0-9]{64}|cookies\.[a-z][a-z0-9-]*\.[a-f0-9]{64})$/.test(key)&&r&&Object.keys(r).every(k=>['value','at','api','scopes'].includes(k))&&Number.isFinite(Date.parse(r.at)),'RULINGS_FORMAT','Invalid saved ruling');
   let valid;
   if(key==='setup.sites')valid=r.value==='ask'||Array.isArray(r.value)&&r.value.every(slug)&&new Set(r.value).size===r.value.length;
+  else if(key.startsWith('console.')){try{const v=JSON.parse(r.value);valid=typeof r.value==='string'&&r.value.length<=3000&&v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(x=>typeof x==='string'&&x.length<=200);}catch{valid=false;}}
   else if(key==='person')valid=slug(r.value);
   else if(key.startsWith('email.'))valid=email(r.value);
   else if(key.startsWith('project.')||key.startsWith('production.'))valid=projectID(r.value);
@@ -46,5 +47,5 @@ export function setupInterview({sites, google} = {}) {
   insist(chosen.every(slug) && new Set(chosen).size === chosen.length, 'SETUP_CHOICE', 'Choose comma-separated one-word sites or none');
   if (google === undefined) return {complete:false, sites:chosen, question:{key:'google', recommendation:'Choose browser-only unless you want Google Workspace access now; you can add it later.', text:'Browser sign-in lets agents use signed-in pages. Google Workspace access lets them call chosen Google services directly after you consent to exact scopes. It needs your own Cloud project and Desktop client. Would you like that control now?', answer:'--google yes|no'}};
   insist(['yes','no'].includes(google), 'SETUP_CHOICE', 'Answer Google API choice yes or no');
-  return {complete:true, sites:chosen, google:google==='yes', permissionGranted:false, next:google==='yes'?'Choose a Google account bridge, then run google opt-in in a human terminal; connect only services wanted now.':'Sign into the chosen sites; Google API access can be added later.'};
+  return {complete:true, sites:chosen, google:google==='yes', permissionGranted:false, next:google==='yes'?'Choose a Google account bridge, then run google opt-in with on-screen approval; connect only services wanted now.':'Sign into the chosen sites; Google API access can be added later.'};
 }
