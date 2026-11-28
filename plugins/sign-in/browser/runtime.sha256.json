@@ -4,7 +4,6 @@
   "NOTICE": "8ca32a9d5cb11994b4a8269f83de444e7d2d326aa201d9521646e573c5378ea6",
   "README.md": "b16b45cb3ebb1f9d80dab62877fcb9d2ec63916d526ac136e833c2930219074c",
   "accounts.example.json": "a22cac6dce4315644a388f5ece357598bef1e3d71e8e411f6fa3cad6ae3c8abd",
-  "adapters/retired-identities.mjs": "6fce068d82b5d03eb95b25531f3ff4788fbb2072df4e05df64089ee1bdf17c61",
   "browser/desktop.mjs": "9718aad9db14769ead3028c6aa31bb51e93f09f8e6c685330725c7ec28ba1fe3",
   "browser/ext-bridge.mjs": "9b4e8d682aa3afd27e1ec1ea8ee49759216e27db50131261e9e6af06df2a305b",
   "browser/extctl": "decc2528b58b4c2b292908fc07682ae2862bbbc1cfaea5ec6f24b23806f598e2",
@@ -17,7 +16,8 @@
   "browser/package.json": "00ee06fc12d372f59a42ed0e88ea815a419193d70f4c54ba0a868036831dcfeb",
   "browser/settings.mjs": "ff48a1ee01338d2612f009a33b26444369fbc3809574b81c8f0ca9fd2d85af3e",
   "browser/versions.json": "e048eed08dd97c48ed03f4e3d5663f40926d103d198783f6184f27085f4e2830",
-  "extensions.mjs": "85a43b80202820891a0ea18d96b97988328473252d3d9e80ad7b546a0f21b454",
+  "extensions.mjs": "9f41e98a321883a01b999b7dd14c2c1ac09a7030f486de114201993a4caff028",
+  "google/README.md": "eeaea4fedac5f5355027d2a4d31fcb4fe4f9549f3f67e516ca0d3251634c9dcc",
   "google/cli.mjs": "a6fe099c573863fb022865251ec57d8c05a75bf69e7b01267ebd1ded7494e3c5",
   "google/contract.mjs": "b49ab9a6b3ece92ab3b6351f88b552a93db28e085b8ca2ba489b1bd81a707f3f",
   "google/gws-versions.json": "0f5b0bbf4f32326a94b48a7b4a4719898e0feedee70efc0b64a24b4e45a2b8c7",
@@ -25,6 +25,7 @@
   "google/identity.mjs": "752dce3d3835f72fffb5c93c03ec95ac4c72d185e2f5aaa961d9f71a59615ffd",
   "google/index.mjs": "e41c8626ecfd8fa99fd407947b9a32aa626dff0fbd42f4ab4c545f63ca214928",
   "google/mutation-check.mjs": "ebb35f44b9da8423f8ec203c3d54060e71d1db1f66d0b2f38f74d46e449f22f9",
+  "google/owner-project-test.md": "ac447d69e7c658943589feea40742e56fe706dc0341aa3cf615bef9d01bff794",
   "google/rulings.mjs": "e89acfa479e83ff43ad5669899a80f07603feb0ece8b20fb5dcac640458fb61b",
   "google/workspace.mjs": "86f5c8c061d3cd261bb2d6d5dea53d584d79cb6e7af3150bf40a1b08b921c118",
   "lib/accounts.mjs": "08236d020f9b6c347ee06bd4888df682c42ac70b254188a86f74c7d6fe2623ca",
@@ -55,5 +56,6 @@
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
   "skills/sign-in/SKILL.md": "f93eccb6ac78d3e71be724d6a80bb1d401bd0ee7e360cfe093028a6cbeb48d62",
   "skills/sign-in/references/google.md": "7aa2bbd43c8c6589fa82a90bc9feffa4c8e79cd553b3da5616400a3819baf8e2",
-  "skills/sign-in/references/operations.md": "f28cef636ed6fd06456e4d56f49a3e4341110165682bda1bcbeac96ac9faa7eb"
+  "skills/sign-in/references/operations.md": "f28cef636ed6fd06456e4d56f49a3e4341110165682bda1bcbeac96ac9faa7eb",
+  "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e"
 }
