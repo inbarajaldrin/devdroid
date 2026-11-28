@@ -50,10 +50,10 @@ message through `/ask` or WhatsApp reopens it by itself. Nothing reopens one aft
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"
 $M plan <id>                                  # what this session needs; changes nothing
-$M out <id> --host <host> [--workspace DIR [--to-dir REMOTE_DIR] | --cwd REMOTE_DIR] [--carry LOCAL[:REMOTE]]... [--no-start] [--no-window | --remote-window] [--stop | --after-exit S] [--leaving [--accept-down NAME]...]
+$M out <id> --host <host> [--workspace DIR [--to-dir REMOTE_DIR] | --cwd REMOTE_DIR] [--carry LOCAL[:REMOTE]]... [--no-start] [--no-window | --remote-window] [--stop | --after-exit S] [--leaving [--accept-down NAME]...] [--subagents wait|pause|stop]
 $M start <id>                                 # reopen an away session in the background there
 $M check <id>                                 # prove it loads there (one model call)
-$M back <id> [--stop] [--keep-both] [--no-window] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...]  # bring it home
+$M back <id> [--stop] [--branch there|here | --keep-both] [--subagents wait|pause|stop] [--no-window] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...]  # bring it home
 $M routes <id>                                # point its WhatsApp chats at where it runs now
 $M worktrees <id> [--bring]                   # where its worktree subagents can resume; --bring repairs a past move
 $M status                                     # every moved session and where it is
@@ -132,8 +132,21 @@ with the user:
   repo there, then its edits and untracked files like the workspace's), never copied, and its
   `.meta.json` is pointed at the folder there. `back` brings it home the same way; `subagent_worktrees`
   in each result says what happened. A worktree whose repo does not travel stays here, and that
-  subagent cannot be resumed there; say so. A subagent still running when the session stops is
-  stopped with it.
+  subagent cannot be resumed there; say so.
+- **Subagents still working.** While a background subagent works, Claude reports the session as
+  `shell`, which looks like between turns, so stopping it would cut the subagent off mid-step. A move
+  that would stop the session (`--stop`, or the waiter after `/exit`) checks first. By default
+  (`--subagents wait`) a direct `--stop` refuses, naming them, and a waiter waits for them to finish.
+  Ask the user which they want:
+  - `wait`: the move goes ahead when they finish.
+  - `--subagents pause`: the session is asked to tell each one to stop at a safe point and say where
+    it is; the move goes ahead once they have. A background subagent reads messages only between its
+    turns (measured 2026-11-27): one waiting on a background command stops at once, but one working
+    through its steps sees the message only when its task is done, so for it pause is the same as wait.
+  - `--subagents stop`: cut off now, mid-step (`subagents_cut_off` lists them). Its transcript keeps
+    every finished step, so after the move the session continues it with SendMessage ("you were stopped
+    by a move; check where you got to and carry on"), memory and files included.
+  After the move, continuing a paused or stopped subagent is the session's (or the user's) next message.
 - Sessions moved before 2026-11-27 left their worktrees on the host: `worktrees <id>` shows where each
   is, and `worktrees <id> --bring` (a session that is home) brings them here. It adds worktree folders
   to that repo, so ask first.
@@ -212,10 +225,14 @@ not start a background command that waits for the move: it keeps you from being 
 `claude stop`, only if it is idle. It keeps the local transcript as it was in `back-<time>/local-before.jsonl`, then:
 
 1. Fetches the remote transcript and appends the lines added there to the local one. If the session
-   was also continued here while away, it refuses and changes nothing, unless `--keep-both`: then the
-   transcript becomes the shared start, then the block of turns that began earlier, then the later
-   block re-linked onto its last message (`merged.earlier_first` says which side came first), so a
-   resumed session wakes on its newest turns. With the local copy
+   was also continued here while away, it refuses and changes nothing. Ask the user, then:
+   `--branch there|here` keeps both as two sessions from the point they split. The session's id
+   continues the host's turns (`there`) or this machine's (`here`), and the other side becomes its own
+   session, forked from that point with fork-session (`merged.forked` has its id and resume command).
+   Nothing is removed from the transcript: with `there` the host's turns are added as a second branch
+   from the shared point. This is usually what the user wants. `--keep-both` instead joins them into
+   one line: the shared start, the block of turns that began earlier, then the later block re-linked
+   onto its last message (`merged.earlier_first` says which came first). With the local copy
    still open (the session that is asking), use `--keep-both --after-exit 86400` and have the user
    `/exit`.
 2. Pulls the workspace, carried folders and sidecars back, comparing contents rather than
@@ -235,7 +252,8 @@ Report per session: where it went, what travelled, what it lost, and the attach 
 
 ## Not covered
 
-Codex sessions. A remote transcript whose earlier lines were rewritten rather than appended to is
-refused like a divergence (and `--keep-both` treats the rewrite as remote turns); both copies are
-kept in the trip folder for inspection. Merging a session continued on both machines (fork one side
-with fork-session instead). Sessions from other tools.
+Codex sessions (being added). A remote transcript whose earlier lines were rewritten rather than
+appended to is refused like a divergence (`--branch` and `--keep-both` treat the rewrite as remote
+turns); both copies are kept in the trip folder for inspection. Weaving the turns of both machines
+into one conversation: they were made without each other, so `--branch` keeps them as two. Sessions
+from other tools.

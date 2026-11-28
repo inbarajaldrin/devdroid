@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import tempfile
+import time
+import sys
 import unittest
 
 os.environ["MOVE_SESSION_QUIET"] = "1"  # tests never send WhatsApp notices
@@ -789,6 +791,66 @@ class SubagentWorktreeTests(unittest.TestCase):
             Path(blocked, "x").write_text("mine")
             self.assertTrue(move.ensure_worktree(None, repo, blocked, "other", head).startswith("not made"))
             self.assertEqual(Path(blocked, "x").read_text(), "mine")   # nothing there is touched
+
+
+
+class WorkingSubagentTests(unittest.TestCase):
+    """A move must not cut off a subagent mid-step: one is working while unfinished, written since its
+    session's process started, and not resting on a finished reply."""
+
+    def home(self, d, started, agents):
+        sessions = Path(d, ".claude/sessions"); sessions.mkdir(parents=True)
+        (sessions / "1.json").write_text(json.dumps({"sessionId": "sid", "pid": os.getpid(), "startedAt": started * 1000}))
+        sub = Path(d, ".claude/projects/p/sid/subagents"); sub.mkdir(parents=True)
+        for agent, meta, last, mtime in agents:
+            (sub / ("agent-%s.meta.json" % agent)).write_text(json.dumps(meta))
+            f = sub / ("agent-%s.jsonl" % agent)
+            f.write_text(json.dumps(last) + "\n")
+            os.utime(f, (mtime, mtime))
+
+    def run_check(self, d):
+        out = subprocess.run([sys.executable, "-c", move.RUNNING_SUBAGENTS_PY, "sid"], capture_output=True,
+                             text=True, env=dict(os.environ, HOME=d)).stdout
+        return sorted(a["agent"] for a in json.loads(out))
+
+    def test_only_unfinished_mid_step_subagents_of_this_process_count(self):
+        now = time.time()
+        calling = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Bash"}]}}
+        result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}}
+        replied = {"type": "assistant", "message": {"content": [{"type": "text", "text": "stopped at 6"}]}}
+        with tempfile.TemporaryDirectory() as d:
+            self.home(d, now - 600, [
+                ("a-long-command", {"name": "x"}, calling, now - 500),   # quiet through one long command
+                ("a-mid-step", {}, result, now - 5),
+                ("a-answered", {}, replied, now - 5),                     # paused: alive but idle
+                ("a-finished", {"finished": True}, calling, now - 5),
+                ("a-old", {}, calling, now - 3600),                      # from an earlier process
+            ])
+            self.assertEqual(self.run_check(d), ["a-long-command", "a-mid-step"])
+
+    def test_nothing_runs_without_the_session_process(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.home(d, time.time() - 60, [("a", {}, {"type": "user", "message": {"content": []}}, time.time())])
+            Path(d, ".claude/sessions/1.json").write_text(json.dumps({"sessionId": "sid", "pid": 999999, "startedAt": 0}))
+            self.assertEqual(self.run_check(d), [])
+
+    def test_hold_refuses_by_default_and_lets_stop_through(self):
+        real = move.running_subagents
+        move.running_subagents = lambda sid, host=None: [{"agent": "a1", "name": "counter", "description": "Count"}]
+        try:
+            with self.assertRaises(move.Refused) as refused:
+                move.hold_for_subagents("sid", "wait")
+            self.assertIn("--subagents pause", str(refused.exception))
+            self.assertEqual(move.hold_for_subagents("sid", "stop"), {"subagents_cut_off": ["a1"]})
+        finally:
+            move.running_subagents = real
+
+
+class BranchTests(unittest.TestCase):
+    def test_shared_prefix_counts_identical_leading_records(self):
+        a, b = [{"u": 1}, {"u": 2}, {"u": 3}], [{"u": 1}, {"u": 2}, {"u": 9}, {"u": 10}]
+        self.assertEqual(move.shared_prefix(a, b), 2)
+        self.assertEqual(move.shared_prefix(a, a), 3)
 
 
 if __name__ == "__main__":

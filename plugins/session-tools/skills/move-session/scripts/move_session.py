@@ -12,6 +12,7 @@ import argparse
 import copy
 import functools
 import getpass
+import hashlib
 import uuid as uuid_mod
 import json
 import os
@@ -26,7 +27,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fork-session" / "scripts"))
-from claude_fork import CLAUDE_DIR, project_key, read_records, sidecars, source_path  # noqa: E402
+from claude_fork import CLAUDE_DIR, fork_session, project_key, read_records, sidecars, source_path  # noqa: E402
 
 LEDGER = Path.home() / ".devdroid" / "move-session"
 REMOTE_LEDGER = ".devdroid/move-session"  # relative to the remote home
@@ -172,6 +173,17 @@ def graft(local, remote):
         if parent and parent not in own and not record.get("isSidechain"):
             record["parentUuid"] = leaf
     return k, first, second, "local" if local_first else "remote"
+
+
+def file_sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def shared_prefix(local, remote):
+    k = 0
+    while k < min(len(local), len(remote)) and local[k] == remote[k]:
+        k += 1
+    return k
 
 
 def dump(records):
@@ -927,7 +939,7 @@ def wait_left(session_id, limit, host=None, tell=None):
             continue
         if not state:
             return None
-        left = state.get("status") in BETWEEN_TURNS and not attached
+        left = between_turns(state, session_id, host) and not attached
         seen = seen + 1 if left else 0
         if seen >= 2:
             return state
@@ -942,6 +954,167 @@ def wait_left(session_id, limit, host=None, tell=None):
         time.sleep(3)
 
 
+# ---------- subagents still working ----------
+# While a background subagent works, the session reports `shell`, the same as between turns with a
+# background command, so a move would stop it and cut the subagent off mid-step. A subagent runs inside
+# its session's process, so one is still working while its .meta.json has no "finished", its transcript
+# was written since that process started (it may sit quiet through one long command), and its last
+# message is not a finished reply: a background subagent stays alive and idle after answering.
+
+RUNNING_SUBAGENTS_PY = r"""
+import glob, json, os, sys, time
+sid = sys.argv[1]
+started = None
+for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+    try:
+        row = json.load(open(f))
+        if row.get("sessionId") == sid:
+            os.kill(int(row["pid"]), 0)
+            started = (row.get("startedAt") or 0) / 1000
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+found = []
+for meta in glob.glob(os.path.expanduser("~/.claude/projects/*/" + sid + "/subagents/agent-*.meta.json")):
+    if started is None:
+        break  # no process: nothing of it is running
+    try:
+        data = json.load(open(meta))
+    except (OSError, ValueError):
+        continue
+    transcript = meta[:-len(".meta.json")] + ".jsonl"
+    if data.get("finished") or not os.path.exists(transcript) or os.path.getmtime(transcript) < started:
+        continue
+    with open(transcript, "rb") as stream:
+        skip = max(0, os.path.getsize(transcript) - 262144)
+        stream.seek(skip)
+        tail = stream.read().decode("utf-8", "replace").splitlines()[1 if skip else 0:]  # a cut first line
+    last = None
+    for line in reversed(tail):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if record.get("type") in ("user", "assistant"):
+            last = record
+            break
+    if last and last["type"] == "assistant" and not any(
+            isinstance(b, dict) and b.get("type") == "tool_use" for b in (last.get("message") or {}).get("content") or []):
+        continue  # answered and idle
+    found.append({"agent": os.path.basename(meta)[len("agent-"):-len(".meta.json")], "name": data.get("name"),
+                  "description": data.get("description"), "quiet_s": int(time.time() - os.path.getmtime(transcript))})
+print(json.dumps(found))
+"""
+SUBAGENT_MODES = ("wait", "pause", "stop")
+
+
+def running_subagents(session_id, host=None):
+    """This session's subagents still working, here or on a host."""
+    argv = ["python3", "-c", RUNNING_SUBAGENTS_PY, session_id]
+    if host:
+        out = ssh(host, " ".join(shlex.quote(a) for a in argv), check=False)
+    else:
+        out = subprocess.run([sys.executable] + argv[1:], capture_output=True, text=True).stdout
+    try:
+        return json.loads(out or "[]")
+    except ValueError:
+        return []
+
+
+def subagent_label(found):
+    return ", ".join("{} ({})".format(a.get("name") or a["agent"][:12], (a.get("description") or "")[:40])
+                     for a in found)
+
+
+PAUSE_MESSAGE = """move-session: the user is moving this session{where}. These subagents of yours are still working: {agents}.
+The user chose to pause them so they can be continued after the move. Use SendMessage to tell each one:
+"Stop at the next safe point: finish or undo the step you are on, then end, replying with where you are and what is left."
+Start no new work yourself, and end your turn once they have replied. After the move you (or the user) continue each
+one with SendMessage; their transcripts move with this session."""
+
+
+def pause_subagents(session_id, found, host=None, destination=None):
+    """Ask the session to have its working subagents stop at a safe point (through /ask)."""
+    ask = Path(__file__).resolve().parents[2] / "ask" / "scripts" / "ask.py"
+    body = PAUSE_MESSAGE.format(where=" to " + destination if destination else "", agents=subagent_label(found))
+    argv = [sys.executable, str(ask), "--session", session_id, "--exact", "--raw", "--message", body]
+    if host:
+        argv += ["--host", host]
+    done = subprocess.run(argv, capture_output=True, text=True, env=clean_env(), timeout=180)
+    if done.returncode:
+        raise Refused("could not ask {} to pause its subagents: {}".format(
+            session_id[:8], (done.stderr or done.stdout).strip()[-200:]))
+
+
+def hold_for_subagents(session_id, mode, host=None, limit=0, tell=None, destination=None):
+    """Before a session is stopped: what to do with subagents still working. wait: refuse now, or with a
+    limit wait for them to finish; pause: ask the session to have them stop at a safe point, then wait;
+    stop: go ahead, and say which were cut off. Returns what happened, for the result."""
+    found = running_subagents(session_id, host)
+    if not found:
+        return {}
+    if mode == "stop":
+        return {"subagents_cut_off": [a["agent"] for a in found]}
+    where = " on " + host if host else ""
+    if mode == "pause":
+        pause_subagents(session_id, found, host, destination)
+        limit = max(limit, 900)
+    elif not limit:
+        raise Refused("{} has subagents still working{}: {}. Nothing moved. Wait for them, or choose "
+                      "--subagents pause (they stop at a safe point and are continued after the move) or "
+                      "--subagents stop (cut off now)".format(session_id[:8], where, subagent_label(found)))
+    if tell:
+        tell("{} is waiting for its subagents to {}{}: {}. It moves when they are done.".format(
+            session_id[:8], "pause" if mode == "pause" else "finish", where, subagent_label(found)))
+    deadline = time.monotonic() + limit
+    while found:
+        if time.monotonic() > deadline:
+            raise Refused("subagents of {} still working{} after {}s: {}; nothing moved".format(
+                session_id[:8], where, int(limit), subagent_label(found)))
+        time.sleep(10)
+        found = running_subagents(session_id, host)
+    return {"subagents_" + ("paused" if mode == "pause" else "waited_for"): True}
+
+
+REPLIED_PY = r"""
+import glob, json, os, sys
+paths = sorted(glob.glob(os.path.expanduser("~/.claude/projects/*/" + sys.argv[1] + ".jsonl")), key=os.path.getmtime)
+last = None
+if paths:
+    with open(paths[-1], "rb") as stream:
+        skip = max(0, os.path.getsize(paths[-1]) - 262144)
+        stream.seek(skip)
+        for line in reversed(stream.read().decode("utf-8", "replace").splitlines()[1 if skip else 0:]):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if record.get("type") in ("user", "assistant") and not record.get("isSidechain"):
+                last = record
+                break
+blocks = ((last or {}).get("message") or {}).get("content") or []
+print(bool(last) and last["type"] == "assistant" and not any(
+    isinstance(b, dict) and b.get("type") == "tool_use" for b in blocks if isinstance(blocks, list)))
+"""
+
+
+def between_turns(state, session_id, host=None):
+    """No turn of the session's own is in progress. Claude reports `busy` while a background subagent
+    works even after the session itself has replied (seen 2026-11-27), so busy counts as between turns
+    when its own last message is a finished reply and its subagents are what is working; every stop
+    checks those subagents first (hold_for_subagents)."""
+    status = (state or {}).get("status")
+    if status in BETWEEN_TURNS:
+        return True
+    if status != "busy" or not running_subagents(session_id, host):
+        return False
+    argv = ["python3", "-c", REPLIED_PY, session_id]
+    if host:
+        out = ssh(host, " ".join(shlex.quote(a) for a in argv), check=False)
+    else:
+        out = subprocess.run([sys.executable] + argv[1:], capture_output=True, text=True).stdout
+    return out.strip() == "True"
+
+
 def stop_here(session_id, wait=30):
     """Close a background session on this machine with `claude stop`, only between turns."""
     state = running(session_id)
@@ -949,7 +1122,7 @@ def stop_here(session_id, wait=30):
         return
     if state.get("kind") != "bg":
         raise Refused("session {} is open here in a terminal; exit it (/exit) first".format(session_id[:8]))
-    if state.get("status") not in BETWEEN_TURNS:
+    if not between_turns(state, session_id):
         raise Refused("session {} is {} here; let it finish first".format(session_id[:8], state.get("status")))
     done = subprocess.run(["claude", "stop", session_id[:8]], capture_output=True, text=True)
     if done.returncode:
@@ -961,15 +1134,18 @@ def stop_here(session_id, wait=30):
         time.sleep(1)
 
 
-def wait_closed(session_id, limit, tell=None):
+def wait_closed(session_id, limit, tell=None, subagents="wait", destination=None):
     """Block until the owner has left the session here: how a session moves itself.
 
     A terminal session closes on /exit. A background session only detaches on /exit, so once it is
     between turns with no one attached it is stopped here; the result says so."""
     state = wait_left(session_id, limit, tell=tell)
     if state and state.get("kind") == "bg":
+        held = hold_for_subagents(session_id, subagents, limit=limit, tell=tell, destination=destination)
+        if held and not held.get("subagents_cut_off"):
+            state = wait_left(session_id, limit, tell=tell) or state  # it answered them; let that turn end
         stop_here(session_id)
-        return {"stopped_here": True, "background_commands_stopped": state.get("status") == "shell"}
+        return dict(held, stopped_here=True, background_commands_stopped=state.get("status") == "shell")
     deadline = time.monotonic() + limit
     while running(session_id):
         if time.monotonic() > deadline:
@@ -1214,7 +1390,7 @@ def carry_pairs(carry, home):
 
 
 def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0, window=True, stop=False,
-             remote_window=False, leaving=False, accept_down=(), carry=()):
+             remote_window=False, leaving=False, accept_down=(), carry=(), subagents="wait"):
     path = source_path(source)
     sid = path.stem
     # Settled before anything moves or waits: leaving takes down what the session left running here.
@@ -1228,13 +1404,17 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
         origin = None
     if after_exit:
         name_before = session_name(sid, [])
-        left = wait_closed(sid, after_exit, tell=notify)
+        left = wait_closed(sid, after_exit, tell=notify, subagents=subagents, destination=host)
         # It may have started something while the owner was still in it.
         services = settle_services(read_records(path), leaving=leaving, accept_down=accept_down)
     else:
         name_before = None
     name_before = name_before or session_name(sid, [])  # the registry entry goes with the process
     if stop:
+        held = hold_for_subagents(sid, subagents, tell=notify, destination=host)
+        left.update(held)
+        if held and not held.get("subagents_cut_off"):
+            wait_left(sid, 900, tell=notify)
         stop_here(sid)
     if running(sid):
         raise Refused("session {} is open on this machine; exit it (/exit) first".format(sid[:8]))
@@ -1290,7 +1470,10 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
         if existing != [remote_project + "/" + sid + ".jsonl"]:
             raise Refused("{} already holds this session at {}".format(host, ", ".join(existing)))
         rsync("{}:{}".format(host, existing[0]), str(trip / "remote-before.jsonl"))
-        extension(remap(read_records(trip / "remote-before.jsonl"), remote_cwd, cwd), records)
+        # A copy that back already brought home in full (after --keep-both or --branch it is no longer a
+        # prefix of this one) may be replaced; anything else there must be a prefix of this transcript.
+        if file_sha(trip / "remote-before.jsonl") != (previous or {}).get("remote_seen_sha"):
+            extension(remap(read_records(trip / "remote-before.jsonl"), remote_cwd, cwd), records)
 
     record = {"id": sid, "title": name, "state": "sending", "host": host, "moved_at": stamp(),
               "local_transcript": str(path), "local_cwd": cwd, "local_lines": len(records),
@@ -1693,7 +1876,7 @@ def stop_remote(record, wait=30):
     state = running(sid, host)
     if not state:
         return None
-    if state.get("status") not in BETWEEN_TURNS:
+    if not between_turns(state, sid, host):
         raise Refused("session is {} on {}; let it finish first".format(state.get("status"), host))
     remote_claude(host, record["remote_cwd"], "stop", sid[:8])
     deadline = time.monotonic() + wait
@@ -1934,8 +2117,34 @@ def open_home_window(record):
     return done.stdout.strip() or done.stderr.strip()
 
 
+def fork_other_side(local, local_records, remote_records, merged, record, trip):
+    """The side that does not keep the session's id, as its own session from the shared point: with
+    --branch there, this machine's turns (the transcript as it is now); with --branch here, the host's
+    (the shared start plus its turns). Its subagent transcripts and sidecars are copied like a fork's."""
+    sid = record["id"]
+    if merged["branch"] == "there":
+        source = local
+    else:
+        staged = trip / "branch"
+        staged.mkdir(exist_ok=True)
+        source = staged / (sid + ".jsonl")
+        source.write_text(dump(local_records[:merged["shared"]] + remote_records[merged["shared"]:]), encoding="utf-8")
+    try:
+        forked = fork_session(source, target_cwd=record["local_cwd"] if source != local else None,
+                              label="move-branch-" + merged["branch"])
+    except (ValueError, OSError) as error:
+        raise Refused("could not fork the {} side: {}; files were pulled, transcript unchanged".format(
+            "local" if merged["branch"] == "there" else "remote", error))
+    subagents = local.parent / sid
+    copy_to = Path(forked["path"]).parent / forked["id"]
+    if source != local and subagents.is_dir() and not copy_to.exists():
+        shutil.copytree(str(subagents), str(copy_to))
+    return {"id": forked["id"], "side": "here" if merged["branch"] == "there" else record["host"],
+            "resume": forked["resume"]}
+
+
 def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0, after_idle=0,
-              leaving=False, accept_down=(), start=True):
+              leaving=False, accept_down=(), start=True, subagents="wait", branch=None):
     rsync_binary()
     record = load_record(session_id)
     if not record or record["state"] != "away":
@@ -1955,7 +2164,12 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
                                  leaving=leaving, accept_down=accept_down)
     stopped = None
     if stop or after_idle:
+        held = hold_for_subagents(sid, subagents, host=host, limit=after_idle, tell=notify, destination="home")
+        if held and not held.get("subagents_cut_off"):
+            wait_left(sid, max(after_idle, 900), host=host, tell=notify)
         stopped = stop_remote(record)
+        if stopped is not None:
+            stopped.update(held)
         if record.get("cmux_remote_tab") and cmux_bin():
             try:
                 cmux("close-surface", "--surface", record["cmux_remote_tab"])  # it showed the stopped session
@@ -1971,14 +2185,24 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     rsync("{}:{}".format(host, record["remote_transcript"]), str(trip / "remote.jsonl"))
     local_records = read_records(local)
     remote_records = remap(read_records(trip / "remote.jsonl"), record["remote_cwd"], record["local_cwd"])
+    newline = "" if not before or before.endswith("\n") else "\n"
     try:
-        tail = extension(local_records, remote_records)
-        text = before + ("" if not before or before.endswith("\n") else "\n") + dump(tail)
-        merged = {"appended": len(tail)}
-    except Refused as diverged:
-        if not keep_both:
-            raise Refused("{}. Nothing changed; --keep-both puts the remote turns first and this "
-                          "machine's after them".format(diverged))
+        tail, diverged = extension(local_records, remote_records), None
+    except Refused as error:
+        diverged = error
+    if not diverged:
+        text, merged = before + newline + dump(tail), {"appended": len(tail)}
+    elif branch:
+        # Both continued from a shared point: one side keeps the session's id, the other becomes its own
+        # session forked from that point (fork-session, after the files are home), so both can be resumed.
+        # Nothing is removed from the transcript: with "there", the host's turns are added after this
+        # machine's as a second branch from the shared point, and the session resumes on them.
+        k = shared_prefix(local_records, remote_records)
+        remote_tail = remote_records[k:]
+        text = before + newline + dump(remote_tail) if branch == "there" else before
+        merged = {"shared": k, "branch": branch, "remote_turn_lines": len(remote_tail),
+                  "local_turn_lines": len(local_records) - k}
+    elif keep_both:
         k, first, second, earlier = graft(local_records, remote_records)
         lines = before.splitlines(keepends=True)
         if len(lines) != len(local_records):
@@ -1987,6 +2211,9 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
         text = shared + ("" if not shared or shared.endswith("\n") else "\n") + dump(first) + dump(second)
         local_n, remote_n = (len(first), len(second)) if earlier == "local" else (len(second), len(first))
         merged = {"shared": k, "remote_turn_lines": remote_n, "local_turn_lines": local_n, "earlier_first": earlier}
+    else:
+        raise Refused("{}. Nothing changed; --branch there|here keeps both as two sessions from the shared "
+                      "point, --keep-both joins them one after the other".format(diverged))
     pulled = {}
     if record["workspace"]:
         local_root, remote_root = record["workspace"]["local"], record["workspace"]["remote"]
@@ -2020,10 +2247,13 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
     if running(sid) or running(sid, host) or local.read_text(encoding="utf-8") != before:
         raise Refused("session was opened during the return; files were pulled (replaced copies in {}), "
                       "transcript unchanged. Exit it and rerun back".format(trip))
+    if merged.get("branch"):
+        merged["forked"] = fork_other_side(local, local_records, remote_records, merged, record, trip)
     commit_transcript(local, text)
     # The newest answer, from either machine, sets the model it comes back on.
     record.update(state="home", returned_at=stamp(), merged=merged, trips=record["trips"] + [trip.name],
-                  model=session_model(read_records(local)) or record.get("model"))
+                  model=session_model(read_records(local)) or record.get("model"),
+                  remote_seen_sha=file_sha(trip / "remote.jsonl"))
     save_record(record)
     result = {"id": sid, "merged": merged, "backups": str(trip),
               "pulled": {k: (len(v) if isinstance(v, list) else v) for k, v in pulled.items()},
@@ -2128,9 +2358,14 @@ def resolve(arg):
 def status():
     rows = []
     for path in sorted(LEDGER.glob("*/record.json")):
-        r = json.loads(path.read_text())
-        rows.append({"id": r["id"][:8], "title": r["title"], "state": r["state"], "host": r["host"],
-                     "workspace": bool(r["workspace"]), "since": r.get("returned_at") or r["moved_at"]})
+        try:
+            r = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        rows.append({"id": str(r.get("id", path.parent.name))[:8], "kind": r.get("kind", "claude"),
+                     "title": r.get("title"), "state": r.get("state"), "host": r.get("host"),
+                     "workspace": bool(r.get("workspace") or r.get("folders")),
+                     "since": r.get("returned_at") or r.get("moved_at")})
     return rows
 
 
@@ -2163,6 +2398,9 @@ def main():
                    help="This machine is going offline: refuse while a service the session started still runs here")
     p.add_argument("--accept-down", action="append", default=[], metavar="NAME",
                    help="With --leaving: let this service go down with the machine (repeatable)")
+    p.add_argument("--subagents", choices=SUBAGENT_MODES, default="wait",
+                   help="Subagents still working: wait for them (default; refuses without a waiter), pause them "
+                        "at a safe point to continue after the move, or stop them now")
     p = sub.add_parser("start", help="Reopen an away session in the background on its host")
     p.add_argument("session")
     p.add_argument("--no-window", action="store_true", help="Do not open a terminal on the host's desktop")
@@ -2172,11 +2410,17 @@ def main():
     p.add_argument("--no-start", action="store_true", help="Leave it closed here; a message reopens it")
     p.add_argument("--keep-both", action="store_true",
                    help="If it was continued here too, put the remote turns first and this machine's after them")
+    p.add_argument("--branch", choices=("there", "here"),
+                   help="If it was continued here too: keep both as two sessions from the shared point; the "
+                        "session's id continues the host's turns (there) or this machine's (here), and the other "
+                        "side becomes a forked session")
     p.add_argument("--no-window", action="store_true", help="Do not show it here: no cmux tab (or Terminal window without cmux)")
     p.add_argument("--leaving", action="store_true",
                    help="The host is going offline: refuse while a service the session started there still runs")
     p.add_argument("--accept-down", action="append", default=[], metavar="NAME",
                    help="With --leaving: let this service go down with the host (repeatable)")
+    p.add_argument("--subagents", choices=SUBAGENT_MODES, default="wait",
+                   help="Subagents still working there: wait, pause at a safe point, or stop them now")
     p.add_argument("--after-exit", type=int, default=0, metavar="SECONDS",
                    help="Detach; wait up to SECONDS for the session to close on this machine, then bring it home")
     p.add_argument("--after-idle", type=int, default=0, metavar="SECONDS",
@@ -2204,12 +2448,12 @@ def main():
                           "--to-dir places it")
         result = move_out(sid, args.host, args.workspace, args.to_dir or args.cwd, not args.no_start, args.after_exit,
                           not args.no_window, args.stop, args.remote_window, args.leaving, tuple(args.accept_down),
-                          tuple(args.carry))
+                          tuple(args.carry), args.subagents)
     elif args.verb == "start":
         result = start_away(sid, not args.no_window)
     elif args.verb == "back":
         result = move_back(sid, args.stop, args.keep_both, not args.no_window, args.after_exit, args.after_idle,
-                           args.leaving, tuple(args.accept_down), not args.no_start)
+                           args.leaving, tuple(args.accept_down), not args.no_start, args.subagents, args.branch)
     elif args.verb == "routes":
         result = routes(sid)
     elif args.verb == "check":
