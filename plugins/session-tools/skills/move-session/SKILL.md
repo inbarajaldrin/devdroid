@@ -252,7 +252,7 @@ Report per session: where it went, what travelled, what it lost, and the attach 
 
 ## Codex threads
 
-`$M --codex <verb> ...` moves a Codex CLI thread the same way, keeping its thread id (scripts/codex_move.py;
+`$M --codex <verb> ...` (`--claude`, the default, says Claude explicitly) moves a Codex CLI thread the same way, keeping its thread id (scripts/codex_move.py;
 built and live-tested by a Codex worker, 2026-11-27, three round trips Mac to dual-a4500 and back):
 
 ```bash

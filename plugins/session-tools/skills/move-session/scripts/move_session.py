@@ -2381,8 +2381,14 @@ def codex_main(argv):
 
 
 def main():
-    if "--codex" in sys.argv[1:]:
-        return codex_main([a for a in sys.argv[1:] if a != "--codex"])
+    # --claude (the default) and --codex pick the kind of session, anywhere on the line.
+    kinds = {"--claude", "--codex"} & set(sys.argv[1:])
+    if len(kinds) > 1:
+        sys.exit("REFUSED: pass --claude or --codex, not both")
+    argv = [a for a in sys.argv[1:] if a not in kinds]
+    if kinds == {"--codex"}:
+        return codex_main(argv)
+    sys.argv[1:] = argv
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="verb", required=True)
     p = sub.add_parser("plan", help="Report what moving this session would need; changes nothing")
