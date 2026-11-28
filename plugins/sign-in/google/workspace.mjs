@@ -431,15 +431,17 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     // Pages keep hidden copies of controls (one per screen size): the click goes to the one visible match, and with
     // none or several visible nothing is clicked.
     const clickVisible=async(role,name)=>{
-      const found=await d.oc(a,[...args,'find','--role',role,'--name',name],proof.contextId),entries=found?.entries??found?.data?.entries;
-      if(!Array.isArray(entries))return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
-      const visible=entries.filter(e=>e?.visible&&Number.isInteger(e.ref));
+      // A control that acts like a button may be built as a link; both count, and still only one may be visible.
+      const roles=role==='button'?['button','link']:[role],lists=[];
+      for(const r of roles){const found=await d.oc(a,[...args,'find','--role',r,'--name',name],proof.contextId);lists.push(found?.entries??found?.data?.entries);}
+      if(!lists.some(Array.isArray))return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
+      const visible=lists.filter(Array.isArray).flat().filter(e=>e?.visible&&Number.isInteger(e.ref));
       insist(visible.length===1,'GOOGLE_CONSOLE_AMBIGUOUS',`Expected one visible "${name}" control, found ${visible.length}; nothing was clicked`);
       return d.oc(a,[...args,'click',String(visible[0].ref)],proof.contextId);
     };
     const checkLocation=async()=>{
       const raw=await d.oc(a,[...args,'get','url'],proof.contextId);let current;try{current=new URL(raw);}catch{}
-      const knownPath=current?.pathname===url.pathname||step==='desktop'&&current?.pathname===url.pathname+'/create'||step==='api'&&current?.pathname===`/apis/api/${api}/overview`;
+      const knownPath=current?.pathname===url.pathname||['desktop','consent'].includes(step)&&current?.pathname===url.pathname+'/create'||step==='api'&&current?.pathname===`/apis/api/${api}/overview`;
       insist(!current||![...current.searchParams.keys()].some(k=>/secret|token|password|authorization|^code$|^state$/i.test(k)),'GOOGLE_CONSOLE_LOCATION','Console location contains private authorization data; no page content was read');
       insist(current?.origin===url.origin&&knownPath&&(!project||current.searchParams.get('project')===project)&&sameAccount(current.searchParams.get('authuser')),'GOOGLE_CONSOLE_LOCATION','Console tab is not on this account, project and setup step; open and inspect it first');
     };
