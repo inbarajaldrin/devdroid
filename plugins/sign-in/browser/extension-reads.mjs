@@ -16,7 +16,21 @@ const MARK = '/* devdroid: page scripts read element attributes with the browser
 // the browser's own function under a symbol the page's code never uses; an assignment is left alone, and so is
 // location.href, which is not an element's.
 const METHODS = ['getAttribute'], PROPERTIES = { attributes: ['Element'], href: ['HTMLAnchorElement', 'HTMLAreaElement', 'HTMLLinkElement', 'HTMLBaseElement'] };
-const key = name => `devdroid.${name}`, VERSION = 3;
+const key = name => `devdroid.${name}`, VERSION = 4;
+// The worker is an ES module: its lease map is private to that module. Expose only a checked transfer,
+// alongside the existing page-script patch, rather than editing persisted storage behind the worker's back.
+export const HANDOFF = `globalThis.devdroidHandoffAdapter = async ({from,to,contextId,origin}) => withLeaseMutation(async()=>{
+  if(currentContextId!==contextId)return {transferred:false};
+  const sourceKey=getLeaseKey(from,'adapter'),destinationKey=getLeaseKey(to,'browser');
+  const source=automationSessions.get(sourceKey);
+  if(!source?.owned||automationSessions.has(destinationKey))return {transferred:false};
+  const tab=await chrome.tabs.get(source.preferredTabId).catch(()=>null);
+  if(!tab||new URL(tab.url).origin!==origin)return {transferred:false};
+  automationSessions.delete(sourceKey);scheduleIdleAlarm(sourceKey,IDLE_TIMEOUT_NONE);sessionOverrides.delete(sourceKey);
+  automationSessions.set(destinationKey,makeSession(destinationKey,{...source,session:to,surface:'browser'}));
+  resetWindowIdleTimer(destinationKey);
+  await persistRuntimeState();return {transferred:true};
+});\n`;
 // Runs in the page before each script, in this window and in every same-origin frame the script may reach.
 const PRELUDE = `(()=>{const own=w=>{try{const O=w.Object,P=O.prototype;${METHODS.map(m => `{const k=Symbol.for(${JSON.stringify(key(m))});if(w.Element&&!O.prototype.hasOwnProperty.call(P,k)){const f=w.Element.prototype.${m};O.defineProperty(P,k,{configurable:true,value:function(...a){try{return f.apply(this,a);}catch(e){return this.${m}(...a);}}});}}`).join('')}${Object.entries(PROPERTIES).map(([p, owners]) => `{const k=Symbol.for(${JSON.stringify(key(p))});if(!O.prototype.hasOwnProperty.call(P,k)){const g=${JSON.stringify(owners)}.map(c=>w[c]&&O.getOwnPropertyDescriptor(w[c].prototype,${JSON.stringify(p)})).filter(d=>d&&d.get).map(d=>d.get);O.defineProperty(P,k,{configurable:true,get(){for(const f of g){try{return f.call(this);}catch{}}return this.${p};}});}}`).join('')}}catch{}};own(window);try{for(let i=0;i<window.frames.length;i++)own(window.frames[i]);}catch{}})();\n`;
 const CALL = name => `[Symbol.for(${JSON.stringify(key(name))})]`;
@@ -39,7 +53,7 @@ function devdroidReads(expression) {
     .replace(/(\\?\\.|\\.)(${METHODS.join('|')})(\\?\\.)?\\(/g, (m, dot, name, optional) => (dot === "?." ? "?." : "") + '[Symbol.for("devdroid.' + name + '")]' + (optional || "") + "(")
     .replace(/(?<!\\blocation)(\\?\\.|\\.)(${Object.keys(PROPERTIES).join('|')})\\b(?!\\s*(?:[-+*\\/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)?=(?!=))/g, (m, dot, name) => (dot === "?." ? "?." : "") + '[Symbol.for("devdroid.' + name + '")]');
 }
-globalThis.devdroidReadsVersion = ${VERSION};
+${HANDOFF}globalThis.devdroidReadsVersion = ${VERSION};
 /* devdroid: end */
 `;
 // Both functions that run the tool's page scripts start here; everything else in the file runs fixed expressions.
@@ -48,7 +62,7 @@ const ENTRIES = [
   'async function evaluateInFrame(tabId, expression, frameId, aggressiveRetry = false, timeoutMs = CDP_COMMAND_TIMEOUT_MS) {',
 ];
 const file = dir => path.join(dir, 'dist', 'background.js');
-export const readsPatched = dir => fs.readFileSync(file(dir), 'utf8').includes(MARK);
+export const readsPatched = dir => readsVersion(dir)===VERSION;
 // The version of this change a folder on disk carries, or null for a folder without it.
 export function readsVersion(dir) {
   try { const m = fs.readFileSync(file(dir), 'utf8').match(/globalThis\.devdroidReadsVersion = (\d+);/); return m ? Number(m[1]) : null; } catch { return null; }
@@ -62,7 +76,7 @@ function original(source) {
   return body.replace(/\n  expression = devdroid[^\n]*;/g, '');
 }
 export function patchSource(source) {
-  if (source.includes(MARK)) return source;
+  if (source.includes(`globalThis.devdroidReadsVersion = ${VERSION};`)) return source;
   let out = original(source);
   for (const entry of ENTRIES) {
     if (out.split(entry).length !== 2) throw new Refusal('EXTENSION_PATCH', 'The pinned extension changed shape; update browser/extension-reads.mjs for it');

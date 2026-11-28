@@ -167,17 +167,7 @@ export async function sessionTarget(send, extensionPath, session) {
 // Move the adapter lease itself to browser surface. The tab and its DOM selection survive; no second tab
 // or login is substituted. The extension's mutation queue serializes this with its own lease operations.
 export async function handoffAdapter(send,extensionPath,{from,to,contextId,origin}){
-  const script=`(async()=>withLeaseMutation(async()=>{
-    if(currentContextId!==${JSON.stringify(contextId)})return {transferred:false};
-    const sourceKey=getLeaseKey(${JSON.stringify(from)},'adapter'),destinationKey=getLeaseKey(${JSON.stringify(to)},'browser');
-    const source=automationSessions.get(sourceKey);
-    if(!source||automationSessions.has(destinationKey))return {transferred:false};
-    const tab=await chrome.tabs.get(source.preferredTabId).catch(()=>null);
-    if(!tab||new URL(tab.url).origin!==${JSON.stringify(origin)})return {transferred:false};
-    automationSessions.delete(sourceKey);scheduleIdleAlarm(sourceKey,IDLE_TIMEOUT_NONE);
-    automationSessions.set(destinationKey,makeSession(destinationKey,{...source,session:${JSON.stringify(to)},surface:'browser'}));
-    await persistRuntimeState();return {transferred:true};
-  }))()`;
+  const script=`globalThis.devdroidHandoffAdapter(${JSON.stringify({from,to,contextId,origin})})`;
   return await inWorker(send,extensionPath,script,'Cannot hand off the adapter tab');
 }
 export async function personWindow(send, extensionPath, session) {

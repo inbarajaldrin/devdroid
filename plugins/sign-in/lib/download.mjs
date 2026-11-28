@@ -102,6 +102,7 @@ async function adapterDownload(file,name,a,o,d){
     const {siteAt}=await import('./accounts.mjs'),[key,s]=siteAt(a,o.site);
     insist(record.site===key&&record.origin===new URL(s.identity.url).origin,'ADAPTER_ORIGIN','The selected adapter belongs to another origin');
     const session='adapter-'+randomUUID();assertReadable(a,session,root);
+    assertReadable(a,record.session,root);
     insist(!fs.existsSync(o.to)&&!fs.existsSync(o.to+'.source.json'),'OUTPUT_EXISTS','Existing CAD or provenance is preserved');
     const handed=await stateLocked(bridgeOperation(a),()=>(d.care||tabCare)(a,(send,extension,bridge)=>bridge.handoffAdapter(send,extension,{from:record.session,to:session,contextId:proof.contextId,origin:record.origin})),180000);
     insist(handed?.transferred,'ADAPTER_TAB_GONE','The adapter tab is unavailable; prepare the file again');
