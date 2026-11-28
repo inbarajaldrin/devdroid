@@ -202,7 +202,14 @@ An adapter can prepare a download selection. `sign-in download LOGIN --adapter S
 adopts its tab, validates the offered filename and runs the pinned adapter's content/provenance
 validator. The destination and `.source.json` are created exclusively. Ordinary
 `download LOGIN --session TASK --click TARGET --to FILE` also preserves existing files. Chrome's
-browser-wide download setting is locked from setting it through download completion and restoration.
+browser-wide download setting is locked through completion and the acknowledged deny guard.
+A private download capture keeps uncertain files in its owner-only take folder.
+Frame-tree membership or the task’s scoped native download GUID proves ownership;
+filenames and URLs do not. After capture, a background keeper denies downloads
+for that login browser until another private capture or browser shutdown. Normal
+Downloads is never restored as error cleanup. Refusals report the retained capture
+folder for inspection.
+
 `drive LOGIN -- browser --session TASK COMMAND …` (see `opencli browser --help` for
 what it offers). Only `--session` and `--window background` come before the command;
 profiles cannot be changed. Held back, because they reach the person's everyday

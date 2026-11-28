@@ -52,7 +52,7 @@ export function extensionRefusal(browser, why) {
   return new Refusal('EXTENSION_LOAD_FAILED', `${browser || 'Google Chrome'} did not load the OpenCLI extension (${String(why).slice(0, 200)}). Chrome updates itself; a newer Chrome may have changed how unpacked extensions load. No site was opened. Check for a sign-in update`);
 }
 
-// work(send, on): send(method, params, sessionId) answers one command; on(method, listener) hears events,
+// work(send, on, {closed}): send(method, params, sessionId) answers one command; on(method, listener) hears events,
 // each with its params and the session it came from.
 export async function browserCDP(port, work, { timeout = 5000 } = {}) {
   const info = await (await fetch(`http://127.0.0.1:${port}/json/version`, {
@@ -60,7 +60,9 @@ export async function browserCDP(port, work, { timeout = 5000 } = {}) {
   })).json();
   const ws = new WebSocket(info.webSocketDebuggerUrl);
   const pending = new Map(), listeners = new Map();
-  let id = 0;
+  let id = 0, markClosed;
+  const closed=new Promise(resolve=>{markClosed=resolve;});
+  ws.onclose=()=>{for(const request of pending.values()){clearTimeout(request.timer);request.reject(new Error('CDP connection closed'));}pending.clear();markClosed();};
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('CDP connection timed out')), 5000);
@@ -85,7 +87,7 @@ export async function browserCDP(port, work, { timeout = 5000 } = {}) {
       }, timeout);
       pending.set(requestId, { resolve, reject, timer });
       ws.send(JSON.stringify({ id: requestId, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }), (method, listener) => { listeners.set(method, [...(listeners.get(method) || []), listener]); });
+    }), (method, listener) => { listeners.set(method, [...(listeners.get(method) || []), listener]); }, {closed});
   } finally {
     for (const request of pending.values()) {
       clearTimeout(request.timer);

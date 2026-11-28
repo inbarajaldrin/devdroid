@@ -11,9 +11,9 @@ import { identityScopes, exactScope, email, projectID, googleService,scopeDenied
 import { download, verifyFiles, fileHashes } from '../lib/setup.mjs';
 import { check, verify, navigate, launch, bridgeOperation, stateLocked } from '../lib/sign-in.mjs';
 import { privateHolder } from '../lib/daemon.mjs';
-import {promptOnScreen} from '../lib/approval.mjs';
+import {promptOnScreen,doneOnScreen} from '../lib/approval.mjs';
 import {privateDownload} from '../lib/download.mjs';
-import {consoleLegal,consoleWizardStage,oauthOutcome} from './identity.mjs';
+import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,oauthOutcome} from './identity.mjs';
 import {systemClock} from '../lib/time.mjs';
 
 export const gwsPin = read(path.join(ROOT, 'google/gws-versions.json'));
@@ -405,7 +405,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
   if(step==='api'){insist(/^[a-z][a-z0-9-]*\.googleapis\.com$/.test(api||''),'GOOGLE_API_REQUIRED','Supply the one API to enable');url.pathname+=api;}
   if(project)url.searchParams.set('project',project);
   url.searchParams.set('authuser',a.google.expectedEmail);
-  const d={root:HOME,guard:privateHolder,check,verify,oc:ocPrivate,navigate,prompt:promptOnScreen,download:privateDownload,clock:systemClock,...deps};await d.guard(a.machine);
+  const d={root:HOME,guard:privateHolder,check,verify,oc:ocPrivate,navigate,prompt:promptOnScreen,done:doneOnScreen,download:privateDownload,clock:systemClock,...deps};await d.guard(a.machine);
   const gsite=Object.entries(a.sites).find(([,s])=>s.identity?.kind==='google'&&s.identity.expected?.name?.toLowerCase()===a.google.expectedEmail.toLowerCase());
   insist(gsite,'GOOGLE_BROWSER_IDENTITY','Enroll the intended Google email in this bridge first');
   const proof=await d.check(file,name,a,gsite[0]);
@@ -465,9 +465,11 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       const legal=await d.oc(a,[...args,'eval',consoleLegal],proof.contextId);
       insist(['ready','terms-required'].includes(legal),'GOOGLE_LEGAL_UNKNOWN','Could not check whether this action accepts legal terms; no action was taken');
       if(legal==='terms-required'||stage?.personOnly){
+        const agreement=await d.oc(a,[...args,'eval',consoleAgreement],proof.contextId);
+        insist(validAgreement(agreement),'GOOGLE_AGREEMENT_LINK_MISSING','The agreement’s reading link could not be identified safely; no agreement was accepted');
         await (d.launch||launch)(file,name,'show',session);
         setSessionState(a,session,{humanActive:true},d.root);humanLease=[file,name,a,session,proof.contextId,d.root];
-        return {step,gate:`Only you accept ${stage?.agreement||'Google Terms of Service'}, a legal agreement in your name. Sign-in never accepts it. Complete the agreement in the browser, then confirm google console --finish.`};
+        return {step,agreement,gate:`Only you accept ${stage?.agreement||'Google Terms of Service'}, a legal agreement in your name. Sign-in never accepts it. Read the linked agreement, complete it in the browser, then click Done.\n\n${agreement.links.map(l=>l.label+'\n'+l.href).join('\n\n')}`};
       }
       if(step==='project'&&label==='Create')fields={'Project name':defaults['Project name']||'signin-connector-test',...fields};
       if(step==='desktop'&&label==='Create')fields={Name:defaults.Name||'sign-in Desktop',...fields};
@@ -527,6 +529,11 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     setSessionState(a,session,{sensitive:step==='desktop',pendingAction:null},d.root);
     return {step,url:finalLocation.href,...(stage?{stage:stage.id,wizard:rule.stages.map(({id,title,agreement})=>({id,title,agreement}))}:{}),...(step==='desktop'?{private:true,controls:rule.clicks,fields:rule.fields,secretsPrinted:false}:{content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console')})};
   });
-  if(humanLease)await (d.handoff||(await import('../lib/human-lease.mjs')).handoff)(...humanLease);
+  if(humanLease){
+    await (d.handoff||(await import('../lib/human-lease.mjs')).handoff)(...humanLease);
+    const answer=await d.done('Read and review the agreement',result.gate);
+    if(answer==='done'){await (await import('./handoff.mjs')).finishHuman(file,name,a,d.root);return {...result,handoff:'completed'};}
+    return {...result,handoff:'waiting',answer};
+  }
   return result;
 }

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {consoleWizardStage} from '../google/identity.mjs';
+import {consoleWizardStage,consoleAgreement} from '../google/identity.mjs';
 import {promptOnScreen} from '../lib/approval.mjs';
 import {consoleStep,googleHome} from '../google/workspace.mjs';
 import {atomicJSON,read,sessionState} from '../lib/core.mjs';
@@ -55,7 +55,7 @@ test('approval is bound to the account, project and saved choices after the wind
   }
 });
 test('Terms remain with the person even if a wizard calls its committing control Create',async t=>{
-  const f=fixture(t);await f.run({step:'consent'});f.wizard();f.wizard('finish');const oc=f.d.oc;f.d.oc=(a,args)=>args.at(-1)===consoleWizardStage?'finish':args.includes('eval')?'terms-required':oc(a,args);
+  const f=fixture(t);await f.run({step:'consent'});f.wizard();f.wizard('finish');const oc=f.d.oc;f.d.done=async()=> 'cancel';f.d.oc=(a,args)=>args.at(-1)===consoleAgreement?{links:[{label:'User Data Policy',href:'https://policy.example.invalid/read'}]}:args.at(-1)===consoleWizardStage?'finish':args.includes('eval')?'terms-required':oc(a,args);
   let shown=false,leased=false;f.d.launch=async()=>{shown=true;};f.d.handoff=async()=>{leased=true;};
   const result=await f.run({step:'consent',click:'Create'});assert.match(result.gate,/legal agreement in your name/);assert.ok(shown&&leased);assert.equal(f.prompts.length,0);assert.ok(!f.calls.some(args=>args.includes('click')));
 });

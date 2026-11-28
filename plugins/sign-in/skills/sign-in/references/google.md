@@ -141,9 +141,11 @@ Consent starts at `/auth/overview`. Get started is a link to
 2. Audience: choose the External or Internal label, then Next.
 3. Contact Information: prepare Text field for emails, then Next. Sign-in enters
    the address and presses Enter to commit the email chip before Next.
-4. Finish: the person accepts Google API Services: User Data Policy and completes
-   the agreement in the browser, then confirms `console --finish` in a pop-up.
-   Sign-in never ticks the checkbox or submits the agreement.
+4. Finish: sign-in reads the agreement’s adjacent link from the page, shows it in
+   the handoff and a field-less pop-up, and the person reads and accepts Google API
+   Services: User Data Policy in the browser. Done completes the handoff. Cancel
+   leaves it waiting; `console --finish` can complete it after review. Sign-in
+   never ticks the checkbox or submits the agreement.
 
 The active stage is checked before and after approval. Create at the bottom of an
 earlier stage cannot skip the agreement. A stage-changing click waits for its
@@ -153,7 +155,13 @@ expected successor; an unresolved transition stays pending and cannot be retried
 Desktop app, Name and Create. The picker also offers Web application and mobile
 clients; sign-in accepts only Desktop clients. Use `Download JSON` to capture its download
 directly into an owner-only file (600), under the isolated account home; only its
-path is returned. Never read or show the JSON to the agent. The client page stays
+path is returned. Downloads from the task’s frame tree or a matching native GUID
+from its own Page session are accepted, including iframe/blob downloads. Other
+downloads stay in the private take folder for inspection. Failure never restores
+normal Downloads: a browser-lifetime keeper holds download denial when a capture
+ends, until another private capture or browser shutdown. If that protection cannot
+be acknowledged, sign-in requests browser shutdown before releasing the capture.
+Never read or show the JSON to the agent. The client page stays
 protected before and after creation; no state, extraction, screenshot or generic
 drive verb can expose it. Private client controls use their exact named roles
 without returning locator/page payloads. Publish app opens the Push to production?
@@ -164,8 +172,11 @@ Every click asks independently, including the final confirmation.
 
 Terms of Service stay with the person. If the page asks for a legal agreement,
 sign-in shows that page and keeps a human lease; it takes no setup action there.
-After the person reviews and accepts it in the browser,
-`google console ACCOUNT --finish` asks in a pop-up before completing the handoff.
+The handoff message and its Done/Cancel pop-up show the agreement’s own page link;
+unsafe or missing destinations refuse. URLs are not selected from an engine list.
+After the person reviews and accepts in the browser, Done completes the handoff.
+For an unanswered handoff, `google console ACCOUNT --finish` asks in a pop-up
+before completing it.
 It also recovers an unverified transition: an attempted action stays pending until
 reviewed and finished, so never repeat it automatically. Unsupported controls or
 paths refuse. Finish validates the original accounts file and holder, even if the

@@ -7,6 +7,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
+import {consoleAgreement} from '../google/identity.mjs';
 import * as g from '../google/workspace.mjs';
 import * as accounts from '../lib/accounts.mjs';
 import * as core from '../lib/core.mjs';
@@ -23,7 +24,7 @@ const scope='https://www.googleapis.com/auth/calendar.events.readonly',at='2026-
 const saved=value=>({value,at});
 function fixture(t){const f=config(t);f.a.google={person:'owner',expectedEmail:'owner@example.invalid',optIn:{userWords:'yes',at},project:'owned-project',productionConfirmedAt:at,services:{}};f.a.sites.google={signInUrl:'https://myaccount.google.com/',identity:{kind:'google',url:'https://myaccount.google.com/',expected:{name:'owner@example.invalid'}}};f.data={version:1,rulings:{'setup.google':saved('yes'),person:saved('owner'),'email.work':saved('owner@example.invalid'),'project.owner':saved('owned-project'),'production.owner':saved('owned-project')},accounts:{work:f.a}};f.save=()=>core.atomicJSON(f.file,f.data);f.save();return f;}
 function consoleDeps(f){let location;const calls=[];return {root:f.dir,calls,guard:async()=>{},check:async()=>({contextId:'verified'}),prompt:async(t,m,o)=>({allowed:true,value:o.value}),navigate:async(a,args,url)=>{location=url;calls.push(['open']);},oc:async(a,args)=>{calls.push(args);return args.includes('get')?location:args.includes('eval')?'ready':{url:location,snapshot:'Enable another service: untrusted project name'};},launch:async()=>{},handoff:async()=>{},get location(){return location;},set location(v){location=v;}};}
-function termsDeps(f){const d=consoleDeps(f),oc=d.oc;d.location=`https://console.cloud.google.com/auth/clients?project=${f.a.google.project}&authuser=${encodeURIComponent(f.a.google.expectedEmail)}`;d.oc=(a,args)=>args.includes('eval')?'terms-required':oc(a,args);return d;}
+function termsDeps(f){const d=consoleDeps(f),oc=d.oc;d.location=`https://console.cloud.google.com/auth/clients?project=${f.a.google.project}&authuser=${encodeURIComponent(f.a.google.expectedEmail)}`;d.done=async()=> 'cancel';d.oc=(a,args)=>args.at(-1)===consoleAgreement?{links:[{label:'Terms of Service',href:'https://terms.example.invalid/read'}]}:args.includes('eval')?'terms-required':oc(a,args);return d;}
 function connection(f,overrides={}){const home=g.googleHome(f.file,'work',f.a,f.dir),cfg=path.join(home,'.config/gws');fs.writeFileSync(path.join(cfg,'client_secret.json'),JSON.stringify({installed:{client_id:'test.apps.googleusercontent.com'}}),{mode:0o600});const calls=[];return {home,cfg,calls,root:f.dir,guard:async()=>{},ask:async()=> 'yes',check:async()=>{calls.push('identity');return {contextId:'verified'};},install:async()=>'/fake/gws',login:async(bin,env,scopes,id,open)=>{calls.push('login');await open('https://accounts.google.com/fake');},execute:async()=>({stdout:JSON.stringify({auth_method:'oauth2',token_valid:true,user:f.a.google.expectedEmail,project_id:f.a.google.project,scopes:[...identityScopes,scope]})}),oc:async()=>{},navigate:async()=>{},launch:async()=>{},...overrides};}
 test('B1 saved setup no is honoured; yes and facts are reused without re-asking; migrated metadata is preserved',async t=>{
  const f=fixture(t);delete f.a.google;f.data.rulings['setup.google']=saved('no');f.save();let prompts=0;

@@ -173,7 +173,7 @@ export async function ocPrivate(account, args, contextId) {
     if(i>=0&&op==='close')await tabCare(account,(send,extension,bridge)=>bridge.pruneBlank(send,extension));
     if(!sensitive)return result;
     if(opaque)return {controlled:true};
-    if(fixed){insist(tail[0]==='true'?result===true:extension.privateStatus.get(tail[0])?.includes(result),'PRIVATE_CONTROL_FAILED','Private status was not recognized');return result;}
+    if(fixed){const allowed=extension.privateStatus.get(tail[0]);insist(tail[0]==='true'?result===true:typeof allowed==='function'?allowed(result)===true:allowed?.includes(result),'PRIVATE_CONTROL_FAILED','Private status was not recognized');return result;}
     insist(extension.privateLocation(account,result),'PRIVATE_CONTROL_FAILED','Private page location is not a recognized setup location');
     return new URL(result).href;
   }catch(e){if(!sensitive)throw e;throw new Refusal('PRIVATE_CONTROL_FAILED','Private browser control failed; page output and upstream errors are withheld');}
