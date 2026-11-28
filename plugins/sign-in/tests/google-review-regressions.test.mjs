@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './support.mjs';
 import { atomicJSON, read, machineId } from '../lib/core.mjs';
-import { identityScopes } from '../lib/google-contract.mjs';
-import { googleContract, googleHome, connect, checkGoogle, readGoogle, consoleStep } from '../lib/google.mjs';
+import { identityScopes } from '../google/contract.mjs';
+import { googleContract, googleHome, connect, checkGoogle, readGoogle, consoleStep } from '../google/workspace.mjs';
 import { main } from '../scripts/sign-in.mjs';
 const metadataScope='https://www.googleapis.com/auth/gmail.metadata',readScope='https://www.googleapis.com/auth/gmail.readonly';
 function fixture(t){

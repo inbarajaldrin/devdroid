@@ -1,3 +1,4 @@
+import extension from '../extensions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -66,10 +67,7 @@ export async function withBridge(file,name,a,purpose,work,dependencies={}){
       const {signInFile}=await import('./sign-in.mjs');
       await pinHandoff(a,signInFile(file,name,a,result.site,d.root),result.generation,'human sign-in',d);
     }
-    if(purpose==='google-console'){
-      const {sessionState}=await import('./core.mjs'),page=sessionState(a,`google-console-${name}`,d.root);
-      if(page.handoffFile&&fs.existsSync(page.handoffFile)){const handoff=read(page.handoffFile);await pinHandoff(a,page.handoffFile,handoff.generation,'human Google setup',d);}
-    }
+    await extension.afterBridge({file,name,a,purpose,result,dependencies:d,pinHandoff});
     return result;
   }finally{await serial(stateFile,()=>{
     const state=prune(read(stateFile),d.isAlive);delete state.leases[token];

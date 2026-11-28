@@ -1,3 +1,4 @@
+import extension,{runtimeFolders,runtimeFiles} from '../extensions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -87,7 +88,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const chrome = d.chrome || binary(d.chromeSearch);
   // Validate every supplied input before staging or installing anything.
   const imported = accountsFrom ? validate(read(path.resolve(accountsFrom))) : null;
-  insist(!imported||!Object.keys(imported.rulings||{}).length&&Object.values(imported.accounts).every(a=>!a.google&&!a.permissions.length),'SETUP_AUTHORIZATION_IMPORT','Setup cannot import authorization, grants, Production attestations or rulings; use human steps');
+  insist(!imported||!Object.keys(imported.rulings||{}).length&&Object.values(imported.accounts).every(a=>!extension.hasAuthorization(a)&&!a.permissions.length),'SETUP_AUTHORIZATION_IMPORT','Setup cannot import authorization, grants, Production attestations or rulings; use human steps');
   const before=fs.existsSync(accountsFile)?read(accountsFile):null;
   const interviewOnly=before&&Object.keys(before.accounts||{}).length===0&&Object.keys(before.rulings||{}).length>0;
   const destinationReady=()=>!fs.existsSync(accountsFile)||interviewOnly&&JSON.stringify(read(accountsFile))===JSON.stringify(before);
@@ -123,8 +124,8 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       insist(version === pins.opencli.version, 'OPENCLI_VERSION', 'Wrong installed OpenCLI version');
       const browser = await chromeVersion(d.execute, chrome);
       const runtime = path.join(stage, 'runtime'); privateDir(runtime);
-      for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
-      for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE']) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
+      for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin', ...runtimeFolders]) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
+      for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE',...runtimeFiles]) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
       verifyRuntime(runtime);
       const receipt = { version: 1, platform: d.target, pins, files: {} };
       for (const item of relative) receipt.files[item] = fileHashes(path.join(stage, item));
@@ -266,8 +267,8 @@ async function upgradeRuntime(d, receiptFile) {
     fs.chmodSync(stage, 0o700);
     try {
       const runtime = path.join(stage, 'runtime'); privateDir(runtime);
-      for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin']) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
-      for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE']) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
+      for (const dir of ['lib', 'scripts', 'browser', 'skills', '.claude-plugin', ...runtimeFolders]) fs.cpSync(path.join(ROOT, dir), path.join(runtime, dir), { recursive: true });
+      for (const name of ['README.md', 'accounts.example.json','LICENSE','NOTICE',...runtimeFiles]) fs.copyFileSync(path.join(ROOT, name), path.join(runtime, name));
       verifyRuntime(runtime);
       const backup = path.join(d.root, 'runtime-backup-' + Date.now());
       if (fs.existsSync(installed)) fs.renameSync(installed, backup);
@@ -286,7 +287,7 @@ export async function doctor(accountsFile, dependencies = {}) {
   };
   const sourceOK = await examine('runtime-source', () => { verifyRuntime(); dependencyLock(); return 'checksums and dependency integrity match'; });
   await examine('accounts', () => ({ accounts: Object.keys(load(accountsFile).accounts) }));
-  await examine('google-workspace', async () => (await import('./google.mjs')).doctorGoogle(d.root));
+  await extension.doctor(examine,d.root);
   await examine('private-holder',async()=>{const others=await d.shared();insist(!others.length,'SHARED_HOST','Other human users can reach localhost DevTools; do not hold accounts here');return 'No other local human accounts found; private-machine ownership must also be confirmed';});
   const installedOK = await examine('installed-files', () => {
     const receipt = currentReceipt(read(path.join(d.root, 'install.json')));

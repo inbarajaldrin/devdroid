@@ -1,6 +1,6 @@
 import './environment.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {EventEmitter} from 'node:events';import {PassThrough} from 'node:stream';
-import {config} from './support.mjs';import {manualClock} from './clock.mjs';import {login} from '../lib/google.mjs';import {identityScopes} from '../lib/google-contract.mjs';import {handoff,finishHuman} from '../lib/human-lease.mjs';import {protectSession,setSessionState,sessionState} from '../lib/core.mjs';import {canonical} from '../lib/accounts.mjs';
+import {config} from './support.mjs';import {manualClock} from './clock.mjs';import {login} from '../google/workspace.mjs';import {identityScopes} from '../google/contract.mjs';import {handoff,finishHuman} from '../lib/human-lease.mjs';import {protectSession,setSessionState,sessionState} from '../lib/core.mjs';import {canonical} from '../lib/accounts.mjs';
 const spawnFake=()=>{const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();child.exitCode=null;child.kill=()=>{child.killed=true;child.exitCode=1;queueMicrotask(()=>child.emit('close',1));};return child;};
 test('login deadline is controlled by its injected clock and still stops the owned listener',async()=>{
  const clock=manualClock(),child=spawnFake();const outcome=login('/fake',{},identityScopes,'fake',async()=>assert.fail('no handoff'),{spawnProcess:()=>child,timeout:5000,clock}).catch(e=>e);

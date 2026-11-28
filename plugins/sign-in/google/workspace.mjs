@@ -3,17 +3,17 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { HOME, ROOT, insist, Refusal, read, locked, atomicJSON, writeNew, run, local, remote, oc, ocPrivate, protectSession, untrusted,sessionState,setSessionState,grantKey } from './core.mjs';
-import {remember,decide} from './rulings.mjs';
-import { load, accountAt, validate, canonical, drivable } from './accounts.mjs';
-import { identityScopes, exactScope, email, projectID, googleService,scopeDenied } from './google-contract.mjs';
-import { download, verifyFiles, fileHashes } from './setup.mjs';
-import { check, verify, navigate, launch, bridgeOperation, stateLocked } from './sign-in.mjs';
-import { privateHolder } from './daemon.mjs';
-import {oauthOutcome} from '../browser/identity.mjs';
-import {systemClock} from './time.mjs';
+import { HOME, ROOT, insist, Refusal, read, locked, atomicJSON, writeNew, run, local, remote, oc, ocPrivate, protectSession, untrusted,sessionState,setSessionState,grantKey } from '../lib/core.mjs';
+import {remember,decide} from '../lib/rulings.mjs';
+import { load, accountAt, validate, canonical, drivable } from '../lib/accounts.mjs';
+import { identityScopes, exactScope, email, projectID, googleService,scopeDenied } from './contract.mjs';
+import { download, verifyFiles, fileHashes } from '../lib/setup.mjs';
+import { check, verify, navigate, launch, bridgeOperation, stateLocked } from '../lib/sign-in.mjs';
+import { privateHolder } from '../lib/daemon.mjs';
+import {oauthOutcome} from './identity.mjs';
+import {systemClock} from '../lib/time.mjs';
 
-export const gwsPin = read(path.join(ROOT, 'browser/gws-versions.json'));
+export const gwsPin = read(path.join(ROOT, 'google/gws-versions.json'));
 export const explanation = {
   optIn:true,
   browser:'A bridge reuses the pages you signed into; you sign in by hand.',
@@ -437,6 +437,6 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     }
     return {step,url:url.href,content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console'),...(step==='production'||step==='iam'?{gate:'Person approval required here; no automated publish or IAM grant.'}:{})};
   });
-  if(humanLease)await (d.handoff||(await import('./human-lease.mjs')).handoff)(...humanLease);
+  if(humanLease)await (d.handoff||(await import('../lib/human-lease.mjs')).handoff)(...humanLease);
   return result;
 }

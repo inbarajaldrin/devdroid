@@ -5,7 +5,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import {oauthOutcome} from '../browser/identity.mjs';
+import extension from '../extensions.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const HOME = path.resolve(process.env.SIGN_IN_HOME || path.join(os.homedir(), '.devdroid/browser'));
@@ -160,7 +160,7 @@ export async function ocPrivate(account, args, contextId) {
   insist(typeof contextId === 'string' && contextId.length > 0, 'BRIDGE_UNVERIFIED', 'Verify the account bridge before using OpenCLI');
   const i=args.indexOf('--session'),sensitive=i>=0&&sessionState(account,args[i+1]).sensitive;
   let at=1;while(['--session','--window'].includes(args[at]))at+=2;
-  const op=args[at],tail=args.slice(at+1),opaque=['open','click','fill','close'].includes(op),url=op==='get'&&tail.length===1&&tail[0]==='url',fixed=op==='eval'&&tail.length===1&&['true',oauthOutcome].includes(tail[0]);
+  const op=args[at],tail=args.slice(at+1),opaque=['open','click','fill','close'].includes(op),url=op==='get'&&tail.length===1&&tail[0]==='url',fixed=op==='eval'&&tail.length===1&&(tail[0]==='true'||extension.privateStatus.has(tail[0]));
   insist(!sensitive||opaque||url||fixed,'SENSITIVE_SESSION','Private control cannot return page content');
   try {
     await (await import('./daemon.mjs')).compatible();
@@ -173,9 +173,8 @@ export async function ocPrivate(account, args, contextId) {
     if(i>=0&&op==='close')await tabCare(account,(send,extension,bridge)=>bridge.pruneBlank(send,extension));
     if(!sensitive)return result;
     if(opaque)return {controlled:true};
-    if(fixed){insist(tail[0]==='true'?result===true:['pending','admin_policy_enforced','org_internal'].includes(result),'PRIVATE_CONTROL_FAILED','Private status was not recognized');return result;}
-    const u=new URL(result),known=/^\/(?:auth\/(?:clients(?:\/create)?|overview|audience)|apis\/library\/[a-z][a-z0-9-]*\.googleapis\.com|iam-admin\/iam|projectcreate)$/.test(u.pathname);
-    insist(u.origin==='https://console.cloud.google.com'&&known&&!u.hash&&!u.username&&!u.password&&[...u.searchParams].every(([k,v])=>k==='project'&&v===account.google?.project||k==='authuser'&&v===account.google?.expectedEmail),'PRIVATE_CONTROL_FAILED','Private page location is not a recognized setup location');
-    return u.href;
+    if(fixed){insist(tail[0]==='true'?result===true:extension.privateStatus.get(tail[0])?.includes(result),'PRIVATE_CONTROL_FAILED','Private status was not recognized');return result;}
+    insist(extension.privateLocation(account,result),'PRIVATE_CONTROL_FAILED','Private page location is not a recognized setup location');
+    return new URL(result).href;
   }catch(e){if(!sensitive)throw e;throw new Refusal('PRIVATE_CONTROL_FAILED','Private browser control failed; page output and upstream errors are withheld');}
 }
