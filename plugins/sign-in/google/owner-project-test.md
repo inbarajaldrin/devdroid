@@ -52,7 +52,9 @@ node scripts/sign-in.mjs google console google-project-test --step project
 ```
 
 The agent runs `google console google-project-test --step project --click Create`.
-The owner edits the prefilled project name and clicks Create in the pop-up. Record
+The owner edits the prefilled project name and clicks Create in the pop-up. If
+the text changed, a field-less window offers Use typed / Use proposed / Cancel.
+A fast answer reopens the window with the proposal restored. Record
 Google’s derived ID from the result below. If an owned project already exists,
 record that project instead; do not create another one:
 
@@ -71,8 +73,14 @@ before the next step. Never retry an unresolved action automatically.
 node scripts/sign-in.mjs google console google-project-test --step consent
 ```
 
-The agent prepares named fields with `--field NAME --value TEXT` and commits with
-`--click NAME`; the pop-up offers the values for editing. If Google asks for terms,
+Get started is a link from `/auth/overview` to `/auth/overview/create`. The agent
+uses the same consent step through App Information (App name and User support
+email, then Next), Audience (External/Internal, then Next), and Contact Information
+(Text field for emails, then Next; Enter commits the address chip). The agent
+prepares fields with `--field NAME --value TEXT`; `--click NAME` offers editable
+values and approval before filling or clicking. The fourth stage, Finish, asks
+for Google API Services: User Data Policy; the owner completes that legal
+agreement in the browser. Create on an earlier stage cannot skip it. If Google asks for terms,
 the person accepts them in the browser and confirms `console --finish` in a pop-up.
 Then:
 
@@ -80,8 +88,8 @@ Then:
 node scripts/sign-in.mjs google console google-project-test --step desktop
 ```
 
-The agent uses the named Desktop controls: `Create client`, `Application type`,
-`Desktop app`, then `Create`. Before Create, optionally prepare `Name`; it remains
+The Desktop step opens `/auth/clients/create`. The agent uses Application type,
+Desktop app, then Create. Before Create, optionally prepare `Name`; it remains
 editable in that approval window. `--click "Download JSON"` asks once and saves
 the download privately, mode 600; only its path comes back. Never inspect its
 contents. The Desktop tab returns no snapshot. Then:
