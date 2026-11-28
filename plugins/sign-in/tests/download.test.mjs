@@ -19,7 +19,7 @@ function privateDownload(file,name,a,o,d){
       return result;
     },(method,listener)=>listeners.set(method,listener));
   },options);
-  return take(file,name,a,o,{...d,frameId:'frame',cdp});
+  return take(file,name,a,o,{guard:async()=>{},...d,frameId:'frame',cdp});
 }
 
 test('picked fields and fixed values make the saved JSON; a missing field or non-JSON file is refused',()=>{
@@ -45,7 +45,7 @@ test('download clicks through drive, saves into a private folder for that click 
     drive:async(file,name,a,site,args)=>{clicked=args;},
   });
   assert.deepEqual(clicked,['browser','--session','task','click','56']);
-  assert.deepEqual(sent.map(([m,p])=>p.behavior),['allowAndName','default']);
+  assert.deepEqual(sent.map(([m,p])=>p.behavior),['allowAndName','deny']);
   assert.deepEqual(result.keys,['client_id','client_secret']);assert.equal(JSON.stringify(result).includes('SYNTHETIC-SECRET'),false);
   assert.equal(fs.statSync(dest).mode&0o777,0o600);assert.deepEqual(fs.readdirSync(path.join(root,'private-downloads')),[]);
 });
@@ -69,16 +69,16 @@ test('browser-wide download behavior is serialized and restored after each downl
   const root=temp(t),a={bridge:{port:124}},events=[];let active=0,max=0;
   const deps={root,sleep:async()=>{},timeout:1000,drive:async()=>{},cdp:async(port,work)=>work(async(method,p)=>{
     if(p.behavior==='allowAndName'){active++;max=Math.max(max,active);events.push('allow');fs.writeFileSync(path.join(p.downloadPath,'file'),'data');await new Promise(resolve=>setImmediate(resolve));}
-    else if(p.behavior==='default'){events.push('default');active--;}
+    else if(p.behavior==='deny'){events.push('deny');active--;}
   })};
   await Promise.all(['a','b'].map(n=>privateDownload('accounts','work',a,{session:n,click:'x',to:path.join(root,n)},deps)));
-  assert.equal(max,1);assert.deepEqual(events,['allow','default','allow','default']);
+  assert.equal(max,1);assert.deepEqual(events,['allow','deny','allow','deny']);
 });
 test('an unconfirmed download-setting restoration refuses without placing a destination',async t=>{
   const root=temp(t),to=path.join(root,'out');
   await assert.rejects(privateDownload('accounts','work',{bridge:{port:125}},{session:'task',click:'x',to},{root,timeout:1000,drive:async()=>{},
     cdp:async(port,work)=>work(async(method,p)=>{if(p.behavior==='allowAndName')fs.writeFileSync(path.join(p.downloadPath,'file'),'data');else throw Error('connection lost');}),
-  }),{code:'DOWNLOAD_RESTORE_FAILED'});
+  }),{code:'DOWNLOAD_GUARD_FAILED'});
   assert.equal(fs.existsSync(to),false);
 });
 test('user adapters hand their tab to ordinary drive with no shipped-code gate; filenames are checked before placement',async t=>{
@@ -109,6 +109,7 @@ test('native download events reject a foreign frame and preserve uncertain captu
   const listeners=new Map();let retained=false;
   const events=downloadEvents((name,listener)=>listeners.set(name,listener),'/private/stage',{frameId:'chosen',retain:()=>{retained=true;},timeout:1000});
   listeners.get('Browser.downloadWillBegin')({frameId:'other',guid:'guid',suggestedFilename:'part.step'});
+  listeners.get('Browser.downloadProgress')({guid:'guid',state:'completed'});
   await assert.rejects(events.completed,{code:'DOWNLOAD_UNRELATED'});assert.equal(retained,true);events.close();
 });
 test('native download events wait for the selected GUID and report Chrome cancellation',async()=>{
@@ -117,4 +118,48 @@ test('native download events wait for the selected GUID and report Chrome cancel
   listeners.get('Browser.downloadProgress')({guid:'another-guid',state:'completed'});
   listeners.get('Browser.downloadProgress')({guid:'selected-guid',state:'canceled'});
   await assert.rejects(events.completed,{code:'DOWNLOAD_CANCELED'});events.close();
+});
+
+// The transport models Chromium's override handles: closing the last setter restores default, not an older value.
+function captureFixture(t,{frames=[],scoped=false,foreign=false,unfinished=false,guardFails=false}={}){
+  const root=temp(t),a={bridge:{port:21000+Math.floor(Math.random()*1000)}},to=path.join(root,'out'),listeners=new Map(),calls=[];
+  let dir,policy='default',version=0,ownerVersion,closed=false;
+  const emit=(event,p,source)=>{for(const fn of listeners.get(event)||[])fn(p,source);};
+  const deps={root,timeout:unfinished?10:1000,care:async()=>({found:true,targetId:'task-tab'}),
+    guard:async()=>{calls.push('keeper:deny');if(guardFails)throw Error('keeper failed');policy='deny';version++;},
+    cdp:async(port,work)=>{try{return await work(async(method,p,source)=>{
+      calls.push(method);
+      if(method==='Target.attachToTarget')return {sessionId:'task-session'};
+      if(method==='Page.getFrameTree')return {frameTree:{frame:{id:'main'},childFrames:frames.map(id=>({frame:{id}}))}};
+      if(method==='Browser.setDownloadBehavior'){policy=p.behavior;ownerVersion=++version;if(p.downloadPath)dir=p.downloadPath;}
+      if(method==='Browser.close')closed=true;
+      return {};
+    },(event,fn)=>listeners.set(event,[...(listeners.get(event)||[]),fn]));}finally{calls.push('connection:closed');if(ownerVersion===version)policy='default';}},
+    drive:async()=>{
+      const frameId=foreign?'other-tab':scoped?'ephemeral-blob-frame':frames[0]||'main',p={frameId,guid:'native-guid',suggestedFilename:'offered.json',url:'blob:https://example.invalid/synthetic'};
+      emit('Browser.downloadWillBegin',p);
+      if(scoped)emit('Page.downloadWillBegin',p,'task-session');
+      fs.writeFileSync(path.join(dir,p.guid),client,{mode:0o644});
+      if(!unfinished)emit('Browser.downloadProgress',{guid:p.guid,state:'completed'});
+    }};
+  return {root,a,to,deps,calls,run:()=>take('fixture','work',a,{session:'task',click:'Download',to},deps),get dir(){return dir;},get policy(){return policy;},get closed(){return closed;}};
+}
+test('a child frame and a scoped native blob GUID belong to the task, without using filename or URL as proof',async t=>{
+  for(const options of [{frames:['dialog-frame']},{scoped:true}]){
+    const f=captureFixture(t,options);await f.run();assert.equal(fs.statSync(f.to).mode&0o777,0o600);assert.equal(f.policy,'deny');assert.ok(f.calls.indexOf('keeper:deny')<f.calls.indexOf('connection:closed'));
+  }
+});
+test('unrelated and unresolved downloads remain private and cannot restore normal Downloads after refusal',async t=>{
+  for(const options of [{foreign:true},{foreign:true,unfinished:true}]){
+    const f=captureFixture(t,options);await assert.rejects(f.run(),{code:options.unfinished?'DOWNLOAD_TIMEOUT':'DOWNLOAD_UNRELATED'});
+    assert.equal(f.policy,'deny');assert.equal(fs.existsSync(f.to),false);assert.equal(fs.statSync(f.dir).mode&0o777,0o700);assert.equal(fs.statSync(path.join(f.dir,'native-guid')).mode&0o777,0o600);
+  }
+});
+test('if a persistent guard cannot acknowledge denial the browser closes before the capture connection is released',async t=>{
+  const f=captureFixture(t,{guardFails:true});await assert.rejects(f.run(),{code:'DOWNLOAD_GUARD_FAILED'});assert.equal(f.closed,true);assert.ok(f.calls.indexOf('Browser.close')<f.calls.indexOf('connection:closed'));assert.equal(fs.existsSync(f.dir),true);
+});
+test('only the selected task session can supply a blob GUID ownership proof',async()=>{
+  const listeners=new Map(),e=downloadEvents((event,fn)=>listeners.set(event,fn),'/private/take',{frameId:'main',sessionId:'task',timeout:1000});
+  const p={frameId:'unknown',guid:'native-guid',suggestedFilename:'file'};listeners.get('Browser.downloadWillBegin')(p);listeners.get('Page.downloadWillBegin')(p,'other-session');listeners.get('Browser.downloadProgress')({guid:p.guid,state:'completed'});
+  await assert.rejects(e.completed,{code:'DOWNLOAD_UNRELATED'});e.close();
 });

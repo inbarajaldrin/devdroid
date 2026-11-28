@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { HOME, insist, privateDir, Refusal,stateLocked,tabCare,read,assertReadable } from './core.mjs';
+import { HOME, insist, privateDir, Refusal,stateLocked,tabCare,read,assertReadable,atomicJSON,processStart } from './core.mjs';
 import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 
@@ -55,53 +55,99 @@ export async function place(to, content, { execute = feed,replace=false } = {}) 
   return { path: file };
 }
 
-// Completion belongs to a native download GUID from the selected frame, never the first file on disk.
-export function downloadEvents(on,dir,{frameId,timeout=60000,retain=()=>{}}){
-  let selected,resolve,reject,failure;
+// A persistent browser connection owns the final deny override. Closing a capture's CDP connection must not
+// restore the normal Downloads directory; Chromium drops overrides when their owning connection closes.
+export async function guardDownloads(a,root=HOME,{worker}={}){
+  const dir=path.join(root,'download-guards');privateDir(dir);
+  const file=path.join(dir,`${a.bridge.port}.json`),generation=randomUUID();
+  atomicJSON(file,{port:a.bridge.port,generation,status:'starting'});
+  await (worker||(await import('./bridge-lifecycle.mjs')).worker)('download-guard',file,generation);
+}
+export async function keepDownloads(file,generation,{ready=()=>{},cdp,clock}={}){
+  cdp||=(await import('../browser/opencli-bridge.mjs')).browserCDP;
+  clock||=(await import('./time.mjs')).systemClock;
+  const state=read(file);insist(state.generation===generation,'DOWNLOAD_GUARD_CHANGED','A newer capture owns this guard');
+  try{await cdp(state.port,async(send,on,{closed}={})=>{
+    let disconnected=false;closed?.then(()=>{disconnected=true;});
+    await send('Browser.setDownloadBehavior',{behavior:'deny',eventsEnabled:false});
+    if(read(file).generation!==generation)return;
+    atomicJSON(file,{...state,status:'guarding',pid:process.pid,start:processStart(process.pid)});ready();
+    while(!disconnected&&read(file).generation===generation)await Promise.race([clock.sleep(1000),...(closed?[closed]:[])]);
+  });}finally{if(read(file).generation===generation)atomicJSON(file,{...read(file),status:'stopped'});}
+}
+
+// Ownership is a frame in the task's tree, or the same GUID reported by its scoped native Page event.
+// A DOM dialog or a blob-created frame may differ from the main frame; a URL or filename never proves ownership.
+export function downloadEvents(on,dir,{frameId,frameIds=new Set([frameId]),sessionId,timeout=60000,retain=()=>{}}){
+  const transfers=new Map(),proofs=new Set();let resolve,reject,failure,closed=false;
   const completed=new Promise((yes,no)=>{resolve=yes;reject=no;});completed.catch(()=>{});
-  const fail=error=>{failure=error;reject(error);};
-  const timer=setTimeout(()=>{retain();fail(new Refusal('DOWNLOAD_TIMEOUT',`No completed download was observed; files retained in ${dir}; inspect before retrying`));},timeout);
+  const fail=error=>{failure||=error;retain();};
+  const finish=()=>{
+    if(closed||!transfers.size||[...transfers.values()].some(t=>!t.terminal))return;
+    const files=[...transfers.values()];
+    if(files.some(t=>!frameIds.has(t.frameId)&&!proofs.has(t.guid)))fail(new Refusal('DOWNLOAD_UNRELATED',`A download could not be attributed to this task; files retained in ${dir}`));
+    if(files.length!==1)fail(new Refusal('DOWNLOAD_AMBIGUOUS',`The click offered multiple files; files retained in ${dir}`));
+    if(failure)reject(failure);else resolve(files[0]);
+  };
+  const timer=setTimeout(()=>{fail(new Refusal('DOWNLOAD_TIMEOUT',`No completed download was observed; files retained in ${dir}; inspect before retrying`));reject(failure);},timeout);
+  on('Page.downloadWillBegin',(p,source)=>{if(!closed&&sessionId&&source===sessionId){proofs.add(p.guid);finish();}});
   on('Browser.downloadWillBegin',p=>{
-    if(p.frameId!==frameId){retain();fail(new Refusal('DOWNLOAD_UNRELATED',`Another tab downloaded during capture; files retained in ${dir}`));return;}
-    if(selected){retain();fail(new Refusal('DOWNLOAD_AMBIGUOUS',`The click offered multiple files; files retained in ${dir}`));return;}
-    if(!/^[a-zA-Z0-9_-]{1,128}$/.test(p.guid)||!p.suggestedFilename||typeof p.suggestedFilename!=='string'||/[\\/]/.test(p.suggestedFilename)||['.','..'].includes(p.suggestedFilename)){fail(new Refusal('DOWNLOAD_FILENAME','The browser offered an unsafe filename'));return;}
-    selected={guid:p.guid,name:p.suggestedFilename,path:path.join(dir,p.guid)};
+    if(closed)return;
+    if(transfers.size)fail(new Refusal('DOWNLOAD_AMBIGUOUS',`The click offered multiple files; files retained in ${dir}`));
+    if(typeof p.guid!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(p.guid)||typeof p.suggestedFilename!=='string'||!p.suggestedFilename||/[\\/]/.test(p.suggestedFilename)||['.','..'].includes(p.suggestedFilename))fail(new Refusal('DOWNLOAD_FILENAME','The browser offered an unsafe filename; capture retained privately'));
+    transfers.set(p.guid,{guid:p.guid,frameId:p.frameId,name:p.suggestedFilename,path:path.join(dir,typeof p.guid==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(p.guid)?p.guid:'invalid-guid'),terminal:false});
   });
   on('Browser.downloadProgress',p=>{
-    if(p.guid!==selected?.guid)return;
-    if(p.state==='completed')resolve(selected);
-    if(p.state==='canceled')fail(new Refusal('DOWNLOAD_CANCELED','Chrome canceled the download; inspect before retrying'));
+    if(closed)return;const item=transfers.get(p.guid);if(!item)return;
+    if(p.state==='completed'||p.state==='canceled'){item.terminal=true;if(p.state==='canceled')fail(new Refusal('DOWNLOAD_CANCELED','Chrome canceled a download; capture retained privately'));finish();}
   });
-  return {completed,get failure(){return failure;},close:()=>clearTimeout(timer)};
+  return {completed,get failure(){return failure;},close:()=>{closed=true;clearTimeout(timer);}};
 }
+function privateCapture(dir){for(const name of fs.readdirSync(dir)){const file=path.join(dir,name);try{const stat=fs.lstatSync(file);if(stat.isFile()&&!stat.isSymbolicLink())fs.chmodSync(file,0o600);}catch(e){if(e.code!=='ENOENT')throw e;}}}
 
 export async function privateDownload(file, name, a, o, d = {}) {
   if(o.adapter)return adapterDownload(file,name,a,o,d);
   insist(o.session && o.click && o.to, 'USAGE', 'download needs --session TASK --click TARGET --to PATH|HOST:PATH');
-  const deps = { cdp: (await import('../browser/opencli-bridge.mjs')).browserCDP, drive: (await import('./sign-in.mjs')).drive, root: HOME, ...d };
+  const deps = { cdp: (await import('../browser/opencli-bridge.mjs')).browserCDP, drive: (await import('./sign-in.mjs')).drive, root: HOME, guard:guardDownloads, ...d };
   const base = path.join(deps.root, 'private-downloads'); privateDir(base);
   const dir = fs.mkdtempSync(path.join(base, 'take-')); fs.chmodSync(dir, 0o700);
   let retain=false;
   try {
     const saved = await stateLocked(path.join(os.tmpdir(),'devdroid-sign-in',`download-${a.bridge.port}`),()=>deps.cdp(a.bridge.port, async (send,on) => {
-      let attached;
-      let frameId=deps.frameId;
-      if(!frameId){
-        const target=await (deps.care||tabCare)(a,(control,extension,bridge)=>bridge.sessionTarget(control,extension,o.session));
-        insist(target?.found,'DOWNLOAD_TAB_UNKNOWN','The download task has no browser tab');
-        attached=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
-        frameId=(await send('Page.getFrameTree',{},attached)).frameTree.frame.id;
-      }
-      const events=downloadEvents(on,dir,{frameId,timeout:deps.timeout,retain:()=>{retain=true;}});
-      try {
-        await send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: dir,eventsEnabled:true });
-        await deps.drive(file, name, a, o.site, ['browser', '--session', o.session, 'click', o.click]);
-        return await events.completed;
-      } finally {
-        events.close();
-        try{await send('Browser.setDownloadBehavior', { behavior: 'default',eventsEnabled:false });}catch{throw new Refusal('DOWNLOAD_RESTORE_FAILED','Chrome did not confirm restoring its download setting; inspect before another download');}
-        finally{if(attached)await send('Target.detachFromTarget',{sessionId:attached}).catch(()=>{});}
+      let attached,configured=false,events;
+      const frameIds=new Set(deps.frameIds||[]);
+      const addTree=tree=>{if(!tree)return;frameIds.add(tree.frame.id);for(const child of tree.childFrames||[])addTree(child);};
+      try{
+        if(deps.frameId)frameIds.add(deps.frameId);
+        else{
+          const target=await (deps.care||tabCare)(a,(control,extension,bridge)=>bridge.sessionTarget(control,extension,o.session));
+          insist(target?.found,'DOWNLOAD_TAB_UNKNOWN','The download task has no browser tab');
+          attached=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+          on('Page.frameAttached',(p,source)=>{if(source===attached&&frameIds.has(p.parentFrameId))frameIds.add(p.frameId);});
+          on('Page.frameNavigated',(p,source)=>{if(source===attached&&(!p.frame.parentId||frameIds.has(p.frame.parentId)))frameIds.add(p.frame.id);});
+          await send('Page.enable',{},attached);
+          addTree((await send('Page.getFrameTree',{},attached)).frameTree);
+        }
+        events=downloadEvents(on,dir,{frameIds,sessionId:attached,timeout:deps.timeout,retain:()=>{retain=true;}});
+        configured=true;await send('Browser.setDownloadBehavior',{behavior:'allowAndName',downloadPath:dir,eventsEnabled:true});
+        await deps.drive(file,name,a,o.site,['browser','--session',o.session,'click',o.click]);
+        const result=await events.completed;
         if(events.failure)throw events.failure;
+        return result;
+      }catch(e){retain=true;throw e;}
+      finally{
+        try{
+          if(configured){
+            await send('Browser.setDownloadBehavior',{behavior:'deny',eventsEnabled:false});
+            // The keeper must install a NEWER override before this connection closes; older handles are not restored.
+            await deps.guard(a,deps.root);
+          }
+        }catch{
+          retain=true;
+          // If a persistent deny cannot be acknowledged, stop this browser before releasing the capture override.
+          await send('Browser.close').catch(()=>{});
+          throw new Refusal('DOWNLOAD_GUARD_FAILED','Download protection could not be retained; a stop was requested for the login browser and capture files were kept');
+        }finally{events?.close();if(attached)await send('Target.detachFromTarget',{sessionId:attached}).catch(()=>{});privateCapture(dir);}
       }
     }, { timeout: 120000 }),180000);
     const bytes=fs.readFileSync(saved.path);
@@ -109,7 +155,7 @@ export async function privateDownload(file, name, a, o, d = {}) {
     const { content, keys } = shape(bytes, o);
     const where = await place(o.to, content, {...deps,replace:false});
     return { account: name, saved: where, bytes: content.length, mode: '600', ...(keys ? { keys } : { file: saved.name }) };
-  } finally { if(!retain)fs.rmSync(dir, { recursive: true, force: true }); }
+  } catch(e){retain=true;e.detail={...(e.detail||{}),captureDir:dir,retained:true};throw e;} finally { if(!retain)fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
 async function adapterDownload(file,name,a,o,d){
