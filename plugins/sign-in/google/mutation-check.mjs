@@ -19,7 +19,7 @@ const guards=[
 let failed=false;
 for(const [name,relative,match,replace,pattern]of guards){
  const dir=fs.mkdtempSync(path.join(scratch,name+'-')),copy=path.join(dir,'sign-in');fs.cpSync(source,copy,{recursive:true,filter:p=>!p.includes('node_modules')});
- const target=path.join(copy,relative),lines=fs.readFileSync(target,'utf8').split('\n');let changed=0;
+ const moved=path.join(copy,relative),target=baseline&&!fs.existsSync(moved)?path.join(copy,'lib','google.mjs'):moved,lines=fs.readFileSync(target,'utf8').split('\n');let changed=0;
  const next=lines.map(line=>{if(!match(line))return line;changed++;return typeof replace==='function'?replace(line):replace;}).join('\n');
  if(changed!==1)throw Error(`Expected one guard for ${name}, found ${changed}`);
  const home=path.join(dir,'home'),tmp=path.join(dir,'tmp');for(const p of [home,tmp])fs.mkdirSync(p,{mode:0o700});

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {ROOT,atomicJSON,read,setSessionState,sessionState} from '../lib/core.mjs';
 import {load,validate,canonical} from '../lib/accounts.mjs';
 import {judge} from '../lib/sign-in.mjs';
@@ -72,4 +73,12 @@ test('the engine contains no supplied website names or implementation paths',()=
 
 test('all relocated relative imports resolve to shipped files',()=>{
   for(const name of fs.readdirSync(path.join(ROOT,'google')).filter(n=>n.endsWith('.mjs'))){const file=path.join(ROOT,'google',name),source=fs.readFileSync(file,'utf8');for(const match of source.matchAll(/(?:from\s*|import\s*\()(['"])(\.[^'"]+)\1/g))assert.ok(fs.existsSync(path.resolve(path.dirname(file),match[2])),`${name}: ${match[2]}`);}
+});
+
+test('site modules can be imported independently of engine initialization order',()=>{
+  for(const name of ['identity','contract','index','rulings','cli','handoff','workspace']){
+    const module=new URL('../google/'+name+'.mjs',import.meta.url).href;
+    const result=spawnSync(process.execPath,['--input-type=module','-e','await import('+JSON.stringify(module)+')'],{encoding:'utf8',env:process.env});
+    assert.equal(result.status,0,name+': '+result.stderr);
+  }
 });

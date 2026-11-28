@@ -9,7 +9,7 @@ export default {
  cli,
  mutationCheck:()=>import('./mutation-check.mjs'),
  async doctor(examine,root){await examine('google-workspace',async()=>(await import('./workspace.mjs')).doctorGoogle(root));},
- identities:{google:{...identity,clean:identity.googleIdentity}},
+ identities:{google:identity},
  accountFields:['google'],
  validateRulings,setupChoices,upgradeRulings,
  finishHuman:async(...args)=>(await import('./handoff.mjs')).finishHuman(...args),
@@ -29,7 +29,7 @@ export default {
  service(a,via,site){insist(via==='google','USAGE','Unknown access route');return googleService(a,site);},
  serviceReady:s=>!!s.connectedAt,
  beforeSplit(a,keep){insist(!a.google||a.sites[keep].identity?.kind==='google','GOOGLE_SPLIT_KEEP','Keep the Google site on this profile to preserve its Google Workspace configuration');},
- privateStatus:new Map([[identity.oauthOutcome,['pending','admin_policy_enforced','org_internal']]]),
+ get privateStatus(){return new Map([[identity.oauthOutcome,['pending','admin_policy_enforced','org_internal']]]);},
  privateLocation(account,result){try{
     const u=new URL(result),known=/^\/(?:auth\/(?:clients(?:\/create)?|overview|audience)|apis\/library\/[a-z][a-z0-9-]*\.googleapis\.com|iam-admin\/iam|projectcreate)$/.test(u.pathname);
     return (u.origin==='https://console.cloud.google.com'&&known&&!u.hash&&!u.username&&!u.password&&[...u.searchParams].every(([k,v])=>k==='project'&&v===account.google?.project||k==='authuser'&&v===account.google?.expectedEmail));
