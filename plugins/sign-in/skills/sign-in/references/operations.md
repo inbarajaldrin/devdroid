@@ -238,7 +238,7 @@ and needs the person's standing grant for that part of the site. Ask for it with
 will do"` (`--action upload` for `upload`): a window on the person's screen shows the
 request and the reason, and only a click on Allow records it. Don't allow, or no
 answer within ten minutes, changes nothing and is not saved. A machine with no screen
-falls back to the person typing in a terminal there. Without a grant, a change refuses
+refuses; use the holder with the person’s screen. Without a grant, a change refuses
 with `GRANT_REQUIRED` and prints the request; a `run` or `eval` script without one runs
 read-only, and any click, submit, typing or value change it attempts is blocked in the
 page and reported.
@@ -384,8 +384,8 @@ keys, are listed as skipped), how many cookies carried, and whether sign-in's ow
 Permission is an agent policy, not a shell security boundary. Reads are allowed;
 writes require the person's current approval or an exact standing grant for the
 login, site, action and resource. An omitted resource matches no grant. Only the
-person creates a standing grant in their own words through the human `grant`
-command. Browser and API grants remain separate. `permission` reports the decision
+person creates a standing grant through the on-screen `grant` approval
+window. Browser and API grants remain separate. `permission` reports the decision
 and identity readiness; it never grants access. A drive-blocking choice overrides
 every grant.
 

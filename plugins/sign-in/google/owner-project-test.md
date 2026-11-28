@@ -4,11 +4,12 @@ Prepared steps only. The owner must be present, the real-login hold must have
 been lifted by devdroid, and another worker must have installed the runtime.
 Do not run `sign-in setup`. Use a fresh local login and scratch accounts file;
 these steps neither modify `google-personal` nor borrow its credentials.
-The owner creates the Cloud project, signs in, accepts any terms, configures
-consent, creates/downloads a Desktop client, publishes the audience, and grants
-any required IAM role. An agent stops at each of those gates.
+The agent drives Cloud setup and asks in one native approval window before each
+click, with editable values in that window. The owner alone signs in, accepts
+Google Terms of Service (a legal agreement in their name), and approves Google’s
+OAuth consent page in the browser. No terminal answers are needed.
 
-Run from this worktree's `plugins/sign-in` folder in the owner's terminal:
+The agent runs commands from this worktree's `plugins/sign-in` folder:
 
 ```sh
 export SIGN_IN_HOME="$PWD/../../.scratchpad/google-owner-project-test"
@@ -42,20 +43,21 @@ node scripts/sign-in.mjs open google-project-test --plain
 ```
 
 Stop for the owner to sign in and click Done. The completed handoff must record
-the active account email. Then the owner runs the interview and chooses a new
-person key for this isolated proof, the intended email, and API opt-in:
+the active account email. Then the agent runs opt-in; the owner confirms in the native window. The recorded
+sign-in supplies the email and person key:
 
 ```sh
 node scripts/sign-in.mjs google opt-in google-project-test
 node scripts/sign-in.mjs google console google-project-test --step project
 ```
 
-Stop for the owner to create the throwaway project in the displayed Console.
-Record its exact ID below; do not invent or create a second project automatically:
+The agent runs `google console google-project-test --step project --click Create`.
+The owner edits the prefilled project name and clicks Create in the pop-up. Record
+Google’s derived ID from the result below. If an owned project already exists,
+record that project instead; do not create another one:
 
 ```sh
 export GOOGLE_TEST_PROJECT='REPLACE_WITH_OWNER_CREATED_PROJECT_ID'
-node scripts/sign-in.mjs google console google-project-test --finish
 node scripts/sign-in.mjs google project google-project-test --project "$GOOGLE_TEST_PROJECT"
 node scripts/sign-in.mjs google console google-project-test --step api --api calendar-json.googleapis.com
 node scripts/sign-in.mjs google console google-project-test --step api --api calendar-json.googleapis.com --click Enable
@@ -69,37 +71,40 @@ before the next step. Never retry an unresolved action automatically.
 node scripts/sign-in.mjs google console google-project-test --step consent
 ```
 
-Stop for the owner to configure the consent screen and accept any terms. Then:
+The agent prepares named fields with `--field NAME --value TEXT` and commits with
+`--click NAME`; the pop-up offers the values for editing. If Google asks for terms,
+the person accepts them in the browser and confirms `console --finish` in a pop-up.
+Then:
 
 ```sh
-node scripts/sign-in.mjs google console google-project-test --finish
 node scripts/sign-in.mjs google console google-project-test --step desktop
 ```
 
-Stop for the owner to create a Desktop OAuth client and download its JSON into a
-private file outside any existing gws configuration. The Desktop tab returns no
-page snapshot. After the owner has saved the download:
+The agent uses the named Desktop controls: `Create client`, `Application type`,
+`Desktop app`, then `Create`. Before Create, optionally prepare `Name`; it remains
+editable in that approval window. `--click "Download JSON"` asks once and saves
+the download privately, mode 600; only its path comes back. Never inspect its
+contents. The Desktop tab returns no snapshot. Then:
 
 ```sh
-node scripts/sign-in.mjs google console google-project-test --finish
 node scripts/sign-in.mjs google console google-project-test --step production
 ```
 
-Stop for the owner to review and publish the audience to Production. Then:
+The agent clicks `Publish app` and `Confirm`, each after its own approval window.
+Then:
 
 ```sh
-node scripts/sign-in.mjs google console google-project-test --finish
-export GOOGLE_TEST_CLIENT='/absolute/path/to/owner-downloaded-desktop.json'
+export GOOGLE_TEST_CLIENT='/absolute/path/to/agent-captured-desktop.json'
 chmod 600 "$GOOGLE_TEST_CLIENT"
 node scripts/sign-in.mjs google project google-project-test --project "$GOOGLE_TEST_PROJECT" --client-file "$GOOGLE_TEST_CLIENT"
 node scripts/sign-in.mjs google connect google-project-test --service calendar --api calendar-json.googleapis.com --scope https://www.googleapis.com/auth/calendar.calendarlist.readonly
 ```
 
-The owner confirms ownership and Production in their terminal, then selects the
+The owner confirms ownership and Production in a pop-up, then selects the
 intended account and approves the exact scopes in the browser. Admin blocks or
 unresolved consent stop the proof; do not bypass them. A Service Usage Consumer
-error requires the owner to review that exact role through `--step iam` and then
-`--finish`; it never authorizes a broader IAM grant.
+error lets the agent use `--step iam`, `Grant access`, the proven account and
+Service Usage Consumer, then `Save`. Each click asks on screen; broader roles refuse.
 
 After successful consent, print status and a count without returning calendar
 names. These wrappers invoke this worktree's public CLI:
