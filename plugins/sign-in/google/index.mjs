@@ -1,3 +1,4 @@
+import consoleSteps from './console-steps.json' with {type:'json'};
 import * as cli from './cli.mjs';
 import fs from 'node:fs';
 import {insist,read,sessionState} from '../lib/core.mjs';
@@ -29,10 +30,11 @@ export default {
  service(a,via,site){insist(via==='google','USAGE','Unknown access route');return googleService(a,site);},
  serviceReady:s=>!!s.connectedAt,
  beforeSplit(a,keep){insist(!a.google||a.sites[keep].identity?.kind==='google','GOOGLE_SPLIT_KEEP','Keep the Google site on this profile to preserve its Google Workspace configuration');},
- get privateStatus(){return new Map([[identity.consoleAgreement,identity.validAgreement],[identity.consoleWizardStage,['app','audience','contact','finish','unknown']],[identity.consoleLegal,['ready','terms-required']],[identity.oauthOutcome,['pending','admin_policy_enforced','org_internal']]]);},
+ get privateStatus(){return new Map([[identity.consoleOutcome,['ready',...new Set(Object.values(consoleSteps).flatMap(s=>(s.outcomes||[]).map(o=>o.id)))]],[identity.consoleTestUsers,v=>Array.isArray(v)&&v.length<=100&&v.every(s=>typeof s==='string'&&/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s))],[identity.consoleAgreement,identity.validAgreement],[identity.consoleWizardStage,['app','audience','contact','finish','unknown']],[identity.consoleLegal,['ready','terms-required']],[identity.oauthOutcome,['pending','admin_policy_enforced','org_internal','test_user_required']]]);},
  privateLocation(account,result){try{
-    const u=new URL(result),known=/^\/(?:auth\/(?:clients(?:\/create)?|overview(?:\/create)?|audience)|apis\/(?:library\/[a-z][a-z0-9-]*\.googleapis\.com|api\/[a-z][a-z0-9-]*\.googleapis\.com\/overview)|iam-admin\/iam|projectcreate)$/.test(u.pathname);
-    return (u.origin==='https://console.cloud.google.com'&&known&&!u.hash&&!u.username&&!u.password&&[...u.searchParams].every(([k,v])=>k==='project'&&v===account.google?.project||k==='authuser'&&(v===account.google?.expectedEmail||v==='0')||k==='pli'&&v==='1'));
+    const u=new URL(result),known=Object.values(consoleSteps).some(s=>s.paths?.includes(u.pathname))||/^\/apis\/(?:library\/[a-z][a-z0-9-]*\.googleapis\.com|api\/[a-z][a-z0-9-]*\.googleapis\.com\/overview)$/.test(u.pathname);
+    const domain=u.origin===consoleSteps.domain.origin&&consoleSteps.domain.paths.includes(u.pathname);
+    return ((u.origin==='https://console.cloud.google.com'||domain)&&known&&!u.hash&&!u.username&&!u.password&&[...u.searchParams].every(([k,v])=>k==='project'&&!domain&&v===account.google?.project||k==='authuser'&&(v===account.google?.expectedEmail||v==='0')||k==='pli'&&v==='1'||domain&&k===consoleSteps.domain.resourceParam&&new URL(v).protocol==='https:'&&!new URL(v).username&&!new URL(v).password&&!new URL(v).search&&!new URL(v).hash));
 
  }catch{return false;}},
  async afterBridge({name,a,purpose,dependencies:d,pinHandoff}){

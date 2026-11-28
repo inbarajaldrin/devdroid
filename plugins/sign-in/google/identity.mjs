@@ -1,3 +1,4 @@
+import consoleSteps from './console-steps.json' with {type:'json'};
 // Return only the active wizard stage; hidden fields from other steps are not evidence.
 export const consoleWizardStage = `(() => {const visible=e=>!!e.getClientRects().length;const has=s=>[...document.querySelectorAll(s)].some(visible);if(has('input[type=checkbox]'))return 'finish';if(has('input[aria-label="Text field for emails"]'))return 'contact';if(has('input[type=radio]'))return 'audience';if([...document.querySelectorAll('label')].some(e=>visible(e)&&e.textContent.trim()==='App name'))return 'app';return 'unknown';})()`;
 // Report only whether the visible page asks for a legal agreement; never expose page text.
@@ -12,7 +13,11 @@ export function validAgreement(value){
 }
 import {insist,Refusal} from '../lib/core.mjs';
 import {cleanIdentity} from '../lib/identity-facts.mjs';
-export const oauthOutcome = `(() => {const code=new URL(location.href).searchParams.get('error');if(['admin_policy_enforced','org_internal'].includes(code))return code;const text=(document.body?.innerText||'').slice(0,6000);return /admin_policy_enforced|org_internal|blocked by.*administrator/i.test(text)?'admin_policy_enforced':'pending';})()`;
+const outcomes=[...new Map(Object.values(consoleSteps).flatMap(s=>s.outcomes||[]).map(o=>[o.id,o])).values()];
+export const consoleOutcome=`(() => {const text=(document.body?.innerText||'').slice(0,30000);if([...(document.querySelectorAll?.('button,[role=button]')||[])].some(e=>e.getClientRects().length&&(e.textContent||'').trim()==='Publish app'&&(e.disabled||e.getAttribute('aria-disabled')==='true')))return 'branding-incomplete';for(const o of ${JSON.stringify(outcomes.map(({id,pattern})=>({id,pattern})))})if(new RegExp(o.pattern,'i').test(text))return o.id;return 'ready';})()`;
+export const consoleTestUsers=`(() => {return [...new Set([...document.querySelectorAll('table td,[role=cell]')].filter(e=>e.getClientRects().length).map(e=>(e.textContent||'').trim().toLowerCase()).filter(t=>/^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$/.test(t)))];})()`;
+export const oauthOutcome = `(() => {const code=new URL(location.href).searchParams.get('error');if(['admin_policy_enforced','org_internal'].includes(code))return code;const text=(document.body?.innerText||'').slice(0,6000);if(new RegExp(${JSON.stringify(consoleSteps.consent.oauthBlockedPattern)},'i').test(text))return 'test_user_required';return /admin_policy_enforced|org_internal|blocked by.*administrator/i.test(text)?'admin_policy_enforced':'pending';})()`;
+
 export function expression(i){
   return String.raw`(async () => {
     const expectedOrigin = ${JSON.stringify(new URL(i.url).origin)};

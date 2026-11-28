@@ -6,16 +6,24 @@ export const exactScope = s => typeof s === 'string' && (s==='https://mail.googl
 export const scopeDenied=(r,scopes)=>r?.value==='no'&&(!r.scopes?.length||scopes.some(s=>r.scopes.includes(s)));
 export const email = s => typeof s === 'string' && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(s) && s.length < 255;
 export const projectID = s => typeof s === 'string' && /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(s);
+export function validWebsite(v){
+ try{
+  const u=new URL(v.url),privacy=new URL(v.privacyUrl),terms=new URL(v.termsUrl);
+  return Object.keys(v).every(k=>['project','appName','contact','scopes','repository','to','status','url','privacyUrl','termsUrl','domain','files'].includes(k))&&projectID(v.project)&&typeof v.appName==='string'&&v.appName.trim().length>0&&v.appName.length<=200&&email(v.contact)&&u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&privacy.href===new URL('privacy/',u).href&&terms.href===new URL('terms/',u).href&&typeof v.domain==='string'&&(u.hostname===v.domain||u.hostname.endsWith('.'+v.domain))&&['pending','ready'].includes(v.status)&&Array.isArray(v.scopes)&&v.scopes.length>0&&v.scopes.every(s=>s==='openid'||exactScope(s))&&((typeof v.repository==='string'&&/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(v.repository))!==(typeof v.to==='string'&&v.to.trim().length>0))&&(!v.files||typeof v.files==='object'&&!Array.isArray(v.files)&&Object.entries(v.files).every(([k,h])=>!k.startsWith('/')&&!k.split('/').includes('..')&&/^[a-f0-9]{64}$/.test(h)));
+ }catch{return false;}
+}
 const fields = (o, allowed) => insist(o && !Array.isArray(o) && Object.keys(o).every(k => allowed.includes(k)), 'GOOGLE_FORMAT', 'Unknown Google metadata field; secrets do not belong in accounts');
 export function validateRulings(rulings={}) {
  insist(rulings&&typeof rulings==='object'&&!Array.isArray(rulings),'RULINGS_FORMAT','Expected saved rulings');
  for(const [key,r]of Object.entries(rulings)){
-  insist(/^(setup\.(sites|google)|person|(email|project|production|blocked)\.[a-z][a-z0-9-]*|(service|scope|instructions)\.[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*|console\.[a-z][a-z0-9-]*\.(project|api|consent|desktop|production|testusers|iam)|grant\.[a-z][a-z0-9-]*\.[a-f0-9]{64}|cookies\.[a-z][a-z0-9-]*\.[a-f0-9]{64})$/.test(key)&&r&&Object.keys(r).every(k=>['value','at','api','scopes'].includes(k))&&Number.isFinite(Date.parse(r.at)),'RULINGS_FORMAT','Invalid saved ruling');
+  insist(/^(setup\.(sites|google)|person|(email|project|production|audience|website|blocked)\.[a-z][a-z0-9-]*|(service|scope|instructions)\.[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*|console\.[a-z][a-z0-9-]*\.(project|api|consent|desktop|production|testusers|iam|branding|domain)|grant\.[a-z][a-z0-9-]*\.[a-f0-9]{64}|cookies\.[a-z][a-z0-9-]*\.[a-f0-9]{64})$/.test(key)&&r&&Object.keys(r).every(k=>['value','at','api','scopes'].includes(k))&&Number.isFinite(Date.parse(r.at)),'RULINGS_FORMAT','Invalid saved ruling');
   let valid;
   if(key==='setup.sites')valid=r.value==='ask'||Array.isArray(r.value)&&r.value.every(slug)&&new Set(r.value).size===r.value.length;
   else if(key.startsWith('console.')){try{const v=JSON.parse(r.value);valid=typeof r.value==='string'&&r.value.length<=3000&&v&&typeof v==='object'&&!Array.isArray(v)&&Object.values(v).every(x=>typeof x==='string'&&x.length<=200);}catch{valid=false;}}
   else if(key==='person')valid=slug(r.value);
   else if(key.startsWith('email.'))valid=email(r.value);
+  else if(key.startsWith('website.')){try{valid=typeof r.value==='string'&&r.value.length<=20000&&validWebsite(JSON.parse(r.value));}catch{valid=false;}}
+  else if(key.startsWith('audience.')){try{const v=JSON.parse(r.value);valid=projectID(v.project)&&['testing','production','personal'].includes(v.mode)&&Object.keys(v).sort().join(',')==='mode,project';}catch{valid=false;}}
   else if(key.startsWith('project.')||key.startsWith('production.'))valid=projectID(r.value);
   else if(key.startsWith('blocked.'))valid=['admin','unknown','clear'].includes(r.value);
   else valid=['yes','no','ask'].includes(r.value);
@@ -23,12 +31,13 @@ export function validateRulings(rulings={}) {
  }
 }
 export function validateGoogle(g) {
-  fields(g, ['person','expectedEmail','optIn','project','productionConfirmedAt','services']);
+  fields(g, ['person','expectedEmail','optIn','project','productionConfirmedAt','audience','services']);
   insist(slug(g.person) && email(g.expectedEmail), 'GOOGLE_FORMAT', 'Google needs a person key and expected account email');
   fields(g.optIn, ['userWords','at']);
   insist(typeof g.optIn.userWords === 'string' && g.optIn.userWords.trim() && g.optIn.userWords.length <= 500 && Number.isFinite(Date.parse(g.optIn.at)), 'GOOGLE_FORMAT', 'Record the person’s opt-in words and date');
   insist(!g.project || projectID(g.project), 'GOOGLE_FORMAT', 'Invalid project ID');
   insist(!g.productionConfirmedAt || g.project && Number.isFinite(Date.parse(g.productionConfirmedAt)), 'GOOGLE_FORMAT', 'Production confirmation needs a project and date');
+  if(g.audience){fields(g.audience,['mode','confirmedAt']);insist(g.project&&['testing','production','personal'].includes(g.audience.mode)&&Number.isFinite(Date.parse(g.audience.confirmedAt)),'GOOGLE_FORMAT','Audience needs a project, mode and confirmation date');}
   insist(g.services && typeof g.services === 'object' && !Array.isArray(g.services), 'GOOGLE_FORMAT', 'Google services must be keyed by one-word name');
   for (const [key,s] of Object.entries(g.services)) {
     fields(s, ['api','scopes','connectedAt']);

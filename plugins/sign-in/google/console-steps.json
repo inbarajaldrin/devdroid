@@ -134,7 +134,8 @@
         "agreement": "Google API Services: User Data Policy",
         "personOnly": true
       }
-    ]
+    ],
+    "oauthBlockedPattern": "(?:access blocked[\\s\\S]{0,500}has not completed[\\s\\S]{0,120}verification process)|(?:only[\\s\\S]{0,80}developer.approved testers)"
   },
   "desktop": {
     "path": "/auth/clients/create",
@@ -184,7 +185,21 @@
         "role": "button",
         "dialog": "Push to production?"
       }
-    }
+    },
+    "outcomes": [
+      {
+        "id": "domain-required",
+        "pattern": "domain.{0,80}(?:not verified|verify ownership)|verify.{0,40}domain ownership",
+        "code": "GOOGLE_DOMAIN_VERIFICATION_REQUIRED",
+        "message": "Verify the public website domain with the same Google account before publishing."
+      },
+      {
+        "id": "branding-incomplete",
+        "pattern": "Valid app name, support email, homepage url, and privacy policy url are required|invalid (?:home ?page|privacy policy)|not a valid (?:domain|URL)",
+        "code": "GOOGLE_BRANDING_INCOMPLETE",
+        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page’s field errors."
+      }
+    ]
   },
   "iam": {
     "path": "/iam-admin/iam",
@@ -234,6 +249,114 @@
         "role": "button"
       }
     },
-    "observed": "2026-11-28 live owner test: Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save; the email field makes a chip only from real keystrokes plus Enter (counter shows 1 / 100); a set value is ignored by Save; Google may refuse an account with an 'Ineligible accounts not added' dialog (not eligible as a test user): Save reports success but nothing is added"
+    "observed": "2026-11-28 live owner test: Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save; the email field makes a chip only from real keystrokes plus Enter (counter shows 1 / 100); a set value is ignored by Save; Google may refuse an account with an 'Ineligible accounts not added' dialog (not eligible as a test user): Save reports success but nothing is added",
+    "outcomes": [
+      {
+        "id": "test-user-ineligible",
+        "pattern": "Ineligible accounts not added|not eligible for designation as a test user",
+        "code": "GOOGLE_TEST_USER_INELIGIBLE",
+        "message": "Google refused the proven account as a test user. No consent retry was started.",
+        "remedies": [
+          "Use the proven primary Google account address, trimmed and lowercase; do not substitute an alias, group or Brand Account.",
+          "Enter the address as real keystrokes and press Enter; verify its chip and saved Test users row, not just the Save acknowledgement.",
+          "Confirm the intended project and default Google account, then reload the page and inspect the saved list.",
+          "Workspace restrictions, Advanced Protection or account/service eligibility may block authorization; ask the administrator or Google support rather than bypassing policy.",
+          "Lowercase fixed one recorded attempt, but is not a guaranteed fix. If the normalized, committed account is still refused, stop and review Google’s response."
+        ]
+      }
+    ]
+  },
+  "branding": {
+    "path": "/auth/branding",
+    "paths": [
+      "/auth/branding"
+    ],
+    "fields": [
+      "App name",
+      "User support email",
+      "Application home page",
+      "Application privacy policy link",
+      "Application terms of service link",
+      "Authorized domain 1",
+      "Email addresses"
+    ],
+    "fieldControls": {
+      "User support email": {
+        "role": "label"
+      },
+      "Email addresses": {
+        "name": "Text field for emails",
+        "typed": true,
+        "commitKey": "Enter"
+      }
+    },
+    "clicks": [
+      "Add domain",
+      "Save"
+    ],
+    "controls": {
+      "Add domain": {
+        "role": "button"
+      },
+      "Save": {
+        "role": "button"
+      }
+    },
+    "outcomes": [
+      {
+        "id": "domain-required",
+        "pattern": "domain.{0,80}(?:not verified|verify ownership)|verify.{0,40}domain ownership",
+        "code": "GOOGLE_DOMAIN_VERIFICATION_REQUIRED",
+        "message": "Verify the public website domain with the same Google account before publishing."
+      },
+      {
+        "id": "branding-incomplete",
+        "pattern": "Valid app name, support email, homepage url, and privacy policy url are required|invalid (?:home ?page|privacy policy)|not a valid (?:domain|URL)",
+        "code": "GOOGLE_BRANDING_INCOMPLETE",
+        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page’s field errors."
+      }
+    ],
+    "observed": "Console transcript 0f1b4f77 Branding snapshot around L47383; email chip typing/Enter observed in the live test"
+  },
+  "domain": {
+    "origin": "https://search.google.com",
+    "path": "/search-console/ownership",
+    "paths": [
+      "/search-console/ownership",
+      "/search-console/ownership/",
+      "/search-console",
+      "/search-console/"
+    ],
+    "projectParam": false,
+    "resourceParam": "resource_id",
+    "fields": [],
+    "clicks": [
+      "HTML file",
+      "Verify"
+    ],
+    "controls": {
+      "HTML file": {
+        "role": "button"
+      },
+      "Verify": {
+        "role": "button"
+      }
+    },
+    "patterns": [
+      {
+        "pattern": "^google[a-zA-Z0-9_-]+\\.html$",
+        "role": "link",
+        "download": "verification"
+      }
+    ],
+    "outcomes": [
+      {
+        "id": "domain-failed",
+        "pattern": "Verification failed|Ownership could not be verified|could not find.{0,80}verification file",
+        "code": "GOOGLE_DOMAIN_VERIFICATION_FAILED",
+        "message": "Google did not verify this domain. Publish the unchanged verification file at the exact property root, make it publicly readable, and inspect the verification error."
+      }
+    ],
+    "source": "https://support.google.com/webmasters/answer/9008080 (HTML URL-prefix verification); controls and paths require live verification"
   }
 }

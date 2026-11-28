@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {consoleWizardStage,consoleAgreement} from '../google/identity.mjs';
+import {consoleWizardStage,consoleAgreement,consoleTestUsers} from '../google/identity.mjs';
 import {promptOnScreen} from '../lib/approval.mjs';
 import {consoleStep,googleHome} from '../google/workspace.mjs';
 import {atomicJSON,read,sessionState} from '../lib/core.mjs';
@@ -17,14 +17,14 @@ function fixture(t,{newProject=false}={}) {
   const calls=[],prompts=[];let location,stage='app';
   const d={root:f.dir,guard:async()=>{},check:async()=>({contextId:'verified'}),
     navigate:async(a,args,url)=>{location=url;},
-    oc:async(a,args)=>{calls.push(args);if(args.includes('click')&&args.at(-1)==='Next')stage=({app:'audience',audience:'contact',contact:'finish'})[stage]||stage;return args.includes('get')?location:args.includes('eval')?args.at(-1)===consoleWizardStage?stage:'ready':{snapshot:'non-secret setup'};},
+    oc:async(a,args)=>{calls.push(args);if(args.includes('click')&&args.at(-1)==='Next')stage=({app:'audience',audience:'contact',contact:'finish'})[stage]||stage;return args.includes('get')?location:args.includes('eval')?args.at(-1)===consoleWizardStage?stage:args.at(-1)===consoleTestUsers?['owner@example.invalid']:'ready':{snapshot:'non-secret setup'};},
     prompt:async(title,message,o)=>{prompts.push({title,message,...o});return {allowed:true,value:o.value};},
   };
   return {...f,d,calls,prompts,run:o=>consoleStep(f.file,'work',f.a,o,d),wizard:id=>{stage=id||'app';location=location.replace(/\/auth\/overview(?:\/create)?/,'/auth/overview/create');},get location(){return location;},set location(v){location=v;}};
 }
 
 test('no commit without the pop-up yes for every supported committing step',async t=>{
-  for(const [step,click]of [['project','Create'],['api','Enable'],['consent','Next'],['desktop','Create'],['desktop','Download JSON'],['production','Confirm'],['iam','Save']]) {
+  for(const [step,click]of [['project','Create'],['api','Enable'],['consent','Next'],['desktop','Create'],['desktop','Download JSON'],['production','Confirm'],['iam','Save'],['testusers','Save'],['branding','Save']]) {
     const f=fixture(t,{newProject:step==='project'}),o={step,...(step==='api'?{api:'calendar-json.googleapis.com'}:{})};
     await f.run(o);if(step==='consent')f.wizard();f.d.prompt=async()=>({allowed:false});
     await assert.rejects(f.run({...o,click}),{code:'GOOGLE_APPROVAL_REQUIRED'});
@@ -90,6 +90,8 @@ import fs from 'node:fs';import {execFileSync} from 'node:child_process';if(proc
   assert.equal((await invoke(['google','project','work','--project','suggested-project'],'edited-project')).project,'edited-project');
   const windows=fs.readFileSync(popups,'utf8').trim().split('\n').map(JSON.parse);assert.equal(windows.length,3);assert.ok(windows[1].includes('suggested-project'));assert.ok(windows[1].some(arg=>arg.includes('owner@example.invalid')));
   assert.equal(read(f.file).rulings['project.owner'].value,'edited-project');
+  const client=path.join(f.dir,'private-client.json');fs.writeFileSync(client,JSON.stringify({installed:{project_id:'edited-project',client_id:'synthetic.apps.googleusercontent.com',client_secret:'synthetic-client-secret',auth_uri:'https://accounts.google.com/o/oauth2/auth',token_uri:'https://oauth2.googleapis.com/token'}}),{mode:0o600});
+  const imported=await invoke(['google','project','work','--project','edited-project','--client-file',client,'--audience','production'],'edited-project | testing');assert.equal(imported.audience,'testing');assert.equal(read(f.file).accounts.work.google.audience.mode,'testing');assert.equal(read(f.file).accounts.work.google.productionConfirmedAt,undefined);
 });
 
 test('a consent commit offers all prepared values in one window and selects the approved support email',async t=>{

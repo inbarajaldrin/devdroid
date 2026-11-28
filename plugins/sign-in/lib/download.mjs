@@ -11,7 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {randomUUID} from 'node:crypto';
 
 // Runs a command with the content on its standard input; nothing it prints is returned.
-function feed(bin, args, { input, timeout = 60000 }) {
+export function feed(bin, args, { input, timeout = 60000 }) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { stdio: ['pipe', 'ignore', 'pipe'] });let err = '';
     const timer = setTimeout(() => child.kill(), timeout);
