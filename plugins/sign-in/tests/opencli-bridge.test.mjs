@@ -6,7 +6,29 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import vm from 'node:vm';
+import {HANDOFF} from '../browser/extension-reads.mjs';
 import { ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow, spareTab, selectTab } from '../browser/opencli-bridge.mjs';
+
+test('adapter handoff transfers the same tab under the worker lease queue, refusing wrong profile, origin and collisions',async()=>{
+  const key=(name,surface)=>surface+'\0'+encodeURIComponent(name),source={owned:true,session:'site:sample',surface:'adapter',preferredTabId:42,windowId:7};
+  const leases=new Map([[key(source.session,'adapter'),source]]),events=[];
+  const context={URL,currentContextId:'profile',automationSessions:leases,sessionOverrides:new Map(),IDLE_TIMEOUT_NONE:-1,getLeaseKey:key,
+    withLeaseMutation:async work=>{events.push('lock');return work();},makeSession:(k,s)=>s,
+    chrome:{tabs:{get:async id=>({id,url:'https://sample.invalid/model'})}},
+    scheduleIdleAlarm:(k,v)=>events.push(['alarm',k,v]),resetWindowIdleTimer:k=>events.push(['reset',k]),persistRuntimeState:async()=>events.push('saved'),
+  };
+  vm.runInNewContext(HANDOFF,context);
+  const transfer=context.devdroidHandoffAdapter,request={from:source.session,to:'download',contextId:'profile',origin:'https://sample.invalid'};
+  assert.equal((await transfer({...request,contextId:'wrong'})).transferred,false);
+  assert.equal((await transfer({...request,origin:'https://wrong.invalid'})).transferred,false);
+  assert.equal(leases.get(key(source.session,'adapter')).preferredTabId,42);
+  assert.equal((await transfer(request)).transferred,true);
+  assert.equal(leases.has(key(source.session,'adapter')),false);
+  assert.equal(leases.get(key('download','browser')).preferredTabId,42);
+  assert.equal(events.at(-1),'saved');assert.ok(events.some(e=>Array.isArray(e)&&e[0]==='reset'));
+  leases.set(key(source.session,'adapter'),source);
+  assert.equal((await transfer(request)).transferred,false);
+});
 
 test('adopt the registered version without reloading a live extension', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencli-test-'));

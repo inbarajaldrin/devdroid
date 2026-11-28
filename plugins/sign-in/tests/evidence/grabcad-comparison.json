@@ -1,0 +1,14 @@
+{
+  "at": "2026-11-28T03:56:52.661Z",
+  "model": "https://grabcad.com/library/spdt-srd-05vdc-sl-c-1",
+  "searchMatches": true,
+  "nestedFilesMatch": true,
+  "breadcrumbsMatch": true,
+  "bytes": 40384,
+  "sha256": "110ff167949b1a5aa4bc3b22ef978f4ddd6142c8ada06fff2b283c67400ff08f",
+  "byteIdentical": true,
+  "provenanceMatches": true,
+  "newMode": "600",
+  "overwriteRefused": "OUTPUT_EXISTS",
+  "hashPreserved": true
+}

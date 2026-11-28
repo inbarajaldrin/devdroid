@@ -67,7 +67,7 @@ test('credential homes retain the accounts-file hash formula and copied client/t
 });
 
 test('the engine contains no supplied website names or implementation paths',()=>{
-  function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,e.name);if(e.isDirectory()){if(e.name!=='node_modules')walk(file);}else if(/\.(mjs|js)$/.test(file))assert.doesNotMatch(fs.readFileSync(file,'utf8'),/google\.com|googleapis|GOOGLE_|['"]google['"]|gws|\/google\//,path.relative(ROOT,file));}}
+  function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,e.name);if(e.isDirectory()){if(e.name!=='node_modules')walk(file);}else if(/\.(mjs|js)$/.test(file))assert.doesNotMatch(fs.readFileSync(file,'utf8'),/google\.com|googleapis|GOOGLE_|['"]google['"]|gws|\/google\/|grabcad|youtube|ycombinator/i,path.relative(ROOT,file));}}
   for(const dir of ['lib','browser','scripts'])walk(path.join(ROOT,dir));
 });
 

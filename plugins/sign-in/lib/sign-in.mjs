@@ -24,7 +24,7 @@ import {cleanIdentity} from './identity-facts.mjs';
 // cookies, then OpenCLI's own account check for the site. true, false, or null when there is no such evidence.
 export async function signedInEvidence(a,i,contextId,execute,{cookies,whoami}={}){
   if(i.signInCookies?.length){const v=await (cookies||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return c.verdict(i.signInCookies,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));}))().catch(()=>null);if(v)return v==='present';}
-  const asked=await (whoami||(async()=>{const w=await import('./whoami.mjs'),site=w.adapterFor(i.url);return site?w.reading(await execute(a,[site,'whoami','-f','json','--window','background','--site-session','ephemeral'],contextId)):null;}))().catch(()=>null);
+  const asked=await (whoami||(async()=>{const w=await import('./whoami.mjs');return w.probe(a,i,contextId);} ))().catch(()=>null);
   return asked?asked.loggedIn:null;
 }
 export function judge(i,observed,{taskPage=false}={}) {
@@ -85,7 +85,7 @@ async function recordHandoff(file,name,site,i,identity,handoff,where){
     return recorded;
   });
 }
-function genericObservation(raw,i={kind:'generic'}){
+export function genericObservation(raw,i={kind:'generic'}){
   if(typeof raw==='string'){try{raw=JSON.parse(raw);}catch{raw=null;}}
   const detail=identityAssurance(i),state=raw?.state;
   const codes={'signed-out':'SIGNED_OUT',blocked:'BLOCKED',private:'SENSITIVE_SESSION',loading:'IDENTITY_LOADING'};
@@ -139,7 +139,7 @@ async function checkSite(file,name,a,site,dependencies) {
     const cookieState=i.signInCookies?.length?await (d.cookies||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return c.verdict(i.signInCookies,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));}))().catch(()=>null):null;
     insist(cookieState!=='missing','SIGNED_OUT','the site\'s sign-in cookies are gone or expired; stop and ask the user');
     // Without learned cookies, OpenCLI's own check for this site, when it has one, asks the site who is signed in.
-    const asked=cookieState?null:await (d.whoami||(async()=>{const w=await import('./whoami.mjs'),site=w.adapterFor(i.url);return site?w.reading(await d.execute(a,[site,'whoami','-f','json','--window','background','--site-session','ephemeral'],proof.contextId)):null;}))().catch(()=>null);
+    const asked=cookieState?null:await (d.whoami||(async()=>{const w=await import('./whoami.mjs');return w.probe(a,i.url?i:s.identity,proof.contextId);} ))().catch(()=>null);
     insist(!asked||asked.loggedIn,'SIGNED_OUT','the site reports no signed-in account; stop and ask the user');
     const evidence=cookieState==='present'?'sign-in cookies':asked?.loggedIn?'the site\'s own account check':null;
     const args=['browser','--session',session,'--window','background'];let opened=false;

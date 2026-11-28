@@ -44,10 +44,11 @@ test('without learned cookies, OpenCLI\'s own account check for the site decides
   await assert.rejects(check(f.file,'work',a,'portal',{...base,whoami:async()=>({loggedIn:false})}),e=>e.code==='SIGNED_OUT'&&/reports no signed-in account/.test(e.message));
   const r=await check(f.file,'work',a,'portal',{...base,whoami:async()=>({loggedIn:true})});assert.equal(r.status,'signed-in');assert.match(r.evidence,/account check/);
 });
-test('whoami adapters are matched by domain from OpenCLI\'s manifest',async t=>{
+test('whoami adapters are matched by domain from OpenCLI\'s effective registry',async t=>{
   const {adapterFor,reading}=await import('../lib/whoami.mjs'),fs=await import('node:fs'),path=await import('node:path'),{temp}=await import('./support.mjs');
   const file=path.join(temp(t),'m.json');fs.writeFileSync(file,JSON.stringify([{site:'tube',name:'whoami',access:'read',browser:true,domain:'www.tube.test'},{site:'tube',name:'search',access:'read',browser:true,domain:'www.tube.test'}]));
-  assert.equal(adapterFor('https://m.tube.test/watch',file),'tube');assert.equal(adapterFor('https://other.test/',file),null);
+  const registry=new Map(JSON.parse(fs.readFileSync(file,'utf8')).map(c=>[c.site+'/'+c.name,c]));
+  assert.equal(await adapterFor('https://m.tube.test/watch',registry),'tube');assert.equal(await adapterFor('https://other.test/',registry),null);
   assert.deepEqual(reading([{logged_in:true,name:'A'}]),{loggedIn:true});assert.deepEqual(reading({ok:true,data:{logged_in:true,site:'tube'}}),{loggedIn:true});assert.equal(reading({}),null);
 });
 test('only HttpOnly cookies are learned: whatever the page\'s scripts write (analytics, advertising, flags) never is, whatever its name',()=>{
