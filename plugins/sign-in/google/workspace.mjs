@@ -493,7 +493,10 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
         await checkLocation();setSessionState(a,session,{pendingAction:null},d.root);
         return {step,clientFile:to,mode:'600',secretsPrinted:false};
       }
-      await clickVisible(role,label);
+      // A click refused before it reached the page (no single target) proves nothing happened: the step is not left
+      // pending, and the same approval can be asked again.
+      try{await clickVisible(role,label);}
+      catch(e){if(['GOOGLE_CONSOLE_AMBIGUOUS','semantic_ambiguous','semantic_not_found','target_not_found'].includes(e.code))setSessionState(a,session,{pendingAction:null},d.root);throw e;}
     }
     if(label||field){try{await checkLocation();}catch(e){e.detail={actionAttempted:true,retry:false,unverified:true,needsHuman:true};throw e;}}
     setSessionState(a,session,{sensitive:step==='desktop',pendingAction:null},d.root);
