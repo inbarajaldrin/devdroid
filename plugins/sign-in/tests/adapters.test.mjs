@@ -88,6 +88,8 @@ test('browser request policy blocks document redirects and write methods while a
   assert.equal(requestAllowed(req('https://other.invalid/','GET','Document'),'https://portal.example.invalid',true),false);
   assert.equal(requestAllowed(req('https://portal.example.invalid/','POST'),'https://portal.example.invalid',true),false);
   assert.equal(requestAllowed(req('https://cdn.invalid/image'),'https://portal.example.invalid',true),true);
+  assert.equal(requestAllowed({...req('https://embedded.invalid/','GET','Document'),frameId:'child'},'https://portal.example.invalid',true,'main'),true);
+  assert.equal(requestAllowed({...req('https://other.invalid/','GET','Document'),frameId:'main'},'https://portal.example.invalid',true,'main'),false);
   assert.equal(requestAllowed(req('https://portal.example.invalid/','POST'),'https://portal.example.invalid',false),true);
   const p=[{site:'sample',action:'fill',resource:'portal.example.invalid/library/'}];
   assert.equal(grantedAt(p,'sample','https://portal.example.invalid/library/model'),true);

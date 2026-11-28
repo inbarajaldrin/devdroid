@@ -7,7 +7,7 @@
   "adapters/grabcad/index.js": "9ec240826c84650585d358cc5b90c18aefd6e52ea45ac8493ad3608869060d90",
   "adapters/grabcad/site.js": "284e2c1829b43fece2a9461e47280b9d3d71122afb31f160f3b83fc48fc07f15",
   "adapters/manifest.json": "a452769d0d79f69d3f3aa61b3a79e8be973cc268767017d213b5f4af8e60481d",
-  "browser/adapter-runner.mjs": "99ddcdcee8c2c2339fc479f41b93f996909793d30bf7170fff4e60bd4924aa9a",
+  "browser/adapter-runner.mjs": "a5d2b5c8d4496836ec6fc1bcc06eb282ec7775493640e710adffb4a96852ed14",
   "browser/desktop.mjs": "9718aad9db14769ead3028c6aa31bb51e93f09f8e6c685330725c7ec28ba1fe3",
   "browser/ext-bridge.mjs": "6216b4f3e4c4c193e3af1e1886f4e8f5e8e3ded86e462c2c2844cb7f6accbdd4",
   "browser/extctl": "decc2528b58b4c2b292908fc07682ae2862bbbc1cfaea5ec6f24b23806f598e2",

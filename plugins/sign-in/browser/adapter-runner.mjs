@@ -30,8 +30,8 @@ export function grantedAt(permissions,key,url,action='fill'){
   const u=new URL(url),place=u.host+u.pathname;
   return permissions.some(p=>!p.via&&p.site===key&&p.action===action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>u.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
 }
-export function requestAllowed(p,origin,readOnly){
-  if(p.resourceType==='Document'){try{if(new URL(p.request.url).origin!==origin)return false;}catch{return false;}}
+export function requestAllowed(p,origin,readOnly,mainFrameId){
+  if(p.resourceType==='Document'&&(!mainFrameId||p.frameId===mainFrameId)){try{if(new URL(p.request.url).origin!==origin)return false;}catch{return false;}}
   return !readOnly||['GET','HEAD','OPTIONS'].includes(p.request.method.toUpperCase());
 }
 export function protectedPage(raw,{origin,mode,observe,build,blocked=[]}){
@@ -71,8 +71,8 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
       const state=sessions.find(v=>v.sid===sid);if(!state)return;
       const permissions=load(file).accounts[name]?.permissions||[];
       const readOnly=cmd.access==='read'||!grantedAt(permissions,key,state.url);
-      const allowed=requestAllowed(p,origin,readOnly);
-      if(!allowed&&p.resourceType==='Document')blocked.push('navigation');
+      const allowed=requestAllowed(p,origin,readOnly,state.mainFrameId);
+      if(!allowed&&p.resourceType==='Document'&&p.frameId===state.mainFrameId)blocked.push('navigation');
       send(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:p.requestId}:{requestId:p.requestId,errorReason:'BlockedByClient'},sid).catch(()=>{});
     });
     BrowserBridge.prototype.connect=async function(opts){
@@ -89,7 +89,8 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
       };
       if(trusted){
         const targetId=raw.getActivePage(),{sessionId:sid}=await send('Target.attachToTarget',{targetId,flatten:true});
-        const state={sid,url:s.identity.url};sessions.push(state);
+        const frame=(await send('Page.getFrameTree',{},sid)).frameTree.frame;
+        const state={sid,url:s.identity.url,mainFrameId:frame.id};sessions.push(state);
         on('Page.frameNavigated',(p,eventSid)=>{if(eventSid===sid&&!p.frame.parentId)state.url=p.frame.url;});
         await send('Page.enable',{},sid);
         await send('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]},sid);
