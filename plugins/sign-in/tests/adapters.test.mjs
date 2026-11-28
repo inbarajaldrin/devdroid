@@ -142,6 +142,7 @@ test('GrabCAD recognizes only the observed POST search payload for the current q
   const adapter=await fixture(),args={query:'relay',page:1},body={sort:'recent',time:'all_time',query:'relay',page:'1',per_page:'24'};
   const request={method:'POST',url:'https://grabcad.com/community/api/v1/models',postData:new URLSearchParams(body).toString()};
   assert.equal(adapter.readRequest('search',args,request),true);
+  assert.equal(adapter.readRequest('search',args,{...request,postData:JSON.stringify({...body,per_page:null})}),true);
   assert.equal(adapter.readRequest('files',args,request),false);
   for(const delta of [{query:'other'},{page:'2'},{per_page:'0'},{per_page:'101'},{title:'create model'}])assert.equal(adapter.readRequest('search',args,{...request,postData:JSON.stringify({...body,...delta})}),false);
   assert.equal(adapter.readRequest('search',args,{...request,url:'https://other.invalid/community/api/v1/models'}),false);

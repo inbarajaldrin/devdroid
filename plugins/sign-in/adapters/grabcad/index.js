@@ -11,7 +11,7 @@ export function readRequest(command,args,request){
   if(command!=='search'||request.method!=='POST'||request.url!=='https://grabcad.com/community/api/v1/models')return false;
   let body;try{body=JSON.parse(request.postData);}catch{body=Object.fromEntries(new URLSearchParams(request.postData));}
   if(!body||Object.keys(body).sort().join(',')!=='page,per_page,query,sort,time')return false;
-  return body.sort==='recent'&&body.time==='all_time'&&body.query===args.query&&Number(body.page)===args.page&&Number.isInteger(Number(body.per_page))&&Number(body.per_page)>0&&Number(body.per_page)<=100;
+  return body.sort==='recent'&&body.time==='all_time'&&body.query===args.query&&Number(body.page)===args.page&&(body.per_page===null||Number.isInteger(Number(body.per_page))&&Number(body.per_page)>0&&Number(body.per_page)<=100);
 }
 export function modelURL(value){
   const url=String(value).includes('://')?String(value):library+'/'+value;
