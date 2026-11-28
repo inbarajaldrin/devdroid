@@ -33,6 +33,28 @@ export async function approveOnScreen(title, message, { platform = process.platf
   throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; the person approves in a terminal on it instead');
 }
 
+// Editable facts and the permission to use them are answered in the same window.
+export async function promptOnScreen(title, message, { value, accept = 'Allow', platform = process.platform, env = process.env, execute = run } = {}) {
+  canAskOnScreen({platform, env});
+  try {
+    if(platform === 'darwin') {
+      const script = `on run argv
+  set answer to display dialog (item 2 of argv) with title (item 1 of argv) ${value === undefined ? '' : 'default answer (item 4 of argv)'} buttons {"Cancel", item 3 of argv} cancel button "Cancel" giving up after ${WAIT_SECONDS}
+  if gave up of answer then return "timeout"
+  return "allowed"${value === undefined ? '' : ' & linefeed & text returned of answer'}
+end run`;
+      const {stdout} = await execute('osascript', ['-e', script, title, message, accept, ...(value === undefined ? [] : [String(value)])], {timeout:(WAIT_SECONDS+30)*1000});
+      const result = stdout.replace(/\r\n/g, '\n').replace(/\n$/, '');
+      return result === 'allowed' || result.startsWith('allowed\n') ? {allowed:true, value:value === undefined ? 'yes' : result.slice(8)} : {allowed:false};
+    }
+    const {stdout} = await execute('zenity', [value === undefined ? '--question' : '--entry', '--title', title, '--text', message, '--ok-label', accept, '--cancel-label', 'Cancel', '--timeout', String(WAIT_SECONDS), ...(value === undefined ? [] : ['--entry-text', String(value)])], {timeout:(WAIT_SECONDS+30)*1000});
+    return {allowed:true, value:value === undefined ? 'yes' : stdout.replace(/\n$/, '')};
+  } catch(e) {
+    if(e.code === 1 || e.code === 5 || /User canceled|-128/.test(String(e.stderr || e.message))) return {allowed:false};
+    throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown; install zenity on Linux');
+  }
+}
+
 // A step the person takes themselves (signing in): one window that waits for Done, or Cancel, for up to 20 minutes.
 const DONE_SECONDS = 1200;
 const MAC_DONE = `on run argv
