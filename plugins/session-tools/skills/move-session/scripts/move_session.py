@@ -2369,7 +2369,20 @@ def status():
     return rows
 
 
+def codex_main(argv):
+    """`move_session.py --codex <verb> ...`: the same verbs for a Codex thread (codex_move.py)."""
+    import sqlite3
+    import codex_move
+    try:
+        codex_move.main(argv)
+    except (codex_move.Refused, OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        print("REFUSED: {}".format(error), file=sys.stderr)
+        sys.exit(1)
+
+
 def main():
+    if "--codex" in sys.argv[1:]:
+        return codex_main([a for a in sys.argv[1:] if a != "--codex"])
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="verb", required=True)
     p = sub.add_parser("plan", help="Report what moving this session would need; changes nothing")

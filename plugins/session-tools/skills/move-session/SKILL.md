@@ -1,6 +1,6 @@
 ---
 name: move-session
-description: Move a Claude Code session to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on dual-a4500", "bring my sessions back", or asks which sessions are away.
+description: Move a Claude Code session or a Codex thread to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on dual-a4500", "bring my sessions back", or asks which sessions are away.
 argument-hint: "<session id or 'all open'> [to <host>] | back <id> | status"
 ---
 
@@ -250,9 +250,41 @@ The remote copies stay where they are. Sending the session out again later exten
 
 Report per session: where it went, what travelled, what it lost, and the attach command.
 
+## Codex threads
+
+`$M --codex <verb> ...` moves a Codex CLI thread the same way, keeping its thread id (scripts/codex_move.py;
+built and live-tested by a Codex worker, 2026-11-27, three round trips Mac to dual-a4500 and back):
+
+```bash
+$M --codex plan <thread-id>
+$M --codex out <thread-id> --host <host> [--workspace DIR [--to-dir DIR] | --cwd DIR] [--carry LOCAL[:REMOTE]]... [--no-start] [--prompt-file F]
+$M --codex start|check <thread-id> [--prompt-file F]   # continue it there in the native app-server; check waits for the turn
+$M --codex back <thread-id> [--no-start]
+$M --codex status                                       # `status` without --codex lists both kinds
+```
+
+- The rollout (`~/.codex/sessions/.../rollout-*-<id>.jsonl`) is only created or appended, never
+  replaced: backups first, an exact-prefix check both ways, and a journal so an interrupted append
+  completes. A thread continued on both machines is refused (no `--branch` for Codex yet).
+- Paths in its structured fields (cwd, roots) are remapped; message text is left as written. Image
+  assets it refers to travel too. Codex's own databases and indexes are never copied: the app-server
+  on the other machine rebuilds them from the rollout when it resumes the thread by id.
+- Codex's writer locks are held on both machines for the whole transfer. An open thread, even an
+  idle one in the daemon, is refused; exit attached clients first. It never stops a shared daemon.
+- `start`/`out`/`back` continue the thread in the managed app-server there, watched by an observer on
+  that machine until the turn completes (leaving at once would abort the turn). Attach with
+  `codex --remote unix:// resume <id>` on that machine. Unattended starts need approval policy
+  `never`; with another policy use `--no-start` and attach.
+- Before sending it checks ssh, rsync, Codex 0.172.0 or newer, the login (the same account for an
+  account-scoped thread) and that the model exists there. Today that refuses inspiron (no Codex),
+  a4500 (signed out) and optiplex (0.170.0); dual-a4500 works.
+- Not carried for Codex: threads with attached or spawned subagent threads, runtime tools, pending
+  goals or queued input (refused, not dropped); WhatsApp chat routes; cmux tabs; `--subagents`,
+  `--branch`, `--keep-both`.
+
 ## Not covered
 
-Codex sessions (being added). A remote transcript whose earlier lines were rewritten rather than
+A remote transcript whose earlier lines were rewritten rather than
 appended to is refused like a divergence (`--branch` and `--keep-both` treat the rewrite as remote
 turns); both copies are kept in the trip folder for inspection. Weaving the turns of both machines
 into one conversation: they were made without each other, so `--branch` keeps them as two. Sessions
