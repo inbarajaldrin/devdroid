@@ -1,13 +1,3 @@
 {
-  "adapters": [
-    {
-      "directory": "grabcad",
-      "entry": "index.js",
-      "opencli": "2.0.3",
-      "files": {
-        "index.js": "fba31798fe38d49d128c7f8e46977193b1f85bb7936f8545e96ed685adcb02cb",
-        "site.js": "284e2c1829b43fece2a9461e47280b9d3d71122afb31f160f3b83fc48fc07f15"
-      }
-    }
-  ]
+  "adapters": []
 }

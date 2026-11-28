@@ -30,16 +30,23 @@ test('whoami uses effective overrides, including a changed access or domain',asy
   registry.set('sample/whoami',{...command,name:'whoami',domain:'other.invalid'});
   assert.equal(await adapterFor('https://portal.example.invalid/',registry),null);
 });
-test('setup verifies shipped hashes and preserves a user edit without an approval gate',t=>{
+// A made-up shipped adapter: the plugin itself ships none, and the mechanism is tested on this example.
+function exampleRoot(t){
+  const root=temp(t),dir=path.join(root,'adapters','example');fs.mkdirSync(dir,{recursive:true});
+  const body="export const example=true;\n";fs.writeFileSync(path.join(dir,'index.js'),body);
+  return {root,body};
+}
+test('setup verifies shipped hashes and preserves a user edit without an approval gate',async t=>{
+  const {root,body}=exampleRoot(t),crypto=await import('node:crypto');
+  fs.writeFileSync(path.join(root,'adapters','manifest.json'),JSON.stringify({adapters:[{directory:'example',entry:'index.js',opencli:'2.0.3',files:{'index.js':crypto.createHash('sha256').update(body).digest('hex')}}]}));
   const user=path.join(temp(t),'clis');
-  const installed=installAdapters({user});assert.equal(installed[0].opencli,'2.0.3');
+  const installed=installAdapters({root,user});assert.equal(installed[0].opencli,'2.0.3');
   const module=path.join(user,installed[0].directory,installed[0].entry);
   fs.appendFileSync(module,'\n// user code\n');
-  assert.equal(installAdapters({user})[0].preservedUserCode,true);
+  assert.equal(installAdapters({root,user})[0].preservedUserCode,true);
   assert.ok(fs.readFileSync(module,'utf8').endsWith('// user code\n'));
-  const root=temp(t);fs.cpSync(path.join(ROOT,'adapters'),path.join(root,'adapters'),{recursive:true});
   fs.appendFileSync(path.join(root,'adapters',installed[0].directory,installed[0].entry),'\nchanged');
-  assert.throws(()=>installAdapters({root,user:path.join(root,'clis')}),{code:'ADAPTER_HASH'});
+  assert.throws(()=>installAdapters({root,user:path.join(root,'clis2')}),{code:'ADAPTER_HASH'});
 });
 
 const realPackage=path.join(os.userInfo().homedir,'.devdroid/browser/opencli/node_modules/@jackwener/opencli');
@@ -98,56 +105,6 @@ test('browser request policy blocks document redirects and write methods while a
   assert.throws(()=>onOrigin('https://portal.example.invalid@evil.invalid/','https://portal.example.invalid'),{code:'ADAPTER_ORIGIN'});
 });
 
-// Load the real adapter with an isolated registry, preserving its actual browser functions and validator.
-let adapterFixture;
-async function fixture(){
-  if(adapterFixture)return adapterFixture;
-  const site=fs.readFileSync(path.join(ROOT,'adapters/grabcad/site.js'),'utf8');
-  const registry=`export const Strategy={COOKIE:'cookie'};export const commands=[];export const cli=opts=>{commands.push(opts);return opts;};`;
-  const uri=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64');
-  const registryURI=uri(registry),r=await import(registryURI);
-  r.commands.length=0;
-  const source=fs.readFileSync(path.join(ROOT,'adapters/grabcad/index.js'),'utf8').replace("'@jackwener/opencli/registry'",JSON.stringify(registryURI)).replace("'./site.js'",JSON.stringify(uri(site))).replace('fileURLToPath(import.meta.url)',JSON.stringify('/adapter/index.js'));
-  const module=await import(uri(source));return adapterFixture={...module,commands:r.commands};
-}
-test('GrabCAD accepts only library model routes and observed folder queries; validates STEP and hashes provenance',async()=>{
-  const adapter=await fixture();
-  assert.equal(adapter.modelURL('sample-part-1'),'https://grabcad.com/library/sample-part-1');
-  assert.equal(adapter.modelURL('https://grabcad.com/library/part/details?folder_id=123'),'https://grabcad.com/library/part/details?folder_id=123');
-  for(const value of ['https://other.invalid/library/part','https://grabcad.com/library/new','https://grabcad.com/library/part?token=secret','https://grabcad.com/library/part#x','https://x@grabcad.com/library/part'])assert.throws(()=>adapter.modelURL(value),{code:'INVALID_MODEL_URL'});
-  const selection={filename:'part.step',source_url:'https://grabcad.com/library/part',author:'Contributor',community_upload:true};
-  for(const bytes of ['', '<!DOCTYPE html><p>login', '<html>not cad'])assert.throws(()=>adapter.validateDownload(Buffer.from(bytes),selection),{code:'INVALID_DOWNLOAD'});
-  for(const bytes of ['wrong','ISO-10303-21;\ntruncated'])assert.throws(()=>adapter.validateDownload(Buffer.from(bytes),selection),{code:'INVALID_STEP'});
-  const result=adapter.validateDownload(Buffer.from('ISO-10303-21;\nEND-ISO-10303-21;'),selection);
-  assert.equal(result.author,'Contributor');assert.equal(result.bytes,31);assert.match(result.sha256,/^[a-f0-9]{64}$/);assert.ok(result.captured_at);
-});
-test('GrabCAD files descends exact nested folder names and only prepares an exact unambiguous file',async()=>{
-  const adapter=await fixture(),cmd=adapter.commands.find(c=>c.name==='files');let depth=0;const waits=[];
-  const levels=[{folders:[{index:0,name:'Parent'}],files:[]},{folders:[{index:0,name:'Child'}],files:[]},{folders:[],files:[{index:0,name:'part.step'},{index:1,name:'part.step.bak'}]}];
-  const page={goto:async()=>{depth=0;},wait:async v=>waits.push(v),evaluate:async(code,arg)=>{
-    if(typeof code==='string')return {authenticated:true,url:'https://grabcad.com/library/part',model_title:'Part',author:'Contributor',...levels[depth]};
-    if(code.toString().includes('data-grabcad-folder')){depth++;return;}
-    if(code.toString().includes('data-grabcad-file'))return;
-    if(code.toString().includes('folder_path'))waits.push(arg);
-    return true;
-  }};
-  const result=await cmd.func(page,{model:'part',folder:'["Parent","Child"]',file:'part.step'});
-  assert.equal(depth,2);assert.equal(waits.length,2);assert.equal(result.download.filename,'part.step');assert.equal(result.download.author,'Contributor');
-  await assert.rejects(cmd.func(page,{model:'part',folder:'parent'}),{code:'FOLDER_NOT_FOUND'});
-  await assert.rejects(cmd.func(page,{model:'part',folder:'["Parent","Child"]',file:'part'}),{code:'FILE_NOT_FOUND'});
-  levels[2].files.push({index:2,name:'part.step'});
-  await assert.rejects(cmd.func(page,{model:'part',folder:'["Parent","Child"]',file:'part.step'}),{code:'FILE_NOT_FOUND'});
-});
-test('GrabCAD recognizes only the observed POST search payload for the current query and page',async()=>{
-  const adapter=await fixture(),args={query:'relay',page:1},body={sort:'recent',time:'all_time',query:'relay',page:'1',per_page:'24'};
-  const request={method:'POST',url:'https://grabcad.com/community/api/v1/models',postData:new URLSearchParams(body).toString()};
-  assert.equal(adapter.readRequest('search',args,request),true);
-  assert.equal(adapter.readRequest('search',args,{...request,postData:JSON.stringify({...body,per_page:null})}),true);
-  assert.equal(adapter.readRequest('files',args,request),false);
-  for(const delta of [{query:'other'},{page:'2'},{per_page:'0'},{per_page:'101'},{title:'create model'}])assert.equal(adapter.readRequest('search',args,{...request,postData:JSON.stringify({...body,...delta})}),false);
-  assert.equal(adapter.readRequest('search',args,{...request,url:'https://other.invalid/community/api/v1/models'}),false);
-  assert.equal(requestAllowed({resourceType:'XHR',request},'https://grabcad.com',true,'main',r=>adapter.readRequest('search',args,r)),true);
-});
 test('user adapter tab controls follow drive origin and upload grants without a shipped-code gate',async()=>{
   let url='https://portal.example.invalid/',created=0,uploaded=0;
   const raw={evaluate:async code=>code==='location.href'?url:true,goto:async()=>{},newTab:async next=>{url=next;created++;return 'tab';},setActivePage:()=>{},selectTab:async()=>{},setFileInput:async()=>uploaded++};
