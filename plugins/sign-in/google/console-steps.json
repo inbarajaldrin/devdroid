@@ -1,0 +1,210 @@
+{
+  "project": {
+    "path": "/projectcreate",
+    "paths": [
+      "/projectcreate"
+    ],
+    "afterCreate": "/home/dashboard",
+    "fields": [
+      "Project name"
+    ],
+    "clicks": [
+      "Create"
+    ],
+    "controls": {
+      "Create": {
+        "role": "button"
+      }
+    },
+    "lookupPath": "/cloud-resource-manager"
+  },
+  "api": {
+    "path": "/apis/library/",
+    "paths": [],
+    "fields": [],
+    "clicks": [
+      "Enable"
+    ],
+    "controls": {
+      "Enable": {
+        "role": "button"
+      }
+    }
+  },
+  "consent": {
+    "path": "/auth/overview",
+    "paths": [
+      "/auth/overview",
+      "/auth/overview/create"
+    ],
+    "fields": [
+      "App name",
+      "User support email",
+      "Text field for emails"
+    ],
+    "fieldControls": {
+      "User support email": {
+        "role": "label"
+      },
+      "Text field for emails": {
+        "commitKey": "Enter"
+      }
+    },
+    "clicks": [
+      "Get started",
+      "External",
+      "Internal",
+      "Next",
+      "Continue",
+      "Create"
+    ],
+    "controls": {
+      "Get started": {
+        "role": "link",
+        "to": "/auth/overview/create",
+        "nextStage": "app"
+      },
+      "External": {
+        "role": "label"
+      },
+      "Internal": {
+        "role": "label"
+      },
+      "Next": {
+        "role": "button"
+      },
+      "Continue": {
+        "role": "button"
+      },
+      "Create": {
+        "role": "button"
+      }
+    },
+    "stages": [
+      {
+        "id": "overview",
+        "fields": [],
+        "clicks": [
+          "Get started"
+        ]
+      },
+      {
+        "id": "app",
+        "title": "App Information",
+        "fields": [
+          "App name",
+          "User support email"
+        ],
+        "clicks": [
+          "Next"
+        ],
+        "next": "audience"
+      },
+      {
+        "id": "audience",
+        "title": "Audience",
+        "fields": [],
+        "clicks": [
+          "External",
+          "Internal",
+          "Next"
+        ],
+        "next": "contact"
+      },
+      {
+        "id": "contact",
+        "title": "Contact Information",
+        "fields": [
+          "Text field for emails"
+        ],
+        "clicks": [
+          "Next"
+        ],
+        "next": "finish"
+      },
+      {
+        "id": "finish",
+        "title": "Finish",
+        "fields": [],
+        "clicks": [
+          "Continue",
+          "Create"
+        ],
+        "agreement": "Google API Services: User Data Policy",
+        "personOnly": true
+      }
+    ]
+  },
+  "desktop": {
+    "path": "/auth/clients/create",
+    "paths": [
+      "/auth/clients",
+      "/auth/clients/create"
+    ],
+    "fields": [
+      "Name"
+    ],
+    "clicks": [
+      "Application type",
+      "Desktop app",
+      "Create",
+      "Download JSON"
+    ],
+    "controls": {
+      "Application type": {
+        "role": "combobox"
+      },
+      "Desktop app": {
+        "role": "option"
+      },
+      "Create": {
+        "role": "button"
+      },
+      "Download JSON": {
+        "role": "button"
+      }
+    }
+  },
+  "production": {
+    "path": "/auth/audience",
+    "paths": [
+      "/auth/audience"
+    ],
+    "fields": [],
+    "clicks": [
+      "Publish app",
+      "Confirm"
+    ],
+    "controls": {
+      "Publish app": {
+        "role": "button"
+      },
+      "Confirm": {
+        "role": "button",
+        "dialog": "Push to production?"
+      }
+    }
+  },
+  "iam": {
+    "path": "/iam-admin/iam",
+    "paths": [
+      "/iam-admin/iam"
+    ],
+    "fields": [
+      "New principals",
+      "Role"
+    ],
+    "clicks": [
+      "Grant access",
+      "Save"
+    ],
+    "controls": {
+      "Grant access": {
+        "role": "button"
+      },
+      "Save": {
+        "role": "button"
+      }
+    }
+  }
+}

@@ -14,6 +14,7 @@ import { validate, permission, grant } from '../lib/accounts.mjs';
 import { main, parse } from '../scripts/sign-in.mjs';
 import { instructionProposal } from '../lib/sign-in.mjs';
 import { setupInterview, identityScopes } from '../google/contract.mjs';
+import {consoleWizardStage} from '../google/identity.mjs';
 import { optIn, configureProject, googleHome, isolatedEnv, installGws, doctorGoogle, gwsPin, judgeGoogle, oauthURL, login, connect, checkGoogle, consoleStep, readGoogle, readArgs } from '../google/workspace.mjs';
 const exec=promisify(execFile), scope='https://www.googleapis.com/auth/calendar.events.readonly', extra='https://www.googleapis.com/auth/tasks.readonly';
 const metadata=()=>({person:'sample-person',expectedEmail:'sample@example.invalid',optIn:{userWords:'I want direct API control with chosen scopes',at:'2026-11-01T00:00:00Z'},project:'sample-owned-project',productionConfirmedAt:'2026-11-01T00:01:00Z',services:{}});
@@ -136,12 +137,12 @@ test('adding one service requests the union once, never defaults; failed identit
   const bad=fixture(t),b=connectionDeps(bad,{execute:async()=>({stdout:JSON.stringify({...report(),user:'wrong@example.invalid'})})});await assert.rejects(connect(bad.file,'work',bad.a,{service:'calendar',api:'calendar-json.googleapis.com',scope},b.deps),{code:'GOOGLE_IDENTITY_MISMATCH'});assert.equal(read(bad.file).accounts.work.google.services.calendar,undefined);assert.equal(b.calls.some(c=>Array.isArray(c)&&c.at(-1)==='close'),false);
 });
 test('console adapter uses verified named controls with one editable approval and keeps Desktop pages opaque',async t=>{
-  const f=fixture(t),calls=[];let location;const deps={root:f.dir,guard:async()=>{},check:async()=>({contextId:'proved-context'}),prompt:async(t,m,o)=>{calls.push({approval:m});return {allowed:true,value:o.value};},navigate:async(a,args,url,ctx)=>{location=url;calls.push({url,ctx});},oc:async(a,args,ctx)=>{calls.push({args,ctx});return args.includes('get')?location:args.includes('eval')?'ready':{url:location,snapshot:'fake console state'};}};
+  const f=fixture(t),calls=[];let location,stage='app';const deps={root:f.dir,guard:async()=>{},check:async()=>({contextId:'proved-context'}),prompt:async(t,m,o)=>{calls.push({approval:m});return {allowed:true,value:o.value};},navigate:async(a,args,url,ctx)=>{location=url;calls.push({url,ctx});},oc:async(a,args,ctx)=>{calls.push({args,ctx});if(args.includes('click')&&args.at(-1)==='Next')stage='audience';return args.includes('get')?location:args.includes('eval')?args.at(-1)===consoleWizardStage?stage:'ready':{url:location,snapshot:'fake console state'};}};
   const state=await consoleStep(f.file,'work',f.a,{step:'api',api:'calendar-json.googleapis.com'},deps);assert.equal(state.content.trust,'untrusted');assert.equal(calls[0].ctx,'proved-context');
-  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);
+  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);location=location.replace('/auth/overview','/auth/overview/create');
   await consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps);
   assert.ok(!calls.some(c=>c.args?.includes('fill')));
-  await consoleStep(f.file,'work',f.a,{step:'consent',click:'Save'},deps);
+  await consoleStep(f.file,'work',f.a,{step:'consent',click:'Next'},deps);
   assert.ok(calls.some(c=>c.args?.includes('App name')));assert.equal(calls.filter(c=>c.approval).length,1);
   await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',click:'Accept terms'},deps),{code:'GOOGLE_CONSOLE_CONTROL'});
   await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'Password',value:'never'},deps),{code:'GOOGLE_CONSOLE_FIELD'});

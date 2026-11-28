@@ -105,8 +105,10 @@ cannot prove the active account. Security Checkup is not itself a challenge.
 
 The agent creates the initial project with `--step project --click Create` after
 opening that step. One approval window offers Project name, prefilled with
-`signin-connector-test`. The result shows Google's derived ID in the Console state;
-record that ID with `google project ACCOUNT --project ID`. Reuse an existing owned
+`signin-connector-test`. Google may return to the previous project's dashboard
+while creating the new project. Sign-in opens `/cloud-resource-manager` to find
+the new project; that dashboard's project ID is never treated as the new ID.
+Record the new project's exact ID with `google project ACCOUNT --project ID`. Reuse an existing owned
 project rather than create a second one. Project-specific steps require the
 recorded project and intended account on the page. Google may rewrite authuser to
 0, the default account just proven by the identity check; another index refuses.
@@ -118,14 +120,44 @@ several fields their labels and values follow the same order, separated by ` | `
 Approved values are saved as changeable rulings. Saved values never replace a
 fresh yes for a click. Declines and unanswered windows perform no action.
 Only named supported fields and controls are accepted; never use coordinates.
+Before an editable window opens, sign-in waits for two idle seconds, for at most
+15 seconds; if typing continues, no window opens. Linux without xprintidle shows
+the window directly. An approval within 1.5 seconds is discarded and re-asked with
+the proposal restored. Three fast answers leave the operation unapproved. Any
+edited value gets a second window with no text field, showing both values and
+buttons Use typed / Use proposed / Cancel. No field is filled until this choice.
+Cancel at either window leaves nothing approved or pending.
 
-Enable the needed API. Configure the consent screen through its named fields and
-controls. Create a Desktop client using `Create client`, `Application type`,
-`Desktop app`, `Name` and `Create`. Use `Download JSON` to capture its download
+The [Console step data](../../../google/console-steps.json) and
+[recorded UI fixtures](../../../tests/fixtures/google-console.json) describe the
+observed controls and transitions. API Enable resolves the single visible match,
+ignoring a hidden duplicate. Buttons and links are distinct supported controls.
+
+Consent starts at `/auth/overview`. Get started is a link to
+`/auth/overview/create`. That URL stays the same through all four stages:
+
+1. App Information: prepare App name and User support email, then Next. Support
+   email is chosen through its label and the exact email option.
+2. Audience: choose the External or Internal label, then Next.
+3. Contact Information: prepare Text field for emails, then Next. Sign-in enters
+   the address and presses Enter to commit the email chip before Next.
+4. Finish: the person accepts Google API Services: User Data Policy and completes
+   the agreement in the browser, then confirms `console --finish` in a pop-up.
+   Sign-in never ticks the checkbox or submits the agreement.
+
+The active stage is checked before and after approval. Create at the bottom of an
+earlier stage cannot skip the agreement. A stage-changing click waits for its
+expected successor; an unresolved transition stays pending and cannot be retried.
+
+`--step desktop` opens `/auth/clients/create` directly. Use Application type,
+Desktop app, Name and Create. The picker also offers Web application and mobile
+clients; sign-in accepts only Desktop clients. Use `Download JSON` to capture its download
 directly into an owner-only file (600), under the isolated account home; only its
 path is returned. Never read or show the JSON to the agent. The client page stays
 protected before and after creation; no state, extraction, screenshot or generic
-drive verb can expose it. Publish the audience with `Publish app` and `Confirm`.
+drive verb can expose it. Private client controls use their exact named roles
+without returning locator/page payloads. Publish app opens the Push to production?
+dialog on `/auth/audience`; Confirm commits publishing after its own approval.
 If needed, `--step iam` supports `Grant access`, `New principals`, `Role` and `Save`;
 Save permits only the proven account and Service Usage Consumer on this project.
 Every click asks independently, including the final confirmation.

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import {consoleWizardStage} from '../google/identity.mjs';
 import {promptOnScreen} from '../lib/approval.mjs';
 import {consoleStep,googleHome} from '../google/workspace.mjs';
 import {atomicJSON,read,sessionState} from '../lib/core.mjs';
@@ -13,19 +14,19 @@ function fixture(t,{newProject=false}={}) {
   f.a.google={person:'owner',expectedEmail:'owner@example.invalid',optIn:{userWords:'yes',at},services:{},...(newProject?{}:{project:'owned-project'})};
   f.a.sites.google={signInUrl:'https://myaccount.google.com/',identity:{kind:'google',url:'https://myaccount.google.com/',expected:{name:f.a.google.expectedEmail}}};
   atomicJSON(f.file,{version:1,accounts:{work:f.a},rulings:{'setup.google':{value:'yes',at},...(newProject?{}:{'project.owner':{value:'owned-project',at}})}});
-  const calls=[],prompts=[];let location;
+  const calls=[],prompts=[];let location,stage='app';
   const d={root:f.dir,guard:async()=>{},check:async()=>({contextId:'verified'}),
     navigate:async(a,args,url)=>{location=url;},
-    oc:async(a,args)=>{calls.push(args);return args.includes('get')?location:args.includes('eval')?'ready':{snapshot:'non-secret setup'};},
+    oc:async(a,args)=>{calls.push(args);if(args.includes('click')&&args.at(-1)==='Next')stage=({app:'audience',audience:'contact',contact:'finish'})[stage]||stage;return args.includes('get')?location:args.includes('eval')?args.at(-1)===consoleWizardStage?stage:'ready':{snapshot:'non-secret setup'};},
     prompt:async(title,message,o)=>{prompts.push({title,message,...o});return {allowed:true,value:o.value};},
   };
-  return {...f,d,calls,prompts,run:o=>consoleStep(f.file,'work',f.a,o,d),get location(){return location;},set location(v){location=v;}};
+  return {...f,d,calls,prompts,run:o=>consoleStep(f.file,'work',f.a,o,d),wizard:id=>{stage=id||'app';location=location.replace(/\/auth\/overview(?:\/create)?/,'/auth/overview/create');},get location(){return location;},set location(v){location=v;}};
 }
 
 test('no commit without the pop-up yes for every supported committing step',async t=>{
-  for(const [step,click]of [['project','Create'],['api','Enable'],['consent','Save'],['desktop','Create'],['desktop','Download JSON'],['production','Confirm'],['iam','Save']]) {
+  for(const [step,click]of [['project','Create'],['api','Enable'],['consent','Next'],['desktop','Create'],['desktop','Download JSON'],['production','Confirm'],['iam','Save']]) {
     const f=fixture(t,{newProject:step==='project'}),o={step,...(step==='api'?{api:'calendar-json.googleapis.com'}:{})};
-    await f.run(o);f.d.prompt=async()=>({allowed:false});
+    await f.run(o);if(step==='consent')f.wizard();f.d.prompt=async()=>({allowed:false});
     await assert.rejects(f.run({...o,click}),{code:'GOOGLE_APPROVAL_REQUIRED'});
     assert.ok(!f.calls.some(args=>args.includes('click')||args.includes('fill')));
     assert.ok(!sessionState(f.a,'google-console-work',f.dir).pendingAction);
@@ -40,9 +41,9 @@ test('project creation uses the edited name once and remembers a changeable ruli
   assert.equal(JSON.parse(read(f.file).rulings['console.work.project'].value)['Project name'],'my-approved-project');
 });
 test('staged values stay unfilled until the same editable commit window allows them',async t=>{
-  const f=fixture(t);await f.run({step:'consent'});await f.run({step:'consent',field:'App name',value:'suggestion'});
+  const f=fixture(t);await f.run({step:'consent'});f.wizard();await f.run({step:'consent',field:'App name',value:'suggestion'});
   assert.equal(f.prompts.length,0);assert.ok(!f.calls.some(args=>args.includes('fill')));
-  f.d.prompt=async()=>({allowed:true,value:'owner choice'});await f.run({step:'consent',click:'Save'});
+  f.d.prompt=async()=>({allowed:true,value:'owner choice'});await f.run({step:'consent',click:'Next'});
   assert.ok(f.calls.some(args=>args.includes('fill')&&args.at(-1)==='owner choice'));
 });
 test('approval is bound to the account, project and saved choices after the window closes',async t=>{
@@ -54,7 +55,7 @@ test('approval is bound to the account, project and saved choices after the wind
   }
 });
 test('Terms remain with the person even if a wizard calls its committing control Create',async t=>{
-  const f=fixture(t);await f.run({step:'consent'});const oc=f.d.oc;f.d.oc=(a,args)=>args.includes('eval')?'terms-required':oc(a,args);
+  const f=fixture(t);await f.run({step:'consent'});f.wizard();f.wizard('finish');const oc=f.d.oc;f.d.oc=(a,args)=>args.at(-1)===consoleWizardStage?'finish':args.includes('eval')?'terms-required':oc(a,args);
   let shown=false,leased=false;f.d.launch=async()=>{shown=true;};f.d.handoff=async()=>{leased=true;};
   const result=await f.run({step:'consent',click:'Create'});assert.match(result.gate,/legal agreement in your name/);assert.ok(shown&&leased);assert.equal(f.prompts.length,0);assert.ok(!f.calls.some(args=>args.includes('click')));
 });
@@ -62,7 +63,7 @@ test('Desktop downloads use the approved private transfer and return no client c
   const f=fixture(t);await f.run({step:'desktop'});let dest;
   f.d.download=async(file,name,a,o,d)=>{dest=o.to;fs.writeFileSync(dest,'PRIVATE-SYNTHETIC-CLIENT',{mode:0o600});await d.drive();return {discarded:'PRIVATE-SYNTHETIC-CLIENT'};};
   const result=await f.run({step:'desktop',click:'Download JSON'});
-  assert.equal(dest,path.join(googleHome(f.file,'work',f.a,f.dir),'desktop-download.json'));assert.equal(fs.statSync(dest).mode&0o777,0o600);assert.equal(result.mode,'600');assert.ok(!JSON.stringify(result).includes('PRIVATE-SYNTHETIC'));assert.ok(!f.calls.some(args=>args.includes('state')));
+  assert.equal(dest,path.join(googleHome(f.file,'work',f.a,f.dir),'desktop-download.json'));assert.equal(fs.statSync(dest).mode&0o777,0o600);assert.equal(result.mode,'600');assert.ok(!JSON.stringify(result).includes('PRIVATE-SYNTHETIC'));assert.ok(!f.calls.some(args=>args.includes('state')||args.includes('find')));
 });
 test('IAM approval grants only the proven principal and Service Usage Consumer',async t=>{
   const f=fixture(t);await f.run({step:'iam'});await f.run({step:'iam',field:'Role',value:'Owner'});
@@ -92,10 +93,10 @@ import fs from 'node:fs';import {execFileSync} from 'node:child_process';if(proc
 });
 
 test('a consent commit offers all prepared values in one window and selects the approved support email',async t=>{
-  const f=fixture(t);await f.run({step:'consent'});
+  const f=fixture(t);await f.run({step:'consent'});f.wizard();
   await f.run({step:'consent',field:'App name',value:'app suggestion'});await f.run({step:'consent',field:'User support email',value:'owner@example.invalid'});
   f.d.prompt=async(title,message,o)=>{f.prompts.push({message,...o});return {allowed:true,value:'edited app | owner@example.invalid'};};
-  await f.run({step:'consent',click:'Save'});assert.equal(f.prompts.length,1);assert.equal(f.prompts[0].value,'app suggestion | owner@example.invalid');
+  await f.run({step:'consent',click:'Next'});assert.equal(f.prompts.length,1);assert.equal(f.prompts[0].value,'app suggestion | owner@example.invalid');
   assert.ok(f.calls.some(args=>args.includes('fill')&&args.at(-1)==='edited app'));assert.ok(f.calls.some(args=>args.includes('option')&&args.at(-1)==='owner@example.invalid'));
 });
 test('a control with a hidden copy is clicked at its one visible match; several visible matches click nothing',async t=>{
@@ -111,4 +112,15 @@ test('a button-like control built as a link is found and clicked at its one visi
   f.d.oc=async(a,args)=>{if(args.includes('find')){if(args.includes('link'))return {entries:[{ref:12,visible:true}]};const e=new Error('none');e.code='semantic_not_found';throw e;}return oc(a,args);};
   await f.run({step:'api',api:'calendar-json.googleapis.com',click:'Enable'});
   assert.ok(f.calls.some(args=>args.at(-2)==='click'&&args.at(-1)==='12'));
+});
+
+test('the observed project-create redirect looks up the new project instead of reporting the previous project ID',async t=>{
+  const f=fixture(t,{newProject:true});await f.run({step:'project'});const oc=f.d.oc;
+  f.d.oc=async(a,args)=>{if(args.includes('click')){const u=new URL(f.location);u.pathname='/home/dashboard';u.searchParams.set('project','previous-project');f.location=u.href;}return oc(a,args);};
+  const result=await f.run({step:'project',click:'Create'});assert.equal(new URL(result.url).pathname,'/cloud-resource-manager');assert.equal(new URL(result.url).searchParams.has('project'),false);assert.equal(result.projectCreation,'requested');assert.equal(result.content.trust,'untrusted');
+});
+test('cancelling the edited-value choice leaves the staged Console action uncommitted',async t=>{
+  const f=fixture(t);await f.run({step:'consent'});f.wizard();await f.run({step:'consent',field:'App name',value:'proposal'});let time=0,dialogs=0;
+  f.d.prompt=(title,message,o)=>promptOnScreen(title,message,{...o,platform:'darwin',env:{},clock:{now:()=>time,sleep:async ms=>{time+=ms;}},execute:async(bin)=>{if(bin==='ioreg')return {stdout:'"HIDIdleTime" = 2000000000'};dialogs++;time+=1600;if(dialogs===1)return {stdout:'allowed\nstray typing\n'};throw {stderr:'User canceled (-128)'};}});
+  await assert.rejects(f.run({step:'consent',click:'Next'}),{code:'GOOGLE_APPROVAL_REQUIRED'});assert.equal(dialogs,2);assert.ok(!f.calls.some(a=>a.includes('fill')||a.includes('click')));assert.ok(!sessionState(f.a,'google-console-work',f.dir).pendingAction);
 });
