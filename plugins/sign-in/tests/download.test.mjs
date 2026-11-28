@@ -31,3 +31,28 @@ test('download clicks through drive, saves into a private folder for that click 
   assert.deepEqual(result.keys,['client_id','client_secret']);assert.equal(JSON.stringify(result).includes('SYNTHETIC-SECRET'),false);
   assert.equal(fs.statSync(dest).mode&0o777,0o600);assert.deepEqual(fs.readdirSync(path.join(root,'private-downloads')),[]);
 });
+test('exclusive output preserves existing files, symlinks and concurrent winners',async t=>{
+  const dir=temp(t),file=path.join(dir,'file'),link=path.join(dir,'link');
+  fs.writeFileSync(file,'original');fs.symlinkSync(file,link);
+  await assert.rejects(place(file,Buffer.from('new')),{code:'OUTPUT_EXISTS'});
+  await assert.rejects(place(link,Buffer.from('new')),{code:'OUTPUT_EXISTS'});
+  assert.equal(fs.readFileSync(file,'utf8'),'original');
+  const race=path.join(dir,'race'),results=await Promise.allSettled([place(race,Buffer.from('one')),place(race,Buffer.from('two'))]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.ok(['one','two'].includes(fs.readFileSync(race,'utf8')));
+});
+test('multiple completed downloads are refused instead of taking the first',async t=>{
+  const root=temp(t),to=path.join(root,'out');
+  await assert.rejects(privateDownload('accounts','work',{bridge:{port:123}},{session:'task',click:'x',to},{root,sleep:async()=>{},timeout:1000,
+    cdp:async(port,work)=>work(async(method,p)=>{if(p?.downloadPath)for(const name of ['one','two'])fs.writeFileSync(path.join(p.downloadPath,name),'data');}),drive:async()=>{},
+  }),{code:'DOWNLOAD_AMBIGUOUS'});
+  assert.equal(fs.existsSync(to),false);
+});
+test('browser-wide download behavior is serialized and restored after each download',async t=>{
+  const root=temp(t),a={bridge:{port:124}},events=[];let active=0,max=0;
+  const deps={root,sleep:async()=>{},timeout:1000,drive:async()=>{},cdp:async(port,work)=>work(async(method,p)=>{
+    if(p.behavior==='allow'){active++;max=Math.max(max,active);events.push('allow');fs.writeFileSync(path.join(p.downloadPath,'file'),'data');await new Promise(resolve=>setImmediate(resolve));}
+    else if(p.behavior==='default'){events.push('default');active--;}
+  })};
+  await Promise.all(['a','b'].map(n=>privateDownload('accounts','work',a,{session:n,click:'x',to:path.join(root,n)},deps)));
+  assert.equal(max,1);assert.deepEqual(events,['allow','default','allow','default']);
+});

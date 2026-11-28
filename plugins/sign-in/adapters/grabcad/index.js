@@ -38,7 +38,14 @@ register({...base,name:'files',access:'write',description:'List model files; des
     const matches=model.folders.filter(f=>f.name===name);
     if(matches.length!==1)fail('FOLDER_NOT_FOUND','Choose an exact folder name from files');
     await page.evaluate(index=>document.querySelector('[data-grabcad-folder="'+index+'"]').click(),matches[0].index);
-    await page.wait({fn:'[...document.querySelectorAll(\'[ng-repeat="folder in fileTree.folder_path"] > span\')].some(e=>e.textContent.trim()==='+JSON.stringify(name)+')'});
+    await page.evaluate(async(name,previousDepth)=>{
+      for(let attempt=0;attempt<30;attempt++){
+        const path=[...document.querySelectorAll('[ng-repeat="folder in fileTree.folder_path"] > span')].map(e=>e.textContent.trim());
+        if(path.length>previousDepth&&path.at(-1)===name)return true;
+        await new Promise(resolve=>setTimeout(resolve,500));
+      }
+      throw new Error('The selected folder did not finish opening');
+    },name,(model.breadcrumbs||[]).length);
     model=await readPage(page,'model');
   }
   if(args.file){

@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { HOME, insist, privateDir, Refusal,stateLocked,tabCare,oc,read,assertReadable } from './core.mjs';
+import { HOME, insist, privateDir, Refusal,stateLocked,tabCare,read,assertReadable } from './core.mjs';
 import {pathToFileURL} from 'node:url';
+import {randomUUID} from 'node:crypto';
 
 // Runs a command with the content on its standard input; nothing it prints is returned.
 function feed(bin, args, { input, timeout = 60000 }) {
@@ -87,33 +88,35 @@ export async function privateDownload(file, name, a, o, d = {}) {
 }
 
 async function adapterDownload(file,name,a,o,d){
-  insist(o.to&&!o.session&&!o.click&&!o.pick&&!o.set&&/^[a-z][a-z0-9-]*$/.test(o.adapter),'USAGE','Use download LOGIN --adapter SITE --to FILE after files --file NAME');
+  insist(o.to&&!o.session&&!o.pick&&!o.set&&/^[a-z][a-z0-9-]*$/.test(o.adapter),'USAGE','Use download LOGIN --adapter SITE [--click TARGET] --to FILE');
   const {adapterState,shipped}=await import('./adapters.mjs'),{check,bridgeOperation}=await import('./sign-in.mjs');
   const root=d.root||HOME;
   // Identity checks precede the operation lock; download's drive call reuses that proof under the same lock.
   const proof=await (d.check||check)(file,name,a,o.site);
-  const record=read(adapterState(a,o.adapter,root)),selection=record.result?.download;
+  const state=adapterState(a,o.adapter,root),record=read(state),selection=record.result?.download;
   {
     const pinned=record.source&&shipped({source:record.source});
-    insist(pinned&&selection?.filename&&selection?.click,'DOWNLOAD_SELECTION','Run the shipped adapter files command with one exact --file first');
+    const click=o.click||selection?.click;
+    insist(click,'DOWNLOAD_SELECTION','Prepare a download with the adapter or supply --click TARGET');
     insist(record.contextId===proof.contextId,'ADAPTER_PROFILE','The adapter tab belongs to another browser run');
     const {siteAt}=await import('./accounts.mjs'),[key,s]=siteAt(a,o.site);
     insist(record.site===key&&record.origin===new URL(s.identity.url).origin,'ADAPTER_ORIGIN','The selected adapter belongs to another origin');
-    const session='adapter-'+o.adapter;assertReadable(a,session,root);
+    const session='adapter-'+randomUUID();assertReadable(a,session,root);
     insist(!fs.existsSync(o.to)&&!fs.existsSync(o.to+'.source.json'),'OUTPUT_EXISTS','Existing CAD or provenance is preserved');
     const handed=await stateLocked(bridgeOperation(a),()=>(d.care||tabCare)(a,(send,extension,bridge)=>bridge.handoffAdapter(send,extension,{from:record.session,to:session,contextId:proof.contextId,origin:record.origin})),180000);
     insist(handed?.transferred,'ADAPTER_TAB_GONE','The adapter tab is unavailable; prepare the file again');
+    fs.unlinkSync(state);
     const {drive}=await import('./sign-in.mjs');
     let provenance;
-    const result=await privateDownload(file,name,a,{session,click:selection.click,to:o.to,site:o.site},{...d,root,
+    const result=await privateDownload(file,name,a,{session,click,to:o.to,site:o.site},{...d,root,
       drive:(f,n,account,site,args)=>drive(f,n,account,site,args,{check:async()=>proof}),
       validate:async(bytes,filename)=>{
-        insist(filename===selection.filename,'DOWNLOAD_FILENAME','The browser offered another filename; no destination was written');
-        const module=await import(pathToFileURL(pinned.source).href);
-        provenance=await module.validateDownload(bytes,selection);
+        if(selection?.filename)insist(filename===selection.filename,'DOWNLOAD_FILENAME','The browser offered another filename; no destination was written');
+        if(pinned&&selection){const module=await import(pathToFileURL(pinned.source).href);provenance=await module.validateDownload(bytes,selection);}
       },
     });
     if(provenance)await place(o.to+'.source.json',Buffer.from(JSON.stringify(provenance,null,2)+'\n'),d);
+    await drive(file,name,a,o.site,['browser','--session',session,'close'],{check:async()=>proof});
     return {...result,...(provenance?{provenance}: {})};
   }
 }

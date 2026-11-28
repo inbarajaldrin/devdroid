@@ -43,6 +43,18 @@ test('without a grant, a script can read but nothing on the page changes', { ski
   assert.ok(JSON.parse(await b.run(report)).length >= 3);
   assert.equal(await b.run('document.title.length>=0 && document.querySelectorAll("input").length'), 4, 'reading still works');
 });
+test('a declared-read adapter page script cannot click or send fetch, XHR or beacon writes', {skip:!binary&&'Google Chrome not installed'},async t=>{
+  const b=await browser(t);
+  const out=JSON.parse(await b.run(runScript(`
+    document.getElementById('more').click();
+    await fetch('https://example.invalid/write',{method:'POST'}).catch(()=>{});
+    const xhr=new XMLHttpRequest();xhr.open('POST','https://example.invalid/write');try{xhr.send('data');}catch{}
+    navigator.sendBeacon('https://example.invalid/write','data');
+    return window.expanded||0;
+  `,'read')));
+  assert.equal(out.result,0);assert.ok(out.blocked.some(x=>x.includes('clicking')));
+  assert.equal(out.blocked.filter(x=>x.includes('write')).length,3);
+});
 
 test('with a grant, the page lets every action through except password and code fields, however they are attempted', { skip: !binary && 'Google Chrome not installed' }, async t => {
   const b = await browser(t); await b.run(arm('fill'));

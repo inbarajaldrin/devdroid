@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-import {HOME,ROOT,insist,read,privateDir,atomicJSON,oc,untrusted,redactSecrets,stateLocked,assertReadable,local,remote} from './core.mjs';
-import {siteAt,drivable,load} from './accounts.mjs';
+import {HOME,ROOT,insist,read,privateDir,atomicJSON,untrusted,redactSecrets,stateLocked,assertReadable,local,remote} from './core.mjs';
+import {siteAt,drivable} from './accounts.mjs';
 import {pins} from '../browser/settings.mjs';
 
 export const packageRoot=()=>path.join(HOME,'opencli/node_modules/@jackwener/opencli');
@@ -81,15 +81,15 @@ export async function runAdapter(file,name,a,site,args,{contextId,registry,execu
   // Materialize the winning lazy module before using its runtime metadata; never import a shadowed built-in.
   if(cmd._lazy){const source=cmd.source;await import(pathToFileURL(cmd._modulePath).href);cmd=commandFor(registry,args,s.identity.url);cmd={...cmd,source};}
   const {check,bridgeOperation,judge}=await import('./sign-in.mjs');
-  const proof=contextId?{contextId}:await (prove||check)(file,name,a,key);
   const {parseAdapter,withAdapterBrowser}=await import('../browser/adapter-runner.mjs');
   const kwargs=await parseAdapter(cmd,args.slice(2));
+  const proof=contextId?{contextId}:await (prove||check)(file,name,a,key);
   const work=async()=>{
-    const result=await withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge},()=>execute?execute(cmd,kwargs,proof):opencliModule('execution').then(m=>m.executeCommand(cmd,kwargs,false,{profile:proof.contextId,windowMode:'background',siteSession:'persistent',trace:'off'})));
+    const result=await withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge},()=>execute?execute(cmd,kwargs,proof):opencliModule('execution').then(m=>m.executeCommand(cmd,kwargs,false,{profile:proof.contextId,windowMode:'background',siteSession:contextId?'ephemeral':'persistent',trace:'off'})));
     // The adapter tab is held for download; the record contains no authentication material.
     const session='site:'+cmd.site;
     assertReadable(a,session,root);
-    atomicJSON(adapterState(a,cmd.site,root),{contextId:proof.contextId,session,site:key,origin:new URL(s.identity.url).origin,source:trusted?.source||null,files:trusted?.files||null,result});
+    if(!contextId)atomicJSON(adapterState(a,cmd.site,root),{contextId:proof.contextId,session,site:key,origin:new URL(s.identity.url).origin,source:trusted?.source||null,files:trusted?.files||null,result});
     return untrusted(redactSecrets(result),'opencli-adapter');
   };
   return contextId?work():stateLocked(bridgeOperation(a),work,180000);

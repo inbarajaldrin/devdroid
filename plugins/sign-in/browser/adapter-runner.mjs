@@ -1,7 +1,7 @@
 // The browser boundary is independent of adapter declarations and page-specific selectors.
 import {createRequire} from 'node:module';
 import path from 'node:path';
-import {insist,Refusal,read,redactSecrets} from '../lib/core.mjs';
+import {insist,Refusal,redactSecrets} from '../lib/core.mjs';
 import {packageRoot,opencliModule} from '../lib/adapters.mjs';
 import {load} from '../lib/accounts.mjs';
 import {expression} from './identity.mjs';
@@ -60,11 +60,13 @@ export function protectedPage(raw,{origin,mode,observe,build,blocked=[]}){
     return value.bind(new Proxy(target,{get(t,key){if(key==='evaluate'||key==='evaluateOnce')return evalGuard;return Reflect.get(t,key);}}));
   }});
 }
-export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge},work){
-  const {BrowserBridge}=await opencliModule('browser/bridge'),{buildEvaluateExpression}=await opencliModule('browser/utils');
+export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge},work,{module:moduleLoader=opencliModule,cdp=browserCDP}={}){
+  const {BrowserBridge}=await moduleLoader('browser/bridge'),{buildEvaluateExpression}=await moduleLoader('browser/utils');
   const original=BrowserBridge.prototype.connect,origin=new URL(s.identity.url).origin;
   const sessions=[],blocked=[];
-  return browserCDP(a.bridge.port,async(send,on)=>{
+  const routingKeys=['OPENCLI_CDP_ENDPOINT','OPENCLI_SITE_SLOTS'],routing=Object.fromEntries(routingKeys.map(k=>[k,process.env[k]]));
+  for(const k of routingKeys)delete process.env[k];
+  return cdp(a.bridge.port,async(send,on)=>{
     on('Fetch.requestPaused',(p,sid)=>{
       const state=sessions.find(v=>v.sid===sid);if(!state)return;
       const permissions=load(file).accounts[name]?.permissions||[];
@@ -76,8 +78,11 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
     BrowserBridge.prototype.connect=async function(opts){
       insist(opts.contextId===proof.contextId,'ADAPTER_PROFILE','Adapter selected a different browser profile');
       const raw=await original.call(this,opts);
-      // A blank page creates the adapter lease without exposing another origin before interception is armed.
-      await raw.goto('about:blank');
+      // A fixed expression acquires a blank adapter lease; OpenCLI navigation only accepts HTTP(S).
+      await raw.evaluate('true');
+      const targets=await raw.tabs();
+      insist(targets.length===1&&targets[0].page,'ADAPTER_TAB_UNKNOWN','Cannot identify the adapter lease tab');
+      raw.setActivePage(targets[0].page);
       const mode=async()=>{
         const here=await raw.evaluate('location.href');
         return cmd.access==='read'&&trusted?'read':grantedAt(load(file).accounts[name]?.permissions||[],key,here)?'fill':'read';
@@ -100,5 +105,5 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
     };
     try{const result=await work();insist(!blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a forbidden browser request');return result;}
     finally{BrowserBridge.prototype.connect=original;for(const {sid}of sessions){await send('Fetch.disable',{},sid).catch(()=>{});await send('Target.detachFromTarget',{sessionId:sid}).catch(()=>{});}}
-  },{timeout:120000});
+  },{timeout:120000}).finally(()=>{for(const k of routingKeys){if(routing[k]===undefined)delete process.env[k];else process.env[k]=routing[k];}});
 }
