@@ -73,11 +73,11 @@ test('an agent-requested grant is approved with one click in a window, and a dec
   const msg=grantMessage({name:'example',site:'example',action:'fill',resource:'example.invalid/submit/',why:'Fill your submission\nfor review'});
   assert.match(msg,/fill in and click through forms on example\.invalid\/submit\//);assert.match(msg,/asks you first/);assert.doesNotMatch(msg,/Final Submit|Delete|license/i);assert.match(msg,/Fill your submission for review/);
   const calls=[];const say=out=>async(bin,args)=>{calls.push([bin,...args]);if(out instanceof Error)throw out;return {stdout:out};};
-  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say('Allow\n')}),'allow');
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',env:{},execute:say('Allow\n')}),'allow');
   assert.equal(calls[0][0],'osascript');assert.ok(calls[0].includes('m'),'the message travels as an argument, never inside the script');
-  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say(Object.assign(new Error('x'),{stderr:'User canceled. (-128)'}))}),'no');
-  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say('timeout')}),'no-answer');
-  assert.equal(await approveOnScreen('t','m',{platform:'darwin',execute:say("Don't allow\n")}),'no');
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',env:{},execute:say(Object.assign(new Error('x'),{stderr:'User canceled. (-128)'}))}),'no');
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',env:{},execute:say('timeout')}),'no-answer');
+  assert.equal(await approveOnScreen('t','m',{platform:'darwin',env:{},execute:say("Don't allow\n")}),'no');
   assert.ok(!/default button|cancel button/.test(calls[0][2]),'only a click answers; Return and Escape do nothing');
   await assert.rejects(approveOnScreen('t','m',{platform:'linux',env:{}}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
 });

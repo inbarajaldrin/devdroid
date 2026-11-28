@@ -16,9 +16,9 @@ end run`;
 // Whether a window can be shown here. SIGN_IN_NO_WINDOW only ever turns windows off (tests, shared hosts);
 // nothing can answer one on the person's behalf.
 export function canAskOnScreen({ platform = process.platform, env = process.env } = {}) {
-  if (env.SIGN_IN_NO_WINDOW) throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'Approval windows are turned off here; the person approves in a terminal on this machine');
+  if (env.SIGN_IN_NO_WINDOW) throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'Approval windows are turned off here; use the machine with the person’s screen');
   if (platform === 'darwin' || platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) return true;
-  throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; the person approves in a terminal on it instead');
+  throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; use the machine with the person’s screen');
 }
 export async function approveOnScreen(title, message, { platform = process.platform, env = process.env, execute = run } = {}) {
   canAskOnScreen({ platform, env });
@@ -28,9 +28,9 @@ export async function approveOnScreen(title, message, { platform = process.platf
   }
   if (platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) {
     try { await execute('zenity', ['--question', '--title', title, '--text', message, '--ok-label', 'Allow', '--cancel-label', "Don't allow", '--timeout', String(WAIT_SECONDS)], { timeout: (WAIT_SECONDS + 30) * 1000 }); return 'allow'; }
-    catch (e) { if (e.code === 1) return 'no'; if (e.code === 5) return 'no-answer'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown; install zenity or approve in a terminal'); }
+    catch (e) { if (e.code === 1) return 'no'; if (e.code === 5) return 'no-answer'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown; install zenity'); }
   }
-  throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; the person approves in a terminal on it instead');
+  throw new Refusal('APPROVAL_WINDOW_UNAVAILABLE', 'This machine has no screen for an approval window; use the machine with the person’s screen');
 }
 
 // Editable facts and the permission to use them are answered in the same window.

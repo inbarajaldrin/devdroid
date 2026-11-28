@@ -26,8 +26,8 @@ const report=(scopes=[...identityScopes,scope])=>({auth_method:'oauth2',token_va
 const yes=async()=> 'yes';
 async function server(t,handler){const s=http.createServer(handler);await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{s.closeAllConnections();s.close(r);}));return `http://127.0.0.1:${s.address().port}`;}
 test('setup interview offers sites and API up front, one question at a time, without installing or granting',async()=>{
-  assert.equal((await main(['setup'])).question.key,'sites');
-  const second=await main(['setup','--sites','media,portal']);assert.equal(second.question.key,'google');assert.ok(second.question.recommendation);assert.equal(second.google,undefined);
+  assert.equal(setupInterview().question.key,'sites');await assert.rejects(main(['setup']),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
+  const second=setupInterview({sites:'media,portal'});assert.equal(second.question.key,'google');assert.ok(second.question.recommendation);assert.equal(second.google,undefined);
   assert.equal(setupInterview({sites:'none',google:'no'}).google,false);assert.equal(setupInterview({sites:'media',google:'yes'}).permissionGranted,false);
   assert.throws(()=>setupInterview({sites:'bad/value'}),{code:'SETUP_CHOICE'});
   assert.equal((await main(['google','explain'])).optIn,true);
@@ -135,26 +135,27 @@ test('adding one service requests the union once, never defaults; failed identit
   await connect(f.file,'work',f.a,{service:'tasks',api:'tasks.googleapis.com',scope:extra},deps);assert.deepEqual(calls[0].loginScopes,[...identityScopes,scope,extra]);assert.ok(read(f.file).accounts.work.google.services.tasks.connectedAt);
   const bad=fixture(t),b=connectionDeps(bad,{execute:async()=>({stdout:JSON.stringify({...report(),user:'wrong@example.invalid'})})});await assert.rejects(connect(bad.file,'work',bad.a,{service:'calendar',api:'calendar-json.googleapis.com',scope},b.deps),{code:'GOOGLE_IDENTITY_MISMATCH'});assert.equal(read(bad.file).accounts.work.google.services.calendar,undefined);assert.equal(b.calls.some(c=>Array.isArray(c)&&c.at(-1)==='close'),false);
 });
-test('console adapter uses the verified account, named elements, and stops at human publishing/secret/IAM gates',async t=>{
-  const f=fixture(t),calls=[];let location;const deps={root:f.dir,launch:async()=>{},handoff:async()=>{},guard:async()=>{},check:async()=>({contextId:'proved-context'}),navigate:async(a,args,url,ctx)=>{location=url;calls.push({url,ctx});},oc:async(a,args,ctx)=>{calls.push({args,ctx});return args.includes('get')?location:{url:location,snapshot:'fake console state'};}};
-  const state=await consoleStep(f.file,'work',f.a,{step:'api',api:'calendar-json.googleapis.com'},deps);assert.equal(state.content.trust,'untrusted');assert.equal(state.content.data.snapshot,'fake console state');assert.equal(calls[0].ctx,'proved-context');
+test('console adapter uses verified named controls with one editable approval and keeps Desktop pages opaque',async t=>{
+  const f=fixture(t),calls=[];let location;const deps={root:f.dir,guard:async()=>{},check:async()=>({contextId:'proved-context'}),prompt:async(t,m,o)=>{calls.push({approval:m});return {allowed:true,value:o.value};},navigate:async(a,args,url,ctx)=>{location=url;calls.push({url,ctx});},oc:async(a,args,ctx)=>{calls.push({args,ctx});return args.includes('get')?location:args.includes('eval')?'ready':{url:location,snapshot:'fake console state'};}};
+  const state=await consoleStep(f.file,'work',f.a,{step:'api',api:'calendar-json.googleapis.com'},deps);assert.equal(state.content.trust,'untrusted');assert.equal(calls[0].ctx,'proved-context');
   await consoleStep(f.file,'work',f.a,{step:'consent'},deps);
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);
-  await consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps);assert.ok(calls.some(c=>c.args?.includes('--name')&&c.args?.includes('App name')));
-  for(const step of ['production','iam','desktop'])await assert.rejects(consoleStep(f.file,'work',f.a,{step,click:step==='desktop'?'Download JSON':'Confirm'},deps),{code:'GOOGLE_HUMAN_GATE'});
+  await consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps);
+  assert.ok(!calls.some(c=>c.args?.includes('fill')));
+  await consoleStep(f.file,'work',f.a,{step:'consent',click:'Save'},deps);
+  assert.ok(calls.some(c=>c.args?.includes('App name')));assert.equal(calls.filter(c=>c.approval).length,1);
+  await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',click:'Accept terms'},deps),{code:'GOOGLE_CONSOLE_CONTROL'});
   await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'Password',value:'never'},deps),{code:'GOOGLE_CONSOLE_FIELD'});
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);
-  const desktop=await consoleStep(f.file,'work',f.a,{step:'desktop'},deps);assert.equal(desktop.state,undefined);
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);
-  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir);location=location.replace('sample-owned-project','another-project');await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps),{code:'GOOGLE_CONSOLE_LOCATION'});
+  const desktop=await consoleStep(f.file,'work',f.a,{step:'desktop'},deps);assert.equal(desktop.content,undefined);assert.equal(desktop.private,true);
+  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);location=location.replace('sample-owned-project','another-project');await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps),{code:'GOOGLE_CONSOLE_LOCATION'});
 });
 test('API reads go through isolated gws after identity/scope proof and cannot enter auth or helper/write commands',async t=>{
   const f=fixture(t,{connected:true}),calls=[];const deps={root:f.dir,guard:async()=>{},install:async()=>'/fake/gws',execute:async(bin,args)=>{calls.push(args);return {stdout:JSON.stringify(args[0]==='auth'?report():{items:[]})};}};
   const payload=await readGoogle(f.file,'work',f.a,'calendar',['events','list','--params','{"calendarId":"primary"}'],deps);assert.equal(payload.trust,'untrusted');assert.deepEqual(payload.data,{items:[]});assert.deepEqual(calls[0],['auth','status']);assert.equal(calls[1][0],'calendar');
   for(const args of [['auth','export'],['+send'],['events','insert'],['events','list','--upload','/secret'],['events','get','--params','{}','--debug']])assert.throws(()=>readArgs('calendar',args),{code:'GOOGLE_READ_ONLY'});
 });
-test('Google human routes refuse noninteractive CLI before touching a client or auth store',async t=>{
-  const {file}=fixture(t);for(const args of [['google','opt-in','work'],['google','project','work','--project','sample-owned-project','--client-file','/no-read'],['google','connect','work','--service','calendar','--api','calendar-json.googleapis.com','--scope',scope]])await assert.rejects(main(['--accounts',file,...args]),{code:'HUMAN_TERMINAL_REQUIRED'});
+test('Google approval routes refuse unavailable windows before touching a client or auth store',async t=>{
+  const previous=process.env.SIGN_IN_NO_WINDOW;process.env.SIGN_IN_NO_WINDOW='1';t.after(()=>{if(previous===undefined)delete process.env.SIGN_IN_NO_WINDOW;else process.env.SIGN_IN_NO_WINDOW=previous;});
+  const {file}=fixture(t);for(const args of [['google','opt-in','work'],['google','project','work','--project','sample-owned-project','--client-file','/no-read'],['google','connect','work','--service','calendar','--api','calendar-json.googleapis.com','--scope',scope]])await assert.rejects(main(['--accounts',file,...args]),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
 });
 test('opt-in takes the email from the recorded sign-in and names the person by the part before the @: no questions beyond yes',async t=>{
   const {file}=config(t),d=read(file);d.accounts.work.sites[d.accounts.work.primary].identity={kind:'google',url:'https://myaccount.google.com/',expected:{name:'First.Last@Example.invalid'}};atomicJSON(file,d);
