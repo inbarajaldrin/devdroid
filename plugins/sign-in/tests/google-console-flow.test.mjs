@@ -23,7 +23,7 @@ function fixture(t){
       if(args.includes('eval'))return args.at(-1)===consoleAgreement?{links:page.controls.flatMap(c=>c.links||[])}:args.at(-1)===consoleWizardStage?page.id:page.personOnly?'terms-required':'ready';
       if(args.includes('state'))return {snapshot:page.id};
       if(args.includes('find')){const text=args[args.indexOf('--name')+1],role=args[args.indexOf('--role')+1];return {entries:page.controls.filter(c=>args.includes('--text')?c.text===args.at(-1):c.role===role&&c.text===text)};}
-      if(args.includes('fill')){filled.push(args.at(-1));assert.ok(page.controls.some(c=>c.role==='textbox'&&c.text===args.at(-2)));return {};}
+      if(args.includes('fill')||args.includes('type')){filled.push(args.at(-1));assert.ok(page.controls.some(c=>c.role==='textbox'&&c.text===args.at(-2)));return {};}
       if(args.includes('keys')){assert.equal(page.id,'contact');assert.equal(args.at(-1),'Enter');filled.push('email-chip');return {};}
       if(args.includes('click')){
         const control=page.controls.find(c=>String(c.ref)===args.at(-1));assert.ok(control,`Unobserved control: ${args.at(-1)}`);assert.ok(!page.personOnly,'The agent must never click the agreement');

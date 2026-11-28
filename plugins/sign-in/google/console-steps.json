@@ -47,7 +47,8 @@
         "role": "label"
       },
       "Text field for emails": {
-        "commitKey": "Enter"
+        "commitKey": "Enter",
+        "typed": true
       }
     },
     "clicks": [
@@ -217,7 +218,8 @@
     ],
     "fieldControls": {
       "Text field for emails": {
-        "commitKey": "Enter"
+        "commitKey": "Enter",
+        "typed": true
       }
     },
     "clicks": [
@@ -232,6 +234,6 @@
         "role": "button"
       }
     },
-    "observed": "2026-11-28 live owner test: Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save"
+    "observed": "2026-11-28 live owner test: Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save; the email field makes a chip only from real keystrokes plus Enter (counter shows 1 / 100); a set value is ignored by Save"
   }
 }

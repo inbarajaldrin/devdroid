@@ -127,7 +127,7 @@ test('cancelling the edited-value choice leaves the staged Console action uncomm
 test('in Testing, only the proven account is added as a test user, after the pop-up yes',async t=>{
   const f=fixture(t);await f.run({step:'testusers'});
   await f.run({step:'testusers',click:'Save'});
-  assert.ok(f.calls.some(args=>args.includes('fill')&&args.at(-1)==='owner@example.invalid'),'the proven email is filled');
+  assert.ok(f.calls.some(args=>args.includes('type')&&args.at(-1)==='owner@example.invalid')&&f.calls.some(args=>args.at(-1)==='Enter'),'the proven email is typed and committed');
   const g=fixture(t);await g.run({step:'testusers'});g.d.prompt=async(title,message,o)=>({allowed:true,value:'someone@else.invalid'});
   await assert.rejects(g.run({step:'testusers',click:'Save'}),{code:'GOOGLE_TEST_USER'});
 });

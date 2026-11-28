@@ -499,7 +499,8 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
           await clickVisible(control?.role||'combobox',k==='Role'?'Select a role':k);
           await clickVisible('option',v);
         }else{
-          await d.oc(a,[...args,'fill','--role','textbox','--name',k,v],proof.contextId);
+          // A field that turns entries into chips reacts only to real keystrokes: it is typed, then committed.
+          await d.oc(a,[...args,control?.commitKey?'type':'fill','--role','textbox','--name',k,v],proof.contextId);
           if(control?.commitKey)await d.oc(a,[...args,'keys',control.commitKey],proof.contextId);
         }
       }
