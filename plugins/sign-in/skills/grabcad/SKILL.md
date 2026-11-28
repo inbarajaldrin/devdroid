@@ -1,6 +1,6 @@
 ---
-name: grabcad-draft
-description: Browse GrabCAD Community through sign-in's OpenCLI adapter and download exact CAD files with provenance.
+name: grabcad
+description: Search and browse GrabCAD Community CAD models through sign-in's GrabCAD login, inspect a model's folders and formats, and download exact files with source provenance. Use for /grabcad, GrabCAD library links, or finding community CAD such as relays, motors and mechanisms.
 ---
 
 Use the installed sign-in runtime (`~/.devdroid/browser/runtime/scripts/sign-in.mjs` below).
