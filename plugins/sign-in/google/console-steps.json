@@ -206,5 +206,32 @@
         "role": "button"
       }
     }
+  },
+  "testusers": {
+    "path": "/auth/audience",
+    "paths": [
+      "/auth/audience"
+    ],
+    "fields": [
+      "Text field for emails"
+    ],
+    "fieldControls": {
+      "Text field for emails": {
+        "commitKey": "Enter"
+      }
+    },
+    "clicks": [
+      "Add users",
+      "Save"
+    ],
+    "controls": {
+      "Add users": {
+        "role": "button"
+      },
+      "Save": {
+        "role": "button"
+      }
+    },
+    "observed": "2026-11-28 live owner test: Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save"
   }
 }

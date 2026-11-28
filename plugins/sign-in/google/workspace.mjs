@@ -230,7 +230,7 @@ export async function configureProject(file,name,a,{project,clientFile,ask},{roo
   const source=read(clientFile),client=source?.installed;
   insist(client&& !source.web && client.project_id===project && typeof client.client_id==='string' && client.client_id.endsWith('.apps.googleusercontent.com') && typeof client.client_secret==='string' && client.client_secret.length>0 && client.auth_uri==='https://accounts.google.com/o/oauth2/auth' && client.token_uri==='https://oauth2.googleapis.com/token','GOOGLE_DESKTOP_CLIENT','Download an installed (Desktop) OAuth client from the intended project');
   const production=load(file).rulings[`production.${a.google.person}`];
-  if(production?.value!==project)insist(await ask('Is this Desktop client ready with its audience published to Production? ')==='yes','GOOGLE_PROJECT_CONFIRMATION','Production must be confirmed by the person');
+  if(production?.value!==project)insist(await ask('Is this Desktop client ready, with its audience published to Production or in Testing with your account as a test user? (In Testing, Google asks you to approve the app again every 7 days.) ')==='yes','GOOGLE_PROJECT_CONFIRMATION','Production must be confirmed by the person');
   if(production?.value!==project)await remember(file,`production.${a.google.person}`,project);
   const data=load(file);for(const other of Object.values(data.accounts))if(other.google?.person===a.google.person&&other.google.project)insist(other.google.project===project,'GOOGLE_CONFLICT','Reuse the one project for this person');
   const home=googleHome(file,name,a,root),config=path.join(home,'.config/gws/client_secret.json');
@@ -393,7 +393,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
   enabled(file);
   insist(a.google,'GOOGLE_OPT_IN_REQUIRED','Explain Google API control and record the person’s opt-in first');drivable(a);
   if(!local(a.machine))return delegateGoogle(a,name,'console',['--step',step,...Object.entries({api,field,value,click:label}).filter(([,v])=>v!==undefined).flatMap(([k,v])=>['--'+k,v])],deps.delegate);
-  const rule=consoleSteps[step];insist(rule,'GOOGLE_CONSOLE_STEP','Choose project, api, consent, desktop, production or iam');
+  const rule=consoleSteps[step];insist(rule,'GOOGLE_CONSOLE_STEP','Choose project, api, consent, desktop, production, testusers or iam');
   if(step==='project'){const data=load(file);insist(!a.google.project&&!data.rulings[`project.${a.google.person}`]&&!Object.values(data.accounts).some(other=>other.google?.person===a.google.person&&other.google.project),'GOOGLE_PROJECT_EXISTS','This person already has a project; reuse it');}
   insist(!field||rule.fields.includes(field)&&consoleField(value),'GOOGLE_CONSOLE_FIELD','Only named non-credential setup fields can be prepared');
   insist(!label||rule.clicks.includes(label),'GOOGLE_CONSOLE_CONTROL','Use a supported setup control. Only the person accepts Google Terms of Service and Google OAuth consent in the browser; sign-in never clicks those.');
@@ -474,6 +474,8 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       if(step==='project'&&label==='Create')fields={'Project name':defaults['Project name']||'signin-connector-test',...fields};
       if(step==='desktop'&&label==='Create')fields={Name:defaults.Name||'sign-in Desktop',...fields};
       if(step==='iam'&&label==='Save')fields={'New principals':a.google.expectedEmail,Role:'Service Usage Consumer',...fields};
+      // In Testing, only the proven account is added as a test user.
+      if(step==='testusers'&&label==='Save')fields={'Text field for emails':a.google.expectedEmail,...fields};
       const entries=Object.entries(fields);
       insist(!entries.some(([,v])=>v.includes(' | ')),'GOOGLE_CONSOLE_FIELD','Setup values cannot contain the field separator |');
       const editable=entries.length===1?entries[0][1]:entries.length?entries.map(([,v])=>v).join(' | '):undefined;
@@ -484,6 +486,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       if(entries.length===1)fields={[entries[0][0]]:answer.value};
       else if(entries.length){const values=String(answer.value).split(' | ');insist(values.length===entries.length,'GOOGLE_CONSOLE_FIELD','Keep one value for each named setup field, separated by |');fields=Object.fromEntries(entries.map(([key],i)=>[key,values[i]]));}
       insist(fields&&typeof fields==='object'&&!Array.isArray(fields)&&Object.entries(fields).every(([k,v])=>rule.fields.includes(k)&&consoleField(v)),'GOOGLE_CONSOLE_FIELD','Only named non-credential setup fields may be used');
+      if(step==='testusers'&&label==='Save')insist(fields['Text field for emails']===a.google.expectedEmail,'GOOGLE_TEST_USER','Add only the proven account as a test user');
       if(step==='iam'&&label==='Save')insist(fields['New principals']===a.google.expectedEmail&&fields.Role==='Service Usage Consumer','GOOGLE_IAM_ROLE','Grant only Service Usage Consumer to the proven account on this project');
       const approvedLocation=await checkLocation();currentGoogle(file,name,a);
       if(stage)insist(await wizardStage(approvedLocation)===stage.id,'GOOGLE_CONSOLE_STAGE','The wizard changed while the approval window was open; nothing was committed');

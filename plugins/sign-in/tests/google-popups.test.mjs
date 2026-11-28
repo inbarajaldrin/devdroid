@@ -124,3 +124,10 @@ test('cancelling the edited-value choice leaves the staged Console action uncomm
   f.d.prompt=(title,message,o)=>promptOnScreen(title,message,{...o,platform:'darwin',env:{},clock:{now:()=>time,sleep:async ms=>{time+=ms;}},execute:async(bin)=>{if(bin==='ioreg')return {stdout:'"HIDIdleTime" = 2000000000'};dialogs++;time+=1600;if(dialogs===1)return {stdout:'allowed\nstray typing\n'};throw {stderr:'User canceled (-128)'};}});
   await assert.rejects(f.run({step:'consent',click:'Next'}),{code:'GOOGLE_APPROVAL_REQUIRED'});assert.equal(dialogs,2);assert.ok(!f.calls.some(a=>a.includes('fill')||a.includes('click')));assert.ok(!sessionState(f.a,'google-console-work',f.dir).pendingAction);
 });
+test('in Testing, only the proven account is added as a test user, after the pop-up yes',async t=>{
+  const f=fixture(t);await f.run({step:'testusers'});
+  await f.run({step:'testusers',click:'Save'});
+  assert.ok(f.calls.some(args=>args.includes('fill')&&args.at(-1)==='owner@example.invalid'),'the proven email is filled');
+  const g=fixture(t);await g.run({step:'testusers'});g.d.prompt=async(title,message,o)=>({allowed:true,value:'someone@else.invalid'});
+  await assert.rejects(g.run({step:'testusers',click:'Save'}),{code:'GOOGLE_TEST_USER'});
+});
