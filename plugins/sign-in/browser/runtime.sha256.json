@@ -41,7 +41,7 @@
   "lib/cookies.mjs": "0001aba0a7a9570855e6cb424fc12d22b2b0f81b2cd4ed9317844ce1dd0eef9f",
   "lib/core.mjs": "c3f04045939174eac524f39dd5b49e1d543ded8d92a729381f102758b0308f03",
   "lib/daemon.mjs": "ff0938b4dc76c041e682e1cd9afda422c383a04b36dd6ec3258cceefa8e30006",
-  "lib/download.mjs": "31acd57e59bbf0bd6441f2a323bbcb9d2b17a96a25ec1d27b5221fb1b151fc1b",
+  "lib/download.mjs": "df86dc999f7317080005a6a51fba910c2ad4601377fd4ea7d76d8f2f0ef63498",
   "lib/export-cookies.mjs": "7717395748dc73fe7e19f2b05bd1f18f983e77798e7df58573211d413e446856",
   "lib/human-lease.mjs": "0ff21df24ef71ad2489e7ac357bbcb001d2061e59a2b49d25e54e654221b070b",
   "lib/identity-facts.mjs": "c5b16c91e9e3d18f8b2f72f631c16c638b5899d8766b3b63084e9a119e64455c",

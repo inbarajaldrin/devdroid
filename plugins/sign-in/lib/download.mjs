@@ -55,14 +55,24 @@ export async function place(to, content, { execute = feed,replace=false } = {}) 
   return { path: file };
 }
 
-// Waits for one finished file in dir (Chrome writes .crdownload until done).
-async function arrival(dir, timeout = 60000, sleep = ms => new Promise(r => setTimeout(r, ms))) {
-  for (const end = Date.now() + timeout; Date.now() < end; await sleep(500)) {
-    const done = fs.readdirSync(dir).filter(n => !n.endsWith('.crdownload') && !n.startsWith('.'));
-    insist(done.length<=1,'DOWNLOAD_AMBIGUOUS','The click offered multiple files; no destination was written');
-    if (done.length===1&&!fs.readdirSync(dir).some(n=>n.endsWith('.crdownload'))) return path.join(dir, done[0]);
-  }
-  insist(false, 'DOWNLOAD_TIMEOUT', 'The page offered no download within a minute of the click');
+// Completion belongs to a native download GUID from the selected frame, never the first file on disk.
+export function downloadEvents(on,dir,{frameId,timeout=60000,retain=()=>{}}){
+  let selected,resolve,reject,failure;
+  const completed=new Promise((yes,no)=>{resolve=yes;reject=no;});completed.catch(()=>{});
+  const fail=error=>{failure=error;reject(error);};
+  const timer=setTimeout(()=>fail(new Refusal('DOWNLOAD_TIMEOUT','No completed download was observed; inspect before retrying')),timeout);
+  on('Browser.downloadWillBegin',p=>{
+    if(p.frameId!==frameId){retain();fail(new Refusal('DOWNLOAD_UNRELATED',`Another tab downloaded during capture; files retained in ${dir}`));return;}
+    if(selected){retain();fail(new Refusal('DOWNLOAD_AMBIGUOUS',`The click offered multiple files; files retained in ${dir}`));return;}
+    if(!/^[a-zA-Z0-9_-]{1,128}$/.test(p.guid)||!p.suggestedFilename||typeof p.suggestedFilename!=='string'||/[\\/]/.test(p.suggestedFilename)||['.','..'].includes(p.suggestedFilename)){fail(new Refusal('DOWNLOAD_FILENAME','The browser offered an unsafe filename'));return;}
+    selected={guid:p.guid,name:p.suggestedFilename,path:path.join(dir,p.guid)};
+  });
+  on('Browser.downloadProgress',p=>{
+    if(p.guid!==selected?.guid)return;
+    if(p.state==='completed')resolve(selected);
+    if(p.state==='canceled')fail(new Refusal('DOWNLOAD_CANCELED','Chrome canceled the download; inspect before retrying'));
+  });
+  return {completed,get failure(){return failure;},close:()=>clearTimeout(timer)};
 }
 
 export async function privateDownload(file, name, a, o, d = {}) {
@@ -71,20 +81,35 @@ export async function privateDownload(file, name, a, o, d = {}) {
   const deps = { cdp: (await import('../browser/opencli-bridge.mjs')).browserCDP, drive: (await import('./sign-in.mjs')).drive, root: HOME, ...d };
   const base = path.join(deps.root, 'private-downloads'); privateDir(base);
   const dir = fs.mkdtempSync(path.join(base, 'take-')); fs.chmodSync(dir, 0o700);
+  let retain=false;
   try {
-    const saved = await stateLocked(path.join(deps.root,'download-locks',String(a.bridge.port)),()=>deps.cdp(a.bridge.port, async send => {
-      await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+    const saved = await stateLocked(path.join(os.tmpdir(),'devdroid-sign-in',`download-${a.bridge.port}`),()=>deps.cdp(a.bridge.port, async (send,on) => {
+      let attached;
+      let frameId=deps.frameId;
+      if(!frameId){
+        const target=await (deps.care||tabCare)(a,(control,extension,bridge)=>bridge.sessionTarget(control,extension,o.session));
+        insist(target?.found,'DOWNLOAD_TAB_UNKNOWN','The download task has no browser tab');
+        attached=(await send('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
+        frameId=(await send('Page.getFrameTree',{},attached)).frameTree.frame.id;
+      }
+      const events=downloadEvents(on,dir,{frameId,timeout:deps.timeout,retain:()=>{retain=true;}});
       try {
+        await send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: dir,eventsEnabled:true });
         await deps.drive(file, name, a, o.site, ['browser', '--session', o.session, 'click', o.click]);
-        return await arrival(dir, deps.timeout, deps.sleep);
-      } finally { await send('Browser.setDownloadBehavior', { behavior: 'default' }).catch(() => {}); }
+        return await events.completed;
+      } finally {
+        events.close();
+        try{await send('Browser.setDownloadBehavior', { behavior: 'default',eventsEnabled:false });}catch{throw new Refusal('DOWNLOAD_RESTORE_FAILED','Chrome did not confirm restoring its download setting; inspect before another download');}
+        finally{if(attached)await send('Target.detachFromTarget',{sessionId:attached}).catch(()=>{});}
+        if(events.failure)throw events.failure;
+      }
     }, { timeout: 120000 }),180000);
-    const bytes=fs.readFileSync(saved);
-    if(deps.validate)await deps.validate(bytes,path.basename(saved));
+    const bytes=fs.readFileSync(saved.path);
+    if(deps.validate)await deps.validate(bytes,saved.name);
     const { content, keys } = shape(bytes, o);
     const where = await place(o.to, content, {...deps,replace:false});
-    return { account: name, saved: where, bytes: content.length, mode: '600', ...(keys ? { keys } : { file: path.basename(saved) }) };
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    return { account: name, saved: where, bytes: content.length, mode: '600', ...(keys ? { keys } : { file: saved.name }) };
+  } finally { if(!retain)fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
 async function adapterDownload(file,name,a,o,d){
@@ -108,16 +133,17 @@ async function adapterDownload(file,name,a,o,d){
     insist(handed?.transferred,'ADAPTER_TAB_GONE','The adapter tab is unavailable; prepare the file again');
     fs.unlinkSync(state);
     const {drive}=await import('./sign-in.mjs');
+    const driveNow=d.drive||((f,n,account,site,args)=>drive(f,n,account,site,args,{check:async()=>proof}));
     let provenance;
     const result=await privateDownload(file,name,a,{session,click,to:o.to,site:o.site},{...d,root,
-      drive:(f,n,account,site,args)=>drive(f,n,account,site,args,{check:async()=>proof}),
+      drive:driveNow,
       validate:async(bytes,filename)=>{
         if(selection?.filename)insist(filename===selection.filename,'DOWNLOAD_FILENAME','The browser offered another filename; no destination was written');
         if(pinned&&selection){const module=await import(pathToFileURL(pinned.source).href);provenance=await module.validateDownload(bytes,selection);}
       },
     });
     if(provenance)await place(o.to+'.source.json',Buffer.from(JSON.stringify(provenance,null,2)+'\n'),d);
-    await drive(file,name,a,o.site,['browser','--session',session,'close'],{check:async()=>proof});
+    await driveNow(file,name,a,o.site,['browser','--session',session,'close']);
     return {...result,...(provenance?{provenance}: {})};
   }
 }
