@@ -346,3 +346,10 @@ test('drive: a page that does not show the account label is allowed only when th
   await assert.rejects(run(async()=>false,2),{code:'MARKER_NOT_ON_PAGE'});
   const ok=await run(async()=>true,3);assert.equal(ok.trust,'untrusted');
 });
+test('closing a task runs the close alone: no page check, so a task that never opened leaves no held tab behind',async t=>{
+  const f=await fixture(t);const calls=[];
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return 'about:blank';return {};};
+  const result=await drive(f.file,'work',f.a,'music',['browser','--session','never-opened','close'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute,care:async()=>null});
+  assert.deepEqual(calls,[['browser','--session','never-opened','--window','background','close']]);
+  assert.equal(result.trust,'untrusted');
+});

@@ -389,6 +389,9 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
   }else proof=await prove(file,name,a,key);
   return stateLocked(bridgeOperation(a),async()=>{
     const session=command[command.indexOf('--session')+1],task=['browser','--session',session,'--window',command[command.indexOf('--window')+1]],opening=command[5]==='open';
+    // Closing reads nothing and changes nothing on the site, so it needs no page check. Asking a task with no page
+    // where it is would make one (a blank tab held by that task) and then refuse, leaving the tab held for good.
+    if(command[5]==='close'){await execute(a,command,proof.contextId);return untrusted({closed:true},'browser-navigation');}
     const location=raw=>{let url;try{url=new URL(raw);}catch{}
     insist(url,'PAGE_LOCATION_UNKNOWN','Cannot establish the task page location; no content was read');
     insist(url.protocol==='https:'||url.href==='about:blank','PAGE_LOCATION_UNKNOWN','Unsupported page location; no content was read');

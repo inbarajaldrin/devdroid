@@ -183,6 +183,23 @@ const SPARE_TAB = `(async () => {
   await chrome.tabs.create({ windowId, url: 'about:blank', active: false });
   return { spare: true, created: true };
 })()`;
+// After a task closes, blank tabs no task holds are surplus: the tool opens its own tab even when a spare waits.
+// One spare stays in the agents' window; the others close, and so does a window left with nothing else. A tab a task
+// or the person's sign-in holds is never touched, nor any tab showing a page.
+const PRUNE_BLANK = `(async () => {
+  const key = 'opencli_target_lease_registry_v2', registry = (await chrome.storage.session.get(key))[key] || {};
+  const leased = new Set(Object.values(registry.leases || {}).map(l => l && l.preferredTabId).filter(n => typeof n === 'number'));
+  const home = registry.ownedContainers && registry.ownedContainers.interactive && registry.ownedContainers.interactive.windowId;
+  const blank = t => (!t.url || t.url === 'about:blank') && (!t.pendingUrl || t.pendingUrl === 'about:blank');
+  const tabs = (await chrome.tabs.query({})).filter(t => blank(t) && !leased.has(t.id));
+  const keep = tabs.find(t => t.windowId === home) || tabs[0];
+  const surplus = tabs.filter(t => t !== keep);
+  if (surplus.length) await chrome.tabs.remove(surplus.map(t => t.id));
+  return { closed: surplus.length };
+})()`;
+export async function pruneBlank(send, extensionPath) {
+  return (await inWorker(send, extensionPath, PRUNE_BLANK, 'Cannot tidy blank tabs')) || { closed: 0 };
+}
 export async function spareTab(send, extensionPath) {
   return (await inWorker(send, extensionPath, SPARE_TAB, 'Cannot prepare a background tab')) || { spare: false };
 }

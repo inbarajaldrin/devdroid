@@ -169,6 +169,8 @@ export async function ocPrivate(account, args, contextId) {
     // A command may carry a stop signal (a dialog it opened holds it): stopping ends this process, not the page.
     const options={...(op==='close'?{env:{...process.env,OPENCLI_CLOSE_OWNED_TAB:'1'}}:{}),...(args.signal?{signal:args.signal}:{})};
     const result=json((await run(opencli(), ['--profile', contextId, ...args],options)).stdout);
+    // Closing a task leaves no blank tabs behind but one spare.
+    if(i>=0&&op==='close')await tabCare(account,(send,extension,bridge)=>bridge.pruneBlank(send,extension));
     if(!sensitive)return result;
     if(opaque)return {controlled:true};
     if(fixed){insist(tail[0]==='true'?result===true:['pending','admin_policy_enforced','org_internal'].includes(result),'PRIVATE_CONTROL_FAILED','Private status was not recognized');return result;}

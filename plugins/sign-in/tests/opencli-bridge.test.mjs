@@ -160,3 +160,20 @@ test('a previous extension version from sign-in\'s own folder is retired when th
   assert.equal(await ensureExtension(send, now), 'new');
   assert.deepEqual(calls.filter(([m]) => m === 'Extensions.uninstall').map(([, p]) => p.id), ['old'], 'only sign-in\'s own older version, never another extension');
 });
+test('after a task closes, surplus blank tabs close: one spare stays, held tabs and pages are never touched', async () => {
+  let expression;
+  const send = async (method, params) => {
+    if (method === 'Extensions.getExtensions') return { extensions: [{ id: 'x', path: '/e', enabled: true }] };
+    if (method === 'Target.getTargets') return { targetInfos: [{ type: 'service_worker', targetId: 'w', url: 'chrome-extension://x/dist/background.js' }] };
+    if (method === 'Target.attachToTarget') return { sessionId: 's' };
+    if (method === 'Runtime.evaluate') { expression = params.expression; return { result: { value: { closed: 0 } } }; }
+    return {};
+  };
+  await (await import('../browser/opencli-bridge.mjs')).pruneBlank(send, '/e');
+  const tabs = [{ id: 1, windowId: 10, url: 'about:blank' }, { id: 2, windowId: 20, url: 'about:blank' }, { id: 3, windowId: 20, url: 'about:blank' }, { id: 4, windowId: 20, url: 'about:blank' }, { id: 5, windowId: 20, url: 'https://example.test/' }];
+  let removed = [];
+  const chrome = { storage: { session: { get: async () => ({ opencli_target_lease_registry_v2: { ownedContainers: { interactive: { windowId: 20 } }, leases: { a: { preferredTabId: 4 } } } }) } },
+    tabs: { query: async () => tabs, remove: async ids => { removed = ids; } } };
+  const result = await vm.runInNewContext(expression, { chrome });
+  assert.deepEqual(removed.sort(), [1, 3]); assert.equal(result.closed, 2);
+});
