@@ -234,6 +234,6 @@
         "role": "button"
       }
     },
-    "observed": "2026-11-28 live owner test: Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save; the email field makes a chip only from real keystrokes plus Enter (counter shows 1 / 100); a set value is ignored by Save"
+    "observed": "2026-11-28 live owner test: Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save; the email field makes a chip only from real keystrokes plus Enter (counter shows 1 / 100); a set value is ignored by Save; Google may refuse an account with an 'Ineligible accounts not added' dialog (not eligible as a test user): Save reports success but nothing is added"
   }
 }
