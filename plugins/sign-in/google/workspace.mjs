@@ -428,6 +428,15 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     if(!label&&!field)await d.navigate(a,args,url.href,proof.contextId,d.oc);
     // The identity check proves the default account; Google may rewrite its email to index 0.
     const sameAccount=au=>au===a.google.expectedEmail||au==='0';
+    // Pages keep hidden copies of controls (one per screen size): the click goes to the one visible match, and with
+    // none or several visible nothing is clicked.
+    const clickVisible=async(role,name)=>{
+      const found=await d.oc(a,[...args,'find','--role',role,'--name',name],proof.contextId),entries=found?.entries??found?.data?.entries;
+      if(!Array.isArray(entries))return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
+      const visible=entries.filter(e=>e?.visible&&Number.isInteger(e.ref));
+      insist(visible.length===1,'GOOGLE_CONSOLE_AMBIGUOUS',`Expected one visible "${name}" control, found ${visible.length}; nothing was clicked`);
+      return d.oc(a,[...args,'click',String(visible[0].ref)],proof.contextId);
+    };
     const checkLocation=async()=>{
       const raw=await d.oc(a,[...args,'get','url'],proof.contextId);let current;try{current=new URL(raw);}catch{}
       const knownPath=current?.pathname===url.pathname||step==='desktop'&&current?.pathname===url.pathname+'/create'||step==='api'&&current?.pathname===`/apis/api/${api}/overview`;
@@ -473,18 +482,18 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       setSessionState(a,session,{pendingAction:{step,kind:'click',label},prepared:null},d.root);
       for(const [k,v]of Object.entries(fields)){
         if(k==='User support email'||k==='Role'){
-          await d.oc(a,[...args,'click','--role','combobox','--name',k==='Role'?'Select a role':k],proof.contextId);
-          await d.oc(a,[...args,'click','--role','option','--name',v],proof.contextId);
+          await clickVisible('combobox',k==='Role'?'Select a role':k);
+          await clickVisible('option',v);
         }else await d.oc(a,[...args,'fill','--role','textbox','--name',k,v],proof.contextId);
       }
       const role=({'External':'radio','Internal':'radio','Application type':'combobox','Desktop app':'option'}[label]||'button');
       if(step==='desktop'&&label==='Download JSON'){
         const to=path.join(googleHome(file,name,a,d.root),'desktop-download.json');
-        await d.download(file,name,a,{session,click:label,to},{root:d.root,drive:()=>d.oc(a,[...args,'click','--role',role,'--name',label],proof.contextId)});
+        await d.download(file,name,a,{session,click:label,to},{root:d.root,drive:()=>clickVisible(role,label)});
         await checkLocation();setSessionState(a,session,{pendingAction:null},d.root);
         return {step,clientFile:to,mode:'600',secretsPrinted:false};
       }
-      await d.oc(a,[...args,'click','--role',role,'--name',label],proof.contextId);
+      await clickVisible(role,label);
     }
     if(label||field){try{await checkLocation();}catch(e){e.detail={actionAttempted:true,retry:false,unverified:true,needsHuman:true};throw e;}}
     setSessionState(a,session,{sensitive:step==='desktop',pendingAction:null},d.root);

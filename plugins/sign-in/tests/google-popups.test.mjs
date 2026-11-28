@@ -98,3 +98,11 @@ test('a consent commit offers all prepared values in one window and selects the 
   await f.run({step:'consent',click:'Save'});assert.equal(f.prompts.length,1);assert.equal(f.prompts[0].value,'app suggestion | owner@example.invalid');
   assert.ok(f.calls.some(args=>args.includes('fill')&&args.at(-1)==='edited app'));assert.ok(f.calls.some(args=>args.includes('option')&&args.at(-1)==='owner@example.invalid'));
 });
+test('a control with a hidden copy is clicked at its one visible match; several visible matches click nothing',async t=>{
+  for(const [entries,expect]of [[[{ref:7,visible:false},{ref:9,visible:true}],'9'],[[{ref:7,visible:true},{ref:9,visible:true}],null]]){
+    const f=fixture(t);await f.run({step:'api',api:'calendar-json.googleapis.com'});const oc=f.d.oc;
+    f.d.oc=async(a,args)=>args.includes('find')?{entries}:oc(a,args);
+    if(expect){await f.run({step:'api',api:'calendar-json.googleapis.com',click:'Enable'});assert.ok(f.calls.some(args=>args.at(-2)==='click'&&args.at(-1)===expect),'clicks the visible one by its ref');}
+    else{await assert.rejects(f.run({step:'api',api:'calendar-json.googleapis.com',click:'Enable'}),{code:'GOOGLE_CONSOLE_AMBIGUOUS'});assert.ok(!f.calls.some(args=>args.includes('click')));}
+  }
+});
