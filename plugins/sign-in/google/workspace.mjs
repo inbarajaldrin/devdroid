@@ -433,7 +433,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     const clickVisible=async(role,name)=>{
       // A control that acts like a button may be built as a link; both count, and still only one may be visible.
       const roles=role==='button'?['button','link']:[role],lists=[];
-      for(const r of roles){const found=await d.oc(a,[...args,'find','--role',r,'--name',name],proof.contextId);lists.push(found?.entries??found?.data?.entries);}
+      for(const r of roles){let found;try{found=await d.oc(a,[...args,'find','--role',r,'--name',name],proof.contextId);}catch(e){if(e.code!=='semantic_not_found')throw e;found={entries:[]};}lists.push(found?.entries??found?.data?.entries);}
       if(!lists.some(Array.isArray))return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
       const visible=lists.filter(Array.isArray).flat().filter(e=>e?.visible&&Number.isInteger(e.ref));
       insist(visible.length===1,'GOOGLE_CONSOLE_AMBIGUOUS',`Expected one visible "${name}" control, found ${visible.length}; nothing was clicked`);

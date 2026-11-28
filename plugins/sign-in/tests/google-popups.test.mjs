@@ -108,7 +108,7 @@ test('a control with a hidden copy is clicked at its one visible match; several 
 });
 test('a button-like control built as a link is found and clicked at its one visible match',async t=>{
   const f=fixture(t);await f.run({step:'api',api:'calendar-json.googleapis.com'});const oc=f.d.oc;
-  f.d.oc=async(a,args)=>args.includes('find')?{entries:args.includes('link')?[{ref:12,visible:true}]:[]}:oc(a,args);
+  f.d.oc=async(a,args)=>{if(args.includes('find')){if(args.includes('link'))return {entries:[{ref:12,visible:true}]};const e=new Error('none');e.code='semantic_not_found';throw e;}return oc(a,args);};
   await f.run({step:'api',api:'calendar-json.googleapis.com',click:'Enable'});
   assert.ok(f.calls.some(args=>args.at(-2)==='click'&&args.at(-1)==='12'));
 });
