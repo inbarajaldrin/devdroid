@@ -138,3 +138,23 @@ test('GrabCAD files descends exact nested folder names and only prepares an exac
   levels[2].files.push({index:2,name:'part.step'});
   await assert.rejects(cmd.func(page,{model:'part',folder:'["Parent","Child"]',file:'part.step'}),{code:'FILE_NOT_FOUND'});
 });
+test('GrabCAD recognizes only the observed POST search payload for the current query and page',async()=>{
+  const adapter=await fixture(),args={query:'relay',page:1},body={sort:'recent',time:'all_time',query:'relay',page:'1',per_page:'24'};
+  const request={method:'POST',url:'https://grabcad.com/community/api/v1/models',postData:new URLSearchParams(body).toString()};
+  assert.equal(adapter.readRequest('search',args,request),true);
+  assert.equal(adapter.readRequest('files',args,request),false);
+  for(const delta of [{query:'other'},{page:'2'},{per_page:'0'},{per_page:'101'},{title:'create model'}])assert.equal(adapter.readRequest('search',args,{...request,postData:JSON.stringify({...body,...delta})}),false);
+  assert.equal(adapter.readRequest('search',args,{...request,url:'https://other.invalid/community/api/v1/models'}),false);
+  assert.equal(requestAllowed({resourceType:'XHR',request},'https://grabcad.com',true,'main',r=>adapter.readRequest('search',args,r)),true);
+});
+test('user adapter tab controls follow drive origin and upload grants without a shipped-code gate',async()=>{
+  let url='https://portal.example.invalid/',created=0,uploaded=0;
+  const raw={evaluate:async code=>code==='location.href'?url:true,goto:async()=>{},newTab:async next=>{url=next;created++;return 'tab';},setActivePage:()=>{},selectTab:async()=>{},setFileInput:async()=>uploaded++};
+  const options={origin:'https://portal.example.invalid',mode:async()=>'read',observe:async()=>{},build:x=>x,userCode:true};
+  const page=protectedPage(raw,options);
+  assert.equal(await page.newTab('https://portal.example.invalid/other'),'tab');assert.equal(created,1);
+  await assert.rejects(page.newTab('https://other.invalid/'),{code:'ADAPTER_ORIGIN'});
+  await assert.rejects(page.setFileInput(['part.step']),{code:'GRANT_REQUIRED'});
+  await protectedPage(raw,{...options,permission:async action=>action==='upload'}).setFileInput(['part.step']);
+  assert.equal(uploaded,1);
+});

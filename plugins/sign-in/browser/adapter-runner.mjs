@@ -30,11 +30,11 @@ export function grantedAt(permissions,key,url,action='fill'){
   const u=new URL(url),place=u.host+u.pathname;
   return permissions.some(p=>!p.via&&p.site===key&&p.action===action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>u.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
 }
-export function requestAllowed(p,origin,readOnly,mainFrameId){
+export function requestAllowed(p,origin,readOnly,mainFrameId,readRequest=()=>false){
   if(p.resourceType==='Document'&&(!mainFrameId||p.frameId===mainFrameId)){try{if(new URL(p.request.url).origin!==origin)return false;}catch{return false;}}
-  return !readOnly||['GET','HEAD','OPTIONS'].includes(p.request.method.toUpperCase());
+  return !readOnly||['GET','HEAD','OPTIONS'].includes(p.request.method.toUpperCase())||new URL(p.request.url).origin===origin&&readRequest(p.request)===true;
 }
-export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate=raw.evaluate.bind(raw)}){
+export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate=raw.evaluate.bind(raw),userCode=false,permission=async()=>false}){
   const goto=raw.goto.bind(raw);
   const location=async()=>onOrigin(await evaluate('location.href'),origin);
   const evalGuard=async(input,...args)=>{
@@ -49,6 +49,19 @@ export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate
   return new Proxy(raw,{get(target,k){
     if(k==='evaluate'||k==='evaluateOnce')return evalGuard;
     if(k==='goto')return async(url,options)=>{onOrigin(url,origin);await goto(url,options);await location();await observe(evaluate);insist(!blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a forbidden browser request');};
+    if(userCode&&k==='newTab')return async(url=origin)=>{onOrigin(url,origin);const id=await raw.newTab(url);raw.setActivePage(id);await location();await observe(evaluate);return id;};
+    if(userCode&&(k==='selectTab'||k==='setActivePage'))return async id=>{await raw.selectTab(id);await location();await observe(evaluate);};
+    if(userCode&&k==='closeTab')return raw.closeTab.bind(raw);
+    if(userCode&&k==='setFileInput')return async(...args)=>{const here=await location();insist(await permission('upload',here.href),'GRANT_REQUIRED','Upload needs the person’s standing grant for this part of the site');return raw.setFileInput(...args);};
+    if(userCode&&k==='evaluateInFrame')return async(code,index)=>{
+      const frames=await raw.frames(),frame=frames.find(f=>f.index===index);
+      onOrigin(frame?.url,origin);
+      const read=js=>raw.evaluateInFrame(js,index);await observe(read);
+      const result=JSON.parse(await read(runScript('return await ('+build(code,[])+');',await mode(frame.url))));
+      onOrigin(await read('location.href'),origin);await observe(read);
+      insist(!result.blocked.length,'ADAPTER_BOUNDARY','Frame script attempted an action outside its grants');
+      insist(!result.error,'ADAPTER_EVALUATION','Adapter frame evaluation failed');return result.result;
+    };
     if(['getCookies','cdp','evaluateInFrame','newTab','setActivePage','selectTab','closeTab','setFileInput'].includes(k))return ()=>{throw new Refusal('ADAPTER_BOUNDARY','Use drive for browser control outside the adapter page');};
     const value=Reflect.get(target,k);
     if(typeof value!=='function')return value;
@@ -60,7 +73,7 @@ export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate
     return value.bind(new Proxy(target,{get(t,key){if(key==='evaluate'||key==='evaluateOnce')return evalGuard;return Reflect.get(t,key);}}));
   }});
 }
-export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge},work,{module:moduleLoader=opencliModule,cdp=browserCDP}={}){
+export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge,readRequest},work,{module:moduleLoader=opencliModule,cdp=browserCDP}={}){
   const {BrowserBridge}=await moduleLoader('browser/bridge'),{buildEvaluateExpression}=await moduleLoader('browser/utils');
   const original=BrowserBridge.prototype.connect,origin=new URL(s.identity.url).origin;
   const sessions=[],blocked=[];
@@ -73,7 +86,7 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
       // The site's own renderer shares this network target. Its requests retain the person's grants;
       // the adapter's declared-read script is separately guarded in its isolated JavaScript world.
       const readOnly=!grantedAt(permissions,key,state.url);
-      const allowed=requestAllowed(p,origin,readOnly,state.mainFrameId);
+      let allowed=false;try{allowed=requestAllowed(p,origin,readOnly,state.mainFrameId,readRequest);}catch{}
       if(!allowed&&p.resourceType==='Document'&&p.frameId===state.mainFrameId)blocked.push('navigation');
       send(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:p.requestId}:{requestId:p.requestId,errorReason:'BlockedByClient'},sid).catch(()=>{});
     });
@@ -85,8 +98,8 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
       const targets=await raw.tabs();
       insist(targets.length===1&&targets[0].page,'ADAPTER_TAB_UNKNOWN','Cannot identify the adapter lease tab');
       raw.setActivePage(targets[0].page);
-      const mode=async()=>{
-        const here=await raw.evaluate('location.href');
+      const mode=async url=>{
+        const here=url||await raw.evaluate('location.href');
         return cmd.access==='read'&&trusted?'read':grantedAt(load(file).accounts[name]?.permissions||[],key,here)?'fill':'read';
       };
       let evaluate;
@@ -111,7 +124,8 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
         if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});
         else (await import('../lib/sign-in.mjs')).genericObservation(page,s.identity);
       };
-      const page=protectedPage(raw,{origin,mode,observe,build:buildEvaluateExpression,blocked,...(evaluate?{evaluate}:{})});
+      const page=protectedPage(raw,{origin,mode,observe,build:buildEvaluateExpression,blocked,userCode:!trusted,
+        permission:async(action,url)=>grantedAt(load(file).accounts[name]?.permissions||[],key,url,action),...(evaluate?{evaluate}:{})});
       await page.goto(s.identity.url);
       return page;
     };

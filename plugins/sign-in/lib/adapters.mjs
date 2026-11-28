@@ -83,9 +83,10 @@ export async function runAdapter(file,name,a,site,args,{contextId,registry,execu
   const {check,bridgeOperation,judge}=await import('./sign-in.mjs');
   const {parseAdapter,withAdapterBrowser}=await import('../browser/adapter-runner.mjs');
   const kwargs=await parseAdapter(cmd,args.slice(2));
+  const module=trusted?await import(pathToFileURL(trusted.source).href):null;
   const proof=contextId?{contextId}:await (prove||check)(file,name,a,key);
   const work=async()=>{
-    const result=await withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge},()=>execute?execute(cmd,kwargs,proof):opencliModule('execution').then(m=>m.executeCommand(cmd,kwargs,false,{profile:proof.contextId,windowMode:'background',siteSession:contextId?'ephemeral':'persistent',trace:'off'})));
+    const result=await withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge,readRequest:request=>module?.readRequest?.(cmd.name,kwargs,request)===true},()=>execute?execute(cmd,kwargs,proof):opencliModule('execution').then(m=>m.executeCommand(cmd,kwargs,false,{profile:proof.contextId,windowMode:'background',siteSession:contextId?'ephemeral':'persistent',trace:'off'})));
     // The adapter tab is held for download; the record contains no authentication material.
     const session='site:'+cmd.site;
     assertReadable(a,session,root);

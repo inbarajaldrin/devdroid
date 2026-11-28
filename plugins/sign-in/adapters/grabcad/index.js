@@ -6,6 +6,13 @@ import {grabcadRead} from './site.js';
 const library='https://grabcad.com/library';
 const register=opts=>{const command=cli(opts);command.source=fileURLToPath(import.meta.url);return command;};
 const fail=(code,message)=>{const e=new Error(message);e.code=code;throw e;};
+// The rendered library submits search as a POST. Only its observed search payload is a read.
+export function readRequest(command,args,request){
+  if(command!=='search'||request.method!=='POST'||request.url!=='https://grabcad.com/community/api/v1/models')return false;
+  let body;try{body=JSON.parse(request.postData);}catch{body=Object.fromEntries(new URLSearchParams(request.postData));}
+  if(!body||Object.keys(body).sort().join(',')!=='page,per_page,query,sort,time')return false;
+  return body.sort==='recent'&&body.time==='all_time'&&body.query===args.query&&Number(body.page)===args.page&&Number.isInteger(Number(body.per_page))&&Number(body.per_page)>0&&Number(body.per_page)<=100;
+}
 export function modelURL(value){
   const url=String(value).includes('://')?String(value):library+'/'+value;
   let u;try{u=new URL(url);}catch{fail('INVALID_MODEL_URL','Use a GrabCAD Community model URL or slug');}
