@@ -12,6 +12,7 @@ import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, extensionR
 import { binary, pins } from './settings.mjs';
 import { desktop as currentDesktop, raiseWindow, presentWindow, macRaise, WINDOW_CLASS } from './desktop.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
+import * as guard from '../lib/cookie-guard.mjs';
 
 // Login browsers adopt by exact profile; only positively owned processes may stop.
 // On a Linux desktop Chrome waits, without a window of its own, while the keyring's password prompt is open.
@@ -164,7 +165,7 @@ export async function up(name, b, dependencies = {}) {
     }, ...dependencies };
   let pid = await d.pid(b.profileDir, d.execute, b.port);
   const launched = !pid;
-  let pipe = null, exited = false, carried = null;
+  let pipe = null, exited = false, carried = null, snap = null, logFrom = 0, startedAt = 0;
   await d.compatible({start:true});
   if (launched) {
     const aliases=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
@@ -177,21 +178,42 @@ export async function up(name, b, dependencies = {}) {
     // The first time Chrome opens a profile Chrome for Testing made, its sign-in carries over first.
     if (d.carry) carried = await d.carry();
     privateDir(b.profileDir); privateDir(path.join(d.root, 'logs'));
-    const output = fs.openSync(path.join(d.root, 'logs', `${name}.log`), 'a', 0o600);
+    const logFile = path.join(d.root, 'logs', `${name}.log`);
+    logFrom = fs.existsSync(logFile) ? fs.statSync(logFile).size : 0;
+    snap = guard.snapshot(b.profileDir);
+    const output = fs.openSync(logFile, 'a', 0o600);
     try {
       pipe = d.pipe();
       const child = d.spawn(chrome, launchArgs(b, { ownClass: ['kde-plasma', 'gnome'].includes(await d.desktop()) }), { detached: true, stdio: ['ignore', output, output, ...pipe.stdio] });
       // An executable failure is observed before readiness polling starts.
       await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       child.once('exit', () => { exited = true; });
-      child.unref(); pid = child.pid;
+      child.unref(); pid = child.pid; startedAt = Date.now();
       const start=await d.ownership(b.profileDir,pid,b.port);
       insist(start,'BRIDGE_OWNERSHIP_UNKNOWN','Launched process could not be positively identified; inspect it before retrying');
       privateDir(path.join(d.root,'owned'));atomicJSON(path.join(d.root,'owned',name+'.json'),{pid,start,profile:b.profileDir,port:b.port});
     } catch (e) { pipe?.close(); throw e; } finally { fs.closeSync(output); }
   }
   let browser;
+  // A start that lost the saved sign-ins is undone before anything uses that browser.
+  const storeCheck = async () => {
+    if (!snap) return;
+    const logFile = path.join(d.root, 'logs', `${name}.log`);
+    let text = '';
+    try { const fd = fs.openSync(logFile, 'r'); try { const n = Math.max(0, fs.fstatSync(fd).size - logFrom), buf = Buffer.alloc(Math.min(n, 1 << 20)); fs.readSync(fd, buf, 0, buf.length, logFrom); text = buf.toString('utf8'); } finally { fs.closeSync(fd); } } catch {}
+    const why = guard.lost(b.profileDir, snap, text);
+    if (!why) { guard.discard(snap); return; }
+    try { process.kill(pid, 'SIGTERM'); } catch {}
+    for (let i = 0; i < 100 && (() => { try { process.kill(pid, 0); return true; } catch { return false; } })(); i++) await new Promise(r => setTimeout(r, 100));
+    try { process.kill(pid, 'SIGKILL'); } catch {}
+    guard.restore(b.profileDir, snap);
+    fs.rmSync(path.join(d.root, 'owned', name + '.json'), { force: true });
+    throw new Refusal('SIGN_INS_PROTECTED', `${why}. ${guard.STORE_LOST_HELP}`);
+  };
   try { browser = await d.ready(() => d.probe(b.port)); } catch (e) { pipe?.close(); throw (await (d.keyringPrompt || keyringPrompt)()) ? new Refusal('KEYRING_PROMPT', 'Chrome is waiting for the desktop keyring: a password window for the login keyring is open on the screen. Unlock it there (or cancel it), then try again') : e; }
+  // Chrome reads its cookie store within its first seconds; the check waits until then.
+  if (snap && !snap.count) guard.discard(snap);
+  else if (snap) { await new Promise(r => setTimeout(r, Math.max(0, startedAt + (d.storeSettle ?? 2500) - Date.now()))); await storeCheck(); }
   if (typeof browser !== 'string') browser = undefined;
   const extension = fs.realpathSync(d.layer.extension);
   if (pipe) {
