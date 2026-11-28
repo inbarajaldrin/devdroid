@@ -16,6 +16,7 @@ async function readPage(page,mode){
   const data=await page.evaluate('('+grabcadRead.toString()+')('+JSON.stringify(mode)+')');
   if(data.challenged)fail('CHALLENGE','Complete the challenge by hand; stop here');
   if(!data.authenticated)fail('LOGIN_REQUIRED','Sign in by hand through sign-in');
+  if(mode==='search'&&!data.models?.length&&!data.empty_message)fail('PAGE_UNAVAILABLE','The authenticated search results did not render; inspect the page');
   return data;
 }
 const base={site:'grabcad',domain:'grabcad.com',strategy:Strategy.COOKIE,browser:true,navigateBefore:false};

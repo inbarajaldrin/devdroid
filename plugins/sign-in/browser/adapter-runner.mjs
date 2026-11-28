@@ -70,7 +70,9 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
     on('Fetch.requestPaused',(p,sid)=>{
       const state=sessions.find(v=>v.sid===sid);if(!state)return;
       const permissions=load(file).accounts[name]?.permissions||[];
-      const readOnly=cmd.access==='read'||!grantedAt(permissions,key,state.url);
+      // The site's own renderer shares this network target. Its requests retain the person's grants;
+      // the adapter's declared-read script is separately guarded in its isolated JavaScript world.
+      const readOnly=!grantedAt(permissions,key,state.url);
       const allowed=requestAllowed(p,origin,readOnly,state.mainFrameId);
       if(!allowed&&p.resourceType==='Document'&&p.frameId===state.mainFrameId)blocked.push('navigation');
       send(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:p.requestId}:{requestId:p.requestId,errorReason:'BlockedByClient'},sid).catch(()=>{});
