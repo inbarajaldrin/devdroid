@@ -72,10 +72,19 @@ Google also documents a **Personal** audience for a new application, limited to 
 creator and exempt from verification and the Testing expiry. It is a one-time choice:
 existing External/Internal applications cannot convert to Personal. Do not create a
 second project to get it. The documented onboarding is
-`https://console.cloud.google.com/auth/overview/personal`; its UI is not a recorded
-Console step here. An already-created Personal Desktop client can be imported with
-`--audience personal`. The pinned CLI still proves identity and exact scopes;
-compatibility must be checked live. [Google's audience documentation](https://support.google.com/cloud/answer/15549945).
+`https://console.cloud.google.com/auth/overview/personal`; use `google console ACCOUNT --step personal` to open it. `--click Inspect`
+returns only named setup controls. `--click Configure` offers Application type and
+Name together in one editable window; only Desktop app is accepted. Angular
+`mat-select` controls are read through their actual form labels. The agent does not
+tick the policy or the separate AI-powered-agent checkbox. `--click Continue`
+hands the page over with its own policy link; the person ticks the agreement and
+submits Continue, then answers Done. Downloads are denied during this handoff.
+An already-created Personal Desktop client can be imported with `--audience personal`. The pinned CLI still proves identity and exact scopes;
+compatibility must be checked live. Supplying `--client-file` without `--project`
+proposes only the private download's public project ID in the import window. When
+Personal onboarding creates a different project, that approved import can replace
+an unused initial project record. A configured project or another login's shared
+project is preserved; no Cloud project is deleted. [Google's audience documentation](https://support.google.com/cloud/answer/15549945).
 
 For External Production, publish real homepage/privacy/terms pages under the
 person's control, then fill Branding. Public pages contain the app's own name,

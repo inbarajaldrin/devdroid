@@ -91,7 +91,7 @@ import fs from 'node:fs';import {execFileSync} from 'node:child_process';if(proc
   const windows=fs.readFileSync(popups,'utf8').trim().split('\n').map(JSON.parse);assert.equal(windows.length,3);assert.ok(windows[1].includes('suggested-project'));assert.ok(windows[1].some(arg=>arg.includes('owner@example.invalid')));
   assert.equal(read(f.file).rulings['project.owner'].value,'edited-project');
   const client=path.join(f.dir,'private-client.json');fs.writeFileSync(client,JSON.stringify({installed:{project_id:'edited-project',client_id:'synthetic.apps.googleusercontent.com',client_secret:'synthetic-client-secret',auth_uri:'https://accounts.google.com/o/oauth2/auth',token_uri:'https://oauth2.googleapis.com/token'}}),{mode:0o600});
-  const imported=await invoke(['google','project','work','--project','edited-project','--client-file',client,'--audience','production'],'edited-project | testing');assert.equal(imported.audience,'testing');assert.equal(read(f.file).accounts.work.google.audience.mode,'testing');assert.equal(read(f.file).accounts.work.google.productionConfirmedAt,undefined);
+  const imported=await invoke(['google','project','work','--client-file',client,'--audience','production'],'edited-project | testing');assert.equal(imported.audience,'testing');assert.equal(read(f.file).accounts.work.google.audience.mode,'testing');assert.equal(read(f.file).accounts.work.google.productionConfirmedAt,undefined);
 });
 
 test('a consent commit offers all prepared values in one window and selects the approved support email',async t=>{

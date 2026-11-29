@@ -20,7 +20,7 @@
   "browser/versions.json": "e048eed08dd97c48ed03f4e3d5663f40926d103d198783f6184f27085f4e2830",
   "extensions.mjs": "9f41e98a321883a01b999b7dd14c2c1ac09a7030f486de114201993a4caff028",
   "google/README.md": "eeaea4fedac5f5355027d2a4d31fcb4fe4f9549f3f67e516ca0d3251634c9dcc",
-  "google/cli.mjs": "c6037e4788f2aa4880310c052cf0ec5dd6bfe6157dade789cbec7b384d6ceba4",
+  "google/cli.mjs": "6e71fae48c53d68899bb9b8c4c94d19533affbe4737c7b3e09ff0111787e1886",
   "google/console-steps.json": "c7ef5010e60f5dbad5778cbb4006cd850da5c56e48f0e6ec31d30a7249bcdf06",
   "google/contract.mjs": "a4e77be64712913b2d355dfae29d90dd3d58d00b8b38e32fcbe2c12cdfd53edb",
   "google/gws-versions.json": "0f5b0bbf4f32326a94b48a7b4a4719898e0feedee70efc0b64a24b4e45a2b8c7",
@@ -61,7 +61,7 @@
   "scripts/sign-in.mjs": "92100bc94423cb8fe73aa096357acef54fe9843af80e60cb565f3cac8c6470f8",
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
   "skills/sign-in/SKILL.md": "1341b1c3b35d53e81b8464be6487d9e59f3c34201f354355f454c4593c380689",
-  "skills/sign-in/references/google.md": "dd784b2bdc173a56d32bdd866fee4e3ca35e6a42e01f58c90377fa12d48fbdf2",
+  "skills/sign-in/references/google.md": "b6e724582bac7132a4cb3d7d8d57afa292b70fc037cb5cb70096c547632bc5a3",
   "skills/sign-in/references/operations.md": "ee47da82b60a768691dd495ba131a33a2c0b301ffe0fa0e3cd68068249871539",
   "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e"
 }
