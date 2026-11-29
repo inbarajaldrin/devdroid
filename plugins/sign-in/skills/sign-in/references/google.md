@@ -70,21 +70,42 @@ blocks do not trigger this recovery. [Token lifetime documentation](https://deve
 
 Google also documents a **Personal** audience for a new application, limited to its
 creator and exempt from verification and the Testing expiry. It is a one-time choice:
-existing External/Internal applications cannot convert to Personal. Do not create a
-second project to get it. The documented onboarding is
+existing External/Internal applications cannot convert to Personal. Reuse an existing
+Personal project. For a new application, onboarding may itself create a project;
+confirm and record its actual ID instead of configuring the initial project by mistake.
+The documented onboarding is
 `https://console.cloud.google.com/auth/overview/personal`; use `google console ACCOUNT --step personal` to open it. `--click Inspect`
 returns only named setup controls. `--click Configure` offers Application type and
 Name together in one editable window; only Desktop app is accepted. Angular
 `mat-select` controls are read through their actual form labels. The agent does not
 tick the policy or the separate AI-powered-agent checkbox. `--click Continue`
 hands the page over with its own policy link; the person ticks the agreement and
-submits Continue, then answers Done. Downloads are denied during this handoff.
-An already-created Personal Desktop client can be imported with `--audience personal`. The pinned CLI still proves identity and exact scopes;
-compatibility must be checked live. Supplying `--client-file` without `--project`
-proposes only the private download's public project ID in the import window. When
-Personal onboarding creates a different project, that approved import can replace
-an unused initial project record. A configured project or another login's shared
-project is preserved; no Cloud project is deleted. [Google's audience documentation](https://support.google.com/cloud/answer/15549945).
+submits Continue, then answers Done. Downloads are denied before fields are filled
+and during this handoff. Capture an offered Download JSON through the console step;
+never use an ordinary browser download for the client.
+
+If onboarding creates a different project and the creation dialog is lost, use
+`--step projects --click Inspect` to read matching Resource Manager rows. Confirm
+its actual ID with `google project ACCOUNT --project ACTUAL_ID --audience personal`.
+This can correct an unused initial record; it grants no API access until private
+client import. A configured project or another login's shared project is preserved;
+no Cloud project is deleted.
+
+`--step clients --click Inspect` returns only public client names/paths and download
+control labels. Stage `--field "Client name" --value NAME`, then `--click Inspect`
+to open exactly that client without changing it. If no download is offered, open
+`--step desktop` and request `--click Create`: one editable window confirms Desktop
+app and Name before creation. Capture `--click "Download JSON"` privately. This
+creates another client; leave any existing client untouched.
+
+Import with `google project ACCOUNT --client-file PRIVATE_DOWNLOAD --audience personal`.
+Omitting `--project` proposes only the private download's public project ID. The
+pinned CLI still proves identity and exact scopes. Enable the needed API in the
+actual imported project, then connect with the person's own OAuth consent. Inspect
+`--step production --click Inspect` for Google's audience label. Personal mode was
+certified live through this path and a counts-only Calendar read; the
+[recorded fixture](../../../tests/fixtures/google-personal.json) distinguishes
+that evidence from untested token longevity. [Google's audience documentation](https://support.google.com/cloud/answer/15549945).
 
 For External Production, publish real homepage/privacy/terms pages under the
 person's control, then fill Branding. Public pages contain the app's own name,

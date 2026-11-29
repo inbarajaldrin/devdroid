@@ -44,7 +44,8 @@ test('supplied identity judgment, capture and enrollment preserve exact facts an
 test('private setup locations retain exact origin, account, project, path and query checks',()=>{
   const a={google:{project:'owned-project',expectedEmail:'owner@example.invalid'}},base='https://console.cloud.google.com/auth/clients?project=owned-project&authuser=owner%40example.invalid';
   assert.equal(extension.privateLocation(a,base),true);
-  for(const url of [base.replace('console.cloud.google.com','console.cloud.google.com.evil.invalid'),base.replace('owned-project','wrong-project'),base.replace('owner%40','other%40'),base.replace('/auth/clients','/auth/clients/private'),base+'&token=secret',base+'#secret',base.replace('https://','https://user:password@')])assert.equal(extension.privateLocation(a,url),false);
+  assert.equal(extension.privateLocation(a,base.replace('/auth/clients','/auth/clients/public-client.apps.googleusercontent.com')),true);
+  for(const url of [base.replace('console.cloud.google.com','console.cloud.google.com.evil.invalid'),base.replace('owned-project','wrong-project'),base.replace('owner%40','other%40'),base.replace('/auth/clients','/auth/clients/client/private'),base+'&token=secret',base+'#secret',base.replace('https://','https://user:password@')])assert.equal(extension.privateLocation(a,url),false);
 });
 
 test('supplied handoffs pin the managed browser until the person finishes',async t=>{
