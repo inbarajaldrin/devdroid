@@ -50,8 +50,15 @@ async function makeInteractive({ execute, uid = process.getuid(), ...options }) 
   let text = '';try { text = fs.readFileSync(file, 'utf8'); } catch { return { changed: false, file }; }
   if (!text.includes(xml(path.join(options.directory, 'runtime/engine/daemon.cjs'))) || !interactive(file)) return { changed: false, file };
   try { await execute('launchctl', ['bootout', `gui/${uid}/${d.label}`], { timeout: 15000 }); } catch {}
-  await execute('launchctl', ['bootstrap', `gui/${uid}`, file], { timeout: 15000 });
-  return { changed: true, file, reloaded: true };
+  // launchd finishes unloading a job asynchronously; loading it again too soon fails, so it is retried until it is
+  // loaded. An engine must never be left unloaded.
+  let last;
+  for (let i = 0; i < 15; i++) {
+    try { await execute('launchctl', ['bootstrap', `gui/${uid}`, file], { timeout: 15000 }); } catch (e) { last = e; }
+    try { await execute('launchctl', ['print', `gui/${uid}/${d.label}`], { timeout: 5000 }); return { changed: true, file, reloaded: true }; } catch {}
+    await new Promise(r => setTimeout(r, options.retryDelay ?? 1000));
+  }
+  throw Object.assign(new Error(`The engine could not be loaded again: run launchctl bootstrap gui/${uid} ${file} (${last?.message || 'not loaded'})`), { code: 'SERVICE_NOT_RELOADED' });
 }
 function registered(options){const d=definition(options),env=options.env || process.env,home=env.HOME || os.homedir();return d.platform==='linux'?path.join(env.XDG_CONFIG_HOME || path.join(home,'.config'),'systemd/user',d.unit):path.join(home,'Library/LaunchAgents',d.filename);}
 async function inspect({ execute, uid = process.getuid(), ...options }) {

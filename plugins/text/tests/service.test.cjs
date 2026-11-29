@@ -119,10 +119,10 @@ test('macOS engines run as interactive launchd jobs, and an installed background
   const agents=path.join(dir,'Library/LaunchAgents');fs.mkdirSync(agents,{recursive:true});
   const old=d.templates[d.filename].replace('<key>ProcessType</key><string>Interactive</string>','').replace('<key>ThrottleInterval</key>','<key>Custom</key><string>kept</string><key>ThrottleInterval</key>');
   fs.writeFileSync(path.join(agents,d.filename),old);
-  const calls=[];const r=await services.makeInteractive({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,execute:async(...a)=>{calls.push(a[0]+' '+a[1][0]);return {stdout:''};}});
+  const calls=[];let loads=0;const r=await services.makeInteractive({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,retryDelay:1,execute:async(...a)=>{calls.push(a[0]+' '+a[1][0]);if(a[1][0]==='bootstrap'&&++loads<3)throw new Error('Bootstrap failed: 5: Input/output error');if(a[1][0]==='print'&&loads<3)throw new Error('not loaded');return {stdout:''};}});
   assert.equal(r.changed,true);const now=fs.readFileSync(path.join(agents,d.filename),'utf8');
   assert.match(now,/<key>ProcessType<\/key><string>Interactive<\/string>/);assert.match(now,/<key>Custom<\/key><string>kept<\/string>/,'other settings are kept');
-  assert.deepEqual(calls,['launchctl bootout','launchctl bootstrap'],'launchd reloads the job to apply it');
+  assert.equal(calls[0],'launchctl bootout');assert.equal(calls.filter(c=>c==='launchctl bootstrap').length,3,'loading again is retried while launchd is still unloading');assert.equal(calls.at(-1),'launchctl print');
   assert.equal((await services.makeInteractive({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,execute:async()=>{throw new Error('not called');}})).changed,false,'an interactive job is left alone');
   const other=fs.mkdtempSync(path.join(os.tmpdir(),'svc-other-'));t.after(()=>fs.rmSync(other,{recursive:true,force:true}));
   fs.writeFileSync(path.join(agents,d.filename),old);
