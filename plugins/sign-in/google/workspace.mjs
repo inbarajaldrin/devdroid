@@ -13,7 +13,7 @@ import { check, verify, navigate, launch, bridgeOperation, stateLocked } from '.
 import { privateHolder } from '../lib/daemon.mjs';
 import {promptOnScreen,doneOnScreen} from '../lib/approval.mjs';
 import {privateDownload} from '../lib/download.mjs';
-import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,oauthOutcome} from './identity.mjs';
+import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,consoleOutcome,consoleTestUsers,oauthOutcome} from './identity.mjs';
 import {systemClock} from '../lib/time.mjs';
 
 export const gwsPin = read(path.join(ROOT, 'google/gws-versions.json'));
@@ -28,11 +28,16 @@ export const explanation = {
 const now = () => new Date().toISOString();
 function enabled(file){insist(load(file).rulings['setup.google']?.value!=='no','GOOGLE_DECLINED','Google control is declined; only the person can change that saved ruling');}
 function currentGoogle(file,name,a){const data=load(file);enabled(file);insist(googleContract(name,a)===googleContract(name,accountAt(data,name)),'GOOGLE_ACCOUNT_CHANGED','Account metadata changed; reload it before using this login');if(a.google){insist(!data.rulings[`email.${name}`]||data.rulings[`email.${name}`].value.toLowerCase()===a.google.expectedEmail.toLowerCase(),'GOOGLE_ACCOUNT_CHANGED','The saved email changed; update the login through google change');if(a.google.project)insist(data.rulings[`project.${a.google.person}`]?.value===a.google.project,'GOOGLE_PROJECT_MISMATCH','The saved ownership ruling no longer matches this client project');}}
+const projectReady=g=>!!g?.project&&!!(g.audience?.confirmedAt||g.productionConfirmedAt);
+function audienceConfirmed(g,r){
+  if(g.audience){try{const v=JSON.parse(r[`audience.${g.person}`]?.value);return v.project===g.project&&v.mode===g.audience.mode;}catch{return false;}}
+  return r[`production.${g.person}`]?.value===g.project;
+}
 function serviceRules(file,name,a,service){
  currentGoogle(file,name,a);const r=load(file).rulings,g=a.google,s=g.services[service];enabled(file);
  insist(!['admin','unknown'].includes(r[`blocked.${name}`]?.value),'GOOGLE_BLOCK_REVIEW_REQUIRED','The person must review the saved blocked outcome');
  insist(!r[`email.${name}`]||r[`email.${name}`].value.toLowerCase()===g.expectedEmail.toLowerCase(),'GOOGLE_ACCOUNT_CHANGED','The saved email changed; use google change before accessing this login');
- insist(r[`production.${g.person}`]?.value===g.project,'GOOGLE_PROJECT_CONFIRMATION','The current Production attestation is missing or changed; the person must confirm it through google project');
+ insist(audienceConfirmed(g,r),'GOOGLE_PROJECT_CONFIRMATION','The current audience confirmation is missing or changed; the person must confirm it through google project');
  insist(r[`service.${name}.${service}`]?.value!=='no','GOOGLE_SERVICE_CONSENT','The person declined this service');
  const sr=r[`scope.${name}.${service}`];insist(!scopeDenied(sr,s.scopes),'GOOGLE_SCOPE_REVOKED','A recorded scope was revoked; change or revoke the connection before use');
  return r;
@@ -45,7 +50,7 @@ async function servicePolicy(file,name,a,service,ask){
 }
 export function googleContract(name,a) {
   const g=a.google;
-  return crypto.createHash('sha256').update(JSON.stringify({protocol:'google-rulings-v1',account:name,holder:a.machine.id,bridge:{name:a.bridge.name,port:a.bridge.port,profileDir:path.resolve(a.bridge.profileDir),driveBlocked:!!a.bridge.driveBlocked},person:g?.person,email:g?.expectedEmail?.toLowerCase(),project:g?.project,production:g?.productionConfirmedAt,optIn:{userWords:g?.optIn?.userWords,at:g?.optIn?.at},services:Object.entries(g?.services||{}).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([name,s])=>({name,api:s.api,scopes:[...s.scopes].sort(),connectedAt:s.connectedAt}))})).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify({protocol:'google-rulings-v1',account:name,holder:a.machine.id,bridge:{name:a.bridge.name,port:a.bridge.port,profileDir:path.resolve(a.bridge.profileDir),driveBlocked:!!a.bridge.driveBlocked},person:g?.person,email:g?.expectedEmail?.toLowerCase(),project:g?.project,production:g?.productionConfirmedAt,audience:g?.audience,optIn:{userWords:g?.optIn?.userWords,at:g?.optIn?.at},services:Object.entries(g?.services||{}).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([name,s])=>({name,api:s.api,scopes:[...s.scopes].sort(),connectedAt:s.connectedAt}))})).digest('hex');
 }
 export async function delegateGoogle(a,name,route,args,delegate=remote) {
   const expected=googleContract(name,a),proof=await delegate(a,['google',route,name,'--expect',expected,...args]);
@@ -55,19 +60,21 @@ export async function delegateGoogle(a,name,route,args,delegate=remote) {
 const accountRuling=(key,name)=>key===`email.${name}`||key===`blocked.${name}`||['service','scope','instructions','grant','console'].some(prefix=>key.startsWith(`${prefix}.${name}.`));
 export function googleMetadata(file,name,a){
  insist(local(a.machine),'WRONG_MACHINE','Metadata must come from the holder');const d=load(file);
- return {protocol:'google-rulings-v1',account:name,machine:a.machine.id,bridge:{name:a.bridge.name,port:a.bridge.port,profileDir:a.bridge.profileDir},google:a.google||null,permissions:a.permissions.filter(p=>p.via==='google'),rulings:Object.fromEntries(Object.entries(d.rulings).filter(([k])=>accountRuling(k,name)||k===`project.${a.google?.person}`||k===`production.${a.google?.person}`))};
+ return {protocol:'google-rulings-v1',account:name,machine:a.machine.id,bridge:{name:a.bridge.name,port:a.bridge.port,profileDir:a.bridge.profileDir},google:a.google||null,permissions:a.permissions.filter(p=>p.via==='google'),rulings:Object.fromEntries(Object.entries(d.rulings).filter(([k])=>accountRuling(k,name)||k===`project.${a.google?.person}`||k===`production.${a.google?.person}`||k===`audience.${a.google?.person}`||k===`website.${a.google?.person}`))};
 }
 export async function syncGoogle(file,name,a,{delegate=remote}={}){
  insist(!local(a.machine),'GOOGLE_SYNC_LOCAL','Run sync on the controller');
  const report=await delegate(a,['google','metadata',name]);
  insist(report?.protocol==='google-rulings-v1'&&report.account===name&&report.machine===a.machine.id&&JSON.stringify(report.bridge)===JSON.stringify({name:a.bridge.name,port:a.bridge.port,profileDir:a.bridge.profileDir}),'GOOGLE_REMOTE_CONTRACT','Metadata came from another bridge, holder or protocol');
  insist(report.rulings&&typeof report.rulings==='object'&&!Array.isArray(report.rulings)&&Array.isArray(report.permissions),'GOOGLE_REMOTE_CONTRACT','Holder metadata must include a complete ruling and API-grant snapshot');
- await mutate(file,name,(fresh,data)=>{if(report.google)fresh.google=report.google;else delete fresh.google;fresh.permissions=[...fresh.permissions.filter(p=>p.via!=='google'),...(report.google?report.permissions||[]:[])];for(const key of Object.keys(data.rulings))if(accountRuling(key,name))delete data.rulings[key];for(const [key,r]of Object.entries(report.rulings||{})){insist(accountRuling(key,name)||key===`project.${fresh.google?.person}`||key===`production.${fresh.google?.person}`,'GOOGLE_REMOTE_CONTRACT','Unrelated ruling in remote metadata');data.rulings[key]=r;}});
+ await mutate(file,name,(fresh,data)=>{if(report.google)fresh.google=report.google;else delete fresh.google;fresh.permissions=[...fresh.permissions.filter(p=>p.via!=='google'),...(report.google?report.permissions||[]:[])];for(const key of Object.keys(data.rulings))if(accountRuling(key,name))delete data.rulings[key];for(const [key,r]of Object.entries(report.rulings||{})){insist(accountRuling(key,name)||key===`project.${fresh.google?.person}`||key===`production.${fresh.google?.person}`||key===`audience.${fresh.google?.person}`||key===`website.${fresh.google?.person}`,'GOOGLE_REMOTE_CONTRACT','Unrelated ruling in remote metadata');data.rulings[key]=r;}});
  return {account:name,synced:true,secretsTransferred:false};
 }
 function safeFailure(raw) {
   const text=String(raw);
   if(/admin_policy_enforced|access blocked.*administrator|org_internal/i.test(text)) return new Refusal('GOOGLE_ADMIN_BLOCKED','Workspace policy blocks this client. Ask your administrator; do not retry or bypass it.');
+  if(/test_user_required/i.test(text))return new Refusal('GOOGLE_TEST_USER_REQUIRED','Google blocked consent for this Testing app. Save the proven account as a test user, check its eligibility, and review Google’s error; do not bypass the block.',{remedies:consoleSteps.testusers.outcomes[0].remedies});
+  if(/invalid_grant/i.test(text))return new Refusal('GOOGLE_GRANT_EXPIRED','The Google grant expired or was revoked; renew it with the person using the same exact scopes');
   if(/serviceusage.services.use|serviceusageconsumer/i.test(text)) return new Refusal('GOOGLE_QUOTA_PERMISSION','This Google account needs Service Usage Consumer on the person-owned project; review that exact IAM change.');
   if(/SERVICE_DISABLED|API.*not.*enabled/i.test(text))return new Refusal('GOOGLE_API_NOT_ENABLED','Enable the requested API on the recorded project; no consent retry is needed');
   if(/\b404\b|NOT_FOUND/.test(text))return new Refusal('GOOGLE_API_NOT_FOUND','The requested API resource was not found; check its identifier');
@@ -160,7 +167,7 @@ const scopeName = s => s==='email'?'https://www.googleapis.com/auth/userinfo.ema
 export function judgeGoogle(a, service, report, extraScopes=[]) {
   if(report?.token_error)throw safeFailure(report.token_error);
   insist(report?.token_valid===true&&report.auth_method==='oauth2','GOOGLE_SIGNED_OUT','No valid API login; stop for the person');
-  insist(a.google.project&&a.google.productionConfirmedAt&&report.project_id===a.google.project,'GOOGLE_PROJECT_MISMATCH','The configured API project differs from the person-owned project');
+  insist(projectReady(a.google)&&report.project_id===a.google.project,'GOOGLE_PROJECT_MISMATCH','The configured API project differs from the person-owned project');
   insist(email(report.user)&&report.user.toLowerCase()===a.google.expectedEmail.toLowerCase(),'GOOGLE_IDENTITY_MISMATCH','Google API identity differs from the intended account');
   insist(Array.isArray(report.scopes)&&report.scopes.every(s=>s==='openid'||s==='email'||s==='profile'||exactScope(s)),'GOOGLE_SCOPE_UNKNOWN','Google did not report a usable granted scope set');
   const actual=[...new Set(report.scopes.map(scopeName))].sort(),required=[...new Set([...identityScopes,...Object.values(a.google.services).flatMap(s=>s.scopes),...extraScopes])].sort();
@@ -212,9 +219,9 @@ export async function optIn(file,name,{ask,guard=privateHolder}) {
   if(!person){person=personFrom(expectedEmail)||await ask('A one-word name for you, the person (for example your first name), shared by all your Google accounts: ');await remember(file,'person',person);}
   insist(!Object.entries(load(file).accounts).some(([key,other])=>key!==name&&other.google?.expectedEmail.toLowerCase()===expectedEmail.toLowerCase()),'GOOGLE_CONFLICT','This Google account already has a holder; transfer it rather than create another login');
   await mutate(file,name,(fresh,data)=>{fresh.google={person,expectedEmail,optIn:{userWords:data.rulings['setup.google'].value,at:data.rulings['setup.google'].at},services:{}};});
-  return {account:name,optedIn:true,next:'google console: use your own project, Desktop client and Production audience; then google project'};
+  return {account:name,optedIn:true,next:'google console: use your own project, Desktop client and chosen audience; then google project'};
 }
-export async function configureProject(file,name,a,{project,clientFile,ask},{root=HOME,guard=privateHolder,rotate=false}={}) {
+export async function configureProject(file,name,a,{project,clientFile,ask,audience},{root=HOME,guard=privateHolder,rotate=false}={}) {
   enabled(file);
   insist(a.google,'GOOGLE_OPT_IN_REQUIRED','Opt in first');insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Configure the Desktop client on the holder');drivable(a);
   await guard(a.machine);
@@ -224,27 +231,30 @@ export async function configureProject(file,name,a,{project,clientFile,ask},{roo
   if(!known){insist(await ask(`Is ${project} your own project for person ${a.google.person}? `)==='yes','GOOGLE_PROJECT_CONFIRMATION','Project ownership not confirmed');await remember(file,`project.${a.google.person}`,project);}
   if(!clientFile){
     await mutate(file,name,fresh=>{insist(!fresh.google.project||fresh.google.project===project,'GOOGLE_PROJECT_EXISTS','A configured project is not replaced');fresh.google.project=project;});
-    return {account:name,project,next:'google console: enable the needed API, configure consent, create Desktop client, publish Production; then google project --client-file'};
+    return {account:name,project,next:'google console: enable the needed API, configure consent, create Desktop client, choose Testing with your proven test user or publish with your own website; then google project --client-file'};
   }
   outsideLive(clientFile);outsideLive(canonical(clientFile));privateStat(clientFile,false);
   const source=read(clientFile),client=source?.installed;
   insist(client&& !source.web && client.project_id===project && typeof client.client_id==='string' && client.client_id.endsWith('.apps.googleusercontent.com') && typeof client.client_secret==='string' && client.client_secret.length>0 && client.auth_uri==='https://accounts.google.com/o/oauth2/auth' && client.token_uri==='https://oauth2.googleapis.com/token','GOOGLE_DESKTOP_CLIENT','Download an installed (Desktop) OAuth client from the intended project');
-  const production=load(file).rulings[`production.${a.google.person}`];
-  if(production?.value!==project)insist(await ask('Is this Desktop client ready, with its audience published to Production or in Testing with your account as a test user? (In Testing, Google asks you to approve the app again every 7 days.) ')==='yes','GOOGLE_PROJECT_CONFIRMATION','Production must be confirmed by the person');
-  if(production?.value!==project)await remember(file,`production.${a.google.person}`,project);
+  const mode=audience||a.google.audience?.mode||'production';
+  insist(['testing','production','personal'].includes(mode),'GOOGLE_AUDIENCE','Choose testing, production or personal');
+  const readiness=load(file).rulings;
+  if(!audienceConfirmed(a.google,readiness)||mode!==(a.google.audience?.mode||'production'))insist(await ask(`Is this Desktop client ready in ${mode}${mode==='testing'?' with the proven account saved as a test user? Non-identity grants in Testing need consent again after seven days.':'?'} `)==='yes','GOOGLE_PROJECT_CONFIRMATION','Confirm the chosen audience before importing this client');
+  if(audience||a.google.audience)await remember(file,`audience.${a.google.person}`,JSON.stringify({project,mode}));
+  else if(readiness[`production.${a.google.person}`]?.value!==project)await remember(file,`production.${a.google.person}`,project);
   const data=load(file);for(const other of Object.values(data.accounts))if(other.google?.person===a.google.person&&other.google.project)insist(other.google.project===project,'GOOGLE_CONFLICT','Reuse the one project for this person');
   const home=googleHome(file,name,a,root),config=path.join(home,'.config/gws/client_secret.json');
   await locked(path.join(home,'operation'),async()=>{
     await locked(file,async()=>{
       const fresh=load(file),g=accountAt(fresh,name).google;insist(g&&(!g.project||g.project===project),'GOOGLE_PROJECT_EXISTS','A configured project is not replaced');
       insist(fresh.rulings[`project.${g.person}`]?.value===project,'GOOGLE_ACCOUNT_CHANGED','Project ownership changed before client import');
-      g.project=project;g.productionConfirmedAt||=now();validate(fresh);
+      g.project=project;if(audience||g.audience){g.audience={mode,confirmedAt:now()};if(mode!=='production')delete g.productionConfirmedAt;}else g.productionConfirmedAt||=now();validate(fresh);
       if(rotate){retireLogin(home);for(const s of Object.values(g.services))delete s.connectedAt;}
       if(fs.existsSync(config)){privateStat(config,false);insist(rotate||JSON.stringify(read(config))===JSON.stringify(source),'GOOGLE_CLIENT_CONFLICT','A different client exists; use the human change route to rotate it');if(rotate)atomicJSON(config,source);}else writeNew(config,source);
       atomicJSON(file,fresh);
     });
   });
-  return {account:name,project,desktopClientInstalled:true,production:'person-confirmed',secretsPrinted:false};
+  return {account:name,project,desktopClientInstalled:true,audience:mode,secretsPrinted:false};
 }
 export async function checkGoogle(file,name,a,service,deps={}) {
   enabled(file);
@@ -258,10 +268,10 @@ export async function checkGoogle(file,name,a,service,deps={}) {
   currentGoogle(file,name,a);
   const rules=await servicePolicy(file,name,a,service,deps.ask);
   const home=googleHome(file,name,a,d.root);
-  return locked(path.join(home,'operation'),async()=>{
+  try{return await locked(path.join(home,'operation'),async()=>{
     const bin=await d.install({root:d.root}),report=await gwsJSON(bin,['auth','status'],isolatedEnv(home),d.execute);
     currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during the operation');return {account:name,...judgeGoogle(a,service,report)};
-  });
+  });}catch(e){return recoverGrant(e,file,name,a,service,deps,()=>checkGoogle(file,name,accountAt(load(file),name),service,{...deps,renewed:true}));}
 }
 export function readArgs(service,args) {
   const split=args.indexOf('--params'),words=split<0?args:args.slice(0,split);
@@ -278,12 +288,24 @@ export async function readGoogle(file,name,a,service,args,deps={}) {
   currentGoogle(file,name,a);
   const rules=await servicePolicy(file,name,a,service,deps.ask);
   const home=googleHome(file,name,a,d.root);
-  return locked(path.join(home,'operation'),async()=>{
+  try{return await locked(path.join(home,'operation'),async()=>{
     const bin=await d.install({root:d.root}),env=isolatedEnv(home);
     judgeGoogle(a,service,await gwsJSON(bin,['auth','status'],env,d.execute));
     currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during identity proof');const result=await gwsJSON(bin,command,env,d.execute);currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during the operation');return untrusted(result,'google-api');
-  });
+  });}catch(e){return recoverGrant(e,file,name,a,service,deps,()=>readGoogle(file,name,accountAt(load(file),name),service,args,{...deps,renewed:true}));}
 }
+async function recoverGrant(error,file,name,a,service,deps,retry){
+  if(error.code!=='GOOGLE_GRANT_EXPIRED'||deps.renewed)throw error;
+  serviceRules(file,name,a,service);
+  const before=JSON.stringify(load(file)),scopes=[...new Set([...identityScopes,...Object.values(a.google.services).flatMap(s=>s.scopes)])];
+  const answer=await (deps.prompt||promptOnScreen)('Reconnect Google access',`Google access for ${a.google.expectedEmail} on project ${a.google.project} expired or was revoked. Renew the same connection?\nExact scopes: ${scopes.join(', ')}\nTesting commonly requires consent again after seven days. Only you approve Google’s consent page in the browser.`,{accept:'Reconnect'});
+  insist(answer.allowed,'GOOGLE_RECONNECT_DECLINED','The person declined reconnecting; nothing was retried');
+  insist(JSON.stringify(load(file))===before,'GOOGLE_ACCOUNT_CHANGED','The account or choices changed while reconnect approval was open');
+  const chosen=a.google.services[service],bridge=deps.withBridge||(await import('../lib/bridge-lifecycle.mjs')).withBridge;
+  await bridge(file,name,a,'google-reconnect',()=>connect(file,name,a,{service,api:chosen.api,scope:chosen.scopes[0]},{...deps,renewing:true,ask:async()=> 'yes'}));
+  return retry();
+}
+
 export function oauthURL(value,clientID,scopes) {
   const url=new URL(value),redirect=new URL(url.searchParams.get('redirect_uri'));
   insist(url.origin==='https://accounts.google.com' && ['/o/oauth2/auth','/o/oauth2/v2/auth'].includes(url.pathname)&&url.searchParams.get('client_id')===clientID&&redirect.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(redirect.hostname)&&!redirect.username&&!redirect.password&&redirect.port,'GOOGLE_OAUTH_URL','Unexpected OAuth endpoint, client or loopback redirect');
@@ -310,7 +332,7 @@ export async function login(bin,env,scopes,clientID,openURL,{spawnProcess=spawn,
   const interrupted=()=>{failure=new Refusal('GOOGLE_CONSENT_CANCELLED','Consent interrupted; no service was recorded');stop();};
   process.once('SIGINT',interrupted);process.once('SIGTERM',interrupted);
   const timer=clock.setTimeout(()=>{failure=new Refusal('GOOGLE_CONSENT_TIMEOUT','Consent outcome is unresolved; review the page with the person before another attempt');stop();},timeout);
-  let observing=false;const monitor=clock.setInterval(async()=>{if(!opened||observing||failure)return;observing=true;try{const code=await observe();if(['admin_policy_enforced','org_internal'].includes(code)){failure=safeFailure(code);stop();}}catch{}finally{observing=false;}},poll);
+  let observing=false;const monitor=clock.setInterval(async()=>{if(!opened||observing||failure)return;observing=true;try{const code=await observe();if(['admin_policy_enforced','org_internal','test_user_required'].includes(code)){failure=safeFailure(code);stop();}}catch{}finally{observing=false;}},poll);
   const inspect=chunk=>{
     buffer+=chunk.toString();if(buffer.length>262144){failure=new Refusal('GOOGLE_LOGIN_OUTPUT','Unexpected login output volume');stop();return;}
     if(/admin_policy_enforced|org_internal/.test(buffer)){failure=safeFailure(buffer);stop();return;}
@@ -324,11 +346,11 @@ export async function login(bin,env,scopes,clientID,openURL,{spawnProcess=spawn,
 export async function connect(file,name,a,{service,api,scope,'replace-scope':replaceScope},{ask,...deps}) {
   enabled(file);
   currentGoogle(file,name,a);
-  insist(a.google?.project&&a.google.productionConfirmedAt,'GOOGLE_PROJECT_REQUIRED','Configure your own Desktop client and confirm Production first');drivable(a);
+  insist(projectReady(a.google),'GOOGLE_PROJECT_REQUIRED','Configure your own Desktop client and confirm its audience first');drivable(a);
   insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run connect on the holder; only you approve Google OAuth consent in the browser');
   insist(/^[a-z][a-z0-9-]{0,62}$/.test(service||'')&&/^[a-z][a-z0-9-]*\.googleapis\.com$/.test(api||'')&&exactScope(scope),'GOOGLE_EXACT_SCOPE','Choose one service, one API and one exact scope for this need');
   const d={root:HOME,guard:privateHolder,install:installGws,execute:run,login,verify,launch,oc:ocPrivate,navigate,check,ask,...deps};await d.guard(a.machine);
-  insist(load(file).rulings[`production.${a.google.person}`]?.value===a.google.project,'GOOGLE_PROJECT_CONFIRMATION','The person must confirm the current Production attestation before consent');
+  insist(audienceConfirmed(a.google,load(file).rulings),'GOOGLE_PROJECT_CONFIRMATION','Confirm the current audience before consent');
   insist(!['admin','unknown'].includes(load(file).rulings[`blocked.${name}`]?.value),'GOOGLE_BLOCK_REVIEW_REQUIRED','Review the saved blocked/unresolved outcome with the person; never retry or bypass it');
   insist(scope!=='https://www.googleapis.com/auth/cloud-platform','GOOGLE_SCOPE_TOO_BROAD','Cloud platform control is not a service-scoped Google connection');
   const scopeService=scope==='https://mail.google.com/'?'gmail':scope.split('/auth/')[1]?.split(/[./]/)[0],apiService=api==='calendar-json.googleapis.com'?'calendar':api.split('.')[0];
@@ -338,12 +360,13 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
   insist(!scopeDenied(scopeRuling,[scope]),'GOOGLE_SCOPE_REVOKED','This scope was removed by the person; change that saved ruling before requesting it again');
   const old=a.google.services[service];insist(!old||old.api===api,'GOOGLE_SERVICE_CONFLICT','Service API cannot change');
   insist(load(file).rulings[`service.${name}.${service}`]?.value!=='no','GOOGLE_SERVICE_CONSENT','This service was declined; only the person changes that saved answer');
-  if(old?.connectedAt&&old.scopes.includes(scope)&&!replaceScope)return checkGoogle(file,name,a,service,d);
+  if(!deps.renewing&&old?.connectedAt&&old.scopes.includes(scope)&&!replaceScope)return checkGoogle(file,name,a,service,d);
   const rootChoice=load(file).rulings['setup.google'];if(!rootChoice||rootChoice.value==='ask')insist(await decide(file,'setup.google',ask,`Allow Google API control for this service connection on ${name}?`)==='yes','GOOGLE_DECLINED','Google control declined or deferred for this attempt');
   insist(!replaceScope||exactScope(replaceScope)&&replaceScope!==scope&&old?.scopes.includes(replaceScope),'GOOGLE_SCOPE_REPLACEMENT','Only an existing scope on this same service may be explicitly replaced');
   const candidate=structuredClone(a);
   candidate.google.services[service]={api,scopes:[...new Set([...(old?.scopes||[]).filter(s=>s!==replaceScope),scope])]};
   const scopes=[...new Set([...identityScopes,...Object.values(candidate.google.services).flatMap(s=>s.scopes)])];
+  if(a.google.audience?.mode==='production'){let site;try{site=JSON.parse(load(file).rulings[`website.${a.google.person}`]?.value);}catch{}if(site)insist(site.project===a.google.project&&scopes.every(s=>site.scopes.includes(s)),'GOOGLE_WEBSITE_SCOPE_CHANGED','Review and republish the person’s information pages for these exact scopes before consent');}
   for(const [key,s]of Object.entries(candidate.google.services)){const r=load(file).rulings,sr=r[`scope.${name}.${key}`],serviceRule=r[`service.${name}.${key}`];insist(serviceRule?.value!=='no','GOOGLE_SERVICE_CONSENT','A service in this consent union was declined');insist(!scopeDenied(sr,s.scopes),'GOOGLE_SCOPE_REVOKED','A scope in this consent union was revoked');if(key!==service&&(!serviceRule||serviceRule.value==='ask'))insist(await decide(file,`service.${name}.${key}`,ask,`Allow this consent for existing service ${name}/${key}, ${s.api}, scopes ${s.scopes.join(', ')}?`,{api:s.api,scopes:s.scopes})==='yes','GOOGLE_SERVICE_CONSENT','Existing service request declined or deferred');if(sr?.value==='ask')insist(await decide(file,`scope.${name}.${key}`,ask,`Allow this consent for ${name}/${key}, scopes ${s.scopes.join(', ')}?`,{scopes:s.scopes})==='yes','GOOGLE_SERVICE_CONSENT','Scope request declined or deferred');}
   if(scopeRuling?.value==='yes'&&scopeRuling.scopes?.includes(scope)&&load(file).rulings[`service.${name}.${service}`]?.value!=='ask')await remember(file,`service.${name}.${service}`,'yes',{api,scopes:candidate.google.services[service].scopes});
   insist(!(scopes.includes('https://www.googleapis.com/auth/gmail.metadata')&&['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.modify','https://mail.google.com/'].some(s=>scopes.includes(s))),'GOOGLE_SCOPE_REPLACEMENT','gws removes redundant Gmail metadata access. Review --replace-scope https://www.googleapis.com/auth/gmail.metadata instead of silently changing the chosen scopes.');
@@ -354,7 +377,7 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
     // Freeze the account definition while consenting; a concurrent edit cannot change the intended identity/scopes.
     const baseline=JSON.stringify(a.google);
     const ruleBaseline=JSON.stringify(load(file).rulings);enabled(file);insist(load(file).rulings[`service.${name}.${service}`]?.value!=='no','GOOGLE_SERVICE_CONSENT','Service was declined before consent');
-    insist(JSON.stringify(load(file).rulings)===approvedRules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed before consent');currentGoogle(file,name,a);const latest=load(file).rulings;for(const [key,s]of Object.entries(candidate.google.services)){const revoked=latest[`scope.${name}.${key}`];insist(!scopeDenied(revoked,s.scopes),'GOOGLE_SCOPE_REVOKED','A scope in this consent union was revoked; remove or change that connection first');insist(latest[`service.${name}.${key}`]?.value!=='no','GOOGLE_SERVICE_CONSENT','A service in this consent union was declined');}insist(latest[`production.${a.google.person}`]?.value===a.google.project,'GOOGLE_PROJECT_CONFIRMATION','Production attestation changed before consent');insist(!['admin','unknown'].includes(latest[`blocked.${name}`]?.value),'GOOGLE_BLOCK_REVIEW_REQUIRED','Consent was blocked before this attempt');
+    insist(JSON.stringify(load(file).rulings)===approvedRules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed before consent');currentGoogle(file,name,a);const latest=load(file).rulings;for(const [key,s]of Object.entries(candidate.google.services)){const revoked=latest[`scope.${name}.${key}`];insist(!scopeDenied(revoked,s.scopes),'GOOGLE_SCOPE_REVOKED','A scope in this consent union was revoked; remove or change that connection first');insist(latest[`service.${name}.${key}`]?.value!=='no','GOOGLE_SERVICE_CONSENT','A service in this consent union was declined');}insist(audienceConfirmed(a.google,latest),'GOOGLE_PROJECT_CONFIRMATION','Audience confirmation changed before consent');insist(!['admin','unknown'].includes(latest[`blocked.${name}`]?.value),'GOOGLE_BLOCK_REVIEW_REQUIRED','Consent was blocked before this attempt');
     insist(JSON.stringify(accountAt(load(file),name).google)===baseline,'GOOGLE_ACCOUNT_CHANGED','Account changed before consent; no OAuth started');
     const gsite=Object.entries(a.sites).find(([,s])=>s.identity?.kind==='google'&&s.identity.expected?.name?.toLowerCase()===a.google.expectedEmail.toLowerCase());
     insist(gsite,'GOOGLE_BROWSER_IDENTITY','Enroll a Google browser identity matching this API account before consent');
@@ -379,7 +402,7 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
       return {account:name,...result,cacheReset:true,consent:'Only you approve Google OAuth consent in the browser; sign-in never clicks it.'};
     } catch(e){
       for(const leaf of ['credentials.enc','credentials.json','.encryption_key','token_cache.json']){const p=path.join(env.GOOGLE_WORKSPACE_CLI_CONFIG_DIR,leaf);if(saved.has(leaf))fs.writeFileSync(p,saved.get(leaf),{mode:0o600});else if(fs.existsSync(p)){privateStat(p,false);fs.unlinkSync(p);}}
-      if(['GOOGLE_ADMIN_BLOCKED','GOOGLE_CONSENT_TIMEOUT'].includes(e.code))await remember(file,`blocked.${name}`,e.code==='GOOGLE_ADMIN_BLOCKED'?'admin':'unknown');
+      if(['GOOGLE_ADMIN_BLOCKED','GOOGLE_CONSENT_TIMEOUT','GOOGLE_TEST_USER_REQUIRED'].includes(e.code))await remember(file,`blocked.${name}`,e.code==='GOOGLE_ADMIN_BLOCKED'?'admin':'unknown');
       throw e;
     } finally {
       // On failure the person's tab remains available for inspection. Never click a consent button.
@@ -393,17 +416,19 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
   enabled(file);
   insist(a.google,'GOOGLE_OPT_IN_REQUIRED','Explain Google API control and record the person’s opt-in first');drivable(a);
   if(!local(a.machine))return delegateGoogle(a,name,'console',['--step',step,...Object.entries({api,field,value,click:label}).filter(([,v])=>v!==undefined).flatMap(([k,v])=>['--'+k,v])],deps.delegate);
-  const rule=consoleSteps[step];insist(rule,'GOOGLE_CONSOLE_STEP','Choose project, api, consent, desktop, production, testusers or iam');
+  const rule=consoleSteps[step];insist(rule&&Array.isArray(rule.paths),'GOOGLE_CONSOLE_STEP','Choose project, api, consent, desktop, production, testusers or iam');
   if(step==='project'){const data=load(file);insist(!a.google.project&&!data.rulings[`project.${a.google.person}`]&&!Object.values(data.accounts).some(other=>other.google?.person===a.google.person&&other.google.project),'GOOGLE_PROJECT_EXISTS','This person already has a project; reuse it');}
   insist(!field||rule.fields.includes(field)&&consoleField(value),'GOOGLE_CONSOLE_FIELD','Only named non-credential setup fields can be prepared');
-  insist(!label||rule.clicks.includes(label),'GOOGLE_CONSOLE_CONTROL','Use a supported setup control. Only the person accepts Google Terms of Service and Google OAuth consent in the browser; sign-in never clicks those.');
+  const control=label&&(rule.controls[label]||rule.patterns?.find(c=>new RegExp(c.pattern).test(label)));
+  insist(!label||control,'GOOGLE_CONSOLE_CONTROL','Use a supported setup control. Only the person accepts Google Terms of Service and Google OAuth consent in the browser; sign-in never clicks those.');
   insist(!(field&&label)&&(!value||field),'GOOGLE_CONSOLE_INPUT','Choose at most one named field or click per invocation');
   insist(step==='project'||a.google.project,'GOOGLE_PROJECT_REQUIRED','Record a project before project-specific console steps');
   const project=a.google.project;
   if(project)insist(load(file).rulings[`project.${a.google.person}`]?.value===project,'GOOGLE_PROJECT_MISMATCH','The saved ownership ruling does not match the Console project');
-  const url=new URL('https://console.cloud.google.com'+rule.path);
+  const url=new URL((rule.origin||'https://console.cloud.google.com')+rule.path);
+  let websitePlan;if(step==='domain'){try{websitePlan=JSON.parse(load(file).rulings[`website.${a.google.person}`]?.value);}catch{}insist(websitePlan?.project===project&&websitePlan.status==='ready','GOOGLE_WEBSITE_REQUIRED','Check the person’s public website before domain verification');insist(new URL(websitePlan.url).hostname===websitePlan.domain,'GOOGLE_DOMAIN_VERIFICATION_METHOD','The authorized parent domain needs its own ownership proof. A file on a child hostname does not verify its parent; use the parent’s existing hosting/DNS tools after approval.');url.searchParams.set(rule.resourceParam,new URL(websitePlan.url).origin+'/');}
   if(step==='api'){insist(/^[a-z][a-z0-9-]*\.googleapis\.com$/.test(api||''),'GOOGLE_API_REQUIRED','Supply the one API to enable');url.pathname+=api;}
-  if(project)url.searchParams.set('project',project);
+  if(project&&rule.projectParam!==false)url.searchParams.set('project',project);
   url.searchParams.set('authuser',a.google.expectedEmail);
   const d={root:HOME,guard:privateHolder,check,verify,oc:ocPrivate,navigate,prompt:promptOnScreen,done:doneOnScreen,download:privateDownload,clock:systemClock,...deps};await d.guard(a.machine);
   const gsite=Object.entries(a.sites).find(([,s])=>s.identity?.kind==='google'&&s.identity.expected?.name?.toLowerCase()===a.google.expectedEmail.toLowerCase());
@@ -437,7 +462,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       const raw=await d.oc(a,[...args,'get','url'],proof.contextId);let current;try{current=new URL(raw);}catch{}
       const knownPath=rule.paths.includes(current?.pathname)||step==='api'&&[url.pathname,`/apis/api/${api}/overview`].includes(current?.pathname)||after&&label==='Create'&&[rule.afterCreate,rule.lookupPath].includes(current?.pathname);
       insist(!current||![...current.searchParams.keys()].some(k=>/secret|token|password|authorization|^code$|^state$/i.test(k)),'GOOGLE_CONSOLE_LOCATION','Console location contains private authorization data; no page content was read');
-      insist(current?.origin===url.origin&&knownPath&&(!project||current.searchParams.get('project')===project)&&sameAccount(current.searchParams.get('authuser')),'GOOGLE_CONSOLE_LOCATION','Console tab is not on this account, project and setup step; open and inspect it first');
+      insist(current?.origin===url.origin&&knownPath&&(rule.projectParam===false?current.searchParams.get(rule.resourceParam)===url.searchParams.get(rule.resourceParam):!project||current.searchParams.get('project')===project)&&sameAccount(current.searchParams.get('authuser')),'GOOGLE_CONSOLE_LOCATION','Console tab is not on this account, project and setup step; open and inspect it first');
       return current;
     };
     const location=await checkLocation();currentGoogle(file,name,a);
@@ -461,6 +486,10 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       return {step,prepared:fields,next:'Use --click to review these editable values and approve the action in one window. Nothing has been filled or committed.'};
     }
     if(label){
+      if(step==='production'&&label==='Publish app'){
+        const status=await d.oc(a,[...args,'eval',consoleOutcome],proof.contextId),outcome=rule.outcomes.find(o=>o.id===status);
+        if(outcome)throw new Refusal(outcome.code,outcome.message);
+      }
       // Legal agreements stay in the person's browser, even when a wizard offers a Next/Create button.
       const legal=await d.oc(a,[...args,'eval',consoleLegal],proof.contextId);
       insist(['ready','terms-required'].includes(legal),'GOOGLE_LEGAL_UNKNOWN','Could not check whether this action accepts legal terms; no action was taken');
@@ -473,20 +502,19 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       }
       if(step==='project'&&label==='Create')fields={'Project name':defaults['Project name']||'signin-connector-test',...fields};
       if(step==='desktop'&&label==='Create')fields={Name:defaults.Name||'sign-in Desktop',...fields};
+      if(step==='testusers'&&label==='Save')fields={'Text field for emails':a.google.expectedEmail.toLowerCase(),...fields};
       if(step==='iam'&&label==='Save')fields={'New principals':a.google.expectedEmail,Role:'Service Usage Consumer',...fields};
-      // In Testing, only the proven account is added as a test user.
-      if(step==='testusers'&&label==='Save')fields={'Text field for emails':a.google.expectedEmail,...fields};
       const entries=Object.entries(fields);
       insist(!entries.some(([,v])=>v.includes(' | ')),'GOOGLE_CONSOLE_FIELD','Setup values cannot contain the field separator |');
       const editable=entries.length===1?entries[0][1]:entries.length?entries.map(([,v])=>v).join(' | '):undefined;
-      const summary={project:'Create a Google Cloud project',api:`Enable ${api}`,consent:`Configure the OAuth consent screen: ${label}`,desktop:label==='Download JSON'?'Download the Desktop OAuth client JSON privately (mode 600), without showing its contents':`Configure the Desktop OAuth client: ${label}`,production:`Publish the OAuth audience to Production: ${label}${rule.controls[label].dialog?" ("+rule.controls[label].dialog+")":""}`,iam:`Grant only Service Usage Consumer to ${a.google.expectedEmail}: ${label}`}[step];
+      const summary={project:'Create a Google Cloud project',api:`Enable ${api}`,consent:`Configure the OAuth consent screen: ${label}`,desktop:label==='Download JSON'?'Download the Desktop OAuth client JSON privately (mode 600), without showing its contents':`Configure the Desktop OAuth client: ${label}`,production:`Publish the OAuth audience to Production: ${label}${control.dialog?" ("+control.dialog+")":""}`,iam:`Grant only Service Usage Consumer to ${a.google.expectedEmail}: ${label}`,testusers:`Save the proven account as a test user: ${label}`,branding:`Save the app’s public Branding: ${label}`,domain:`Verify your public domain ${websitePlan?.domain}: ${label}`}[step];
       const before=JSON.stringify(load(file).rulings);
       const answer=await d.prompt('Sign-in: Google Workspace',`${summary} on ${a.google.expectedEmail}?\nProject: ${project||'new project (Google derives the ID)'}\n${entries.length===1?entries[0][0]:entries.length?entries.map(([k])=>k).join(' | '):''}\nOnly you accept Google Terms of Service and Google OAuth consent in the browser.`,{value:editable,accept:label==='Create'?'Create':label==='Save'?'Save':'Allow'});
       insist(answer?.allowed===true,'GOOGLE_APPROVAL_REQUIRED','The person did not approve this Console action; nothing was committed');
       if(entries.length===1)fields={[entries[0][0]]:answer.value};
       else if(entries.length){const values=String(answer.value).split(' | ');insist(values.length===entries.length,'GOOGLE_CONSOLE_FIELD','Keep one value for each named setup field, separated by |');fields=Object.fromEntries(entries.map(([key],i)=>[key,values[i]]));}
       insist(fields&&typeof fields==='object'&&!Array.isArray(fields)&&Object.entries(fields).every(([k,v])=>rule.fields.includes(k)&&consoleField(v)),'GOOGLE_CONSOLE_FIELD','Only named non-credential setup fields may be used');
-      if(step==='testusers'&&label==='Save')insist(fields['Text field for emails']===a.google.expectedEmail,'GOOGLE_TEST_USER','Add only the proven account as a test user');
+      if(step==='testusers'&&label==='Save'){insist(fields['Text field for emails']?.trim().toLowerCase()===a.google.expectedEmail.toLowerCase(),'GOOGLE_TEST_USER','Add only the proven account as a test user');fields['Text field for emails']=a.google.expectedEmail.toLowerCase();}
       if(step==='iam'&&label==='Save')insist(fields['New principals']===a.google.expectedEmail&&fields.Role==='Service Usage Consumer','GOOGLE_IAM_ROLE','Grant only Service Usage Consumer to the proven account on this project');
       const approvedLocation=await checkLocation();currentGoogle(file,name,a);
       if(stage)insist(await wizardStage(approvedLocation)===stage.id,'GOOGLE_CONSOLE_STAGE','The wizard changed while the approval window was open; nothing was committed');
@@ -500,16 +528,17 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
           await clickVisible('option',v);
         }else{
           // A field that turns entries into chips reacts only to real keystrokes: it is typed, then committed.
-          await d.oc(a,[...args,control?.commitKey?'type':'fill','--role','textbox','--name',k,v],proof.contextId);
+          await d.oc(a,[...args,control?.commitKey?'type':'fill','--role','textbox','--name',control?.name||k,v],proof.contextId);
           if(control?.commitKey)await d.oc(a,[...args,'keys',control.commitKey],proof.contextId);
         }
       }
-      const role=rule.controls[label].role;
-      if(step==='desktop'&&label==='Download JSON'){
-        const to=path.join(googleHome(file,name,a,d.root),'desktop-download.json');
+      const role=control.role;
+      if(step==='desktop'&&label==='Download JSON'||control.download==='verification'){
+        const verification=control.download==='verification';
+        const to=path.join(googleHome(file,name,a,d.root),verification?label:'desktop-download.json');
         await d.download(file,name,a,{session,click:label,to},{root:d.root,drive:()=>clickVisible(role,label)});
         await checkLocation();setSessionState(a,session,{pendingAction:null},d.root);
-        return {step,clientFile:to,mode:'600',secretsPrinted:false};
+        return {step,...(verification?{verificationFile:to}:{clientFile:to}),mode:'600',secretsPrinted:false};
       }
       // A click refused before it reached the page (no single target) proves nothing happened: the step is not left
       // pending, and the same approval can be asked again.
@@ -519,7 +548,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     let finalLocation=location;
     if(label||field){try{finalLocation=await checkLocation(true);}catch(e){e.detail={actionAttempted:true,retry:false,unverified:true,needsHuman:true};throw e;}}
     if(stage&&label){
-      const expected=rule.controls[label].nextStage||(label==='Next'?stage.next:stage.id),deadline=d.clock.now()+5000;
+      const expected=control.nextStage||(label==='Next'?stage.next:stage.id),deadline=d.clock.now()+5000;
       let id=await wizardStage(finalLocation);
       while(id!==expected&&d.clock.now()<deadline){await d.clock.sleep(100);finalLocation=await checkLocation(true);id=await wizardStage(finalLocation);}
       insist(id===expected,'GOOGLE_CONSOLE_TRANSITION','The expected wizard transition was not observed; review the page before finishing or retrying');
@@ -529,6 +558,20 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       const lookup=new URL(url);lookup.pathname=rule.lookupPath;
       await d.navigate(a,args,lookup.href,proof.contextId,d.oc);finalLocation=await checkLocation(true);setSessionState(a,session,{pendingAction:null},d.root);
       return {step,url:finalLocation.href,projectCreation:'requested',next:'Find the new project by its approved name in this list and record its exact ID. Google can return to the previous project’s dashboard during creation; that ID is not the new project.',content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console')};
+    }
+    if(label&&rule.outcomes){
+      const deadline=d.clock.now()+5000;
+      while(true){
+        await checkLocation();currentGoogle(file,name,a);
+        const status=await d.oc(a,[...args,'eval',consoleOutcome],proof.contextId),outcome=rule.outcomes.find(o=>o.id===status);
+        if(outcome){setSessionState(a,session,{pendingAction:null},d.root);if(step==='testusers')await remember(file,`blocked.${name}`,'unknown');throw new Refusal(outcome.code,outcome.message,{remedies:outcome.remedies});}
+        insist(status==='ready','GOOGLE_CONSOLE_OUTCOME','The operation’s outcome is unknown; review the page before retrying');
+        if(step!=='testusers'||label!=='Save')break;
+        const users=await d.oc(a,[...args,'eval',consoleTestUsers],proof.contextId);
+        if(Array.isArray(users)&&users.includes(a.google.expectedEmail.toLowerCase()))break;
+        insist(d.clock.now()<deadline,'GOOGLE_TEST_USER_NOT_SAVED','Save did not prove the account was added. Inspect the Test users list and any refusal dialog before retrying',{remedies:consoleSteps.testusers.outcomes[0].remedies});
+        await d.clock.sleep(100);
+      }
     }
     setSessionState(a,session,{sensitive:step==='desktop',pendingAction:null},d.root);
     return {step,url:finalLocation.href,...(stage?{stage:stage.id,wizard:rule.stages.map(({id,title,agreement})=>({id,title,agreement}))}:{}),...(step==='desktop'?{private:true,controls:rule.clicks,fields:rule.fields,secretsPrinted:false}:{content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console')})};
