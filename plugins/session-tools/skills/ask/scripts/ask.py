@@ -618,10 +618,59 @@ def _codex_socket_alive() -> bool:
         return False
 
 
+def _process_env(pid: int) -> dict:
+    """The environment a process of this user started with (macOS `ps -E`)."""
+    try:
+        out = subprocess.run(["ps", "-E", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    return dict(part.split("=", 1) for part in out.split() if "=" in part and part.split("=", 1)[0].isidentifier())
+
+
+def codex_host(socket_path=None, run=subprocess.run, env_of=None) -> dict:
+    """How the Codex service /ask talks to was started. macOS lets a program show questions (the Keychain's, an
+    approval window) only when it runs as part of the desktop session; a service started by a background launchd job
+    or over ssh cannot, and every agent it hosts inherits that, so their login browsers cannot reach the Keychain."""
+    if sys.platform != "darwin":
+        return {"checked": False}
+    socket_path = str(socket_path or CODEX_SOCKET)
+    try:
+        target = os.path.realpath(socket_path)
+        lines = run(["lsof", "-t", target], capture_output=True, text=True, timeout=10).stdout.split()
+        pid = int(lines[0]) if lines else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pid = None
+    if not pid:
+        return {"checked": False}
+    env = (env_of or _process_env)(pid)
+    label = env.get("XPC_SERVICE_NAME", "0")
+    if env.get("SSH_CONNECTION") and not env.get("__CFBundleIdentifier"):
+        return {"checked": True, "pid": pid, "startedBy": "ssh", "interactive": False,
+                "fix": "restart it from a terminal on this Mac: codex app-server daemon restart (when no Codex turn is running)"}
+    if label and label != "0":
+        try:
+            info = run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            info = ""
+        interactive = "spawn type = interactive" in info
+        return {"checked": True, "pid": pid, "startedBy": f"launchd job {label}", "interactive": interactive,
+                **({} if interactive else {"fix": f"add ProcessType Interactive to that job's plist and reload it, or restart the service from a terminal: codex app-server daemon restart"})}
+    return {"checked": True, "pid": pid, "startedBy": env.get("__CFBundleIdentifier") or env.get("TERM_PROGRAM") or "desktop session", "interactive": True}
+
+
+def _warn_background_host() -> None:
+    host = codex_host()
+    if host.get("interactive") is False:
+        print(f"[ask] Note: the Codex service (pid {host['pid']}) was started by {host['startedBy']}, so its agents cannot "
+              f"show questions on screen (Keychain, approval windows) and their login browsers cannot read Chrome's cookie key. "
+              f"Fix: {host['fix']}.", file=sys.stderr)
+
+
 def ensure_codex_daemon() -> None:
     """Codex's own managed app-server is the backend. Start it with Codex's built-in
     daemon command when it is not reachable (idempotent; no separate service)."""
     if _codex_socket_alive():
+        _warn_background_host()
         return
     print("[ask] Codex app-server not reachable; running `codex app-server daemon start`",
           file=sys.stderr)

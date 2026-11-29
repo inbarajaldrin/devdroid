@@ -644,3 +644,32 @@ def test_other_machines_come_from_text_and_move_records(tmp_path, monkeypatch):
     (tmp_path / ".devdroid/move-session/s").mkdir(parents=True)
     (tmp_path / ".devdroid/move-session/s/record.json").write_text(json.dumps({"host": "inspiron"}))
     assert real_other_machines() == ["dual-a4500", "inspiron"]
+
+
+class CodexHostTests(unittest.TestCase):
+    """How the Codex service was started decides whether its agents can show questions on screen."""
+
+    def fake_run(self, spawn):
+        def run(cmd, **kw):
+            out = "4242\n" if cmd[0] == "lsof" else (f"\tspawn type = {spawn} (3)\n" if cmd[0] == "launchctl" else "")
+            return SimpleNamespace(stdout=out, returncode=0)
+        return run
+
+    def test_desktop_start_is_interactive(self):
+        if sys.platform != "darwin":
+            self.skipTest("macOS only")
+        host = ask.codex_host("/nonexistent.sock", run=self.fake_run("daemon"), env_of=lambda pid: {"__CFBundleIdentifier": "com.example.terminal", "XPC_SERVICE_NAME": "0"})
+        self.assertTrue(host["interactive"])
+
+    def test_ssh_start_is_flagged_with_the_fix(self):
+        if sys.platform != "darwin":
+            self.skipTest("macOS only")
+        host = ask.codex_host("/nonexistent.sock", run=self.fake_run("daemon"), env_of=lambda pid: {"SSH_CONNECTION": "1 2 3 4", "XPC_SERVICE_NAME": "0"})
+        self.assertFalse(host["interactive"]); self.assertEqual(host["startedBy"], "ssh"); self.assertIn("restart", host["fix"])
+
+    def test_background_launchd_job_is_flagged_and_interactive_job_is_not(self):
+        if sys.platform != "darwin":
+            self.skipTest("macOS only")
+        env = lambda pid: {"XPC_SERVICE_NAME": "com.example.agents"}
+        self.assertFalse(ask.codex_host("/x.sock", run=self.fake_run("daemon"), env_of=env)["interactive"])
+        self.assertTrue(ask.codex_host("/x.sock", run=self.fake_run("interactive"), env_of=env)["interactive"])
