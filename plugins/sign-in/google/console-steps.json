@@ -144,6 +144,7 @@
       "/auth/clients/create"
     ],
     "fields": [
+      "Application type",
       "Name"
     ],
     "clicks": [
@@ -163,9 +164,16 @@
         "role": "button"
       },
       "Download JSON": {
-        "role": "button"
+        "role": "button",
+        "download": "client"
       }
-    }
+    },
+    "fieldControls": {
+      "Application type": {
+        "role": "combobox"
+      }
+    },
+    "observed": "2026-11-29 Personal live certification: Application type is an Angular combobox with Desktop app option, then Name textbox and Create button. Create reveals an OAuth client created dialog with Download JSON; the private capture succeeds from that dialog."
   },
   "production": {
     "path": "/auth/audience",
@@ -175,7 +183,8 @@
     "fields": [],
     "clicks": [
       "Publish app",
-      "Confirm"
+      "Confirm",
+      "Inspect"
     ],
     "controls": {
       "Publish app": {
@@ -184,6 +193,10 @@
       "Confirm": {
         "role": "button",
         "dialog": "Push to production?"
+      },
+      "Inspect": {
+        "readOnly": true,
+        "status": "audience"
       }
     },
     "outcomes": [
@@ -197,9 +210,10 @@
         "id": "branding-incomplete",
         "pattern": "Valid app name, support email, homepage url, and privacy policy url are required|invalid (?:home ?page|privacy policy)|not a valid (?:domain|URL)",
         "code": "GOOGLE_BRANDING_INCOMPLETE",
-        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page’s field errors."
+        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page\u2019s field errors."
       }
-    ]
+    ],
+    "observed": "2026-11-29 Personal live certification: /auth/audience shows User type Personal and says the app is available only to its original creator and does not require verification."
   },
   "iam": {
     "path": "/iam-admin/iam",
@@ -261,7 +275,7 @@
           "Enter the address as real keystrokes and press Enter; verify its chip and saved Test users row, not just the Save acknowledgement.",
           "Confirm the intended project and default Google account, then reload the page and inspect the saved list.",
           "Workspace restrictions, Advanced Protection or account/service eligibility may block authorization; ask the administrator or Google support rather than bypassing policy.",
-          "Lowercase fixed one recorded attempt, but is not a guaranteed fix. If the normalized, committed account is still refused, stop and review Google’s response."
+          "Lowercase fixed one recorded attempt, but is not a guaranteed fix. If the normalized, committed account is still refused, stop and review Google\u2019s response."
         ]
       }
     ]
@@ -313,7 +327,7 @@
         "id": "branding-incomplete",
         "pattern": "Valid app name, support email, homepage url, and privacy policy url are required|invalid (?:home ?page|privacy policy)|not a valid (?:domain|URL)",
         "code": "GOOGLE_BRANDING_INCOMPLETE",
-        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page’s field errors."
+        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page\u2019s field errors."
       }
     ],
     "observed": "Console transcript 0f1b4f77 Branding snapshot around L47383; email chip typing/Enter observed in the live test"
@@ -397,7 +411,7 @@
         "download": "client"
       }
     },
-    "observed": "Personal mode onboarding controls read live on 2026-11-29: Select Project defaults to Create a new project; only new-project option is present, named personal-mode-app. Application type offers Web application, Android, iOS and Desktop app; Name appears after Desktop app. AI-powered agent and User Data Policy are distinct checkboxes; Continue submits the agreement and remains the person’s step.",
+    "observed": "Personal mode onboarding controls read live on 2026-11-29: Select Project defaults to Create a new project; only new-project option is present, named personal-mode-app. Application type offers Web application, Android, iOS and Desktop app; Name appears after Desktop app. AI-powered agent and User Data Policy are distinct checkboxes; Continue submits the agreement and remains the person\u2019s step.",
     "defaultName": "personal-mode-app",
     "agreement": "Google API Services: User Data Policy",
     "newProjectPattern": "A project named ([a-z][a-z0-9-]+) will be created automatically",
@@ -407,5 +421,44 @@
       "iOS",
       "Desktop app"
     ]
+  },
+  "projects": {
+    "path": "/cloud-resource-manager",
+    "paths": [
+      "/cloud-resource-manager"
+    ],
+    "projectParam": false,
+    "fields": [],
+    "clicks": [
+      "Inspect"
+    ],
+    "controls": {
+      "Inspect": {
+        "readOnly": true,
+        "status": "projects"
+      }
+    },
+    "observed": "2026-11-29 Personal onboarding created personal-mode-app in a different project. Resource Manager exposes its name and derived project ID in a visible table row; recovery inspects only rows matching the onboarding project name."
+  },
+  "clients": {
+    "path": "/auth/clients",
+    "paths": [
+      "/auth/clients"
+    ],
+    "private": true,
+    "status": "clients",
+    "fields": [
+      "Client name"
+    ],
+    "clicks": [
+      "Inspect"
+    ],
+    "controls": {
+      "Inspect": {
+        "readOnly": true
+      }
+    },
+    "detailPathPattern": "^/auth/clients/[a-zA-Z0-9._-]+$",
+    "observed": "2026-11-29 Clients list exposes client names as links under /auth/clients/<public-client-id>. The existing client detail page exposed no Download JSON control to the restricted reader; a separately approved Desktop client in the same Personal project supplied the private download."
   }
 }
