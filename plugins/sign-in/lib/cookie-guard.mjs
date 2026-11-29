@@ -44,4 +44,4 @@ export function restore(profileDir, snap) {
   discard(snap);
 }
 export function discard(snap) { if (snap?.dir) fs.rmSync(snap.dir, { recursive: true, force: true }); }
-export const STORE_LOST_HELP = 'The saved sign-ins were put back and that Chrome was stopped. Start the login from a session where macOS can show its Keychain question (a terminal or Claude Code on this Mac), and if macOS asks whether Google Chrome may use "Chrome Safe Storage", choose Always Allow';
+export const STORE_LOST_HELP = 'The saved sign-ins were put back and that Chrome was stopped. macOS lets a program ask for the Keychain only when it runs as part of the desktop session: a background service (for example a launchd agent without ProcessType Interactive) cannot. Start the login from a terminal or app on this Mac, or mark the service that runs your agents interactive. If macOS then asks whether Google Chrome may use "Chrome Safe Storage", choose Always Allow';
