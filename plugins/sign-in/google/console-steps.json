@@ -358,5 +358,54 @@
       }
     ],
     "source": "https://support.google.com/webmasters/answer/9008080 (HTML URL-prefix verification); controls and paths require live verification"
+  },
+  "personal": {
+    "path": "/auth/overview/personal",
+    "paths": [
+      "/auth/overview/personal"
+    ],
+    "private": true,
+    "fields": [
+      "Application type",
+      "Name"
+    ],
+    "fieldControls": {
+      "Application type": {
+        "role": "combobox"
+      }
+    },
+    "clicks": [
+      "Inspect",
+      "Configure",
+      "Continue",
+      "Download JSON"
+    ],
+    "controls": {
+      "Inspect": {
+        "readOnly": true
+      },
+      "Configure": {
+        "prepareOnly": true,
+        "role": "button"
+      },
+      "Continue": {
+        "role": "button",
+        "personOnly": true
+      },
+      "Download JSON": {
+        "role": "button",
+        "download": "client"
+      }
+    },
+    "observed": "Personal mode onboarding controls read live on 2026-11-29: Select Project defaults to Create a new project; only new-project option is present, named personal-mode-app. Application type offers Web application, Android, iOS and Desktop app; Name appears after Desktop app. AI-powered agent and User Data Policy are distinct checkboxes; Continue submits the agreement and remains the person’s step.",
+    "defaultName": "personal-mode-app",
+    "agreement": "Google API Services: User Data Policy",
+    "newProjectPattern": "A project named ([a-z][a-z0-9-]+) will be created automatically",
+    "applicationTypes": [
+      "Web application",
+      "Android",
+      "iOS",
+      "Desktop app"
+    ]
   }
 }

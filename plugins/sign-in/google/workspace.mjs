@@ -12,8 +12,8 @@ import { download, verifyFiles, fileHashes } from '../lib/setup.mjs';
 import { check, verify, navigate, launch, bridgeOperation, stateLocked } from '../lib/sign-in.mjs';
 import { privateHolder } from '../lib/daemon.mjs';
 import {promptOnScreen,doneOnScreen} from '../lib/approval.mjs';
-import {privateDownload} from '../lib/download.mjs';
-import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,consoleOutcome,consoleTestUsers,oauthOutcome} from './identity.mjs';
+import {privateDownload,guardDownloads} from '../lib/download.mjs';
+import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,consoleOutcome,consoleTestUsers,consolePersonal,validPersonal,consolePersonalLocation,oauthOutcome} from './identity.mjs';
 import {systemClock} from '../lib/time.mjs';
 
 export const gwsPin = read(path.join(ROOT, 'google/gws-versions.json'));
@@ -221,32 +221,38 @@ export async function optIn(file,name,{ask,guard=privateHolder}) {
   await mutate(file,name,(fresh,data)=>{fresh.google={person,expectedEmail,optIn:{userWords:data.rulings['setup.google'].value,at:data.rulings['setup.google'].at},services:{}};});
   return {account:name,optedIn:true,next:'google console: use your own project, Desktop client and chosen audience; then google project'};
 }
+function desktopFile(clientFile,project){
+  outsideLive(clientFile);outsideLive(canonical(clientFile));privateStat(clientFile,false);
+  const source=read(clientFile),client=source?.installed;
+  insist(client&&!source.web&&projectID(client.project_id)&&(!project||client.project_id===project)&&typeof client.client_id==='string'&&client.client_id.endsWith('.apps.googleusercontent.com')&&typeof client.client_secret==='string'&&client.client_secret.length>0&&client.auth_uri==='https://accounts.google.com/o/oauth2/auth'&&client.token_uri==='https://oauth2.googleapis.com/token','GOOGLE_DESKTOP_CLIENT','Download an installed (Desktop) OAuth client from the intended project');
+  return source;
+}
+// Read the private download internally; only its public project ID may be proposed in the import window.
+export const clientProject=clientFile=>desktopFile(clientFile).installed.project_id;
 export async function configureProject(file,name,a,{project,clientFile,ask,audience},{root=HOME,guard=privateHolder,rotate=false}={}) {
   enabled(file);
   insist(a.google,'GOOGLE_OPT_IN_REQUIRED','Opt in first');insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Configure the Desktop client on the holder');drivable(a);
   await guard(a.machine);
   insist(projectID(project),'GOOGLE_PROJECT','Supply the owned project ID');
-  const known=load(file).rulings[`project.${a.google.person}`]?.value;
-  insist(!known||known===project,'GOOGLE_CONFLICT','Reuse the project already owned by this person');
-  if(!known){insist(await ask(`Is ${project} your own project for person ${a.google.person}? `)==='yes','GOOGLE_PROJECT_CONFIRMATION','Project ownership not confirmed');await remember(file,`project.${a.google.person}`,project);}
+  const known=load(file).rulings[`project.${a.google.person}`]?.value,replacing=!!known&&known!==project;
+  const source=clientFile?desktopFile(clientFile,project):undefined;
+  insist(!replacing||audience==='personal'&&source&&!a.google.audience&&!a.google.productionConfirmedAt&&!Object.keys(a.google.services).length&&!Object.entries(load(file).accounts).some(([key,other])=>key!==name&&other.google?.person===a.google.person&&other.google.project),'GOOGLE_CONFLICT','Reuse the project already owned by this person; only an unused initial project record can be replaced by its Personal client’s actual project');
+  if(!known||replacing){insist(await ask(`${replacing?'Replace your unused project record '+known+' with the Personal client’s project '+project:'Is '+project+' your own project for person '+a.google.person}? No Cloud project is deleted. `)==='yes','GOOGLE_PROJECT_CONFIRMATION','Project ownership not confirmed');await remember(file,`project.${a.google.person}`,project);}
   if(!clientFile){
     await mutate(file,name,fresh=>{insist(!fresh.google.project||fresh.google.project===project,'GOOGLE_PROJECT_EXISTS','A configured project is not replaced');fresh.google.project=project;});
     return {account:name,project,next:'google console: enable the needed API, configure consent, create Desktop client, choose Testing with your proven test user or publish with your own website; then google project --client-file'};
   }
-  outsideLive(clientFile);outsideLive(canonical(clientFile));privateStat(clientFile,false);
-  const source=read(clientFile),client=source?.installed;
-  insist(client&& !source.web && client.project_id===project && typeof client.client_id==='string' && client.client_id.endsWith('.apps.googleusercontent.com') && typeof client.client_secret==='string' && client.client_secret.length>0 && client.auth_uri==='https://accounts.google.com/o/oauth2/auth' && client.token_uri==='https://oauth2.googleapis.com/token','GOOGLE_DESKTOP_CLIENT','Download an installed (Desktop) OAuth client from the intended project');
   const mode=audience||a.google.audience?.mode||'production';
   insist(['testing','production','personal'].includes(mode),'GOOGLE_AUDIENCE','Choose testing, production or personal');
   const readiness=load(file).rulings;
   if(!audienceConfirmed(a.google,readiness)||mode!==(a.google.audience?.mode||'production'))insist(await ask(`Is this Desktop client ready in ${mode}${mode==='testing'?' with the proven account saved as a test user? Non-identity grants in Testing need consent again after seven days.':'?'} `)==='yes','GOOGLE_PROJECT_CONFIRMATION','Confirm the chosen audience before importing this client');
   if(audience||a.google.audience)await remember(file,`audience.${a.google.person}`,JSON.stringify({project,mode}));
   else if(readiness[`production.${a.google.person}`]?.value!==project)await remember(file,`production.${a.google.person}`,project);
-  const data=load(file);for(const other of Object.values(data.accounts))if(other.google?.person===a.google.person&&other.google.project)insist(other.google.project===project,'GOOGLE_CONFLICT','Reuse the one project for this person');
+  const data=load(file);for(const [key,other]of Object.entries(data.accounts))if(other.google?.person===a.google.person&&other.google.project&&!(replacing&&key===name))insist(other.google.project===project,'GOOGLE_CONFLICT','Reuse the one project for this person');
   const home=googleHome(file,name,a,root),config=path.join(home,'.config/gws/client_secret.json');
   await locked(path.join(home,'operation'),async()=>{
     await locked(file,async()=>{
-      const fresh=load(file),g=accountAt(fresh,name).google;insist(g&&(!g.project||g.project===project),'GOOGLE_PROJECT_EXISTS','A configured project is not replaced');
+      const fresh=load(file),g=accountAt(fresh,name).google;insist(g&&(!g.project||g.project===project||replacing&&g.project===known&&JSON.stringify(g)===JSON.stringify(a.google)),'GOOGLE_PROJECT_EXISTS','A configured project is not replaced');
       insist(fresh.rulings[`project.${g.person}`]?.value===project,'GOOGLE_ACCOUNT_CHANGED','Project ownership changed before client import');
       g.project=project;if(audience||g.audience){g.audience={mode,confirmedAt:now()};if(mode!=='production')delete g.productionConfirmedAt;}else g.productionConfirmedAt||=now();validate(fresh);
       if(rotate){retireLogin(home);for(const s of Object.values(g.services))delete s.connectedAt;}
@@ -442,7 +448,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     insist(!state.pendingAction&&!state.humanActive,'GOOGLE_CONSOLE_PENDING','Review and finish the pending Console action before another action');
     setSessionState(a,session,{sourceFile:canonical(file),sourceAccount:name,handoffFile:null},d.root);
     // Keep the entire client page opaque, including after Create reveals a secret.
-    if(step==='desktop')protectSession(a,session,'desktop',d.root);
+    if(step==='desktop'||rule.private)protectSession(a,session,'desktop',d.root);
     if(!label&&!field)await d.navigate(a,args,url.href,proof.contextId,d.oc);
     // The identity check proves the default account; Google may rewrite its email to index 0.
     const sameAccount=au=>au===a.google.expectedEmail||au==='0';
@@ -450,7 +456,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     // none or several visible nothing is clicked.
     const clickVisible=async(role,name)=>{
       // A control that acts like a button may be built as a link; both count, and still only one may be visible.
-      if(step==='desktop')return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
+      if(step==='desktop'||rule.private)return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
       const roles=role==='button'?['button','link']:[role],lists=[];
       for(const r of roles){let found;try{found=await d.oc(a,[...args,'find',...(r==='label'?['--text',name]:['--role',r,'--name',name])],proof.contextId);}catch(e){if(e.code!=='semantic_not_found')throw e;found={entries:[]};}lists.push(found?.entries??found?.data?.entries);}
       if(!lists.some(Array.isArray))return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
@@ -459,14 +465,19 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       return d.oc(a,[...args,'click',String(visible[0].ref)],proof.contextId);
     };
     const checkLocation=async(after=false)=>{
-      const raw=await d.oc(a,[...args,'get','url'],proof.contextId);let current;try{current=new URL(raw);}catch{}
+      let raw;
+      if(step==='personal'){const found=await d.oc(a,[...args,'eval',consolePersonalLocation],proof.contextId);insist(found?.path,'GOOGLE_CONSOLE_LOCATION','The Personal location could not be recognized safely');const u=new URL(url.origin+found.path);u.searchParams.set('project',found.project);u.searchParams.set('authuser',found.authuser);raw=u.href;}
+      else raw=await d.oc(a,[...args,'get','url'],proof.contextId);
+      let current;try{current=new URL(raw);}catch{}
       const knownPath=rule.paths.includes(current?.pathname)||step==='api'&&[url.pathname,`/apis/api/${api}/overview`].includes(current?.pathname)||after&&label==='Create'&&[rule.afterCreate,rule.lookupPath].includes(current?.pathname);
+      const personal=step==='personal'&&sessionState(a,session,d.root).personal,personalProject=personal?.createNew&&personal.handedOver&&projectID(current?.searchParams.get('project'));
       insist(!current||![...current.searchParams.keys()].some(k=>/secret|token|password|authorization|^code$|^state$/i.test(k)),'GOOGLE_CONSOLE_LOCATION','Console location contains private authorization data; no page content was read');
-      insist(current?.origin===url.origin&&knownPath&&(rule.projectParam===false?current.searchParams.get(rule.resourceParam)===url.searchParams.get(rule.resourceParam):!project||current.searchParams.get('project')===project)&&sameAccount(current.searchParams.get('authuser')),'GOOGLE_CONSOLE_LOCATION','Console tab is not on this account, project and setup step; open and inspect it first');
+      insist(current?.origin===url.origin&&knownPath&&(rule.projectParam===false?current.searchParams.get(rule.resourceParam)===url.searchParams.get(rule.resourceParam):!project||current.searchParams.get('project')===project||personalProject)&&sameAccount(current.searchParams.get('authuser')),'GOOGLE_CONSOLE_LOCATION','Console tab is not on this account, project and setup step; open and inspect it first',step==='personal'?{path:current?.pathname,project:current?.searchParams.get('project')}:undefined);
       return current;
     };
     const location=await checkLocation();currentGoogle(file,name,a);
-    if(step!=='desktop')setSessionState(a,session,{sensitive:false},d.root);
+    if(control?.readOnly)return {step,url:location.href,setup:await d.oc(a,[...args,'eval',consolePersonal],proof.contextId),private:true,secretsPrinted:false};
+    if(step!=='desktop'&&!rule.private)setSessionState(a,session,{sensitive:false},d.root);
     let stage;
     const wizardStage=async current=>current.pathname===rule.path?'overview':await d.oc(a,[...args,'eval',consoleWizardStage],proof.contextId);
     if(step==='consent'){
@@ -491,14 +502,21 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
         if(outcome)throw new Refusal(outcome.code,outcome.message);
       }
       // Legal agreements stay in the person's browser, even when a wizard offers a Next/Create button.
-      const legal=await d.oc(a,[...args,'eval',consoleLegal],proof.contextId);
+      const legal=control.prepareOnly?'ready':await d.oc(a,[...args,'eval',consoleLegal],proof.contextId);
       insist(['ready','terms-required'].includes(legal),'GOOGLE_LEGAL_UNKNOWN','Could not check whether this action accepts legal terms; no action was taken');
-      if(legal==='terms-required'||stage?.personOnly){
+      if(legal==='terms-required'||stage?.personOnly||control.personOnly){
         const agreement=await d.oc(a,[...args,'eval',consoleAgreement],proof.contextId);
         insist(validAgreement(agreement),'GOOGLE_AGREEMENT_LINK_MISSING','The agreement’s reading link could not be identified safely; no agreement was accepted');
+        if(step==='personal'){insist(state.personal?.fields?.['Application type']==='Desktop app','GOOGLE_PERSONAL_FORM','Configure the Desktop fields before handing over Continue');await (d.guardDownloads||guardDownloads)(a,d.root);setSessionState(a,session,{personal:{...state.personal,handedOver:true}},d.root);}
         await (d.launch||launch)(file,name,'show',session);
         setSessionState(a,session,{humanActive:true},d.root);humanLease=[file,name,a,session,proof.contextId,d.root];
-        return {step,agreement,gate:`Only you accept ${stage?.agreement||'Google Terms of Service'}, a legal agreement in your name. Sign-in never accepts it. Read the linked agreement, complete it in the browser, then click Done.\n\n${agreement.links.map(l=>l.label+'\n'+l.href).join('\n\n')}`};
+        return {step,agreement,gate:`Only you accept ${stage?.agreement||rule.agreement||'Google Terms of Service'}, a legal agreement in your name. Sign-in never accepts it. Read the linked agreement, ${step==='personal'?'tick its checkbox and click Continue yourself':'complete it in the browser'}, then click Done.\n\n${agreement.links.map(l=>l.label+'\n'+l.href).join('\n\n')}`};
+      }
+      let personal;
+      if(step==='personal'&&control.prepareOnly){
+        personal=await d.oc(a,[...args,'eval',consolePersonal],proof.contextId);
+        insist(validPersonal(personal)&&personal.onboarding&&personal.selects.some(s=>s.name==='Application type')&&personal.selects.some(s=>s.name==='Select Project'),'GOOGLE_PERSONAL_FORM','The Personal setup controls are not available; nothing was filled');
+        fields={'Application type':'Desktop app',Name:personal.name||defaults.Name||rule.defaultName,...fields};
       }
       if(step==='project'&&label==='Create')fields={'Project name':defaults['Project name']||'signin-connector-test',...fields};
       if(step==='desktop'&&label==='Create')fields={Name:defaults.Name||'sign-in Desktop',...fields};
@@ -507,23 +525,25 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       const entries=Object.entries(fields);
       insist(!entries.some(([,v])=>v.includes(' | ')),'GOOGLE_CONSOLE_FIELD','Setup values cannot contain the field separator |');
       const editable=entries.length===1?entries[0][1]:entries.length?entries.map(([,v])=>v).join(' | '):undefined;
-      const summary={project:'Create a Google Cloud project',api:`Enable ${api}`,consent:`Configure the OAuth consent screen: ${label}`,desktop:label==='Download JSON'?'Download the Desktop OAuth client JSON privately (mode 600), without showing its contents':`Configure the Desktop OAuth client: ${label}`,production:`Publish the OAuth audience to Production: ${label}${control.dialog?" ("+control.dialog+")":""}`,iam:`Grant only Service Usage Consumer to ${a.google.expectedEmail}: ${label}`,testusers:`Save the proven account as a test user: ${label}`,branding:`Save the app’s public Branding: ${label}`,domain:`Verify your public domain ${websitePlan?.domain}: ${label}`}[step];
+      const summary={project:'Create a Google Cloud project',api:`Enable ${api}`,consent:`Configure the OAuth consent screen: ${label}`,desktop:label==='Download JSON'?'Download the Desktop OAuth client JSON privately (mode 600), without showing its contents':`Configure the Desktop OAuth client: ${label}`,production:`Publish the OAuth audience to Production: ${label}${control.dialog?" ("+control.dialog+")":""}`,iam:`Grant only Service Usage Consumer to ${a.google.expectedEmail}: ${label}`,testusers:`Save the proven account as a test user: ${label}`,branding:`Save the app’s public Branding: ${label}`,domain:`Verify your public domain ${websitePlan?.domain}: ${label}`,personal:control.prepareOnly?`Fill Personal onboarding's Application type and Name. Its project choice is ${personal?.selects.find(s=>s.name==='Select Project')?.selected}${personal?.newProjectName?' ('+personal.newProjectName+')':''}. Only you accept the policy and submit Continue; Google may create that new project at that point`:'Download the Personal Desktop client privately (mode 600), without showing its contents'}[step];
       const before=JSON.stringify(load(file).rulings);
       const answer=await d.prompt('Sign-in: Google Workspace',`${summary} on ${a.google.expectedEmail}?\nProject: ${project||'new project (Google derives the ID)'}\n${entries.length===1?entries[0][0]:entries.length?entries.map(([k])=>k).join(' | '):''}\nOnly you accept Google Terms of Service and Google OAuth consent in the browser.`,{value:editable,accept:label==='Create'?'Create':label==='Save'?'Save':'Allow'});
       insist(answer?.allowed===true,'GOOGLE_APPROVAL_REQUIRED','The person did not approve this Console action; nothing was committed');
       if(entries.length===1)fields={[entries[0][0]]:answer.value};
       else if(entries.length){const values=String(answer.value).split(' | ');insist(values.length===entries.length,'GOOGLE_CONSOLE_FIELD','Keep one value for each named setup field, separated by |');fields=Object.fromEntries(entries.map(([key],i)=>[key,values[i]]));}
       insist(fields&&typeof fields==='object'&&!Array.isArray(fields)&&Object.entries(fields).every(([k,v])=>rule.fields.includes(k)&&consoleField(v)),'GOOGLE_CONSOLE_FIELD','Only named non-credential setup fields may be used');
+      if(step==='personal'&&control.prepareOnly)insist(fields['Application type']==='Desktop app','GOOGLE_DESKTOP_CLIENT','Personal setup supports only the Desktop app client');
       if(step==='testusers'&&label==='Save'){insist(fields['Text field for emails']?.trim().toLowerCase()===a.google.expectedEmail.toLowerCase(),'GOOGLE_TEST_USER','Add only the proven account as a test user');fields['Text field for emails']=a.google.expectedEmail.toLowerCase();}
       if(step==='iam'&&label==='Save')insist(fields['New principals']===a.google.expectedEmail&&fields.Role==='Service Usage Consumer','GOOGLE_IAM_ROLE','Grant only Service Usage Consumer to the proven account on this project');
       const approvedLocation=await checkLocation();currentGoogle(file,name,a);
       if(stage)insist(await wizardStage(approvedLocation)===stage.id,'GOOGLE_CONSOLE_STAGE','The wizard changed while the approval window was open; nothing was committed');
       insist(JSON.stringify(load(file).rulings)===before,'RULING_CHANGED','Saved choices changed while the approval window was open; ask again');
       if(entries.length)await remember(file,key,JSON.stringify({...defaults,...fields}),{},{expectedAll:before});
+      if(personal)setSessionState(a,session,{personal:{project,createNew:personal.selects.some(s=>s.name==='Select Project'&&/Create a new project/.test(s.selected)),newProjectName:personal.newProjectName,fields}},d.root);
       setSessionState(a,session,{pendingAction:{step,kind:'click',label},prepared:null},d.root);
       for(const [k,v]of Object.entries(fields)){
         const control=rule.fieldControls?.[k];
-        if(k==='User support email'||k==='Role'){
+        if(k==='User support email'||k==='Role'||step==='personal'&&k==='Application type'){
           await clickVisible(control?.role||'combobox',k==='Role'?'Select a role':k);
           await clickVisible('option',v);
         }else{
@@ -533,7 +553,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
         }
       }
       const role=control.role;
-      if(step==='desktop'&&label==='Download JSON'||control.download==='verification'){
+      if(step==='desktop'&&label==='Download JSON'||control.download==='client'||control.download==='verification'){
         const verification=control.download==='verification';
         const to=path.join(googleHome(file,name,a,d.root),verification?label:'desktop-download.json');
         await d.download(file,name,a,{session,click:label,to},{root:d.root,drive:()=>clickVisible(role,label)});
@@ -542,11 +562,12 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       }
       // A click refused before it reached the page (no single target) proves nothing happened: the step is not left
       // pending, and the same approval can be asked again.
-      try{await clickVisible(role,label);}
+      try{if(!control.prepareOnly)await clickVisible(role,label);}
       catch(e){if(['GOOGLE_CONSOLE_AMBIGUOUS','semantic_ambiguous','semantic_not_found','target_not_found'].includes(e.code))setSessionState(a,session,{pendingAction:null},d.root);throw e;}
     }
     let finalLocation=location;
     if(label||field){try{finalLocation=await checkLocation(true);}catch(e){e.detail={actionAttempted:true,retry:false,unverified:true,needsHuman:true};throw e;}}
+    if(step==='personal'&&control?.prepareOnly){const after=await d.oc(a,[...args,'eval',consolePersonal],proof.contextId),prepared=sessionState(a,session,d.root).personal;insist(after.name===prepared.fields.Name&&after.selects.some(s=>s.name==='Application type'&&s.selected==='Desktop app'),'GOOGLE_PERSONAL_FORM','The approved Personal fields could not be verified; review the page before continuing');}
     if(stage&&label){
       const expected=control.nextStage||(label==='Next'?stage.next:stage.id),deadline=d.clock.now()+5000;
       let id=await wizardStage(finalLocation);
@@ -573,8 +594,8 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
         await d.clock.sleep(100);
       }
     }
-    setSessionState(a,session,{sensitive:step==='desktop',pendingAction:null},d.root);
-    return {step,url:finalLocation.href,...(stage?{stage:stage.id,wizard:rule.stages.map(({id,title,agreement})=>({id,title,agreement}))}:{}),...(step==='desktop'?{private:true,controls:rule.clicks,fields:rule.fields,secretsPrinted:false}:{content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console')})};
+    setSessionState(a,session,{sensitive:step==='desktop'||!!rule.private,pendingAction:null},d.root);
+    return {step,url:finalLocation.href,...(stage?{stage:stage.id,wizard:rule.stages.map(({id,title,agreement})=>({id,title,agreement}))}:{}),...(step==='desktop'||rule.private?{...(step==='personal'?{setup:await d.oc(a,[...args,'eval',consolePersonal],proof.contextId)}:{}),private:true,controls:rule.clicks,fields:rule.fields,secretsPrinted:false}:{content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console')})};
   });
   if(humanLease){
     await (d.handoff||(await import('../lib/human-lease.mjs')).handoff)(...humanLease);
