@@ -87,3 +87,11 @@ test('owner help is generated from the chat rule; shared help still hides privat
   assert.match(help(undefined, { owner: true, approvals: true }), /^Only you are in this chat[^\n]*\nSwipe-reply/);
   assert.doesNotMatch(help(r, { owner: true, shared: true }), /\/rename|Approvals|11111111|box|mac/);
 });
+test('an expired rule no longer sends the owner\'s ordinary messages toward its old host',()=>{
+  const {match}=require('../engine/lib/rules.cjs');
+  const rule={chat:'friend@s.whatsapp.net',allow:['friend@s.whatsapp.net'],target:{kind:'live',agent:'claude',host:'mac',id:'00000000-0000-4000-8000-000000000001',name:'f'},answerMode:'answer',triggers:{every:true},expiresAt:'2020-01-01T00:00:00Z'};
+  const config={host:'dual',homeHost:'dual',owners:['owner@lid'],ownerChat:'owner@lid'};
+  const m={chat:'friend@s.whatsapp.net',senders:['owner@lid'],fromMe:true,text:'just reached my place',mentions:[]};
+  const d=match({version:1,rules:[rule]},m,config,Date.now());assert.equal(d.kind,'none');assert.equal(d.host,'dual','stays with the engine that received it');
+  const live=match({version:1,rules:[{...rule,expiresAt:undefined}]},m,config,Date.now());assert.equal(live.host,'mac','a live rule still steers to its host');
+});

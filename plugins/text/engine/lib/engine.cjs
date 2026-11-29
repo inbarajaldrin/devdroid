@@ -719,6 +719,9 @@ class Engine {
       const message = { ...op.message,replay:true };
       if (message.attachmentFile) message.forwardedAttachment = fs.readFileSync(message.attachmentFile).toString('base64');
       const result=await this.relay(op.host,'inbound',message);
+      // A message only passed on in case the peer knew better: its "no match" on a retry is the expected answer, as it is
+      // the first time.
+      if(result.ignored && op.passOn)return {ok:true,ignored:result.ignored};
       if(result.ignored || result.duplicate && !['accepted','context','forwarded'].includes(result.status)){const e=new Refusal('ROUTE_CLOSED','Peer did not accept the held input: '+(result.ignored || result.status));e.notDelivered=true;throw e;}return result;
     }
     if (op.kind === 'request') {
@@ -1159,7 +1162,7 @@ class Engine {
             if(result.ignored){const e=new Refusal('ROUTE_CLOSED','Peer ignored the input: '+result.ignored);e.notDelivered=true;throw e;}
             this.state.inbound[key].status='forwarded';this.save();return result;
           } catch (e) {
-            if(!e.held)await this.fail({ kind: 'forward', host: decision.host, message: forwarded }, e, m.text); throw e;
+            if(!e.held)await this.fail({ kind: 'forward', host: decision.host, message: forwarded, ...(decision.kind==='none'?{passOn:true}:{}) }, e, m.text); throw e;
           }
         }
         return { ok: true, ignored: 'foreign-host' };

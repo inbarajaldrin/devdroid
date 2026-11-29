@@ -122,7 +122,10 @@ function match(bundle, m, config, now = Date.now()) {
   validate(bundle);
   const rule = bundle.rules.find(r => r.chat === m.chat);
   const own = isOwner(m, config);
-  const controlHost = rule?.controlHost || rule?.target.host || config.homeHost || config.host;
+  // An expired rule no longer steers anything: its chat's messages stay with this engine instead of travelling to the
+  // rule's old host, where they only come back unmatched.
+  const live = rule && !(rule.expiresAt && Date.parse(rule.expiresAt) <= now) ? rule : null;
+  const controlHost = live?.controlHost || live?.target.host || config.homeHost || config.host;
   if (!own && !rule) return { kind: 'none', reason: 'not-allowed' };
   if (!own && rule?.expiresAt && Date.parse(rule.expiresAt) <= now) return { kind: 'none', reason: 'expired' };
   const text = String(m.text || '').trim();
