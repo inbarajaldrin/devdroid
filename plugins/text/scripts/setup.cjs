@@ -81,6 +81,7 @@ async function install({ directory, config, bundle, execute = run, env = process
     if (!fs.existsSync(path.join(directory,'rules.json'))) write(path.join(directory, 'rules.json'), bundle);
     if (!fs.existsSync(path.join(directory,'state.json')) && migration) write(path.join(directory, 'state.json'), { inbound: {}, sent: migration.sent || {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
     const service = services.stage({ directory, account, platform,linger:config.linger, env: {...env,ASK_SCRIPT:askScript} });
+    if(upgrade){try{service.interactive=await services.makeInteractive({directory,account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript},execute});}catch(e){service.interactive={changed:false,error:e.message};}}
     return { ok: true, directory, backup, service, serviceInstalled: false, linked: false };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
@@ -175,6 +176,8 @@ async function repair(options) {
   write(path.join(directory,'config.json'),{...config,askScript});
   entrances(directory,true);
   const service = services.stage({directory,account:config.account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript}});
+  // An engine running as a background job is made interactive and reloaded, so agents it starts can ask on screen.
+  try{service.interactive=await services.makeInteractive({directory,account:config.account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript},execute});}catch(e){service.interactive={changed:false,error:e.message};}
   const after = await doctor({...options,execute,env,platform});
   let notices;
   if (after.checks.runtime && after.checks.service && after.failures.some(f=>f.notice !== 'sent')) {

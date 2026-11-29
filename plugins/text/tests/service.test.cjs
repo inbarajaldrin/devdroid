@@ -111,3 +111,21 @@ test('a service saves no per-session temporary folder in PATH',()=>{
   const {lastingPath}=require('../engine/lib/service.cjs');
   assert.equal(lastingPath('/var/folders/x/T/shims:/opt/homebrew/bin:/tmp/a:/usr/bin'),'/opt/homebrew/bin:/usr/bin');
 });
+test('macOS engines run as interactive launchd jobs, and an installed background job is upgraded in place and reloaded',async t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),services=require('../engine/lib/service.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'svc-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const d=services.definition({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir}});
+  assert.match(d.templates[d.filename],/<key>ProcessType<\/key><string>Interactive<\/string>/);
+  const agents=path.join(dir,'Library/LaunchAgents');fs.mkdirSync(agents,{recursive:true});
+  const old=d.templates[d.filename].replace('<key>ProcessType</key><string>Interactive</string>','').replace('<key>ThrottleInterval</key>','<key>Custom</key><string>kept</string><key>ThrottleInterval</key>');
+  fs.writeFileSync(path.join(agents,d.filename),old);
+  const calls=[];const r=await services.makeInteractive({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,execute:async(...a)=>{calls.push(a[0]+' '+a[1][0]);return {stdout:''};}});
+  assert.equal(r.changed,true);const now=fs.readFileSync(path.join(agents,d.filename),'utf8');
+  assert.match(now,/<key>ProcessType<\/key><string>Interactive<\/string>/);assert.match(now,/<key>Custom<\/key><string>kept<\/string>/,'other settings are kept');
+  assert.deepEqual(calls,['launchctl bootout','launchctl bootstrap'],'launchd reloads the job to apply it');
+  assert.equal((await services.makeInteractive({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,execute:async()=>{throw new Error('not called');}})).changed,false,'an interactive job is left alone');
+  const other=fs.mkdtempSync(path.join(os.tmpdir(),'svc-other-'));t.after(()=>fs.rmSync(other,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(agents,d.filename),old);
+  assert.equal((await services.makeInteractive({directory:other,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,execute:async()=>{throw new Error('not called');}})).changed,false,'a launchd file that runs another engine directory is never touched');
+  assert.equal((await services.makeInteractive({directory:dir,account:'main',platform:'linux',env:{PATH:'/usr/bin',HOME:dir},execute:async()=>{throw new Error('not called');}})).changed,false);
+});
