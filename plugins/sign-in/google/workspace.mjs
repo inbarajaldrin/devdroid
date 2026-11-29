@@ -13,7 +13,7 @@ import { check, verify, navigate, launch, bridgeOperation, stateLocked } from '.
 import { privateHolder } from '../lib/daemon.mjs';
 import {promptOnScreen,doneOnScreen} from '../lib/approval.mjs';
 import {privateDownload} from '../lib/download.mjs';
-import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,consoleOutcome,consoleTestUsers,oauthOutcome} from './identity.mjs';
+import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,consoleOutcome,consoleTestUsers,consolePersonal,validPersonal,oauthOutcome} from './identity.mjs';
 import {systemClock} from '../lib/time.mjs';
 
 export const gwsPin = read(path.join(ROOT, 'google/gws-versions.json'));
@@ -442,7 +442,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     insist(!state.pendingAction&&!state.humanActive,'GOOGLE_CONSOLE_PENDING','Review and finish the pending Console action before another action');
     setSessionState(a,session,{sourceFile:canonical(file),sourceAccount:name,handoffFile:null},d.root);
     // Keep the entire client page opaque, including after Create reveals a secret.
-    if(step==='desktop')protectSession(a,session,'desktop',d.root);
+    if(step==='desktop'||rule.private)protectSession(a,session,'desktop',d.root);
     if(!label&&!field)await d.navigate(a,args,url.href,proof.contextId,d.oc);
     // The identity check proves the default account; Google may rewrite its email to index 0.
     const sameAccount=au=>au===a.google.expectedEmail||au==='0';
@@ -450,7 +450,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
     // none or several visible nothing is clicked.
     const clickVisible=async(role,name)=>{
       // A control that acts like a button may be built as a link; both count, and still only one may be visible.
-      if(step==='desktop')return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
+      if(step==='desktop'||rule.private)return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
       const roles=role==='button'?['button','link']:[role],lists=[];
       for(const r of roles){let found;try{found=await d.oc(a,[...args,'find',...(r==='label'?['--text',name]:['--role',r,'--name',name])],proof.contextId);}catch(e){if(e.code!=='semantic_not_found')throw e;found={entries:[]};}lists.push(found?.entries??found?.data?.entries);}
       if(!lists.some(Array.isArray))return d.oc(a,[...args,'click','--role',role,'--name',name],proof.contextId);
@@ -466,7 +466,8 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
       return current;
     };
     const location=await checkLocation();currentGoogle(file,name,a);
-    if(step!=='desktop')setSessionState(a,session,{sensitive:false},d.root);
+    if(control?.readOnly)return {step,url:location.href,setup:await d.oc(a,[...args,'eval',consolePersonal],proof.contextId),private:true,secretsPrinted:false};
+    if(step!=='desktop'&&!rule.private)setSessionState(a,session,{sensitive:false},d.root);
     let stage;
     const wizardStage=async current=>current.pathname===rule.path?'overview':await d.oc(a,[...args,'eval',consoleWizardStage],proof.contextId);
     if(step==='consent'){
@@ -573,8 +574,8 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
         await d.clock.sleep(100);
       }
     }
-    setSessionState(a,session,{sensitive:step==='desktop',pendingAction:null},d.root);
-    return {step,url:finalLocation.href,...(stage?{stage:stage.id,wizard:rule.stages.map(({id,title,agreement})=>({id,title,agreement}))}:{}),...(step==='desktop'?{private:true,controls:rule.clicks,fields:rule.fields,secretsPrinted:false}:{content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console')})};
+    setSessionState(a,session,{sensitive:step==='desktop'||!!rule.private,pendingAction:null},d.root);
+    return {step,url:finalLocation.href,...(stage?{stage:stage.id,wizard:rule.stages.map(({id,title,agreement})=>({id,title,agreement}))}:{}),...(step==='desktop'||rule.private?{...(step==='personal'?{setup:await d.oc(a,[...args,'eval',consolePersonal],proof.contextId)}:{}),private:true,controls:rule.clicks,fields:rule.fields,secretsPrinted:false}:{content:untrusted(await d.oc(a,[...args,'state'],proof.contextId),'google-console')})};
   });
   if(humanLease){
     await (d.handoff||(await import('../lib/human-lease.mjs')).handoff)(...humanLease);

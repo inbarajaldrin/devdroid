@@ -160,7 +160,7 @@ export async function ocPrivate(account, args, contextId) {
   insist(typeof contextId === 'string' && contextId.length > 0, 'BRIDGE_UNVERIFIED', 'Verify the account bridge before using OpenCLI');
   const i=args.indexOf('--session'),sensitive=i>=0&&sessionState(account,args[i+1]).sensitive;
   let at=1;while(['--session','--window'].includes(args[at]))at+=2;
-  const op=args[at],tail=args.slice(at+1),opaque=['open','click','fill','close'].includes(op),url=op==='get'&&tail.length===1&&tail[0]==='url',fixed=op==='eval'&&tail.length===1&&(tail[0]==='true'||extension.privateStatus.has(tail[0]));
+  const op=args[at],tail=args.slice(at+1),opaque=['open','click','fill','select','close'].includes(op),url=op==='get'&&tail.length===1&&tail[0]==='url',fixed=op==='eval'&&tail.length===1&&(tail[0]==='true'||extension.privateStatus.has(tail[0]));
   insist(!sensitive||opaque||url||fixed,'SENSITIVE_SESSION','Private control cannot return page content');
   try {
     await (await import('./daemon.mjs')).compatible();
