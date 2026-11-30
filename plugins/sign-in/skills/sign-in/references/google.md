@@ -269,7 +269,8 @@ recorded project and intended account on the page. Google may rewrite authuser t
 Use `--field ACCESSIBLE_NAME --value TEXT` to prepare non-secret fields. Preparing
 fields changes no page. The next `--click ACCESSIBLE_NAME` offers their values in
 one editable approval window, then fills the approved values and clicks. With
-several fields their labels and values follow the same order, separated by ` | `.
+several fields macOS shows a separate labelled, pre-filled text field for each;
+Linux keeps their labels and values in order, separated by ` | `.
 Approved values are saved as changeable rulings. Saved values never replace a
 fresh yes for a click. Declines and unanswered windows perform no action.
 Only named supported fields and controls are accepted; never use coordinates.
@@ -279,7 +280,9 @@ the window directly. An approval within 1.5 seconds is discarded and re-asked wi
 the proposal restored. Three fast answers leave the operation unapproved. Any
 edited value gets a second window with no text field, showing both values and
 buttons Use typed / Use proposed / Cancel. No field is filled until this choice.
-Cancel at either window leaves nothing approved or pending.
+Cancel at either window leaves nothing approved or pending. A macOS timeout is
+reported as unanswered, so the same request can be offered again. All macOS alerts
+float in front and keep message links clickable while the alert remains open.
 
 The [Console step data](../../../google/console-steps.json) and
 [recorded UI fixtures](../../../tests/fixtures/google-console.json) describe the

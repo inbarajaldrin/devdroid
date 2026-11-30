@@ -5,15 +5,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Refusal } from './core.mjs';
 import {systemClock} from './time.mjs';
+import {macAlert} from './mac-alert.mjs';
 const run = promisify(execFile);
 const WAIT_SECONDS = 600;
-const MAC = `on run argv
-  -- Keystrokes meant for another window (Return, Escape) answer nothing here; only a click on a button does.
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {"Don't allow", "Allow"} with icon caution giving up after ${WAIT_SECONDS}
-  if gave up of answer then return "timeout"
-  return button returned of answer
-end run`;
-
 // Whether a window can be shown here. SIGN_IN_NO_WINDOW only ever turns windows off (tests, shared hosts);
 // nothing can answer one on the person's behalf.
 export function canAskOnScreen({ platform = process.platform, env = process.env } = {}) {
@@ -24,8 +18,8 @@ export function canAskOnScreen({ platform = process.platform, env = process.env 
 export async function approveOnScreen(title, message, { platform = process.platform, env = process.env, execute = run } = {}) {
   canAskOnScreen({ platform, env });
   if (platform === 'darwin') {
-    try { const { stdout } = await execute('osascript', ['-e', MAC, title, message], { timeout: (WAIT_SECONDS + 30) * 1000 }); const button = stdout.trim(); return button === 'Allow' ? 'allow' : button === "Don't allow" ? 'no' : 'no-answer'; }
-    catch (e) { if (/User canceled|-128/.test(String(e.stderr || e.message))) return 'no'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The approval window could not be shown on this machine'); }
+    const answer=await deliberateWindow(title,message,{accept:'Allow',decline:"Don't allow",platform,execute,clock:systemClock});
+    return answer.allowed?'allow':answer.timeout?'no-answer':'no';
   }
   if (platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) {
     try { await execute('zenity', ['--question', '--title', title, '--text', message, '--ok-label', 'Allow', '--cancel-label', "Don't allow", '--timeout', String(WAIT_SECONDS)], { timeout: (WAIT_SECONDS + 30) * 1000 }); return 'allow'; }
@@ -50,24 +44,16 @@ async function keyboardIdle({platform,execute,clock}) {
 }
 
 // Native replies carry only the person's button and optional text, never an executable answer.
-async function promptWindow(title,message,{value,accept,alternative,platform,execute}){
+async function promptWindow(title,message,{value,fields,label='Answer',accept,alternative,decline='Cancel',platform,execute,signal,seconds=WAIT_SECONDS,deliberate=true}){
   try{
     if(platform==='darwin'){
-      const script=`use framework "Foundation"
-use scripting additions
-on run argv
-  set openedAt to current application's NSDate's timeIntervalSinceReferenceDate()
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) ${value===undefined?'':'default answer (item 4 of argv)'} buttons {"Cancel", ${alternative?'"Use proposed", ':''}item 3 of argv} cancel button "Cancel" giving up after ${WAIT_SECONDS}
-  if gave up of answer then return "timeout"
-  if (current application's NSDate's timeIntervalSinceReferenceDate()) - openedAt < 1.5 then return "too-fast"
-  ${alternative?'if button returned of answer is "Use proposed" then return "proposed"':''}
-  return "allowed"${value===undefined?'':' & linefeed & text returned of answer'}
-end run`;
-      const {stdout}=await execute('osascript',['-e',script,title,message,accept,...(value===undefined?[]:[String(value)])],{timeout:(WAIT_SECONDS+30)*1000});
-      const result=stdout.replace(/\r\n/g,'\n').replace(/\n$/,'');
-      if(result==='too-fast')return {allowed:true,tooFast:true};
-      if(alternative&&result==='proposed')return {allowed:true,proposed:true};
-      return result==='allowed'||result.startsWith('allowed\n')?{allowed:true,value:value===undefined?'yes':result.slice(8)}:{allowed:false};
+      const nativeFields=fields||(value===undefined?[]:[{label,value:String(value)}]);
+      const result=await macAlert(title,message,{fields:nativeFields,buttons:[...(deliberate?[{id:'allowed',label:accept}]:[]),...(alternative?[{id:'proposed',label:'Use proposed'}]:[]),{id:'cancel',label:decline}],seconds,deliberate,execute,signal});
+      if(result.status==='too-fast')return {allowed:true,tooFast:true};
+      if(result.status==='timeout')return {allowed:false,timeout:true};
+      if(result.status!=='accepted')return {allowed:false};
+      if(result.choice==='proposed')return {allowed:true,proposed:true};
+      return {allowed:true,value:nativeFields.length?result.values.join(' | '):'yes',...(fields?{fields:Object.fromEntries(fields.map((f,i)=>[f.label,result.values[i]]))}:{})};
     }
     const {stdout}=await execute('zenity',[value===undefined?'--question':'--entry','--title',title,'--text',message,'--ok-label',accept,'--cancel-label','Cancel','--timeout',String(WAIT_SECONDS),...(alternative?['--extra-button','Use proposed']:[]),...(value===undefined?[]:['--entry-text',String(value)])],{timeout:(WAIT_SECONDS+30)*1000});
     if(alternative&&stdout.trim()==='Use proposed')return {allowed:true,proposed:true};
@@ -75,7 +61,7 @@ end run`;
   }catch(e){
     // Zenity's extra button returns its label on stdout with exit code 1, also used by Cancel.
     if(platform==='linux'&&alternative&&e.code===1&&e.stdout?.trim()==='Use proposed')return {allowed:true,proposed:true};
-    if(e.code===1||e.code===5||/User canceled|-128/.test(String(e.stderr||e.message)))return {allowed:false};
+    if(platform==='linux'&&(e.code===1||e.code===5)||/User canceled|-128/.test(String(e.stderr||e.message)))return {allowed:false};
     throw new Refusal('APPROVAL_WINDOW_FAILED','The approval window could not be shown; install zenity on Linux');
   }
 }
@@ -86,39 +72,34 @@ async function deliberateWindow(title,message,options){
     if(options.value!==undefined)await keyboardIdle(options);
     const started=options.clock.now();
     const result=await promptWindow(title,attempt?`${message}\n\nThe last answer was too quick to be deliberate. Please review and click again.`:message,options);
-    if(!result.allowed||!result.tooFast&&options.clock.now()-started>=1500)return result;
+    if(!result.allowed||options.deliberate===false||!result.tooFast&&(options.platform==='darwin'||options.clock.now()-started>=1500))return result;
   }
   throw new Refusal('APPROVAL_TOO_FAST','The window was answered too quickly three times; nothing was approved');
 }
 
 // Edited values require a separate field-less choice, so an accidental overwrite is one click to undo.
-export async function promptOnScreen(title,message,{value,accept='Allow',platform=process.platform,env=process.env,execute=run,clock=systemClock}={}){
+export async function promptOnScreen(title,message,{value,fields,label,accept='Allow',platform=process.platform,env=process.env,execute=run,clock=systemClock}={}){
   canAskOnScreen({platform,env});
-  const options={value,accept,platform,execute,clock};
+  if(fields&&(!Array.isArray(fields)||fields.length<1||fields.length>12||fields.some(f=>!f||typeof f.label!=='string'||!f.label.trim()||typeof f.value!=='string')||new Set(fields.map(f=>f.label)).size!==fields.length))throw new Refusal('APPROVAL_FIELDS','Use distinct labels and text proposals for editable fields');
+  const options={value:value??(fields?fields.map(f=>f.value).join(' | '):undefined),fields:platform==='darwin'?fields:undefined,label,accept,platform,execute,clock};
   const result=await deliberateWindow(title,message,options);
-  if(!result.allowed||value===undefined||result.value===String(value))return result;
-  const choice=await deliberateWindow(title,`${message}\n\nSign-in proposed:\n${value}\n\nYou typed:\n${result.value}\n\nWhich value should be used?`,{...options,value:undefined,accept:'Use typed',alternative:true});
-  return choice.allowed?{allowed:true,value:choice.proposed?String(value):result.value}:{allowed:false};
+  const unchanged=options.fields?JSON.stringify(result.fields)===JSON.stringify(Object.fromEntries(fields.map(f=>[f.label,f.value]))):result.value===String(options.value);
+  if(!result.allowed||options.value===undefined||unchanged)return result;
+  const proposed=options.fields?fields.map(f=>f.label+': '+f.value).join('\n'):options.value;
+  const typed=options.fields?fields.map(f=>f.label+': '+result.fields[f.label]).join('\n'):result.value;
+  const choice=await deliberateWindow(title,`${message}\n\nSign-in proposed:\n${proposed}\n\nYou typed:\n${typed}\n\nWhich value should be used?`,{...options,value:undefined,fields:undefined,accept:'Use typed',alternative:true});
+  return choice.allowed?(choice.proposed?{allowed:true,value:String(options.value),...(options.fields?{fields:Object.fromEntries(fields.map(f=>[f.label,f.value]))}:{})}:result):choice;
 }
 
 // A step the person takes themselves (signing in): one window that waits for Done, or Cancel, for up to 20 minutes.
 const DONE_SECONDS = 1200;
-const MAC_DONE = `on run argv
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {"Cancel", "Done"} default button "Done" giving up after ${DONE_SECONDS}
-  if gave up of answer then return "timeout"
-  return button returned of answer
-end run`;
-// While sign-in watches for the sign-in itself, there is nothing for the person to confirm: only Cancel is offered.
-const MAC_WAIT = `on run argv
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {"Cancel"} default button "Cancel" giving up after ${DONE_SECONDS}
-  if gave up of answer then return "timeout"
-  return button returned of answer
-end run`;
 export async function doneOnScreen(title, message, { platform = process.platform, env = process.env, execute = run, signal, watching = false } = {}) {
   canAskOnScreen({ platform, env });
   if (platform === 'darwin') {
-    try { const { stdout } = await execute('osascript', ['-e', watching ? MAC_WAIT : MAC_DONE, title, message], { timeout: (DONE_SECONDS + 30) * 1000, signal }); const b = stdout.trim(); return b === 'Done' ? 'done' : b === 'timeout' ? 'no-answer' : 'cancel'; }
-    catch (e) { if (signal?.aborted) return 'finished'; if (/User canceled|-128/.test(String(e.stderr || e.message))) return 'cancel'; throw new Refusal('APPROVAL_WINDOW_FAILED', 'The window could not be shown on this machine'); }
+    try {
+      const result=await deliberateWindow(title,message,{accept:watching?'Cancel':'Done',platform,execute,signal,seconds:DONE_SECONDS,deliberate:!watching,clock:systemClock,...(watching?{decline:'Cancel'}:{})});
+      return watching?(result.timeout?'no-answer':'cancel'):result.allowed?'done':result.timeout?'no-answer':'cancel';
+    }catch(e){if(signal?.aborted)return 'finished';throw e;}
   }
   if (platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY)) {
     try { await execute('zenity', [...(watching ? ['--info', '--ok-label', 'Cancel'] : ['--question', '--ok-label', 'Done', '--cancel-label', 'Cancel']), '--title', title, '--text', message, '--timeout', String(DONE_SECONDS)], { timeout: (DONE_SECONDS + 30) * 1000, signal }); return watching ? 'cancel' : 'done'; }
