@@ -45,7 +45,7 @@
   "lib/export-cookies.mjs": "7717395748dc73fe7e19f2b05bd1f18f983e77798e7df58573211d413e446856",
   "lib/human-lease.mjs": "0ff21df24ef71ad2489e7ac357bbcb001d2061e59a2b49d25e54e654221b070b",
   "lib/identity-facts.mjs": "c5b16c91e9e3d18f8b2f72f631c16c638b5899d8766b3b63084e9a119e64455c",
-  "lib/mac-alert.mjs": "cef2a42360b4b53eab0dc86a9dc91133575e53d224edffa37d01c4e6d6d28f30",
+  "lib/mac-alert.mjs": "93a876dfc4f3d346d39097e5e9b45cb6b183f12a8bd14fe80afdcc309d6c84cf",
   "lib/migrate.mjs": "da18c4663abee9770efc832b33307e4af7e308f2f4ff72b93e34480f47ce1023",
   "lib/notifications.mjs": "c51147fc0336fec02faf6a43e7f32de70fe9ffc2dd2fef9a1a366fedd59c976e",
   "lib/plain.mjs": "3b84dd6533fcf5ac5f943b5451efb35f68eda2dd82145423e5b7cd8bef9cd760",

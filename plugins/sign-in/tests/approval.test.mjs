@@ -108,3 +108,14 @@ test('the native accessory constructs with links and fields without displaying a
  const spec={fields:[{label:'Application type',value:'Desktop app'},{label:'Name',value:'my app'}],buttons:[{id:'allowed',label:'Create'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
  assert.equal(execFileSync('/usr/bin/osascript',['-e',source,'Test','Reading link\nhttps://example.invalid/policy',JSON.stringify(spec)],{encoding:'utf8',timeout:10000}).trim(),'false');
 });
+
+test('native reply encoding preserves values and distinguishes every outcome without displaying a window',{skip:process.platform!=='darwin'},async()=>{
+ const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:"));
+ const spec={fields:[{label:'Name',value:'quoted "value" | text'}],buttons:[{id:'allowed',label:'Allow'},{id:'proposed',label:'Use proposed'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
+ for(const [answer,age,expired,status,choice]of [[1000,2,false,'accepted','allowed'],[1001,2,false,'accepted','proposed'],[1002,2,false,'cancel'],[1000,0,false,'too-fast'],[-1001,2,true,'timeout']]){
+  const source=prefix+`  return my replyFor(${answer}, buttons, fields, (current application's NSDate's timeIntervalSinceReferenceDate()) - ${age}, spec, ${expired})\nend run`;
+  assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
+  const reply=JSON.parse(execFileSync('/usr/bin/osascript',['-e',source,'Test','Text',JSON.stringify(spec)],{encoding:'utf8',timeout:10000}));assert.equal(reply.status,status);if(choice){assert.equal(reply.choice,choice);assert.deepEqual(reply.values,[spec.fields[0].value]);}else assert.deepEqual(reply.values,[]);
+ }
+});

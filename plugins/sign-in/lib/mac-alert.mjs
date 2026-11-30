@@ -8,6 +8,34 @@ on alertExpired:sender
   set my didExpire to true
   current application's NSApplication's sharedApplication()'s abortModal()
 end alertExpired:
+on replyFor(answer, buttons, fields, openedAt, spec, expired)
+  set replyData to current application's NSMutableDictionary's dictionary()
+  replyData's setObject:"cancel" forKey:"status"
+  set values to current application's NSMutableArray's array()
+  if expired then
+    replyData's setObject:"timeout" forKey:"status"
+  else
+    set buttonIndex to (answer as integer) - (current application's NSAlertFirstButtonReturn as integer)
+    if buttonIndex >= 0 and buttonIndex < (buttons's |count|()) then
+      set picked to buttons's objectAtIndex:buttonIndex
+      set choice to (picked's objectForKey:"id") as text
+      if choice is not "cancel" then
+        if ((spec's objectForKey:"deliberate") as boolean) and (current application's NSDate's timeIntervalSinceReferenceDate()) - openedAt < 1.5 then
+          replyData's setObject:"too-fast" forKey:"status"
+        else
+          replyData's setObject:"accepted" forKey:"status"
+          replyData's setObject:choice forKey:"choice"
+          repeat with fieldView in fields
+            values's addObject:(fieldView's stringValue())
+          end repeat
+        end if
+      end if
+    end if
+  end if
+  replyData's setObject:values forKey:"values"
+  set outputData to current application's NSJSONSerialization's dataWithJSONObject:replyData options:0 |error|:(missing value)
+  return (current application's NSString's alloc()'s initWithData:outputData encoding:(current application's NSUTF8StringEncoding)) as text
+end replyFor
 on run argv
   set theApp to current application's NSApplication's sharedApplication()
   theApp's setActivationPolicy:1
@@ -100,32 +128,7 @@ on run argv
   end try
   expiryTimer's invalidate()
   alert's |window|()'s orderOut:(missing value)
-  set result to current application's NSMutableDictionary's dictionary()
-  result's setObject:"cancel" forKey:"status"
-  set values to current application's NSMutableArray's array()
-  if my didExpire then
-    result's setObject:"timeout" forKey:"status"
-  else
-    set buttonIndex to (answer as integer) - (current application's NSAlertFirstButtonReturn)
-    if buttonIndex >= 0 and buttonIndex < (buttons's |count|()) then
-      set picked to buttons's objectAtIndex:buttonIndex
-      set choice to (picked's objectForKey:"id") as text
-      if choice is not "cancel" then
-        if ((spec's objectForKey:"deliberate") as boolean) and (current application's NSDate's timeIntervalSinceReferenceDate()) - openedAt < 1.5 then
-          result's setObject:"too-fast" forKey:"status"
-        else
-          result's setObject:"accepted" forKey:"status"
-          result's setObject:choice forKey:"choice"
-          repeat with fieldView in fields
-            values's addObject:(fieldView's stringValue())
-          end repeat
-        end if
-      end if
-    end if
-  end if
-  result's setObject:values forKey:"values"
-  set outputData to current application's NSJSONSerialization's dataWithJSONObject:result options:0 |error|:(missing value)
-  return (current application's NSString's alloc()'s initWithData:outputData encoding:(current application's NSUTF8StringEncoding)) as text
+  return my replyFor(answer, buttons, fields, openedAt, spec, my didExpire)
 end run`;
 
 export async function macAlert(title,message,{buttons,fields=[],seconds,deliberate=true,execute,signal}){
