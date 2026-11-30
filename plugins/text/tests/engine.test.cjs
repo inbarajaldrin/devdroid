@@ -217,6 +217,24 @@ test('the owner\'s own sessions are stamped with their name; a home agent shows 
   assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi',{},'Family (US)').startsWith('`Codex · Family (US)`\n'));
   assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi').startsWith('`Codex`\n'));
 });
+test('shared help starts with an approved introduction and keeps its generated commands',async t=>{
+  const f=fixture(t,{aiName:'Helper',answerMode:'answer'}),bundle=f.engine.rules();bundle.permissions['group@g.us'].help='allow';bundle.rules[0].helpIntro='I help this group organize its project.';
+  const p=await f.engine.request({cmd:'rules-set',bundle});assert.equal(p.held,true);assert.equal(f.engine.rules().rules[0].helpIntro,undefined);
+  assert.match(f.sends.at(-1).text,/I help this group organize its project/);assert.equal(f.sends.filter(s=>s.chat==='group@g.us').length,0);
+  await f.owner('confirm '+p.proposalId);await f.receive({text:'/help'});
+  const shared=f.sends.at(-1);assert.equal(shared.chat,'group@g.us');assert.match(shared.text,/^Helper — I help this group organize its project\.\n\nJobs:/);assert.match(shared.text,/Commands: \/help/);
+  const {help}=require('../engine/lib/rules.cjs');assert.doesNotMatch(help(bundle.rules[0],{owner:true}),/I help this group/);
+});
+test('an introduction in a new shared rule is previewed and still asks when automatic rule changes are enabled',async t=>{
+  const f=fixture(t);f.config.confirmRuleChanges=false;const bundle=f.engine.rules();bundle.rules.push({...f.rule,chat:'new@g.us',aiName:'Helper',helpIntro:'Ask me about the project.'});
+  const p=await f.engine.request({cmd:'rules-set',bundle});assert.equal(p.held,true);assert.match(f.sends.at(-1).text,/\/help starts with "Ask me about the project\."/);
+});
+test('help introductions validate a short single line and use shared-help privacy filtering',()=>{
+  const {validate,help}=require('../engine/lib/rules.cjs'),rule={chat:'project@g.us',target,answerMode:'answer'};
+  for(const intro of ['', 'a'.repeat(121),'one\ntwo','one\rtwo','```',123])assert.throws(()=>validate({version:1,rules:[{...rule,helpIntro:intro}]}),{code:'INVALID_HELP_INTRO'});
+  validate({version:1,rules:[{...rule,helpIntro:'a'.repeat(120)}]});
+  const output=help({...rule,helpIntro:'Agent '+target.id+' for +15555555555.'},{shared:true});assert.ok(output.startsWith('Agent [private] for [private].'));assert.ok(!output.includes(target.id));
+});
 test('group-create starts the group with the owner\'s reading account',async t=>{
   const f=fixture(t);const made=[];f.wa.createGroup=async(subject,people)=>{made.push(people);return {id:'g@g.us',name:subject};};
   const proposal=await f.engine.request({cmd:'group-create',subject:'Paper'});assert.equal(made.length,0);

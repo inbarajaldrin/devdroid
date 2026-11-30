@@ -45,6 +45,9 @@ asks them (one click); when they are away (locked, idle two minutes) or do not a
 their notice chat, where they say send or confirm, revise or discard. A local command cannot stand in for that approval. Broader
 access or authority needs the user’s confirmation too. Explain rules and introduce the
 AI to new people only after confirmation; /help follows its saved allow, ask or deny choice.
+For a chat with other people, optionally propose a one-line helpIntro (up to 120
+characters) while setting up the rule. Its wording needs owner approval through the
+rule-change confirmation. It appears above the generated /help explanation for others.
 
 A failure keeps the message and tells the user why. Only proven non-delivery with a passing
 cause (a reconnect, an unreachable machine, a restart before an incoming message reached its

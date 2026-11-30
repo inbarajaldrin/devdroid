@@ -29,6 +29,7 @@ function describeRuleChanges(changes,permissions,names,speakers={}){
   for(const {before,after} of changes){
     const name=(after||before).label||'This chat',rule=after||before;
     if(!before){lines.push(`Connect ${name}: ${wake(rule)} goes to ${agent(rule.target)}${rule.answerMode?`, in ${rule.answerMode} mode`:''}${rule.aiName?`; the AI there is called "${rule.aiName}"`:''}.`);
+      if(rule.helpIntro)lines.push(`${name}: /help starts with "${rule.helpIntro.trim()}".`);
       for(const [word,target] of Object.entries(rule.named||{}))lines.push(`@${word} in ${name} goes to ${agent(target)}.`);
       if(rule.allow?.length)lines.push(`${name}: ${rule.allow.length} other address${rule.allow.length===1?'':'es'} can wake it.`);continue;}
     if(!after){lines.push(`Disconnect ${name}.`);continue;}
@@ -409,8 +410,9 @@ class Engine {
         }).map(line=>'\n\n'+line).join('');
         const names=await this.agentNames(changes),speakers={before:before.speakers,after:bundle.speakers};
         const projectsChanged = digest(before.projects) !== digest(bundle.projects);
+        const introChanged = changes.some(c=>c.after && !c.after.private && c.chat!==this.config.ownerChat && c.before?.helpIntro!==c.after.helpIntro);
         const projectPreview = projectsChanged ? '\nProject chat choices change from '+JSON.stringify(before.projects || {})+' to '+JSON.stringify(bundle.projects || {})+'.' : '';
-        if(this.config.confirmRuleChanges===false || !projectsChanged && digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes)){
+        if(!introChanged && (this.config.confirmRuleChanges===false || !projectsChanged && digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes))){
           const id=randomUUID(),proposal=this.state.proposals[id]={id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};this.save();
           await this.applyRules(proposal,'saved-owner-choice');
           await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk+projectPreview);

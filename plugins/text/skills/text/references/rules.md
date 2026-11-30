@@ -80,6 +80,14 @@ and a local JSON request cannot stand in for an owner reply.
 
 aiName (optional, up to 40 characters) is the label the chat's messages start with in place of the general prefix; setup asks for it for every chat with other people.
 
+`helpIntro` is an optional introduction on one line, up to 120 characters (no
+backticks). The agent setting up a chat with other people proposes it; the owner
+approves its exact words through rule-change confirmation, including when automatic
+rule changes are otherwise enabled. It appears at the top of shared /help, followed
+by the explanation generated from the chat's setup. Owner-only /help keeps its own
+instructions. Shared-help privacy filtering and saved help permissions still apply;
+approving an introduction does not itself post anything to the shared chat.
+
 answerMode is required for a shared chat, including a chat where no outsider is
 currently allowed. Ask the user to choose answer, draft, listen or tell-me. A private
 group can omit it. The saved chat mode applies to owner requests too; draft stays held, listen answers only privately when asked, and tell-me only notifies. A confirmed answer
