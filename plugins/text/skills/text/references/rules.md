@@ -123,6 +123,12 @@ A bundle may also contain `permissions`, keyed by exact chat, for example:
 {"version":1,"rules":[],"permissions":{"project@g.us":{"help":"allow","send":"ask"}}}
 ~~~
 
+The optional `projects` map retains the owner's project-chat choices. Keys are
+stable project identities, preferably absolute folders. A value is `{"mode":"direct"}`
+or `{"mode":"group","chat":"project@g.us","subject":"Project name"}`. group-create
+saves the choice only after owner approval. Editing or clearing these choices through
+rules-set uses rule-change confirmation and synchronizes them with the rule bundle.
+
 With two numbers, `speakers` maps an exact chat to the account that speaks to it, as the owner chose.
 Each help/send choice is allow, ask or deny. Missing choices are asked once; ask is
 itself a saved choice. A rules-set diff includes permission changes. Widening authority

@@ -350,20 +350,7 @@ class Engine {
         return { ok: true, ...(await this.wa.addToGroup(req.chat, req.participant)) };
       }
       case 'group-create': {
-        insist(typeof req.subject === 'string' && req.subject.trim(), 'INVALID_REQUEST', 'Name the new group');
-        insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
-        // A new group starts with the account the owner reads (ownerChat), so an agent never posts into a group
-        // that holds only its own number. The transport drops the sending account itself from the list.
-        const group = await this.wa.createGroup(req.subject.trim(), [this.config.ownerChat]);
-        // The new group holds only the owner and this engine, so the agent that made it becomes its listener with
-        // no confirm: a plain message reaches it, and a reply reaches whichever agent wrote the message replied to.
-        if (!targetOK(req.target) || req.listen === false) return { ok: true, group };
-        const before = this.rules();
-        if (before.rules.some(r => r.chat === group.id)) return { ok: true, group };
-        const bundle = validate({ ...before, rules: [...before.rules, { chat: group.id, label: group.name || req.subject.trim(), private: true, triggers: { ownerEvery: true }, target: req.target }] });
-        const id = randomUUID(), proposal = this.state.proposals[id] = { id, type: 'rules', data: { bundle, base: digest(before) }, status: 'held', ts: this.now() }; this.save();
-        await this.applyRules(proposal, 'new-own-group');
-        return { ok: true, group, listener: req.target };
+        return this.requestGroup(req);
       }
       case 'resolve': return { ok: true, chat: await this.wa.resolve(req.chat) };
       case 'aliases': return { ok: true, aliases: this.wa.aliases ? await this.wa.aliases(req.chat) : [req.chat] };
@@ -421,13 +408,15 @@ class Engine {
           return t.kind==='home'?`${name} has other people in it. Its agent is a fresh agent with ${level||'access set by its saved choice'}.`:`${name} has other people in it, and it goes to your existing session, which can have full access and holds your private work. A fresh agent with its own role keeps that work out of reach.`;
         }).map(line=>'\n\n'+line).join('');
         const names=await this.agentNames(changes),speakers={before:before.speakers,after:bundle.speakers};
-        if(this.config.confirmRuleChanges===false || digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes)){
+        const projectsChanged = digest(before.projects) !== digest(bundle.projects);
+        const projectPreview = projectsChanged ? '\nProject chat choices change from '+JSON.stringify(before.projects || {})+' to '+JSON.stringify(bundle.projects || {})+'.' : '';
+        if(this.config.confirmRuleChanges===false || !projectsChanged && digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes)){
           const id=randomUUID(),proposal=this.state.proposals[id]={id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};this.save();
           await this.applyRules(proposal,'saved-owner-choice');
-          await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk);
+          await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk+projectPreview);
           return {ok:true,applied:true,proposalId:id};
         }
-        return this.propose('rules', { bundle, base: digest(before) }, describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk, 'confirm');
+        return this.propose('rules', { bundle, base: digest(before) }, describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk+projectPreview, 'confirm');
       }
       case 'announce': {
         const rule = this.rules().rules.find(r => r.chat === req.chat);
@@ -766,11 +755,65 @@ class Engine {
     }
     this.save();if(f.status==='sent')fs.rmSync(f.file,{force:true}); return {ok:true,held:f.status === 'held'};
   }
+  async requestGroup(req) {
+    insist(req.temporary === undefined || typeof req.temporary === 'boolean', 'INVALID_REQUEST', 'temporary is a yes/no choice');
+    if (req.temporary) return {ok:true,mode:'direct',chat:this.config.ownerChat};
+    insist(req.project === undefined || typeof req.project === 'string' && req.project.trim() === req.project && req.project.length > 0 && req.project.length <= 512, 'INVALID_REQUEST', 'project is a stable project key, such as its absolute folder');
+    const projects=this.rules().projects || {}, saved = req.project && Object.hasOwn(projects,req.project) && projects[req.project];
+    if (saved) return {ok:true,...saved,...(saved.mode==='direct'?{chat:this.config.ownerChat}:{group:{id:saved.chat,name:saved.subject}}),saved:true};
+    insist(typeof req.subject === 'string' && /^[^\r\n`]{1,100}$/.test(req.subject.trim()), 'INVALID_REQUEST', 'Propose a group name on one line, up to 100 characters');
+    insist(req.target === undefined || targetOK(req.target), 'INVALID_TARGET', 'A group listener needs an exact target');
+    if(req.target && req.listen!==false)validate({version:1,rules:[{chat:'new-group@g.us',private:true,target:req.target}]});
+    insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
+    const data = {subject:req.subject.trim(),project:req.project,target:req.target,listen:req.listen};
+    const existing = Object.values(this.state.proposals).find(p=>p.type==='group' && (req.project ? p.data.project===req.project : digest(p.data)===digest(data)) && p.status!=='sent' && p.status!=='discarded');
+    if (existing) return {ok:true,held:true,proposalId:existing.id,status:existing.status};
+    return this.propose('group',data,'Use a group for '+(req.project || 'this project')+'? Proposed name: '+data.subject+'.\nSwipe-reply confirm to create it, confirm NAME to choose another name, or direct to keep the direct chat. The project choice is saved.','confirm');
+  }
+  async groupControl(m) {
+    if (!isOwner(m,this.config) || !this.ownerSpace(m.chat)) return null;
+    const sent = this.state.sent[m.quotedId], proposal = this.state.proposals[sent?.approvalId];
+    if (sent?.chat !== m.chat || proposal?.type !== 'group') return null;
+    const match = /^(confirm|direct|discard)(?:\s+(.+))?$/i.exec(String(m.text || '').trim());
+    if (!match) return null;
+    insist(!match[2] || match[1].toLowerCase()==='confirm','INVALID_REQUEST','Choose direct, or confirm NAME');
+    return this.settleGroup(proposal,match[1].toLowerCase(),m.id,match[2]);
+  }
+  async settleGroup(proposal, verb, approvalId, subject) {
+    insist(proposal.status === 'held', 'GROUP_ALREADY_RESOLVED', 'This group choice is resolved or creation is awaiting inspection');
+    if (verb === 'rename-group') {
+      await this.post(this.noticeChat(),this.config.aiPrefix+'Proposed group name: '+proposal.data.subject+'. Swipe-reply confirm NAME to create it with your chosen name, or direct.',null,null,null,null,null,proposal.id);
+      return {ok:true,held:true,proposalId:proposal.id};
+    }
+    insist(['confirm','direct','discard'].includes(verb),'CONFIRM_REQUIRED','Choose confirm or direct for this project');
+    insist(!this.state.prepared,'RULE_CONFLICT','A rule change must finish before choosing a project chat');
+    const data=proposal.data;
+    insist(!data.project || !Object.hasOwn(this.rules().projects || {},data.project),'RULE_CONFLICT','This project already has a saved chat choice');
+    if (subject !== undefined) {
+      insist(/^[^\r\n`]{1,100}$/.test(subject.trim()),'INVALID_REQUEST','Choose a group name on one line, up to 100 characters');
+      data.subject=subject.trim();
+    }
+    let group=proposal.group;
+    if (verb==='confirm' && !group) {
+      // Creation has no idempotency key. Persist the attempt before I/O so a lost receipt never creates a second group.
+      proposal.status='creating';this.save();
+      try { group=await this.wa.createGroup(data.subject,[this.config.ownerChat]);proposal.group=group;proposal.status='held';this.save(); }
+      catch(e){proposal.status='failed';proposal.error={code:e.code || 'GROUP_CREATION_UNCERTAIN',message:e.message};this.save();throw e;}
+    }
+    const before=this.rules(), bundle={...before,rules:[...before.rules]};
+    if (group && data.listen!==false && data.target && !bundle.rules.some(r=>r.chat===group.id)) bundle.rules.push({chat:group.id,label:group.name || data.subject,private:true,triggers:{ownerEvery:true},target:data.target});
+    const choice=group?{mode:'group',chat:group.id,subject:group.name || data.subject}:{mode:'direct'};
+    if(data.project)bundle.projects={...bundle.projects,[data.project]:choice};
+    validate(bundle);
+    proposal.type='rules';proposal.data={bundle,base:digest(before)};this.save();
+    await this.applyRules(proposal,approvalId,group?'Project group ready: '+choice.subject+'.':'This project will use the direct chat.');
+    return {ok:true,...choice,...(group?{group,...(data.target && data.listen!==false?{listener:data.target}:{})}:{chat:this.config.ownerChat})};
+  }
   async propose(type, data, preview, verb) {
     insist(preview.length < 60000, 'PROPOSAL_TOO_LARGE', 'Split this change so the full confirmation fits in one message');
     insist(Object.values(this.state.proposals).filter(p => p.status === 'held' || p.pending?.length).length < 100, 'PROPOSAL_CAPACITY', 'Resolve existing proposals or pending peer updates first');
     const id = randomUUID(); this.state.proposals[id] = { id, type, data, status: 'held', ts: this.now() }; this.save();
-    const choices = type === 'act' ? [["Don't allow", 'discard'], ['Allow', 'confirm']] : type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : type === 'number' ? [["Don't send", 'discard'], ["Agent's number", 'agent'], ['Your number', 'own']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
+    const choices = type === 'group' ? [['Direct chat','direct'],['Change name','rename-group'],['Create group','confirm']] : type === 'act' ? [["Don't allow", 'discard'], ['Allow', 'confirm']] : type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : type === 'number' ? [["Don't send", 'discard'], ["Agent's number", 'agent'], ['Your number', 'own']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
     const where = await this.offer(this.state.proposals[id], preview, choices, () => this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id));
     return { ok: true, proposalId: id, held: true, asking: where };
   }
@@ -808,6 +851,8 @@ class Engine {
   async control(m) {
     const timer = await this.timerControl(m);
     if (timer) return timer;
+    const group = await this.groupControl(m);
+    if (group) return group;
     const command = String(m.text || '').trim().match(/^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny|agent|own)(?:\s+([a-f0-9-]+))?$/i);
     if (!command || !this.ownerSpace(m.chat) || !isOwner(m, this.config)) return null;
     if(command[2] && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(command[2]) && ![this.state.drafts,this.state.proposals,this.state.failures,this.state.deliveries].some(items=>items[command[2]]))return null;
@@ -851,6 +896,7 @@ class Engine {
   // The owner's decision on a held draft or proposal, whether it came from WhatsApp or the window on their screen.
   async settle(id, verb, approvalId) {
     const draft = this.state.drafts[id], proposal = this.state.proposals[id], item = draft || proposal;
+    if (proposal?.type === 'group') return this.settleGroup(proposal,verb,approvalId);
     if(proposal?.type==='permission'){
       insist(['allow','ask','deny'].includes(verb),'CONFIRM_REQUIRED','Choose allow, ask or deny for this saved permission');
       const bundle=this.rules(),data=proposal.data;

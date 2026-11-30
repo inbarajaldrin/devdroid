@@ -224,6 +224,24 @@ the notification destination; `mode:"single"` and `agentTag` select one-number m
 `deliveryConcurrency`/`deliveryCapacity` bound agent work; `sendTimeoutMs` is 1–60000
 (default 30000). Rules and permissions live in the separate rule bundle.
 
+Keep notices in the devdroid group by default; the owner may choose a separate
+notice-only group as `noticeChat`. Project group creation leaves that choice alone.
+`group-create` proposes a name through the existing approval path before creating
+anything. The owner can swipe-reply `confirm`, `confirm NAME` to change the name,
+or `direct` (also `discard`) to keep using their direct chat. At the screen, Change
+name moves the name question to WhatsApp. The new group includes `ownerChat` and
+listens to the requesting agent unless `listen:false` was supplied.
+
+For lasting projects, send `{"cmd":"group-create","project":"/absolute/project/folder","subject":"Project name","target":TARGET}`.
+Use the same stable project key each time: the rule bundle's `projects` map saves
+the owner's group or direct choice and reuses it across restarts and synchronized
+machines. The result is initially held with a proposalId; after approval a repeated
+request returns the saved chat. A request without `project` still needs approval,
+but does not save a project choice. For a short-lived agent use
+`{"cmd":"group-create","temporary":true}`: it returns `ownerChat` directly without
+creating a group or asking. A failed or interrupted group creation needs inspection;
+repeated requests retain its proposal and never create a duplicate automatically.
+
 Read saved config, rules and permissions first. Ask only missing choices, one at a time,
 with a recommendation: number arrangement; where to reach the owner; chats/triggers;
 each chat’s existing or fresh persistent target (recommend fresh for other people),

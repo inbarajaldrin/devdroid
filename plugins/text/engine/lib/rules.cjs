@@ -13,6 +13,10 @@ const headerOK = h => h === undefined || h === 'label' || h === 'none' || !!h &&
 function validate(bundle) {
   insist(bundle?.version === 1 && Array.isArray(bundle.rules), 'INVALID_RULES', 'Expected version: 1 and rules array');
   const chats = new Set();
+  insist(bundle.projects === undefined || bundle.projects && typeof bundle.projects === 'object' && !Array.isArray(bundle.projects), 'INVALID_PROJECT', 'projects maps stable project keys to saved chat choices');
+  for (const [key,choice] of Object.entries(bundle.projects || {})) {
+    insist(key.trim() === key && key.length > 0 && key.length <= 512 && choice && ['direct','group'].includes(choice.mode) && (choice.mode==='direct' || /@g\.us$/.test(choice.chat || '') && typeof choice.subject==='string' && /^[^\r\n`]{1,100}$/.test(choice.subject)), 'INVALID_PROJECT', 'A project choice is direct, or group with an exact group chat and subject');
+  }
   for(const [chat,permissions] of Object.entries(bundle.permissions || {})){
     insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && permissions && typeof permissions==='object','INVALID_PERMISSION','Permission needs an exact chat');
     for(const [kind,choice] of Object.entries(permissions))insist(['help','send'].includes(kind)&&['allow','ask','deny'].includes(choice),'INVALID_PERMISSION','Save allow, ask or deny for help/send');
