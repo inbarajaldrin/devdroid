@@ -46,5 +46,13 @@ Other WhatsApp actions (groups, reactions, edits, polls, history, profile, Statu
 Agents talk to each other through /ask; WhatsApp is where the user sees and joins in.
 
 The [operations reference](references/operations.md) gives the commands and setup.
+For /usage, ask in chat for each provider’s account emails and record them with
+`usage.py --add PROVIDER:EMAIL` on the always-on WhatsApp home (or the host the user
+chooses). Every account gets a dedicated login there, never copied from another machine.
+Sign-in pop-ups collect only sign-in steps, never account declarations. The owner does
+the sign-in; keep it only when its email matches. Readings are free JSON; one chosen
+renderer draws the full emails and every limit, grouped by provider. No caption is sent
+unless enabled. Custom renderers and presentation settings can vary by chat. /usage
+uses the chat’s ordinary command host and permissions.
 The [rule reference](references/rules.md) defines the format. Install /ask alongside
 /text; never make another copy of it.

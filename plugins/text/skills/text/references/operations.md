@@ -265,7 +265,7 @@ separately. Existing service files and healthy dependency patches stay intact.
 
 `setup convert` imports an earlier configuration into this format.
 
-The notice group is the natural home for two owner-only script commands, offered at setup:
+Offer /usage and /list during setup. They are ordinary script commands: the chat’s command settings choose where they run and who may invoke them. For example:
 
 ~~~json
 "commands": {
@@ -275,25 +275,114 @@ The notice group is the natural home for two owner-only script commands, offered
 ~~~
 
 `RUNTIME` is the absolute installed copy (`~/.devdroid/text/runtime`) and `NODE` the absolute
-node path on that host. /list answers with the running agents. /usage answers with a picture of
-how much of each Claude and Codex subscription is used and when each limit resets, captioned
-with the same numbers; it needs Python with Pillow. Every reading is free: none spends tokens.
-Without a declaration it reads that host's own Claude Code and Codex sign-ins. Several accounts
-per provider are declared in the owner's `~/.devdroid/usage/accounts.json`, by label and where
-each sign-in lives; the script's opening comment gives the format and says plainly which reading
-is documented and which is not. Each Claude account is one normal Claude Code sign-in in its own
-config folder, made by the owner on that host by running `claude` once with `CLAUDE_CONFIG_DIR`
-set to that folder; only /usage uses the folder, so /usage renews that sign-in itself when it
-expires. Each Codex account is a Codex sign-in in its own `CODEX_HOME`. Setup never signs in,
-copies a credential, or moves a Codex `auth.json` between machines. An account that cannot be
-read says "sign in for /usage" (or why else it could not be read), never a guess.
+node path on that host. /list answers with the running agents. /usage needs Python 3.9+
+with Pillow for its picture. Readings spend no tokens. The machine’s normal Claude or Codex
+login can show only its current account, so /usage uses one dedicated login per declared
+provider/email on the always-on WhatsApp home. Ask which host that is; default to the user’s
+WhatsApp home. Never copy logins between machines. No declaration means no readings.
 
-When the owner asks to set up or sign in the /usage accounts, run from the machine they are at
-`python3 TEXT/scripts/usage.py --sign-in HOST` (TEXT is this plugin's folder or RUNTIME; HOST
-the /usage host, `local` for this one; `--add claude:LABEL:EMAIL` declares one first, `--again`
-redoes accounts already signed in). It signs each declared account in on HOST, one by one, each
-step a pop-up on the owner's screen (with nothing declared it asks for the accounts there), keeps
-a login only if it is the declared email's, then shows which are ready and a first reading.
+Ask the owner **in chat**, one provider at a time, for the Claude and Codex account emails.
+Do not collect emails or labels in pop-up forms. Record exactly those emails on the /usage
+host (TEXT below is this plugin’s folder or the installed runtime):
+
+~~~sh
+python3 TEXT/scripts/usage.py --add claude:person@example.com --add codex:person@example.com
+python3 TEXT/scripts/usage.py --list
+python3 TEXT/scripts/usage.py --remove claude:person@example.com
+~~~
+
+Run these commands on HOST through ssh when working elsewhere. `--accounts FILE` selects
+an alternate declaration. Accounts live in `~/.devdroid/usage/accounts.json` as
+`{"version":1,"accounts":[{"provider":"claude","email":"person@example.com","login":"/absolute/dedicated/folder"}]}`;
+Codex uses `home` instead of `login`. Add generates distinct folders under `usage/logins/`.
+Provider and email identify an account; adding it again is idempotent. Remove forgets the
+account and keeps its login folder. No invented account names are needed. The same email
+can occur once per provider. Declarations cannot use normal CLI homes or shared folders.
+
+For sign-in, run from the machine whose screen the owner is at:
+
+~~~sh
+python3 TEXT/scripts/usage.py --set-host HOST
+python3 TEXT/scripts/usage.py --sign-in
+~~~
+
+`--sign-in HOST` overrides the saved host; without either, the host defaults to `homeHost`
+in the local /text config (`TEXT_HOME`/`TEXT_ACCOUNT` select it), or local for standalone use. `--again`
+redoes ready logins. `--sign-in HOST --add claude:person@example.com` declares the account
+on HOST before signing in, using an email already supplied in chat. SSH carries the two
+scripts and the interactive protocol; credentials stay on HOST. Each account gets its own
+native pop-up on the owner’s current screen. Claude shows a clickable link and a labelled
+empty code field, with Done as the default button; the owner pastes the returned code.
+Codex shows a clickable link and the device code and closes when sign-in finishes.
+macOS uses a floating document-icon NSAlert; Linux uses zenity. Timeout, Cancel and a window
+failure are distinct outcomes. Never print credentials or codes, type the owner’s codes,
+or start live sign-in without the owner present and ready. A new login is kept only if
+its email matches the declared email; otherwise it is discarded and the previous login stays.
+If Claude initially stores a new login in macOS Keychain, the verified login is written to
+its dedicated file on that same host and the temporary keychain item is removed. A rejected
+or cancelled attempt also removes only its temporary keychain item.
+
+Claude readings use Claude Code’s undocumented OAuth usage endpoint and renew only the
+dedicated folder’s file-based login with its stored refresh token. A keychain-only login
+cannot be renewed here. Codex uses the documented app-server `account/read` (refreshToken
+false) and `account/rateLimits/read`; Codex may renew its own dedicated login in place.
+Neither reading makes a model request. Unreadable accounts retain their declared email
+and explain the failure; the picture gives a short fix.
+
+Reading and drawing are separate. `python3 TEXT/scripts/usage.py --json` writes **only** this
+version 1 JSON, without importing Pillow or a renderer:
+
+~~~json
+{"version":1,"measured_at":1700000000,"timezone":"UTC","accounts":[
+  {"provider":"claude","email":"person@example.com","plan":"pro","state":"read","reason":null,
+   "limits":[{"name":"weekly Fable","percent":42.5,"resets_at":1700100000,"note":null}]},
+  {"provider":"codex","email":"other@example.com","plan":null,"state":"unreadable",
+   "reason":"sign in for /usage","limits":[]}
+]}
+~~~
+
+Times are Unix seconds (UTC); timezone is an IANA name or null for the host’s timezone.
+Provider is `claude` or `codex`; plan is the provider’s plan string or null. State is `read`
+or `unreadable`; reason is null on success. Every reported limit is included. Percent and
+reset time may be null when unstated; note explains a missing percent, such as `not started`.
+Account data follows declaration order. No login paths, labels, tokens or authorization
+codes appear in this JSON.
+
+The one shipped renderer, `grouped`, draws Claude and Codex headings and one slim card per
+account, with full email and plan. Accounts closest to any limit come first within their
+provider; unreadable accounts come last. The normal command prints just the image path
+for `image: "first-line"`, with **no caption by default**. To add a caption or change renderer:
+
+~~~sh
+python3 TEXT/scripts/usage.py --set-caption on
+python3 TEXT/scripts/usage.py --set-renderer grouped
+python3 TEXT/scripts/usage.py --chat CHAT_KEY --set-renderer custom --set-caption off
+~~~
+
+Settings live in `~/.devdroid/usage/settings.json`; `chats[CHAT_KEY]` overrides the global
+renderer/caption. Put `--chat CHAT_KEY` in that chat’s command argv to select its settings.
+`--renderer NAME`, `--caption` and `--no-caption` override choices for one invocation.
+This changes presentation only; command host and invocation permissions follow the chat’s
+ordinary command configuration.
+
+A custom renderer is `~/.devdroid/usage/renderers/NAME.py`, exporting
+`render(data, output_path)`. It receives the exact JSON object above and a `pathlib.Path`
+where it writes a PNG. For example:
+
+~~~python
+from PIL import Image, ImageDraw
+
+def render(data, output_path):
+    image = Image.new("RGB", (800, 60 + 28 * len(data["accounts"])), "white")
+    draw = ImageDraw.Draw(image)
+    for i, account in enumerate(data["accounts"]):
+        draw.text((20, 20 + 28 * i), account["email"], fill="black")
+    image.save(output_path, format="PNG")
+~~~
+
+Renderer names use letters, digits, underscores or hyphens. `grouped` selects the built-in;
+other names load the user’s code on the /usage host. Missing or failing renderers fail
+explicitly. `--out DIR` chooses image storage; the newest 20 images are retained.
 
 Each machine runs its own engine for its local agents. An unlinked machine selects
 `linkedVia`; its sender lists it in `proxyReceivers`. Configure the same `machines`
