@@ -24,7 +24,8 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   bridge|show|wake|bridge-down ACCOUNT
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
-  run LOGIN [--site SITE] -- SITE COMMAND args ...
+  run LOGIN [--site SITE] [--session TASK] -- SITE COMMAND args ...
+  site-skill LOGIN [--site SITE] (offer your own thin skill in an approval window; a saved no stays quiet)
   download LOGIN --session TASK --click TARGET --to PATH|HOST:PATH [--pick FROM=TO,...] [--set KEY=VALUE,...]
   download LOGIN --adapter SITE [--click TARGET] --to PATH|HOST:PATH
     (a file the page offers goes straight to an owner-only file (600), never through the agent; only field names come back)
@@ -44,7 +45,7 @@ ${siteCLI.help}  doctor
   accounts-upgrade
   ruling KEY [--value ANSWER] [--remove] (on-screen approval; yes/no/ask or a fact)
 Permissions are advisory rules for agents, not a shell security boundary.
-No command enters credentials or writes instructions. QR-on-the-same-phone is unsupported.`;
+No command enters credentials. Only site-skill writes a new skill after the person's yes. QR-on-the-same-phone is unsupported.`;
 // Whether a login came over from Chrome for Testing, or needs one fresh sign-in because it could not.
 function carryState(a){if(!local(a.machine))return {};const m=readMarker(a.bridge.profileDir);return m?.signInAgain?{carry:'sign-in-again'}:m?.carried?{carry:'carried'}:{};}
 export function parse(argv){
@@ -53,7 +54,7 @@ export function parse(argv){
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
-    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
+    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
   };
@@ -74,7 +75,7 @@ async function human(work){
     return answer.value;
   });
 }
-async function dispatch(argv){
+async function dispatch(argv,dependencies={}){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return {usage:HELP};
   const {cmd,file,name,route,options:o,onHolder,rest}=parse(argv);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
@@ -105,6 +106,7 @@ async function dispatch(argv){
   if(cmd==='overview')return (await import('../browser/ext-bridge.mjs')).command(file,'state');
   if(cmd==='bridge-up-all'){const result=[];for(const [login,a]of Object.entries(data.accounts))if(local(a.machine))result.push(await main(['--accounts',file,'bridge',login]));return result;}
   const a=accountAt(data,name);insist(!onHolder||(local(a.machine)&&machineId()===onHolder),'WRONG_MACHINE','Delegated command reached the wrong stable machine; correct SSH routing');
+  if(cmd==='site-skill')return (await import('../lib/site-skills.mjs')).makeSiteSkill(file,name,a,o.site,dependencies.siteSkill);
   if(siteCLI.handles(cmd))return siteCLI.dispatch({cmd,file,name,route,options:o,rest,data,a},human);
   if(cmd==='cookies'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['cookies',name,...(o.site?['--site',o.site]:[]),'--to',o.to]);return (await import('../lib/export-cookies.mjs')).exportCookies(file,name,a,o);}
   if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
@@ -114,7 +116,7 @@ async function dispatch(argv){
   if(cmd==='bridge')return bridge(file,name,a);
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
-  if(cmd==='run')return (await import('../lib/adapters.mjs')).runAdapter(file,name,a,o.site,rest);
+  if(cmd==='run')return (await import('../lib/adapters.mjs')).runAdapter(file,name,a,o.site,rest,{taskSession:o.session});
   if(cmd==='download'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['download',name,...['site','session','adapter','click','to','pick','set'].flatMap(k=>o[k]?['--'+k,o[k]]:[])]);return (await import('../lib/download.mjs')).privateDownload(file,name,a,o);}
   if(cmd==='drive'){insist(!o.policy||o.policy==='private-pages-v1','PAGE_POLICY_MISMATCH','Unsupported private-page policy');const result=await drive(file,name,a,o.site,rest);return o.policy?{pagePolicy:'private-pages-v1',result}:result;}
   // show --session hands one agent task's page to the person (a step only they may take): its tab gets a window of its own.
@@ -159,10 +161,10 @@ async function dispatch(argv){
   }
 }
 export async function main(argv,dependencies={}){
-  if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv);
+  if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv,dependencies);
   const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
   const managed=['check','observe','open','window','finish','enroll','drive','run','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||siteCLI.managed(cmd,route);
-  if(!managed)return dispatch(argv);
+  if(!managed)return dispatch(argv,dependencies);
   if(cmd==='open'||cmd==='window')notificationRequest(process.env,o.notify);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
   const a=accountAt(load(file),name);

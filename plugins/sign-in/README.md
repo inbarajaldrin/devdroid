@@ -18,6 +18,14 @@ permission for that part of the site in a window on your screen. Before anything
 final, paid, legal or hard to undo, it asks you first, in chat or with one click in a
 window. Passwords and codes stay with you.
 
+After your agent has worked on a site in three separate task sessions, it can offer
+to turn that recurring work into your own skill. You choose in a sign-in approval
+window. A no is remembered and stays quiet until you change it. On yes, your agent
+uses the site's available commands, writing an adapter first if needed. The
+adapter lives in your `~/.opencli/clis/`; the thin skill and its references live in
+your `~/.claude/skills/`. Sign-in ships no site adapters or site skills. The
+[site skill guide](skills/sign-in/references/site-skills.md) explains the commands.
+
 Google Workspace access (Gmail, Drive, Calendar through Google's API) is another
 feature, with its own consent and scope choices. Setup asks what you want and
 remembers approvals, refusals and ask-every-time preferences. Your agent drives

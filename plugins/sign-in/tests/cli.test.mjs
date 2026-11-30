@@ -24,6 +24,14 @@ test('remote drive delegates to the holder, never uses the laptop context locall
   const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
   const r=await invoke(f,['drive','work','--site','portal','--','browser','--session','task-read','extract']);assert.equal(r.ok,true);assert.equal(r.data.trust,'untrusted');assert.equal(r.data.data,'synthetic remote text');const calls=f.calls();assert.equal(calls.length,1);assert.ok(calls[0].args.at(-1).includes("'--on-holder'"));assert.ok(calls[0].args.at(-1).includes("'drive'"));assert.ok(calls[0].args.at(-1).includes("'extract'"));
 });
+test('remote drive preserves the holder offer beside its untrusted page payload',async t=>{
+  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
+  const siteSkillOffer={login:'work',site:'portal',ruling:'site-skill.portal',message:'Would you like your own skill?',command:'site-skill work --site portal',needsUserOK:true};
+  const holder={trust:'untrusted',source:'browser-page',data:'synthetic remote text',siteSkillOffer};
+  const r=await invoke(f,['drive','work','--','browser','--session','task-read','extract'],{REMOTE_DRIVE_RESULT:JSON.stringify(holder)});
+  assert.equal(r.ok,true);assert.deepEqual(r.data.siteSkillOffer,siteSkillOffer);
+  assert.equal(r.data.trust,'untrusted');assert.equal(r.data.data.data,'synthetic remote text');assert.equal(r.data.data.siteSkillOffer,undefined);
+});
 test('delegated scalar results retain their type inside the verified holder envelope',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['--on-holder',f.a.machine.id,'drive','work','--site','portal','--','browser','--session','task-read','extract']);
   assert.equal(r.ok,true);assert.equal(r.data.holdingMachine,f.a.machine.id);assert.equal(r.data.result.trust,'untrusted');assert.equal(r.data.result.data,'synthetic extracted text');

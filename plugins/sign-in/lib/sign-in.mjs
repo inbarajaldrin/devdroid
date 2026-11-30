@@ -333,7 +333,13 @@ export function readCommand(args,site){
   return Object.defineProperty(command,'change',{value:READS.has(op)?null:{op,action:op==='upload'?'upload':'fill',script,...(answer?{answer}:{})}});
 }
 export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare,evidence=signedInEvidence}={}){
-  try{return await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence});}catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
+  try{
+    const command=readCommand(args,siteAt(a,site)[1]),session=command[2];
+    const result=await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence});
+    if(session==='signin'||['open','close','wait','tab','back','scroll','hover','focus'].includes(command[5])||result.data?.scriptError||result.data?.dialog||result.data?.stoppedAt)return result;
+    const {offerSiteSkill,taskSession}=await import('./site-skills.mjs');
+    return await offerSiteSkill(file,name,a,site,taskSession(null)||session,result,{root});
+  }catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
 }
 // The page's own words in a dialog are page text, shown capped and without login tokens.
 const dialogShown=held=>({type:held.type||'unknown',...(typeof held.message==='string'?{says:redactSecrets(held.message.replace(/\s+/g,' ').slice(0,300))}:{}),...(held.type==='prompt'&&held.defaultPrompt?{prefilled:redactSecrets(String(held.defaultPrompt).slice(0,100))}:{}),answer:'dialog accept, dialog accept --text TEXT (prompt) or dialog dismiss'});
@@ -355,7 +361,13 @@ const signalled=(args,signal)=>Object.defineProperty(args,'signal',{value:signal
 async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence=signedInEvidence}){
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');const command=readCommand(args,s);
   assertReadable(a,command[command.indexOf('--session')+1],root);
-  if(!local(a.machine)){const proof=await remote(a,['drive',name,'--site',key,'--policy','private-pages-v1','--',...command]);insist(proof?.pagePolicy==='private-pages-v1'&&Object.hasOwn(proof,'result'),'PAGE_POLICY_MISMATCH','The holder does not prove private-page read protection; align plugin versions');return untrusted(proof.result,'remote-browser-page');}
+  if(!local(a.machine)){
+    const proof=await remote(a,['drive',name,'--site',key,'--policy','private-pages-v1','--',...command]);
+    insist(proof?.pagePolicy==='private-pages-v1'&&Object.hasOwn(proof,'result'),'PAGE_POLICY_MISMATCH','The holder does not prove private-page read protection; align plugin versions');
+    // The verified holder's offer is runtime metadata, beside the untrusted page payload.
+    if(proof.result?.siteSkillOffer){const {siteSkillOffer,...payload}=proof.result;return {...untrusted(payload,'remote-browser-page'),siteSkillOffer};}
+    return untrusted(proof.result,'remote-browser-page');
+  }
   // Working in the person's own signed-in tab: for sites that keep the sign-in only in that page, a fresh check
   // tab would always look signed out, so the tab itself is what gets checked, and the browser stays open meanwhile.
   const inSignInTab=command[command.indexOf('--session')+1]==='signin';
