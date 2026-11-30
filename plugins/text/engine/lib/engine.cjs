@@ -826,10 +826,17 @@ class Engine {
     const proposal=this.state.proposals[req.id];
     insist(proposal && (proposal.type==='group' || proposal.groupRequest) && ['failed','creating','held'].includes(proposal.status),'INSPECTION_REQUIRED','Name an unresolved group proposal');
     insist(!this.pendingGroups.has(proposal.id),'GROUP_CREATION_PENDING','The original group creation is still in flight');
+    insist(!this.state.prepared,'RULE_CONFLICT','Finish the current rule change before resolving a group');
     insist(['created','not-created'].includes(req.outcome) && typeof req.evidence==='string' && req.evidence.trim().length>=8,'INSPECTION_REQUIRED','Record created or not-created with observed evidence; this does not create a group');
     if(req.outcome==='created') {
       insist(/@g\.us$/.test(req.chat || ''),'INVALID_REQUEST','Name the exact group found during inspection');
+      insist(!proposal.group || proposal.group.id===req.chat,'INSPECTION_REQUIRED','The original group receipt cannot be replaced; confirm that proposal again after fixing the rule conflict');
       const members=await this.wa.members(req.chat), mine=new Set([this.config.ownerChat,...this.config.owners || [],...this.config.linkedJids || []].map(bare));
+      insist(!this.pendingGroups.has(proposal.id),'GROUP_CREATION_PENDING','A creation started during inspection; wait for its receipt');
+      insist(!this.state.prepared && ['failed','creating','held'].includes(proposal.status),'RULE_CONFLICT','A rule change started during group inspection; finish it first');
+      insist(!proposal.group || proposal.group.id===req.chat,'INSPECTION_REQUIRED','The original group receipt cannot be replaced');
+      const bundle=this.rules(), project=(proposal.groupRequest || proposal.data).project;
+      insist(req.chat!==this.config.ownerChat && req.chat!==this.config.noticeChat && !bundle.rules.some(r=>r.chat===req.chat) && !Object.entries(bundle.projects || {}).some(([key,choice])=>key!==project && choice.mode==='group' && choice.chat===req.chat),'GROUP_IN_USE','Recover an unused project group, separate from notices and existing chat rules or project choices');
       const owner=new Set([this.config.ownerChat,...this.config.owners || []].map(bare));
       insist(members.participants?.some(p=>[p.id,p.lid,p.phoneNumber].some(j=>j && owner.has(bare(j)))) && members.participants.every(p=>[p.id,p.lid,p.phoneNumber].some(j=>j && mine.has(bare(j)))),'INSPECTION_REQUIRED','The recovered project group must include the owner and contain only their accounts and agents');
       proposal.group={id:req.chat,name:members.subject || (proposal.groupRequest || proposal.data).subject};

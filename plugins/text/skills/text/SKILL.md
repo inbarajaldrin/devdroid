@@ -21,8 +21,9 @@ devdroid's notices in their saved notice chat. A separate notice-only chat is op
 current state, busiest and most recently active first. Filter by a configured machine,
 claude, codex or a state; --all expands sub-agents and --help explains the filters.
 Shortened display names have their full @name below the table for routing. A failed
-project group creation needs inspection and group-resolve; reuse its proposal and
-any existing group, then let the owner confirm or choose direct.
+project group creation needs inspection and group-resolve when its receipt is unknown.
+If the group receipt is already saved, fix rule synchronization and confirm the same
+proposal again; keep that group. The owner can also choose direct.
 
 A chat rule's expiresAt is a timer. The notice chat (else ownerChat) receives one
 notice before it ends (timerNoticeMinutes, default 60) and one when it ends. Nothing

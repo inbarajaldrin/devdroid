@@ -65,6 +65,23 @@ test('a failed or interrupted group proposal can choose direct, and multiline pr
   f.e.state.proposals[p.proposalId].status='creating';f.e.save();f.restart();await f.reply('direct '+p.proposalId,notice.id);assert.equal(f.e.rules().projects[f.request.project].mode,'direct');
   await assert.rejects(f.e.request({...f.request,project:'one\ntwo'}),{code:'INVALID_REQUEST'});
 });
+test('group recovery refuses notices, wired chats and other project groups',async t=>{
+  const f=fixture(t),p=await f.e.request(f.request);f.e.state.proposals[p.proposalId].status='failed';
+  f.options.wa.members=async()=>({subject:'Existing',participants:[{id:'owner@lid'}]});
+  const bundle=f.e.rules();bundle.rules=[{chat:'wired@g.us',private:true,target}];bundle.projects={other:{mode:'group',chat:'other@g.us',subject:'Other'}};write(f.options.rulesFile,bundle);
+  for(const chat of ['devdroid@g.us','wired@g.us','other@g.us'])await assert.rejects(f.e.request({cmd:'group-resolve',id:p.proposalId,outcome:'created',chat,evidence:'Group membership inspected'}),{code:'GROUP_IN_USE'});
+  assert.equal(f.e.state.proposals[p.proposalId].group,undefined);
+});
+test('group recovery preserves a known receipt and refuses a rule transaction before or during inspection',async t=>{
+  const f=fixture(t),p=await f.e.request(f.request),proposal=f.e.state.proposals[p.proposalId];proposal.status='failed';proposal.group={id:'original@g.us',name:'Original'};
+  const req={cmd:'group-resolve',id:p.proposalId,outcome:'created',chat:'replacement@g.us',evidence:'Group membership inspected'};
+  await assert.rejects(f.e.request(req),{code:'INSPECTION_REQUIRED'});assert.equal(proposal.group.id,'original@g.us');
+  f.e.state.prepared={id:p.proposalId,at:Date.now()};await assert.rejects(f.e.request({...req,chat:'original@g.us'}),{code:'RULE_CONFLICT'});delete f.e.state.prepared;
+  f.options.wa.members=async()=>{f.e.state.prepared={id:p.proposalId,at:Date.now()};return {subject:'Original',participants:[{id:'owner@lid'}]};};
+  await assert.rejects(f.e.request({...req,chat:'original@g.us'}),{code:'RULE_CONFLICT'});assert.deepEqual(proposal.group,{id:'original@g.us',name:'Original'});
+  delete f.e.state.prepared;f.options.wa.members=async()=>{f.e.pendingGroups.add(p.proposalId);return {subject:'Original',participants:[{id:'owner@lid'}]};};
+  await assert.rejects(f.e.request({...req,chat:'original@g.us'}),{code:'GROUP_CREATION_PENDING'});
+});
 test('project changes use rule confirmation, validate choices, and keep default notices in their chosen group',async t=>{
   const f=fixture(t),bundle=f.e.rules();bundle.projects={'/work/lab':{mode:'direct'}};
   const p=await f.e.request({cmd:'rules-set',bundle});assert.equal(p.held,true);assert.match(f.sends[0].text,/Project chat choices/);

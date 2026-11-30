@@ -251,7 +251,9 @@ to attach the existing owner-only group, or `outcome:"not-created"` with evidenc
 non-creation to reopen the original proposal. Evidence must contain at least eight
 characters. Resolution creates nothing: the owner must then swipe-reply `confirm`
 to complete setup (reusing the recovered group), or `direct`. A known group receipt
-cannot be changed to not-created. If only rule synchronization failed, fix that
+cannot be changed to not-created or replaced by another chat. Recovery refuses the
+notice chat, a chat with an existing rule, a different project's group, and any
+pending rule transaction. If only rule synchronization failed, fix that
 conflict and confirm the same proposal again; its saved group is reused.
 
 Read saved config, rules and permissions first. Ask only missing choices, one at a time,
