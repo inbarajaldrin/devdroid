@@ -12,6 +12,11 @@ show the message, and follow the user’s saved send permission (including “as
 Ask once when there is no saved choice. Speak plainly with the visible AI prefix.
 A private project group can keep the agent’s stamp. Never guess who a message is for.
 
+/list shows a monospace agent table with each agent's Claude or Codex harness and
+current state, busiest and most recently active first. Filter by a configured machine,
+claude, codex or a state; --all expands sub-agents and --help explains the filters.
+Shortened display names keep their full @name for routing.
+
 A chat’s rule saves the user’s target choice: an existing agent or a fresh persistent
 agent whose role, instructions and permissions you choose together. Recommend a fresh
 agent for other people; explain its powers plainly. Confirm an existing full-access

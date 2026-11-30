@@ -308,7 +308,7 @@ class Engine {
         }
         insist(false, 'UNTRUSTED_RELAY', 'Unknown relay operation'); break;
       }
-      case 'agents': { const hosts=this.agentHosts(),list=await this.agentList(true); return { ok: true, ...list, text: agents.listText(list,hosts) }; }
+      case 'agents': { const hosts=this.agentHosts(),query=req.filter || req.args || ''; if(String(query).split(/\s+/).includes('--help'))return {ok:true,text:agents.listHelp}; const list=await this.agentList(true); return { ok: true, ...list, text: agents.listText(list,hosts,query) }; }
       case 'ping': case 'status': return { ok: true, ...(await this.wa.status()), host: this.config.host, pending: this.retryQueue.count(), held: Object.values(this.state.failures).filter(f => !terminal(f)).length };
       case 'index': return { ok: true, matches: await this.wa.find('') };
       case 'roster': return { ok: true, agents: this.state.origins };

@@ -275,7 +275,15 @@ The notice group is the natural home for two owner-only script commands, offered
 ~~~
 
 `RUNTIME` is the absolute installed copy (`~/.devdroid/text/runtime`) and `NODE` the absolute
-node path on that host. /list answers with the running agents. /usage answers with a picture of
+node path on that host. /list answers with a WhatsApp monospace table: MACHINE (when
+more than one machine is configured), AGENT, HARNESS (Claude or Codex), STATE. Busy
+agents come first, then recent activity. Sub-agents named parent/part fold into
+parent (+count); /list --all expands them. Display names longer than 30 characters
+are shortened with …; routing still takes the full @name. /list MACHINE, /list claude,
+/list codex and /list STATE filter the roster, and filters can be combined.
+/list --help explains the options. Unreachable machines remain named. The same
+options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"mac codex --all"}`.
+/usage answers with a picture of
 how much of each Claude and Codex subscription is used and when each limit resets, captioned
 with the same numbers; it needs Python with Pillow. Every reading is free: none spends tokens.
 Without a declaration it reads that host's own Claude Code and Codex sign-ins. Several accounts

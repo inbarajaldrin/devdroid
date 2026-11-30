@@ -18,24 +18,25 @@ async function codexThreads(host, here, execute, askScript) {
   const threads = JSON.parse(out.stdout);
   return threads.filter(t => t.id && t.status && t.status !== 'notLoaded').map(t => ({
     handle: t.name ? handleOf(t.name) : base(String(t.cwd || '').split('/').pop() || 'thread') + '-codex',
-    name: t.name || String(t.cwd || '').split('/').pop() || t.id, host, sessionId: t.id, status: t.status, agent: 'codex' }));
+    name: t.name || String(t.cwd || '').split('/').pop() || t.id, host, sessionId: t.id, status: t.status, updatedAt: t.updatedAt, agent: 'codex' }));
 }
 
 async function roster(hosts, here, execute = run, askScript) {
   const lists = await Promise.all(hosts.map(async host => {
+    let rows = [], codex = [], claudeError, codexError;
     try {
       const out = host === here
         ? await execute('claude', ['agents', '--json'], { maxBuffer: 4 * 1024 * 1024, timeout: 10000 })
         : await execute('ssh', ['-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes', host, 'bash -lc "claude agents --json"'], { maxBuffer: 4 * 1024 * 1024, timeout: 15000 });
       const parsed = JSON.parse(out.stdout);
-      let codex = [];
-      try { codex = await codexThreads(host, here, execute, askScript); } catch {}
-      return { host, codex, rows: (Array.isArray(parsed) ? parsed : parsed.agents || []).filter(r => r.sessionId && r.name && running(r)) };
-    } catch (e) { return { host, error: e.code || e.message }; }
+      rows = (Array.isArray(parsed) ? parsed : parsed.agents || []).filter(r => r.sessionId && r.name && running(r));
+    } catch (e) { claudeError = e.code || e.message; }
+    try { codex = await codexThreads(host, here, execute, askScript); } catch (e) { codexError = e.code || e.message; }
+    return { host, rows, codex, error: claudeError && (!askScript || codexError) ? claudeError : null };
   }));
   const agents = [];
   for (const { host, rows = [], codex = [] } of lists) {
-    for (const r of rows) agents.push({ handle: handleOf(r.name), name: r.name, host, sessionId: r.sessionId, status: r.status || r.state || '', agent: 'claude' });
+    for (const r of rows) agents.push({ handle: handleOf(r.name), name: r.name, host, sessionId: r.sessionId, status: r.status || r.state || '', updatedAt: r.updatedAt || r.lastActiveAt || r.lastActivity, agent: 'claude' });
     agents.push(...codex);
   }
   // Unnamed Codex threads in one folder are told apart by the end of their id, so each stays reachable.
@@ -52,18 +53,46 @@ async function roster(hosts, here, execute = run, askScript) {
   return { agents, unreachable: lists.filter(l => l.error).map(l => l.host) };
 }
 
-function listText({ agents, unreachable }, hosts) {
-  if (!agents.length && !unreachable.length) return 'No agents are running.';
-  const lines = [];
-  for (const host of hosts) {
-    const here = agents.filter(a => a.host === host);
-    if (!here.length) continue;
-    lines.push(host + ':');
-    for (const a of here) lines.push('@' + a.handle + (a.agent === 'codex' ? '  Codex' : '') + (a.status ? '  ' + a.status : '') + (a.unique ? '' : '  (same name twice; swipe-reply to reach it)'));
+const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match /text machines. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
+function listText({ agents, unreachable = [] }, hosts, query = '') {
+  const filters = String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (filters.includes('--help')) return listHelp;
+  const all = filters.includes('--all'), selected = filters.filter(f => f !== '--all');
+  if (selected.some(f => f.startsWith('--'))) return listHelp;
+  const machine = selected.find(f => hosts.some(h => h.toLowerCase() === f));
+  const matching = agents.filter(a => selected.every(f => hosts.some(h => h.toLowerCase() === f) ? a.host.toLowerCase() === f : ['claude','codex'].includes(f) ? a.agent === f : a.status.toLowerCase() === f));
+  const activity = a => { const n = Number(a.updatedAt); return Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(a.updatedAt) || 0; };
+  const busy = a => ['busy','active','working'].includes(a.status.toLowerCase());
+  const order = (a,b) => Number(busy(b)) - Number(busy(a)) || activity(b) - activity(a) || a.name.localeCompare(b.name) || a.host.localeCompare(b.host);
+  const rows = [];
+  if (all) rows.push(...matching);
+  else {
+    const groups = new Map();
+    for (const a of matching) {
+      const parent = a.name.split('/')[0], key = JSON.stringify([a.host,a.agent,parent]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(a);
+    }
+    for (const group of groups.values()) {
+      const first = [...group].sort(order)[0], parent = group.find(a => !a.name.includes('/'));
+      const children = group.filter(a => a.name.includes('/')).length;
+      rows.push({...first, handle: parent?.handle || handleOf(first.name.split('/')[0]), name: first.name.split('/')[0], children});
+    }
   }
-  if (unreachable.length) lines.push('Could not reach: ' + unreachable.join(', '));
-  lines.push('', 'Type @name in any group to message one.');
+  const clean = value => String(value).replace(/[`\r\n\t]/g, ' ');
+  const shorten = (name, size) => Array.from(name).length > size ? Array.from(name).slice(0,size-1).join('') + '…' : name;
+  const multi = hosts.length > 1;
+  const table = [[...(multi ? ['MACHINE'] : []), 'AGENT', 'HARNESS', 'STATE'], ...rows.sort(order).map(a => {
+    const suffix = a.children ? ' (+' + a.children + ')' : '';
+    return [...(multi ? [clean(a.host)] : []), shorten('@' + clean(a.handle), 30 - suffix.length) + suffix, a.agent === 'codex' ? 'Codex' : 'Claude', clean(a.status)];
+  })];
+  const widths = table[0].map((_, i) => Math.max(...table.map(row => Array.from(row[i]).length)));
+  const lines = ['```', ...table.map(row => row.map((s,i) => s + ' '.repeat(widths[i] - Array.from(s).length)).join('  ').trimEnd()), '```'];
+  if (!rows.length) lines.push('No matching agents are running.');
+  const offline = unreachable.filter(h => !machine || h.toLowerCase() === machine);
+  if (offline.length) lines.push('Could not reach: ' + offline.join(', '));
+  lines.push('', 'Type the full @name in any group to message one. /list --all shows sub-agents.');
   return lines.join('\n');
 }
 
-module.exports = { roster, listText, handleOf };
+module.exports = { roster, listText, listHelp, handleOf };
