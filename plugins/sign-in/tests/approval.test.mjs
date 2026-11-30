@@ -1,7 +1,7 @@
 import './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {promptOnScreen} from '../lib/approval.mjs';
+import {promptOnScreen,approveOnScreen,doneOnScreen,askMessage,grantMessage} from '../lib/approval.mjs';
 
 function screen(platform,answers=[],idle=[2000]){
   let time=0;const calls=[],sleeps=[];
@@ -13,6 +13,7 @@ function screen(platform,answers=[],idle=[2000]){
     }
     const a=answers.shift()||{value:'proposal'};time+=a.ms??1600;
     if(a.proposed&&platform==='linux')throw {code:1,stdout:'Use proposed\n'};if(a.error)throw a.error;if(a.cancel&&platform==='linux')throw {code:1};
+    if(platform==='darwin'){const spec=JSON.parse(args.at(-1));return {stdout:JSON.stringify({status:a.cancel?'cancel':a.timeout?'timeout':a.tooFast||(a.ms??1600)<1500?'too-fast':'accepted',choice:a.proposed?'proposed':'allowed',values:spec.fields.map((f,i)=>a.values?.[i]??a.value??f.value)})};}
     return {stdout:a.tooFast?'too-fast\n':a.cancel?'timeout\n':a.proposed?(platform==='darwin'?'proposed\n':'Use proposed\n'):platform==='darwin'?`allowed${a.value===undefined?'':'\n'+a.value}\n`:a.value===undefined?'':a.value+'\n'};
   }};
 }
@@ -21,10 +22,10 @@ test('editable native windows use arguments and require a deliberate choice for 
   for(const platform of ['darwin','linux']){
     const s=screen(platform,[{value:'my-project'},{}]);
     assert.deepEqual(await promptOnScreen('Setup','Project name',{...s,value:'proposal',accept:'Create'}),{allowed:true,value:'my-project'});
-    const [entry,choice]=windows(s);assert.ok(entry.args.includes('proposal'));assert.ok(entry.args.includes('Create'));
-    if(platform==='darwin'){assert.match(entry.args[1],/default answer/);assert.doesNotMatch(entry.args[1],/default button/);assert.doesNotMatch(choice.args[1],/default answer/);}
+    const [entry,choice]=windows(s);assert.ok(JSON.stringify(entry.args).includes('proposal'));assert.ok(JSON.stringify(entry.args).includes('Create'));
+    if(platform==='darwin'){assert.equal(JSON.parse(entry.args.at(-1)).fields.length,1);assert.equal(JSON.parse(choice.args.at(-1)).fields.length,0);assert.match(entry.args[1],/NSAlert/);}
     else {assert.ok(entry.args.includes('--entry-text'));assert.ok(choice.args.includes('--question'));assert.ok(choice.args.includes('--extra-button'));}
-    assert.ok(choice.args.some(a=>a.includes('proposal')&&a.includes('my-project')));assert.ok(choice.args.includes('Use typed'));
+    assert.ok(choice.args.some(a=>a.includes('proposal')&&a.includes('my-project')));assert.ok(JSON.stringify(choice.args).includes('Use typed'));
   }
 });
 test('native Cancel, timeout and missing display never authorize an action',async()=>{
@@ -49,7 +50,7 @@ test('Linux without xprintidle shows the window, and field-less questions never 
 test('a fast answer restores the proposal and re-asks, without accepting the stray text',async()=>{
   for(const platform of ['darwin','linux']){
     const s=screen(platform,[{value:'stray typing',ms:25},{value:'proposal'}]);assert.deepEqual(await promptOnScreen('t','m',{...s,value:'proposal'}),{allowed:true,value:'proposal'});
-    const w=windows(s);assert.equal(w.length,2);assert.ok(w[1].args.includes('proposal'));assert.ok(w[1].args.some(a=>a.includes('too quick')));assert.ok(!w[1].args.includes('stray typing'));
+    const w=windows(s);assert.equal(w.length,2);assert.ok(JSON.stringify(w[1].args).includes('proposal'));assert.ok(w[1].args.some(a=>a.includes('too quick')));assert.ok(!w[1].args.includes('stray typing'));
     if(platform==='darwin'){const startup=screen(platform,[{tooFast:true,ms:5000},{value:'proposal'}]);assert.deepEqual(await promptOnScreen('t','m',{...startup,value:'proposal'}),{allowed:true,value:'proposal'});assert.equal(windows(startup).length,2);}
     const repeated=screen(platform,[{ms:10},{ms:10},{ms:10}]);await assert.rejects(promptOnScreen('t','m',repeated),{code:'APPROVAL_TOO_FAST'});assert.equal(windows(repeated).length,3);
   }
@@ -60,4 +61,50 @@ test('choosing the proposed value restores it, and cancelling the field-less cho
     const cancel=screen(platform,[{value:'accidental overwrite'},{cancel:true}]);assert.equal((await promptOnScreen('t','m',{...cancel,value:'proposal'})).allowed,false);
     const fastChoice=screen(platform,[{value:'edited'},{ms:10},{proposed:true}]);assert.deepEqual(await promptOnScreen('t','m',{...fastChoice,value:'proposal'}),{allowed:true,value:'proposal'});assert.equal(windows(fastChoice).length,3);
   }
+});
+
+test('macOS uses one labelled native field per value and restores every proposal in the field-less chooser',async()=>{
+ const fields=[{label:'Application type',value:'Desktop app'},{label:'Name',value:'my app'}],s=screen('darwin',[{values:['stray type','stray name']},{proposed:true}]);
+ assert.deepEqual(await promptOnScreen('Setup','Review each field',{...s,fields,accept:'Create'}),{allowed:true,value:'Desktop app | my app',fields:{'Application type':'Desktop app',Name:'my app'}});
+ const [entry,choice]=windows(s).map(c=>JSON.parse(c.args.at(-1)));assert.deepEqual(entry.fields,fields);assert.deepEqual(choice.fields,[]);assert.deepEqual(choice.buttons.map(b=>b.label),['Use typed','Use proposed','Cancel']);
+ const typed=screen('darwin',[{values:['Desktop app','custom | name']},{}]);const result=await promptOnScreen('Setup','Fields',{...typed,fields});assert.equal(result.fields.Name,'custom | name');
+ const fast=screen('darwin',[{values:['stray','stray'],ms:1},{}]);await promptOnScreen('Setup','Fields',{...fast,fields});assert.deepEqual(JSON.parse(windows(fast)[1].args.at(-1)).fields,fields);
+});
+test('macOS distinguishes timeout from Cancel, including the edited-value chooser',async()=>{
+ for(const stage of ['entry','choice']){const s=screen('darwin',stage==='entry'?[{timeout:true}]:[{value:'edited'},{timeout:true}]);assert.deepEqual(await promptOnScreen('t','m',{...s,value:'proposal'}),{allowed:false,timeout:true});}
+ assert.deepEqual(await promptOnScreen('t','m',screen('darwin',[{cancel:true}])) ,{allowed:false});
+});
+test('ask, grant, Done and watch-only macOS alerts keep their button semantics and distinct timeouts',async()=>{
+ for(const message of [askMessage({name:'example',why:'Save the draft'}),grantMessage({name:'example',site:'example',action:'fill',resource:'https://example.invalid/terms'})]){
+  const s=screen('darwin',[{}]);assert.equal(await approveOnScreen('Review',message,s),'allow');assert.deepEqual(JSON.parse(windows(s)[0].args.at(-1)).buttons.map(b=>b.label),['Allow',"Don't allow"]);
+ }
+ assert.equal(await approveOnScreen('t','m',screen('darwin',[{timeout:true}])),'no-answer');assert.equal(await approveOnScreen('t','m',screen('darwin',[{cancel:true}])),'no');
+ assert.equal(await doneOnScreen('t','m',screen('darwin',[{}])),'done');assert.equal(await doneOnScreen('t','m',screen('darwin',[{timeout:true}])),'no-answer');assert.equal(await doneOnScreen('t','m',screen('darwin',[{cancel:true}])),'cancel');
+ const watch=screen('darwin',[{cancel:true}]);assert.equal(await doneOnScreen('t','m',{...watch,watching:true}),'cancel');assert.deepEqual(JSON.parse(windows(watch)[0].args.at(-1)).buttons,[{id:'cancel',label:'Cancel'}]);
+ assert.equal(await doneOnScreen('t','m',{...screen('darwin',[{timeout:true}]),watching:true}),'no-answer');
+ const signal=AbortSignal.abort();assert.equal(await doneOnScreen('t','m',{...screen('darwin',[{error:Error('aborted')}]),signal,watching:true}),'finished');
+});
+test('every macOS form compiles as AppleScript without showing a window',{skip:process.platform!=='darwin'},async t=>{
+ const {execFileSync}=await import('node:child_process'),fs=await import('node:fs'),path=await import('node:path'),{temp}=await import('./support.mjs'),dir=temp(t),scripts=[];
+ for(const form of ['ask','grant','done','watch','fieldless','entry','fields','chooser']){
+  const s=screen('darwin',form==='chooser'?[{value:'edited'},{proposed:true}]:form==='watch'?[{cancel:true}]:[{}]);
+  if(['ask','grant'].includes(form))await approveOnScreen('Test','Links: https://example.invalid/terms',s);
+  else if(['done','watch'].includes(form))await doneOnScreen('Test','Message',{...s,watching:form==='watch'});
+  else await promptOnScreen('Test','Message',{...s,...(['entry','chooser'].includes(form)?{value:'proposal'}:form==='fields'?{fields:[{label:'One',value:'first'},{label:'Two',value:'second'}]}:{})});
+  scripts.push(...windows(s).map(c=>c.args[1]));
+ }
+ for(const [i,script]of scripts.entries()){const source=path.join(dir,i+'.applescript');fs.writeFileSync(source,script);execFileSync('/usr/bin/osacompile',['-o',path.join(dir,i+'.scpt'),source]);assert.match(script,/NSLinkAttributeName/);assert.match(script,/NSFloatingWindowLevel/);assert.match(script,/doc.text/);assert.doesNotMatch(script,/display dialog/);}
+});
+
+test('native failures and malformed replies refuse instead of becoming Cancel',async()=>{
+ for(const execute of [async()=>{throw {code:1,stderr:'native runtime failed'};},async()=>({stdout:'not JSON'}),async()=>({stdout:JSON.stringify({status:'accepted',choice:'forged',values:[]})})])await assert.rejects(promptOnScreen('t','m',{platform:'darwin',env:{},execute}),{code:'APPROVAL_WINDOW_FAILED'});
+});
+
+test('the native accessory constructs with links and fields without displaying a window',{skip:process.platform!=='darwin'},async()=>{
+ const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
+ const end=MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:");assert.ok(end>0);
+ const source=MAC_ALERT.slice(0,end)+"  return alert's |window|()'s isVisible() as boolean\nend run";
+ assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
+ const spec={fields:[{label:'Application type',value:'Desktop app'},{label:'Name',value:'my app'}],buttons:[{id:'allowed',label:'Create'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
+ assert.equal(execFileSync('/usr/bin/osascript',['-e',source,'Test','Reading link\nhttps://example.invalid/policy',JSON.stringify(spec)],{encoding:'utf8',timeout:10000}).trim(),'false');
 });

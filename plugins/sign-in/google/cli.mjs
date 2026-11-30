@@ -29,8 +29,8 @@ export async function dispatch({cmd,file,name,route,options:o,rest,data,a}){
     return work(async (message, options={})=>{
       const fact=/Which Google email|one-word name/.test(message);
       const answer=await promptOnScreen('Sign-in: Google Workspace',`Account: ${a.google?.expectedEmail||name}\nProject: ${a.google?.project||o.project||'not yet chosen'}\n${message}`,{value:fact?'':/Answer yes, no, or ask/.test(message)?'yes':undefined,...options});
-      if(!answer.allowed)throw new Refusal('GOOGLE_APPROVAL_REQUIRED','The person cancelled the approval window; no pending action was committed');
-      return answer.value;
+      if(!answer.allowed)throw new Refusal(answer.timeout?'GOOGLE_APPROVAL_UNANSWERED':'GOOGLE_APPROVAL_REQUIRED',answer.timeout?'The approval window timed out; ask again. Nothing was committed':'The person cancelled the approval window; no pending action was committed');
+      return options.fields&&answer.fields?options.fields.map(f=>answer.fields[f.label]):answer.value;
     });
   };
   if(cmd==='google'){
@@ -45,8 +45,8 @@ export async function dispatch({cmd,file,name,route,options:o,rest,data,a}){
       const proposed=o.project||(o['client-file']?g.clientProject(o['client-file']):a.google?.project);
       const importing=o['client-file']?` and install its private Desktop client, with the ${audience} audience confirmed${audience==='testing'?' and your proven account saved as a test user':''}`:'';
       const replacing=a.google?.project&&a.google.project!==proposed?` This replaces the unused record ${a.google.project} with the Personal setup project; no Cloud project is deleted.`:'';
-      const answer=await ask(`Record this as your own Google Cloud project${importing}?${replacing} ${o['client-file']?'Project ID | Audience (testing, production or personal)':'Project ID'}`,{value:o['client-file']?`${proposed} | ${audience}`:proposed});
-      let project=answer;if(o['client-file']){const parts=answer.split(' | ');insist(parts.length===2&&['testing','production','personal'].includes(parts[1]),'GOOGLE_AUDIENCE','Keep the project ID and actual audience separated by |');[project,audience]=parts;}
+      const answer=await ask(`Record this as your own Google Cloud project${importing}?${replacing} ${o['client-file']?'Project ID | Audience (testing, production or personal)':'Project ID'}`,{value:o['client-file']?`${proposed} | ${audience}`:proposed,fields:[{label:'Project ID',value:proposed||''},...(o['client-file']?[{label:'Audience (testing, production or personal)',value:audience}]:[])]});
+      let project=Array.isArray(answer)?answer[0]:answer;if(o['client-file']){const parts=Array.isArray(answer)?answer:answer.split(' | ');insist(parts.length===2&&['testing','production','personal'].includes(parts[1]),'GOOGLE_AUDIENCE','Keep the project ID and actual audience separated by |');[project,audience]=parts;}
       insist(JSON.stringify((await import('../lib/accounts.mjs')).load(file))===before,'GOOGLE_ACCOUNT_CHANGED','Account or saved choices changed while the window was open');
       return g.configureProject(file,name,a,{project,clientFile:o['client-file'],audience,ask:async()=> 'yes'});
     });

@@ -82,13 +82,13 @@ test('noninteractive CLI opt-in and project use the native answer, including its
   const f=fakeCLI(t),data=read(f.file),popups=path.join(f.dir,'popups.jsonl');
   data.accounts.work.sites.google={signInUrl:'https://myaccount.google.com/',identity:{kind:'google',url:'https://myaccount.google.com/',expected:{name:'owner@example.invalid'}}};atomicJSON(f.file,data);
   for(const bin of ['osascript','zenity','ioreg','xprintidle'])fs.writeFileSync(path.join(f.dir,bin),`#!/usr/bin/env node
-import fs from 'node:fs';import {execFileSync} from 'node:child_process';if(process.argv.includes('IOPlatformExpertDevice')){process.stdout.write(execFileSync('/usr/sbin/ioreg',process.argv.slice(2)));process.exit(0);}if(process.argv[1].endsWith('ioreg')){console.log('\"HIDIdleTime\" = 2000000000');process.exit(0);}if(process.argv[1].endsWith('xprintidle')){console.log('2000');process.exit(0);}fs.appendFileSync(process.env.POPUPS,JSON.stringify(process.argv.slice(2))+'\\n');setTimeout(()=>console.log((process.argv[1].endsWith('osascript')?'allowed\\n':'')+process.env.SCREEN_ANSWER),1600);
+import fs from 'node:fs';import {execFileSync} from 'node:child_process';if(process.argv.includes('IOPlatformExpertDevice')){process.stdout.write(execFileSync('/usr/sbin/ioreg',process.argv.slice(2)));process.exit(0);}if(process.argv[1].endsWith('ioreg')){console.log('\"HIDIdleTime\" = 2000000000');process.exit(0);}if(process.argv[1].endsWith('xprintidle')){console.log('2000');process.exit(0);}fs.appendFileSync(process.env.POPUPS,JSON.stringify(process.argv.slice(2))+'\\n');setTimeout(()=>{const native=process.argv[1].endsWith('osascript');console.log(native?JSON.stringify({status:'accepted',choice:'allowed',values:JSON.parse(process.argv.at(-1)).fields.map((f,i)=>process.env.SCREEN_ANSWER.split(' | ')[i]??f.value)}):process.env.SCREEN_ANSWER);},1600);
 `,{mode:0o700});
   const env={...f.env,PATH:f.dir+path.delimiter+f.env.PATH,SIGN_IN_NO_WINDOW:'',DISPLAY:':test',POPUPS:popups};
   const invoke=async(args,answer)=>JSON.parse((await promisify(execFile)(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:{...env,SCREEN_ANSWER:answer}})).stdout).data;
   assert.equal((await invoke(['google','opt-in','work'],'yes')).optedIn,true);
   assert.equal((await invoke(['google','project','work','--project','suggested-project'],'edited-project')).project,'edited-project');
-  const windows=fs.readFileSync(popups,'utf8').trim().split('\n').map(JSON.parse);assert.equal(windows.length,3);assert.ok(windows[1].includes('suggested-project'));assert.ok(windows[1].some(arg=>arg.includes('owner@example.invalid')));
+  const windows=fs.readFileSync(popups,'utf8').trim().split('\n').map(JSON.parse);assert.equal(windows.length,3);assert.ok(JSON.stringify(windows[1]).includes('suggested-project'));assert.ok(windows[1].some(arg=>arg.includes('owner@example.invalid')));
   assert.equal(read(f.file).rulings['project.owner'].value,'edited-project');
   const client=path.join(f.dir,'private-client.json');fs.writeFileSync(client,JSON.stringify({installed:{project_id:'edited-project',client_id:'synthetic.apps.googleusercontent.com',client_secret:'synthetic-client-secret',auth_uri:'https://accounts.google.com/o/oauth2/auth',token_uri:'https://oauth2.googleapis.com/token'}}),{mode:0o600});
   const imported=await invoke(['google','project','work','--client-file',client,'--audience','production'],'edited-project | testing');assert.equal(imported.audience,'testing');assert.equal(read(f.file).accounts.work.google.audience.mode,'testing');assert.equal(read(f.file).accounts.work.google.productionConfirmedAt,undefined);
@@ -123,7 +123,7 @@ test('the observed project-create redirect looks up the new project instead of r
 });
 test('cancelling the edited-value choice leaves the staged Console action uncommitted',async t=>{
   const f=fixture(t);await f.run({step:'consent'});f.wizard();await f.run({step:'consent',field:'App name',value:'proposal'});let time=0,dialogs=0;
-  f.d.prompt=(title,message,o)=>promptOnScreen(title,message,{...o,platform:'darwin',env:{},clock:{now:()=>time,sleep:async ms=>{time+=ms;}},execute:async(bin)=>{if(bin==='ioreg')return {stdout:'"HIDIdleTime" = 2000000000'};dialogs++;time+=1600;if(dialogs===1)return {stdout:'allowed\nstray typing\n'};throw {stderr:'User canceled (-128)'};}});
+  f.d.prompt=(title,message,o)=>promptOnScreen(title,message,{...o,platform:'darwin',env:{},clock:{now:()=>time,sleep:async ms=>{time+=ms;}},execute:async(bin,args)=>{if(bin==='ioreg')return {stdout:'"HIDIdleTime" = 2000000000'};dialogs++;time+=1600;if(dialogs===1)return {stdout:JSON.stringify({status:'accepted',choice:'allowed',values:JSON.parse(args.at(-1)).fields.map(()=> 'stray typing')})};throw {stderr:'User canceled (-128)'};}});
   await assert.rejects(f.run({step:'consent',click:'Next'}),{code:'GOOGLE_APPROVAL_REQUIRED'});assert.equal(dialogs,2);assert.ok(!f.calls.some(a=>a.includes('fill')||a.includes('click')));assert.ok(!sessionState(f.a,'google-console-work',f.dir).pendingAction);
 });
 test('in Testing, only the proven account is added as a test user, after the pop-up yes',async t=>{
@@ -138,4 +138,8 @@ test('setup on a machine with no screen uses the saved choices and asks nothing'
   let asked=0;const human=async()=>{asked++;throw Object.assign(new Error('no screen'),{code:'APPROVAL_WINDOW_UNAVAILABLE'});};
   const r=await setup(f.file,{},human).catch(e=>e);
   assert.equal(asked,0,'no pop-up is needed when every choice is saved');assert.notEqual(r?.code,'APPROVAL_WINDOW_UNAVAILABLE');
+});
+
+test('a Console approval timeout stays unanswered and leaves no pending action or ruling',async t=>{
+ const f=fixture(t);f.d.prompt=async()=>({allowed:false,timeout:true});await f.run({step:'api',api:'calendar-json.googleapis.com'});await assert.rejects(f.run({step:'api',api:'calendar-json.googleapis.com',click:'Enable'}),{code:'GOOGLE_APPROVAL_UNANSWERED'});assert.ok(!sessionState(f.a,'google-console-work',f.dir).pendingAction);assert.equal(read(f.file).rulings['console.work.api'],undefined);
 });
