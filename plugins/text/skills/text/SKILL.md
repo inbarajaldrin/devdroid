@@ -17,6 +17,13 @@ current state, busiest and most recently active first. Filter by a configured ma
 claude, codex or a state; --all expands sub-agents and --help explains the filters.
 Shortened display names keep their full @name for routing.
 
+A chat rule's expiresAt is a timer. The notice chat (else ownerChat) receives one
+notice before it ends (timerNoticeMinutes, default 60) and one when it ends. Nothing
+is deleted; only other people's access stops. The owner swipe-replies renew to either
+notice for the saved duration, or renew 7d, renew 30d or renew 90d. Renewal starts at
+once and keeps every other setting. An older timer without a saved duration needs
+an explicit length once.
+
 A chat’s rule saves the user’s target choice: an existing agent or a fresh persistent
 agent whose role, instructions and permissions you choose together. Recommend a fresh
 agent for other people; explain its powers plainly. Confirm an existing full-access

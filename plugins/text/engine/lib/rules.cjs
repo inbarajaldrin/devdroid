@@ -30,6 +30,7 @@ function validate(bundle) {
     }
     insist(!r.controlHost || hostOK(r.controlHost), 'INVALID_HOST', 'Invalid control host');
     insist(r.expiresAt === undefined || typeof r.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(r.expiresAt) && Number.isFinite(Date.parse(r.expiresAt)), 'INVALID_EXPIRY', 'Expiry must be an ISO timestamp');
+    insist(r.timerDurationMs === undefined || Number.isSafeInteger(r.timerDurationMs) && r.timerDurationMs > 0, 'INVALID_EXPIRY', 'timerDurationMs must be a positive whole number of milliseconds');
     insist(r.aiName === undefined || typeof r.aiName === 'string' && /^[^\n`]{1,40}$/.test(r.aiName.trim()), 'INVALID_AI_NAME', 'aiName is a short label, up to 40 characters, on one line');
     insist(r.answerMode === undefined || MODES.includes(r.answerMode), 'INVALID_MODE', 'Unknown answer mode');
     const otherPeople = (r.allow || []).length || Object.values(r.commands || {}).some(c => c.allow?.length);

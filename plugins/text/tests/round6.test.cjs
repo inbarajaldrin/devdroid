@@ -123,7 +123,7 @@ test('a permanent refusal of the private failure notice is not retried silently'
 });
 test('L3: an expired external response cannot post, while owner work remains answerable',async t=>{
   const f=fixture(t,{expiresAt:'2030-01-01T00:00:01Z'});f.engine.now=()=>Date.parse('2030-01-01T00:00:00Z');const result=await f.engine.receive(f.message());f.engine.now=()=>Date.parse('2030-01-01T00:00:02Z');
-  await assert.rejects(f.engine.request({cmd:'respond',deliveryId:result.deliveryId,message:'late'}),{code:'RULE_EXPIRED'});assert.equal(f.sends.length,1);assert.equal(f.sends[0].chat,'owner@lid');
+  await assert.rejects(f.engine.request({cmd:'respond',deliveryId:result.deliveryId,message:'late'}),{code:'RULE_EXPIRED'});const failures=f.sends.filter(s=>s.text.includes('Delivery failed'));assert.equal(failures.length,1);assert.equal(failures[0].chat,'owner@lid');
 });
 test('L7: location and contact cards are typed content rather than silently ignored',async t=>{
   const f=fixture(t),{normalize}=require('../engine/lib/normalize.cjs');

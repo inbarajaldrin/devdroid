@@ -63,6 +63,21 @@ their own allow lists, defaulting to owner only. List both phone and LID when ne
 they identify one person, not two invitations. Expiry disables other people's access,
 never the owner's messages or stamped replies.
 
+`expiresAt` is a timer, not deletion. Its home engine posts one advance notice in
+`noticeChat` (else `ownerChat`), `timerNoticeMinutes` before expiry (default 60), and
+one ended notice. No repeated reminders follow the ended notice. If the engine
+returns after expiry, it posts only the ended notice. The maintenance loop checks
+every 30 seconds while the transport is ready.
+
+The owner can swipe-reply to either notice with `renew` for the saved duration, or
+`renew 7d`, `renew 30d`, `renew 90d`. The new expiry is measured from that reply,
+keeping the complete rule and saved permissions, with a short confirmation.
+`timerDurationMs` retains the last duration; rules-set records it for a newly set
+future expiry when it is omitted. Older timers whose original length was never
+stored ask for an explicit length once. A changed or already renewed timer's old
+notice cannot renew it again; use the latest notice. Nobody else may renew a timer,
+and a local JSON request cannot stand in for an owner reply.
+
 aiName (optional, up to 40 characters) is the label the chat's messages start with in place of the general prefix; setup asks for it for every chat with other people.
 
 answerMode is required for a shared chat, including a chat where no outsider is

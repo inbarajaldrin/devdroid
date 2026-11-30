@@ -82,13 +82,14 @@ class Engine {
     // Another account's engine on this machine, reached through its socket.
     this.reachAccount = reachAccount || ((account, req) => require('./client.cjs').request(path.join(this.accountDirectory(account), 'engine.sock'), req));
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
+    insist(config.timerNoticeMinutes === undefined || Number.isInteger(config.timerNoticeMinutes) && config.timerNoticeMinutes >= 0, 'INVALID_CONFIG', 'timerNoticeMinutes must be a nonnegative whole number');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
     for (const key of ['inbound','sent','deliveries','drafts','homes','hints']) insist(this.state[key] && typeof this.state[key] === 'object', 'INVALID_STATE', key);
     this.state.firstSeenAt ||= Math.floor(now() / 1000);
     this.state.lastHandledTs ||= this.state.firstSeenAt;
     this.catchupCutoff = this.state.lastHandledTs;
-    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords']) this.state[key] ||= {};
+    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords','timers']) this.state[key] ||= {};
     this.recovery = Object.fromEntries(['sent','deliveries','failures'].map(key => [key,new Set(Object.keys(this.state[key]))]));
     this.intakeDirectory=path.join(path.dirname(stateFile),'intake');
     fs.mkdirSync(this.intakeDirectory,{recursive:true,mode:0o700});
@@ -141,6 +142,7 @@ class Engine {
   save() {
     const held = [...Object.values(this.state.failures || {}),...Object.values(this.state.drafts || {})].filter(v => !terminal(v));
     const pins = new Set(held.filter(v => v.chat && v.replyTo).map(v => v.chat+':'+v.replyTo));
+    for (const timer of Object.values(this.state.timers || {})) for (const id of [timer.warningId,timer.endedId]) if (id) pins.add((timer.noticeChat || this.noticeChat())+':'+id);
     for (const field of ['origins', 'transactions', 'aliases', 'approvedWords']) {
       const keys = Object.keys(this.state[field] || {});
       if (keys.length > 600) for (const key of keys.filter(k=>!this.state.proposals?.[k]?.pending?.length).slice(0, keys.length - 500)) delete this.state[field][key];
@@ -401,10 +403,14 @@ class Engine {
         return {ok:items.every(f => f.notice === 'sent'),reported:items.filter(f => f.notice === 'sent').length};
       }
       case 'rules-set': {
-        const bundle = validate(req.bundle);
+        const before = this.rules();
+        const bundle = validate({...req.bundle, rules: req.bundle?.rules?.map(r => {
+          const previous = before.rules.find(old => old.chat === r.chat);
+          return r.expiresAt && r.expiresAt !== previous?.expiresAt && r.timerDurationMs === undefined && Date.parse(r.expiresAt) > this.now()
+            ? {...r, timerDurationMs: Date.parse(r.expiresAt) - this.now()} : r;
+        })});
         if (digest(bundle) === digest(this.rules())) return { ok: true, unchanged: true };
         const existing=Object.values(this.state.proposals).find(p=>p.type==='rules'&&p.status==='held'&&digest(p.data.bundle)===digest(bundle));if(existing)return {ok:true,held:true,proposalId:existing.id};
-        const before = this.rules();
         const chats = [...new Set([...before.rules, ...bundle.rules].map(r => r.chat))];
         const changes = chats.map(chat => ({ chat, before: before.rules.find(r => r.chat === chat) || null, after: bundle.rules.find(r => r.chat === chat) || null })).filter(change => digest(change.before) !== digest(change.after));
         // Setup asks what the AI is called in every chat with other people; a rule saved without it would show the general prefix there.
@@ -731,6 +737,8 @@ class Engine {
     }
     insist(op.kind === 'post', 'INVALID_HELD_MESSAGE', 'Unknown held operation');
     const [chat,,,,,,id] = op.args;
+    const timer = this.state.timers[op.args[7]];
+    if (timer && (timer.renewed || id === timer.warningId && this.now() >= Date.parse(timer.expiresAt))) return {ok:true,ignored:'obsolete-timer-notice'};
     insist(chat===this.config.ownerChat || digest(this.rules().rules.find(r => r.chat === chat)) === digest(op.rule), 'RULE_CHANGED', 'Review the changed rule before sending this held message');
     if (this.state.sent[id]?.status === 'sent') return { ok: true, id };
     // Explicit owner release reuses the original WhatsApp ID, including after a lost acknowledgement.
@@ -798,6 +806,8 @@ class Engine {
     return { ok: true, draftId: id, held: true, asking: where };
   }
   async control(m) {
+    const timer = await this.timerControl(m);
+    if (timer) return timer;
     const command = String(m.text || '').trim().match(/^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny|agent|own)(?:\s+([a-f0-9-]+))?$/i);
     if (!command || !this.ownerSpace(m.chat) || !isOwner(m, this.config)) return null;
     if(command[2] && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(command[2]) && ![this.state.drafts,this.state.proposals,this.state.failures,this.state.deliveries].some(items=>items[command[2]]))return null;
@@ -896,7 +906,7 @@ class Engine {
     for (const host of this.config.proxyReceivers || []) await this.relay(host, 'inbound', m);
     return { ok: true, ignored: 'foreign-approval' };
   }
-  async applyRules(proposal, approvalId) {
+  async applyRules(proposal, approvalId, notice) {
     insist(!this.state.prepared || this.state.prepared.id === proposal.id, 'RULE_CONFLICT', 'Another confirmed rule update must finish first');
     const tx = { id: proposal.id, base: proposal.data.base, bundle: proposal.data.bundle, approvalId };
     if (proposal.status !== 'committing') {
@@ -916,7 +926,7 @@ class Engine {
     for (const host of proposal.ready || [])try{await this.relay(host,'rules-commit',{id:tx.id});}catch(e){if(!proposal.pending.includes(host))proposal.pending.push(host);}
     write(this.rulesFile, tx.bundle); this.state.transactions[tx.id] = 'committed';
     delete this.state.prepared; proposal.status = 'sent'; this.save(); this.kickDeferred();
-    await this.post(this.noticeChat(), this.config.aiPrefix + 'Rules saved on available machines.'+(proposal.pending.length?' Pending: '+proposal.pending.join(', ')+'.':'')+' Shared posts follow the saved permissions.', null);
+    await this.post(this.noticeChat(), this.config.aiPrefix + (notice || 'Rules saved on available machines. Shared posts follow the saved permissions.')+(proposal.pending.length?' Pending: '+proposal.pending.join(', ')+'.':''), null);
     return { ok: true,pending:proposal.pending };
   }
   async discardRules(proposal) {
@@ -1341,6 +1351,47 @@ class Engine {
     this.recovering=this.retryAll().finally(()=>{this.recovering=null;});return this.recovering;
   }
   startup(){return this.started ||= this.retry();}
+  // One home engine emits each timer's two notices. The timer retains its rule and its renewal duration.
+  async timerNotices() {
+    if (this.config.host !== this.config.homeHost || this.state.prepared) return;
+    for (const rule of this.rules().rules) {
+      if (!rule.expiresAt) continue;
+      const expiry = Date.parse(rule.expiresAt), id = digest([rule.chat,rule.expiresAt]);
+      const timer = this.state.timers[id] ||= {chat:rule.chat, expiresAt:rule.expiresAt, durationMs:rule.timerDurationMs};
+      const ended = this.now() >= expiry;
+      if (!ended && this.now() < expiry - (this.config.timerNoticeMinutes ?? 60) * 60000) continue;
+      const field = ended ? 'endedId' : 'warningId';
+      timer.noticeChat ||= this.noticeChat();
+      timer[field] ||= await this.messageId(); this.save();
+      // A failed publication stays with the existing delivery recovery path, with the same message ID.
+      if (this.state.sent[timer[field]]) continue;
+      const words = (rule.label || 'This chat') + (ended ? ': the agent timer has ended. Other people’s access has stopped; nothing was deleted.' : ': the agent timer ends at ' + rule.expiresAt + '.') +
+        '\nSwipe-reply renew for the same length, or renew 7d, renew 30d or renew 90d.';
+      try { await this.post(timer.noticeChat, this.config.aiPrefix + words, null, null, null, null, timer[field], id); }
+      catch (e) { if (!e.held) throw e; }
+    }
+  }
+  async timerControl(m) {
+    const match = /^renew(?:\s+(7d|30d|90d))?$/i.exec(String(m.text || '').trim());
+    if (!match || !isOwner(m,this.config) || !this.ownerSpace(m.chat)) return null;
+    const sent = this.state.sent[m.quotedId], timer = this.state.timers[sent?.approvalId];
+    if (!timer) return m.quotedId ? this.forwardControl(m) : null;
+    if (sent.chat !== m.chat) return null;
+    const before = this.rules(), rule = before.rules.find(r => r.chat === timer.chat);
+    if (timer.renewed || rule?.expiresAt !== timer.expiresAt) {
+      await this.post(m.chat,this.config.aiPrefix+'This timer has changed. Use its latest notice to renew it.',m.id); return {ok:true,ignored:'timer-changed'};
+    }
+    const durationMs = match[1] ? parseInt(match[1],10)*86400000 : rule.timerDurationMs || timer.durationMs;
+    if (!durationMs) {
+      await this.post(m.chat,this.config.aiPrefix+'This older timer has no saved length. Swipe-reply renew 7d, renew 30d or renew 90d once to save it.',m.id); return {ok:true,ignored:'timer-duration-required'};
+    }
+    const expiresAt = new Date(this.now()+durationMs).toISOString();
+    const bundle = validate({...before,rules:before.rules.map(r => r.chat===rule.chat ? {...r,expiresAt,timerDurationMs:durationMs} : r)});
+    const id = randomUUID(), proposal = this.state.proposals[id] = {id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};
+    timer.renewed = id; this.save();
+    try { return await this.applyRules(proposal,m.id,'Renewed '+(rule.label || 'the agent timer')+' until '+expiresAt+'.'); }
+    catch (e) { if(proposal.status==='held'){delete timer.renewed;this.save();} throw e; }
+  }
   async retryAll() {
     for (const f of Object.values(this.state.failures)) if (f.notice === 'sent' && f.reported === 'failed' && (f.reportAttempts || 0) < 4) this.sendReport(f);
     // A process dying between I/O and its receipt is never proof of non-delivery.
@@ -1388,6 +1439,7 @@ class Engine {
     }
     this.kickDeferred();
     if(this.wa.status){try{if(!(await this.wa.status()).ready)return;}catch{return;}}
+    await this.timerNotices();
     return this.retryQueue.drain();
   }
 }
