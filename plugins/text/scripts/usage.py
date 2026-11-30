@@ -1,47 +1,19 @@
 #!/usr/bin/env python3
-"""How much of each signed-in Claude and Codex subscription is used, and when each limit resets.
+"""Free per-account Claude and Codex usage. No model requests or normal CLI logins.
 
-Prints the path of a PNG on its first line, then the same numbers as text, so a chat command with
-"image": "first-line" sends the picture with a caption that reads without opening it.
-
-Accounts are declared in the person's own workspace, ~/.devdroid/usage/accounts.json (or --accounts):
-
-  {"version": 1, "timezone": "America/New_York", "accounts": [
-    {"provider": "claude", "label": "main", "email": "you@example.com", "login": "~/.devdroid/usage/claude-main"},
-    {"provider": "codex", "label": "personal", "email": "you@example.com", "home": "~/.devdroid/usage/codex-personal"}]}
-
-Without that file, the Claude Code login and the Codex login of this user account are read.
-
-Every reading is free: none spends tokens. No credential is printed, logged or copied anywhere,
-and a reading never signs in or out. An account that cannot be read says "sign in for /usage".
-
-`--sign-in HOST` signs every declared account in on HOST, the machine /usage runs on, with each
-step shown as a pop-up on the screen of the machine it is run from (usage_signin.py says how).
-Each account then also names its "email", which every new login is checked against.
-
-  claude login  A Claude Code config folder holding one normal Claude Code sign-in, made by
-                --sign-in (or by running `claude` with CLAUDE_CONFIG_DIR set to that folder) on the
-                machine that reads it, and never copied anywhere else. One GET of the usage
-                endpoint Claude Code's own /usage screen reads; that endpoint is NOT in
-                Anthropic's documentation. Only /usage uses a declared folder, so when its sign-in
-                has expired this script renews it the way Claude Code does (its stored refresh
-                token sent to Claude Code's OAuth token endpoint, also undocumented) and writes
-                the renewed sign-in back into that folder's .credentials.json. The default
-                ~/.claude, which Claude Code itself uses, is read but never renewed here, and
-                neither is a sign-in kept in the macOS keychain: those say "expired — run claude
-                in that folder once" until Claude Code renews them.
-  codex home    A CODEX_HOME holding a Codex sign-in. `codex app-server` is asked account/read
-                (refreshToken false) and account/rateLimits/read, the documented app-server
-                methods. Codex manages that login itself and may renew it in place as any Codex
-                use would, so declare only a home that is this machine's own sign-in, never a
-                copy of another machine's auth.json.
+--json returns versioned data without loading Pillow. Each renderer implements
+render(data, output_path). See the /text operations reference for the JSON contract.
+Claude uses its CLI's undocumented OAuth usage/renewal endpoints; Codex uses
+app-server account/read and account/rateLimits/read.
 """
 from __future__ import annotations
 
 import datetime as dt
 import fcntl
 import hashlib
+import importlib.util
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -68,10 +40,11 @@ OAUTH_BETA = "oauth-2025-04-20"
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 RENEW_MARGIN_S = 300
 SIGN_IN = "sign in for /usage"
-EXPIRED = "expired — run claude in that folder once"
+EXPIRED = "login expired; sign in for /usage"
 GROUP_NAMES = {"session": "5-hour", "five_hour": "5-hour", "weekly": "weekly", "seven_day": "weekly"}
-LEGACY_KEYS = {"five_hour": "5-hour", "seven_day": "weekly", "seven_day_opus": "weekly Opus",
-               "seven_day_sonnet": "weekly Sonnet"}
+LEGACY_KEYS = {"five_hour": "5-hour", "seven_day": "weekly"}
+AUTH_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY")
 
 
 class Unreadable(Exception):
@@ -84,11 +57,11 @@ def expand(value):
     return Path(os.path.expandvars(os.path.expanduser(str(value))))
 
 
-def mask_email(email):
-    if not isinstance(email, str) or "@" not in email:
-        return None
-    local, _, domain = email.strip().partition("@")
-    return f"{local[:3]}…{local[-3:]}@{domain}" if len(local) > 6 else f"{local[:1]}…@{domain}"
+def account_environment(**values):
+    """Ambient CLI credentials cannot select or replace a declared account's login."""
+    env = {k: v for k, v in os.environ.items() if k not in AUTH_ENV}
+    env.update(values)
+    return env
 
 
 def epoch(value):
@@ -96,13 +69,12 @@ def epoch(value):
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value) / 1000.0 if value > 1e11 else float(value)
+        return number(value / 1000.0 if value > 1e11 else value)
     if isinstance(value, str):
         text = value.strip().replace("Z", "+00:00")
-        try:
-            return float(text)
-        except ValueError:
-            pass
+        numeric = number(text)
+        if numeric is not None:
+            return numeric
         try:
             parsed = dt.datetime.fromisoformat(text)
         except ValueError:
@@ -125,7 +97,8 @@ def number(value):
     if isinstance(value, bool):
         return None
     try:
-        return float(value)
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else None
     except (TypeError, ValueError):
         return None
 
@@ -156,7 +129,7 @@ def parse_claude_usage(body):
         raise Unreadable("the usage answer is not an object")
     found = []
     for limit in body.get("limits") or []:
-        if not isinstance(limit, dict) or number(limit.get("percent")) is None:
+        if not isinstance(limit, dict) or "percent" not in limit:
             continue
         group = str(limit.get("group") or limit.get("kind") or "limit")
         name = GROUP_NAMES.get(group, group.replace("_", " "))
@@ -170,7 +143,10 @@ def parse_claude_usage(body):
             name += f" ({surface})"
         found.append(window(name, number(limit.get("percent")), limit.get("resets_at")))
     names = {w["name"] for w in found}
-    for key, name in LEGACY_KEYS.items():
+    legacy = dict(LEGACY_KEYS)
+    legacy.update({k: "weekly " + k[len("seven_day_"):].replace("_", " ").title()
+                   for k in body if k.startswith("seven_day_")})
+    for key, name in legacy.items():
         if name in names or key not in body:
             continue
         block = body.get(key)
@@ -298,9 +274,7 @@ def login_profile(directory, claude):
     """Email and plan from `claude auth status --json`, which prints no credential."""
     if not claude:
         return {}
-    env = dict(os.environ)
-    if directory != HOME / ".claude":
-        env["CLAUDE_CONFIG_DIR"] = str(directory)
+    env = account_environment(CLAUDE_CONFIG_DIR=str(directory))
     try:
         result = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True,
                                 timeout=30, env=env, stdin=subprocess.DEVNULL)
@@ -323,13 +297,20 @@ def usage_endpoint(token):
 
 
 def read_claude(account, claude_cli):
-    folder = account.get("login")
-    directory = expand(folder or os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
-    oauth = fresh_login(directory, renewable=bool(folder) and directory != HOME / ".claude")
+    directory = expand(account["login"])
+    oauth = fresh_login(directory, renewable=True)
     token = oauth["accessToken"]
     row = {"plan": oauth.get("rateLimitTier") or oauth.get("subscriptionType")}
     oauth.clear()
-    row.update({k: v for k, v in login_profile(directory, claude_cli).items() if v})
+    profile = login_profile(directory, claude_cli)
+    row.update(email=profile.get("email"), plan=row.get("plan") or profile.get("plan"))
+    if not row.get("email"):
+        try:
+            row["email"] = json.loads((directory / ".claude.json").read_text()).get("oauthAccount", {}).get("emailAddress")
+        except (OSError, ValueError, AttributeError):
+            pass
+    if not same_email(row.get("email"), account.get("email")):
+        raise Unreadable("login email differs or is unknown; sign in for /usage")
     status, _headers, body = usage_endpoint(token)
     del token
     if status == 401:
@@ -347,7 +328,7 @@ class AppServer:
     """`codex app-server` over stdio: newline-delimited JSON-RPC."""
 
     def __init__(self, binary, home):
-        env = dict(os.environ, CODEX_HOME=str(home))
+        env = account_environment(CODEX_HOME=str(home))
         self.process = subprocess.Popen([binary, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, env=env, text=True, bufsize=1)
         self.next_id = 0
@@ -439,7 +420,7 @@ def parse_codex_limits(result):
         plan = plan or snapshot.get("planType")
         for key in ("primary", "secondary"):
             block = snapshot.get(key)
-            if not isinstance(block, dict) or number(block.get("usedPercent")) is None:
+            if not isinstance(block, dict) or "usedPercent" not in block:
                 continue
             name = window_name(block.get("windowDurationMins"))
             found.append(window(f"{name} {label}" if label else name, number(block.get("usedPercent")), block.get("resetsAt")))
@@ -470,7 +451,7 @@ def stamp(file):
 
 
 def read_codex(account):
-    home = expand(account.get("home") or os.environ.get("CODEX_HOME") or HOME / ".codex")
+    home = expand(account["home"])
     auth = home / "auth.json"
     if not auth.is_file():
         raise Unreadable(SIGN_IN)
@@ -491,6 +472,8 @@ def read_codex(account):
             raise Unreadable(SIGN_IN)
         if account_info.get("type") not in (None, "chatgpt"):
             raise Unreadable(f"Codex in {home} is signed in with {account_info.get('type')}, not a ChatGPT plan")
+        if not same_email(account_info.get("email"), account.get("email")):
+            raise Unreadable("login email differs or is unknown; sign in for /usage")
         windows, plan = parse_codex_limits(server.request("account/rateLimits/read", {}))
     finally:
         server.close()
@@ -504,38 +487,110 @@ def read_codex(account):
 # ------------------------------------------------------------------ the accounts
 
 def declared(path):
-    """(accounts, timezone). An absent declaration means this user's own Claude and Codex logins."""
-    if not path.is_file():
-        return ([{"provider": "claude", "label": "this machine", "login": None},
-                 {"provider": "codex", "label": "this machine"}], None)
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
-        raise SystemExit(f"ERROR: {path} is not readable JSON ({type(error).__name__})")
-    accounts = data.get("accounts") if isinstance(data, dict) else None
-    if not isinstance(accounts, list) or not all(isinstance(a, dict) for a in accounts):
-        raise SystemExit(f"ERROR: {path} needs an \"accounts\" list of objects")
-    for account in accounts:
-        if account.get("provider") not in ("claude", "codex"):
-            raise SystemExit(f"ERROR: {path}: provider must be claude or codex, not {account.get('provider')!r}")
-        if not isinstance(account.get("label"), str) or not account["label"].strip():
-            raise SystemExit(f"ERROR: {path}: every account needs a label")
-        if account["provider"] == "claude" and not (isinstance(account.get("login"), str) and account["login"].strip()):
-            raise SystemExit(f"ERROR: {path}: Claude account {account['label']!r} needs \"login\", "
-                             "the Claude Code config folder it is signed in to")
+    data = load_accounts(path)
+    accounts = data["accounts"]
     return accounts, data.get("timezone")
 
 
-def read_account(account, claude_cli):
-    row = {"provider": account["provider"], "label": account["label"], "windows": []}
+def same_email(a, b):
+    return isinstance(a, str) and isinstance(b, str) and bool(a.strip()) and a.strip().casefold() == b.strip().casefold()
+
+
+def parse_account(value):
+    provider, _, email = value.partition(":")
+    provider, email = provider.strip().lower(), email.strip().casefold()
+    if provider not in ("claude", "codex"):
+        raise ValueError("provider must be claude or codex")
+    if email.count("@") != 1 or not all(email.split("@")) or any(c.isspace() or ord(c) < 32 for c in email) or ":" in email:
+        raise ValueError("an account needs PROVIDER:EMAIL")
+    return {"provider": provider, "email": email}
+
+
+def load_accounts(path):
+    if not path.exists():
+        return {"version": 1, "accounts": []}
     try:
-        row.update(read_claude(account, claude_cli) if account["provider"] == "claude" else read_codex(account))
+        data = json.loads(path.read_text())
+        accounts = data["accounts"]
+        if not isinstance(accounts, list):
+            raise ValueError('needs an "accounts" list')
+        seen, folders = set(), set()
+        for account in accounts:
+            key = parse_account(f"{account['provider']}:{account.get('email', '')}")
+            identity = (key["provider"], key["email"])
+            if identity in seen:
+                raise ValueError("duplicate provider/email; remove duplicate declarations")
+            seen.add(identity)
+            value = account.get("login" if key["provider"] == "claude" else "home")
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("every account needs its own login folder; remove and add it again")
+            folder = expand(value).resolve()
+            if folder in (HOME.resolve(), (HOME / ".claude").resolve(), (HOME / ".codex").resolve()) or expand(value).is_symlink():
+                raise ValueError("every account needs a dedicated /usage login folder")
+            if str(folder) in folders:
+                raise ValueError("accounts must not share login folders")
+            folders.add(str(folder))
+            account.update(key)
+            account.pop("label", None)
+        return data
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise ValueError(f"{path}: invalid accounts.json ({error})") from None
+
+
+def save_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle, temporary = tempfile.mkstemp(prefix=".usage-", dir=path.parent)
+    try:
+        os.fchmod(handle, 0o600)
+        with os.fdopen(handle, "w") as stream:
+            json.dump(data, stream, indent=2, allow_nan=False)
+            stream.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
+def update_accounts(data, base, adds=(), removes=()):
+    """Provider and email identify an account; folders are independent of display names."""
+    parsed_adds = [parse_account(value) for value in adds]
+    parsed_removes = [parse_account(value) for value in removes]
+    for account in parsed_adds:
+        if any(a["provider"] == account["provider"] and same_email(a["email"], account["email"]) for a in data["accounts"]):
+            continue
+        digest = hashlib.sha256(account["email"].encode()).hexdigest()[:24]
+        account["login" if account["provider"] == "claude" else "home"] = f"{base}/logins/{account['provider']}-{digest}"
+        data["accounts"].append(account)
+    for account in parsed_removes:
+        data["accounts"] = [a for a in data["accounts"] if (a["provider"], a["email"]) != (account["provider"], account["email"])]
+    return data
+
+
+def edit_accounts(path, adds=(), removes=()):
+    """Removing forgets a declaration without deleting a login. Edits serialize with sign-in."""
+    if not (adds or removes):
+        return load_accounts(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(path.parent / ".sign-in.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise ValueError("another account edit or sign-in is running on this host") from None
+        data = update_accounts(load_accounts(path), path.parent, adds, removes)
+        save_json(path, data)
+        return data
+
+
+def read_account(account, claude_cli):
+    row = {"provider": account["provider"], "email": account["email"], "plan": None, "reason": None, "limits": []}
+    try:
+        result = read_claude(account, claude_cli) if account["provider"] == "claude" else read_codex(account)
+        row.update(plan=result.get("plan"), limits=result["windows"])
         row["state"] = "read"
     except Unreadable as error:
         row.update(state="unreadable", reason=str(error))
     except Exception as error:  # noqa: BLE001 - one account's fault is that account's line
         row.update(state="unreadable", reason=f"reading failed ({type(error).__name__})")
-    row["account"] = mask_email(row.pop("email", None))
     return row
 
 
@@ -554,8 +609,8 @@ def read_all(accounts):
         thread.join(TIMEOUT_S * 3 + 10)
     for index, row in enumerate(rows):
         if row is None:
-            rows[index] = {"provider": accounts[index]["provider"], "label": accounts[index]["label"], "windows": [],
-                           "state": "unreadable", "reason": "reading took too long", "account": None}
+            rows[index] = {"provider": accounts[index]["provider"], "email": accounts[index]["email"], "limits": [],
+                           "state": "unreadable", "reason": "reading took too long; try again", "plan": None}
     return rows
 
 
@@ -599,7 +654,7 @@ def provider_name(row):
 
 
 def title(row):
-    return f"{provider_name(row)} · {row['label']}"
+    return f"{provider_name(row)} · {row['email']}"
 
 
 def subtitle(row):
@@ -607,7 +662,7 @@ def subtitle(row):
     if isinstance(plan, str) and plan:
         words = [w for w in plan.replace("_", " ").split() if w.lower() not in ("default", "claude")]
         plan = " ".join(w.capitalize() if w.isalpha() else w for w in words)
-    bits = [b for b in (row.get("account"), plan) if b]
+    bits = [b for b in (plan,) if b]
     return " · ".join(str(b) for b in bits)
 
 
@@ -626,144 +681,155 @@ def caption(rows, now, tz):
         if row["state"] != "read":
             lines.append(f"{head}: {row['reason']}")
             continue
-        body = ", ".join(window_words(w, now, tz) for w in row["windows"])
+        body = ", ".join(window_words(w, now, tz) for w in row["limits"])
         lines.append(f"{head}: {body}" + (f" [{row['notice']}]" if row.get("notice") else ""))
     return "\n".join(lines)
 
 
-# ------------------------------------------------------------------ the picture
-
-FONT_FILES = {
-    False: ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf",
-            "/Library/Fonts/Arial.ttf", "/System/Library/Fonts/Helvetica.ttc"],
-    True: ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-           "/Library/Fonts/Arial Bold.ttf", "/System/Library/Fonts/Helvetica.ttc"],
-}
-INK, MUTED, FAINT, TRACK, PAPER = "#1b1f24", "#5b6470", "#9aa3ad", "#e7ebef", "#ffffff"
+# ------------------------------------------------------------------ renderer settings and dispatch
 
 
-def colour(percent):
-    return "#2e7d32" if percent < 60 else "#ef6c00" if percent < 85 else "#c62828"
+def settings(path, chat=None):
+    data = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(data, dict):
+        raise ValueError("settings.json must be an object")
+    chosen = dict(data)
+    chats = data.get("chats", {})
+    if not isinstance(chats, dict) or any(not isinstance(value, dict) for value in chats.values()):
+        raise ValueError("settings chats must map chat keys to objects")
+    if chat:
+        chosen.update(chats.get(chat, {}))
+    if not isinstance(chosen.get("caption", False), bool):
+        raise ValueError("caption setting must be true or false")
+    if not isinstance(chosen.get("renderer", "grouped"), str) or not isinstance(chosen.get("host", "local"), str):
+        raise ValueError("renderer and host settings must be strings")
+    return chosen
 
 
-def render(rows, now, tz, out_dir):
+def render(data, name, out_dir, renderer_dir=None):
+    """Unknown names and renderer failures never silently fall back."""
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError("renderer names use letters, digits, underscores and hyphens")
+    plugin = (renderer_dir or HOME / ".devdroid/usage/renderers") / f"{name}.py"
+    if name == "grouped":
+        plugin = Path(__file__).resolve().parent / "usage_renderers/grouped.py"
+    if not plugin.is_file():
+        raise ValueError(f"renderer {name!r} is missing: {plugin}")
+    spec = importlib.util.spec_from_file_location("usage_renderer", plugin)
+    module = importlib.util.module_from_spec(spec)
     try:
-        from PIL import Image, ImageDraw, ImageFont
-    except ImportError:
-        raise SystemExit("ERROR: the usage picture needs Pillow: python3 -m pip install --user pillow")
-
-    cache = {}
-
-    def font(size, bold=False):
-        if (size, bold) not in cache:
-            chosen = None
-            for file in FONT_FILES[bold]:
-                if os.path.exists(file):
-                    try:
-                        chosen = ImageFont.truetype(file, size)
-                        break
-                    except OSError:
-                        continue
-            if chosen is None:
-                try:
-                    chosen = ImageFont.load_default(size=size)
-                except TypeError:
-                    chosen = ImageFont.load_default()
-            cache[(size, bold)] = chosen
-        return cache[(size, bold)]
-
-    width, pad = 960, 36
-    heights = []
-    for row in rows:
-        if row["state"] != "read":
-            heights.append((92 if subtitle(row) else 64) + 44)
-            continue
-        heights.append(90 + 62 * len(row["windows"]) + (28 if row.get("notice") else 0))
-    height = 110 + sum(heights) + 18 * len(rows) + 50
-    image = Image.new("RGB", (width, height), PAPER)
-    draw = ImageDraw.Draw(image)
-
-    def fit(text, size, limit, bold=False):
-        while draw.textlength(text, font=font(size, bold)) > limit and len(text) > 4:
-            text = text[:-2].rstrip() + "…" if not text.endswith("…") else text[:-2] + "…"
-        return text
-
-    moment = local(now, tz)
-    draw.text((pad, 30), "Usage", font=font(40, True), fill=INK)
-    draw.text((pad + draw.textlength("Usage", font=font(40, True)) + 16, 46),
-              f"{clock(moment)}, {moment.strftime('%a %b %d').replace(' 0', ' ')}", font=font(24), fill=MUTED)
-    y = 110
-    for row, block in zip(rows, heights):
-        draw.rounded_rectangle((pad - 12, y, width - pad + 12, y + block), radius=18, fill="#f6f8fa", outline=TRACK, width=2)
-        draw.text((pad + 8, y + 16), fit(title(row), 30, width - 2 * pad - 20, True), font=font(30, True), fill=INK)
-        sub = subtitle(row)
-        if sub:
-            draw.text((pad + 8, y + 54), fit(sub, 20, width - 2 * pad - 20), font=font(20), fill=MUTED)
-        ty = y + (86 if sub else 60)
-        if row["state"] != "read":
-            draw.text((pad + 8, ty + 4), fit(row["reason"], 22, width - 2 * pad - 20), font=font(22), fill=FAINT)
-        else:
-            for w in row["windows"]:
-                draw.text((pad + 8, ty), fit(w["name"], 22, 300, True), font=font(22, True), fill=INK)
-                bar_left, bar_right = pad + 330, width - pad - 130
-                draw.rounded_rectangle((bar_left, ty + 6, bar_right, ty + 26), radius=10, fill=TRACK)
-                if w["percent"] is None:
-                    draw.text((bar_right + 18, ty), "—", font=font(24, True), fill=FAINT)
-                    draw.text((pad + 8, ty + 30), w.get("note") or "not stated", font=font(18), fill=FAINT)
-                else:
-                    share = max(0.0, min(1.0, w["percent"] / 100.0))
-                    if share > 0:
-                        draw.rounded_rectangle((bar_left, ty + 6, max(bar_left + 24, bar_left + (bar_right - bar_left) * share), ty + 26),
-                                               radius=10, fill=colour(w["percent"]))
-                    draw.text((bar_right + 18, ty - 2), f"{w['percent']:g}%", font=font(26, True), fill=colour(w["percent"]))
-                    when = resets(w["resets_at"], now, tz)
-                    if when:
-                        draw.text((pad + 8, ty + 30), when, font=font(18), fill=MUTED)
-                ty += 62
-            if row.get("notice"):
-                draw.text((pad + 8, ty), fit(row["notice"], 18, width - 2 * pad - 20), font=font(18), fill=MUTED)
-        y += block + 18
-    draw.text((pad, height - 40), "green under 60% · orange under 85% · red 85% and over", font=font(16), fill=FAINT)
+        spec.loader.exec_module(module)
+    except Exception as error:
+        raise ValueError(f"renderer {name!r} could not load ({type(error).__name__})") from None
+    if not callable(getattr(module, "render", None)):
+        raise ValueError("a renderer must export render(data, output_path)")
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    file = out_dir / f"usage-{time.strftime('%Y%m%dT%H%M%S', time.gmtime(now))}-{os.getpid()}.png"
-    image.save(file)
-    for old in sorted(out_dir.glob("usage-*.png"))[:-KEEP_IMAGES]:
-        try:
-            old.unlink()
-        except OSError:
-            pass
+    handle, temporary = tempfile.mkstemp(prefix="usage-", suffix=".png", dir=out_dir)
+    os.close(handle)
+    file = Path(temporary)
+    try:
+        module.render(data, file)
+        with file.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise ValueError("renderer must write a PNG image")
+    except Exception as error:
+        file.unlink(missing_ok=True)
+        raise ValueError(f"renderer {name!r} failed ({type(error).__name__}): must write a PNG image") from None
+    except BaseException:
+        file.unlink(missing_ok=True)
+        raise
+    for old in sorted(out_dir.glob("usage-*.png"), key=lambda p: p.stat().st_mtime)[:-KEEP_IMAGES]:
+        if old != file:
+            old.unlink(missing_ok=True)
     return file
+
+
+def reading(accounts, timezone=None):
+    return {"version": 1, "measured_at": time.time(), "timezone": timezone,
+            "accounts": read_all(accounts)}
+
+
+def sign_in_host(chosen):
+    """Default to the configured WhatsApp home; standalone use defaults to this host."""
+    if chosen.get("host"):
+        return chosen["host"]
+    text_home = expand(os.environ.get("TEXT_HOME") or HOME / ".devdroid/text")
+    account = os.environ.get("TEXT_ACCOUNT", "main")
+    config_path = text_home / "config.json"
+    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    if account != "main" and (not isinstance(config, dict) or config.get("account", "main") != account):
+        config_path = text_home / "accounts" / account / "config.json"
+    if not config_path.exists():
+        return "local"
+    config = json.loads(config_path.read_text())
+    home = config.get("homeHost") if isinstance(config, dict) else None
+    if not isinstance(home, str) or not home.strip():
+        raise ValueError("text config needs homeHost, or set the /usage host with --set-host HOST")
+    return "local" if home == config.get("host") else home
 
 
 def main(argv=None):
     import argparse
 
-    argv = sys.argv[1:] if argv is None else argv
-    parser = argparse.ArgumentParser(description="Usage and resets of each signed-in Claude and Codex account.")
-    parser.add_argument("--accounts", default=str(DEFAULT_ACCOUNTS), help="the declaration (default %(default)s)")
-    parser.add_argument("--out", default=str(DEFAULT_OUT), help="where the picture is written (default %(default)s)")
-    parser.add_argument("--json", action="store_true", help="print the readings as JSON instead of a picture")
-    parser.add_argument("--sign-in", metavar="HOST", help="sign the accounts in on HOST (local for this machine)")
-    parser.add_argument("--again", action="store_true", help="with --sign-in: sign in accounts already signed in too")
-    parser.add_argument("--add", action="append", default=[], metavar="PROVIDER:LABEL:EMAIL",
-                        help="with --sign-in: declare an account first (repeatable)")
-    parser.add_argument("extra", nargs="*", help=argparse.SUPPRESS)  # a chat command appends its words
+    parser = argparse.ArgumentParser(description="Free per-account Claude and Codex usage.")
+    parser.add_argument("--accounts", default=str(DEFAULT_ACCOUNTS))
+    parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--settings", default=str(HOME / ".devdroid/usage/settings.json"))
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--sign-in", nargs="?", const="", metavar="HOST")
+    parser.add_argument("--again", action="store_true")
+    parser.add_argument("--add", action="append", default=[], metavar="PROVIDER:EMAIL")
+    parser.add_argument("--remove", action="append", default=[], metavar="PROVIDER:EMAIL")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--renderer", help="renderer name for this invocation")
+    parser.add_argument("--set-renderer", metavar="NAME", help="save the renderer choice")
+    parser.add_argument("--caption", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--set-caption", choices=("on", "off"))
+    parser.add_argument("--chat", help="chat key for renderer/caption settings")
+    parser.add_argument("--set-host", metavar="HOST", help="save the /usage sign-in host")
+    parser.add_argument("extra", nargs="*", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
-    if args.sign_in:
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import usage_signin
-        given = args.accounts if args.accounts != str(DEFAULT_ACCOUNTS) else None
-        return usage_signin.run(args.sign_in, again=args.again, adds=args.add, accounts=given)
-    accounts, timezone = declared(expand(args.accounts))
-    tz = zone(timezone or os.environ.get("DEVDROID_USAGE_TZ"))
-    now = time.time()
-    rows = read_all(accounts)
-    if args.json:
-        print(json.dumps({"measured_at": now, "accounts": rows}, indent=1))
+    try:
+        path, config = expand(args.accounts), expand(args.settings)
+        if args.set_renderer or args.set_caption or args.set_host:
+            data = settings(config)
+            target = data.setdefault("chats", {}).setdefault(args.chat, {}) if args.chat else data
+            if args.set_renderer:
+                import re
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", args.set_renderer):
+                    raise ValueError("invalid renderer name")
+                target["renderer"] = args.set_renderer
+            if args.set_caption:
+                target["caption"] = args.set_caption == "on"
+            if args.set_host:
+                data["host"] = args.set_host
+            save_json(config, data)
+            return 0
+        chosen = settings(config, args.chat)
+        if args.sign_in is not None:
+            import usage_signin
+            given = args.accounts if args.accounts != str(DEFAULT_ACCOUNTS) else None
+            return usage_signin.run(args.sign_in or sign_in_host(chosen), again=args.again,
+                                    adds=args.add, accounts=given)
+        if args.add or args.remove or args.list:
+            print(json.dumps(edit_accounts(path, args.add, args.remove), indent=2))
+            return 0
+        accounts, timezone = declared(path)
+        if not accounts:
+            raise ValueError("no accounts declared; ask the owner in chat for each provider's emails, then use --add PROVIDER:EMAIL on the /usage host")
+        data = reading(accounts, timezone or os.environ.get("DEVDROID_USAGE_TZ"))
+        if args.json:
+            print(json.dumps(data, indent=2, allow_nan=False))
+            return 0
+        print(render(data, args.renderer or chosen.get("renderer", "grouped"), expand(args.out)))
+        show_caption = args.caption if args.caption is not None else chosen.get("caption", False)
+        if show_caption:
+            print(caption(data["accounts"], data["measured_at"], zone(data["timezone"])))
         return 0
-    print(render(rows, now, tz, expand(args.out)))
-    print(caption(rows, now, tz))
-    return 0
+    except (ValueError, OSError, ImportError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

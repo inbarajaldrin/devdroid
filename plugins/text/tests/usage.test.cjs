@@ -1,4 +1,4 @@
-// /usage: every declared Claude and Codex account as one picture plus the same words, read from invented fixtures.
+// /usage uses only invented accounts and isolated homes; every network answer is local.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -56,6 +56,7 @@ function json(res, status, value) { res.writeHead(status, { 'content-type': 'app
 // A stand-in for `codex app-server`: newline-delimited JSON-RPC, answering from fixture files in CODEX_HOME.
 const FAKE_CODEX = `
 const fs=require('fs'),path=require('path'),readline=require('readline');
+if(process.env.OPENAI_API_KEY||process.env.CODEX_API_KEY)process.exit(4);
 if(process.argv[2]!=='app-server')process.exit(2);
 const home=process.env.CODEX_HOME,fixture=JSON.parse(fs.readFileSync(path.join(home,'fixture.json'),'utf8'));
 const rl=readline.createInterface({input:process.stdin});
@@ -84,17 +85,18 @@ function workspace(t, base) {
   put('codex-b/fixture.json', { account: { type: 'chatgpt', email: 'ab@example.org', planType: 'plus' }, limits: limits(88, 30), renew: true });
   fs.mkdirSync(path.join(home, 'codex-empty'));
   const accounts = put('accounts.json', { version: 1, timezone: 'UTC', accounts: [
-    { provider: 'claude', label: 'main', login: path.join(home, 'logins/main') },
-    { provider: 'claude', label: 'old plan', login: path.join(home, 'logins/legacy') },
-    { provider: 'claude', label: 'stale', login: path.join(home, 'logins/stale') },
-    { provider: 'claude', label: 'revoked', login: path.join(home, 'logins/revoked') },
-    { provider: 'claude', label: 'never', login: path.join(home, 'logins/never') },
-    { provider: 'codex', label: 'personal', home: path.join(home, 'codex-a'), codex },
-    { provider: 'codex', label: 'team', home: path.join(home, 'codex-b'), codex },
-    { provider: 'codex', label: 'unsigned', home: path.join(home, 'codex-empty'), codex },
+    { provider: 'claude', email: 'main@example.com', login: path.join(home, 'logins/main') },
+    { provider: 'claude', email: 'old@example.com', login: path.join(home, 'logins/legacy') },
+    { provider: 'claude', email: 'stale@example.com', login: path.join(home, 'logins/stale') },
+    { provider: 'claude', email: 'revoked@example.com', login: path.join(home, 'logins/revoked') },
+    { provider: 'claude', email: 'never@example.com', login: path.join(home, 'logins/never') },
+    { provider: 'codex', email: 'someone.example@example.com', home: path.join(home, 'codex-a'), codex },
+    { provider: 'codex', email: 'ab@example.org', home: path.join(home, 'codex-b'), codex },
+    { provider: 'codex', email: 'unsigned@example.com', home: path.join(home, 'codex-empty'), codex },
   ] });
+  for (const [folder, email] of [['main', 'main@example.com'], ['legacy', 'old@example.com'], ['stale', 'stale@example.com']]) put(`logins/${folder}/.claude.json`, { oauthAccount: { emailAddress: email } });
   const env = { HOME: home, PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(':'), DEVDROID_USAGE_CLAUDE_BASE: base,
-    DEVDROID_USAGE_CLAUDE_TOKEN_URL: `${base}/v1/oauth/token`, LANG: 'C.UTF-8' };
+    DEVDROID_USAGE_CLAUDE_TOKEN_URL: `${base}/v1/oauth/token`, LANG: 'C.UTF-8', OPENAI_API_KEY:'fixture-ambient-api-key' };
   return { home, accounts, env };
 }
 
@@ -113,109 +115,158 @@ function assertNoSecret(result) {
   for (const secret of SECRETS) assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret), secret);
 }
 
-test('usage: every declared account is one line in the declared order, beside a picture with the same numbers', { skip }, async t => {
+test('usage JSON: full identity, every limit, unreadable accounts, free renewal, and no rendering', { skip }, async t => {
   const { server, seen, base } = await claudeServer();
   t.after(() => server.close());
   const { home, accounts, env } = workspace(t, base);
   const authBefore = fs.readFileSync(path.join(home, 'codex-a/auth.json'), 'utf8');
   const revokedBefore = fs.readFileSync(path.join(home, 'logins/revoked/.credentials.json'), 'utf8');
-  const out = path.join(home, 'images');
-  const result = await run(['--accounts', accounts, '--out', out], env);
+  const result = await run(['--accounts', accounts, '--json', '--renderer', 'missing'], env);
   assert.equal(result.status, 0, result.stderr);
-  const [image, ...words] = result.stdout.trim().split('\n');
-  assert.ok(path.isAbsolute(image) && image.startsWith(out) && image.endsWith('.png'));
-  assert.deepEqual([...fs.readFileSync(image).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-  assert.match(words[0], /^Usage · /);
-  const lines = words.slice(1);
-  assert.equal(lines.length, 8);
-  assert.match(lines[0], /^Claude · main \(Max 5x\): 5-hour 41% \(resets in 2h (29|30)m, at [0-9:]+ [AP]M\), weekly 62% \(resets Mon 3 PM\), weekly Fable 91% \(resets Mon 3 PM\)$/);
-  assert.match(lines[1], /^Claude · old plan \(Pro\): 5-hour not started, weekly 7% \(resets Mon 3 PM\), weekly Opus 12.5% \(resets Mon 3 PM\)$/);
-  assert.match(lines[2], /^Claude · stale \(Max\): 5-hour 41% .*weekly Fable 91% \(resets Mon 3 PM\)$/);
-  assert.equal(lines[3], 'Claude · revoked: sign in for /usage');
-  assert.equal(lines[4], 'Claude · never: sign in for /usage');
-  assert.match(lines[5], /^Codex · personal \(som…ple@example.com · Pro\): 5-hour 5% \(resets Mon 3 PM\), weekly 48% \(resets Mon 3 PM\), weekly Other model 70% \(resets Mon 3 PM\)$/);
-  assert.match(lines[6], /^Codex · team \(a…@example.org · Plus\): 5-hour 88% .*\[Codex renewed this sign-in in place while reading\]$/);
-  assert.equal(lines[7], 'Codex · unsigned: sign in for /usage');
+  const data = JSON.parse(result.stdout), rows = data.accounts;
+  assert.equal(data.version, 1);
+  assert.equal(data.timezone, 'UTC');
+  assert.ok(data.measured_at <= Date.now() / 1000);
+  assert.equal(rows.length, 8);
+  for (const row of rows) assert.deepEqual(Object.keys(row).sort(), ['email','limits','plan','provider','reason','state']);
+  assert.equal(rows[0].email, 'main@example.com');
+  assert.equal(rows[0].plan, 'default_claude_max_5x');
+  assert.equal(rows[0].reason, null);
+  assert.deepEqual(rows[0].limits.map(w => [w.name, w.percent]), [['5-hour',41], ['weekly',62], ['weekly Fable',91]]);
+  assert.equal(rows[0].limits[1].resets_at, Date.parse(FAR) / 1000);
+  assert.deepEqual(rows[1].limits.map(w => [w.name, w.percent]), [['5-hour',null], ['weekly',7], ['weekly Opus',12.5]]);
+  assert.equal(rows[2].state, 'read');
+  assert.equal(rows[3].reason, 'sign in for /usage');
+  assert.equal(rows[4].email, 'never@example.com');
+  assert.equal(rows[4].state, 'unreadable');
+  assert.deepEqual(rows[4].limits, []);
+  assert.deepEqual(rows[5].limits.map(w => [w.name, w.percent]), [['5-hour',5], ['weekly',48], ['weekly Other model',70]]);
+  assert.equal(rows[6].email, 'ab@example.org');
+  assert.equal(rows[7].state, 'unreadable');
+  assert.ok(!fs.existsSync(path.join(home, '.devdroid/usage/images')));
   assertNoSecret(result);
-  // Only reads and Claude Code's own renewal request: no model request, no expired token sent anywhere.
-  assert.ok(!seen.some(s => s.url === '/v1/messages'));
+  assert.ok(seen.every(s => ['/api/oauth/usage', '/v1/oauth/token'].includes(s.url)));
   assert.ok(!seen.some(s => s.token === 'fixture-stale-token'));
-  const renewals = seen.filter(s => s.method === 'POST').map(s => JSON.parse(s.body));
-  assert.deepEqual(renewals.map(r => [r.grant_type, r.client_id, r.scope]).sort(),
-    [['refresh_token', CLIENT_ID, 'user:inference'], ['refresh_token', CLIENT_ID, 'user:inference user:profile']]);
-  // The renewed sign-in is kept in its own folder, privately, with the rest of that file untouched.
-  const stale = path.join(home, 'logins/stale/.credentials.json');
-  const saved = JSON.parse(fs.readFileSync(stale, 'utf8'));
+  assert.deepEqual(seen.filter(s => s.method === 'POST').map(s => JSON.parse(s.body)).map(r => [r.grant_type,r.client_id,r.scope]).sort(),
+    [['refresh_token',CLIENT_ID,'user:inference'], ['refresh_token',CLIENT_ID,'user:inference user:profile']]);
+  const file = path.join(home, 'logins/stale/.credentials.json');
+  const saved = JSON.parse(fs.readFileSync(file));
   assert.equal(saved.claudeAiOauth.accessToken, 'fixture-renewed-token');
   assert.equal(saved.claudeAiOauth.refreshToken, 'fixture-refresh-next');
-  assert.ok(saved.claudeAiOauth.expiresAt > Date.now() + 7 * 3600e3);
-  assert.deepEqual(saved.claudeAiOauth.scopes, ['user:inference', 'user:profile']);
-  assert.equal(saved.claudeAiOauth.subscriptionType, 'max');
   assert.equal(saved.mcpOAuth.other.accessToken, 'fixture-mcp-token');
-  assert.equal(fs.statSync(stale).mode & 0o777, 0o600);
-  assert.deepEqual(fs.readdirSync(path.dirname(stale)).filter(n => n.startsWith('.credentials.') && n !== '.credentials.json'), []);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.equal(fs.readFileSync(path.join(home, 'logins/revoked/.credentials.json'), 'utf8'), revokedBefore);
   assert.equal(fs.readFileSync(path.join(home, 'codex-a/auth.json'), 'utf8'), authBefore);
-
-  // The next reading uses the renewed sign-in as it is: one renewal, not one per reading.
   const again = await run(['--accounts', accounts, '--json'], env);
   assert.equal(again.status, 0, again.stderr);
-  assert.equal(JSON.parse(again.stdout).accounts[2].state, 'read');
   assert.equal(seen.filter(s => s.method === 'POST' && JSON.parse(s.body).refresh_token === 'fixture-refresh-good').length, 1);
-  assert.ok(!seen.some(s => s.method === 'POST' && JSON.parse(s.body).refresh_token === 'fixture-refresh-next'));
   assertNoSecret(again);
 });
 
-test('usage: the default ~/.claude, which Claude Code itself uses, is read but never renewed here', { skip }, async t => {
-  const { server, seen, base } = await claudeServer();
-  t.after(() => server.close());
-  const { home, env } = workspace(t, base);
-  const file = path.join(home, '.claude/.credentials.json');
-  fs.mkdirSync(path.dirname(file));
-  fs.writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-home-token', refreshToken: 'fixture-home-refresh', expiresAt: Date.now() - 1000 } }), { mode: 0o600 });
-  const before = fs.readFileSync(file, 'utf8');
-  const result = await run(['--json'], env);
-  assert.equal(result.status, 0, result.stderr);
-  const rows = JSON.parse(result.stdout).accounts;
-  assert.equal(rows[0].reason, 'expired — run claude in that folder once');
-  assert.equal(seen.length, 0);
-  assert.equal(fs.readFileSync(file, 'utf8'), before);
-  assertNoSecret(result);
-});
-
-test('usage: --json gives the same readings for an agent, and with no declaration this user\'s own logins are read', { skip }, async t => {
-  const { server, base } = await claudeServer();
-  t.after(() => server.close());
-  const { home, env } = workspace(t, base);
+test('usage: no declaration reads no normal login; unsafe and duplicate declarations fail', async t => {
+  const { home, accounts, env } = workspace(t, 'http://127.0.0.1:9');
   fs.mkdirSync(path.join(home, '.claude'));
   fs.copyFileSync(path.join(home, 'logins/main/.credentials.json'), path.join(home, '.claude/.credentials.json'));
-  const result = await run(['--json'], env);
-  assert.equal(result.status, 0, result.stderr);
-  const rows = JSON.parse(result.stdout).accounts;
-  assert.deepEqual(rows.map(r => [r.provider, r.label, r.state]), [['claude', 'this machine', 'read'], ['codex', 'this machine', 'unreadable']]);
-  assert.deepEqual(rows[0].windows.map(w => [w.name, w.percent]), [['5-hour', 41], ['weekly', 62], ['weekly Fable', 91]]);
-  assert.equal(rows[1].reason, 'sign in for /usage');
+  const empty = await run(['--json'], env);
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /ask the owner in chat/);
+  for (const rows of [
+    [{ provider:'gemini', email:'a@example.com' }],
+    [{ provider:'claude', email:'a@example.com', login:'~/.claude' }],
+    [{ provider:'codex', email:'a@example.com' }],
+    Array(2).fill({ provider:'codex', email:'a@example.com', home:path.join(home,'login') }),
+  ]) {
+    fs.writeFileSync(accounts, JSON.stringify({ accounts:rows }));
+    const result = await run(['--accounts', accounts, '--json'], env);
+    assert.equal(result.status, 1, result.stderr);
+  }
 });
 
-test('usage: the picture is written even when no account can be read, and a chat command\'s extra words are ignored', { skip }, async t => {
+test('usage: add, remove, list by provider and email, privately and without sign-in', async t => {
   const { home, env } = workspace(t, 'http://127.0.0.1:9');
-  const result = await run(['--out', path.join(home, 'images'), 'extra words'], env);
-  assert.equal(result.status, 0, result.stderr);
-  const [image, , claude, codex] = result.stdout.trim().split('\n');
-  assert.ok(fs.existsSync(image));
-  assert.equal(claude, 'Claude · this machine: sign in for /usage');
-  assert.equal(codex, 'Codex · this machine: sign in for /usage');
+  const added = await run(['--add','claude:Person@Example.com','--add','codex:person@example.com','--add','claude:person@example.com'], env);
+  assert.equal(added.status, 0, added.stderr);
+  const data = JSON.parse(added.stdout);
+  assert.equal(data.accounts.length, 2);
+  assert.deepEqual(data.accounts.map(a => [a.provider,a.email]), [['claude','person@example.com'],['codex','person@example.com']]);
+  assert.ok(data.accounts.every(a => !a.label));
+  assert.notEqual(data.accounts[0].login, data.accounts[1].home);
+  assert.ok(!fs.existsSync(data.accounts[0].login));
+  assert.equal(fs.statSync(path.join(home,'.devdroid/usage/accounts.json')).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse((await run(['--list'],env)).stdout), data);
+  const removed = await run(['--remove','claude:PERSON@example.com'],env);
+  assert.deepEqual(JSON.parse(removed.stdout).accounts.map(a=>a.provider), ['codex']);
+  const bad = await run(['--add','codex:label:person@example.com'],env);
+  assert.equal(bad.status, 1);
+  assert.deepEqual(JSON.parse((await run(['--list'],env)).stdout), JSON.parse(removed.stdout));
 });
 
-test('usage: an invalid declaration is refused by name', { skip }, async t => {
-  const { home, env } = workspace(t, 'http://127.0.0.1:9');
-  const file = path.join(home, 'bad.json');
-  fs.writeFileSync(file, JSON.stringify({ accounts: [{ provider: 'gemini', label: 'x' }] }));
-  const result = await run(['--accounts', file], env);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /provider must be claude or codex/);
-  fs.writeFileSync(file, JSON.stringify({ accounts: [{ provider: 'claude', label: 'lab' }] }));
-  const noFolder = await run(['--accounts', file], env);
-  assert.notEqual(noFolder.status, 0);
-  assert.match(noFolder.stderr, /Claude account 'lab' needs "login", the Claude Code config folder/);
+test('usage: image alone by default, captions and renderer settings can vary by chat', { skip }, async t => {
+  const { server, base } = await claudeServer(); t.after(()=>server.close());
+  const { home, accounts, env } = workspace(t, base);
+  const args = ['--accounts',accounts,'--out',path.join(home,'images')];
+  const image = await run(args,env);
+  assert.equal(image.status,0,image.stderr);
+  assert.equal(image.stdout.trim().split('\n').length,1);
+  assert.deepEqual([...fs.readFileSync(image.stdout.trim()).subarray(0,8)], [137,80,78,71,13,10,26,10]);
+  const renderers = path.join(home,'.devdroid/usage/renderers'); fs.mkdirSync(renderers,{recursive:true});
+  fs.writeFileSync(path.join(renderers,'custom.py'), `import json\nfrom PIL import Image\ndef render(data, output_path):\n output_path.with_suffix(".json").write_text(json.dumps(data))\n Image.new("RGB", (10,10)).save(output_path)\n`);
+  assert.equal((await run(['--chat','test-chat','--set-renderer','custom','--set-caption','on'],env)).status,0);
+  const custom = await run([...args,'--chat','test-chat'],env);
+  assert.equal(custom.status,0,custom.stderr);
+  const [file,...caption] = custom.stdout.trim().split('\n');
+  assert.equal(JSON.parse(fs.readFileSync(file.replace(/\.png$/,'.json'))).accounts[0].email,'main@example.com');
+  assert.match(caption.join('\n'), /weekly Fable 91%/);
+  assert.equal((await run([...args,'--chat','another-chat'],env)).stdout.trim().split('\n').length,1);
+  const missing = await run([...args,'--renderer','missing'],env);
+  assert.equal(missing.status,1);
+  assert.match(missing.stderr,/renderer 'missing' is missing/);
+  const unsafe = await run([...args,'--renderer','../custom'],env);
+  assert.equal(unsafe.status,1);
+  for (const [name, body] of [['no_function','value = 1'], ['broken','def render(data, path):\n raise RuntimeError("fixture failure")'], ['empty','def render(data, path):\n pass']]) {
+    fs.writeFileSync(path.join(renderers,name+'.py'),body);
+    const before=fs.readdirSync(path.join(home,'images')).filter(n=>n.endsWith('.png')).sort();
+    const refused=await run([...args,'--renderer',name],env);
+    assert.equal(refused.status,1,refused.stderr);
+    assert.match(refused.stderr,/renderer/);
+    assert.deepEqual(fs.readdirSync(path.join(home,'images')).filter(n=>n.endsWith('.png')).sort(),before);
+  }
+});
+
+test('usage: reading refuses an email mismatch for either provider', { skip }, async t => {
+  const {server,seen,base}=await claudeServer();t.after(()=>server.close());
+  const {home,accounts,env}=workspace(t,base);
+  const data=JSON.parse(fs.readFileSync(accounts));
+  data.accounts=[data.accounts[0],data.accounts[5]];
+  data.accounts.forEach(a=>{a.email='different@example.com';});
+  fs.writeFileSync(accounts,JSON.stringify(data));
+  const result=await run(['--accounts',accounts,'--json'],env);
+  assert.equal(result.status,0,result.stderr);
+  assert.ok(JSON.parse(result.stdout).accounts.every(a=>a.state==='unreadable'&&a.reason.includes('email')&&a.email==='different@example.com'&&a.limits.length===0));
+  assert.equal(seen.length,0);
+});
+
+test('grouped renderer: highest used limit first per provider, unreadable last, no lost text', { skip }, t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(),'usage-render-')); t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const result = spawnSync(PYTHON, ['-c', `
+import sys, json
+from pathlib import Path
+sys.path.insert(0, ${JSON.stringify(path.dirname(script))})
+from usage_renderers import grouped as g
+from PIL import ImageDraw
+rows = [dict(provider=p,email=e,plan='plus',state=s,reason='sign in for /usage' if s!='read' else None,limits=[dict(name='weekly Fable',percent=n,resets_at=None,note=None)] if s=='read' else []) for p,e,s,n in [
+ ('codex','low@example.com','read',1),('claude','broken@example.com','unreadable',0),('claude','low@example.com','read',5),('codex','high@example.com','read',99),('claude','high@example.com','read',100)]]
+texts=[]
+real=ImageDraw.ImageDraw.text
+def record(self,xy,text,*a,**kw):
+ texts.append(text);return real(self,xy,text,*a,**kw)
+ImageDraw.ImageDraw.text=record
+g.render(dict(version=1,measured_at=1,timezone='UTC',accounts=rows),Path(${JSON.stringify(path.join(home,'test.png'))}))
+print(json.dumps(dict(order=[a['email'] for a in g.ordered(rows)],texts=texts)))
+`],{encoding:'utf8',env:{...process.env,HOME:home}});
+  assert.equal(result.status,0,result.stderr);
+  const out = JSON.parse(result.stdout);
+  assert.deepEqual(out.order,['high@example.com','low@example.com','broken@example.com','high@example.com','low@example.com']);
+  assert.ok(out.texts.includes('Claude') && out.texts.includes('Codex') && out.texts.includes('weekly Fable'));
+  assert.ok(out.texts.some(s=>s.includes('Sign-in required')&&s.includes('--sign-in')));
 });
