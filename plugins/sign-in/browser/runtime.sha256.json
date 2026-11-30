@@ -62,7 +62,7 @@
   "scripts/sign-in.mjs": "af5e0da122c76556c69108147001f7754bf50d727abb30de425d288155de41d1",
   "scripts/test.mjs": "271a4e4a83e5dfa24ab4fda4ccd9e510d8424fc8ba7cee954d5b62baaebdf6d5",
   "skills/sign-in/SKILL.md": "1341b1c3b35d53e81b8464be6487d9e59f3c34201f354355f454c4593c380689",
-  "skills/sign-in/references/google.md": "2610e7c62c42916fb8844bfc3bf6cb28ab2bdac1322d888cd2e1ede4bdb23755",
+  "skills/sign-in/references/google.md": "4fcc9ac6d2292394fa9def8aef1260112139fc822b72aeba6c5cb33dba6d445c",
   "skills/sign-in/references/operations.md": "ee47da82b60a768691dd495ba131a33a2c0b301ffe0fa0e3cd68068249871539",
   "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e"
 }

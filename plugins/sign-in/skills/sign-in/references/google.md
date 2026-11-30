@@ -44,6 +44,13 @@ propose ACCOUNT --via google --site calendar
 
 # First-timer paths
 
+**Recommended for a person setting this up for themselves: the Personal audience** (proven live end to end,
+2026-11-29). Google's Personal mode onboarding creates a client that works only for its creator, needs no
+verification, no website, no test users, and is not subject to Testing's seven-day expiry. Use it whenever the
+person is the only one who will connect; see "Personal audience" below for the steps. Testing (just below) is the
+fallback when Personal is unavailable; a public Production app with the person's own homepage and privacy pages is
+for apps other people will connect to.
+
 Keep the person's existing project. External Testing is a supported no-website
 path: open `--step testusers`, approve Add users and Save. Only the proven account
 is entered, trimmed and lowercase, with real typing and Enter to commit its chip.
