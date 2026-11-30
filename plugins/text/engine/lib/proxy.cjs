@@ -17,7 +17,6 @@ function proxy({ host, directory, send = remote }) {
     acknowledge: async key => call({ cmd: 'mark-read', key }),
     markRead: async key => call({ cmd: 'mark-read', key: { ...key, fromMe: false } }),
     unsend: async (chat, id) => call({ cmd: 'unsend', chat, id, confirmed: true }),
-    createGroup: async subject => (await call({ cmd: 'group-create', subject })).group,
     addToGroup: async (chat, participant) => call({ cmd: 'group-add', chat, participant }),
     leaveGroup: async (chat, options = {}) => call({ cmd: 'group-leave', chat, removeEveryone: !!options.removeEveryone, confirmed: true }),
     members: async chat => call({ cmd: 'members', chat }),

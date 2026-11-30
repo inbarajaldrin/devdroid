@@ -143,7 +143,7 @@ class Engine {
   save() {
     const held = [...Object.values(this.state.failures || {}),...Object.values(this.state.drafts || {})].filter(v => !terminal(v));
     const pins = new Set(held.filter(v => v.chat && v.replyTo).map(v => v.chat+':'+v.replyTo));
-    for (const timer of Object.values(this.state.timers || {})) for (const id of [timer.warningId,timer.endedId]) if (id) pins.add((timer.noticeChat || this.noticeChat())+':'+id);
+    for (const timer of Object.values(this.state.timers || {})) for (const field of ['warningId','endedId']) if (timer[field]) pins.add((this.state.sent[timer[field]]?.chat || timer[field+'Chat'] || this.noticeChat())+':'+timer[field]);
     for (const field of ['origins', 'transactions', 'aliases', 'approvedWords']) {
       const keys = Object.keys(this.state[field] || {});
       if (keys.length > 600) for (const key of keys.filter(k=>!this.state.proposals?.[k]?.pending?.length).slice(0, keys.length - 500)) delete this.state[field][key];
@@ -351,7 +351,7 @@ class Engine {
         return { ok: true, ...(await this.wa.addToGroup(req.chat, req.participant)) };
       }
       case 'group-create': {
-        return this.requestGroup(req);
+        return this.config.linkedVia ? this.forward(this.config.linkedVia,req) : this.requestGroup(req);
       }
       case 'resolve': return { ok: true, chat: await this.wa.resolve(req.chat) };
       case 'aliases': return { ok: true, aliases: this.wa.aliases ? await this.wa.aliases(req.chat) : [req.chat] };
@@ -410,7 +410,7 @@ class Engine {
         }).map(line=>'\n\n'+line).join('');
         const names=await this.agentNames(changes),speakers={before:before.speakers,after:bundle.speakers};
         const projectsChanged = digest(before.projects) !== digest(bundle.projects);
-        const introChanged = changes.some(c=>c.after && !c.after.private && c.chat!==this.config.ownerChat && c.before?.helpIntro!==c.after.helpIntro);
+        const introChanged = changes.some(c=>c.after && !ownerOnly(c.after,{chat:c.chat},this.config) && c.before?.helpIntro!==c.after.helpIntro);
         const projectPreview = projectsChanged ? '\nProject chat choices change from '+JSON.stringify(before.projects || {})+' to '+JSON.stringify(bundle.projects || {})+'.' : '';
         if(!introChanged && (this.config.confirmRuleChanges===false || !projectsChanged && digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes))){
           const id=randomUUID(),proposal=this.state.proposals[id]={id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};this.save();
@@ -729,7 +729,7 @@ class Engine {
     insist(op.kind === 'post', 'INVALID_HELD_MESSAGE', 'Unknown held operation');
     const [chat,,,,,,id] = op.args;
     const timer = this.state.timers[op.args[7]];
-    if (timer && (timer.renewed || id === timer.warningId && this.now() >= Date.parse(timer.expiresAt))) return {ok:true,ignored:'obsolete-timer-notice'};
+    if (timer && (timer.renewed || this.rules().rules.find(r=>r.chat===timer.chat)?.expiresAt!==timer.expiresAt || id === timer.warningId && this.now() >= Date.parse(timer.expiresAt))) return {ok:true,ignored:'obsolete-timer-notice'};
     insist(chat===this.config.ownerChat || digest(this.rules().rules.find(r => r.chat === chat)) === digest(op.rule), 'RULE_CHANGED', 'Review the changed rule before sending this held message');
     if (this.state.sent[id]?.status === 'sent') return { ok: true, id };
     // Explicit owner release reuses the original WhatsApp ID, including after a lost acknowledgement.
@@ -779,7 +779,7 @@ class Engine {
     const match = /^(confirm|direct|discard)(?:\s+(.+))?$/i.exec(String(m.text || '').trim());
     if (!match) return null;
     insist(!match[2] || match[1].toLowerCase()==='confirm','INVALID_REQUEST','Choose direct, or confirm NAME');
-    return this.settleGroup(proposal,match[1].toLowerCase(),m.id,match[2]);
+    return this.settleGroup(proposal,match[1].toLowerCase(),m.id,match[2]===proposal.id?undefined:match[2]);
   }
   async settleGroup(proposal, verb, approvalId, subject) {
     insist(proposal.status === 'held', 'GROUP_ALREADY_RESOLVED', 'This group choice is resolved or creation is awaiting inspection');
@@ -1040,6 +1040,11 @@ class Engine {
   async agentList(fresh=false){
     if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
     const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script);
+    // The roster's activity is supplemented by messages this engine exchanged with the exact session.
+    for(const a of list.agents){
+      const times=[...Object.values(this.state.deliveries),...Object.values(this.state.sent)].filter(v=>v.target?.host===a.host && v.target?.agent===a.agent && v.target?.id===a.sessionId).map(v=>v.ts || 0);
+      if(times.length){const n=Number(a.updatedAt), recorded=Number.isFinite(n)?(n<1e12?n*1000:n):Date.parse(a.updatedAt)||0;a.updatedAt=Math.max(recorded,...times);}
+    }
     this.agentCache={at:this.now(),list};return list;
   }
   // The owner can call any running agent by its @name in any chat. Nobody else can, and a chat's own
@@ -1409,13 +1414,12 @@ class Engine {
       const ended = this.now() >= expiry;
       if (!ended && this.now() < expiry - (this.config.timerNoticeMinutes ?? 60) * 60000) continue;
       const field = ended ? 'endedId' : 'warningId';
-      timer.noticeChat ||= this.noticeChat();
-      timer[field] ||= await this.messageId(); this.save();
+      if (!timer[field]) { timer[field] = await this.messageId(); timer[field+'Chat'] = this.noticeChat(); } this.save();
       // A failed publication stays with the existing delivery recovery path, with the same message ID.
       if (this.state.sent[timer[field]]) continue;
       const words = (rule.label || 'This chat') + (ended ? ': the agent timer has ended. Other people’s access has stopped; nothing was deleted.' : ': the agent timer ends at ' + rule.expiresAt + '.') +
         '\nSwipe-reply renew for the same length, or renew 7d, renew 30d or renew 90d.';
-      try { await this.post(timer.noticeChat, this.config.aiPrefix + words, null, null, null, null, timer[field], id); }
+      try { await this.post(timer[field+'Chat'], this.config.aiPrefix + words, null, null, null, null, timer[field], id); }
       catch (e) { if (!e.held) throw e; }
     }
   }
@@ -1423,7 +1427,7 @@ class Engine {
     const match = /^renew(?:\s+(7d|30d|90d))?$/i.exec(String(m.text || '').trim());
     if (!match || !isOwner(m,this.config) || !this.ownerSpace(m.chat)) return null;
     const sent = this.state.sent[m.quotedId], timer = this.state.timers[sent?.approvalId];
-    if (!timer) return m.quotedId ? this.forwardControl(m) : null;
+    if (!timer) return sent && /^[a-f0-9]{64}$/.test(sent.approvalId || '') ? this.forwardControl(m) : null;
     if (sent.chat !== m.chat) return null;
     const before = this.rules(), rule = before.rules.find(r => r.chat === timer.chat);
     if (timer.renewed || rule?.expiresAt !== timer.expiresAt) {

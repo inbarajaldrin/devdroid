@@ -36,7 +36,7 @@ async function roster(hosts, here, execute = run, askScript) {
   }));
   const agents = [];
   for (const { host, rows = [], codex = [] } of lists) {
-    for (const r of rows) agents.push({ handle: handleOf(r.name), name: r.name, host, sessionId: r.sessionId, status: r.status || r.state || '', updatedAt: r.updatedAt || r.lastActiveAt || r.lastActivity, agent: 'claude' });
+    for (const r of rows) agents.push({ handle: handleOf(r.name), name: r.name, host, sessionId: r.sessionId, status: r.status || r.state || '', updatedAt: r.updatedAt || r.lastActiveAt || r.lastActivity || r.startedAt, agent: 'claude' });
     agents.push(...codex);
   }
   // Unnamed Codex threads in one folder are told apart by the end of their id, so each stays reachable.
@@ -69,14 +69,18 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   else {
     const groups = new Map();
     for (const a of matching) {
-      const parent = a.name.split('/')[0], key = JSON.stringify([a.host,a.agent,parent]);
+      const family = agents.filter(b=>b.host===a.host && b.agent===a.agent);
+      const ancestor = family.filter(b=>a.name.startsWith(b.name+'/')).sort((x,y)=>x.name.length-y.name.length)[0];
+      const parent = ancestor?.name || (family.some(b=>b.name.startsWith(a.name+'/')) ? a.name : a.name.split('/')[0]);
+      const key = JSON.stringify([a.host,a.agent,parent]);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(a);
     }
-    for (const group of groups.values()) {
-      const first = [...group].sort(order)[0], parent = group.find(a => !a.name.includes('/'));
-      const children = group.filter(a => a.name.includes('/')).length;
-      rows.push({...first, handle: parent?.handle || handleOf(first.name.split('/')[0]), name: first.name.split('/')[0], children});
+    for (const [key,group] of groups) {
+      const [host,harness,name]=JSON.parse(key),first = [...group].sort(order)[0], parent = agents.find(a=>a.host===host && a.agent===harness && a.name===name);
+      if (!parent && group.length === 1) { rows.push(first); continue; }
+      const children = group.filter(a => a.name!==parent?.name).length;
+      rows.push({...first, handle: parent?.handle || handleOf(name), name, children, synthetic:!parent});
     }
   }
   const clean = value => String(value).replace(/[`\r\n\t]/g, ' ');
@@ -84,7 +88,7 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   const multi = hosts.length > 1;
   const table = [[...(multi ? ['MACHINE'] : []), 'AGENT', 'HARNESS', 'STATE'], ...rows.sort(order).map(a => {
     const suffix = a.children ? ' (+' + a.children + ')' : '';
-    return [...(multi ? [clean(a.host)] : []), shorten('@' + clean(a.handle), 30 - suffix.length) + suffix, a.agent === 'codex' ? 'Codex' : 'Claude', clean(a.status)];
+    return [...(multi ? [clean(a.host)] : []), shorten((a.synthetic?'':'@') + clean(a.handle), 30 - suffix.length) + suffix, a.agent === 'codex' ? 'Codex' : 'Claude', clean(a.status)];
   })];
   const widths = table[0].map((_, i) => Math.max(...table.map(row => Array.from(row[i]).length)));
   const lines = ['```', ...table.map(row => row.map((s,i) => s + ' '.repeat(widths[i] - Array.from(s).length)).join('  ').trimEnd()), '```'];

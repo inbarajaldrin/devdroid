@@ -220,7 +220,7 @@ owner's resolved identities. `noticeChat`, a private group, receives the engine'
 the notification destination; `mode:"single"` and `agentTag` select one-number marking.
 `account` defaults to main. `linkedVia` and `proxyReceivers` select SSH delegation;
 `pairCodeVia` selects a linked sender for owner-only pairing-code notifications.
-`defaultSend:"allow"` lets agents send where asked unless a chat saves its own choice; a draft-mode chat still holds every reply. `confirmRuleChanges:false` applies every rule change at once and tells the owner afterwards; setup recommends keeping the confirm, which chats holding only the owner's numbers skip anyway. `timerNoticeMinutes` is a nonnegative whole number, default 60; it controls how far ahead an expiresAt notice appears (0 gives only the ended notice). Timer notices always use noticeChat, else ownerChat. `linger` saves the Linux logout choice. `askScript` is normally discovered by setup.
+`defaultSend:"allow"` lets agents send where asked unless a chat saves its own choice; a draft-mode chat still holds every reply. `confirmRuleChanges:false` applies rule changes at once and tells the owner afterwards, except shared helpIntro changes still need approval; setup recommends keeping the confirm, which chats holding only the owner's numbers skip anyway. `timerNoticeMinutes` is a nonnegative whole number, default 60; it controls how far ahead an expiresAt notice appears (0 gives only the ended notice). Timer notices always use noticeChat, else ownerChat. `linger` saves the Linux logout choice. `askScript` is normally discovered by setup.
 `deliveryConcurrency`/`deliveryCapacity` bound agent work; `sendTimeoutMs` is 1–60000
 (default 30000). Rules and permissions live in the separate rule bundle.
 

@@ -68,3 +68,20 @@ test('rules-set records a new timer duration through the normal approval path',a
   assert.equal(f.e.state.proposals[proposed.proposalId].data.bundle.rules[0].timerDurationMs,30*day);
   await f.reply('confirm '+proposed.proposalId);assert.equal(f.e.rules().rules[0].timerDurationMs,30*day);
 });
+test('renew remains ordinary agent input when the quoted message is not a timer notice',async t=>{
+  const f=fixture(t),target=f.rule.target;let delivered=0;f.options.ask.deliver=async()=>{delivered++;return {status:'delivered'};};
+  const sent=await f.e.request({cmd:'send',chat:'owner@lid',message:'Should I renew the project?',target});
+  await f.reply('renew',sent.id,'owner@lid','owner@lid');assert.equal(delivered,1);
+});
+test('a failed warning cannot be sent after the timer ended',async t=>{
+  const f=fixture(t),expiry=Date.parse(f.rule.expiresAt);let warnings=0;
+  f.options.wa.send=async(chat,text)=>{if(text.startsWith('AI: Project: the agent timer ends at')){warnings++;throw Object.assign(new Error('rejected'),{code:'WA_SERVER_REJECTED',notDelivered:true});}f.sends.push({chat,text});return {};};
+  f.setNow(expiry-3600000);await f.e.retry();assert.equal(warnings,1);
+  const failure=Object.values(f.e.state.failures).find(f=>f.message?.includes('timer ends at'));
+  f.setNow(expiry);await f.e.retry();assert.equal(f.sends.filter(s=>s.text.includes('has ended')).length,1);
+  await f.e.request({cmd:'failure-retry',id:failure.id});assert.equal(warnings,1);
+});
+test('each timer notice follows the current notice chat choice',async t=>{
+  const f=fixture(t),expiry=Date.parse(f.rule.expiresAt);f.setNow(expiry-3600000);await f.e.retry();assert.equal(f.sends.at(-1).chat,'notices@g.us');
+  f.options.config.noticeChat='separate-notices@g.us';f.setNow(expiry);await f.e.retry();assert.equal(f.sends.at(-1).chat,'separate-notices@g.us');
+});

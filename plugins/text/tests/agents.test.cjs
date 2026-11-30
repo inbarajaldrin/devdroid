@@ -73,6 +73,13 @@ test('a Codex-only machine is listed even if its Claude command fails',async()=>
   const list=await roster(['mac'],'mac',async bin=>{if(bin==='claude')throw new Error('not installed');return {stdout:JSON.stringify(threads.mac)};},'/ask.py');
   assert.equal(list.agents.length,2);assert.deepEqual(list.unreachable,[]);
 });
+test('a standalone slash name keeps its full handle in the folded list',()=>{
+  assert.match(listText({agents:[{host:'mac',name:'plan/47',handle:'plan/47',agent:'claude',status:'idle'}]},['mac']),/@plan\/47/);
+});
+test('a parent whose own name contains a slash folds its children, including with a state filter',()=>{
+  const parent={host:'mac',name:'plan/47',handle:'plan/47',agent:'codex',status:'idle'}, child={...parent,name:'plan/47/draw',handle:'plan/47/draw',status:'active'};
+  for (const filter of ['', 'active']) {const output=listText({agents:[parent,child]},['mac'],filter);assert.match(output,/@plan\/47 \(\+1\)/);assert.doesNotMatch(output,/\/draw/);}
+});
 test('the owner reaches a loaded Codex thread by its folder name',async t=>{
   const f=fixture(t);await f.msg('other@g.us','@paper1-codex-beef check the figure');
   assert.equal(f.asks[0].target.agent,'codex');assert.equal(f.asks[0].target.id,'01a1bbbb-0000-7000-8000-00000000beef');
