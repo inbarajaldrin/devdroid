@@ -1,6 +1,7 @@
 import './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {alertContent} from '../lib/mac-alert.mjs';
 import {promptOnScreen,approveOnScreen,doneOnScreen,askMessage,grantMessage} from '../lib/approval.mjs';
 
 function screen(platform,answers=[],idle=[2000]){
@@ -106,7 +107,7 @@ test('the native accessory constructs with links and fields without displaying a
  const source=MAC_ALERT.slice(0,end)+"  return alert's |window|()'s isVisible() as boolean\nend run";
  assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
  const spec={fields:[{label:'Application type',value:'Desktop app'},{label:'Name',value:'my app'}],buttons:[{id:'allowed',label:'Create'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
- assert.equal(execFileSync('/usr/bin/osascript',['-e',source,'Test','Reading link\nhttps://example.invalid/policy',JSON.stringify(spec)],{encoding:'utf8',timeout:10000}).trim(),'false');
+ assert.equal(execFileSync('/usr/bin/osascript',['-e',source,'Test','Reading link\nhttps://example.invalid/policy',JSON.stringify({...spec,...alertContent('Reading link\nhttps://example.invalid/policy')})],{encoding:'utf8',timeout:10000}).trim(),'false');
 });
 
 test('native reply encoding preserves values and distinguishes every outcome without displaying a window',{skip:process.platform!=='darwin'},async()=>{
@@ -116,6 +117,36 @@ test('native reply encoding preserves values and distinguishes every outcome wit
  for(const [answer,age,expired,status,choice]of [[1000,2,false,'accepted','allowed'],[1001,2,false,'accepted','proposed'],[1002,2,false,'cancel'],[1000,0,false,'too-fast'],[-1001,2,true,'timeout']]){
   const source=prefix+`  return my replyFor(${answer}, buttons, fields, (current application's NSDate's timeIntervalSinceReferenceDate()) - ${age}, spec, ${expired})\nend run`;
   assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
-  const reply=JSON.parse(execFileSync('/usr/bin/osascript',['-e',source,'Test','Text',JSON.stringify(spec)],{encoding:'utf8',timeout:10000}));assert.equal(reply.status,status);if(choice){assert.equal(reply.choice,choice);assert.deepEqual(reply.values,[spec.fields[0].value]);}else assert.deepEqual(reply.values,[]);
+  const reply=JSON.parse(execFileSync('/usr/bin/osascript',['-e',source,'Test','Text',JSON.stringify({...spec,...alertContent('Reading link\nhttps://example.invalid/policy')})],{encoding:'utf8',timeout:10000}));assert.equal(reply.status,status);if(choice){assert.equal(reply.choice,choice);assert.deepEqual(reply.values,[spec.fields[0].value]);}else assert.deepEqual(reply.values,[]);
  }
+});
+
+test('native content keeps the question separate and replaces URL pairs with friendly labels using UTF-16 ranges',()=>{
+ const message='Create this client?\r\n\r\nAccount: owner@example.invalid\r\n\r\n📄 Read the policy\r\nhttps://example.invalid/policy\r\n\r\nhttps://example.invalid/unlabelled';
+ const content=alertContent(message);assert.equal(content.question,'Create this client?');assert.equal(content.body,'Account: owner@example.invalid\n\n📄 Read the policy\n\nhttps://example.invalid/unlabelled');assert.deepEqual(content.links,[{url:'https://example.invalid/policy',start:content.body.indexOf('📄'),length:'📄 Read the policy'.length}]);
+ assert.deepEqual(alertContent('Confirm?'),{question:'Confirm?',body:'',links:[]});
+});
+test('layout A uses native question text, friendly and email links, small body type and a default blue action without showing a window',{skip:process.platform!=='darwin'},async()=>{
+ const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
+ const message='Create a Desktop client?\n\nAccount: owner@example.invalid\n\nRead the policy\nhttps://example.invalid/policy',content=alertContent(message);
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:"));
+ const source=prefix+`  set checks to current application's NSMutableDictionary's dictionary()
+  checks's setObject:(alert's informativeText()) forKey:"question"
+  checks's setObject:(attributed's |string|()) forKey:"body"
+  set emailURL to attributed's attribute:(current application's NSLinkAttributeName) atIndex:${content.body.indexOf('owner@')} effectiveRange:(missing value)
+  checks's setObject:(emailURL's absoluteString()) forKey:"email"
+  set policyURL to attributed's attribute:(current application's NSLinkAttributeName) atIndex:${content.links[0].start} effectiveRange:(missing value)
+  checks's setObject:(policyURL's absoluteString()) forKey:"policy"
+  set firstButton to alert's buttons()'s objectAtIndex:0
+  checks's setObject:(firstButton's keyEquivalent()) forKey:"defaultKey"
+  checks's setObject:(bodyFont's pointSize()) forKey:"fontSize"
+  checks's setObject:(textView's textContainer()'s lineFragmentPadding()) forKey:"padding"
+  checks's setObject:(alert's |window|()'s isVisible()) forKey:"visible"
+  set jsonBytes to current application's NSJSONSerialization's dataWithJSONObject:checks options:0 |error|:(missing value)
+  return (current application's NSString's alloc()'s initWithData:jsonBytes encoding:(current application's NSUTF8StringEncoding)) as text
+end run`;
+ assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
+ const spec={...content,fields:[],buttons:[{id:'allowed',label:'Done'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
+ const rendered=JSON.parse(execFileSync('/usr/bin/osascript',['-e',source,'Sign-in',message,JSON.stringify(spec)],{encoding:'utf8',timeout:10000}));
+ assert.equal(rendered.question,content.question);assert.equal(rendered.body,content.body);assert.equal(rendered.email,'mailto:owner@example.invalid');assert.equal(rendered.policy,'https://example.invalid/policy');assert.equal(rendered.defaultKey,'\r');assert.equal(rendered.padding,0);assert.equal(rendered.visible,false);assert.ok(rendered.fontSize<13);
 });
