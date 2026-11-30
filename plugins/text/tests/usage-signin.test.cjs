@@ -68,6 +68,7 @@ if answer == 'timeout': print(json.dumps({'status':'timeout','values':[]}));sys.
 print(json.dumps({'status':'accepted','choice':'done','values':[answer]}))
 `;
 const FAKE_CLAUDE = `import os, sys, json, time
+if any(os.environ.get(k) for k in ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN']): sys.exit(4)
 open(os.environ['FAKE_LOG'], 'a').write(json.dumps({'tool': 'claude', 'argv': sys.argv[1:], 'tty': os.isatty(0)}) + '\\n')
 if sys.argv[1:3] == ['auth', 'status']:\n try: email=json.load(open(os.path.join(os.environ['CLAUDE_CONFIG_DIR'],'.claude.json')))['oauthAccount']['emailAddress'];print(json.dumps({'loggedIn':True,'email':email}))\n except: print('{}')\n sys.exit(0)
 if sys.argv[1:3] != ['auth', 'login'] or not os.isatty(0): sys.exit(2)
@@ -85,6 +86,7 @@ json.dump({'oauthAccount': {'emailAddress': scenario['emails'][name]}}, open(os.
 print('Login successful.')
 `;
 const FAKE_CODEX = `import os, sys, json, time, base64
+if any(os.environ.get(k) for k in ['OPENAI_API_KEY','CODEX_API_KEY']): sys.exit(4)
 home = os.environ['CODEX_HOME']
 def email_of(file):
     part = json.load(open(file))['tokens']['id_token'].split('.')[1]
@@ -138,7 +140,8 @@ function world(t, base, scenario) {
   const env = { HOME: path.join(root, 'local-home'), PATH: `${path.join(root, 'local-bin')}:/usr/bin:/bin`, DISPLAY: ':99', LANG: 'C.UTF-8',
     FAKE_LOG: path.join(root, 'log.jsonl'), FAKE_STATE: path.join(root, 'state'), FAKE_SCENARIO: path.join(root, 'scenario.json'),
     FAKE_REMOTE_HOME: path.join(root, 'remote'), FAKE_REMOTE_PATH: `${path.join(root, 'remote/.local/bin')}:/usr/bin:/bin`,
-    DEVDROID_USAGE_CLAUDE_BASE: base, DEVDROID_USAGE_CLAUDE_TOKEN_URL: `${base}/v1/oauth/token` };
+    DEVDROID_USAGE_CLAUDE_BASE: base, DEVDROID_USAGE_CLAUDE_TOKEN_URL: `${base}/v1/oauth/token`,
+    ANTHROPIC_API_KEY:'fixture-ambient-api-key', OPENAI_API_KEY:'fixture-ambient-api-key' };
   const remote = rel => path.join(root, 'remote', rel);
   const log = () => fs.existsSync(env.FAKE_LOG) ? fs.readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
   return { root, put, env, remote, log };
@@ -218,6 +221,25 @@ test('sign-in: undeclared accounts are requested in chat, with no collection for
   assert.equal(result.status,1,result.stderr);
   assert.match(result.stdout,/Ask the owner in chat/);
   assert.ok(!log().some(e=>['zenity','osascript','claude','codex'].includes(e.tool)));
+});
+
+test('sign-in host: explicit and saved choices override the configured WhatsApp home', t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'usage-host-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const out=py(`import usage as u, usage_signin as s, os
+from pathlib import Path
+from unittest.mock import patch
+d=Path(${JSON.stringify(dir)});(d/'config.json').write_text(json.dumps(dict(host='screen.invalid',homeHost='home.invalid')))
+called=[]
+def run(host,**kw): called.append(host);return 0
+with patch.dict(os.environ,{'TEXT_HOME':str(d),'TEXT_ACCOUNT':'main'}),patch.object(s,'run',side_effect=run):
+ args=['--settings',str(d/'settings.json'),'--sign-in']
+ u.main(args)
+ (d/'settings.json').write_text(json.dumps(dict(host='saved.invalid')))
+ u.main(args);u.main(args+['explicit.invalid'])
+ (d/'settings.json').unlink();(d/'config.json').write_text(json.dumps(dict(host='home.invalid',homeHost='home.invalid')))
+ u.main(args)
+print(json.dumps(called))`);
+  assert.deepEqual(out,['home.invalid','saved.invalid','explicit.invalid','local']);
 });
 
 test('sign-in: both providers keep matching emails, discard mismatches, and preserve old logins on cancel', { skip }, async t => {

@@ -32,8 +32,14 @@ def reset_words(limit, data):
 
 def unreadable_words(account):
     reason = account.get('reason') or 'reading unavailable'
-    if 'sign in' in reason or 'email' in reason:
-        return 'Login missing, expired or different — sign in for /usage'
+    if 'email' in reason:
+        return 'Login email differs or is unknown — sign in for /usage'
+    if 'expired' in reason:
+        return 'Login expired — sign in for /usage'
+    if 'sign in' in reason:
+        return 'Sign-in required — run --sign-in'
+    if 'sign-in' in reason and 'unreadable' in reason:
+        return 'Login unreadable — sign in for /usage'
     if 'installed' in reason:
         return 'CLI missing — install ' + ('Claude Code' if account['provider'] == 'claude' else 'Codex')
     if 'HTTP' in reason:

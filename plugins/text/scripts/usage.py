@@ -40,9 +40,11 @@ OAUTH_BETA = "oauth-2025-04-20"
 KEYCHAIN_SERVICE = "Claude Code-credentials"
 RENEW_MARGIN_S = 300
 SIGN_IN = "sign in for /usage"
-EXPIRED = "expired — run claude in that folder once"
+EXPIRED = "login expired; sign in for /usage"
 GROUP_NAMES = {"session": "5-hour", "five_hour": "5-hour", "weekly": "weekly", "seven_day": "weekly"}
 LEGACY_KEYS = {"five_hour": "5-hour", "seven_day": "weekly"}
+AUTH_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY")
 
 
 class Unreadable(Exception):
@@ -53,6 +55,13 @@ class Unreadable(Exception):
 
 def expand(value):
     return Path(os.path.expandvars(os.path.expanduser(str(value))))
+
+
+def account_environment(**values):
+    """Ambient CLI credentials cannot select or replace a declared account's login."""
+    env = {k: v for k, v in os.environ.items() if k not in AUTH_ENV}
+    env.update(values)
+    return env
 
 
 def epoch(value):
@@ -265,9 +274,7 @@ def login_profile(directory, claude):
     """Email and plan from `claude auth status --json`, which prints no credential."""
     if not claude:
         return {}
-    env = dict(os.environ)
-    if directory != HOME / ".claude":
-        env["CLAUDE_CONFIG_DIR"] = str(directory)
+    env = account_environment(CLAUDE_CONFIG_DIR=str(directory))
     try:
         result = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True,
                                 timeout=30, env=env, stdin=subprocess.DEVNULL)
@@ -290,13 +297,13 @@ def usage_endpoint(token):
 
 
 def read_claude(account, claude_cli):
-    folder = account.get("login")
-    directory = expand(folder or os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
-    oauth = fresh_login(directory, renewable=bool(folder) and directory != HOME / ".claude")
+    directory = expand(account["login"])
+    oauth = fresh_login(directory, renewable=True)
     token = oauth["accessToken"]
     row = {"plan": oauth.get("rateLimitTier") or oauth.get("subscriptionType")}
     oauth.clear()
-    row.update({k: v for k, v in login_profile(directory, claude_cli).items() if v})
+    profile = login_profile(directory, claude_cli)
+    row.update(email=profile.get("email"), plan=row.get("plan") or profile.get("plan"))
     if not row.get("email"):
         try:
             row["email"] = json.loads((directory / ".claude.json").read_text()).get("oauthAccount", {}).get("emailAddress")
@@ -321,7 +328,7 @@ class AppServer:
     """`codex app-server` over stdio: newline-delimited JSON-RPC."""
 
     def __init__(self, binary, home):
-        env = dict(os.environ, CODEX_HOME=str(home))
+        env = account_environment(CODEX_HOME=str(home))
         self.process = subprocess.Popen([binary, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, env=env, text=True, bufsize=1)
         self.next_id = 0
@@ -444,7 +451,7 @@ def stamp(file):
 
 
 def read_codex(account):
-    home = expand(account.get("home") or os.environ.get("CODEX_HOME") or HOME / ".codex")
+    home = expand(account["home"])
     auth = home / "auth.json"
     if not auth.is_file():
         raise Unreadable(SIGN_IN)
@@ -711,7 +718,10 @@ def render(data, name, out_dir, renderer_dir=None):
         raise ValueError(f"renderer {name!r} is missing: {plugin}")
     spec = importlib.util.spec_from_file_location("usage_renderer", plugin)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as error:
+        raise ValueError(f"renderer {name!r} could not load ({type(error).__name__})") from None
     if not callable(getattr(module, "render", None)):
         raise ValueError("a renderer must export render(data, output_path)")
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -723,6 +733,9 @@ def render(data, name, out_dir, renderer_dir=None):
         with file.open("rb") as stream:
             if stream.read(8) != b"\x89PNG\r\n\x1a\n":
                 raise ValueError("renderer must write a PNG image")
+    except Exception as error:
+        file.unlink(missing_ok=True)
+        raise ValueError(f"renderer {name!r} failed ({type(error).__name__}): must write a PNG image") from None
     except BaseException:
         file.unlink(missing_ok=True)
         raise
@@ -735,6 +748,25 @@ def render(data, name, out_dir, renderer_dir=None):
 def reading(accounts, timezone=None):
     return {"version": 1, "measured_at": time.time(), "timezone": timezone,
             "accounts": read_all(accounts)}
+
+
+def sign_in_host(chosen):
+    """Default to the configured WhatsApp home; standalone use defaults to this host."""
+    if chosen.get("host"):
+        return chosen["host"]
+    text_home = expand(os.environ.get("TEXT_HOME") or HOME / ".devdroid/text")
+    account = os.environ.get("TEXT_ACCOUNT", "main")
+    config_path = text_home / "config.json"
+    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    if account != "main" and (not isinstance(config, dict) or config.get("account", "main") != account):
+        config_path = text_home / "accounts" / account / "config.json"
+    if not config_path.exists():
+        return "local"
+    config = json.loads(config_path.read_text())
+    home = config.get("homeHost") if isinstance(config, dict) else None
+    if not isinstance(home, str) or not home.strip():
+        raise ValueError("text config needs homeHost, or set the /usage host with --set-host HOST")
+    return "local" if home == config.get("host") else home
 
 
 def main(argv=None):
@@ -761,7 +793,7 @@ def main(argv=None):
     try:
         path, config = expand(args.accounts), expand(args.settings)
         if args.set_renderer or args.set_caption or args.set_host:
-            data = json.loads(config.read_text()) if config.exists() else {}
+            data = settings(config)
             target = data.setdefault("chats", {}).setdefault(args.chat, {}) if args.chat else data
             if args.set_renderer:
                 import re
@@ -778,7 +810,7 @@ def main(argv=None):
         if args.sign_in is not None:
             import usage_signin
             given = args.accounts if args.accounts != str(DEFAULT_ACCOUNTS) else None
-            return usage_signin.run(args.sign_in or chosen.get("host", "local"), again=args.again,
+            return usage_signin.run(args.sign_in or sign_in_host(chosen), again=args.again,
                                     adds=args.add, accounts=given)
         if args.add or args.remove or args.list:
             print(json.dumps(edit_accounts(path, args.add, args.remove), indent=2))
@@ -791,7 +823,8 @@ def main(argv=None):
             print(json.dumps(data, indent=2, allow_nan=False))
             return 0
         print(render(data, args.renderer or chosen.get("renderer", "grouped"), expand(args.out)))
-        if args.caption if args.caption is not None else chosen.get("caption", False):
+        show_caption = args.caption if args.caption is not None else chosen.get("caption", False)
+        if show_caption:
             print(caption(data["accounts"], data["measured_at"], zone(data["timezone"])))
         return 0
     except (ValueError, OSError, ImportError) as error:

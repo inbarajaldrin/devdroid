@@ -52,8 +52,7 @@ LOGIN_WAIT_S = 15 * 60
 POPUP_WAIT_S = LOGIN_WAIT_S
 # Environment that would sign the login in some other way, open a browser on the login's machine, or
 # point it at another folder; the login gets none of it.
-DROPPED_ENV = ("DISPLAY", "WAYLAND_DISPLAY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
-               "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY")
+DROPPED_ENV = ("DISPLAY", "WAYLAND_DISPLAY")
 
 
 # ------------------------------------------------------------------ reading a login's terminal
@@ -279,7 +278,7 @@ def claude_binary():
 
 
 def login_env(provider, folder):
-    env = {k: v for k, v in os.environ.items() if k not in DROPPED_ENV}
+    env = {k: v for k, v in usage.account_environment().items() if k not in DROPPED_ENV}
     env["BROWSER"] = "false"  # no browser on the login's machine: the link goes to the owner's screen
     env["CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"] = str(folder)
     return env

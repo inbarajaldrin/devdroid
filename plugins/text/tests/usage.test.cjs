@@ -56,6 +56,7 @@ function json(res, status, value) { res.writeHead(status, { 'content-type': 'app
 // A stand-in for `codex app-server`: newline-delimited JSON-RPC, answering from fixture files in CODEX_HOME.
 const FAKE_CODEX = `
 const fs=require('fs'),path=require('path'),readline=require('readline');
+if(process.env.OPENAI_API_KEY||process.env.CODEX_API_KEY)process.exit(4);
 if(process.argv[2]!=='app-server')process.exit(2);
 const home=process.env.CODEX_HOME,fixture=JSON.parse(fs.readFileSync(path.join(home,'fixture.json'),'utf8'));
 const rl=readline.createInterface({input:process.stdin});
@@ -95,7 +96,7 @@ function workspace(t, base) {
   ] });
   for (const [folder, email] of [['main', 'main@example.com'], ['legacy', 'old@example.com'], ['stale', 'stale@example.com']]) put(`logins/${folder}/.claude.json`, { oauthAccount: { emailAddress: email } });
   const env = { HOME: home, PATH: [path.dirname(process.execPath), '/usr/bin', '/bin'].join(':'), DEVDROID_USAGE_CLAUDE_BASE: base,
-    DEVDROID_USAGE_CLAUDE_TOKEN_URL: `${base}/v1/oauth/token`, LANG: 'C.UTF-8' };
+    DEVDROID_USAGE_CLAUDE_TOKEN_URL: `${base}/v1/oauth/token`, LANG: 'C.UTF-8', OPENAI_API_KEY:'fixture-ambient-api-key' };
   return { home, accounts, env };
 }
 
@@ -222,6 +223,27 @@ test('usage: image alone by default, captions and renderer settings can vary by 
   assert.match(missing.stderr,/renderer 'missing' is missing/);
   const unsafe = await run([...args,'--renderer','../custom'],env);
   assert.equal(unsafe.status,1);
+  for (const [name, body] of [['no_function','value = 1'], ['broken','def render(data, path):\n raise RuntimeError("fixture failure")'], ['empty','def render(data, path):\n pass']]) {
+    fs.writeFileSync(path.join(renderers,name+'.py'),body);
+    const before=fs.readdirSync(path.join(home,'images')).filter(n=>n.endsWith('.png')).sort();
+    const refused=await run([...args,'--renderer',name],env);
+    assert.equal(refused.status,1,refused.stderr);
+    assert.match(refused.stderr,/renderer/);
+    assert.deepEqual(fs.readdirSync(path.join(home,'images')).filter(n=>n.endsWith('.png')).sort(),before);
+  }
+});
+
+test('usage: reading refuses an email mismatch for either provider', { skip }, async t => {
+  const {server,seen,base}=await claudeServer();t.after(()=>server.close());
+  const {home,accounts,env}=workspace(t,base);
+  const data=JSON.parse(fs.readFileSync(accounts));
+  data.accounts=[data.accounts[0],data.accounts[5]];
+  data.accounts.forEach(a=>{a.email='different@example.com';});
+  fs.writeFileSync(accounts,JSON.stringify(data));
+  const result=await run(['--accounts',accounts,'--json'],env);
+  assert.equal(result.status,0,result.stderr);
+  assert.ok(JSON.parse(result.stdout).accounts.every(a=>a.state==='unreadable'&&a.reason.includes('email')&&a.email==='different@example.com'&&a.limits.length===0));
+  assert.equal(seen.length,0);
 });
 
 test('grouped renderer: highest used limit first per provider, unreadable last, no lost text', { skip }, t => {
@@ -246,5 +268,5 @@ print(json.dumps(dict(order=[a['email'] for a in g.ordered(rows)],texts=texts)))
   const out = JSON.parse(result.stdout);
   assert.deepEqual(out.order,['high@example.com','low@example.com','broken@example.com','high@example.com','low@example.com']);
   assert.ok(out.texts.includes('Claude') && out.texts.includes('Codex') && out.texts.includes('weekly Fable'));
-  assert.ok(out.texts.some(s=>s.includes('sign in for /usage')));
+  assert.ok(out.texts.some(s=>s.includes('Sign-in required')&&s.includes('--sign-in')));
 });
