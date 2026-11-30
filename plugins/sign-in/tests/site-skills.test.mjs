@@ -5,11 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {config,temp,observed} from './support.mjs';
-import {read,untrusted} from '../lib/core.mjs';
-import {load} from '../lib/accounts.mjs';
+import {atomicJSON,read,untrusted} from '../lib/core.mjs';
+import {load,siteAt} from '../lib/accounts.mjs';
 import {remember} from '../lib/rulings.mjs';
 import {drive} from '../lib/sign-in.mjs';
-import {discover,packageRoot,runAdapter} from '../lib/adapters.mjs';
+import {discover,packageRoot,runAdapter,commandFor} from '../lib/adapters.mjs';
 import {offerSiteSkill,skillRuling} from '../lib/site-skills.mjs';
 import {main,parse} from '../scripts/sign-in.mjs';
 
@@ -29,7 +29,10 @@ test('three separate successful drive task sessions offer once per task, never a
     return 'synthetic document';
   }};
   const run=(session,...tail)=>drive(f.file,'work',f.a,'portal',['browser','--session',session,...tail],deps);
-  for(const session of ['one','two','three'])assert.equal((await run(session,'open',url)).siteSkillOffer,undefined);
+  for(const session of ['one','two','three']){
+    assert.equal((await run(session,'open',url)).siteSkillOffer,undefined);
+    assert.equal((await run(session,'back')).siteSkillOffer,undefined);
+  }
   for(let i=0;i<4;i++)assert.equal((await run('one','extract')).siteSkillOffer,undefined);
   assert.equal((await run('two','extract')).siteSkillOffer,undefined);
   const result=await run('three','extract');assert.equal(result.siteSkillOffer.login,'work');assert.equal(result.siteSkillOffer.needsUserOK,true);
@@ -56,13 +59,26 @@ test('yes writes a valid thin skill and references into a temporary home through
   const skill=fs.readFileSync(path.join(dir,'SKILL.md'),'utf8'),reference=fs.readFileSync(path.join(dir,'references/commands.md'),'utf8');
   const frontmatter=/^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(skill);
   assert.equal(JSON.parse(frontmatter[1]),'portal');assert.ok(JSON.parse(frontmatter[2]).includes('portal.example.invalid'));
-  assert.match(skill,/run work -- SITE COMMAND/);assert.match(skill,/download work --adapter SITE/);
-  assert.match(reference,/run work -- portal search <query> \[--limit VALUE\]/);
+  assert.match(skill,/run work --site portal -- SITE COMMAND/);assert.match(skill,/download work --site portal --adapter SITE/);
+  assert.match(reference,/run work --site portal -- portal search <query> \[--limit VALUE\]/);
   assert.ok(reference.includes(f.file));assert.doesNotMatch(skill+reference,/\{\{|page\.evaluate|document\.|Avery Example|synthetic result/);
   assert.equal(fs.statSync(path.join(dir,'SKILL.md')).mode&0o777,0o600);
   assert.equal(load(f.file).rulings[skillRuling('portal')].value,'yes');
   assert.equal((await offer(f,'later')).siteSkillOffer,undefined);
   const again=await make(f,{approve:async()=>assert.fail('existing skills are preserved')});assert.equal(again.existing,true);
+});
+
+test('generated run and download commands retain a non-primary login site',async t=>{
+  const f=fixture(t),cmd={...command,site:'archive',domain:'archive.example.invalid'},effective=new Map([['archive/search',cmd]]);
+  f.a.sites.archive={signInUrl:'https://archive.example.invalid/login',identity:{kind:'generic',url:'https://archive.example.invalid/library',expected:{}}};
+  atomicJSON(f.file,{version:1,accounts:{work:f.a}});
+  const result=await main(['--accounts',f.file,'site-skill','work','--site','archive'],{siteSkill:{home:f.home,registry:effective,approve:async()=>'allow'}});
+  const skill=fs.readFileSync(path.join(result.directory,'SKILL.md'),'utf8'),reference=fs.readFileSync(path.join(result.directory,'references/commands.md'),'utf8');
+  const run=/run work (.*?) -- (\w+) (\w+)/.exec(reference);
+  const parsed=parse(['run','work',...run[1].split(' '),'--',run[2],run[3],'needle']);
+  assert.equal(parsed.options.site,'archive');
+  assert.equal(commandFor(effective,parsed.rest,siteAt(f.a,parsed.options.site)[1].identity.url),cmd);
+  assert.equal([...skill.matchAll(/download work --site archive /g)].length,2);
 });
 
 test('unanswered and unavailable approval windows write neither a skill nor a ruling',async t=>{

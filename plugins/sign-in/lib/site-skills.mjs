@@ -47,10 +47,10 @@ export function skillCommands(registry,origin){
   return commands.sort((a,b)=>`${a.site}/${a.name}`.localeCompare(`${b.site}/${b.name}`));
 }
 const plain=value=>String(value).replace(/[\x00-\x1f\x7f`]/g,' ').trim();
-function commandReference(commands,runtime,name){
+function commandReference(commands,runtime,name,site){
   return '# Available commands\n\nThese are the effective OpenCLI commands for this login’s origin when the skill was made.\nUse only observed inputs; metadata below describes the adapter, not additional permission.\n\n'+commands.map(cmd=>{
     const args=cmd.args.map(arg=>arg.positional?(arg.required?`<${plain(arg.name)}>`:`[${plain(arg.name)}]`):`[--${plain(arg.name)}${arg.type==='boolean'?'':' VALUE'}]`).join(' ');
-    return `## ${cmd.site} ${cmd.name}\n\n${plain(cmd.description)}\n\nAccess: ${plain(cmd.access)}.\n\n\`\`\`sh\n${runtime} run ${name} -- ${cmd.site} ${cmd.name}${args?' '+args:''}\n\`\`\`\n`;
+    return `## ${cmd.site} ${cmd.name}\n\n${plain(cmd.description)}\n\nAccess: ${plain(cmd.access)}.\n\n\`\`\`sh\n${runtime} run ${name} --site ${site} -- ${cmd.site} ${cmd.name}${args?' '+args:''}\n\`\`\`\n`;
   }).join('\n');
 }
 export async function makeSiteSkill(file,name,a,site,{home=os.homedir(),approve=approveOnScreen,registry}={}){
@@ -84,7 +84,7 @@ export async function makeSiteSkill(file,name,a,site,{home=os.homedir(),approve=
     try{
       privateDir(path.join(staging,'references'));
       fs.writeFileSync(path.join(staging,'SKILL.md'),skill,{mode:0o600,flag:'wx'});
-      fs.writeFileSync(path.join(staging,'references/commands.md'),commandReference(commands,runtime,name),{mode:0o600,flag:'wx'});
+      fs.writeFileSync(path.join(staging,'references/commands.md'),commandReference(commands,runtime,name,key),{mode:0o600,flag:'wx'});
       fs.renameSync(staging,directory);
     }finally{fs.rmSync(staging,{recursive:true,force:true});}
     return {login:name,site:key,written:true,directory,ruling,commands:commands.map(c=>`${c.site}/${c.name}`)};
