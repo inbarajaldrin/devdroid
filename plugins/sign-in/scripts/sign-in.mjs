@@ -71,7 +71,7 @@ async function human(work){
   canAskOnScreen();
   return work(async(message,options={})=>{
     const answer=await promptOnScreen('Sign-in',message,{value:'yes',...options});
-    insist(answer.allowed,'APPROVAL_DECLINED','The person cancelled the approval window; nothing was approved');
+    insist(answer.allowed,answer.timeout?'APPROVAL_UNANSWERED':'APPROVAL_DECLINED',answer.timeout?'The approval window timed out; ask again. Nothing was approved':'The person cancelled the approval window; nothing was approved');
     return answer.value;
   });
 }
