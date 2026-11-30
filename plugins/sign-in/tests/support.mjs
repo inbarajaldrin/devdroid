@@ -42,6 +42,7 @@ if(args.includes('eval')&&args.at(-1)==='true')data=true;
 if(process.env.PRIVATE_PAYLOAD&&args.includes('browser')&&!args.includes('url'))data={secret:'PRIVATE-FAKE-SECRET'};
 if(process.argv[1].includes('opencli')&&args.includes('extract'))data='synthetic extracted text';
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'drive'"))data='synthetic remote text';
+if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'drive'")&&process.env.REMOTE_DRIVE_RESULT)data=JSON.parse(process.env.REMOTE_DRIVE_RESULT);
 if(process.argv[1].includes('ssh')&&args.at(-1)?.includes("'drive'")&&args.at(-1)?.includes("'--policy'")&&!process.env.OLD_PAGE_POLICY)data={pagePolicy:'private-pages-v1',result:data};
 if(args.includes('profile'))data={profiles:[{alias:'work',contextId:'ctx-work',connected:true,extensionVersion:'${pins.extension.version}'}]};
 if(args.includes('browser')&&args.includes('--session')){const session=args[args.indexOf('--session')+1],store=process.env.CALLS+'.pages.json',pages=fs.existsSync(store)?JSON.parse(fs.readFileSync(store)):{};if(args.includes('open'))pages[session]=args[args.indexOf('open')+1];if(args.at(-1)==='close')delete pages[session];if(args.includes('get')&&args.includes('url'))data=pages[session]||'about:blank';fs.writeFileSync(store,JSON.stringify(pages),{mode:0o600});}

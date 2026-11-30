@@ -39,6 +39,13 @@ question at a time. Save the person's answers and reuse them. Setup choices do
 not grant permission to change website data. `ruling KEY` changes or removes a
 saved answer. The [Google Workspace guide](google.md) covers that feature and its consent rules.
 
+After three successful task sessions on a site, `run` or `drive` can return a
+`siteSkillOffer` for the agent to put to the person. `site-skill LOGIN [--site SITE]`
+asks in an approval window and saves their choice. A declined offer stays quiet.
+On yes it creates a thin personal skill using the effective OpenCLI commands, or
+guides the agent to make a personal adapter first. See [site skills](site-skills.md)
+for task session grouping, personal paths, changing the ruling and the template.
+
 Setup finds the installed Chrome (it never downloads one) and verifies
 downloads, pinned dependency integrity and runtime checksums before
 installation. An identical installed extension is reused; changed bytes
