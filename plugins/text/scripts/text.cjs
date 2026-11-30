@@ -17,7 +17,7 @@ function parse(argv, env = process.env) {
     if (booleans.has(value)) { insist(!flags[value], 'DUPLICATE_OPTION', value); flags[value] = true; }
     else if (values.has(value)) {
       insist(argv[i + 1] && !argv[i + 1].startsWith('--') && !flags[value], 'OPTION_VALUE', `${value} requires one value`); flags[value] = argv[++i];
-    } else { insist(!value.startsWith('--'), 'UNKNOWN_OPTION', value); positional.push(value); }
+    } else { insist(cmd === 'agents' || !value.startsWith('--'), 'UNKNOWN_OPTION', value); positional.push(value); }
   }
   const mediaOptions = ['--image', '--video', '--gif', '--sticker', '--file', '--audio'];
   const options = {

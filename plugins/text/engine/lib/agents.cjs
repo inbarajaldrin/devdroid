@@ -80,7 +80,7 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
       const [host,harness,name]=JSON.parse(key),first = [...group].sort(order)[0], parent = agents.find(a=>a.host===host && a.agent===harness && a.name===name);
       if (!parent && group.length === 1) { rows.push(first); continue; }
       const children = group.filter(a => a.name!==parent?.name).length;
-      rows.push({...first, handle: parent?.handle || handleOf(name), name, children, synthetic:!parent});
+      rows.push({...first, handle: parent?.handle || handleOf(name), name, children, synthetic:!parent, unique:parent?.unique ?? first.unique});
     }
   }
   const clean = value => String(value).replace(/[`\r\n\t]/g, ' ');
@@ -92,6 +92,11 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   })];
   const widths = table[0].map((_, i) => Math.max(...table.map(row => Array.from(row[i]).length)));
   const lines = ['```', ...table.map(row => row.map((s,i) => s + ' '.repeat(widths[i] - Array.from(s).length)).join('  ').trimEnd()), '```'];
+  for(const a of rows){
+    if(a.synthetic)continue;
+    const suffix=a.children?' (+'+a.children+')':'', name='@'+clean(a.handle);
+    if(Array.from(name).length>30-suffix.length || a.unique===false)lines.push(name+' — '+clean(a.host)+' · '+(a.agent==='codex'?'Codex':'Claude')+(a.unique===false?'; same name twice, swipe-reply to reach it':''));
+  }
   if (!rows.length) lines.push('No matching agents are running.');
   const offline = unreachable.filter(h => !machine || h.toLowerCase() === machine);
   if (offline.length) lines.push('Could not reach: ' + offline.join(', '));

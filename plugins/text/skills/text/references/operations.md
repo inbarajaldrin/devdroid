@@ -240,7 +240,19 @@ request returns the saved chat. A request without `project` still needs approval
 but does not save a project choice. For a short-lived agent use
 `{"cmd":"group-create","temporary":true}`: it returns `ownerChat` directly without
 creating a group or asking. A failed or interrupted group creation needs inspection;
-repeated requests retain its proposal and never create a duplicate automatically.
+repeated requests retain its proposal and any known group receipt, including when
+rule synchronization fails after creation, and never create a duplicate automatically.
+The owner can swipe-reply `direct` or `discard` to a failed or interrupted proposal
+to save the direct-chat choice. While creation is still in flight, wait for its receipt.
+
+To recover a creation, inspect the group listing (`index`/`find`) and membership
+(`members`) first. Record `{"cmd":"group-resolve","id":"PROPOSAL_ID","outcome":"created","chat":"FOUND@g.us","evidence":"what was inspected"}`
+to attach the existing owner-only group, or `outcome:"not-created"` with evidence of
+non-creation to reopen the original proposal. Evidence must contain at least eight
+characters. Resolution creates nothing: the owner must then swipe-reply `confirm`
+to complete setup (reusing the recovered group), or `direct`. A known group receipt
+cannot be changed to not-created. If only rule synchronization failed, fix that
+conflict and confirm the same proposal again; its saved group is reused.
 
 Read saved config, rules and permissions first. Ask only missing choices, one at a time,
 with a recommendation: number arrangement; where to reach the owner; chats/triggers;
@@ -297,7 +309,9 @@ node path on that host. /list answers with a WhatsApp monospace table: MACHINE (
 more than one machine is configured), AGENT, HARNESS (Claude or Codex), STATE. Busy
 agents come first, then recent activity. Sub-agents named parent/part fold into
 parent (+count); /list --all expands them. Display names longer than 30 characters
-are shortened with …; routing still takes the full @name. /list MACHINE, /list claude,
+are shortened with …; full handles appear beneath the table for copying. Ambiguous
+handles also identify their machine and harness and say to swipe-reply instead.
+Routing still takes the full @name. /list MACHINE, /list claude,
 /list codex and /list STATE filter the roster, and filters can be combined.
 /list --help explains the options. Unreachable machines remain named. The same
 options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"mac codex --all"}`.

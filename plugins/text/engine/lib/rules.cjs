@@ -15,7 +15,7 @@ function validate(bundle) {
   const chats = new Set();
   insist(bundle.projects === undefined || bundle.projects && typeof bundle.projects === 'object' && !Array.isArray(bundle.projects), 'INVALID_PROJECT', 'projects maps stable project keys to saved chat choices');
   for (const [key,choice] of Object.entries(bundle.projects || {})) {
-    insist(key.trim() === key && key.length > 0 && key.length <= 512 && choice && ['direct','group'].includes(choice.mode) && (choice.mode==='direct' || /@g\.us$/.test(choice.chat || '') && typeof choice.subject==='string' && /^[^\r\n`]{1,100}$/.test(choice.subject)), 'INVALID_PROJECT', 'A project choice is direct, or group with an exact group chat and subject');
+    insist(key.trim() === key && /^[^\r\n`\0]{1,512}$/.test(key) && choice && ['direct','group'].includes(choice.mode) && (choice.mode==='direct' || /@g\.us$/.test(choice.chat || '') && typeof choice.subject==='string' && /^[^\r\n`]{1,100}$/.test(choice.subject)), 'INVALID_PROJECT', 'A project key is one line; its choice is direct, or group with an exact group chat and subject');
   }
   for(const [chat,permissions] of Object.entries(bundle.permissions || {})){
     insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && permissions && typeof permissions==='object','INVALID_PERMISSION','Permission needs an exact chat');

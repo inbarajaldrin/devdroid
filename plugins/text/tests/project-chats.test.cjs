@@ -37,6 +37,33 @@ test('a lost group creation receipt does not create a second group on a repeated
   const f=fixture(t);let calls=0;f.options.wa.createGroup=async()=>{calls++;throw new Error('receipt lost');};
   const p=await f.e.request(f.request);await assert.rejects(f.reply('confirm '+p.proposalId),/receipt lost/);
   f.restart();const pending=await f.e.request(f.request);assert.equal(pending.status,'failed');assert.equal(calls,1);
+  await f.reply('discard '+p.proposalId);assert.equal((await f.e.request(f.request)).mode,'direct');
+});
+test('inspection recovers a created group or reopens a proven failed creation for owner confirmation',async t=>{
+  const f=fixture(t);let calls=0;f.options.wa.createGroup=async()=>{calls++;throw new Error('lost receipt');};
+  const p=await f.e.request(f.request);await assert.rejects(f.reply('confirm '+p.proposalId));
+  f.options.wa.members=async()=>({subject:'Shared Lab',participants:[{id:'owner@lid'},{id:'friend@lid'}]});
+  await assert.rejects(f.e.request({cmd:'group-resolve',id:p.proposalId,outcome:'created',chat:'shared@g.us',evidence:'Membership inspected'}),{code:'INSPECTION_REQUIRED'});
+  f.options.wa.members=async()=>({subject:'Found Lab',participants:[{id:'owner@lid'}]});
+  const recovered=await f.e.request({cmd:'group-resolve',id:p.proposalId,outcome:'created',chat:'found@g.us',evidence:'Group listing and membership inspected'});
+  assert.equal(recovered.group.id,'found@g.us');assert.equal(f.e.rules().projects,undefined);
+  await f.reply('confirm '+p.proposalId);assert.equal(f.e.rules().projects[f.request.project].chat,'found@g.us');assert.equal(calls,1);
+  const g=fixture(t);g.options.wa.createGroup=async()=>{throw new Error('not created');};const q=await g.e.request(g.request);await assert.rejects(g.reply('confirm '+q.proposalId));
+  await assert.rejects(g.e.request({cmd:'group-resolve',id:q.proposalId,outcome:'not-created'}),{code:'INSPECTION_REQUIRED'});
+  await g.e.request({cmd:'group-resolve',id:q.proposalId,outcome:'not-created',evidence:'Transport rejected before creating any group'});
+  g.options.wa.createGroup=async subject=>({id:'retry@g.us',name:subject});await g.reply('confirm '+q.proposalId);assert.equal(g.e.rules().projects[g.request.project].chat,'retry@g.us');
+});
+test('a rules conflict after group creation retains that group and never proposes a duplicate',async t=>{
+  const f=fixture(t),apply=f.e.applyRules.bind(f.e);let conflict=true;
+  f.e.applyRules=async(...args)=>{if(conflict)throw Object.assign(new Error('peer rule conflict'),{code:'RULE_CONFLICT'});return apply(...args);};
+  const p=await f.e.request(f.request);await assert.rejects(f.reply('confirm '+p.proposalId),{code:'RULE_CONFLICT'});assert.equal(f.groups.length,1);
+  const held=await f.e.request(f.request);assert.equal(held.proposalId,p.proposalId);assert.equal(held.group.id,f.groups[0].group.id);
+  conflict=false;await f.reply('confirm '+p.proposalId);assert.equal(f.groups.length,1);assert.equal(f.e.rules().projects[f.request.project].mode,'group');
+});
+test('a failed or interrupted group proposal can choose direct, and multiline project keys refuse',async t=>{
+  const f=fixture(t),p=await f.e.request(f.request),notice=Object.values(f.e.state.sent).find(s=>s.approvalId===p.proposalId);
+  f.e.state.proposals[p.proposalId].status='creating';f.e.save();f.restart();await f.reply('direct '+p.proposalId,notice.id);assert.equal(f.e.rules().projects[f.request.project].mode,'direct');
+  await assert.rejects(f.e.request({...f.request,project:'one\ntwo'}),{code:'INVALID_REQUEST'});
 });
 test('project changes use rule confirmation, validate choices, and keep default notices in their chosen group',async t=>{
   const f=fixture(t),bundle=f.e.rules();bundle.projects={'/work/lab':{mode:'direct'}};

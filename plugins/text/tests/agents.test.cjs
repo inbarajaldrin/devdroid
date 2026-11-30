@@ -68,6 +68,12 @@ test('list folds sub-agents by machine and harness; --all expands them; long han
   assert.equal(parse(['agents','mac','codex','--all'],{}).payload.filter,'mac codex --all');
   assert.equal(parse(['agents','--help'],{}).payload.filter,'--help');
   assert.equal(parse(['agents','mac --all'],{}).payload.filter,'mac --all');
+  assert.equal(parse(['agents','--all codex'],{}).payload.filter,'--all codex');
+  assert.equal(parse(['agents','--bogus'],{}).payload.filter,'--bogus');
+  assert.ok(listText({agents:[{...agents[0],handle:long,name:long}]},['mac']).includes('@'+long));
+});
+test('ambiguous handles show the swipe-reply instruction beside their machine and harness',()=>{
+  assert.match(listText({agents:[{host:'mac',name:'same',handle:'same',agent:'codex',status:'idle',unique:false}]},['mac']),/@same — mac · Codex; same name twice, swipe-reply to reach it/);
 });
 test('a Codex-only machine is listed even if its Claude command fails',async()=>{
   const list=await roster(['mac'],'mac',async bin=>{if(bin==='claude')throw new Error('not installed');return {stdout:JSON.stringify(threads.mac)};},'/ask.py');

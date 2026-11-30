@@ -66,7 +66,9 @@ test('rules-set records a new timer duration through the normal approval path',a
   const bundle=f.e.rules();bundle.rules[0].expiresAt='2035-01-31T00:00:00.000Z';
   const proposed=await f.e.request({cmd:'rules-set',bundle});assert.equal(proposed.held,true);
   assert.equal(f.e.state.proposals[proposed.proposalId].data.bundle.rules[0].timerDurationMs,30*day);
+  f.setNow(Date.parse('2035-01-01T00:05:00Z'));assert.equal((await f.e.request({cmd:'rules-set',bundle})).proposalId,proposed.proposalId);
   await f.reply('confirm '+proposed.proposalId);assert.equal(f.e.rules().rules[0].timerDurationMs,30*day);
+  assert.equal((await f.e.request({cmd:'rules-set',bundle})).unchanged,true);
 });
 test('renew remains ordinary agent input when the quoted message is not a timer notice',async t=>{
   const f=fixture(t),target=f.rule.target;let delivered=0;f.options.ask.deliver=async()=>{delivered++;return {status:'delivered'};};

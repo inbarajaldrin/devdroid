@@ -20,7 +20,9 @@ devdroid's notices in their saved notice chat. A separate notice-only chat is op
 /list shows a monospace agent table with each agent's Claude or Codex harness and
 current state, busiest and most recently active first. Filter by a configured machine,
 claude, codex or a state; --all expands sub-agents and --help explains the filters.
-Shortened display names keep their full @name for routing.
+Shortened display names have their full @name below the table for routing. A failed
+project group creation needs inspection and group-resolve; reuse its proposal and
+any existing group, then let the owner confirm or choose direct.
 
 A chat rule's expiresAt is a timer. The notice chat (else ownerChat) receives one
 notice before it ends (timerNoticeMinutes, default 60) and one when it ends. Nothing
