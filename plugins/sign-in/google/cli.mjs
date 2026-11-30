@@ -28,7 +28,7 @@ export async function dispatch({cmd,file,name,route,options:o,rest,data,a}){
     canAskOnScreen();
     return work(async (message, options={})=>{
       const fact=/Which Google email|one-word name/.test(message);
-      const answer=await promptOnScreen('Sign-in: Google Workspace',`Account: ${a.google?.expectedEmail||name}\nProject: ${a.google?.project||o.project||'not yet chosen'}\n${message}`,{value:fact?'':/Answer yes, no, or ask/.test(message)?'yes':undefined,...options});
+      const answer=await promptOnScreen('Sign-in: Google Workspace',`${message}\n\nAccount: ${a.google?.expectedEmail||name}\nProject: ${a.google?.project||o.project||'not yet chosen'}`,{value:fact?'':/Answer yes, no, or ask/.test(message)?'yes':undefined,...options});
       if(!answer.allowed)throw new Refusal(answer.timeout?'GOOGLE_APPROVAL_UNANSWERED':'GOOGLE_APPROVAL_REQUIRED',answer.timeout?'The approval window timed out; ask again. Nothing was committed':'The person cancelled the approval window; no pending action was committed');
       return options.fields&&answer.fields?options.fields.map(f=>answer.fields[f.label]):answer.value;
     });

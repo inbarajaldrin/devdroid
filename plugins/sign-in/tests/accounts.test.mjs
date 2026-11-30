@@ -78,7 +78,7 @@ test('an agent-requested grant is approved with one click in a window, and a dec
   assert.equal(await approveOnScreen('t','m',{platform:'darwin',env:{},execute:say(Object.assign(new Error('x'),{stderr:'User canceled. (-128)'}))}),'no');
   assert.equal(await approveOnScreen('t','m',{platform:'darwin',env:{},execute:say('timeout')}),'no-answer');
   assert.equal(await approveOnScreen('t','m',{platform:'darwin',env:{},execute:say("Don't allow\n")}),'no');
-  assert.match(calls[0][2],/setKeyEquivalent:""/,'Return never approves');
+  assert.match(calls[0][2],/openedAt < 1\.5/,'fast default-button answers are refused');
   await assert.rejects(approveOnScreen('t','m',{platform:'linux',env:{}}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
 });
 test('an agent asks before anything final in the same one-click window; the answer is never saved',async t=>{
