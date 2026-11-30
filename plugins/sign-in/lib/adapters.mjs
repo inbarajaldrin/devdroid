@@ -71,9 +71,12 @@ export function installAdapters({root=ROOT,user=path.join(os.homedir(),'.opencli
   return installed;
 }
 export const adapterState=(a,site,root=HOME)=>path.join(root,'adapter-tabs',hash(Buffer.from(a.machine.id+':'+a.bridge.port+':'+site))+'.json');
-export async function runAdapter(file,name,a,site,args,{contextId,registry,execute,prove,root=HOME}={}){
+export async function runAdapter(file,name,a,site,args,{contextId,registry,execute,prove,root=HOME,taskSession:task,withBrowser}={}){
   drivable(a);const [key,s]=siteAt(a,site);adapterArgs(args);
-  if(!local(a.machine))return remote(a,['run',name,'--site',key,'--',...args]);
+  const {offerSiteSkill,taskSession}=await import('./site-skills.mjs');
+  insist(!task||/^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$/.test(task),'ADAPTER_ARGS','Use a task session name of up to 63 letters, digits or hyphens');
+  task=taskSession(task);
+  if(!local(a.machine))return remote(a,['run',name,'--site',key,...(task?['--session',task]:[]),'--',...args]);
   registry||=await discover();
   let cmd=commandFor(registry,args,s.identity.url);
   assertReadable(a,'site:'+cmd.site,root);
@@ -86,12 +89,14 @@ export async function runAdapter(file,name,a,site,args,{contextId,registry,execu
   const module=trusted?await import(pathToFileURL(trusted.source).href):null;
   const proof=contextId?{contextId}:await (prove||check)(file,name,a,key);
   const work=async()=>{
-    const result=await withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge,readRequest:request=>module?.readRequest?.(cmd.name,kwargs,request)===true},()=>execute?execute(cmd,kwargs,proof):opencliModule('execution').then(m=>m.executeCommand(cmd,kwargs,false,{profile:proof.contextId,windowMode:'background',siteSession:contextId?'ephemeral':'persistent',trace:'off'})));
+    const result=await (withBrowser||withAdapterBrowser)({a,s,key,file,name,cmd,proof,trusted,judge,readRequest:request=>module?.readRequest?.(cmd.name,kwargs,request)===true},()=>execute?execute(cmd,kwargs,proof):opencliModule('execution').then(m=>m.executeCommand(cmd,kwargs,false,{profile:proof.contextId,windowMode:'background',siteSession:contextId?'ephemeral':'persistent',trace:'off'})));
     // The adapter tab is held for download; the record contains no authentication material.
     const session='site:'+cmd.site;
     assertReadable(a,session,root);
     if(!contextId)atomicJSON(adapterState(a,cmd.site,root),{contextId:proof.contextId,session,site:key,origin:new URL(s.identity.url).origin,source:trusted?.source||null,files:trusted?.files||null,result});
     return untrusted(redactSecrets(result),'opencli-adapter');
   };
-  return contextId?work():stateLocked(bridgeOperation(a),work,180000);
+  if(contextId)return work();
+  const result=await stateLocked(bridgeOperation(a),work,180000);
+  return offerSiteSkill(file,name,a,key,task,result,{root});
 }

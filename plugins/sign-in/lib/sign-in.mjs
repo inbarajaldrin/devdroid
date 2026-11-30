@@ -333,7 +333,13 @@ export function readCommand(args,site){
   return Object.defineProperty(command,'change',{value:READS.has(op)?null:{op,action:op==='upload'?'upload':'fill',script,...(answer?{answer}:{})}});
 }
 export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare,evidence=signedInEvidence}={}){
-  try{return await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence});}catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
+  try{
+    const command=readCommand(args,siteAt(a,site)[1]),session=command[2];
+    const result=await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence});
+    if(session==='signin'||['open','close','wait','tab'].includes(command[5])||result.data?.scriptError||result.data?.dialog||result.data?.stoppedAt)return result;
+    const {offerSiteSkill,taskSession}=await import('./site-skills.mjs');
+    return await offerSiteSkill(file,name,a,site,taskSession(null)||session,result,{root});
+  }catch(e){throw lowerAssuranceError(a.sites[site||a.primary]?.identity,e);}
 }
 // The page's own words in a dialog are page text, shown capped and without login tokens.
 const dialogShown=held=>({type:held.type||'unknown',...(typeof held.message==='string'?{says:redactSecrets(held.message.replace(/\s+/g,' ').slice(0,300))}:{}),...(held.type==='prompt'&&held.defaultPrompt?{prefilled:redactSecrets(String(held.defaultPrompt).slice(0,100))}:{}),answer:'dialog accept, dialog accept --text TEXT (prompt) or dialog dismiss'});
