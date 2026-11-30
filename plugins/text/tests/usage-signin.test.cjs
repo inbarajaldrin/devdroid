@@ -10,7 +10,7 @@ const { spawn, spawnSync } = require('node:child_process');
 
 const scripts = path.resolve(__dirname, '../scripts');
 const script = path.join(scripts, 'usage.py');
-const skip = process.platform === 'linux' ? false : 'the fakes need a Linux pty';
+const skip = !['linux', 'darwin'].includes(process.platform);
 const CODE = 'fixture-auth-code#fixture-state';
 const DEVICE = 'FX12-AB345';
 const SECRETS = ['fixture-auth-code', 'fixture-new-access', 'fixture-new-refresh', 'fixture-old-access', 'fixture-old-lab',
@@ -40,7 +40,7 @@ def nth(key):
     n = int(open(file).read()) if os.path.exists(file) else 0
     open(file, 'w').write(str(n + 1))
     return n
-if '--info' in argv: sys.exit(0)
+if '--info' in argv and opt('--ok-label') != 'Cancel': sys.exit(0)
 if '--forms' in argv:
     forms = scenario.get('forms', []); n = nth('forms')
     if n >= len(forms): sys.exit(1)
@@ -51,9 +51,25 @@ if answer == 'wait': time.sleep(120); sys.exit(0)
 if answer == 'cancel': time.sleep(0.3); sys.exit(1)
 print(answer); sys.exit(0)
 `;
+const FAKE_OSASCRIPT = `import os, sys, json, time
+spec = json.load(sys.stdin)
+open(os.environ['FAKE_LOG'], 'a').write(json.dumps({'tool':'osascript','argv':sys.argv[1:]})+'\\n')
+if not spec['fields'] and len(spec['buttons']) == 2: print(json.dumps({'status':'accepted','choice':'done','values':[]})); sys.exit(0)
+scenario = json.load(open(os.environ['FAKE_SCENARIO']))
+key = spec['title'] + (' Done' if spec['fields'] else ' Cancel')
+file = os.path.join(os.environ['FAKE_STATE'], key.replace('/', '_'))
+n = int(open(file).read()) if os.path.exists(file) else 0
+open(file,'w').write(str(n+1))
+answers = scenario.get('popups',{}).get(key,['wait'])
+answer = answers[min(n,len(answers)-1)]
+if answer == 'wait': time.sleep(120);sys.exit(0)
+if answer == 'cancel': time.sleep(0.3);print(json.dumps({'status':'cancel','values':[]}));sys.exit(0)
+if answer == 'timeout': print(json.dumps({'status':'timeout','values':[]}));sys.exit(0)
+print(json.dumps({'status':'accepted','choice':'done','values':[answer]}))
+`;
 const FAKE_CLAUDE = `import os, sys, json, time
 open(os.environ['FAKE_LOG'], 'a').write(json.dumps({'tool': 'claude', 'argv': sys.argv[1:], 'tty': os.isatty(0)}) + '\\n')
-if sys.argv[1:3] == ['auth', 'status']: print('{}'); sys.exit(0)
+if sys.argv[1:3] == ['auth', 'status']:\n try: email=json.load(open(os.path.join(os.environ['CLAUDE_CONFIG_DIR'],'.claude.json')))['oauthAccount']['emailAddress'];print(json.dumps({'loggedIn':True,'email':email}))\n except: print('{}')\n sys.exit(0)
 if sys.argv[1:3] != ['auth', 'login'] or not os.isatty(0): sys.exit(2)
 folder = os.environ['CLAUDE_CONFIG_DIR']
 name = os.path.basename(folder).lstrip('.').split('.signin-')[0]
@@ -112,8 +128,9 @@ function world(t, base, scenario) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-signin-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const put = (rel, content, mode = 0o600) => { const file = path.join(root, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content), { mode }); return file; };
-  for (const [name, body] of [['ssh', FAKE_SSH], ['zenity', FAKE_ZENITY]]) put(`local-bin/${name}`, `#!/usr/bin/python3\n${body}`, 0o700);
+  for (const [name, body] of [['ssh', FAKE_SSH], ['zenity', FAKE_ZENITY], ['osascript', FAKE_OSASCRIPT]]) put(`local-bin/${name}`, `#!/usr/bin/python3\n${body}`, 0o700);
   for (const [name, body] of [['claude', FAKE_CLAUDE], ['codex', FAKE_CODEX]]) put(`remote/.local/bin/${name}`, `#!/usr/bin/python3\n${body}`, 0o700);
+  put('remote/.local/bin/security', '#!/bin/sh\nexit 44\n', 0o700);
   put('remote/fixture.json', scenario.remote);
   put('scenario.json', scenario.local);
   fs.mkdirSync(path.join(root, 'state'));
@@ -195,150 +212,132 @@ print(json.dumps(out))`);
   assert.deepEqual(found.left, []);
 });
 
-test('sign-in: with nothing declared it asks for the accounts, writes them, and signs each in through pop-ups', { skip }, async t => {
-  const { srv, base } = await server();
-  t.after(() => srv.close());
-  const { env, remote, log } = world(t, base, {
-    remote: { emails: { 'claude-main': 'owner.one@example.com', 'codex-personal': 'owner.two@example.com' } },
-    // The first answer is the untouched link, so the code pop-up is shown again.
-    local: { forms: [['Claude', 'main', 'owner.one@example.com'], ['Codex', 'personal', 'owner.two@example.com']],
-      popups: { 'Claude · main Sign in': ['https://claude.ai/oauth/authorize?code=true&client_id=fixture&state=fixture-state', CODE] } },
-  });
-  const result = await run(['--sign-in', 'dual-a4500'], env);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  const declared = JSON.parse(fs.readFileSync(remote('.devdroid/usage/accounts.json'), 'utf8'));
-  assert.deepEqual(declared.accounts, [
-    { provider: 'claude', label: 'main', email: 'owner.one@example.com', login: '~/.devdroid/usage/claude-main' },
-    { provider: 'codex', label: 'personal', email: 'owner.two@example.com', home: '~/.devdroid/usage/codex-personal' }]);
-  assert.equal(fs.statSync(remote('.devdroid/usage/accounts.json')).mode & 0o777, 0o600);
-  assert.equal(JSON.parse(fs.readFileSync(remote('.devdroid/usage/claude-main/.credentials.json'))).claudeAiOauth.accessToken, 'fixture-new-access');
-  assert.equal(JSON.parse(fs.readFileSync(remote('.devdroid/usage/codex-personal/auth.json'))).tokens.access_token, 'fixture-codex-new-access');
-  assert.deepEqual(leftovers(remote('.devdroid/usage')), []);
-  assert.match(result.stdout, /2 of 2 accounts are ready for \/usage\./);
-  assert.match(result.stdout, /ready — Claude · main: signed in \(own…one@example\.com\)/);
-  assert.match(result.stdout, /ready — Codex · personal: signed in \(own…two@example\.com\)/);
-  assert.match(result.stdout, /\nClaude · main( \([^)]*\))?: 5-hour 10%/, 'a first reading follows');
-  assert.match(result.stdout, /\nCodex · personal \(own…two@example\.com · Plus\): 5-hour 12%/);
-  const entries = log();
-  assert.ok(entries.some(e => e.tool === 'ssh' && e.host === 'dual-a4500'));
-  const popups = entries.filter(e => e.tool === 'zenity');
-  assert.ok(popups.every(p => p.display === ':99'));
-  const claudePopups = popups.filter(p => p.argv.includes('Claude · main') && p.argv.includes('Sign in'));
-  assert.equal(claudePopups.length, 2);
-  assert.ok(claudePopups[0].argv.includes('https://claude.ai/oauth/authorize?code=true&client_id=fixture&state=fixture-state'));
-  const codexPopup = popups.find(p => p.argv.includes('Codex · personal'));
-  assert.ok(codexPopup.argv.includes('https://auth.openai.com/codex/device') && codexPopup.argv.some(a => a.includes(DEVICE)));
-  assert.ok(popups.some(p => p.argv.includes('--info')), 'one summary pop-up');
-  const logins = entries.filter(e => e.tool === 'claude' && e.argv[1] === 'login').concat(entries.filter(e => e.tool === 'codex'));
-  assert.ok(logins.length === 2 && logins.every(e => e.tty), 'each login runs in a terminal');
-  assertQuiet(result, entries);
+test('sign-in: undeclared accounts are requested in chat, with no collection form', { skip }, async t => {
+  const { env, log } = world(t, 'http://127.0.0.1:9', {remote:{emails:{}},local:{}});
+  const result = await run(['--sign-in','fixture-host'],env);
+  assert.equal(result.status,1,result.stderr);
+  assert.match(result.stdout,/Ask the owner in chat/);
+  assert.ok(!log().some(e=>['zenity','osascript','claude','codex'].includes(e.tool)));
 });
 
-test('sign-in: a login of another account is discarded and the previous one kept; a cancelled one changes nothing', { skip }, async t => {
-  const { srv, base } = await server();
-  t.after(() => srv.close());
-  const { env, put, remote, log } = world(t, base, {
-    remote: { emails: { 'claude-main': 'owner.one@example.com', 'claude-lab': 'someone.else@example.net',
-      'codex-personal': 'owner.two@example.com', 'codex-team': 'someone.else@example.net', 'codex-spare': 'owner.two@example.com' },
-    delays: { 'codex-spare': 60 } },
-    local: { popups: { 'Claude · main Sign in': [CODE], 'Claude · lab Sign in': [CODE], 'Codex · spare Hide': ['cancel'] } },
+test('sign-in: both providers keep matching emails, discard mismatches, and preserve old logins on cancel', { skip }, async t => {
+  const { srv, base } = await server(); t.after(()=>srv.close());
+  const { env, put, remote, log } = world(t,base,{
+    remote:{ emails:{'claude-main':'one@example.com','claude-wrong':'another@example.com','codex-main':'two@example.com','codex-wrong':'another@example.com','codex-cancel':'cancel@example.com'}, delays:{'codex-cancel':60}},
+    local:{popups:{'Claude · one@example.com Done':[CODE], 'Claude · wrong@example.com Done':[CODE], 'Codex · cancel@example.com Cancel':['cancel']}}
   });
-  const claims = email => Buffer.from(JSON.stringify({ email })).toString('base64url');
-  put('remote/.devdroid/usage/accounts.json', { version: 1, accounts: [
-    { provider: 'claude', label: 'main', email: 'owner.one@example.com', login: '~/.devdroid/usage/claude-main' },
-    { provider: 'claude', label: 'lab', email: 'lab.person@example.org', login: '~/.devdroid/usage/claude-lab' },
-    { provider: 'codex', label: 'personal', email: 'owner.two@example.com', home: '~/.devdroid/usage/codex-personal' },
-    { provider: 'codex', label: 'team', email: 'team.person@example.org', home: '~/.devdroid/usage/codex-team' },
-    { provider: 'codex', label: 'spare', email: 'owner.two@example.com', home: '~/.devdroid/usage/codex-spare' },
-    { provider: 'claude', label: 'home', email: 'owner.one@example.com', login: '~/.claude' }] });
-  put('remote/.devdroid/usage/claude-main/.credentials.json', { claudeAiOauth: { accessToken: 'fixture-old-access', expiresAt: 4102444800000 } });
-  put('remote/.devdroid/usage/claude-main/old-marker', 'old');
-  put('remote/.devdroid/usage/claude-lab/.credentials.json', { claudeAiOauth: { accessToken: 'fixture-old-lab', expiresAt: 4102444800000 } });
-  put('remote/.devdroid/usage/claude-lab/.claude.json', { oauthAccount: { emailAddress: 'lab.person@example.org' } });
-  put('remote/.devdroid/usage/codex-personal/auth.json', { tokens: { id_token: `e30.${claims('owner.two@example.com')}.sig`, access_token: 'fixture-codex-old' } });
-  put('remote/.devdroid/usage/codex-personal/config.toml', 'model = "fixture"\n');
-  put('remote/.devdroid/usage/codex-team/auth.json', { tokens: { id_token: `e30.${claims('team.person@example.org')}.sig`, access_token: 'fixture-codex-old' } });
-  const kept = rel => fs.readFileSync(remote(`.devdroid/usage/${rel}`), 'utf8');
-  const labBefore = [kept('claude-lab/.credentials.json'), kept('claude-lab/.claude.json')];
-  const teamBefore = kept('codex-team/auth.json');
-
-  const result = await run(['--sign-in', 'dual-a4500', '--again'], env);
-  assert.equal(result.status, 2, result.stdout + result.stderr);
-  // A match replaces the whole folder; nothing of the previous login is left.
-  assert.equal(JSON.parse(kept('claude-main/.credentials.json')).claudeAiOauth.accessToken, 'fixture-new-access');
+  const entries=[['claude','main','one@example.com'],['claude','wrong','wrong@example.com'],['codex','main','two@example.com'],['codex','wrong','wrong@example.com'],['codex','cancel','cancel@example.com']];
+  put('remote/.devdroid/usage/accounts.json',{version:1,accounts:entries.map(([provider,name,email])=>({provider,email,[provider==='claude'?'login':'home']:`~/.devdroid/usage/${provider}-${name}`}))});
+  const claims=email=>Buffer.from(JSON.stringify({email})).toString('base64url');
+  for (const name of ['main','wrong']) {
+    put(`remote/.devdroid/usage/claude-${name}/.credentials.json`,{claudeAiOauth:{accessToken:'fixture-old-access',expiresAt:4102444800000}});
+    put(`remote/.devdroid/usage/claude-${name}/.claude.json`,{oauthAccount:{emailAddress:name==='main'?'one@example.com':'wrong@example.com'}});
+    put(`remote/.devdroid/usage/codex-${name}/auth.json`,{tokens:{id_token:`e30.${claims(name==='main'?'two@example.com':'wrong@example.com')}.sig`,access_token:'fixture-codex-old'}});
+  }
+  put('remote/.devdroid/usage/claude-main/old-marker','old');
+  put('remote/.devdroid/usage/codex-main/config.toml','model = "fixture"');
+  const before=provider=>fs.readFileSync(remote(`.devdroid/usage/${provider}-wrong/${provider==='claude'?'.credentials.json':'auth.json'}`),'utf8');
+  const originals=['claude','codex'].map(before);
+  const result=await run(['--sign-in','fixture-host','--again'],env);
+  assert.equal(result.status,2,result.stdout+result.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(remote('.devdroid/usage/claude-main/.credentials.json'))).claudeAiOauth.accessToken,'fixture-new-access');
   assert.ok(!fs.existsSync(remote('.devdroid/usage/claude-main/old-marker')));
-  // A mismatch keeps the previous login byte for byte.
-  assert.deepEqual([kept('claude-lab/.credentials.json'), kept('claude-lab/.claude.json')], labBefore);
-  assert.equal(kept('codex-team/auth.json'), teamBefore);
-  // Codex replaces only auth.json, keeping the home's own settings.
-  assert.equal(JSON.parse(kept('codex-personal/auth.json')).tokens.access_token, 'fixture-codex-new-access');
-  assert.equal(kept('codex-personal/config.toml'), 'model = "fixture"\n');
-  assert.ok(!fs.existsSync(remote('.devdroid/usage/codex-spare')) || !fs.existsSync(remote('.devdroid/usage/codex-spare/auth.json')));
-  assert.deepEqual(leftovers(remote('.devdroid/usage')), []);
-  assert.match(result.stdout, /Claude · lab: that signed in som…lse@example\.net, not lab…son@example\.org, so it was discarded; the previous login is kept/);
-  assert.match(result.stdout, /Codex · team: that signed in som…lse@example\.net, not tea…son@example\.org, so it was discarded/);
-  assert.match(result.stdout, /Codex · spare: cancelled; the previous login is kept/);
-  assert.match(result.stdout, /Claude · home: skipped — .*\.claude is this machine's own login/);
-  assert.match(result.stdout, /2 of 6 accounts are ready for \/usage\./);
-  assertQuiet(result, log());
-
-  // Without --again an account already signed in as itself is left alone.
-  fs.writeFileSync(env.FAKE_LOG, '');
-  const again = await run(['--sign-in', 'dual-a4500'], env);
-  assert.match(again.stdout, /Claude · main: already signed in\n/);
-  assert.match(again.stdout, /Codex · personal: already signed in\n/);
-  assert.ok(!log().some(e => e.tool === 'zenity' && (e.argv.includes('Claude · main') || e.argv.includes('Codex · personal'))));
-  assertQuiet(again, log());
+  assert.equal(JSON.parse(fs.readFileSync(remote('.devdroid/usage/codex-main/auth.json'))).tokens.access_token,'fixture-codex-new-access');
+  assert.equal(fs.readFileSync(remote('.devdroid/usage/codex-main/config.toml'),'utf8'),'model = "fixture"');
+  assert.deepEqual(['claude','codex'].map(before),originals);
+  assert.ok(!fs.existsSync(remote('.devdroid/usage/codex-cancel/auth.json')));
+  assert.deepEqual(leftovers(remote('.devdroid/usage')),[]);
+  assert.match(result.stdout,/2 of 5 accounts are ready/);
+  assert.match(result.stdout,/that signed in another@example.com, not wrong@example.com, so it was discarded/);
+  assert.match(result.stdout,/cancelled; the previous login is kept/);
+  assertQuiet(result,log());
+  fs.writeFileSync(env.FAKE_LOG,'');
+  const again=await run(['--sign-in','fixture-host'],env);
+  assert.match(again.stdout,/Claude · one@example.com: already signed in/);
+  assert.match(again.stdout,/Codex · two@example.com: already signed in/);
+  assertQuiet(again,log());
 });
 
-test('sign-in: --add declares an account, and a refused code is asked for again without leaking', { skip }, async t => {
-  const { srv, base } = await server();
-  t.after(() => srv.close());
-  const { env, remote, log } = world(t, base, {
-    remote: { emails: { 'claude-work': 'owner.one@example.com' } },
-    local: { popups: { 'Claude · work Sign in': ['wrong code', 'fixture-wrong-code'] } },
+test('sign-in: --add uses provider/email and invalid codes retry without exposing them', { skip }, async t => {
+  const {env,remote,log}=world(t,'http://127.0.0.1:9',{
+    remote:{emails:{}},local:{popups:{'Claude · one@example.com Done':['wrong code','fixture-wrong-code']}}
   });
-  const result = await run(['--sign-in', 'dual-a4500', '--add', 'claude:work:owner.one@example.com'], env);
-  assert.equal(result.status, 2);
-  assert.match(result.stdout, /Claude · work: that is not a sign-in code\n/);
-  assert.match(result.stdout, /Claude · work: Claude Code did not accept the code; the previous login is kept/);
-  assert.deepEqual(JSON.parse(fs.readFileSync(remote('.devdroid/usage/accounts.json'))).accounts.map(a => a.label), ['work']);
-  assert.ok(!fs.existsSync(remote('.devdroid/usage/claude-work')));
-  assert.deepEqual(leftovers(remote('.devdroid/usage')), []);
-  assert.ok(!result.stdout.includes('wrong code') && !result.stdout.includes('fixture-wrong-code'));
-  assertQuiet(result, log());
+  const result=await run(['--sign-in','fixture-host','--add','claude:one@example.com'],env);
+  assert.equal(result.status,2,result.stdout+result.stderr);
+  assert.match(result.stdout,/that is not a sign-in code/);
+  assert.match(result.stdout,/Claude Code did not accept the code/);
+  const accounts=JSON.parse(fs.readFileSync(remote('.devdroid/usage/accounts.json'))).accounts;
+  assert.equal(accounts[0].email,'one@example.com');assert.equal(accounts[0].label,undefined);
+  assert.ok(accounts[0].login.includes('/logins/claude-'));
+  assert.ok(!result.stdout.includes('fixture-wrong-code'));
+  assertQuiet(result,log());
 });
-test('two accounts with one email are told apart by organization', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-org-'));
-  const put = (name, org) => { fs.mkdirSync(path.join(dir, name)); fs.writeFileSync(path.join(dir, name, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'same.person@example.edu', organizationUuid: org, organizationName: org + ' plan' } })); };
-  put('team', 'org-a'); put('new-same', 'org-a'); put('new-other', 'org-b');
-  const script = `
-import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '../scripts'))})
-import usage_signin as u
-u.folder_of = lambda a: __import__('pathlib').Path(${JSON.stringify(dir)}) / a['label']
-sib = [{'provider': 'claude', 'label': 'team', 'email': 'same.person@example.edu'}]
-print(json.dumps([u.same_organization('claude', u.folder_of({'label': 'new-same'}), sib), u.same_organization('claude', u.folder_of({'label': 'new-other'}), sib)]))`;
-  const out = JSON.parse(require('node:child_process').execFileSync('python3', ['-c', script], { encoding: 'utf8' }));
-  assert.deepEqual(out, [['org-a plan', 'team'], ['org-b plan', null]]);
-  fs.rmSync(dir, { recursive: true, force: true });
+
+test('pop-up forms: macOS NSAlert data, Linux clickable links, timeout and Cancel are distinct', () => {
+  const out=py(`import usage_signin as u, io
+from unittest.mock import patch
+class Popup:
+ def __init__(self,out='',code=0): self.stdout=io.StringIO(out);self.returncode=code
+ def wait(self): return self.returncode
+with patch('shutil.which',return_value='/fixture/tool'):
+ mac=u.Screen(platform='darwin');linux=u.Screen(platform='linux',env={'DISPLAY':':99'})
+ calls=[]
+ def start(argv,content=None): calls.append([argv,json.loads(content) if content else None]);return Popup()
+ mac._start=start;linux._start=start
+ mac.code('Claude','person@example.com','https://example.invalid/sign-in')
+ mac.device('Codex','person@example.com','https://example.invalid/sign-in','example-only')
+ linux.code('Claude','person@example.com','https://example.invalid/sign-in?a=1&b=2')
+ linux.device('Codex','person@example.com','https://example.invalid/sign-in','example-only')
+ replies=[mac.outcome(Popup(json.dumps(x))) for x in [dict(status='accepted',choice='done',values=['fixture-returned']),dict(status='timeout',values=[]),dict(status='cancel',values=[]),dict(status='accepted',choice='done',values=[])]]
+ replies += [linux.outcome(Popup('',c)) for c in [5,1,9]]
+ print(json.dumps(dict(calls=calls,replies=replies)))`);
+  const [claude,codex,linuxClaude,linuxCodex]=out.calls;
+  assert.ok(claude[0][1].endsWith('usage-alert.applescript'));
+  assert.equal(claude[1].fields[0].label,'Sign-in code');assert.equal(claude[1].fields[0].value,'');
+  assert.deepEqual(claude[1].buttons,[{id:'done',label:'Done'},{id:'cancel',label:'Cancel'}]);
+  assert.deepEqual(codex[1].fields,[]);assert.match(codex[1].body,/example-only/);
+  assert.deepEqual(codex[1].buttons,[{id:'cancel',label:'Cancel'}]);
+  assert.ok(linuxClaude[0].some(s=>s.includes('<a href=')) && linuxCodex[0].some(s=>s.includes('<a href=')));
+  assert.deepEqual(out.replies,[['text','fixture-returned'],['timeout'],['cancel'],['error'],['timeout'],['cancel'],['error']]);
 });
-test('on macOS, the button that means "use what is typed" keeps the answer, and an account can be added', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-mac-'));
-  // A stand-in osascript that answers each dialog the way a person clicking would.
-  fs.writeFileSync(path.join(dir, 'osascript'), `#!/usr/bin/env python3
-import sys, os
-argv = sys.argv[3:]
-log = os.path.join(${JSON.stringify(dir)}, 'n'); n = int(open(log).read()) if os.path.exists(log) else 0; open(log, 'w').write(str(n + 1))
-if 'Done' in argv: print('Claude' if n == 0 else 'Done')            # first: Claude; later: Done
-elif argv[-2] == 'Next': print('Next\\n' + ('lab' if 'short name' in argv[1] else 'person@example.edu'))
-else: print(argv[-2] + '\\n')
-`, { mode: 0o755 });
-  const script = `
-import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '../scripts'))})
-import usage_signin as u, os
-s = u.Screen(platform='darwin', env=dict(os.environ, PATH=${JSON.stringify(dir)} + ':' + os.environ['PATH']))
-print(json.dumps([s.account(0), s.account(1)]))`;
-  const out = JSON.parse(require('node:child_process').execFileSync('python3', ['-c', script], { encoding: 'utf8' }));
-  assert.deepEqual(out, [{ provider: 'claude', label: 'lab', email: 'person@example.edu' }, null]);
-  fs.rmSync(dir, { recursive: true, force: true });
+
+test('macOS: every /usage AppleScript compiles', {skip:process.platform!=='darwin'}, t => {
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'usage-compile-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const files=fs.readdirSync(scripts).filter(f=>f.endsWith('.applescript')&&f.startsWith('usage'));
+  assert.ok(files.length);
+  for(const file of files){const r=spawnSync('osacompile',['-o',path.join(home,file+'.scpt'),path.join(scripts,file)],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);}
+});
+
+test('sign-in: a macOS staging keychain login is retained only after its email matches', t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'usage-keychain-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const out=py(`import usage_signin as s, queue
+from pathlib import Path
+from unittest.mock import patch
+root=Path(${JSON.stringify(dir)})
+class Process:
+ returncode=0
+ def poll(self): return 0
+ def wait(self): return 0
+class Terminal:
+ def __init__(self,argv,env,cwd):
+  self.process=Process()
+  (Path(cwd)/'.claude.json').write_text(json.dumps({'oauthAccount':{'emailAddress':actual}}))
+ def wait_for(self,*args): return 'https://example.invalid/authorize'
+ def close(self): pass
+calls=[]
+def security(argv,**kw):
+ calls.append(argv);return type('Result',(),{'returncode':0})()
+answers=[]
+for match in (True,False):
+ actual='declared@example.com' if match else 'different@example.com'
+ folder=root/str(match);folder.mkdir();(folder/'old').write_text('keep')
+ oauth={'accessToken':'fixture-access','refreshToken':'fixture-refresh'}
+ with patch.object(s,'Terminal',Terminal),patch.object(s,'claude_binary',return_value='/fixture/claude'),patch.object(s.sys,'platform','darwin'),patch.object(s.shutil,'which',return_value='/fixture/security'),patch.object(s.usage,'login_credentials',return_value=(oauth,'keychain')),patch.object(s.subprocess,'run',side_effect=security):
+  result=s.sign_in(dict(provider='claude',email='declared@example.com',login=str(folder)),queue.Queue(),lambda event:None)
+ answers.append(dict(ok=result['ok'],old=(folder/'old').exists(),kept=(folder/'.credentials.json').exists()))
+print(json.dumps(dict(answers=answers,services=[argv[-1] for argv in calls],left=[p.name for p in root.iterdir() if p.name.startswith('.')])) )`);
+  assert.deepEqual(out.answers,[{ok:true,old:false,kept:true},{ok:false,old:true,kept:false}]);
+  assert.equal(out.services.length,2);
+  assert.ok(out.services.every(s=>/^Claude Code-credentials-[0-9a-f]{8}$/.test(s)));
+  assert.deepEqual(out.left,[]);
 });

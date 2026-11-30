@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sign in every account /usage reads, one after another, from whichever machine the owner is at.
 
-    python3 usage.py --sign-in HOST [--again] [--add claude:LABEL:EMAIL ...]
+    python3 usage.py --sign-in HOST [--again] [--add claude:EMAIL ...]
 
 HOST is the machine /usage runs on (`local` for this one). The logins are made and kept there; the
 owner never switches terminals. Two halves talk in JSON lines over one ssh connection:
@@ -19,11 +19,11 @@ gives. Each login is made in a fresh folder beside the account's own and kept on
 the declared one (a device code approved in a browser signed in as someone else yields THAT account);
 otherwise it is discarded and the account's previous login stays. A Claude login replaces the
 account's folder in one rename; a Codex login replaces the home's auth.json in one rename. Each
-account's folder holds one login used only by /usage on that machine, and none is ever copied.
+account's folder holds one login used only by /usage on that machine, never carried between machines.
 
-No token, code or link is printed, logged or put in a command line here; the pop-ups show the link
-and the Codex device code, and a Claude code travels only through the pop-up's output, the ssh
-connection and the login's terminal.
+Tokens and returned codes are never printed or logged. Native macOS alert data travels on
+stdin; zenity receives its display text as arguments. A returned Claude code travels only
+through the pop-up's output, the ssh connection and the login's terminal.
 """
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ def codex_device(text):
 # ------------------------------------------------------------------ whose login it is
 
 def same_email(a, b):
-    return isinstance(a, str) and isinstance(b, str) and a.strip().lower() == b.strip().lower() != ""
+    return usage.same_email(a, b)
 
 
 def claude_email(folder):
@@ -106,37 +106,6 @@ def claude_email(folder):
         return account.get("emailAddress") if isinstance(account, dict) else None
     except (OSError, ValueError, AttributeError):
         return None
-
-
-def claude_org(folder):
-    """The organization a Claude Code login belongs to (id, name): one email can hold several, like a
-    personal and a team plan under the same address."""
-    try:
-        account = json.loads((Path(folder) / ".claude.json").read_text()).get("oauthAccount") or {}
-        return (account.get("organizationUuid"), account.get("organizationName")) if isinstance(account, dict) else (None, None)
-    except (OSError, ValueError, AttributeError):
-        return (None, None)
-
-
-def codex_org(home):
-    """The ChatGPT account (workspace) a Codex login belongs to, from its saved account id."""
-    try:
-        tokens = json.loads((Path(home) / "auth.json").read_text()).get("tokens") or {}
-        org = tokens.get("account_id")
-        tokens.clear()
-        return (org, None) if isinstance(org, str) and org else (None, None)
-    except (OSError, ValueError, AttributeError):
-        return (None, None)
-
-
-def same_organization(provider, new, siblings):
-    """(the new login's organization name, the label of a sibling account already in that organization)."""
-    org_of = claude_org if provider == "claude" else codex_org
-    org, name = org_of(new)
-    for other in siblings:
-        if org and org_of(folder_of(other))[0] == org:
-            return name, other["label"]
-    return name, None
 
 
 def codex_email(home):
@@ -176,51 +145,15 @@ def refusal(account):
 # ------------------------------------------------------------------ the declaration
 
 def load(path):
-    if not path.exists():
-        return {"version": 1, "accounts": []}
-    data = json.loads(path.read_text())
-    if not isinstance(data, dict) or not isinstance(data.get("accounts"), list):
-        raise SystemExit(f"ERROR: {path} needs an \"accounts\" list")
-    return data
+    return usage.load_accounts(path)
 
 
 def save(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    handle, temporary = tempfile.mkstemp(prefix=".accounts.", dir=path.parent)
-    try:
-        os.fchmod(handle, 0o600)
-        with os.fdopen(handle, "w") as stream:
-            json.dump(data, stream, indent=1)
-            stream.write("\n")
-        os.replace(temporary, path)
-    finally:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
+    usage.save_json(path, data)
 
 
 def upsert(data, entries, base):
-    """Add accounts, or set the email of ones already declared. A new account gets its own folder
-    under `base`, named after its provider and label."""
-    taken = {str(folder_of(a)) for a in data["accounts"] if folder_of(a)}
-    for entry in entries:
-        provider = str(entry.get("provider") or "").strip().lower()
-        label = " ".join(str(entry.get("label") or "").split())[:60]
-        email = str(entry.get("email") or "").strip()
-        if provider not in ("claude", "codex") or not label or "@" not in email or any(c.isspace() for c in email):
-            raise ValueError(f"an account needs claude or codex, a label and an email (got {provider or '?'} · {label or '?'})")
-        found = next((a for a in data["accounts"] if a.get("provider") == provider
-                      and str(a.get("label", "")).lower() == label.lower()), None)
-        if found:
-            found["email"] = email
-            continue
-        slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "account"
-        name, n = f"{provider}-{slug}", 1
-        while str(usage.expand(f"{base}/{name}")) in taken:
-            n += 1
-            name = f"{provider}-{slug}-{n}"
-        taken.add(str(usage.expand(f"{base}/{name}")))
-        data["accounts"].append({"provider": provider, "label": label, "email": email,
-                                 ("login" if provider == "claude" else "home"): f"{base}/{name}"})
+    usage.update_accounts(data, base, adds=[f"{e.get('provider', '')}:{e.get('email', '')}" for e in entries])
 
 
 # ------------------------------------------------------------------ putting a login in place
@@ -352,9 +285,18 @@ def login_env(provider, folder):
     return env
 
 
-def sign_in(account, inbox, emit, siblings=()):
+def discard_claude_keychain(folder):
+    """Delete only the temporary config folder's keychain entry, never a normal CLI login."""
+    if sys.platform == "darwin" and shutil.which("security"):
+        result = subprocess.run(["security", "delete-generic-password", "-s", usage.keychain_service(folder)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        if result.returncode not in (0, 44):
+            raise usage.Unreadable("could not remove the temporary keychain sign-in")
+
+
+def sign_in(account, inbox, emit):
     """One account's login, start to finish. Returns the `done` event (ok, account or reason)."""
-    provider, label, email = account["provider"], account["label"], account["email"]
+    provider, email = account["provider"], account["email"]
     folder = folder_of(account)
     binary = claude_binary() if provider == "claude" else usage.codex_binary(account)
     if not binary:
@@ -362,6 +304,8 @@ def sign_in(account, inbox, emit, siblings=()):
     folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     new = Path(tempfile.mkdtemp(prefix=f".{folder.name}.signin-", dir=folder.parent))
     terminal = None
+    keychain_login = None
+    keychain_discarded = False
     try:
         if provider == "claude":
             argv = [binary, "auth", "login", "--claudeai", "--email", email]
@@ -373,14 +317,14 @@ def sign_in(account, inbox, emit, siblings=()):
             if not link:
                 return {"ok": False, "reason": "Claude Code printed no sign-in link"}
             terminal.wait_for(lambda t: "paste code" in t.lower(), 3)
-            emit({"event": "prompt", "provider": provider, "label": label, "link": link,
-                  "account": usage.mask_email(email)})
+            emit({"event": "prompt", "provider": provider, "link": link,
+                  "account": email})
         else:
             device = terminal.wait_for(codex_device, LINK_WAIT_S)
             if not device:
                 return {"ok": False, "reason": "Codex printed no sign-in link and code"}
-            emit({"event": "prompt", "provider": provider, "label": label, "link": device[0], "code": device[1],
-                  "account": usage.mask_email(email)})
+            emit({"event": "prompt", "provider": provider, "link": device[0], "code": device[1],
+                  "account": email})
         typed, deadline = False, time.monotonic() + LOGIN_WAIT_S
         while terminal.process.poll() is None:
             if time.monotonic() > deadline:
@@ -390,9 +334,10 @@ def sign_in(account, inbox, emit, siblings=()):
                 message = inbox.get(timeout=0.2)
             except queue.Empty:
                 continue
-            if message is None or message.get("op") == "cancel":
+            if message is None or message.get("op") in ("cancel", "timeout", "error"):
                 terminal.stop()
-                return {"ok": False, "cancelled": True, "reason": "cancelled; the previous login is kept"}
+                why = {"timeout": "pop-up timed out", "error": "pop-up failed"}.get((message or {}).get("op"), "cancelled")
+                return {"ok": False, "reason": why + "; the previous login is kept"}
             if message.get("op") == "code" and provider == "claude":
                 code = str(message.get("code") or "").strip()
                 message.clear()
@@ -410,7 +355,12 @@ def sign_in(account, inbox, emit, siblings=()):
             return {"ok": False, "reason": f"{why}; the previous login is kept"}
         if provider == "claude":
             if not (new / ".credentials.json").is_file():
-                return {"ok": False, "reason": "Claude Code kept this sign-in outside its folder; nothing changed"}
+                try:
+                    keychain_login, kept_in = usage.login_credentials(new)
+                except usage.Unreadable:
+                    return {"ok": False, "reason": "Claude Code kept no readable sign-in; nothing changed"}
+                if kept_in != "keychain" or not keychain_login.get("accessToken"):
+                    return {"ok": False, "reason": "Claude Code kept no readable sign-in; nothing changed"}
             got = claude_email(new)
         else:
             if not (new / "auth.json").is_file():
@@ -419,24 +369,30 @@ def sign_in(account, inbox, emit, siblings=()):
         if not got:
             return {"ok": False, "reason": "the new login names no account, so it was discarded; the previous login is kept"}
         if not same_email(got, email):
-            return {"ok": False, "reason": f"that signed in {usage.mask_email(got)}, not {usage.mask_email(email)}, "
+            return {"ok": False, "reason": f"that signed in {got}, not {email}, "
                                            "so it was discarded; the previous login is kept"}
-        # Two accounts may share an email (a personal and a team plan); a login landing in the same
-        # organization as its sibling means the wrong one was picked in the browser.
-        org_name, twin = same_organization(provider, new, siblings)
-        if twin:
-            return {"ok": False, "reason": f"that signed in to the same organization as '{twin}', so it was discarded; "
-                                           "sign in again and choose the other organization"}
         if provider == "claude":
+            if keychain_login:
+                # A staging folder's keychain name cannot follow a rename. Keep the verified
+                # login in its dedicated file on this host and remove that staging item below.
+                usage.save_json(new / ".credentials.json", {"claudeAiOauth": keychain_login})
+            discard_claude_keychain(new)
+            keychain_discarded = True
             swap_folder(new, folder)
         else:
             swap_codex(new, folder)
-        return {"ok": True, "account": usage.mask_email(got) + (f" · {org_name}" if org_name else "")}
+        return {"ok": True, "account": got}
     finally:
         if terminal:
             terminal.close()
-        if new.exists():
-            shutil.rmtree(new, ignore_errors=True)
+        try:
+            if provider == "claude" and not keychain_discarded:
+                discard_claude_keychain(new)
+        finally:
+            if keychain_login:
+                keychain_login.clear()
+            if new.exists():
+                shutil.rmtree(new, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ there: the machine /usage runs on
@@ -453,8 +409,8 @@ def describe(data):
     out = []
     for index, (account, row) in enumerate(zip(accounts, rows)):
         why = refusal(account)
-        item = {"index": index, "provider": account.get("provider"), "label": account.get("label"),
-                "account": usage.mask_email(account.get("email")), "has_email": bool(account.get("email"))}
+        item = {"index": index, "provider": account.get("provider"), "email": account.get("email"),
+                "account": account.get("email"), "has_email": bool(account.get("email"))}
         if why and account.get("email"):
             item.update(state="refused", reason=why)
         else:
@@ -502,7 +458,11 @@ def serve(argv=None):
         inbox.put(None)
 
     threading.Thread(target=pump, daemon=True).start()
-    data = load(path)
+    try:
+        data = load(path)
+    except ValueError as error:
+        emit({"event": "error", "reason": str(error)})
+        return 1
     emit({"event": "accounts", "file": str(path), "accounts": describe(data)})
     while True:
         message = inbox.get()
@@ -523,9 +483,7 @@ def serve(argv=None):
                 emit({"event": "done", "index": index, "ok": False, "reason": refusal(account) if account else "no such account"})
                 continue
             try:
-                siblings = [a for i, a in enumerate(data["accounts"]) if i != index and a.get("provider") == account.get("provider")
-                            and same_email(a.get("email"), account.get("email"))]
-                result = sign_in(account, inbox, emit, siblings)
+                result = sign_in(account, inbox, emit)
             except Exception as error:  # noqa: BLE001 - one account's fault is that account's line
                 result = {"ok": False, "reason": f"the sign-in failed ({type(error).__name__}); the previous login is kept"}
             emit(dict(result, event="done", index=index))
@@ -536,75 +494,79 @@ def serve(argv=None):
 
 # ------------------------------------------------------------------ here: the owner's screen
 
-MAC_ENTRY = """on run argv
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) default answer (item 3 of argv) buttons {(item 4 of argv), (item 5 of argv)} giving up after (item 6 of argv as integer)
-  if gave up of answer then return "timeout"
-  return (button returned of answer) & linefeed & (text returned of answer)
-end run"""
-MAC_BUTTONS = """on run argv
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons (items 3 thru -1 of argv) giving up after 600
-  if gave up of answer then return "timeout"
-  return button returned of answer
-end run"""
-
-
 class Screen:
-    """Pop-ups on the screen the owner is at. Each pop-up is its own process; the link and the Codex
-    code are shown in it, and a Claude code comes back only on its output."""
+    """Native sign-in windows on the owner's screen; account declarations stay in chat."""
 
     def __init__(self, platform=sys.platform, env=None):
         self.platform = platform
         self.env = dict(os.environ if env is None else env)
-        if platform == "darwin":
-            if not shutil.which("osascript", path=self.env.get("PATH")):
-                raise SystemExit("ERROR: osascript is missing, so no pop-up can be shown here")
-            return
-        if not (self.env.get("DISPLAY") or self.env.get("WAYLAND_DISPLAY")):
-            if Path("/tmp/.X11-unix/X0").exists():
-                self.env["DISPLAY"] = ":0"
-            else:
-                raise SystemExit("ERROR: this machine has no screen for the sign-in pop-ups; run this from the machine you are at")
-        if not shutil.which("zenity", path=self.env.get("PATH")):
-            raise SystemExit("ERROR: the sign-in pop-ups need zenity on this machine (sudo apt install zenity)")
+        tool = "osascript" if platform == "darwin" else "zenity"
+        if not shutil.which(tool, path=self.env.get("PATH")):
+            raise SystemExit(f"ERROR: sign-in pop-ups need {tool} on this machine")
+        if platform != "darwin" and not (self.env.get("DISPLAY") or self.env.get("WAYLAND_DISPLAY")):
+            raise SystemExit("ERROR: run sign-in from the machine with the owner's screen")
 
-    def _start(self, argv):
-        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                env=self.env, text=True, start_new_session=True)
+    def _start(self, argv, content=None):
+        popup = subprocess.Popen(argv, stdin=subprocess.PIPE if content is not None else subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 env=self.env, text=True, start_new_session=True)
+        if content is not None:
+            popup.stdin.write(content)
+            popup.stdin.close()
+        return popup
 
-    def _entry(self, title, text, value, cancel, ok):
-        if self.platform == "darwin":
-            popup = self._start(["osascript", "-e", MAC_ENTRY, title, text, value, cancel, ok, str(POPUP_WAIT_S)])
-            popup.ok_label = ok  # the button that means "use what's typed"; any other button cancels
-            return popup
-        return self._start(["zenity", "--entry", "--title", title, "--text", text, "--entry-text", value,
-                            "--ok-label", ok, "--cancel-label", cancel, "--width", "640",
-                            "--timeout", str(POPUP_WAIT_S)])
+    def _alert(self, title, question, body, fields=(), watching=False):
+        buttons = ([{"id": "done", "label": "Done"}] if not watching else []) + [{"id": "cancel", "label": "Cancel"}]
+        spec = {"title": title, "question": question, "body": body, "links": [], "fields": list(fields),
+                "buttons": buttons, "seconds": POPUP_WAIT_S, "deliberate": False}
+        return self._start(["osascript", str(Path(__file__).with_name("usage-alert.applescript"))], json.dumps(spec))
 
     def device(self, title, account, link, code):
-        text = (f"{title}: open the link below and enter the code {code}\n"
-                f"Sign in there as {account}. This window closes by itself when the sign-in is done.")
-        return self._entry(title, text, link, "Cancel", "Hide")
+        question = f"Sign in as {account}"
+        body = f"{link}\n\nDevice code: {code}\n\nThis window closes when sign-in finishes."
+        if self.platform == "darwin":
+            return self._alert(title, question, body, watching=True)
+        import html
+        text = f'{html.escape(question)}\n<a href="{html.escape(link, quote=True)}">Open sign-in</a>\nDevice code: {html.escape(code)}\nThis window closes when sign-in finishes.'
+        popup = self._start(["zenity", "--info", "--title", title, "--text", text, "--ok-label", "Cancel",
+                             "--timeout", str(POPUP_WAIT_S), "--width", "640"])
+        popup.watching = True
+        return popup
 
     def code(self, title, account, link):
-        text = (f"{title}: open the link below (it is selected, to copy), sign in as {account} and approve,\n"
-                "then paste the code it shows here, in place of the link.")
-        return self._entry(title, text, link, "Cancel", "Sign in")
+        question = f"Sign in as {account}"
+        body = f"{link}\n\nOpen the link, approve, then paste the returned code below."
+        if self.platform == "darwin":
+            return self._alert(title, question, body, fields=[{"label": "Sign-in code", "value": ""}])
+        import html
+        text = f'{html.escape(question)}\n<a href="{html.escape(link, quote=True)}">Open sign-in</a>\nSign-in code (paste below):'
+        return self._start(["zenity", "--entry", "--title", title, "--text", text, "--entry-text", "",
+                            "--ok-label", "Done", "--cancel-label", "Cancel", "--width", "640", "--timeout", str(POPUP_WAIT_S)])
 
     def outcome(self, popup):
-        """What the owner did: ("cancel",), ("hide",) or ("text", words)."""
         out = popup.stdout.read() if popup.stdout else ""
         popup.wait()
         if self.platform == "darwin":
-            button, _, words = out.partition("\n")
-            button = button.strip()
-            if button == "Hide":
-                return ("hide",)
-            if button and button == getattr(popup, "ok_label", None):
-                return ("text", words.strip())
+            if popup.returncode != 0:
+                return ("error",)
+            try:
+                reply = json.loads(out)
+                if reply.get("status") == "timeout":
+                    return ("timeout",)
+                if (reply.get("status") == "accepted" and reply.get("choice") == "done"
+                        and isinstance(reply.get("values"), list) and len(reply["values"]) == 1
+                        and isinstance(reply["values"][0], str)):
+                    return ("text", reply["values"][0].strip())
+                return ("cancel",) if reply.get("status") == "cancel" else ("error",)
+            except (ValueError, AttributeError):
+                return ("error",)
+        if popup.returncode == 5:
+            return ("timeout",)
+        if popup.returncode == 0 and getattr(popup, "watching", False):
             return ("cancel",)
         if popup.returncode == 0:
             return ("text", out.strip())
-        return ("cancel",)
+        return ("cancel",) if popup.returncode == 1 else ("error",)
 
     @staticmethod
     def close(popup):
@@ -617,50 +579,13 @@ class Screen:
                 popup.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 popup.kill()
-
-    def ask(self, title, text, value=""):
-        popup = self._entry(title, text, value, "Back", "Next")
-        kind = self.outcome(popup)
-        return kind[1] if kind[0] == "text" and kind[1] else None
-
-    def account(self, count=0):
-        """One more account to add; None when the owner is done. Back on a later question returns to the
-        first one instead of ending, so no single button throws the run away."""
-        title = "Accounts for /usage"
-        if self.platform == "darwin":
-            while True:
-                popup = self._start(["osascript", "-e", MAC_BUTTONS, title,
-                                     f"Add an account for /usage to read ({count} added so far), or Done when all are added.", "Done", "Codex", "Claude"])
-                provider = (popup.communicate()[0] or "").strip().lower()
-                if provider == "timeout":
-                    self.info(title, "This box waited 10 minutes with no answer, so adding accounts stopped. Ask again whenever you're ready.")
-                    return None
-                if provider not in ("claude", "codex"):
-                    return None
-                label = self.ask(title, f"A short name for this {provider.capitalize()} account. Two accounts on one email need different names.",
-                                 f"{provider}-{count + 1}")
-                if not label:
-                    continue
-                email = self.ask(title, f"The email {provider.capitalize()} · {label} signs in with")
-                if email:
-                    return {"provider": provider, "label": label, "email": email}
-        popup = self._start(["zenity", "--forms", "--title", title,
-                             "--text", "Add an account for /usage to read: its service, a short label and its email.\nDone when all are added.",
-                             "--add-combo", "Service", "--combo-values", "Claude|Codex", "--add-entry", "Label",
-                             "--add-entry", "Email", "--separator", "\t", "--ok-label", "Add", "--cancel-label", "Done"])
-        out = popup.communicate()[0] or ""
-        if popup.returncode != 0:
-            return None
-        fields = out.rstrip("\n").split("\t")
-        if len(fields) != 3:
-            return None
-        return {"provider": fields[0].strip().lower(), "label": fields[1].strip(), "email": fields[2].strip()}
+                popup.wait()
 
     def info(self, title, text):
         if self.platform == "darwin":
-            self._start(["osascript", "-e", MAC_BUTTONS, title, text, "OK"])
+            self._alert(title, text, "")
         else:
-            self._start(["zenity", "--info", "--title", title, "--text", text, "--no-wrap", "--no-markup"])
+            self._start(["zenity", "--info", "--title", title, "--text", text, "--no-markup", "--timeout", str(POPUP_WAIT_S)])
 
 
 BOOT = ("import sys,json,types\n"
@@ -676,12 +601,6 @@ def remote_command(host, accounts=None):
         return [sys.executable, "-c", BOOT, "serve", *extra]
     words = " ".join(shlex.quote(w) for w in ["python3", "-c", BOOT, "serve", *extra])
     return ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", host, words]
-
-
-def parse_add(value):
-    provider, _, rest = value.partition(":")
-    label, _, email = rest.rpartition(":")
-    return {"provider": provider.strip().lower(), "label": label.strip(), "email": email.strip()}
 
 
 def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line: print(line, flush=True)):
@@ -723,38 +642,18 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
                 return event
 
     def name(item):
-        return f"{'Claude' if item['provider'] == 'claude' else 'Codex'} · {item['label']}"
+        return f"{'Claude' if item['provider'] == 'claude' else 'Codex'} · {item['email']}"
 
     try:
         send(bundle)
         listed = expect("accounts")
         if adds:
-            send({"op": "declare", "accounts": [parse_add(a) for a in adds]})
+            send({"op": "declare", "accounts": [usage.parse_account(a) for a in adds]})
             listed = expect("accounts")
         if not listed["accounts"]:
-            say(f"No accounts are declared in {listed['file']}; asking for them on your screen.")
-            added = []
-            while True:
-                entry = screen.account(len(added))
-                if not entry:
-                    break
-                added.append(entry)
-            if not added:
-                say("No account was added; nothing to sign in.")
-                screen.info("Accounts for /usage", "No account was added, so nothing was signed in. Ask again whenever you're ready.")
-                return 1
-            send({"op": "declare", "accounts": added})
-            listed = expect("accounts")
-        missing = [a for a in listed["accounts"] if not a["has_email"]]
-        if missing:
-            found = []
-            for item in missing:
-                email = screen.ask(f"{name(item)}", f"The email {name(item)} signs in with (its login is checked against it)")
-                if email:
-                    found.append({"provider": item["provider"], "label": item["label"], "email": email})
-            if found:
-                send({"op": "declare", "accounts": found})
-                listed = expect("accounts")
+            say(f"No accounts declared in {listed['file']}. Ask the owner in chat for each provider's emails, then use --add PROVIDER:EMAIL.")
+            send({"op": "bye"})
+            return 1
         results = []
         for item in listed["accounts"]:
             if item["state"] == "refused" or not item["has_email"]:
@@ -780,8 +679,9 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
                         if shown is not popup:
                             continue
                         popup = None
-                        if what[0] == "cancel":
-                            send({"op": "cancel"})
+                        if what[0] in ("cancel", "timeout", "error"):
+                            say(f"{name(item)}: pop-up {what[0]}")
+                            send({"op": what[0]})
                         elif what[0] == "text" and item["provider"] == "claude":
                             if not what[1] or what[1].startswith("http"):
                                 popup = screen.code(name(item), item["account"], prompt["link"])
