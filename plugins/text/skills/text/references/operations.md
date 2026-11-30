@@ -220,9 +220,41 @@ owner's resolved identities. `noticeChat`, a private group, receives the engine'
 the notification destination; `mode:"single"` and `agentTag` select one-number marking.
 `account` defaults to main. `linkedVia` and `proxyReceivers` select SSH delegation;
 `pairCodeVia` selects a linked sender for owner-only pairing-code notifications.
-`defaultSend:"allow"` lets agents send where asked unless a chat saves its own choice; a draft-mode chat still holds every reply. `confirmRuleChanges:false` applies every rule change at once and tells the owner afterwards; setup recommends keeping the confirm, which chats holding only the owner's numbers skip anyway. `linger` saves the Linux logout choice. `askScript` is normally discovered by setup.
+`defaultSend:"allow"` lets agents send where asked unless a chat saves its own choice; a draft-mode chat still holds every reply. `confirmRuleChanges:false` applies rule changes at once and tells the owner afterwards, except shared helpIntro changes still need approval; setup recommends keeping the confirm, which chats holding only the owner's numbers skip anyway. `timerNoticeMinutes` is a nonnegative whole number, default 60; it controls how far ahead an expiresAt notice appears (0 gives only the ended notice). Timer notices always use noticeChat, else ownerChat. `linger` saves the Linux logout choice. `askScript` is normally discovered by setup.
 `deliveryConcurrency`/`deliveryCapacity` bound agent work; `sendTimeoutMs` is 1–60000
 (default 30000). Rules and permissions live in the separate rule bundle.
+
+Keep notices in the devdroid group by default; the owner may choose a separate
+notice-only group as `noticeChat`. Project group creation leaves that choice alone.
+`group-create` proposes a name through the existing approval path before creating
+anything. The owner can swipe-reply `confirm`, `confirm NAME` to change the name,
+or `direct` (also `discard`) to keep using their direct chat. At the screen, Change
+name moves the name question to WhatsApp. The new group includes `ownerChat` and
+listens to the requesting agent unless `listen:false` was supplied.
+
+For lasting projects, send `{"cmd":"group-create","project":"/absolute/project/folder","subject":"Project name","target":TARGET}`.
+Use the same stable project key each time: the rule bundle's `projects` map saves
+the owner's group or direct choice and reuses it across restarts and synchronized
+machines. The result is initially held with a proposalId; after approval a repeated
+request returns the saved chat. A request without `project` still needs approval,
+but does not save a project choice. For a short-lived agent use
+`{"cmd":"group-create","temporary":true}`: it returns `ownerChat` directly without
+creating a group or asking. A failed or interrupted group creation needs inspection;
+repeated requests retain its proposal and any known group receipt, including when
+rule synchronization fails after creation, and never create a duplicate automatically.
+The owner can swipe-reply `direct` or `discard` to a failed or interrupted proposal
+to save the direct-chat choice. While creation is still in flight, wait for its receipt.
+
+To recover a creation, inspect the group listing (`index`/`find`) and membership
+(`members`) first. Record `{"cmd":"group-resolve","id":"PROPOSAL_ID","outcome":"created","chat":"FOUND@g.us","evidence":"what was inspected"}`
+to attach the existing owner-only group, or `outcome:"not-created"` with evidence of
+non-creation to reopen the original proposal. Evidence must contain at least eight
+characters. Resolution creates nothing: the owner must then swipe-reply `confirm`
+to complete setup (reusing the recovered group), or `direct`. A known group receipt
+cannot be changed to not-created or replaced by another chat. Recovery refuses the
+notice chat, a chat with an existing rule, a different project's group, and any
+pending rule transaction. If only rule synchronization failed, fix that
+conflict and confirm the same proposal again; its saved group is reused.
 
 Read saved config, rules and permissions first. Ask only missing choices, one at a time,
 with a recommendation: number arrangement; where to reach the owner; chats/triggers;
@@ -275,7 +307,17 @@ Offer /usage and /list during setup. They are ordinary script commands: the chat
 ~~~
 
 `RUNTIME` is the absolute installed copy (`~/.devdroid/text/runtime`) and `NODE` the absolute
-node path on that host. /list answers with the running agents. /usage needs Python 3.9+
+node path on that host. /list answers with a WhatsApp monospace table: MACHINE (when
+more than one machine is configured), AGENT, HARNESS (Claude or Codex), STATE. Busy
+agents come first, then recent activity. Sub-agents named parent/part fold into
+parent (+count); /list --all expands them. Display names longer than 30 characters
+are shortened with …; full handles appear beneath the table for copying. Ambiguous
+handles also identify their machine and harness and say to swipe-reply instead.
+Routing still takes the full @name. /list MACHINE, /list claude,
+/list codex and /list STATE filter the roster, and filters can be combined.
+/list --help explains the options. Unreachable machines remain named. The same
+options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"mac codex --all"}`.
+/usage needs Python 3.9+
 with Pillow for its picture. Readings spend no tokens. The machine’s normal Claude or Codex
 login can show only its current account, so /usage uses one dedicated login per declared
 provider/email on the always-on WhatsApp home. Ask which host that is; default to the user’s

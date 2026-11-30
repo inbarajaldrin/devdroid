@@ -10,20 +10,20 @@ const { identity } = require('../engine/lib/identity.cjs');
 function parse(argv, env = process.env) {
   const cmd = argv[0];
   const flags = {}, positional = [];
-  const booleans = new Set(['--plain', '--confirmed', '--relay', '--ptt','--stdin']);
+  const booleans = new Set(['--plain', '--confirmed', '--relay', '--ptt','--stdin','--all','--help']);
   const values = new Set(['--account', '--via', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--image', '--video', '--gif', '--sticker', '--file', '--audio', '--delivery-id', '--header', '--header-text']);
   for (let i = 1; i < argv.length; i++) {
     const value = argv[i];
     if (booleans.has(value)) { insist(!flags[value], 'DUPLICATE_OPTION', value); flags[value] = true; }
     else if (values.has(value)) {
       insist(argv[i + 1] && !argv[i + 1].startsWith('--') && !flags[value], 'OPTION_VALUE', `${value} requires one value`); flags[value] = argv[++i];
-    } else { insist(!value.startsWith('--'), 'UNKNOWN_OPTION', value); positional.push(value); }
+    } else { insist(cmd === 'agents' || !value.startsWith('--'), 'UNKNOWN_OPTION', value); positional.push(value); }
   }
   const mediaOptions = ['--image', '--video', '--gif', '--sticker', '--file', '--audio'];
   const options = {
     send: ['--via', '--plain', '--confirmed', '--reply-to', '--as', '--uuid', '--agent', '--target-host', '--ptt', '--header', '--header-text', ...mediaOptions],
     respond: ['--delivery-id', '--stdin', '--ptt', ...mediaOptions], request: ['--via', '--relay'],
-    find: ['--via'], members: ['--via'], resolve: ['--via'], ping: ['--via'], status: ['--via'], index: ['--via'], roster: ['--via'], agents: [], unsend: ['--via', '--confirmed'], 'rules-get': [],
+    find: ['--via'], members: ['--via'], resolve: ['--via'], ping: ['--via'], status: ['--via'], index: ['--via'], roster: ['--via'], agents: ['--all','--help'], unsend: ['--via', '--confirmed'], 'rules-get': [],
   };
   insist(options[cmd], 'CLI_COMMAND', 'Use send, unsend, respond, find, resolve, members, ping, agents, rules-get or request');
   for (const flag of Object.keys(flags)) insist(flag === '--account' || options[cmd].includes(flag), 'OPTION_NOT_APPLICABLE', `${flag} does not apply to ${cmd}`);
@@ -51,10 +51,11 @@ function parse(argv, env = process.env) {
   const payload = cmd === 'send' ? { cmd, chat: positional[0], message: positional[1] || '', style: flags['--plain'] ? 'plain' : undefined, confirmed: !!flags['--confirmed'], replyTo: flags['--reply-to'], target, name: flags['--as'] || (target && identity(target, env)), media, ...(header ? { header } : {}) }
     : cmd === 'respond' ? { cmd, deliveryId: flags['--delivery-id'], message: positional[0] || '', media, ...(id ? {receipt:agent === 'codex' ? {threadId:id} : {sessionId:id}} : {}) }
     : cmd === 'unsend' ? { cmd, chat: positional[0], id: positional[1], confirmed: !!flags['--confirmed'] }
+    : cmd === 'agents' ? {cmd, filter: [...positional,...(flags['--all']?['--all']:[]),...(flags['--help']?['--help']:[])].join(' ')}
     : cmd === 'find' ? { cmd, query: positional[0] || '' }
     : cmd === 'members' || cmd === 'resolve' ? { cmd, chat: positional[0] }
     : { cmd };
-  insist(positional.length <= (['send', 'unsend'].includes(cmd) ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
+  insist(cmd === 'agents' || positional.length <= (['send', 'unsend'].includes(cmd) ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
   const account = flags['--account'] || env.TEXT_ACCOUNT || 'main'; accountDirectory('/unused', account);
   insist(!flags['--stdin'] || positional.length===0,'EXTRA_ARGUMENT','--stdin reads the entire response from standard input');
   return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], caller: target && { target, name: identity(target, env) } };

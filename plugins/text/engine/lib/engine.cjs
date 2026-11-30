@@ -29,6 +29,7 @@ function describeRuleChanges(changes,permissions,names,speakers={}){
   for(const {before,after} of changes){
     const name=(after||before).label||'This chat',rule=after||before;
     if(!before){lines.push(`Connect ${name}: ${wake(rule)} goes to ${agent(rule.target)}${rule.answerMode?`, in ${rule.answerMode} mode`:''}${rule.aiName?`; the AI there is called "${rule.aiName}"`:''}.`);
+      if(rule.helpIntro)lines.push(`${name}: /help starts with "${rule.helpIntro.trim()}".`);
       for(const [word,target] of Object.entries(rule.named||{}))lines.push(`@${word} in ${name} goes to ${agent(target)}.`);
       if(rule.allow?.length)lines.push(`${name}: ${rule.allow.length} other address${rule.allow.length===1?'':'es'} can wake it.`);continue;}
     if(!after){lines.push(`Disconnect ${name}.`);continue;}
@@ -82,13 +83,14 @@ class Engine {
     // Another account's engine on this machine, reached through its socket.
     this.reachAccount = reachAccount || ((account, req) => require('./client.cjs').request(path.join(this.accountDirectory(account), 'engine.sock'), req));
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
+    insist(config.timerNoticeMinutes === undefined || Number.isInteger(config.timerNoticeMinutes) && config.timerNoticeMinutes >= 0, 'INVALID_CONFIG', 'timerNoticeMinutes must be a nonnegative whole number');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
     for (const key of ['inbound','sent','deliveries','drafts','homes','hints']) insist(this.state[key] && typeof this.state[key] === 'object', 'INVALID_STATE', key);
     this.state.firstSeenAt ||= Math.floor(now() / 1000);
     this.state.lastHandledTs ||= this.state.firstSeenAt;
     this.catchupCutoff = this.state.lastHandledTs;
-    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords']) this.state[key] ||= {};
+    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords','timers']) this.state[key] ||= {};
     this.recovery = Object.fromEntries(['sent','deliveries','failures'].map(key => [key,new Set(Object.keys(this.state[key]))]));
     this.intakeDirectory=path.join(path.dirname(stateFile),'intake');
     fs.mkdirSync(this.intakeDirectory,{recursive:true,mode:0o700});
@@ -97,6 +99,7 @@ class Engine {
     this.failureContext = new AsyncLocalStorage();
     this.inputContext = new AsyncLocalStorage();
     this.pendingPosts=new Map();
+    this.pendingGroups=new Set();
     this.targets = new Map();
     const peers = [...new Set([...(config.machines || []), ...(config.proxyReceivers || []), config.linkedVia].filter(h => h && h !== config.host))];
     this.#relay = new Relay({ host: config.host, peers, now, keyFor: async host => {
@@ -141,6 +144,7 @@ class Engine {
   save() {
     const held = [...Object.values(this.state.failures || {}),...Object.values(this.state.drafts || {})].filter(v => !terminal(v));
     const pins = new Set(held.filter(v => v.chat && v.replyTo).map(v => v.chat+':'+v.replyTo));
+    for (const timer of Object.values(this.state.timers || {})) for (const field of ['warningId','endedId']) if (timer[field]) pins.add((this.state.sent[timer[field]]?.chat || timer[field+'Chat'] || this.noticeChat())+':'+timer[field]);
     for (const field of ['origins', 'transactions', 'aliases', 'approvedWords']) {
       const keys = Object.keys(this.state[field] || {});
       if (keys.length > 600) for (const key of keys.filter(k=>!this.state.proposals?.[k]?.pending?.length).slice(0, keys.length - 500)) delete this.state[field][key];
@@ -308,7 +312,7 @@ class Engine {
         }
         insist(false, 'UNTRUSTED_RELAY', 'Unknown relay operation'); break;
       }
-      case 'agents': { const hosts=this.agentHosts(),list=await this.agentList(true); return { ok: true, ...list, text: agents.listText(list,hosts) }; }
+      case 'agents': { const hosts=this.agentHosts(),query=req.filter || req.args || ''; if(String(query).split(/\s+/).includes('--help'))return {ok:true,text:agents.listHelp}; const list=await this.agentList(true); return { ok: true, ...list, text: agents.listText(list,hosts,query) }; }
       case 'ping': case 'status': return { ok: true, ...(await this.wa.status()), host: this.config.host, pending: this.retryQueue.count(), held: Object.values(this.state.failures).filter(f => !terminal(f)).length };
       case 'index': return { ok: true, matches: await this.wa.find('') };
       case 'roster': return { ok: true, agents: this.state.origins };
@@ -348,21 +352,9 @@ class Engine {
         return { ok: true, ...(await this.wa.addToGroup(req.chat, req.participant)) };
       }
       case 'group-create': {
-        insist(typeof req.subject === 'string' && req.subject.trim(), 'INVALID_REQUEST', 'Name the new group');
-        insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
-        // A new group starts with the account the owner reads (ownerChat), so an agent never posts into a group
-        // that holds only its own number. The transport drops the sending account itself from the list.
-        const group = await this.wa.createGroup(req.subject.trim(), [this.config.ownerChat]);
-        // The new group holds only the owner and this engine, so the agent that made it becomes its listener with
-        // no confirm: a plain message reaches it, and a reply reaches whichever agent wrote the message replied to.
-        if (!targetOK(req.target) || req.listen === false) return { ok: true, group };
-        const before = this.rules();
-        if (before.rules.some(r => r.chat === group.id)) return { ok: true, group };
-        const bundle = validate({ ...before, rules: [...before.rules, { chat: group.id, label: group.name || req.subject.trim(), private: true, triggers: { ownerEvery: true }, target: req.target }] });
-        const id = randomUUID(), proposal = this.state.proposals[id] = { id, type: 'rules', data: { bundle, base: digest(before) }, status: 'held', ts: this.now() }; this.save();
-        await this.applyRules(proposal, 'new-own-group');
-        return { ok: true, group, listener: req.target };
+        return this.config.linkedVia ? this.forward(this.config.linkedVia,req) : this.requestGroup(req);
       }
+      case 'group-resolve': return this.config.linkedVia ? this.forward(this.config.linkedVia,req) : this.resolveGroup(req);
       case 'resolve': return { ok: true, chat: await this.wa.resolve(req.chat) };
       case 'aliases': return { ok: true, aliases: this.wa.aliases ? await this.wa.aliases(req.chat) : [req.chat] };
       case 'members': return { ok: true, ...(await this.wa.members(await this.wa.resolve(req.chat))) };
@@ -401,10 +393,18 @@ class Engine {
         return {ok:items.every(f => f.notice === 'sent'),reported:items.filter(f => f.notice === 'sent').length};
       }
       case 'rules-set': {
-        const bundle = validate(req.bundle);
+        validate(req.bundle);
+        const requestDigest=digest(req.bundle), pending=Object.values(this.state.proposals).find(p=>p.type==='rules' && p.status==='held' && p.data.requestDigest===requestDigest);
+        if(pending)return {ok:true,held:true,proposalId:pending.id};
+        const before = this.rules();
+        const bundle = validate({...req.bundle, rules: req.bundle?.rules?.map(r => {
+          const previous = before.rules.find(old => old.chat === r.chat);
+          if(r.expiresAt && r.expiresAt===previous?.expiresAt && r.timerDurationMs===undefined && previous.timerDurationMs)return {...r,timerDurationMs:previous.timerDurationMs};
+          return r.expiresAt && r.expiresAt !== previous?.expiresAt && r.timerDurationMs === undefined && Date.parse(r.expiresAt) > this.now()
+            ? {...r, timerDurationMs: Date.parse(r.expiresAt) - this.now()} : r;
+        })});
         if (digest(bundle) === digest(this.rules())) return { ok: true, unchanged: true };
         const existing=Object.values(this.state.proposals).find(p=>p.type==='rules'&&p.status==='held'&&digest(p.data.bundle)===digest(bundle));if(existing)return {ok:true,held:true,proposalId:existing.id};
-        const before = this.rules();
         const chats = [...new Set([...before.rules, ...bundle.rules].map(r => r.chat))];
         const changes = chats.map(chat => ({ chat, before: before.rules.find(r => r.chat === chat) || null, after: bundle.rules.find(r => r.chat === chat) || null })).filter(change => digest(change.before) !== digest(change.after));
         // Setup asks what the AI is called in every chat with other people; a rule saved without it would show the general prefix there.
@@ -415,13 +415,16 @@ class Engine {
           return t.kind==='home'?`${name} has other people in it. Its agent is a fresh agent with ${level||'access set by its saved choice'}.`:`${name} has other people in it, and it goes to your existing session, which can have full access and holds your private work. A fresh agent with its own role keeps that work out of reach.`;
         }).map(line=>'\n\n'+line).join('');
         const names=await this.agentNames(changes),speakers={before:before.speakers,after:bundle.speakers};
-        if(this.config.confirmRuleChanges===false || digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes)){
-          const id=randomUUID(),proposal=this.state.proposals[id]={id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};this.save();
+        const projectsChanged = digest(before.projects) !== digest(bundle.projects);
+        const introChanged = changes.some(c=>c.after && !ownerOnly(c.after,{chat:c.chat},this.config) && c.before?.helpIntro!==c.after.helpIntro);
+        const projectPreview = projectsChanged ? '\nProject chat choices change from '+JSON.stringify(before.projects || {})+' to '+JSON.stringify(bundle.projects || {})+'.' : '';
+        if(!introChanged && (this.config.confirmRuleChanges===false || !projectsChanged && digest(before.permissions)===digest(bundle.permissions)&&digest(before.speakers)===digest(bundle.speakers)&&await this.onlyOwnerChats(changes))){
+          const id=randomUUID(),proposal=this.state.proposals[id]={id,type:'rules',data:{bundle,base:digest(before),requestDigest},status:'held',ts:this.now()};this.save();
           await this.applyRules(proposal,'saved-owner-choice');
-          await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk);
+          await this.post(this.noticeChat(),this.config.aiPrefix+'Changed: '+describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk+projectPreview);
           return {ok:true,applied:true,proposalId:id};
         }
-        return this.propose('rules', { bundle, base: digest(before) }, describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk, 'confirm');
+        return this.propose('rules', { bundle, base: digest(before), requestDigest }, describeRuleChanges(changes,{before:before.permissions,after:bundle.permissions},names,speakers)+risk+projectPreview, 'confirm');
       }
       case 'announce': {
         const rule = this.rules().rules.find(r => r.chat === req.chat);
@@ -731,6 +734,8 @@ class Engine {
     }
     insist(op.kind === 'post', 'INVALID_HELD_MESSAGE', 'Unknown held operation');
     const [chat,,,,,,id] = op.args;
+    const timer = this.state.timers[op.args[7]];
+    if (timer && (timer.renewed || this.rules().rules.find(r=>r.chat===timer.chat)?.expiresAt!==timer.expiresAt || id === timer.warningId && this.now() >= Date.parse(timer.expiresAt))) return {ok:true,ignored:'obsolete-timer-notice'};
     insist(chat===this.config.ownerChat || digest(this.rules().rules.find(r => r.chat === chat)) === digest(op.rule), 'RULE_CHANGED', 'Review the changed rule before sending this held message');
     if (this.state.sent[id]?.status === 'sent') return { ok: true, id };
     // Explicit owner release reuses the original WhatsApp ID, including after a lost acknowledgement.
@@ -758,11 +763,95 @@ class Engine {
     }
     this.save();if(f.status==='sent')fs.rmSync(f.file,{force:true}); return {ok:true,held:f.status === 'held'};
   }
+  async requestGroup(req) {
+    insist(req.temporary === undefined || typeof req.temporary === 'boolean', 'INVALID_REQUEST', 'temporary is a yes/no choice');
+    if (req.temporary) return {ok:true,mode:'direct',chat:this.config.ownerChat};
+    insist(req.project === undefined || typeof req.project === 'string' && req.project.trim() === req.project && /^[^\r\n`\0]{1,512}$/.test(req.project), 'INVALID_REQUEST', 'project is a stable project key on one line, such as its absolute folder');
+    const projects=this.rules().projects || {}, saved = req.project && Object.hasOwn(projects,req.project) && projects[req.project];
+    if (saved) return {ok:true,...saved,...(saved.mode==='direct'?{chat:this.config.ownerChat}:{group:{id:saved.chat,name:saved.subject}}),saved:true};
+    insist(typeof req.subject === 'string' && /^[^\r\n`]{1,100}$/.test(req.subject.trim()), 'INVALID_REQUEST', 'Propose a group name on one line, up to 100 characters');
+    insist(req.target === undefined || targetOK(req.target), 'INVALID_TARGET', 'A group listener needs an exact target');
+    if(req.target && req.listen!==false)validate({version:1,rules:[{chat:'new-group@g.us',private:true,target:req.target}]});
+    insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
+    const data = {subject:req.subject.trim(),project:req.project,target:req.target,listen:req.listen};
+    const existing = Object.values(this.state.proposals).find(p=>(p.type==='group' || p.groupRequest) && (req.project ? (p.groupRequest || p.data).project===req.project : digest(p.groupRequest || p.data)===digest(data)) && p.status!=='sent' && p.status!=='discarded');
+    if (existing) return {ok:true,held:true,proposalId:existing.id,status:existing.status,...(existing.group?{group:existing.group}:{}),...(['creating','failed'].includes(existing.status)?{next:'Inspect groups, then group-resolve with created or not-created evidence; or the owner can swipe-reply direct.'}:{})};
+    return this.propose('group',data,'Use a group for '+(req.project || 'this project')+'? Proposed name: '+data.subject+'.\nSwipe-reply confirm to create it, confirm NAME to choose another name, or direct to keep the direct chat. The project choice is saved.','confirm');
+  }
+  async groupControl(m) {
+    if (!isOwner(m,this.config) || !this.ownerSpace(m.chat)) return null;
+    const sent = this.state.sent[m.quotedId], proposal = this.state.proposals[sent?.approvalId];
+    if (sent?.chat !== m.chat || !(proposal?.type === 'group' || proposal?.groupRequest && proposal.status==='held')) return null;
+    const match = /^(confirm|direct|discard)(?:\s+(.+))?$/i.exec(String(m.text || '').trim());
+    if (!match) return null;
+    insist(!match[2] || match[2]===proposal.id || match[1].toLowerCase()==='confirm','INVALID_REQUEST','Choose direct, or confirm NAME');
+    return this.settleGroup(proposal,match[1].toLowerCase(),m.id,match[2]===proposal.id?undefined:match[2]);
+  }
+  async settleGroup(proposal, verb, approvalId, subject) {
+    insist(['held','failed','creating'].includes(proposal.status), 'GROUP_ALREADY_RESOLVED', 'This group choice is already resolved');
+    insist(!this.pendingGroups.has(proposal.id),'GROUP_CREATION_PENDING','The original group creation is still in flight; wait for its receipt before resolving it');
+    insist(proposal.status==='held' || ['direct','discard'].includes(verb),'INSPECTION_REQUIRED','Inspect the original creation with group-resolve before trying again, or choose direct');
+    if (verb === 'rename-group') {
+      await this.post(this.noticeChat(),this.config.aiPrefix+'Proposed group name: '+proposal.data.subject+'. Swipe-reply confirm NAME to create it with your chosen name, or direct.',null,null,null,null,null,proposal.id);
+      return {ok:true,held:true,proposalId:proposal.id};
+    }
+    insist(['confirm','direct','discard'].includes(verb),'CONFIRM_REQUIRED','Choose confirm or direct for this project');
+    insist(!this.state.prepared,'RULE_CONFLICT','A rule change must finish before choosing a project chat');
+    const data=proposal.groupRequest || proposal.data;
+    proposal.groupRequest=data;
+    insist(!data.project || !Object.hasOwn(this.rules().projects || {},data.project),'RULE_CONFLICT','This project already has a saved chat choice');
+    if (subject !== undefined) {
+      insist(/^[^\r\n`]{1,100}$/.test(subject.trim()),'INVALID_REQUEST','Choose a group name on one line, up to 100 characters');
+      data.subject=subject.trim();
+    }
+    let group=verb==='confirm'?proposal.group:null;
+    if (verb==='confirm' && !group) {
+      // Creation has no idempotency key. Persist the attempt before I/O so a lost receipt never creates a second group.
+      proposal.status='creating';this.save();
+      this.pendingGroups.add(proposal.id);
+      try { group=await this.wa.createGroup(data.subject,[this.config.ownerChat]);proposal.group=group;proposal.status='held';this.save(); }
+      catch(e){proposal.status='failed';proposal.error={code:e.code || 'GROUP_CREATION_UNCERTAIN',message:e.message};this.save();throw e;}
+      finally{this.pendingGroups.delete(proposal.id);}
+    }
+    const before=this.rules(), bundle={...before,rules:[...before.rules]};
+    if (group && data.listen!==false && data.target && !bundle.rules.some(r=>r.chat===group.id)) bundle.rules.push({chat:group.id,label:group.name || data.subject,private:true,triggers:{ownerEvery:true},target:data.target});
+    const choice=group?{mode:'group',chat:group.id,subject:group.name || data.subject}:{mode:'direct'};
+    if(data.project)bundle.projects={...bundle.projects,[data.project]:choice};
+    validate(bundle);
+    proposal.type='rules';proposal.data={bundle,base:digest(before)};this.save();
+    await this.applyRules(proposal,approvalId,group?'Project group ready: '+choice.subject+'.':'This project will use the direct chat.');
+    return {ok:true,...choice,...(group?{group,...(data.target && data.listen!==false?{listener:data.target}:{})}:{chat:this.config.ownerChat})};
+  }
+  async resolveGroup(req) {
+    const proposal=this.state.proposals[req.id];
+    insist(proposal && (proposal.type==='group' || proposal.groupRequest) && ['failed','creating','held'].includes(proposal.status),'INSPECTION_REQUIRED','Name an unresolved group proposal');
+    insist(!this.pendingGroups.has(proposal.id),'GROUP_CREATION_PENDING','The original group creation is still in flight');
+    insist(!this.state.prepared,'RULE_CONFLICT','Finish the current rule change before resolving a group');
+    insist(['created','not-created'].includes(req.outcome) && typeof req.evidence==='string' && req.evidence.trim().length>=8,'INSPECTION_REQUIRED','Record created or not-created with observed evidence; this does not create a group');
+    if(req.outcome==='created') {
+      insist(/@g\.us$/.test(req.chat || ''),'INVALID_REQUEST','Name the exact group found during inspection');
+      insist(!proposal.group || proposal.group.id===req.chat,'INSPECTION_REQUIRED','The original group receipt cannot be replaced; confirm that proposal again after fixing the rule conflict');
+      const members=await this.wa.members(req.chat), mine=new Set([this.config.ownerChat,...this.config.owners || [],...this.config.linkedJids || []].map(bare));
+      insist(!this.pendingGroups.has(proposal.id),'GROUP_CREATION_PENDING','A creation started during inspection; wait for its receipt');
+      insist(!this.state.prepared && ['failed','creating','held'].includes(proposal.status),'RULE_CONFLICT','A rule change started during group inspection; finish it first');
+      insist(!proposal.group || proposal.group.id===req.chat,'INSPECTION_REQUIRED','The original group receipt cannot be replaced');
+      const bundle=this.rules(), project=(proposal.groupRequest || proposal.data).project;
+      insist(req.chat!==this.config.ownerChat && req.chat!==this.config.noticeChat && !bundle.rules.some(r=>r.chat===req.chat) && !Object.entries(bundle.projects || {}).some(([key,choice])=>key!==project && choice.mode==='group' && choice.chat===req.chat),'GROUP_IN_USE','Recover an unused project group, separate from notices and existing chat rules or project choices');
+      const owner=new Set([this.config.ownerChat,...this.config.owners || []].map(bare));
+      insist(members.participants?.some(p=>[p.id,p.lid,p.phoneNumber].some(j=>j && owner.has(bare(j)))) && members.participants.every(p=>[p.id,p.lid,p.phoneNumber].some(j=>j && mine.has(bare(j)))),'INSPECTION_REQUIRED','The recovered project group must include the owner and contain only their accounts and agents');
+      proposal.group={id:req.chat,name:members.subject || (proposal.groupRequest || proposal.data).subject};
+    } else {
+      insist(!proposal.group,'INSPECTION_REQUIRED','A group receipt is already recorded; recover that group instead of creating another');
+    }
+    proposal.groupRequest ||= proposal.data;proposal.type='group';proposal.data=proposal.groupRequest;proposal.status='held';proposal.inspection={outcome:req.outcome,evidence:req.evidence.slice(0,4000)};this.save();
+    await this.post(this.noticeChat(),this.config.aiPrefix+(proposal.group?'Found the existing project group '+proposal.group.name+'.':'Inspection found no created group.')+' Swipe-reply confirm to finish the approved setup, or direct.',null,null,null,null,null,proposal.id);
+    return {ok:true,held:true,proposalId:proposal.id,...(proposal.group?{group:proposal.group}:{})};
+  }
   async propose(type, data, preview, verb) {
     insist(preview.length < 60000, 'PROPOSAL_TOO_LARGE', 'Split this change so the full confirmation fits in one message');
     insist(Object.values(this.state.proposals).filter(p => p.status === 'held' || p.pending?.length).length < 100, 'PROPOSAL_CAPACITY', 'Resolve existing proposals or pending peer updates first');
     const id = randomUUID(); this.state.proposals[id] = { id, type, data, status: 'held', ts: this.now() }; this.save();
-    const choices = type === 'act' ? [["Don't allow", 'discard'], ['Allow', 'confirm']] : type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : type === 'number' ? [["Don't send", 'discard'], ["Agent's number", 'agent'], ['Your number', 'own']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
+    const choices = type === 'group' ? [['Direct chat','direct'],['Change name','rename-group'],['Create group','confirm']] : type === 'act' ? [["Don't allow", 'discard'], ['Allow', 'confirm']] : type === 'permission' ? [["Don't allow", 'deny'], ['Ask each time', 'ask'], ['Allow', 'allow']] : type === 'send' ? [["Don't post", 'discard'], ['Post', 'send']] : type === 'number' ? [["Don't send", 'discard'], ["Agent's number", 'agent'], ['Your number', 'own']] : [["Don't allow", 'discard'], ['Allow', 'confirm']];
     const where = await this.offer(this.state.proposals[id], preview, choices, () => this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id));
     return { ok: true, proposalId: id, held: true, asking: where };
   }
@@ -798,6 +887,10 @@ class Engine {
     return { ok: true, draftId: id, held: true, asking: where };
   }
   async control(m) {
+    const timer = await this.timerControl(m);
+    if (timer) return timer;
+    const group = await this.groupControl(m);
+    if (group) return group;
     const command = String(m.text || '').trim().match(/^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny|agent|own)(?:\s+([a-f0-9-]+))?$/i);
     if (!command || !this.ownerSpace(m.chat) || !isOwner(m, this.config)) return null;
     if(command[2] && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(command[2]) && ![this.state.drafts,this.state.proposals,this.state.failures,this.state.deliveries].some(items=>items[command[2]]))return null;
@@ -841,6 +934,7 @@ class Engine {
   // The owner's decision on a held draft or proposal, whether it came from WhatsApp or the window on their screen.
   async settle(id, verb, approvalId) {
     const draft = this.state.drafts[id], proposal = this.state.proposals[id], item = draft || proposal;
+    if (proposal?.type === 'group' || proposal?.groupRequest && proposal.status==='held') return this.settleGroup(proposal,verb,approvalId);
     if(proposal?.type==='permission'){
       insist(['allow','ask','deny'].includes(verb),'CONFIRM_REQUIRED','Choose allow, ask or deny for this saved permission');
       const bundle=this.rules(),data=proposal.data;
@@ -896,7 +990,7 @@ class Engine {
     for (const host of this.config.proxyReceivers || []) await this.relay(host, 'inbound', m);
     return { ok: true, ignored: 'foreign-approval' };
   }
-  async applyRules(proposal, approvalId) {
+  async applyRules(proposal, approvalId, notice) {
     insist(!this.state.prepared || this.state.prepared.id === proposal.id, 'RULE_CONFLICT', 'Another confirmed rule update must finish first');
     const tx = { id: proposal.id, base: proposal.data.base, bundle: proposal.data.bundle, approvalId };
     if (proposal.status !== 'committing') {
@@ -916,7 +1010,7 @@ class Engine {
     for (const host of proposal.ready || [])try{await this.relay(host,'rules-commit',{id:tx.id});}catch(e){if(!proposal.pending.includes(host))proposal.pending.push(host);}
     write(this.rulesFile, tx.bundle); this.state.transactions[tx.id] = 'committed';
     delete this.state.prepared; proposal.status = 'sent'; this.save(); this.kickDeferred();
-    await this.post(this.noticeChat(), this.config.aiPrefix + 'Rules saved on available machines.'+(proposal.pending.length?' Pending: '+proposal.pending.join(', ')+'.':'')+' Shared posts follow the saved permissions.', null);
+    await this.post(this.noticeChat(), this.config.aiPrefix + (notice || 'Rules saved on available machines. Shared posts follow the saved permissions.')+(proposal.pending.length?' Pending: '+proposal.pending.join(', ')+'.':''), null);
     return { ok: true,pending:proposal.pending };
   }
   async discardRules(proposal) {
@@ -982,6 +1076,11 @@ class Engine {
   async agentList(fresh=false){
     if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
     const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script);
+    // The roster's activity is supplemented by messages this engine exchanged with the exact session.
+    for(const a of list.agents){
+      const times=[...Object.values(this.state.deliveries),...Object.values(this.state.sent)].filter(v=>v.target?.host===a.host && v.target?.agent===a.agent && v.target?.id===a.sessionId).map(v=>v.ts || 0);
+      if(times.length){const n=Number(a.updatedAt), recorded=Number.isFinite(n)?(n<1e12?n*1000:n):Date.parse(a.updatedAt)||0;a.updatedAt=Math.max(recorded,...times);}
+    }
     this.agentCache={at:this.now(),list};return list;
   }
   // The owner can call any running agent by its @name in any chat. Nobody else can, and a chat's own
@@ -1341,6 +1440,46 @@ class Engine {
     this.recovering=this.retryAll().finally(()=>{this.recovering=null;});return this.recovering;
   }
   startup(){return this.started ||= this.retry();}
+  // One home engine emits each timer's two notices. The timer retains its rule and its renewal duration.
+  async timerNotices() {
+    if (this.config.host !== this.config.homeHost || this.state.prepared) return;
+    for (const rule of this.rules().rules) {
+      if (!rule.expiresAt) continue;
+      const expiry = Date.parse(rule.expiresAt), id = digest([rule.chat,rule.expiresAt]);
+      const timer = this.state.timers[id] ||= {chat:rule.chat, expiresAt:rule.expiresAt, durationMs:rule.timerDurationMs};
+      const ended = this.now() >= expiry;
+      if (!ended && this.now() < expiry - (this.config.timerNoticeMinutes ?? 60) * 60000) continue;
+      const field = ended ? 'endedId' : 'warningId';
+      if (!timer[field]) { timer[field] = await this.messageId(); timer[field+'Chat'] = this.noticeChat(); } this.save();
+      // A failed publication stays with the existing delivery recovery path, with the same message ID.
+      if (this.state.sent[timer[field]]) continue;
+      const words = (rule.label || 'This chat') + (ended ? ': the agent timer has ended. Other people’s access has stopped; nothing was deleted.' : ': the agent timer ends at ' + rule.expiresAt + '.') +
+        '\nSwipe-reply renew for the same length, or renew 7d, renew 30d or renew 90d.';
+      try { await this.post(timer[field+'Chat'], this.config.aiPrefix + words, null, null, null, null, timer[field], id); }
+      catch (e) { if (!e.held) throw e; }
+    }
+  }
+  async timerControl(m) {
+    const match = /^renew(?:\s+(7d|30d|90d))?$/i.exec(String(m.text || '').trim());
+    if (!match || !isOwner(m,this.config) || !this.ownerSpace(m.chat)) return null;
+    const sent = this.state.sent[m.quotedId], timer = this.state.timers[sent?.approvalId];
+    if (!timer) return sent && /^[a-f0-9]{64}$/.test(sent.approvalId || '') ? this.forwardControl(m) : null;
+    if (sent.chat !== m.chat) return null;
+    const before = this.rules(), rule = before.rules.find(r => r.chat === timer.chat);
+    if (timer.renewed || rule?.expiresAt !== timer.expiresAt) {
+      await this.post(m.chat,this.config.aiPrefix+'This timer has changed. Use its latest notice to renew it.',m.id); return {ok:true,ignored:'timer-changed'};
+    }
+    const durationMs = match[1] ? parseInt(match[1],10)*86400000 : rule.timerDurationMs || timer.durationMs;
+    if (!durationMs) {
+      await this.post(m.chat,this.config.aiPrefix+'This older timer has no saved length. Swipe-reply renew 7d, renew 30d or renew 90d once to save it.',m.id); return {ok:true,ignored:'timer-duration-required'};
+    }
+    const expiresAt = new Date(this.now()+durationMs).toISOString();
+    const bundle = validate({...before,rules:before.rules.map(r => r.chat===rule.chat ? {...r,expiresAt,timerDurationMs:durationMs} : r)});
+    const id = randomUUID(), proposal = this.state.proposals[id] = {id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};
+    timer.renewed = id; this.save();
+    try { return await this.applyRules(proposal,m.id,'Renewed '+(rule.label || 'the agent timer')+' until '+expiresAt+'.'); }
+    catch (e) { if(proposal.status==='held'){delete timer.renewed;this.save();} throw e; }
+  }
   async retryAll() {
     for (const f of Object.values(this.state.failures)) if (f.notice === 'sent' && f.reported === 'failed' && (f.reportAttempts || 0) < 4) this.sendReport(f);
     // A process dying between I/O and its receipt is never proof of non-delivery.
@@ -1388,6 +1527,7 @@ class Engine {
     }
     this.kickDeferred();
     if(this.wa.status){try{if(!(await this.wa.status()).ready)return;}catch{return;}}
+    await this.timerNotices();
     return this.retryQueue.drain();
   }
 }

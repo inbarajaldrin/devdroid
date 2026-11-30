@@ -63,7 +63,30 @@ their own allow lists, defaulting to owner only. List both phone and LID when ne
 they identify one person, not two invitations. Expiry disables other people's access,
 never the owner's messages or stamped replies.
 
+`expiresAt` is a timer, not deletion. Its home engine posts one advance notice in
+`noticeChat` (else `ownerChat`), `timerNoticeMinutes` before expiry (default 60), and
+one ended notice. No repeated reminders follow the ended notice. If the engine
+returns after expiry, it posts only the ended notice. The maintenance loop checks
+every 30 seconds while the transport is ready.
+
+The owner can swipe-reply to either notice with `renew` for the saved duration, or
+`renew 7d`, `renew 30d`, `renew 90d`. The new expiry is measured from that reply,
+keeping the complete rule and saved permissions, with a short confirmation.
+`timerDurationMs` retains the last duration; rules-set records it for a newly set
+future expiry when it is omitted. Older timers whose original length was never
+stored ask for an explicit length once. A changed or already renewed timer's old
+notice cannot renew it again; use the latest notice. Nobody else may renew a timer,
+and a local JSON request cannot stand in for an owner reply.
+
 aiName (optional, up to 40 characters) is the label the chat's messages start with in place of the general prefix; setup asks for it for every chat with other people.
+
+`helpIntro` is an optional introduction on one line, up to 120 characters (no
+backticks). The agent setting up a chat with other people proposes it; the owner
+approves its exact words through rule-change confirmation, including when automatic
+rule changes are otherwise enabled. It appears at the top of shared /help, followed
+by the explanation generated from the chat's setup. Owner-only /help keeps its own
+instructions. Shared-help privacy filtering and saved help permissions still apply;
+approving an introduction does not itself post anything to the shared chat.
 
 answerMode is required for a shared chat, including a chat where no outsider is
 currently allowed. Ask the user to choose answer, draft, listen or tell-me. A private
@@ -107,6 +130,12 @@ A bundle may also contain `permissions`, keyed by exact chat, for example:
 ~~~json
 {"version":1,"rules":[],"permissions":{"project@g.us":{"help":"allow","send":"ask"}}}
 ~~~
+
+The optional `projects` map retains the owner's project-chat choices. Keys are
+stable project identities, preferably absolute folders. A value is `{"mode":"direct"}`
+or `{"mode":"group","chat":"project@g.us","subject":"Project name"}`. group-create
+saves the choice only after owner approval. Editing or clearing these choices through
+rules-set uses rule-change confirmation and synchronizes them with the rule bundle.
 
 With two numbers, `speakers` maps an exact chat to the account that speaks to it, as the owner chose.
 Each help/send choice is allow, ask or deny. Missing choices are asked once; ask is

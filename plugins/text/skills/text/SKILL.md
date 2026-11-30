@@ -11,6 +11,26 @@ Read saved choices first. To speak to someone else, resolve one exact person or 
 show the message, and follow the user’s saved send permission (including “ask every time”).
 Ask once when there is no saved choice. Speak plainly with the visible AI prefix.
 A private project group can keep the agent’s stamp. Never guess who a message is for.
+Short-lived agents use the direct chat. For a lasting project, propose a group name
+with group-create and a stable project key (prefer the project's absolute folder).
+The existing approval path asks the owner first; they can change the name or choose
+direct. Reuse the saved choice for that project. Creating a project group keeps
+devdroid's notices in their saved notice chat. A separate notice-only chat is optional.
+
+/list shows a monospace agent table with each agent's Claude or Codex harness and
+current state, busiest and most recently active first. Filter by a configured machine,
+claude, codex or a state; --all expands sub-agents and --help explains the filters.
+Shortened display names have their full @name below the table for routing. A failed
+project group creation needs inspection and group-resolve when its receipt is unknown.
+If the group receipt is already saved, fix rule synchronization and confirm the same
+proposal again; keep that group. The owner can also choose direct.
+
+A chat rule's expiresAt is a timer. The notice chat (else ownerChat) receives one
+notice before it ends (timerNoticeMinutes, default 60) and one when it ends. Nothing
+is deleted; only other people's access stops. The owner swipe-replies renew to either
+notice for the saved duration, or renew 7d, renew 30d or renew 90d. Renewal starts at
+once and keeps every other setting. An older timer without a saved duration needs
+an explicit length once.
 
 A chat’s rule saves the user’s target choice: an existing agent or a fresh persistent
 agent whose role, instructions and permissions you choose together. Recommend a fresh
@@ -28,6 +48,9 @@ asks them (one click); when they are away (locked, idle two minutes) or do not a
 their notice chat, where they say send or confirm, revise or discard. A local command cannot stand in for that approval. Broader
 access or authority needs the user’s confirmation too. Explain rules and introduce the
 AI to new people only after confirmation; /help follows its saved allow, ask or deny choice.
+For a chat with other people, optionally propose a one-line helpIntro (up to 120
+characters) while setting up the rule. Its wording needs owner approval through the
+rule-change confirmation. It appears above the generated /help explanation for others.
 
 A failure keeps the message and tells the user why. Only proven non-delivery with a passing
 cause (a reconnect, an unreachable machine, a restart before an incoming message reached its
@@ -39,7 +62,11 @@ After fixing the cause, record failure-resolve with the evidence that it was not
 Setup is a short conversation, one question at a time with a recommendation: one number
 or two (prefer two); with two, which account sends as the agent, which one the user reads, and the user's own number (saved as `othersAccount`; the first time an agent messages a person, the user is asked which number speaks to them, and the answer is saved) (saved as that engine's
 `ownerChat`; every group an agent creates includes it, so nothing lands in a group only the agent's number can see, and listens to that agent unless the request says `listen:false`); where to reach the user; where devdroid's own notices and approvals go (recommend a
-private group made with `group-create`, saved as `noticeChat`, so nothing lands in the user's own chat; made by the agent doing this setup, it listens to that agent, which hears of every held message and fixes it without being asked; offer it the /usage and /list commands, set up as the operations reference says); which chats and wake words; whether and how
+private devdroid group made through the `group-create` approval, saved as `noticeChat`;
+keep notices there unless the owner chooses a separate notice-only chat. Made by the
+agent doing setup, it listens to that agent, which hears of every held message and
+fixes it without being asked; offer it the /usage and /list commands, set up as the
+operations reference says); which chats and wake words; whether and how
 to speak to other people; which machines and accounts to link. On Linux, ask whether
 the engine should keep running after logout and save the choice.
 Other WhatsApp actions (groups, reactions, edits, polls, history, profile, Status) go through `act`; the engine asks the user when one needs their word.

@@ -45,6 +45,7 @@ function configOK(c) {
   if(c.account!==undefined)accountDirectory('/unused',c.account);
   insist(c.linger===undefined || typeof c.linger==='boolean','INVALID_CONFIG','linger must save the user’s yes/no choice');
   insist(c.sendTimeoutMs===undefined || Number.isInteger(c.sendTimeoutMs)&&c.sendTimeoutMs>0&&c.sendTimeoutMs<=60000,'INVALID_CONFIG','sendTimeoutMs must be 1–60000 milliseconds');
+  insist(c.timerNoticeMinutes===undefined || Number.isInteger(c.timerNoticeMinutes)&&c.timerNoticeMinutes>=0,'INVALID_CONFIG','timerNoticeMinutes must be a nonnegative whole number');
   return c;
 }
 async function install({ directory, config, bundle, execute = run, env = process.env, upgrade = false, migration, platform = process.platform }) {

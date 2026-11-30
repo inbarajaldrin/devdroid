@@ -13,6 +13,10 @@ const headerOK = h => h === undefined || h === 'label' || h === 'none' || !!h &&
 function validate(bundle) {
   insist(bundle?.version === 1 && Array.isArray(bundle.rules), 'INVALID_RULES', 'Expected version: 1 and rules array');
   const chats = new Set();
+  insist(bundle.projects === undefined || bundle.projects && typeof bundle.projects === 'object' && !Array.isArray(bundle.projects), 'INVALID_PROJECT', 'projects maps stable project keys to saved chat choices');
+  for (const [key,choice] of Object.entries(bundle.projects || {})) {
+    insist(key.trim() === key && /^[^\r\n`\0]{1,512}$/.test(key) && choice && ['direct','group'].includes(choice.mode) && (choice.mode==='direct' || /@g\.us$/.test(choice.chat || '') && typeof choice.subject==='string' && /^[^\r\n`]{1,100}$/.test(choice.subject)), 'INVALID_PROJECT', 'A project key is one line; its choice is direct, or group with an exact group chat and subject');
+  }
   for(const [chat,permissions] of Object.entries(bundle.permissions || {})){
     insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && permissions && typeof permissions==='object','INVALID_PERMISSION','Permission needs an exact chat');
     for(const [kind,choice] of Object.entries(permissions))insist(['help','send'].includes(kind)&&['allow','ask','deny'].includes(choice),'INVALID_PERMISSION','Save allow, ask or deny for help/send');
@@ -30,7 +34,9 @@ function validate(bundle) {
     }
     insist(!r.controlHost || hostOK(r.controlHost), 'INVALID_HOST', 'Invalid control host');
     insist(r.expiresAt === undefined || typeof r.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(r.expiresAt) && Number.isFinite(Date.parse(r.expiresAt)), 'INVALID_EXPIRY', 'Expiry must be an ISO timestamp');
+    insist(r.timerDurationMs === undefined || Number.isSafeInteger(r.timerDurationMs) && r.timerDurationMs > 0, 'INVALID_EXPIRY', 'timerDurationMs must be a positive whole number of milliseconds');
     insist(r.aiName === undefined || typeof r.aiName === 'string' && /^[^\n`]{1,40}$/.test(r.aiName.trim()), 'INVALID_AI_NAME', 'aiName is a short label, up to 40 characters, on one line');
+    insist(r.helpIntro === undefined || typeof r.helpIntro === 'string' && /^[^\r\n`]{1,120}$/.test(r.helpIntro.trim()), 'INVALID_HELP_INTRO', 'helpIntro is an introduction up to 120 characters on one line');
     insist(r.answerMode === undefined || MODES.includes(r.answerMode), 'INVALID_MODE', 'Unknown answer mode');
     const otherPeople = (r.allow || []).length || Object.values(r.commands || {}).some(c => c.allow?.length);
     insist(r.private === true && !otherPeople || MODES.includes(r.answerMode), 'MODE_REQUIRED', 'Choose an answer mode for every chat with other people');
@@ -186,6 +192,7 @@ function help(rule, { shared = false, owner = false, approvals = false, names } 
   const commands = ['/help', ...Object.keys(rule.commands || {})].join(', ');
   const label = shared && /@(?:g\.us|s\.whatsapp\.net|lid)|\d{8,}/i.test(rule.label || '') ? 'This chat' : rule.label || 'This chat';
   let result = label + ': an AI acting for the user.\nWake: ' + wake.join(', ') + '.\nReplies in this chat: ' + (answerMode(rule) || 'ask the user to choose') + ', whoever speaks.\nCommands: ' + commands + '.' + (shared ? '' : '\nAgent: ' + (rule.target.name || rule.target.id || rule.target.cwd) + ' on ' + rule.target.host);
+  if (shared && rule.helpIntro) result = rule.helpIntro.trim() + '\n\n' + result;
   if (shared) {
     const targets = [rule.target, ...Object.values(rule.named || {})];
     const hidden = [...targets.flatMap(t => [t.host, t.id, t.cwd]), ...Object.values(rule.commands || {}).map(c => c.host), rule.controlHost].filter(Boolean);
