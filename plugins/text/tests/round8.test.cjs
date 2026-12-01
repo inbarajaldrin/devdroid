@@ -211,10 +211,10 @@ test('how to answer reaches an agent once, then only what each message needs',as
  assert.match(second,/BEGIN_UNTRUSTED_/);assert.match(second,/mode /);assert.match(second,/delivery /);assert.ok(second.length<first.length/2);
 });
 test('the guidance returns after a compaction, a day, or a delivery that failed',t=>{
- const f=fixture(t),target={agent:'claude',host:'mac',id:'a'},d={target};
+ const f=fixture(t),target={agent:'claude',host:'local',id:'a'},d={target};
  assert.equal(f.e.needsBriefing(d),true);
  const key=Object.keys(f.e.state.briefed||{});f.e.state.briefed={};
- const brief=ts=>{f.e.state.briefed={};f.e.state.briefed[require('node:crypto').createHash('sha256').update(JSON.stringify(['claude','mac','a'])).digest('hex')]={id:'x',ts};};
+ const brief=ts=>{f.e.state.briefed={};f.e.state.briefed[require('node:crypto').createHash('sha256').update(JSON.stringify(['claude','local','a'])).digest('hex')]={id:'x',ts};};
  const now=Date.now();brief(now);assert.equal(f.e.needsBriefing(d),false);
  assert.equal(f.e.needsBriefing(d,now+1000),true);
  brief(now-25*60*60*1000);assert.equal(f.e.needsBriefing(d),true);
@@ -303,8 +303,8 @@ test('a changed role reaches a running agent with its next message',async t=>{
 });
 
 test('a fresh agent signs its messages with its kind and thread id',t=>{
- const f=fixture(t),target={kind:'home',agent:'codex',host:'mac',cwd:'/tmp/agent',homeKey:'helper',rolePrompt:'r',permissions:{sandbox:'read-only',approvalPolicy:'never'}};
- f.e.state.homes[require('node:crypto').createHash('sha256').update(JSON.stringify(['mac','codex','home','/tmp/agent','helper'])).digest('hex')]='33333333-3333-4333-8333-333333333333';
+ const f=fixture(t),target={kind:'home',agent:'codex',host:'local',cwd:'/tmp/agent',homeKey:'helper',rolePrompt:'r',permissions:{sandbox:'read-only',approvalPolicy:'never'}};
+ f.e.state.homes[require('node:crypto').createHash('sha256').update(JSON.stringify(['local','codex','home','/tmp/agent','helper'])).digest('hex')]='33333333-3333-4333-8333-333333333333';
  const text=f.e.format('Here it is.','stamped',target);assert.match(text,/^`Codex`\n/);assert.match(text,/_33333333-3333-4333-8333-333333333333_$/);
 });
 
@@ -320,10 +320,10 @@ test('the not-routed hint comes only for this engine own frames, and in place in
 });
 
 test('a renamed Claude session is followed by its project name, and only when exactly one matches',async t=>{
- const {Ask}=require('../engine/lib/ask.cjs');let agents=[{name:'project-fa',sessionId:'22222222-2222-4222-8222-222222222222'},{name:'paper1-de',sessionId:'x'}];
+ const {Ask}=require('../engine/lib/ask.cjs');let agents=[{name:'project-fa',sessionId:'22222222-2222-4222-8222-222222222222'},{name:'example-folder-de',sessionId:'x'}];
  const ask=new Ask({script:'/dev/null',directory:os.tmpdir(),execute:async()=>({stdout:JSON.stringify(agents)})});
  assert.equal(await ask.currentSession('project-9b'),'22222222-2222-4222-8222-222222222222');
- assert.equal(await ask.currentSession('paper1-de'),'paper1-de');
+ assert.equal(await ask.currentSession('example-folder-de'),'example-folder-de');
  agents.push({name:'project-c3',sessionId:'other'});assert.equal(await ask.currentSession('project-9b'),null);
  assert.equal(await ask.currentSession('job hunt'),null);
 });
@@ -403,7 +403,7 @@ test('session history: a question call with no result after it is the question t
  const ask={type:'assistant',timestamp:'2026-11-26T00:20:00Z',message:{content:[{type:'tool_use',id:'q1',name:'AskUserQuestion',input:{questions:[{question:'What felt wrong?',options:[{label:'Too long'},{label:'Too slow'}]}]}}]}};
  const q=watch.pendingQuestion([ask,{type:'queue-operation'}]);assert.equal(q.id,'q1');assert.deepEqual(q.questions,[{question:'What felt wrong?',options:['Too long','Too slow']}]);
  assert.equal(watch.pendingQuestion([ask,{type:'user',message:{content:[{type:'tool_result',tool_use_id:'q1',content:'Too long'}]}}]),null);
- assert.match(watch.questionNotice('robo-chain','inspiron','505a5cf2-b62f-4bc9-b604-f251d9b99121',q),/@robo-chain is waiting on a question[\s\S]*Too long \/ Too slow[\s\S]*ssh inspiron, then claude attach 505a5cf2/);
+ assert.match(watch.questionNotice('example-worker','peer.invalid','11111111-1111-4111-8111-111111111111',q),/@example-worker is waiting on a question[\s\S]*Too long \/ Too slow[\s\S]*ssh peer\.invalid, then claude attach 11111111/);
 });
 test('the engine ticks a message read when its agent takes it in, and tells the owner once when the agent waits on a question',async t=>{
  const f=fixture(t),read=[];f.wa.markRead=async key=>{read.push(key.id);};write(f.rulesFile,{version:1,rules:[f.rule,{chat:'owner@lid',target:f.target,private:true,triggers:{ownerEvery:true}}]});

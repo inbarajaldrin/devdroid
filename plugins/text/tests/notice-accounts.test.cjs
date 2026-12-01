@@ -5,7 +5,7 @@ const {Engine} = require('../engine/lib/engine.cjs');
 const {write} = require('../engine/lib/store.cjs');
 const {request} = require('../engine/lib/client.cjs');
 const day = 86400000;
-const target = {kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111'};
+const target = {kind:'live',agent:'claude',host:'local',id:'11111111-1111-4111-8111-111111111111'};
 
 async function fixture(t, {timer=true,two=true,privateChat=false}={}) {
   const root=fs.mkdtempSync('/tmp/text-notices-'), engines={}, options={}, servers={}, sends={main:[],us:[]}, asks={main:[],us:[]};
@@ -13,7 +13,7 @@ async function fixture(t, {timer=true,two=true,privateChat=false}={}) {
   const rule={chat:'contact@lid',label:'Contact',target,allow:['contact@lid'],answerMode:'draft',triggers:{keywords:['@ai']},
     ...(privateChat?{chat:'private@g.us',private:true}:{}),...(timer?{expiresAt:new Date(now+day).toISOString(),timerDurationMs:7*day}:{})};
   for (const account of ['main','us']) {
-    const dir=account==='main'?root:path.join(root,'accounts',account), config={host:'mac',homeHost:'mac',account,ownerChat:'owner@lid',noticeChat:'notices@g.us',owners:['owner@lid'],aiPrefix:'AI: ',...(account==='main'&&two?{othersAccount:'us'}:{})};
+    const dir=account==='main'?root:path.join(root,'accounts',account), config={host:'local',homeHost:'local',account,ownerChat:'owner@lid',noticeChat:'notices@g.us',owners:['owner@lid'],aiPrefix:'AI: ',...(account==='main'&&two?{othersAccount:'us'}:{})};
     write(path.join(dir,'config.json'),config);
     write(path.join(dir,'rules.json'),{version:1,rules:account==='us'?[rule,{chat:'notices@g.us',private:true,target,triggers:{every:true}}]:[],permissions:{[rule.chat]:{send:'allow'}}});
     options[account]={config,rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),now:()=>now,

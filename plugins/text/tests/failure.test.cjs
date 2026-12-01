@@ -7,12 +7,12 @@ const {write} = require('../engine/lib/store.cjs');
 const notDelivered=message=>Object.assign(new Error(message),{notDelivered:true});
 function fixture(t, mode='answer') {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-failure-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const target={kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111',name:'worker'};
+  const target={kind:'live',agent:'claude',host:'local',id:'11111111-1111-4111-8111-111111111111',name:'worker'};
   const rulesFile=path.join(dir,'rules.json'),stateFile=path.join(dir,'state.json'),sends=[],asks=[];
   write(rulesFile,{version:1,permissions:{'jobs@g.us':{send:'allow'}},rules:[{chat:'jobs@g.us',label:'Jobs',target,answerMode:mode,allow:['friend@lid'],triggers:{every:true}}]});
   const wa={messageId:require('./native-id.cjs').nativeId,resolve:async c=>c==='me'?'owner@lid':c,send:async(chat,text,options)=>sends.push({chat,text,options})};
   const ask={deliver:async(...a)=>{asks.push(a);return {status:'delivered'};}};
-  const options={config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile,wa,ask};
+  const options={config:{host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile,wa,ask};
   let engine=new Engine(options), serial=0;
   const receive=(m={})=>engine.receive({id:'phone'+(++serial),chat:'jobs@g.us',senders:['friend@lid'],text:'original question',...m});
   const owner=(text,m={})=>receive({chat:'owner@lid',senders:['owner@lid'],text,...m});
@@ -93,7 +93,7 @@ test('failed draft release keeps approval and media; resend cannot widen the rul
   assert.ok(f.e.state.deliveries[incoming.deliveryId].responseReceipt.ok);
 });
 test('script customization failures retain exact argv, arguments and message until owner resend',async t=>{
-  const f=fixture(t),r=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...r,commands:{'/usage':{type:'script',host:'mac',argv:['/custom','literal']}}}]});
+  const f=fixture(t),r=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...r,commands:{'/usage':{type:'script',host:'local',argv:['/custom','literal']}}}]});
   f.e.runScript=async()=>{throw notDelivered('customization broken');};await assert.rejects(f.receive({text:'/usage $(literal)',senders:['owner@lid']}));
   const held=Object.values(f.e.state.failures)[0];f.e.runScript=async(argv,args)=>{assert.deepEqual(argv,['/custom','literal']);assert.equal(args,'$(literal)');return 'fixed';};
   await f.owner('resend '+held.id);assert.match(f.sends.at(-1).text,/fixed/);assert.equal(f.asks.length,0);
@@ -185,7 +185,7 @@ test('a killed ask handshake is unknown even with quota prose and cannot be repl
   await assert.rejects(ask.deliver(f.target,'message',{}),e=>e.code==='ASK_ACCEPTANCE_UNKNOWN'&&e.notDelivered===false);
 });
 test('a home start with missing metadata stays held until an inspected session ID avoids a second start',async t=>{
-  const f=fixture(t),home={kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'mac',cwd:'/project'},r=f.e.rules().rules[0],calls=[];
+  const f=fixture(t),home={kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'local',cwd:'/project'},r=f.e.rules().rules[0],calls=[];
   write(f.options.rulesFile,{version:1,rules:[{...r,target:home}]});
   f.e.ask=new Ask({directory:f.dir,script:'/fake/ask.py',execute:async(_bin,args)=>{calls.push(args);fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted',code:'ENQUEUED'}));if(calls.length>1)fs.writeFileSync(args[args.indexOf('--metadata')+1],JSON.stringify({sessionId:f.target.id,status:'delivered'}));return {stdout:'',stderr:''};}});
   await assert.rejects(f.receive(),{code:'ASK_ACCEPTANCE_UNKNOWN'});const held=Object.values(f.e.state.failures)[0];
@@ -249,7 +249,7 @@ test('broken rules retain genuine input and explain the exact file in the owner 
   fs.writeFileSync(f.options.rulesFile,original);await f.owner('resend '+held.id);assert.equal(f.asks.length,1);
 });
 test('a completed script keeps its output through a formatter failure without executing twice',async t=>{
-  const f=fixture(t),rule=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...rule,commands:{'/usage':{type:'script',host:'mac',argv:['/custom']}}}]});
+  const f=fixture(t),rule=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...rule,commands:{'/usage':{type:'script',host:'local',argv:['/custom']}}}]});
   let runs=0;f.e.runScript=async()=>{runs++;return 'retained result';};const format=f.e.format;f.e.format=()=>{throw new Error('broken formatter');};
   await assert.rejects(f.receive({text:'/usage',senders:['owner@lid']}));const held=Object.values(f.e.state.failures)[0];f.e.format=format;
   await f.owner('resend '+held.id);assert.equal(runs,1);assert.match(f.sends.at(-1).text,/retained result/);
@@ -298,7 +298,7 @@ test('hung transport attempts release bounded retry workers and leave ordinary s
 });
 
 const noticeFixture=t=>{
-  const f=fixture(t),fixer={kind:'live',agent:'claude',host:'mac',id:'22222222-2222-4222-8222-222222222222',name:'fixer'};
+  const f=fixture(t),fixer={kind:'live',agent:'claude',host:'local',id:'22222222-2222-4222-8222-222222222222',name:'fixer'};
   const bundle=JSON.parse(fs.readFileSync(f.options.rulesFile,'utf8'));
   bundle.rules.push({chat:'notice@g.us',label:'Notices',target:fixer,answerMode:'answer',private:true,allow:[],triggers:{every:true}});
   bundle.permissions['notice@g.us']={send:'allow'};

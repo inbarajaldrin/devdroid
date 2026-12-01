@@ -5,14 +5,14 @@ const { Engine } = require('../engine/lib/engine.cjs');
 const { stamp } = require('../engine/lib/rules.cjs');
 const { normalize } = require('../engine/lib/normalize.cjs');
 const { write } = require('../engine/lib/store.cjs');
-const target = { kind: 'live', agent: 'claude', id: '11111111-1111-4111-8111-111111111111', host: 'mac', name: 'plan/47' };
+const target = { kind: 'live', agent: 'claude', id: '11111111-1111-4111-8111-111111111111', host: 'local', name: 'example/worker' };
 function fixture(t, overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'text-fix-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const rule = { chat: 'group@g.us', label: 'Jobs', target, answerMode: 'draft', allow: ['friend@lid'], triggers: { keywords: ['@ai'] }, ...overrides };
   const rulesFile = path.join(dir,'rules.json'), stateFile = path.join(dir,'state.json');
   write(rulesFile,{version:1,permissions:{[rule.chat]:{send:'allow'}},rules:[rule]});
   const sends=[], asks=[], scripts=[];
-  const config={host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',legacyHost:'mac'};
+  const config={host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',legacyHost:'local'};
   const wa={messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true,linked:true}),resolve:async c=>c==='me'?config.ownerChat:c,find:async()=>[],members:async()=>({}),
     download:async()=>'/fake/photo.jpg',send:async(chat,text,options)=>{sends.push({chat,text,options});return {key:{id:options.id}};}};
   const ask={deliver:async(...args)=>{asks.push(args);return {status:'delivered',sessionId:target.id};}};
@@ -28,7 +28,7 @@ test('no local JSON command or flag can forge WhatsApp input, owner approval or 
   for (const cmd of ['inbound','approve','publish','request-reply']) await assert.rejects(f.engine.request({cmd,message:{fromMe:true,text:'send'}}),{code:'TRANSPORT_ONLY'});
   await assert.rejects(f.engine.request({cmd:'send',account:'us',chat:f.rule.chat,message:'wrong account',confirmed:true,target}),{code:'ACCOUNT_CONFLICT'});
   await assert.rejects(f.engine.request({cmd:'send',chat:'group@g.us',message:'bypass',confirmed:true,preformatted:true,relayed:true}),{code:'UNTRUSTED_RELAY'});
-  await assert.rejects(f.engine.request({cmd:'relay-event',envelope:{payload:{from:'mac',to:'mac',at:Date.now(),kind:'inbound',data:{fromMe:true}}}}),{code:'UNTRUSTED_RELAY'});
+  await assert.rejects(f.engine.request({cmd:'relay-event',envelope:{payload:{from:'local',to:'local',at:Date.now(),kind:'inbound',data:{fromMe:true}}}}),{code:'UNTRUSTED_RELAY'});
   assert.equal(f.sends.length,0);
 });
 test('chosen drafts cannot be bypassed by send/confirmed/replyTo and survive restart',async t=>{
@@ -62,13 +62,13 @@ test('new rules require owner confirmation and never announce or introduce peopl
   const note=await f.engine.request({cmd:'announce',chat:f.rule.chat});
   assert.ok(f.sends.every(s=>s.chat==='owner@lid'));
   await f.owner('send '+note.proposalId);assert.equal(f.sends.at(-1).chat,f.rule.chat);
-  assert.doesNotMatch(f.sends.at(-1).text,/friend@lid|new@lid|11111111|mac/);
+  assert.doesNotMatch(f.sends.at(-1).text,/friend@lid|new@lid|11111111|local/);
 });
 test('help is proposed privately, contains no people/session/machine identifiers, and sends only after confirmation',async t=>{
   const f=fixture(t);const result=await f.receive({text:'/help'});
   assert.ok(result.held);assert.equal(f.asks.length,0);assert.ok(f.sends.every(s=>s.chat==='owner@lid'));
   await f.owner('allow '+result.proposalId);
-  const help=f.sends.at(-1);assert.equal(help.chat,f.rule.chat);assert.match(help.text,/Jobs/);assert.doesNotMatch(help.text,/friend@lid|11111111|mac/);
+  const help=f.sends.at(-1);assert.equal(help.chat,f.rule.chat);assert.match(help.text,/Jobs/);assert.doesNotMatch(help.text,/friend@lid|11111111|local/);
 });
 test('tell-me notifies only; listen delivers context and answers only after the owner asks in their own chat',async t=>{
   const notify=fixture(t,{answerMode:'tell-me'});await notify.receive();
@@ -91,7 +91,7 @@ test('delivery/script/media failures are visible privately and media failure ret
   f.ask.deliver=async(...args)=>{f.asks.push(args);return {status:'delivered'};};f.wa.download=async()=>{throw new Error('download refused');};
   await assert.rejects(f.receive({text:'@ai voice',media:{kind:'voice note',extension:'ogg'}}),{code:'MEDIA_INTAKE_FAILED'});
   assert.match(f.sends.at(-1).text,/voice.*download refused/);assert.match(f.sends.at(-1).text,/@ai voice/);assert.equal(f.asks.length,0);
-  write(f.rulesFile,{version:1,rules:[{...f.rule,commands:{'/bad':{type:'script',host:'mac',argv:['/bad']}}}]});
+  write(f.rulesFile,{version:1,rules:[{...f.rule,commands:{'/bad':{type:'script',host:'local',argv:['/bad']}}}]});
   f.engine.runScript=async()=>{throw new Error('script failed');};
   await assert.rejects(f.receive({text:'/bad',senders:['owner@lid']}),/script failed/);assert.match(f.sends.at(-1).text,/script failed/);
 });
@@ -112,13 +112,13 @@ test('reactions and protocol events never route under every-message rules; capti
   await f.receive({text:'',media:{kind:'voice note',extension:'ogg'}});assert.match(f.asks[0][1],/Transcribe locally/);
 });
 test('swipe-replies win over commands and help, including live stamps predating the switch',async t=>{
-  const f=fixture(t,{answerMode:'answer',commands:{'/usage':{type:'script',host:'mac',argv:['/usr/bin/uptime']}}});
-  for (const text of ['/usage','/help']) await f.receive({senders:['owner@lid'],text,quotedOwn:true,quotedText:'\x60plan/47\x60\n\nold message\n\n_'+target.id+'_'});
+  const f=fixture(t,{answerMode:'answer',commands:{'/usage':{type:'script',host:'local',argv:['/usr/bin/uptime']}}});
+  for (const text of ['/usage','/help']) await f.receive({senders:['owner@lid'],text,quotedOwn:true,quotedText:'\x60example/worker\x60\n\nold message\n\n_'+target.id+'_'});
   assert.equal(f.asks.length,2);assert.equal(f.scripts.length,0);assert.equal(f.sends.length,0);
   assert.equal(f.asks[0][0].id,target.id);assert.match(f.asks[0][1],/old message/);
 });
 test('commands preserve literal arguments and script commands use no agent',async t=>{
-  const f=fixture(t,{answerMode:'answer',commands:{'/usage':{type:'script',host:'mac',argv:['/usr/bin/printf','%s']},'/review':{type:'instruction',host:'mac',text:'Review project'}}});
+  const f=fixture(t,{answerMode:'answer',commands:{'/usage':{type:'script',host:'local',argv:['/usr/bin/printf','%s']},'/review':{type:'instruction',host:'local',text:'Review project'}}});
   await f.receive({text:'/usage $(literal)',senders:['owner@lid']});assert.deepEqual(f.scripts[0],[['/usr/bin/printf','%s'],'$(literal)']);assert.equal(f.asks.length,0);
   await f.receive({text:'/review module',senders:['owner@lid']});assert.match(f.asks[0][1],/Review project/);assert.match(f.asks[0][1],/module/);
 });
@@ -201,7 +201,7 @@ test('an agent can close a delivery that needs no answer, with its reason and no
 });
 test('a script command can run longer and reply with the image it names on its first line',async t=>{
   const img=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'text-img-')),'usage.png');fs.writeFileSync(img,'png bytes');
-  const f=fixture(t,{answerMode:'answer',commands:{'/usage':{type:'script',host:'mac',argv:['/usr/bin/true'],timeoutSeconds:300,image:'first-line'}}});
+  const f=fixture(t,{answerMode:'answer',commands:{'/usage':{type:'script',host:'local',argv:['/usr/bin/true'],timeoutSeconds:300,image:'first-line'}}});
   f.options.runScript=async(argv,args,opts)=>{f.scripts.push([argv,args,opts]);return img+'\nSeats under 90%: one, two.';};f.engine.runScript=f.options.runScript;
   await f.receive({senders:['owner@lid'],text:'/usage'});
   assert.equal(f.scripts.at(-1)[2].timeoutSeconds,300);
@@ -209,14 +209,14 @@ test('a script command can run longer and reply with the image it names on its f
 });
 test('script timeouts and image settings are validated',async t=>{
   const {validate:validateRules}=require('../engine/lib/rules.cjs');
-  const bundle=c=>({version:1,rules:[{chat:'g@g.us',label:'G',target,answerMode:'answer',commands:{'/x':{type:'script',host:'mac',argv:['/bin/true'],...c}}}]});
+  const bundle=c=>({version:1,rules:[{chat:'g@g.us',label:'G',target,answerMode:'answer',commands:{'/x':{type:'script',host:'local',argv:['/bin/true'],...c}}}]});
   for (const bad of [{timeoutSeconds:0},{timeoutSeconds:601},{image:'last-line'}]) assert.throws(()=>validateRules(bundle(bad)),{code:'INVALID_COMMAND'});
 });
 test('the owner\'s own sessions are stamped with their name; a home agent shows only its kind',async t=>{
   const id='11111111-1111-4111-8111-111111111111';
-  assert.ok(stamp({kind:'live',agent:'claude',host:'mac',id},'devdroid-07','hi').startsWith('`Claude · devdroid-07`\n'));
-  assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi',{},'Family (US)').startsWith('`Codex · Family (US)`\n'));
-  assert.ok(stamp({kind:'home',agent:'codex',host:'mac',id,homeKey:'helper'},'helper','hi').startsWith('`Codex`\n'));
+  assert.ok(stamp({kind:'live',agent:'claude',host:'local',id},'devdroid-07','hi').startsWith('`Claude · devdroid-07`\n'));
+  assert.ok(stamp({kind:'home',agent:'codex',host:'local',id,homeKey:'helper'},'helper','hi',{},'Family (US)').startsWith('`Codex · Family (US)`\n'));
+  assert.ok(stamp({kind:'home',agent:'codex',host:'local',id,homeKey:'helper'},'helper','hi').startsWith('`Codex`\n'));
 });
 test('shared help starts with an approved introduction and keeps its generated commands',async t=>{
   const f=fixture(t,{aiName:'Helper',answerMode:'answer'}),bundle=f.engine.rules();bundle.permissions['group@g.us'].help='allow';bundle.rules[0].helpIntro='I help this group organize its project.';
@@ -246,7 +246,7 @@ test('a wake word counts anywhere in the message, as a whole word',async t=>{
   const f=fixture(t,{answerMode:'answer',allow:[]});
   for (const text of ['can you find the link @ai','@ai: find it','find it @ai.']) {await f.receive({senders:['owner@lid'],text});}
   const before=f.asks.length;
-  for (const text of ['write to email@ai.com','tell @aim about it','no wake word here']) await f.receive({senders:['owner@lid'],text});
+  for (const text of ['write to email@ai.invalid','tell @aim about it','no wake word here']) await f.receive({senders:['owner@lid'],text});
   assert.equal(before,3);assert.equal(f.asks.length,3);
 });
 test('a linked machine sends read ticks through the owning engine',async t=>{
@@ -255,7 +255,7 @@ test('a linked machine sends read ticks through the owning engine',async t=>{
   assert.equal((await f.engine.request({cmd:'mark-read',key:{id:'ABCDEF1234',remoteJid:'group@g.us',participant:'owner@lid'}})).ok,true);
   assert.deepEqual(marked,[{remoteJid:'group@g.us',id:'ABCDEF1234',participant:'owner@lid',fromMe:false}]);
   const calls=[];const {proxy}=require('../engine/lib/proxy.cjs');
-  const p=proxy({host:'mac',directory:'/unused',send:async(host,payload)=>{calls.push(payload);return {ok:true};}});
+  const p=proxy({host:'local',directory:'/unused',send:async(host,payload)=>{calls.push(payload);return {ok:true};}});
   await p.markRead({id:'ABCDEF1234',remoteJid:'group@g.us'});assert.equal(calls[0].cmd,'mark-read');
 });
 test('notices about the owner\'s own private group stay in that group; other chats use the notice chat',async t=>{
@@ -267,7 +267,7 @@ test('notices about the owner\'s own private group stay in that group; other cha
 });
 test('an approved project group sends the owner\'s plain messages to its agent',async t=>{
   const f=fixture(t);f.wa.createGroup=async subject=>({id:'new@g.us',name:subject});
-  const target={kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111'};
+  const target={kind:'live',agent:'claude',host:'local',id:'11111111-1111-4111-8111-111111111111'};
   const proposed=await f.engine.request({cmd:'group-create',subject:'Lab',target});
   const made=await f.owner('confirm '+proposed.proposalId);
   assert.deepEqual(made.listener,target);
@@ -293,14 +293,14 @@ test('at the screen, the owner approves in a window; away or unanswered, it goes
   answer="Don't post";present=true;const d=await f.engine.propose('send',{chat:'group@g.us',text:'hi'},'Post again?','send');
   await Promise.all(f.engine.windows);assert.equal(f.engine.state.proposals[d.proposalId].status,'discarded');
 });
-const swipe={quotedOwn:true,quotedText:'\x60plan/47\x60\n\nold message\n\n_'+target.id+'_'};
+const swipe={quotedOwn:true,quotedText:'\x60example/worker\x60\n\nold message\n\n_'+target.id+'_'};
 test('the owner renames a swiped session in place and sees its new stamp',async t=>{
   const f=fixture(t,{private:true,allow:[],answerMode:'answer'}),renames=[];
-  f.ask.rename=async(t,name)=>{renames.push([t.id,name]);return {sessionId:t.id,name,previous:'plan/47'};};
+  f.ask.rename=async(t,name)=>{renames.push([t.id,name]);return {sessionId:t.id,name,previous:'example/worker'};};
   f.engine.state.origins['claude:'+target.id]={...target};
   await f.receive({...swipe,senders:['owner@lid'],text:'/rename shiny'});
   assert.deepEqual(renames,[[target.id,'shiny']]);assert.equal(f.engine.state.origins['claude:'+target.id].name,'shiny');assert.equal(f.asks.length,0);
-  const said=f.sends.at(-1);assert.equal(said.chat,f.rule.chat);assert.ok(said.text.startsWith('\x60Claude · shiny\x60\n\nRenamed from plan/47 to shiny.'));
+  const said=f.sends.at(-1);assert.equal(said.chat,f.rule.chat);assert.ok(said.text.startsWith('\x60Claude · shiny\x60\n\nRenamed from example/worker to shiny.'));
   assert.equal(Object.values(f.engine.state.sent).at(-1).target.id,target.id);
   await f.receive({...swipe,senders:['owner@lid'],text:'/rename'});assert.match(f.sends.at(-1).text,/Give the new name/);
   // Unaddressed in a chat that goes to one agent and only the owner reads, /rename renames that agent.
@@ -321,19 +321,19 @@ test('a rename from someone else in a group reaches neither ask nor the agent',a
   assert.equal(renames.length,0);assert.match(f.sends.at(-1).text,/^AI: Only a Claude session addressed by its id/);
 });
 test('owner /help in a chat only they read lists what they can do there, without a permission question',async t=>{
-  const f=fixture(t,{private:true,allow:[],answerMode:'answer',label:'Desk',commands:{'/usage':{type:'script',host:'mac',argv:['/usr/bin/uptime']}}});
-  f.ask.inspect=async t=>({name:t.id===target.id?'plan/47':undefined});
+  const f=fixture(t,{private:true,allow:[],answerMode:'answer',label:'Desk',commands:{'/usage':{type:'script',host:'local',argv:['/usr/bin/uptime']}}});
+  f.ask.inspect=async t=>({name:t.id===target.id?'example/worker':undefined});
   await f.receive({senders:['owner@lid'],text:'/help'});
   const shown=f.sends.at(-1);assert.equal(shown.chat,f.rule.chat);assert.equal(f.sends.length,1);
   // Approvals work in a private chat too, so its help names them.
-  for(const part of [/^AI: Only you are in this chat/,/plan\/47 \(Claude on mac\)/,/\/rename/,/\/help, \/usage/,/Approvals:/])assert.match(shown.text,part);
+  for(const part of [/^AI: Only you are in this chat/,/example\/worker \(Claude on local\)/,/\/rename/,/\/help, \/usage/,/Approvals:/])assert.match(shown.text,part);
   await f.owner('/help');assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/Approvals:/);
 });
 test('a chat with other people shows the AI under the label chosen for it, never a session name or id',async t=>{
   const f=fixture(t,{answerMode:'answer',aiName:'robo AI'});
   await f.engine.request({cmd:'send',chat:'group@g.us',message:'hello all'});
   assert.match(f.sends.at(-1).text,/^robo AI — hello all/);
-  await f.engine.request({cmd:'send',chat:'group@g.us',message:'from a session',target,style:'stamped',name:'plan/47'});
+  await f.engine.request({cmd:'send',chat:'group@g.us',message:'from a session',target,style:'stamped',name:'example/worker'});
   assert.equal(f.sends.at(-1).text,'robo AI — from a session');
   const incoming=await f.receive();await f.engine.request({cmd:'respond',deliveryId:incoming.deliveryId,message:'an answer'});
   assert.equal(f.sends.at(-1).text,'robo AI — an answer');
@@ -367,7 +367,7 @@ test('a message header is the chat label, the owner\'s own text or none; words t
   await f.receive({text:'friend says this'});const other=await f.engine.request({cmd:'send',chat:'group@g.us',message:'friend says this',header:'none',target});assert.ok(other.held);
 });
 test('a chat command answers under the header chosen for it at setup',async t=>{
-  const usage={type:'script',host:'mac',argv:['/usr/bin/true']};
+  const usage={type:'script',host:'local',argv:['/usr/bin/true']};
   const f=fixture(t,{answerMode:'answer',aiName:'robo AI',allow:['friend@lid'],commands:{'/usage':{...usage,header:{text:'Usage'}},'/quiet':{...usage,header:'none'},'/plain':usage}});
   await f.receive({text:'/usage',senders:['owner@lid']});assert.equal(f.sends.at(-1).text,'Usage — script output');assert.equal(f.sends.at(-1).chat,'group@g.us');
   await f.receive({text:'/plain',senders:['owner@lid']});assert.equal(f.sends.at(-1).text,'robo AI — script output');
@@ -389,7 +389,7 @@ test('with two numbers, the owner chooses once per person which number speaks to
   const sends={main:[],us:[]},engines={};
   for(const [account,where] of [['main',dir],['us',usDir]]){
     const rulesFile=path.join(where,'rules.json');write(rulesFile,{version:1,rules:[]});
-    const config={host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',defaultSend:'allow',account,...(account==='main'?{othersAccount:'us'}:{})};
+    const config={host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',defaultSend:'allow',account,...(account==='main'?{othersAccount:'us'}:{})};
     engines[account]=new Engine({config,rulesFile,stateFile:path.join(where,'state.json'),ask:{deliver:async()=>({status:'delivered'})},reachAccount:(name,req)=>engines[name].request(req),
       wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c==='me'?'owner@lid':c,send:async(chat,text,options)=>{sends[account].push({chat,text});return {key:{id:options.id}};}}});
   }

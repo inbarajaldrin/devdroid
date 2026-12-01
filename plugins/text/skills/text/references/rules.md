@@ -10,7 +10,7 @@ private:true is only for a group containing the user and their agents.
   "rules": [{
     "chat": "project@g.us",
     "label": "Jobs",
-    "target": {"kind":"live","agent":"claude","host":"mac","id":"11111111-1111-4111-8111-111111111111"},
+    "target": {"kind":"live","agent":"claude","host":"local","id":"11111111-1111-4111-8111-111111111111"},
     "named": {"reviewer":{"kind":"standing","agent":"claude","host":"box","id":"reviewer"}},
     "triggers": {"keywords":["@ai"],"mention":true,"every":false},
     "allow": ["contact@s.whatsapp.net","contact@lid"],
@@ -18,7 +18,7 @@ private:true is only for a group containing the user and their agents.
     "style": "plain",
     "commands": {
       "/usage": {"type":"script","host":"box","argv":["/usr/bin/uptime"]},
-      "/review": {"type":"instruction","host":"mac","text":"Review the current changes."}
+      "/review": {"type":"instruction","host":"local","text":"Review the current changes."}
     },
     "expiresAt": "2099-01-01T00:00:00Z"
   }]
@@ -51,7 +51,7 @@ is a private held draft. A swipe never changes the saved chat mode. Otherwise a 
 a WhatsApp mention of the linked account, @name or every:true can wake the target.
 ownerEvery:true wakes the target on every owner message in that chat, without admitting other people's chatter.
 Defaults: a chat holding only the owner's numbers uses ownerEvery:true; a chat with other people uses a wake word, a mention and @name (keywords:["@ai"], mention:true), so plain talk there wakes nothing. Set every or ownerEvery there only when the owner asks.
-In any chat, the owner can also type @name to reach a running Claude session by its name without the restart ending (`robo-chain-87` answers to @robo-chain), or a Codex thread Codex has loaded, by its name or else its folder (@paper1-codex). This chat's wake words and named agents come first, a name two sessions share reaches neither, and nobody else can do this. `text agents` lists the names, so a script command can show them.
+In any chat, the owner can also type @name to reach a running Claude session by its name without the restart ending (`example-worker-87` answers to @example-worker), or a Codex thread Codex has loaded, by its name or else its folder (@example-folder-codex). This chat's wake words and named agents come first, a name two sessions share reaches neither, and nobody else can do this. `text agents` lists the names, so a script command can show them.
 ownerContext:true lets the chat's agent read the owner's own messages there as context, without answering
 them unless the owner wakes it. Setup asks this once for each chat with other people.
 No match means no guessed destination. A hint appears at most once a minute, only

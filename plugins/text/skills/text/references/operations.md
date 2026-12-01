@@ -367,7 +367,7 @@ handles also identify their machine and harness and say to swipe-reply instead.
 Routing still takes the full @name. /list MACHINE, /list claude,
 /list codex and /list STATE filter the roster, and filters can be combined.
 /list --help explains the options. Unreachable machines remain named. The same
-options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"mac codex --all"}`.
+options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"peer.invalid codex --all"}`.
 /usage needs Python 3.9+
 with Pillow for its picture. Readings spend no tokens. The machine’s normal Claude or Codex
 login can show only its current account, so /usage uses one dedicated login per declared

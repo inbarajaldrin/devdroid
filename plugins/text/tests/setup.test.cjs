@@ -105,8 +105,8 @@ test('link accepts --window and refuses it with --phone-stdin', () => {
 
 test('a config without a label gets the platform label',()=>{
   const {configOK}=require('../scripts/setup.cjs');
-  const c=configOK({host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid']});assert.equal(c.aiPrefix,'devdroid — ');
-  assert.equal(configOK({host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'Mine: '}).aiPrefix,'Mine: ');
+  const c=configOK({host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid']});assert.equal(c.aiPrefix,'devdroid — ');
+  assert.equal(configOK({host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'Mine: '}).aiPrefix,'Mine: ');
 });
 test('a /ask path inside an installed plugin copy is not saved, since every plugin update moves it', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../scripts/setup.cjs'), 'utf8');
