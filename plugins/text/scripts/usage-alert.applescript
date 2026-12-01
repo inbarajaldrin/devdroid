@@ -35,9 +35,25 @@ on replyFor(answer, buttons, fields, openedAt, spec, expired)
   set outputData to current application's NSJSONSerialization's dataWithJSONObject:replyData options:0 |error|:(missing value)
   return (current application's NSString's alloc()'s initWithData:outputData encoding:(current application's NSUTF8StringEncoding)) as text
 end replyFor
+-- A script has no menu bar, and Cmd-X/C/V/A/Z reach a text field only through an Edit menu's shortcuts.
+on addEditMenu(theApp)
+  set mainMenu to current application's NSMenu's alloc()'s initWithTitle:""
+  set appItem to current application's NSMenuItem's alloc()'s init()
+  mainMenu's addItem:appItem
+  appItem's setSubmenu:(current application's NSMenu's alloc()'s initWithTitle:"")
+  set editItem to current application's NSMenuItem's alloc()'s init()
+  mainMenu's addItem:editItem
+  set editMenu to current application's NSMenu's alloc()'s initWithTitle:"Edit"
+  repeat with entry in {{"Undo", "undo:", "z"}, {"Cut", "cut:", "x"}, {"Copy", "copy:", "c"}, {"Paste", "paste:", "v"}, {"Select All", "selectAll:", "a"}}
+    (editMenu's addItemWithTitle:(item 1 of entry) action:(item 2 of entry) keyEquivalent:(item 3 of entry))
+  end repeat
+  editItem's setSubmenu:editMenu
+  theApp's setMainMenu:mainMenu
+end addEditMenu
 on run argv
   set theApp to current application's NSApplication's sharedApplication()
   theApp's setActivationPolicy:1
+  my addEditMenu(theApp)
   set inputData to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
   set spec to current application's NSJSONSerialization's JSONObjectWithData:inputData options:0 |error|:(missing value)
   set alert to current application's NSAlert's alloc()'s init()
