@@ -25,8 +25,10 @@ Usage:
 """
 
 import argparse
+import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import re
@@ -34,11 +36,61 @@ import shlex
 import tempfile
 import uuid
 from pathlib import Path
+from contextlib import redirect_stdout
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 from context_history import inspect_history
 OUTCOME = {}
+INSPECTION_SECONDS = 0.75
+
+
+class InspectionExpired(BaseException):
+    """Discovery fallbacks must not swallow the inspection deadline."""
+
+
+def bounded_inspection(call):
+    if '--inspect' not in sys.argv[1:]:
+        return call()
+    unknown = {'compactedAt':None}
+    if any(arg.split('=',1)[0] == '--context-file' for arg in sys.argv[1:]):
+        unknown['quoteInContext'] = None
+    def expired(_signal, _frame):
+        raise InspectionExpired()
+    try:
+        previous = signal.getsignal(signal.SIGALRM)
+        # Do not replace a deadline owned by the embedding process.
+        if any(signal.getitimer(signal.ITIMER_REAL)):
+            print(json.dumps(unknown))
+            return
+        signal.signal(signal.SIGALRM, expired)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, INSPECTION_SECONDS)
+        except (OSError, ValueError):
+            signal.signal(signal.SIGALRM, previous)
+            raise
+    except (AttributeError, OSError, ValueError):
+        # Without an interruptible budget, cheap resolution is unproven.
+        print(json.dumps(unknown))
+        return
+    output, error, timed_out, result = io.StringIO(), None, False, None
+    try:
+        with redirect_stdout(output):
+            result = call()
+    except InspectionExpired:
+        timed_out = True
+    except BaseException as caught:
+        error = caught
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    if timed_out:
+        print(json.dumps(unknown))
+        return
+    print(output.getvalue(), end='')
+    if error is not None:
+        raise error
+    return result
 
 
 def outcome(kind, code, **details):
@@ -730,7 +782,12 @@ def run_codex_backend(args, body):
     if args.outcome:
         # A helper crash must never resurrect a previous call's acceptance.
         Path(args.outcome).write_text(json.dumps({"version": 1, "kind": "unknown", "code": "ACCEPTANCE_UNKNOWN"}))
-    result = subprocess.run(cmd)
+    if args.inspect:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        print(getattr(result,'stdout',''), end='')
+        print(getattr(result,'stderr',''), end='', file=sys.stderr)
+    else:
+        result = subprocess.run(cmd)
     if result.returncode == 75 and args.queue and args.metadata:
         record = json.loads(Path(args.metadata).read_text())
         if record.get("code") == "TARGET_BUSY" and record.get("status") == "queued":
@@ -1320,7 +1377,7 @@ def _main():
           f"{' on ' + args.host if args.host else ''}", file=sys.stderr)
 
 
-def main():
+def request_main():
     OUTCOME.clear()
     outcome("not-delivered", "REQUEST_REJECTED")
     try:
@@ -1337,6 +1394,10 @@ def main():
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
+
+
+def main():
+    return bounded_inspection(request_main)
 
 
 if __name__ == "__main__":

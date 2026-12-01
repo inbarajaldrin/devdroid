@@ -157,18 +157,23 @@ class Ask {
   }
   async inspect(target, probe) {
     if (!['claude','codex'].includes(target.agent) || !target.id) return {};
+    const started=performance.now(),unknown={compactedAt:null,...(probe?{quoteInContext:null}:{})};
     const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
       ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
-    let temp;
+    let temp,timer;
     try {
       if(probe){
         temp=fs.mkdtempSync(path.join(this.directory,'context-'));
         const file=path.join(temp,'probe.json');fs.writeFileSync(file,JSON.stringify(probe),{mode:0o600});
         args.push('--context-file',file);
       } else args.push('--compaction-only');
-      const result=await this.execute('python3',args,{maxBuffer:1024*1024,timeout:5000});
+      const remaining=Math.max(1,Math.ceil(750-(performance.now()-started)));
+      const deadline=new Promise(resolve=>{timer=setTimeout(()=>resolve(unknown),remaining);});
+      const result=await Promise.race([deadline,this.execute('python3',args,{maxBuffer:1024*1024,timeout:remaining})]);
+      if(result===unknown)return unknown;
       return JSON.parse(result.stdout);
-    } finally { if(temp)fs.rmSync(temp,{recursive:true,force:true}); }
+    } catch { return unknown; }
+    finally { clearTimeout(timer);if(temp)fs.rmSync(temp,{recursive:true,force:true}); }
   }
 }
 module.exports = { Ask, locateAsk };

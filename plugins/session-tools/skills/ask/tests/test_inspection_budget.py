@@ -1,0 +1,93 @@
+"""Inspection deadlines include resolution, with no harness or socket access."""
+import io
+import json
+import signal
+import time
+from contextlib import redirect_stdout
+
+import pytest
+from test_ask import ask
+from test_context_history import SID
+
+
+@pytest.mark.parametrize('stage',['native_roster','session_continuation','moved_away'])
+@pytest.mark.parametrize('quoted',[False,True])
+def test_inspection_budget_includes_slow_discovery(tmp_path,monkeypatch,stage,quoted):
+    row={'sessionId':SID,'name':'fixture'}
+    monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.05,raising=False)
+    monkeypatch.setattr(ask,'native_roster',lambda *a,**k:[row])
+    monkeypatch.setattr(ask,'session_continuation',lambda *a,**k:None)
+    monkeypatch.setattr(ask,'moved_away',lambda *a,**k:None)
+    monkeypatch.setattr(ask,'inspected_context',lambda *a,**k:{'compactedAt':0,**({'quoteInContext':True} if quoted else {})})
+    def slow(*args,**kwargs):
+        time.sleep(0.2)
+        return [row] if stage=='native_roster' else None
+    monkeypatch.setattr(ask,stage,slow)
+    argv=['ask.py','--inspect','--exact','--session',SID]
+    if quoted:
+        probe=tmp_path/'probe.json';probe.write_text(json.dumps({'text':'fixture'}))
+        argv += ['--context-file',str(probe)]
+    else:
+        argv += ['--compaction-only']
+    monkeypatch.setattr('sys.argv',argv)
+    previous=signal.getsignal(signal.SIGALRM)
+    output=io.StringIO();start=time.monotonic()
+    with redirect_stdout(output):ask.main()
+    elapsed=time.monotonic()-start
+    assert elapsed<0.15, f'inspection took {elapsed:.3f}s despite its 0.05s budget'
+    assert json.loads(output.getvalue())=={'compactedAt':None,**({'quoteInContext':None} if quoted else {})}
+    assert signal.getsignal(signal.SIGALRM)==previous
+    assert signal.getitimer(signal.ITIMER_REAL)==(0.0,0.0)
+
+
+def test_inspection_has_one_shared_budget_across_discovery_and_reading(monkeypatch):
+    monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
+    monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.05)
+    def work():
+        time.sleep(0.035)  # Cheap discovery and reading separately, too slow together.
+        time.sleep(0.035)
+        print('{"compactedAt":0}')
+    monkeypatch.setattr(ask,'_main',work)
+    out=io.StringIO()
+    with redirect_stdout(out):ask.main()
+    assert json.loads(out.getvalue())=={'compactedAt':None}
+
+
+def test_inspection_refuses_work_when_an_embedding_deadline_is_active(monkeypatch):
+    monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
+    monkeypatch.setattr(ask.signal,'getitimer',lambda _which:(1.0,0.0))
+    monkeypatch.setattr(ask,'_main',lambda:pytest.fail('must not overwrite the embedding deadline'))
+    out=io.StringIO()
+    with redirect_stdout(out):ask.main()
+    assert json.loads(out.getvalue())=={'compactedAt':None}
+
+
+def test_inspection_refuses_work_when_interruptible_timers_are_unavailable(monkeypatch):
+    monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
+    previous=signal.getsignal(signal.SIGALRM)
+    def unavailable(*args):raise ValueError('fixture timer unavailable')
+    monkeypatch.setattr(ask.signal,'setitimer',unavailable)
+    monkeypatch.setattr(ask,'_main',lambda:pytest.fail('cannot inspect without a deadline'))
+    out=io.StringIO()
+    with redirect_stdout(out):ask.main()
+    assert json.loads(out.getvalue())=={'compactedAt':None}
+    assert signal.getsignal(signal.SIGALRM)==previous
+
+
+def test_inspection_budget_includes_final_receipt_writes(tmp_path,monkeypatch):
+    monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
+    monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.05)
+    receipt=tmp_path/'inspection.json'
+    def work():
+        time.sleep(0.035)
+        ask.OUTCOME['file']=str(receipt)
+        print('{"compactedAt":0}')
+    def slow_replace(*args):time.sleep(0.2)
+    monkeypatch.setattr(ask,'_main',work)
+    monkeypatch.setattr(ask.os,'replace',slow_replace)
+    out=io.StringIO();start=time.monotonic()
+    with redirect_stdout(out):ask.main()
+    assert time.monotonic()-start<0.15
+    assert json.loads(out.getvalue())=={'compactedAt':None}
+    assert not receipt.exists()
+    assert not list(tmp_path.glob('.ask-outcome-*'))
