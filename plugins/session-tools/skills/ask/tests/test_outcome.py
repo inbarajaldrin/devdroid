@@ -49,7 +49,7 @@ class OutcomeTests(unittest.TestCase):
             env = {**os.environ, 'HOME': directory, 'PATH': directory + os.pathsep + os.environ['PATH']}
             record = root / 'outcome.json'
             result = subprocess.run([sys.executable, str(ask.SKILL_DIR/'scripts/ask.py'),
-                                     '--start', '--message', 'fixture', '--no-wait',
+                                     '--start', '--one-shot', '--message', 'fixture', '--no-wait',
                                      '--startup-timeout', '1', '--output', str(root/'worker.log'),
                                      '--outcome', str(record)], env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)

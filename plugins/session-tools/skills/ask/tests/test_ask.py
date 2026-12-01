@@ -92,14 +92,12 @@ class AskTests(unittest.TestCase):
             self.assertEqual(json.loads((root/'sessions/11.json').read_text())['name'], 'keep')
             self.assertEqual(json.loads((root/'jobs/33333333/state.json').read_text())['name'], 'keep')
 
-    def test_rename_refuses_bad_names_codex_and_unknown_sessions(self):
+    def test_rename_refuses_bad_names_and_unknown_sessions(self):
         for argv in (['--rename','two\nlines','--session','x'], ['--rename',' ','--session','x'], ['--rename','x'*101,'--session','x']):
             with patch('sys.argv', ['ask.py', *argv]), patch.object(ask, 'native_roster', return_value=[]):
                 with self.assertRaises(SystemExit) as stop:
                     ask.main()
                 self.assertIn('one line', str(stop.exception.code))
-        with patch('sys.argv', ['ask.py','--codex','--rename','x','--session','x']), self.assertRaises(SystemExit):
-            ask.main()
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'HOME':directory}), \
              patch('sys.argv', ['ask.py','--rename','x','--session','44444444-4444-4444-8444-444444444444','--exact']), \
              patch.object(ask, 'native_roster', return_value=[]), patch.object(ask, '_local_session_files', return_value=[]), \
@@ -152,7 +150,7 @@ class AskTests(unittest.TestCase):
     def test_standing_name_never_matches_a_substring(self):
         with patch("sys.argv", ["ask.py", "--session", "jobs", "--ensure", "--raw", "--message", "hi"]), \
                 patch.object(ask, "native_roster", return_value=[{"name": "jobs-backup", "sessionId": "other"}]), \
-                patch.object(ask, "claude_worker") as worker, \
+                patch.object(ask, "persistent_claude_worker") as worker, \
                 patch.object(ask, "direct_socket_send") as send:
             ask.main()
             self.assertEqual(worker.call_args.args[0].session, "jobs")
@@ -382,7 +380,7 @@ class AskTests(unittest.TestCase):
     def test_roster_failure_does_not_spawn_a_replacement(self):
         with patch("sys.argv", ["ask.py", "--session", "jobs", "--ensure", "--message", "hi"]), \
                 patch.object(ask, "native_roster", return_value=None), \
-                patch.object(ask, "claude_worker") as worker:
+                patch.object(ask, "persistent_claude_worker") as worker:
             with self.assertRaisesRegex(SystemExit, "could not read"):
                 ask.main()
             worker.assert_not_called()

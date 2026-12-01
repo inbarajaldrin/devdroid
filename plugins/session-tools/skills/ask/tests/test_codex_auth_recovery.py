@@ -82,6 +82,8 @@ class FakeClient:
             return {"thread": {"id": thread_id, "status": {"type": "active" if thread_id in self.daemon.busy else "idle"}}}
         if method == "thread/list":
             return {"data": [{"id": "target", "status": {"type": "idle"}}]}
+        if method == "thread/name/set":
+            return {}
         if method == "thread/start":
             return {"thread": {"id": "target"}}
         raise AssertionError(f"unexpected fake request: {method}")
