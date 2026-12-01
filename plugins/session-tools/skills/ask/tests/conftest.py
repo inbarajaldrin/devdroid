@@ -8,6 +8,17 @@ import tempfile
 
 import pytest
 
+# Isolate collection-time imports as well as each test's history lookups.
+_suite_home = tempfile.TemporaryDirectory(prefix='ask-suite-home-')
+os.environ['HOME'] = _suite_home.name
+os.environ['CODEX_HOME'] = str(Path(_suite_home.name) / '.codex')
+
+
+@pytest.fixture(autouse=True)
+def history_roots(monkeypatch, tmp_path):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
+
 
 @pytest.fixture(autouse=True)
 def fixture_clis_only(monkeypatch):
