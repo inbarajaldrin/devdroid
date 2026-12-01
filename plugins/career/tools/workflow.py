@@ -1561,7 +1561,8 @@ class Workflow:
                 proposal[name] = current
         write_json(path, {"proposal": proposal})
         self.settings = read_json(self.root / "settings.json", {})
-        self.settings.setdefault("resume", str(resume))
+        if not self.settings.get("resume"):
+            self.settings["resume"] = str(resume)
         write_json(self.root / "settings.json", self.settings)
         return proposal
 

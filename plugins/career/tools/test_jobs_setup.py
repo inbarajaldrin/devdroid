@@ -35,6 +35,29 @@ def test_chat_setup_saves_rulings_without_a_question_or_source_receipt(tmp_path)
     assert yaml.safe_load((tmp_path / 'profile.yml').read_text()) == profile
 
 
+@pytest.mark.parametrize('resume_setting', [None, '', 'missing', 'saved'])
+def test_setup_registers_resume_from_example_settings_and_retains_saved_path(tmp_path, resume_setting):
+    prepare(tmp_path, platform='linux')
+    settings = read_json(tmp_path / 'settings.json')
+    assert settings['resume'] is None
+    resume = tmp_path / 'resume.txt'
+    resume.write_text(MATERIAL)
+    saved = tmp_path / 'saved-resume.txt'
+    saved.write_text('Previously selected resume text.')
+    if resume_setting == 'missing':
+        del settings['resume']
+    else:
+        settings['resume'] = str(saved) if resume_setting == 'saved' else resume_setting
+    write_json(tmp_path / 'settings.json', settings)
+    workflow = Workflow(tmp_path, browser=Browser(), agents=Agents(), text=Text())
+    proposal = workflow.dispatch('setup', resume=str(resume))
+    workflow.dispatch('save', target={'setup_object': 'profile'}, value=json.dumps(proposal['profile']))
+    expected = str(saved if resume_setting == 'saved' else resume)
+    assert read_json(tmp_path / 'settings.json')['resume'] == expected
+    assert workflow.settings['resume'] == expected
+    assert workflow.material_digest()
+
+
 def test_cli_save_round_trip_and_questions_share_validation(tmp_path):
     prepare(tmp_path, platform='linux')
     value = tmp_path / 'decision.txt'
