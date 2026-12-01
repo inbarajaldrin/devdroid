@@ -51,7 +51,7 @@ test('the us account posts timer notices through the agent socket, preserving te
   assert.equal(f.sends.us.length,0);assert.equal(f.sends.main.length,2);
   const timer=Object.values(f.engines.us.state.timers)[0];
   assert.deepEqual(f.sends.main.map(s=>s.opts.id),[timer.warningId,timer.endedId]);
-  assert.match(f.sends.main[0].text,/timer ends at/);assert.match(f.sends.main[1].text,/timer has ended/);
+  assert.match(f.sends.main[0].text,/Agent timer for .* ends in .*, at /);assert.match(f.sends.main[1].text,/Agent timer ended for /);
   for(const s of f.sends.main){assert.equal(s.chat,'notices@g.us');assert.match(s.text,/Swipe-reply renew/);assert.equal(f.engines.main.state.sent[s.opts.id].noticeOwner,'us');}
   f.restart('main');f.restart('us');await f.engines.us.retry();assert.equal(f.sends.main.length,2);
 });
@@ -117,13 +117,13 @@ test('an offline agent holds notices durably and retries after restart without a
   assert.equal(f.sends.us.length,0);assert.equal(f.sends.main.length,0);
   assert.ok(Object.values(f.engines.us.state.failures).some(v=>v.status==='retrying'));
   f.restart('us');await f.start('main');await f.engines.us.retry();
-  assert.equal(f.sends.main.filter(s=>s.text.includes('timer has ended')).length,1);assert.equal(f.sends.us.length,0);
+  assert.equal(f.sends.main.filter(s=>s.text.includes('Agent timer ended for')).length,1);assert.equal(f.sends.us.length,0);
 });
 
 test('a lost notice receipt retries the same ID without publishing twice',async t=>{
   const f=await fixture(t);f.dropNextReceipt();f.expire();await f.engines.us.retry();
   f.restart('us');await f.engines.us.retry();
-  assert.equal(f.sends.main.filter(s=>s.text.includes('timer has ended')).length,1);assert.equal(f.sends.us.length,0);
+  assert.equal(f.sends.main.filter(s=>s.text.includes('Agent timer ended for')).length,1);assert.equal(f.sends.us.length,0);
   assert.equal(f.engines.us.state.sent[f.sends.main[0].opts.id].status,'sent');
 });
 
@@ -164,13 +164,13 @@ test('one-number notices and explicitly authorized ordinary sends keep their sen
 test('explicitly releasing a held notice preserves the agent sender',async t=>{
   const f=await fixture(t);let rejected=true;
   const send=f.options.main.wa.send;f.options.main.wa.send=async(...args)=>{
-    if(rejected && args[1].includes('timer has ended'))throw Object.assign(new Error('fixture rejected'),{code:'WA_SERVER_REJECTED',notDelivered:true});
+    if(rejected && args[1].includes('Agent timer ended for'))throw Object.assign(new Error('fixture rejected'),{code:'WA_SERVER_REJECTED',notDelivered:true});
     return send(...args);
   };
   f.expire();await f.engines.us.retry();
-  const failure=Object.values(f.engines.us.state.failures).find(v=>v.message.includes('timer has ended'));assert.equal(failure.status,'held');
+  const failure=Object.values(f.engines.us.state.failures).find(v=>v.message.includes('Agent timer ended for'));assert.equal(failure.status,'held');
   rejected=false;await f.engines.us.request({cmd:'failure-retry',id:failure.id});
-  assert.equal(f.sends.us.length,0);assert.equal(f.sends.main.filter(s=>s.text.includes('AI: Contact: the agent timer has ended')).length,1);
+  assert.equal(f.sends.us.length,0);assert.equal(f.sends.main.filter(s=>s.text.includes('AI: Agent timer ended for “Contact”')).length,1);
   assert.equal(failure.status,'sent');
 });
 

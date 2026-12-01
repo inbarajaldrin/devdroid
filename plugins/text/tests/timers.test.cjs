@@ -20,9 +20,9 @@ function fixture(t, config = {}, overrides = {}) {
 test('timers warn once at the configured threshold, end once, survive restart and keep the rule',async t=>{
   const f=fixture(t), expiry=Date.parse(f.rule.expiresAt);
   f.setNow(expiry-3600001);await f.e.retry();assert.equal(f.sends.length,0);
-  f.setNow(expiry-3600000);await f.e.retry();assert.equal(f.sends.length,1);assert.equal(f.sends[0].chat,'notices@g.us');assert.match(f.sends[0].text,/timer ends at/);
+  f.setNow(expiry-3600000);await f.e.retry();assert.equal(f.sends.length,1);assert.equal(f.sends[0].chat,'notices@g.us');assert.match(f.sends[0].text,/Agent timer for .* ends in .*, at /);assert.doesNotMatch(f.sends[0].text,/T\d\d:\d\d:\d\dZ/,'people read a local time, not a raw timestamp');
   f.restart();await f.e.retry();assert.equal(f.sends.length,1);
-  f.setNow(expiry);await f.e.retry();assert.equal(f.sends.length,2);assert.match(f.sends[1].text,/timer has ended/);
+  f.setNow(expiry);await f.e.retry();assert.equal(f.sends.length,2);assert.match(f.sends[1].text,/Agent timer ended for /);
   f.setNow(expiry+day);await f.e.retry();f.restart();await f.e.retry();assert.equal(f.sends.length,2);
   assert.deepEqual(f.e.rules().rules[0],f.rule);
   const m={chat:f.rule.chat,senders:['friend@lid'],text:'@ai hello'};
@@ -35,7 +35,7 @@ for(const stage of ['warning','ended']) test('renew from the '+stage+' notice st
   await f.reply('renew',id);
   assert.deepEqual(f.e.rules(),{version:1,rules:[{...f.rule,expiresAt:new Date(now+7*day).toISOString()}],permissions:{[f.rule.chat]:{help:'allow',send:'ask'}}});
   assert.match(f.sends.at(-1).text,/Renewed Project until/);
-  f.setNow(expiry+1);await f.e.retry();assert.equal(f.sends.filter(s=>s.text.includes('has ended')).length,stage==='ended'?1:0);
+  f.setNow(expiry+1);await f.e.retry();assert.equal(f.sends.filter(s=>s.text.includes('Agent timer ended for')).length,stage==='ended'?1:0);
   await f.reply('renew 90d',id);assert.match(f.sends.at(-1).text,/timer has changed/);
 });
 for(const days of [7,30,90]) test('explicit renew '+days+'d saves that duration for the next renewal',async t=>{
@@ -52,7 +52,7 @@ test('timer options, fallback chat, legacy durations, and offline expiry',async 
   const id=Object.values(f.e.state.timers)[0].warningId;
   await f.reply('renew',id);assert.match(f.sends.at(-1).text,/no saved length/);
   await f.reply('renew 30d',id);assert.equal(f.e.rules().rules[0].timerDurationMs,30*day);
-  const g=fixture(t);g.setNow(Date.parse(g.rule.expiresAt)+day);await g.e.retry();assert.equal(g.sends.length,1);assert.match(g.sends[0].text,/has ended/);
+  const g=fixture(t);g.setNow(Date.parse(g.rule.expiresAt)+day);await g.e.retry();assert.equal(g.sends.length,1);assert.match(g.sends[0].text,/Agent timer ended for /);
   const peer=fixture(t,{host:'box',homeHost:'local'});peer.setNow(Date.parse(peer.rule.expiresAt));await peer.e.retry();assert.equal(peer.sends.length,0);
 });
 test('only an owner quoting a notice in its own chat can renew a timer',async t=>{
@@ -77,10 +77,10 @@ test('renew remains ordinary agent input when the quoted message is not a timer 
 });
 test('a failed warning cannot be sent after the timer ended',async t=>{
   const f=fixture(t),expiry=Date.parse(f.rule.expiresAt);let warnings=0;
-  f.options.wa.send=async(chat,text)=>{if(text.startsWith('AI: Project: the agent timer ends at')){warnings++;throw Object.assign(new Error('rejected'),{code:'WA_SERVER_REJECTED',notDelivered:true});}f.sends.push({chat,text});return {};};
+  f.options.wa.send=async(chat,text)=>{if(text.startsWith('AI: Agent timer for “Project”')){warnings++;throw Object.assign(new Error('rejected'),{code:'WA_SERVER_REJECTED',notDelivered:true});}f.sends.push({chat,text});return {};};
   f.setNow(expiry-3600000);await f.e.retry();assert.equal(warnings,1);
-  const failure=Object.values(f.e.state.failures).find(f=>f.message?.includes('timer ends at'));
-  f.setNow(expiry);await f.e.retry();assert.equal(f.sends.filter(s=>s.text.includes('has ended')).length,1);
+  const failure=Object.values(f.e.state.failures).find(f=>f.message?.includes('Agent timer for'));
+  f.setNow(expiry);await f.e.retry();assert.equal(f.sends.filter(s=>s.text.includes('Agent timer ended for')).length,1);
   await f.e.request({cmd:'failure-retry',id:failure.id});assert.equal(warnings,1);
 });
 test('each timer notice follows the current notice chat choice',async t=>{

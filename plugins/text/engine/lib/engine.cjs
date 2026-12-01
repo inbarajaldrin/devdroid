@@ -1236,6 +1236,8 @@ class Engine {
     const sent = this.noticeReference(m);
     if (!sent?.noticeOwner || sent.chat!==m.chat || !isOwner(m,this.config)) return null;
     const result = await this.accountCall(sent.noticeOwner,'notice-reply',{...m,quotedId:sent.id,raw:undefined});
+    // Only control words (renew, send, confirm…) belong to the owning account; other replies stay with this chat's agent.
+    if (result.notControl || result.duplicate && result.status === 'ignored') return null;
     insist(!result.duplicate || ['accepted','context','forwarded'].includes(result.status),'NOTICE_REPLY_PENDING','The owning account has not completed this reply; inspect it before retrying');
     return result;
   }
@@ -1366,6 +1368,10 @@ class Engine {
       if (routed) { this.state.inbound[key].status='accepted'; this.save(); return routed; }
       const controlled = await this.control(m);
       if (controlled) { this.state.inbound[key].status = 'accepted'; this.save(); return controlled; }
+      // A reply to this account's notice that is neither a control word nor a revision of a draft or proposal
+      // goes to whichever account has that chat; a chat without a rule here stays with the agent account's chat.
+      const quoted = this.state.sent[m.quotedId];
+      if (noticeReply && !(quoted?.approvalId && (this.state.drafts?.[quoted.approvalId] || this.state.proposals?.[quoted.approvalId])) && !this.rules().rules.some(r => r.chat === m.chat)) { this.state.inbound[key].status = 'ignored'; this.save(); return {ok:true,notControl:true}; }
       if (this.state.prepared) return this.defer(m, key, trustedRelay, noticeReply);
       const sent = this.state.sent[m.quotedId];
       if (sent?.chat === m.chat) {
@@ -1631,7 +1637,13 @@ class Engine {
       if (!timer[field]) { timer[field] = await this.messageId(); timer[field+'Chat'] = this.noticeChat(); } this.save();
       // A failed publication stays with the existing delivery recovery path, with the same message ID.
       if (this.state.sent[timer[field]]) continue;
-      const words = (rule.label || 'This chat') + (ended ? ': the agent timer has ended. Other people’s access has stopped; nothing was deleted.' : ': the agent timer ends at ' + rule.expiresAt + '.') +
+      // A timer notice names the chat, the agent it reaches and what happens, so it reads on its own.
+      const key = rule.target?.id || rule.target?.homeKey, agent = key ? (await this.agentNames([{after:rule}]))[key] : 'its agent';
+      const where = '“' + (rule.label || 'this chat') + '” (' + (rule.chat.endsWith('@g.us') ? 'a group' : 'a direct chat') + ', answered by ' + agent + ')';
+      const at = timing.time(expiry, this.config), left = Math.max(1, Math.round((expiry - this.now()) / 60000));
+      const words = (ended
+        ? 'Agent timer ended for ' + where + ' at ' + at + '. Other people there can no longer reach the agent; you still can, and nothing was deleted.'
+        : 'Agent timer for ' + where + ' ends in ' + (left >= 60 ? Math.round(left / 60) + ' hour' + (Math.round(left / 60) === 1 ? '' : 's') : left + ' minutes') + ', at ' + at + '. After that, other people there can no longer reach the agent.') +
         '\nSwipe-reply renew for the same length, or renew 7d, renew 30d or renew 90d.';
       try { await this.post(timer[field+'Chat'], this.config.aiPrefix + words, null, null, null, null, timer[field], id); }
       catch (e) { if (!e.held) throw e; }
