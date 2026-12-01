@@ -153,7 +153,7 @@ in a Claude worker's brief. Either can message you with `ask.py`.
 
 In `/text`, names come from the session/thread name or the unnamed agent's folder, with
 spaces and punctuation replaced by hyphens and letters lowercase. Names keep their
-endings; collisions append enough of each id's ending to be unique. Both harnesses stay
+endings; each collision group uses its shortest distinguishing UUID endings, avoiding canonical names. Generated-name resolution checks the ending against its unique UUID owner before machine or harness scope; missing or ambiguous endings refuse. Identical UUIDs get no invented discriminator. Both harnesses stay
 on the roster while running, indefinitely when named, or within `agentAsleepHours`
 (default 24) when unnamed and stopped. `codexAsleepHours` remains an alias for both
 harnesses when the neutral key is absent. Stopped agents show as `asleep` and resume

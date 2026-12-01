@@ -64,8 +64,7 @@ the agent replied to; chat commands and /help keep their precedence.
 In any chat, the owner can tag either harness by its own name: `example-worker-87`
 answers to @example-worker-87. An unnamed agent answers to its folder, such as
 @example-folder. Spaces and punctuation become hyphens; letters are lowercase. Tags begin with a letter, digit or underscore and continue with letters, digits, underscores, slashes or hyphens. A name that normalizes to nothing falls back to the folder, then the id.
-When names collide, each agent appends enough of its id's ending to be unique,
-including collisions across machines and harnesses. Canonical names are reserved before generated names; id endings extend until the generated name is unused. If identical ids exhaust their endings, a numeric registration discriminator keeps names distinct. `/list`, reply headers, notices
+When names collide, the whole group uses the shortest common UUID-ending length that distinguishes every member and avoids canonical names, across machines and harnesses. Every appended part is a suffix of that agent's own UUID. Conflicts between generated groups extend the whole groups. Identical UUIDs or exhausted endings refuse group tags; use an exact UUID with its machine and harness. A generated-name query resolves only when its ending uniquely identifies its UUID owner in the whole group, before applying machine or harness scope. Absent or ambiguous endings are refused with a reason. Short endings identify UUIDs in the current roster; a later UUID can reuse an absent UUID's ending. Use an exact full UUID for historical identity. `/list`, reply headers, notices
 and routing all use this name. HARNESS tells Claude and Codex apart.
 Only the owner may call arbitrary roster names; configured named targets keep the
 rule's allowed-sender checks. `text agents` lists reachable names. Both harnesses keep

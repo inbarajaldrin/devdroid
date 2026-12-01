@@ -393,8 +393,7 @@ Routing still takes the full @name. /list MACHINE, /list claude,
 options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"peer.invalid codex --all"}`.
 Both harnesses use their session/thread name as @name, or their folder when unnamed.
 Spaces and punctuation become hyphens and letters lowercase; endings are kept. A leading underscore is valid. Empty normalized names fall back to the folder, then the id.
-Names shared across machines or harnesses each append enough of the id's ending to
-avoid every canonical name and previously allocated generated name. Identical ids that exhaust their endings use an additional numeric registration discriminator. Reply headers and notices use this same name. Named agents stay callable
+Names shared across machines or harnesses use the shortest common UUID-ending length that distinguishes the whole group and avoids all canonical names. Generated-group conflicts extend whole groups. Every appended part belongs to that agent's UUID; identical UUIDs or exhausted endings refuse group tags. Generated-name lookup checks the ending's unique UUID owner across the whole group before applying machine or harness scope. Old endings may still reach their matching UUID if unique, but absent or ambiguous endings are refused with a reason. Short endings identify current-roster matches; use an exact full UUID when later reuse of an absent UUID's ending must not change the recipient. Reply headers and notices use this same name. Named agents stay callable
 indefinitely. Unnamed agents stay while running or used within `agentAsleepHours`
 (a nonnegative number in config.json, default 24). The old `codexAsleepHours` key is
 accepted for both harnesses if `agentAsleepHours` is absent. At 0 only agents used now,
