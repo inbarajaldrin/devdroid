@@ -6,33 +6,6 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { insist, Refusal } = require('./errors.cjs');
 const run = promisify(execFile);
-// Codex writes a timestamped compacted record to the thread's rollout. Files only grow, so each read starts where the last ended.
-const rollouts = new Map();
-function rolloutFor(thread, root) {
-  const walk = dir => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const file = path.join(dir, entry.name);
-    if (entry.isDirectory()) { const found = walk(file); if (found) return found; }
-    else if (entry.name.endsWith(`-${thread}.jsonl`)) return file;
-  } };
-  try { return walk(root); } catch { return undefined; }
-}
-function codexCompactedAt(thread, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')) {
-  const known = rollouts.get(thread) || { file: rolloutFor(thread, path.join(home, 'sessions')), offset: 0, at: 0 };
-  if (!known.file) return null;
-  let fd;
-  try {
-    fd = fs.openSync(known.file, 'r');
-    const size = fs.fstatSync(fd).size, bytes = Buffer.alloc(Math.max(0, size - known.offset));
-    fs.readSync(fd, bytes, 0, bytes.length, known.offset);
-    const end = bytes.lastIndexOf(10) + 1;
-    for (const line of bytes.subarray(0, end).toString('latin1').split('\n')) {
-      if (!/^\{[^{]{0,120}"type":"compacted"/.test(line)) continue;
-      const when = Date.parse(/"timestamp":"([^"]+)"/.exec(line)?.[1]);
-      if (when > known.at) known.at = when;
-    }
-    known.offset += end; rollouts.set(thread, known); return known.at;
-  } catch { return null; } finally { if (fd !== undefined) fs.closeSync(fd); }
-}
 function locateAsk(env = process.env, skill = path.resolve(__dirname, '../..', 'skills/text')) {
   const home = env.HOME || os.homedir();
   const candidates = [env.ASK_SCRIPT, path.resolve(skill, '../ask/scripts/ask.py'), env.CLAUDE_PLUGIN_ROOT && path.join(env.CLAUDE_PLUGIN_ROOT, 'skills/ask/scripts/ask.py'), path.join(home, '.claude/skills/ask/scripts/ask.py')].filter(Boolean);
@@ -182,16 +155,20 @@ class Ask {
       throw new Refusal('RENAME_FAILED', /ERROR: (.*)/.exec(String(e.stderr || ''))?.[1] || 'the session could not be renamed');
     }
   }
-  async inspect(target) {
-    if (target.agent === 'codex') {
-      const compactedAt = target.id ? codexCompactedAt(target.id) : null;
-      if (target.kind !== 'live') return {compactedAt};
-      const result=await this.execute('python3',[this.script,'--codex','--inspect','--exact','--session',target.id],{maxBuffer:1024*1024,timeout:5000});
-      return {...JSON.parse(result.stdout),compactedAt};
-    }
-    if (target.agent !== 'claude' || target.kind !== 'live') return {};
-    const result = await this.execute('python3', [this.script, '--inspect', '--exact', '--session', target.id], { maxBuffer: 1024 * 1024, timeout: 5000 });
-    return JSON.parse(result.stdout);
+  async inspect(target, probe) {
+    if (!['claude','codex'].includes(target.agent) || !target.id || (!probe && target.kind !== 'live')) return {};
+    const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
+      ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
+    let temp;
+    try {
+      if(probe){
+        temp=fs.mkdtempSync(path.join(this.directory,'context-'));
+        const file=path.join(temp,'probe.json');fs.writeFileSync(file,JSON.stringify(probe),{mode:0o600});
+        args.push('--context-file',file);
+      }
+      const result=await this.execute('python3',args,{maxBuffer:1024*1024,timeout:5000});
+      return JSON.parse(result.stdout);
+    } finally { if(temp)fs.rmSync(temp,{recursive:true,force:true}); }
   }
 }
-module.exports = { Ask, locateAsk, codexCompactedAt };
+module.exports = { Ask, locateAsk };

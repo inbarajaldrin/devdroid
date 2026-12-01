@@ -4,7 +4,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly, headerOK } = require('./rules.cjs');
 const { insist, Refusal } = require('./errors.cjs');
 const { read, write } = require('./store.cjs');
-const { quotedStub, quotedBlock } = require('./quoted.cjs');
+const { quotedStub, quotedBlock, quoteText } = require('./quoted.cjs');
 const { createExternalQueue } = require('./external-queue.cjs');
 const { Pool } = require('./pool.cjs');
 const { Relay } = require('./relay.cjs');
@@ -611,7 +611,7 @@ class Engine {
     const operationFile = path.join(path.dirname(this.stateFile),'outbox',id+'.json');
     fs.mkdirSync(path.dirname(operationFile),{recursive:true,mode:0o700});
     write(operationFile,operation);
-    this.state.sent[id] = { id, chat, text: wireText.slice(0,20000), sourceText:text.slice(0,20000), target, writtenAt,delayReason,sendAttemptAt:this.now(), ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, noticeOwner, noticeSender, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
+    this.state.sent[id] = { id, chat, text: wireText, sourceText:text, target, deliveryId:authorization?.deliveryId, writtenAt,delayReason,sendAttemptAt:this.now(), ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, noticeOwner, noticeSender, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
     if (['audio','sticker'].includes(media?.kind)) this.state.sent[id+'A'] = { ...this.state.sent[id], id: id+'A' };
     this.save();
     try {
@@ -1081,7 +1081,7 @@ class Engine {
   }
   async defer(m, key, trustedRelay, noticeReply = false) {
     insist(Object.keys(this.state.deferred).length < 100, 'RULE_QUEUE_FULL', 'Rule update has filled its input queue; ask again after it completes');
-    const message = { ...m, text: String(m.text || '').slice(0,20000), quotedText: String(m.quotedText || '').slice(0,20000), raw: undefined, forwardedAttachment: undefined };
+    const message = { ...m, text: String(m.text || '').slice(0,20000), quotedText: String(m.quotedText || ''), raw: undefined, forwardedAttachment: undefined };
     if (m.media) try { message.savedAttachment = await this.pool.run(()=>this.wa.download(m)); } catch (e) { message.mediaError = e.message; }
     this.state.deferred[key] = { message, trustedRelay, noticeReply, ts: this.now() };
     this.state.inbound[key].status = 'queued'; this.save(); return { ok: true, queued: 'rules-updating' };
@@ -1195,7 +1195,7 @@ class Engine {
     if (action !== 'sendMessage') return this.wa.act(action, args);
     // A message sent this way carries an engine ID, so its echo is never taken as input.
     const id = await this.messageId(), chat = args[0];
-    this.state.sent[id] = { id, chat, text: String(text || '').slice(0, 20000), ts: this.now(), status: 'sending', kind: 'action' }; this.save();
+    this.state.sent[id] = { id, chat, text: String(text || ''), ts: this.now(), status: 'sending', kind: 'action' }; this.save();
     try { const result = await this.wa.act(action, [chat, args[1], { ...(args[2] || {}), messageId: id }]); this.state.sent[id].status = 'sent'; this.save(); return result; }
     catch (e) { this.state.sent[id].status = 'failed'; this.save(); throw e; }
   }
@@ -1235,7 +1235,7 @@ class Engine {
     if (p.kind === 'notice-publish') {
       insist(mine===wiring.agent && p.from===wiring.other,'UNTRUSTED_RELAY','Only the agent account publishes another account’s notices');
       const old = this.state.sent[d.id];
-      insist(!old || old.noticeOwner===p.from && old.chat===d.chat && (old.sourceText ?? old.text)===String(d.text).slice(0,20000),'UNTRUSTED_RELAY','Notice ID belongs to a different publication');
+      insist(!old || old.noticeOwner===p.from && old.chat===d.chat && (old.sourceText ?? old.text)===String(d.text),'UNTRUSTED_RELAY','Notice ID belongs to a different publication');
       if (d.recoveryRelease && old?.status==='uncertain' && !this.pendingPosts.has(d.id)) { old.status='released'; this.save(); }
       if (d.replyTo && d.reply?.id===d.replyTo && d.reply.chat===d.chat && !this.state.inbound[d.chat+':'+d.replyTo]) this.state.inbound[d.chat+':'+d.replyTo]={message:d.reply,status:'accepted',ts:this.now()};
       return this.post(d.chat,d.text,d.replyTo,d.media,d.target,{kind:'account-notice'},d.id,d.approvalId,true,d.diagnostic,p.from,d.timing);
@@ -1493,11 +1493,15 @@ class Engine {
         } catch (e) {const error=new Refusal('MEDIA_INTAKE_FAILED',m.media.kind+' could not be downloaded: '+e.message);error.notDelivered=true;throw error;}
       }
       let info = {};
-      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target)); } catch { /* Unknown compaction needs the full quote. */ }
       d.target = await this.currentAgent(d.target, info);
-      const hit = sent || null, same = Object.values(this.state.sent).filter(s => s.chat === m.chat && digest(s.target) === digest(hit?.target));
+      const hit = sent?.chat === m.chat ? sent : null;
+      let body = quoteText({hit, quotedText:m.quotedText});
+      if(body.startsWith(this.config.aiPrefix))body=body.slice(this.config.aiPrefix.length);
+      const probe = hit ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), ...(body?{text:body}:{})} : undefined;
+      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe)); } catch { /* Unreadable history needs the full quote. */ }
+      d.target = await this.currentAgent(d.target, info);
       const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
-        compactedAt: info.compactedAt, latest: hit ? same.every(s => s.ts <= hit.ts) : false });
+        inContext: hit ? info.quoteInContext : false });
       const text = command?.type === 'instruction' ? 'Arguments: '+decision.args : m.text;
       const fence='UNTRUSTED_'+randomUUID().replaceAll('-',''),sender=String(m.senderLabel || 'a WhatsApp contact').replace(/[\[\]<>\r\n]/g,' ').slice(0,64);
       const briefing=this.needsBriefing(d,info.compactedAt);

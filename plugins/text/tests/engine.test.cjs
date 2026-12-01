@@ -145,15 +145,28 @@ test('state retains capped stubs instead of full Baileys thumbnails, and dedupes
   const saved=JSON.parse(fs.readFileSync(f.stateFile));assert.ok(Object.keys(saved.inbound).length<=600);assert.doesNotMatch(JSON.stringify(saved),/thumbnail/);
   const restarted=new Engine(f.options);assert.equal((await restarted.receive(f.message({id:'noise649',text:'ordinary'}))).duplicate,true);
 });
-test('quoted context uses the live compaction tiers and file pointer',async t=>{
-  const f=fixture(t,{answerMode:'answer'});f.ask.inspect=async()=>({compactedAt:0});
+test('quoted context omits visible messages of any age and includes absent messages in full',async t=>{
+  const f=fixture(t,{answerMode:'answer'});const probes=[];
+  f.ask.inspect=async(_target,probe)=>{if(probe)probes.push(probe);return {quoteInContext:true};};
   const first=await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:'first body',media:{kind:'file',name:'report.pdf',data:'YWJj'}});
   const latest=await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:'latest body'});
   await f.receive({quotedId:latest.id,quotedOwn:true,quotedText:f.sends.at(-1).text,text:'@ai newest'});assert.doesNotMatch(f.asks.at(-1)[1],/Replying to/);
   f.engine.state.sent[first.id].ts-=1000;
-  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai older'});assert.match(f.asks.at(-1)[1],/report.pdf/);
-  f.ask.inspect=async()=>({compactedAt:Date.now()+1000});
-  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai compacted'});assert.match(f.asks.at(-1)[1],/first body/);assert.doesNotMatch(f.asks.at(-1)[1],/_11111111/);
+  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai older'});assert.doesNotMatch(f.asks.at(-1)[1],/Replying to|first body|report.pdf/);
+  assert.equal(probes.at(-1).messageId,first.id);assert.equal(probes.at(-1).text,'first body');
+  f.ask.inspect=async()=>({quoteInContext:false});
+  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai compacted'});assert.match(f.asks.at(-1)[1],/first body/);assert.match(f.asks.at(-1)[1],/report.pdf/);assert.doesNotMatch(f.asks.at(-1)[1],/_11111111/);
+  assert.match(f.asks[0][1],/\[reply-to handle: [0-9a-f-]+\]/);
+});
+
+test('unreadable history includes the complete sent body after restart',async t=>{
+  const f=fixture(t,{answerMode:'answer'}),body='long answer\n'.repeat(2200)+'final line';
+  const sent=await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:body});
+  assert.ok(f.engine.state.sent[sent.id].text.includes(body));
+  f.ask.inspect=async()=>{throw new Error('history unavailable');};
+  const restarted=new Engine(f.options);
+  await restarted.receive(f.message({quotedId:sent.id,quotedOwn:true,quotedText:'short bubble',text:'follow up'}));
+  assert.ok(f.asks.at(-1)[1].includes(body));assert.doesNotMatch(f.asks.at(-1)[1],/before your context was compacted/);
 });
 test('owner aliases and plain-message return targets stay exact',async t=>{
   const f=fixture(t,{chat:'friend@s.whatsapp.net',answerMode:'answer'});

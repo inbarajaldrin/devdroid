@@ -188,7 +188,7 @@ must be chosen for that agent rather than inferred from inbound text. Changing a
 refuses until they are applied to that agent or a new homeKey is chosen through a
 confirmed rule change; the old powers are never silently reused. Home IDs are
 saved after readiness/completion or an actual response, not just process creation.
-Claude UUIDs follow moved/forked sessions; quote context uses compaction and sent history.
+Claude UUIDs follow moved/forked sessions. A swipe-reply adds no quoted header or body when the receiving agent's current conversation contains the sent message. Claude JSONL and Codex rollouts are read where the agent lives, through `/ask --inspect`, including its existing SSH path. When the message is absent, belongs to another conversation, or history cannot be read, the agent receives the complete quoted body and any saved file path. Quotes are never shortened to snippets; the reply-to handle keeps its usual routing role.
 
 Codex uses `/ask --mid-turn --exact` for full thread UUIDs. Active turns are steered
 without interrupting; idle turns start normally. A typed turn-ended rejection allows

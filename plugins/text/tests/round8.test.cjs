@@ -239,15 +239,6 @@ test('with one shared account, the owner\'s own message gets a ✅ when an agent
  await p.acknowledge({id:'ABCDEF1234',remoteJid:'room@g.us',fromMe:true});
  assert.equal((await f.e.request(calls[0])).ok,true);assert.deepEqual(reacted.at(-1),['ABCDEF1234','room@g.us',true,'✅']);
 });
-test('the last Codex compaction is read from the rollout, and new ones are noticed',t=>{
- const {codexCompactedAt}=require('../engine/lib/ask.cjs'),home=fs.mkdtempSync(path.join(os.tmpdir(),'codex-home-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
- const day=path.join(home,'sessions/2026/11/02');fs.mkdirSync(day,{recursive:true});const id='44444444-4444-4444-8444-444444444444',file=path.join(day,`rollout-2026-01-01T00-00-00-${id}.jsonl`);
- const line=(ts,type,extra='')=>JSON.stringify({timestamp:ts,ordinal:1,type,payload:{message:extra}})+'\n';
- fs.writeFileSync(file,line('2026-11-02T10:00:00.000Z','response_item','"type":"compacted"')+line('2026-11-02T11:00:00.000Z','compacted'));
- assert.equal(codexCompactedAt(id,home),Date.parse('2026-11-02T11:00:00.000Z'));
- fs.appendFileSync(file,line('2026-11-02T12:00:00.000Z','compacted'));assert.equal(codexCompactedAt(id,home),Date.parse('2026-11-02T12:00:00.000Z'));
- assert.equal(codexCompactedAt('missing-thread',home),null);
-});
 
 test('a rule change reads as plain sentences, names every field, and is confirmed by a swipe',async t=>{
  const f=fixture(t),base=JSON.parse(fs.readFileSync(f.rulesFile)),bundle=JSON.parse(JSON.stringify(base)),rule=bundle.rules[0];
