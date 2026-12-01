@@ -223,7 +223,7 @@ test('a parent whose own name contains a slash folds its children, including wit
   for (const filter of ['', 'active']) {const output=listText({agents:[parent,child]},['local'],filter);assert.match(output,/@example\/worker \(\+1\)/);assert.doesNotMatch(output,/\/draw/);}
 });
 test('the owner reaches a loaded Codex thread by its folder name',async t=>{
-  const f=fixture(t);await f.msg('other@g.us','@example-folder-codex-beef check the figure');
+  const f=fixture(t);await f.msg('other@g.us','@example-folder-beef check the figure');
   assert.equal(f.asks[0].target.agent,'codex');assert.equal(f.asks[0].target.id,'01a1bbbb-0000-7000-8000-00000000beef');
 });
 test("a chat command's output is posted without an agent's name or id",async t=>{
@@ -295,12 +295,12 @@ test('names, collisions, folder fallback and expiry follow one rule across harne
   for(const harness of ['claude','codex']){
     const agents=list.agents.filter(a=>a.agent===harness);
     assert.deepEqual(agents.map(a=>a.sessionId),data.filter(a=>a.id!=='old').map(a=>a.id));
-    assert.equal(agents.find(a=>a.sessionId==='folder').name,'plain-folder');
+    assert.ok(agents.find(a=>a.sessionId==='folder').name.startsWith('plain-'));
     assert.equal(agents.find(a=>a.sessionId==='named').status,'asleep');
     assert.ok(agents.filter(a=>a.sessionId.includes('-')).every(a=>a.name.startsWith('same-') && a.name.endsWith('beef')));
   }
-  // The same id on two hosts cannot be told apart by its ending; it must never route by guess.
-  assert.ok(list.agents.filter(a=>a.sessionId.includes('-')).every(a=>!a.unique));
+  assert.equal(new Set(list.agents.map(a=>a.name)).size,list.agents.length);
+  assert.ok(list.agents.every(a=>a.unique));
   const unique=await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?[data[1]]:[{...data[0],sessionId:data[0].id}])}),'/ask.py',{now});
   assert.equal(new Set(unique.agents.map(a=>a.name)).size,2);
   assert.ok(unique.agents.every(a=>a.unique && a.name===a.handle));
@@ -318,16 +318,13 @@ test('recent engine activity keeps an otherwise expired unnamed agent callable f
   }
 });
 
-test('Codex migration aliases and saved stamps use the thread id and canonical reply name',async t=>{
+test('UUID reply stamps route to the exact thread and replies use its current name',async t=>{
   const f=fixture(t,{legacyHost:'local'}),id=threads.local[1].id;
-  for(const [n,text] of ['@example-folder-beef hello','@example-folder-codex-beef hello'].entries()) await f.e.receive({id:'alias'+n,chat:'owner@lid',senders:['owner@lid'],text});
-  await f.e.receive({id:'stamp',chat:'owner@lid',senders:['owner@lid'],text:'follow up',quotedOwn:true,quotedText:'`Codex · example-folder-codex-beef`\n\nold\n\n_'+id+'_'});
-  const bundle=read(f.rulesFile);bundle.rules[0].style='stamped';bundle.rules[0].target={kind:'standing',agent:'codex',host:'local',id:'example-folder-codex-beef'};write(f.rulesFile,bundle);
-  await f.msg('team@g.us','@ai follow up');
-  assert.equal(f.asks.length,4);assert.ok(f.asks.every(a=>a.target.id===id && a.target.name==='example-folder-beef'));
-  for(const d of Object.values(f.e.state.deliveries)) await f.e.request({cmd:'respond',deliveryId:d.id,message:'Ready'});
+  await f.msg('owner@lid','@example-folder-beef hello');
+  await f.e.receive({id:'stamp',chat:'owner@lid',senders:['owner@lid'],text:'follow up',quotedOwn:true,quotedText:'`Codex · old display label`\n\nold\n\n_'+id+'_'});
+  assert.equal(f.asks.length,2);assert.ok(f.asks.every(a=>a.target.id===id && a.target.name==='example-folder-beef'));
+  for(const d of Object.values(f.e.state.deliveries))await f.e.request({cmd:'respond',deliveryId:d.id,message:'Ready'});
   assert.ok(f.sends.filter(s=>s.text.includes('Ready')).every(s=>s.text.includes('Codex · example-folder-beef')));
-  assert.ok(!f.sends.some(s=>s.text.includes('Unknown agent tag')));
 });
 
 test('replies refresh a renamed agent through the roster for either harness',async t=>{
@@ -342,13 +339,6 @@ test('replies refresh a renamed agent through the roster for either harness',asy
   }
 });
 
-
-test('an id-suffixed migration alias stays valid after the other folder agent leaves the roster',async()=>{
-  const id=threads.local[1].id;
-  const list=await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?[threads.local[1]]:[])}),'/ask.py');
-  assert.equal(list.agents[0].name,'example-folder');
-  for(const alias of ['example-folder','example-folder-codex','example-folder-codex-beef']) assert.equal(resolve(list.agents,alias).sessionId,id);
-});
 
 test('notices name a retained home agent by its current roster name for either harness',async t=>{
   for(const agent of ['claude','codex']){
@@ -375,39 +365,6 @@ test('review 1: exact live UUIDs never resolve through another agent name, inclu
   }
 });
 
-test('review 3: historical folder aliases and saved standing routes stay bound across rename, restart and replacement',async t=>{
-  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
-  let threads=[{id:a,cwd:'/work/project',status:'idle'}];
-  const execute=async bin=>({stdout:JSON.stringify(bin==='python3'?threads:[])});
-  f.e.agentExecute=execute;
-  await f.e.agentList(true);
-  const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'standing',agent:'codex',host:'local',id:'project-codex'};write(f.rulesFile,bundle);
-  await f.msg('team@g.us','@ai bind it');
-  assert.equal(read(f.rulesFile).rules[0].target.id,a,'saved route is migrated to its exact UUID');
-  threads=[{id:a,name:'renamed',cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}];
-  const restarted=new Engine({config:f.e.config,rulesFile:f.rulesFile,stateFile:f.e.stateFile,ask:f.e.ask,wa:f.e.wa});restarted.agentExecute=execute;
-  const list=await restarted.agentList(true);
-  assert.equal(resolve(list.agents,'project-codex').sessionId,a);
-  await restarted.receive({id:'after-rename',chat:'owner@lid',senders:['owner@lid'],text:'@project-codex follow up'});
-  assert.equal(f.asks.at(-1).target.id,a);
-  const old={kind:'standing',agent:'codex',host:'local',id:'project-codex'};
-  const quotedText='_text:'+Buffer.from(JSON.stringify(old)).toString('base64url')+'_';
-  await restarted.receive({id:'old-stamp',chat:'owner@lid',senders:['owner@lid'],text:'reply to old stamp',quotedOwn:true,quotedText});
-  assert.equal(f.asks.at(-1).target.id,a);
-  // Even an old stamp without a UUID follows the historical binding when that agent is absent.
-  threads=[{id:b,cwd:'/work/project',status:'idle'}];await restarted.agentList(true);
-  const target=await restarted.currentAgent({kind:'standing',agent:'codex',host:'local',id:'project-codex'});
-  assert.equal(target.id,a);
-  assert.notEqual(resolve((await restarted.agentList()).agents,'project-codex')?.sessionId,b);
-});
-
-test('review 3: saved UUID return addresses seed alias ownership before a renamed agent is listed',async t=>{
-  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
-  const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'live',agent:'codex',host:'local',id:a,name:'project-codex'};write(f.rulesFile,bundle);
-  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:a,name:'renamed',cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}]:[])});
-  assert.equal(resolve((await f.e.agentList(true)).agents,'project-codex').sessionId,a);
-});
-
 test('review 5: every displayed tag, including underscores and empty normalized names, is callable',async t=>{
   for(const agent of ['claude','codex']){
     const f=fixture(t),ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'];
@@ -419,21 +376,60 @@ test('review 5: every displayed tag, including underscores and empty normalized 
   }
 });
 
-test('review 3: a historically ambiguous alias stays blocked after one occupant leaves',async t=>{
-  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
-  let threads=[{id:a,cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}];
-  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?threads:[])});
-  await f.e.agentList(true);
-  threads=[{id:b,name:'project-codex',cwd:'/work/project',status:'idle'}];await f.e.agentList(true);
-  await assert.rejects(f.e.currentAgent({kind:'standing',agent:'codex',host:'local',id:'project-codex'}),{code:'AGENT_UNRESOLVED'});
-  assert.notEqual(resolve((await f.e.agentList()).agents,'project-codex')?.sessionId,b);
+test('generated id endings never displace canonical names across harnesses',async()=>{
+  const inputs=[
+    {agent:'claude',id:'11111111-1111-4111-8111-00000000aaaa',name:'project-codex-beef'},
+    {agent:'codex',id:'22222222-2222-4222-8222-00000000beef',name:'project-codex'},
+    {agent:'claude',id:'33333333-3333-4333-8333-00000000cafe',name:'project-codex'},
+    {agent:'codex',id:'44444444-4444-4444-8444-00000000aaaa',name:'project-codex-0beef'},
+  ];
+  const execute=async bin=>({stdout:JSON.stringify(inputs.filter(a=>(a.agent==='claude')===(bin==='claude')).map(a=>({...a,sessionId:a.id,status:'idle'})))});
+  const {agents}=await roster(['local'],'local',execute,'/fixture/ask.py');
+  assert.equal(agents.find(a=>a.sessionId===inputs[0].id).name,'project-codex-beef');
+  assert.equal(agents.find(a=>a.sessionId===inputs[3].id).name,'project-codex-0beef');
+  assert.equal(new Set(agents.map(a=>a.name)).size,agents.length);
+  assert.ok(agents.every(a=>resolve(agents,a.name)?.sessionId===a.sessionId));
+  assert.notEqual(agents.find(a=>a.sessionId===inputs[1].id).name,'project-codex-beef');
 });
 
-test('review 3: UUID-less saved aliases without historical evidence cannot bind to a replacement occupant',async t=>{
-  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
-  const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'standing',agent:'codex',host:'local',id:'project-codex'};write(f.rulesFile,bundle);
-  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:a,name:'renamed',cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}]:[])});
-  await assert.rejects(f.msg('team@g.us','@ai held','friend@lid'),{code:'AGENT_UNRESOLVED'});
-  assert.equal(f.asks.length,0);assert.equal(Object.values(f.e.state.failures)[0].status,'held');
-  assert.equal(read(f.rulesFile).rules[0].target.id,'project-codex');
+test('two generated names remain distinct even when the same UUID appears in both harnesses',async()=>{
+  const row={id:'11111111-1111-4111-8111-11111111beef',sessionId:'11111111-1111-4111-8111-11111111beef',name:'same',status:'idle'};
+  const {agents}=await roster(['local'],'local',async()=>({stdout:JSON.stringify([row])}),'/fixture/ask.py');
+  assert.equal(new Set(agents.map(a=>a.name)).size,2);
+  assert.ok(agents.every(a=>a.unique && resolve(agents,a.name)===a));
+});
+
+test('listing preserves rules and retained targets while native names ending in -codex remain callable',async t=>{
+  const f=fixture(t),id='11111111-1111-4111-8111-111111111111';
+  const target={kind:'standing',agent:'codex',host:'local',id:'helper-codex'};
+  const bundle=read(f.rulesFile);bundle.rules[0].target=target;write(f.rulesFile,bundle);
+  f.e.state.origins.fixture={...target};f.e.save();
+  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id,name:'helper-codex',cwd:'/work/project',status:'idle'}]:[])});
+  const rulesBefore=fs.readFileSync(f.rulesFile,'utf8'),stateBefore=fs.readFileSync(f.e.stateFile,'utf8');
+  await f.e.agentList(true);
+  assert.equal(fs.readFileSync(f.rulesFile,'utf8'),rulesBefore);
+  assert.equal(fs.readFileSync(f.e.stateFile,'utf8'),stateBefore);
+  await f.msg('team@g.us','@ai status','friend@lid');
+  assert.equal(f.asks[0].target.id,id);assert.equal(f.asks[0].target.name,'helper-codex');
+  assert.equal(read(f.rulesFile).rules[0].target.id,'helper-codex');
+});
+
+test('generated names stay unique and stable across many repeated registrations and roster ordering',async()=>{
+  const id='11111111-1111-4111-8111-11111111beef',hosts=Array.from({length:40},(_,i)=>'box'+i);
+  const execute=async bin=>({stdout:JSON.stringify([bin==='python3'?{id,name:'shared',status:'idle'}:{sessionId:id,name:'shared',status:'idle'}])});
+  const first=(await roster(hosts,'local',execute,'/fixture/ask.py')).agents;
+  assert.equal(new Set(first.map(a=>a.name)).size,first.length);
+  assert.ok(first.every(a=>a.unique && resolve(first,a.name)===a));
+  const second=(await roster([...hosts].reverse(),'local',execute,'/fixture/ask.py')).agents;
+  const identities=rows=>rows.map(a=>JSON.stringify([a.host,a.agent,a.sessionId,a.name])).sort();
+  assert.deepEqual(identities(first),identities(second));
+});
+
+test('unnamed agents answer to their canonical folder tag without synthetic harness endings',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=fixture(t),id='11111111-1111-4111-8111-111111111111';
+    f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?[{id,sessionId:id,cwd:'/work/project',status:'idle'}]:[])});
+    await f.msg('owner@lid','@project-'+agent+' status');assert.equal(f.asks.length,0);
+    await f.msg('owner@lid','@project status');assert.equal(f.asks.length,1);assert.equal(f.asks[0].target.id,id);
+  }
 });

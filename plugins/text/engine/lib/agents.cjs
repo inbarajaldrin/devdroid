@@ -52,80 +52,37 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
       // Named agents remain callable indefinitely; unnamed agents remain while running or recently used.
       if (!row.running && !row.name && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
       const name = handleOf(row.name) || handleOf(folderOf(row.cwd)) || handleOf(row.sessionId) || 'agent';
-      agents.push({ handle: name, name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name,
-        // Saved Codex folder handles are aliases only; they never determine the displayed name.
-        aliases: row.agent === 'codex' && !row.name ? [handleOf(folderOf(row.cwd) || 'thread') + '-codex'] : [] });
+      agents.push({ handle: name, name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name });
     }
   }
   const count = new Map();
   for (const a of agents) count.set(a.name, (count.get(a.name) || 0) + 1);
-  // Every member of a name collision gets enough of its id's ending to be addressable.
-  for (const a of agents) if (count.get(a.name) > 1) {
-    let length = 4;
-    while (length < a.sessionId.length && agents.some(b => b !== a && b.name === a.name && b.sessionId.slice(-length).toLowerCase() === a.sessionId.slice(-length).toLowerCase())) length++;
-    a.handle = a.name + '-' + a.sessionId.slice(-length).toLowerCase();
-  }
-  // An explicit name can itself look like another agent's generated name. Extend the id until unique.
-  for (let length = 5; length <= 36 && agents.some(a => agents.some(b => b !== a && b.handle === a.handle)); length++) {
-    const duplicates = new Set(agents.filter(a => agents.some(b => b !== a && b.handle === a.handle)).map(a => a.handle));
-    for (const a of agents) if (duplicates.has(a.handle)) a.handle = a.name + '-' + a.sessionId.slice(-length).toLowerCase();
-  }
-  const legacyCounts = new Map();
-  for (const a of agents) for (const alias of a.aliases) legacyCounts.set(alias, (legacyCounts.get(alias) || 0) + 1);
-  for (const a of agents) {
-    a.legacyAliases = a.aliases.flatMap(alias=>[alias,alias+'-'+a.sessionId.slice(-4).toLowerCase()]);
-    a.aliases = a.aliases.flatMap(alias => [...(legacyCounts.get(alias) === 1 ? [alias] : []), alias + '-' + a.sessionId.slice(-4).toLowerCase()]);
-    a.name = a.handle;
-    a.unique = !agents.some(b => b !== a && b.handle === a.handle);
+  // Canonical names are reserved before any generated name is allocated, across both harnesses.
+  const used = new Set(agents.map(a=>a.name));
+  for (const a of [...agents].sort((a,b)=>agentKey(a).localeCompare(agentKey(b)))) {
+    if (count.get(a.name) > 1) {
+      const name=a.name,id=a.sessionId.toLowerCase();let length=4,candidate;
+      do {
+        // Repeated identical ids can exhaust their endings; a number then distinguishes their registrations.
+        candidate=name+'-'+id.slice(-Math.min(length,id.length))+(length>id.length?'-'+(length-id.length):'');
+        length++;
+      } while (used.has(candidate));
+      a.name=a.handle=candidate;used.add(candidate);
+    }
+    a.unique=true;
   }
   return { agents, unreachable: lists.filter(l => l.error).map(l => l.host) };
 }
 
-// Names and historical aliases identify a recipient only when the match is unambiguous.
+// A tag identifies a recipient only when its canonical name is unambiguous.
 function resolve(agents, name) {
-  const exact = agents.filter(a => a.handle === String(name).toLowerCase());
-  const hits = exact.length ? exact : agents.filter(a => (a.aliases || []).includes(String(name).toLowerCase()));
-  return hits.length === 1 ? hits[0] : null;
+  const hits=agents.filter(a=>a.handle===String(name).toLowerCase());
+  return hits.length===1?hits[0]:null;
 }
 function resolveStanding(agents, name) {
   const native = agents.filter(a => a.nativeName && a.nativeName.toLowerCase() === String(name).toLowerCase());
   return native.length ? (native.length === 1 ? native[0] : null) : resolve(agents, handleOf(name));
 }
-const aliasKey = (target, name) => JSON.stringify([target.host, target.agent, name]);
-const legacyAlias = name => typeof name === 'string' && /-codex(?:-[a-f0-9]{4})?$/.test(name);
-function aliasTarget(bindings, target) {
-  if (target.kind !== 'standing' || isUUID(target.id)) return null;
-  const id = bindings[aliasKey(target, handleOf(target.id))];
-  return isUUID(id) ? {...target, kind:'live', id} : null;
-}
-// Historical aliases are permanent UUID bindings. Conflicting first evidence reserves an unusable alias.
-function bindAliases(agents, bindings, savedTargets = []) {
-  function remember(rows) {
-    const candidates = new Map();
-    for (const [target, name] of rows) {
-      const key = aliasKey(target, name);
-      if (!candidates.has(key)) candidates.set(key, new Set());
-      candidates.get(key).add(target.sessionId || target.id);
-    }
-    for (const [key, ids] of candidates) if (!Object.hasOwn(bindings,key)) bindings[key] = ids.size === 1 ? [...ids][0] : null;
-  }
-  // UUID-bearing saved routes are stronger evidence than a folder's current occupant.
-  remember(savedTargets.filter(t=>t?.agent==='codex' && isUUID(t.id) && legacyAlias(handleOf(t.name))).map(t=>[t,handleOf(t.name)]));
-  for(const t of savedTargets)if(t?.kind==='standing' && t.agent==='codex' && legacyAlias(handleOf(t.id))){
-    const key=aliasKey(t,handleOf(t.id));if(!Object.hasOwn(bindings,key))bindings[key]=null;
-  }
-  remember(agents.flatMap(a=>(a.legacyAliases || a.aliases || []).map(name=>[a,name])));
-  const entries=Object.entries(bindings).map(([key,id])=>({key:JSON.parse(key),id}));
-  for (const a of agents) {
-    a.aliases=entries.filter(({key:[host,harness],id})=>host===a.host && harness===a.agent && id===a.sessionId).map(({key})=>key[2]);
-    // A new native name cannot take over an address retained for another conversation.
-    if(entries.some(({key:[host,harness,name],id})=>name===a.handle && (host!==a.host || harness!==a.agent || id!==a.sessionId))){
-      a.handle+='-'+a.sessionId.slice(-4).toLowerCase();a.name=a.handle;
-    }
-  }
-  for(const a of agents)a.unique=!agents.some(b=>b!==a && b.handle===a.handle);
-}
-
 const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match /text machines. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
 function listText({ agents, unreachable = [] }, hosts, query = '') {
   const filters = String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -176,4 +133,4 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   return lines.join('\n');
 }
 
-module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey, isUUID, tagOK, tags, resolveStanding, aliasTarget, bindAliases, aliasKey };
+module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey, isUUID, tagOK, tags, resolveStanding };
