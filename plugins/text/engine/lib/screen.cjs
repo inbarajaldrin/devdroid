@@ -16,9 +16,24 @@ function screen({ platform = process.platform, env = process.env, execute = run 
   const linux = platform === 'linux' && (env.DISPLAY || env.WAYLAND_DISPLAY);
   if (env.TEXT_NO_WINDOW || platform !== 'darwin' && !linux) return null;
   return {
-    // Away means a locked screen or no key or mouse for two minutes; then the question goes to WhatsApp.
+    // macOS requires readable presence. Linux skips the window on a readable lock or two-minute idle;
+    // unavailable Linux probes keep the window, with WhatsApp after its two-minute unanswered wait.
     async present() {
-      if (platform !== 'darwin') return true;
+      if (platform === 'linux') {
+        try {
+          const lock = (await execute('loginctl', ['show-session', env.XDG_SESSION_ID || 'self', '-p', 'LockedHint'], { timeout: 2000 })).stdout;
+          if (/^LockedHint=yes\s*$/m.test(lock)) return false;
+        } catch { /* A desktop can run without logind. */ }
+        try {
+          const idle = (await execute('gdbus', ['call', '--session', '--dest', 'org.gnome.Mutter.IdleMonitor', '--object-path', '/org/gnome/Mutter/IdleMonitor/Core', '--method', 'org.gnome.Mutter.IdleMonitor.GetIdletime'], { timeout: 2000 })).stdout.match(/^\s*\(uint64 (\d+),\)\s*$/);
+          if (idle) return Number(idle[1]) / 1000 < AWAY_SECONDS;
+        } catch { /* Other desktops may expose X11 idle time instead. */ }
+        if (env.DISPLAY) try {
+          const idle = (await execute('xprintidle', [], { timeout: 2000 })).stdout.trim();
+          if (/^\d+$/.test(idle)) return Number(idle) / 1000 < AWAY_SECONDS;
+        } catch { /* Unreadable presence keeps the window-first behaviour. */ }
+        return true;
+      }
       try {
         const root = (await execute('ioreg', ['-n', 'Root', '-d1'], { timeout: 5000 })).stdout;
         if (/"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(root)) return false;

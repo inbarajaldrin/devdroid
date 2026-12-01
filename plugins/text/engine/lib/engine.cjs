@@ -897,7 +897,8 @@ class Engine {
     const where = await this.offer(this.state.proposals[id], preview, choices, () => this.post(this.noticeChat(), this.config.aiPrefix + preview + '\n\nSwipe-reply ' + verb + ' to approve, or discard.', null, null, null, null, null, id));
     return { ok: true, proposalId: id, held: true, asking: where };
   }
-  // At the screen, the owner answers in a window; away (locked, idle two minutes) or unanswered, it goes to WhatsApp.
+  // macOS checks lock and idle; Linux does so where readable, otherwise tries the window.
+  // Locked, idle two minutes, or an unanswered two-minute window sends the question to WhatsApp.
   async offer(item, preview, choices, whatsapp) {
     if (!this.screen || preview.length > 1800 || !(await this.screen.present())) { await whatsapp(); return 'whatsapp'; }
     const asked = this.screen.ask('devdroid', preview, choices.map(c => c[0])).then(async label => {
