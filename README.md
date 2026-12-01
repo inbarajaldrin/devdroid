@@ -100,4 +100,5 @@ Apache-2.0. See [LICENSE](LICENSE).
 `node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]` deploys this checkout's sign-in runtime
 and WhatsApp engines to the selected machine. Without `--host`, it also updates local Claude Code devdroid
 plugins from the registered marketplace. With `--host`, the Claude Code plugin stage is skipped.
+Sign-in is upgraded only where it is already installed; its first setup runs with the person at that machine.
 Use `--only` to select the runtime or plugin stages you need.

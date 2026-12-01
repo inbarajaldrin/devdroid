@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deploy the selected runtimes or refresh installed plugins on one machine:
-//   sign-in: its installed runtime (setup), on the machine that holds logins;
+//   sign-in: its installed runtime (setup), only where it is already installed;
 //   text: every WhatsApp engine there (the main one and each account), upgraded and restarted;
 //   Claude Code: local devdroid plugins updated from the registered marketplace, only without --host.
 // Usage: node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]
@@ -22,7 +22,10 @@ const step = (name, r, detail = '') => { report.push({ step: name, ok: r.ok, det
 
 if (only.has('sign-in')) {
   const src = path.join(ROOT, 'plugins', 'sign-in');
-  if (host) {
+  // A deploy upgrades an installed sign-in; its first setup needs the person at that machine.
+  if (host ? !ssh('test -f ~/.devdroid/browser/install.json').ok : !fs.existsSync(path.join(os.homedir(), '.devdroid/browser/install.json'))) {
+    step('sign-in skipped', { ok: true, out: '' }, 'not installed on ' + (host || 'this machine') + '; its first setup runs with the person there');
+  } else if (host) {
     step('sign-in copied', run('rsync', ['-a', '--delete', '--exclude', 'node_modules', src + '/', `${host}:.devdroid/sign-in-src/`]));
     const r = ssh('cd ~/.devdroid/sign-in-src && bash -lc "node scripts/sign-in.mjs setup"'), j = okJSON(r.out);
     step('sign-in setup', { ok: r.ok && j?.ok, out: r.out }, j?.data ? `healthy ${j.data.healthy}${j.data.pinsMoved ? ', pins moved' : ''}` : '');
