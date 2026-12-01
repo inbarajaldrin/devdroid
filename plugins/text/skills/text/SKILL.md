@@ -63,7 +63,22 @@ cause (a reconnect, an unreachable machine, a restart before an incoming message
 agent) retries on its own; other messages wait until their cause is fixed.
 “Fix /text” means run doctor, repair the cause in place, including customized code,
 and check again. Inspect unclear acceptance first. Preserve the user’s changes.
-After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; if it was handled another way, close it with failure-discard and the reason. Never ask the user to resend or discard.
+After fixing the cause, record failure-resolve with the evidence that it was not delivered and send it again with failure-retry; if it was handled another way, close it with failure-discard and the reason. Repair retained work without asking the user to resend or discard it.
+
+Inbound records retain WhatsApp's send time, engine arrival and agent delivery times.
+Messages delayed over `lateMessageMinutes` (default 2) show their original time:
+late input tells the agent when it was sent and delivered; a delayed outgoing post
+carries a short italic written/sent line. On-time messages keep their usual format.
+Include the delay's reason when known. Times are labelled UTC.
+Unreadable input waits `unreadableGraceMs` (default 60000) for WhatsApp's decrypted
+resend. A message still unreadable, or skipped as pre-install history, is recorded;
+for the owner's chats and chats with rules, the notice chat names its chat, sender
+and send time and asks for a resend because it couldn't be read. A decrypted resend
+still reaches the agent. This request is for content the engine could not deliver,
+distinct from repairing retained readable work.
+Installation is the only history boundary. Keep inbound message keys through restarts
+and payload pruning. A ping with `catchingUp:true` means wait before restarting;
+deployment waits up to two minutes and skips that restart if catch-up continues.
 
 Setup is a short conversation, one question at a time with a recommendation: one number
 or two (prefer two); with two, which account sends as the agent, which one the user reads, and the user's own number (saved as `othersAccount`; the first time an agent messages a person, the user is asked which number speaks to them, and the answer is saved) (saved as that engine's
