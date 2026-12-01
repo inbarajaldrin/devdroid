@@ -44,7 +44,7 @@ class Reader:
         return self.catalog
 
     def selected(self, sid, harness):
-        self.sid, self.authoritative = sid, False
+        self.sid, self.harness, self.authoritative = sid, harness, False
         if harness == 'claude':
             projects = self.root / 'projects'
             self.directories[str(projects)] = version(projects)
@@ -119,8 +119,8 @@ class Reader:
         if not rows:
             raise Unknown('empty history')
         meta = rows[0].get('payload', {}) if rows[0].get('type') == 'session_meta' else {}
-        if not visiting and self.authoritative and meta.get('id') != self.sid:
-            raise Unknown('selected rollout has an unknown thread identity')
+        if not visiting:
+            self.identify(meta)
         if any('ordinal' in r for r in rows) and (any(type(r.get('ordinal')) is not int for r in rows) or
                 any(a['ordinal'] >= b['ordinal'] for a, b in zip(rows, rows[1:]))):
             raise Unknown('ambiguous rollout ordinals')
@@ -153,3 +153,41 @@ class Reader:
     def stable(self):
         self.check()
         return all(version(Path(p)) == v for p, v in {**self.files, **self.directories}.items())
+
+    def identify(self, meta):
+        self.selected_identity = meta.get('id')
+        if (self.authoritative or self.selected_identity is not None) and self.selected_identity != self.sid:
+            raise Unknown('selected rollout has an unknown thread identity')
+
+    def tail(self, file, limit=256 * 1024):
+        """A bounded tail can prove a recent boundary, never the absence of an older one."""
+        self.check()
+        before = version(file)
+        self.files[str(file)] = before
+        meta = {}
+        with file.open('rb') as stream:
+            if self.harness == 'codex':
+                header = stream.readline(64 * 1024 + 1)
+                if not header.endswith(b'\n') or len(header) > 64 * 1024:
+                    raise Unknown('unreadable rollout identity header')
+                row = json.loads(header)
+                meta = row.get('payload', {}) if row.get('type') == 'session_meta' else {}
+                self.identify(meta)
+            start = max(0, before[2] - limit)
+            stream.seek(start)
+            data = stream.read(limit)
+        self.check()
+        if not data.endswith(b'\n') or version(file) != before:
+            raise Unknown('incomplete or changing history tail')
+        if start:
+            data = data.partition(b'\n')[2]
+        rows = []
+        for line in data.splitlines():
+            self.check()
+            if line.strip():
+                if len(rows) >= 50000:
+                    raise Unknown('too many history tail records')
+                rows.append(json.loads(line))
+        if not rows or any(not isinstance(row, dict) for row in rows):
+            raise Unknown('unreadable history tail')
+        return rows, start, meta

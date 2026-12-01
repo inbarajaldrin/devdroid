@@ -11,7 +11,7 @@ from history_source import Reader, Unknown, version
 
 MAX_HISTORY_BYTES = 8 * 1024 * 1024
 MAX_SECONDS = 0.75
-CACHE_VERSION = 4
+CACHE_VERSION = 5
 
 
 def boundary(row):
@@ -20,6 +20,9 @@ def boundary(row):
 
 
 def claude_context(rows):
+    if any(boundary(r) and not r.get('uuid') and not r.get('isSidechain') for r in rows):
+        raise Unknown('compaction marker cannot be placed in the conversation')
+    rows = [r for r in rows if not r.get('isSidechain')]
     # Rewinds leave abandoned branches in the file. Follow the latest main chain.
     main = [r for r in rows if not r.get("isSidechain") and r.get("uuid")
             and ((r.get("type") in ("user", "assistant") and not r.get("isMeta"))
@@ -174,6 +177,12 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def identity(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value):
+        return None
+    return digest(value)
+
+
 def evidence(messages, harness, check):
     direct, calls, results = {}, [], {}
     for row in messages:
@@ -204,9 +213,9 @@ def evidence(messages, harness, check):
     for call_id, value in calls:
         payloads = list(send_payloads(value, check))
         receipts = list(objects(results.get(call_id), check)) if call_id else []
-        ids = [r["id"] for r in receipts if r.get("ok") is True and isinstance(r.get("id"), str)]
+        ids = [hashed for r in receipts if r.get("ok") is True and (hashed := identity(r.get('id'))) is not None]
         for obj in payloads:
-            sends.append({"body":digest(obj["message"]), "deliveryId":obj.get("deliveryId"),
+            sends.append({"body":digest(obj["message"]), "deliveryId":identity(obj.get("deliveryId")),
                           "messageIds":ids if len(payloads) == 1 else []})
     return {"messages":direct, "sends":sends}
 
@@ -215,7 +224,7 @@ def contains(index, probe):
     # No substring, receipt-only, partial-body, or ambiguous match proves visibility.
     if probe.get("complete") is False or not isinstance(probe.get("text"), str):
         return False
-    hashed, ident, delivery = digest(probe["text"]), probe.get("messageId"), probe.get("deliveryId")
+    hashed, ident, delivery = digest(probe["text"]), identity(probe.get("messageId")), identity(probe.get("deliveryId"))
     matches = index["messages"].get(hashed, 0)
     for item in index["sends"]:
         if item["body"] == hashed and ((delivery and item["deliveryId"] == delivery) or
@@ -226,14 +235,17 @@ def contains(index, probe):
 
 def inspect_history(session_id, harness="claude", probe=None, home=None):
     unknown = {"compactedAt": None, **({"quoteInContext": None} if probe is not None else {})}
-    if probe is None or not re.fullmatch(r"[A-Za-z0-9-]+", session_id or ""):
+    if not re.fullmatch(r"[A-Za-z0-9-]+", session_id or ""):
         return unknown
     home = Path(home or Path.home())
     root = home / ".claude" if harness == "claude" else Path(os.environ.get("CODEX_HOME") or home / ".codex")
     reader = Reader(root, MAX_HISTORY_BYTES, MAX_SECONDS)
     try:
         file = reader.selected(session_id, harness)
-        key = digest(json.dumps([CACHE_VERSION, str(file), harness, MAX_HISTORY_BYTES]))
+        if probe is None:
+            return compaction_state(reader, file, harness)
+        requested_identity = digest(json.dumps([session_id, str(root.resolve()), harness]))
+        key = digest(json.dumps([CACHE_VERSION, requested_identity, str(file.resolve()), MAX_HISTORY_BYTES]))
         cache_dir = home / ".cache/devdroid/quote-context"
         cache_file = cache_dir / (key + ".json")
         try:
@@ -249,7 +261,8 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
                 if version(Path(p)) != v:
                     stable = False
                     break
-            if cached["version"] == CACHE_VERSION and stable:
+            identity_matches = cached.get('identity') == requested_identity and (not reader.authoritative or cached.get('selectedIdentity') == identity(session_id))
+            if cached["version"] == CACHE_VERSION and stable and identity_matches:
                 reader.check()
                 return {"compactedAt":cached["compactedAt"], "quoteInContext":contains(cached["index"], probe)}
         except (OSError, ValueError, KeyError, TypeError):
@@ -265,6 +278,8 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
         for row in boundaries:
             if row.get("timestamp"):
                 at = int(datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp() * 1000)
+            else:
+                at = None
         index = evidence(messages, harness, reader.check)
         result = {"compactedAt": at, "quoteInContext": contains(index, probe)}
         if not reader.stable():
@@ -278,7 +293,9 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
                 # Persist body hashes and send identities by file revision, never message text.
                 temporary = cache_file.with_suffix("." + str(os.getpid()) + ".tmp")
                 with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as stream:
-                    json.dump({"version":CACHE_VERSION, "dependencies":{**reader.files, **reader.directories}, "compactedAt":at, "index":index}, stream)
+                    json.dump({"version":CACHE_VERSION, "identity":requested_identity,
+                               "selectedIdentity":identity(getattr(reader,'selected_identity',None)),
+                               "dependencies":{**reader.files, **reader.directories}, "compactedAt":at, "index":index}, stream)
                 temporary.replace(cache_file)
         except OSError:
             pass
@@ -286,3 +303,26 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
         return result
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, sqlite3.Error):
         return unknown
+
+
+def compaction_state(reader, file, harness):
+    rows, start, meta = reader.tail(file)
+    if harness == 'claude':
+        rows, _ = claude_context(rows)
+        boundaries = [r for r in rows if boundary(r)]
+    else:
+        if any(r.get('type') == 'event_msg' and r.get('payload', {}).get('type') == 'thread_rolled_back' for r in rows):
+            raise Unknown('rollback makes tail compaction uncertain')
+        boundaries = [r for r in rows if r.get('type') == 'compacted']
+    if boundaries:
+        timestamp = boundaries[-1].get('timestamp')
+        if not timestamp:
+            raise Unknown('compaction timestamp is missing')
+        at = int(datetime.datetime.fromisoformat(timestamp.replace('Z','+00:00')).timestamp()*1000)
+    elif start or meta.get('history_base') or meta.get('forked_from_ordinal_exclusive') is not None:
+        raise Unknown('tail cannot exclude an earlier compaction')
+    else:
+        at = 0
+    if not reader.stable():
+        raise Unknown('history changed during compaction inspection')
+    return {'compactedAt':at}
