@@ -161,3 +161,41 @@ def test_one_shot_retains_its_explicit_session_id():
          patch.object(ask, 'claude_worker') as worker:
         ask.main()
     assert worker.call_args.args[0].session == SID
+
+
+@pytest.mark.parametrize('ensure', [[], ['--ensure']])
+def test_review_2_exact_unnamed_session_delivers_by_uuid_without_starting_another_agent(ensure):
+    row = {'sessionId':SID,'name':None,'cwd':'/work/project','messagingSocketPath':'/fake/unnamed'}
+    with patch('sys.argv', ['ask.py','--exact','--session',SID,'--raw','--message','input',*ensure]), \
+         patch.object(ask,'native_roster',return_value=[row]), \
+         patch.object(ask,'session_continuation',return_value=row), \
+         patch.object(ask,'session_inbox',return_value=row), \
+         patch.object(ask,'_local_session_files',return_value=[row]), \
+         patch.object(ask,'moved_away',return_value=None), \
+         patch.object(ask,'native_self_identity',return_value=None), \
+         patch.object(ask,'persistent_claude_worker') as start, \
+         patch.object(ask,'direct_socket_send',return_value=(True,'accepted')) as send:
+        ask.main()
+    start.assert_not_called()
+    send.assert_called_once_with('/fake/unnamed','input')
+
+
+def test_review_1_missing_exact_uuid_never_reopens_a_session_named_with_that_uuid():
+    other = {'sessionId':'22222222-2222-4222-8222-222222222222','name':SID,'cwd':'/work/other','messagingSocketPath':'/fake/other'}
+    def reopen_missing(args, session_id, record):
+        assert session_id == SID, 'the name collision must never select the other UUID'
+        raise SystemExit('ERROR: exact session unavailable')
+    with patch('sys.argv',['ask.py','--exact','--ensure','--session',SID,'--raw','--message','input']), \
+         patch.object(ask,'native_roster',return_value=[other]), \
+         patch.object(ask,'session_continuation',return_value=None), \
+         patch.object(ask,'_local_session_files',return_value=[]), \
+         patch.object(ask,'moved_away',return_value=None), \
+         patch.object(ask,'session_inbox',return_value=None), \
+         patch.object(ask,'_pid_alive',return_value=False), \
+         patch.object(ask,'reopen_session',side_effect=reopen_missing) as reopen, \
+         patch.object(ask,'native_self_identity',return_value=None), \
+         patch.object(ask,'direct_socket_send',return_value=(True,'accepted')) as send:
+        with pytest.raises(SystemExit,match='exact session unavailable'):
+            ask.main()
+    assert reopen.call_args.args[1] == SID
+    send.assert_not_called()

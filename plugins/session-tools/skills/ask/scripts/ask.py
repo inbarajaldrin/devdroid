@@ -1169,7 +1169,7 @@ def _main():
     continuation = session_continuation(args.session, rows) if args.exact else None
     trace("moved session followed")
     exact = [continuation] if continuation else [r for r in rows if r.get("sessionId") == args.session]
-    named = [r for r in rows if r.get("name") == args.session]
+    named = [] if args.exact else [r for r in rows if r.get("name") == args.session]
     if not exact and not named and not args.exact:
         moved = renamed_session(args.session, rows)
         if moved:
@@ -1227,8 +1227,10 @@ def _main():
                 args.session, ", ".join("{}@{}".format(r.get("name") or r.get("sessionId", "")[:8], h) for h, r in elsewhere)))
     if args.exact and len(exact) != 1:
         sys.exit("ERROR: exact session UUID is not running")
-    target = exact[0].get("name") if len(exact) == 1 else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
-    if not target:
+    matched_name = None if exact else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
+    selected = exact[0] if len(exact) == 1 else next((r for r in rows if matched_name and r.get("name") == matched_name), None)
+    # Recipient identity is its resolved record and UUID; a readable name is only presentation.
+    if selected is None:
         if args.ensure:
             persistent_claude_worker(args, body)
             return
@@ -1238,7 +1240,7 @@ def _main():
                  f"{' on ' + args.host if args.host else ''}. Reachable: {hint}"
                  f"{'' if args.host else '. If it runs on another machine, use --session NAME@HOST (see --list --host HOST)'}")
 
-    selected = exact[0] if exact else next(r for r in rows if r.get("name") == target)
+    target = selected.get("name") or Path(selected.get("cwd") or "").name or selected["sessionId"]
     if args.inspect:
         print(json.dumps({"sessionId": selected["sessionId"], "name": target,
                           "compactedAt": session_compaction(selected["sessionId"])}))
@@ -1287,7 +1289,7 @@ def _main():
         print(f"[ask] {how}; trying headless relay", file=sys.stderr)
 
     submitting()
-    ok, log = native_relay_send(target, text, host=args.host, timeout=180 if args.timeout is None else args.timeout)
+    ok, log = native_relay_send(selected.get("name") or selected["sessionId"], text, host=args.host, timeout=180 if args.timeout is None else args.timeout)
     if not ok:
         sys.exit(f"ERROR: delivery to '{target}' failed: {log}")
     outcome("accepted", "ENQUEUED")
