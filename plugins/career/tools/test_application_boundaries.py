@@ -1,4 +1,4 @@
-"""Regression cases from the second independent review; synthetic data only."""
+"""Application identity, navigation and approval boundaries with synthetic data."""
 import json
 import os
 import subprocess
@@ -10,7 +10,7 @@ from test_workflow import system
 from test_browser import browser
 
 
-def test_h1_sign_in_real_cli_envelope(system, tmp_path, monkeypatch):
+def test_sign_in_real_cli_envelope(system, tmp_path, monkeypatch):
     dependency = Path(os.environ.get('SIGN_IN_PLUGIN') or Path(__file__).resolve().parents[2] / 'sign-in')
     if not dependency.is_dir():
         pytest.skip('Dependency checkout required for real CLI contract check')
@@ -25,7 +25,7 @@ def test_h1_sign_in_real_cli_envelope(system, tmp_path, monkeypatch):
     assert system.browser._proof('work', 'portal') == 'ctx-work'
 
 
-def test_h1_bare_identity_is_not_a_cli_receipt(system, tmp_path, monkeypatch):
+def test_bare_identity_is_not_a_cli_receipt(system, tmp_path, monkeypatch):
     fake = browser(system, tmp_path, monkeypatch)
     original = fake.__call__
     system.browser.runner = lambda argv: json.dumps({'account':'demo','site':'example-company',
@@ -37,7 +37,7 @@ from test_steps import Steps, picked, approve
 from runtime import write_json, read_json
 
 
-def test_h2_one_click_apply_is_never_fill_navigation(system):
+def test_one_click_apply_is_never_fill_navigation(system):
     system.browser=Steps()
     old=system.browser.read
     def read():
@@ -50,7 +50,7 @@ def test_h2_one_click_apply_is_never_fill_navigation(system):
     assert not system.browser.moves and not system.browser.writes
 
 
-def test_h2_unproven_control_never_advances(system):
+def test_unproven_control_never_advances(system):
     system.browser=Steps();old=system.browser.read
     def read():
         page=old()
@@ -62,7 +62,7 @@ def test_h2_unproven_control_never_advances(system):
     assert all(name!='Continue' for _,name in system.browser.moves)
 
 
-def test_h2_email_only_registration_stops_before_fill(system):
+def test_email_only_registration_stops_before_fill(system):
     old=system.browser.read
     system.browser.read=lambda:dict(old(),account_creation=True,text='Create your candidate profile to continue')
     system.dispatch('pick','job-one',decision='approved')
@@ -70,7 +70,7 @@ def test_h2_email_only_registration_stops_before_fill(system):
     assert not system.browser.writes
 
 @pytest.mark.parametrize('label',['Enter the 6-digit code','Code','2FA code','MFA code','Two-factor code','Email code','Access code','Verification token','Login code','Signature','Electronic signature','Type your full name to sign','Data privacy','I have read the privacy policy','I understand','GDPR','Candidate declaration'])
-def test_h3_never_write_sensitive_even_with_person_value(system,tmp_path,monkeypatch,label):
+def test_never_write_sensitive_even_with_person_value(system,tmp_path,monkeypatch,label):
     fake=browser(system,tmp_path,monkeypatch)
     fake.fields.append(dict(name=label,type='text',required=True,value='',selector='#secret'))
     import yaml
@@ -81,7 +81,7 @@ def test_h3_never_write_sensitive_even_with_person_value(system,tmp_path,monkeyp
     assert not any(c[6:8]==['fill','#secret'] for c in fake.calls)
 
 @pytest.mark.parametrize('kind',['select','radio'])
-def test_h3_consent_options_are_personal(system,tmp_path,monkeypatch,kind):
+def test_consent_options_are_personal(system,tmp_path,monkeypatch,kind):
     fake=browser(system,tmp_path,monkeypatch)
     fake.fields.append(dict(name='Data processing',type=kind,required=True,value='',selector='#privacy',options=['I agree','I do not agree']))
     system.dispatch('pick','job-one',decision='approved')
@@ -89,7 +89,7 @@ def test_h3_consent_options_are_personal(system,tmp_path,monkeypatch,kind):
     assert not any(c[6] in ('fill','select','check') for c in fake.calls if len(c)>6)
 
 
-def test_h3_signature_context_blocks_contact_alias(system,tmp_path,monkeypatch):
+def test_signature_context_blocks_contact_alias(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
     fake.fields.append(dict(name='Full name',type='text',required=True,value='',selector='#signature',context='By typing your name you agree to this declaration'))
     system.dispatch('pick','job-one',decision='approved')
@@ -97,7 +97,7 @@ def test_h3_signature_context_blocks_contact_alias(system,tmp_path,monkeypatch):
     assert not any(c[6:8]==['fill','#signature'] for c in fake.calls)
 
 
-def test_h6_apply_destination_cannot_change_job_on_same_host(system):
+def test_apply_destination_cannot_change_job_on_same_host(system):
     system.browser=Steps();original=system.browser.read
     def read():
         page=original()
@@ -109,7 +109,7 @@ def test_h6_apply_destination_cannot_change_job_on_same_host(system):
     assert not system.browser.moves and not system.browser.writes
 
 
-def test_h7_proof_delay_cannot_change_approved_values(system,tmp_path,monkeypatch):
+def test_proof_delay_cannot_change_approved_values(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
     from test_workflow import ready
     ready(system)
@@ -126,7 +126,7 @@ def test_h7_proof_delay_cannot_change_approved_values(system,tmp_path,monkeypatc
     assert not fake.clicks
 
 
-def test_h8_changed_short_box_stays_pending_on_second_refill(system):
+def test_changed_short_box_stays_pending_on_second_refill(system):
     picked(system);approve(system)
     system.browser.pages.insert(2,dict(id='extra',label='Extra',fields=[dict(name='Start date',type='text',required=True,value='')]))
     with pytest.raises(Refused):system.dispatch('submit','job-one')
@@ -135,7 +135,7 @@ def test_h8_changed_short_box_stays_pending_on_second_refill(system):
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Extra / Start date')['state']=='pending'
 
 
-def test_h9_individual_fact_questions_cover_every_reachable_step_before_person(system):
+def test_individual_fact_questions_cover_every_reachable_step_before_person(system):
     import questions
     system.browser=Steps()
     for at,label in [(1,'Fact one'),(2,'Fact two')]:
@@ -152,7 +152,7 @@ def test_h9_individual_fact_questions_cover_every_reachable_step_before_person(s
     assert len(facts)==2 and {q['applies_to']['form_question'] for q in facts}=={'Contact / Fact one','Replies / Fact two'}
 
 
-def test_h10_approval_must_include_the_digest_the_person_saw(system):
+def test_approval_must_include_the_digest_the_person_saw(system):
     picked(system);approve(system)
     stale=system.review('job-one')['fill_digest']
     system.dispatch('fill','job-one')
@@ -161,14 +161,14 @@ def test_h10_approval_must_include_the_digest_the_person_saw(system):
     with pytest.raises(Refused):system.dispatch('approve-submit','job-one')
 
 @pytest.mark.parametrize('label',['Do you have authorization to work in the US?','Are you legally able to work?','Work eligibility','Employment authorization','Immigration status','Green card holder?','Do you hold a security clearance?','Are you 18 years of age or older?','Are you over 18?','Do you have a criminal record?','Sexual orientation','Date of birth','Race *','Do you own a vehicle?'])
-def test_h11_unclassified_personal_facts_never_use_drafter(system,label):
+def test_unclassified_personal_facts_never_use_drafter(system,label):
     system.browser.fields.append(dict(name=label,type='text',required=True,value=''))
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     assert not any(role=='drafter' and c['field']['name']==label for role,c in system.agents.tasks)
 
 
-def test_h11_reference_contact_is_not_the_person(system):
+def test_reference_contact_is_not_the_person(system):
     system.browser=Steps();system.browser.pages.insert(3,dict(id='reference',label='Reference',fields=[dict(name='Email',type='email',required=True,value='')]))
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
@@ -176,14 +176,14 @@ def test_h11_reference_contact_is_not_the_person(system):
     assert row['missing'] and not row['value']
 
 
-def test_h11_employer_sponsorship_scope_wins_over_country(system):
+def test_employer_sponsorship_scope_wins_over_country(system):
     label='Are you currently sponsored by this company?'
     a=dict(id='one',url='https://careers.example.org/one',country='US')
     b=dict(id='two',url='https://careers.example.org/two',country='US')
     assert system.cache_key({'name':label},a,personal=True)!=system.cache_key({'name':label},b,personal=True)
 
 
-def test_h12_browser_uses_dependency_pinned_binary_and_checks_every_command(system,tmp_path,monkeypatch):
+def test_browser_uses_dependency_pinned_binary_and_checks_every_command(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
     commands=[c for c in fake.calls if len(c)>6 and c[3]=='browser']
@@ -191,7 +191,7 @@ def test_h12_browser_uses_dependency_pinned_binary_and_checks_every_command(syst
     assert len([c for c in fake.calls if c[0]=='node' and c[1].endswith('browser-runtime.mjs')])>=len(commands)
 
 
-def test_h12_incompatible_daemon_refuses_before_browser_command(system,tmp_path,monkeypatch):
+def test_incompatible_daemon_refuses_before_browser_command(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
     original=fake.__call__
     def runner(argv):
@@ -203,7 +203,7 @@ def test_h12_incompatible_daemon_refuses_before_browser_command(system,tmp_path,
     assert not any(len(c)>6 and c[3]=='browser' for c in fake.calls)
 
 
-def test_h13_person_can_confirm_a_manually_ticked_consent_without_agent_write(system,tmp_path,monkeypatch):
+def test_person_can_confirm_a_manually_ticked_consent_without_agent_write(system,tmp_path,monkeypatch):
     import questions
     fake=browser(system,tmp_path,monkeypatch)
     fake.fields.append(dict(name='I agree to the privacy notice',type='checkbox',required=True,value='No',selector='#consent',human_only=True))
@@ -220,21 +220,21 @@ def test_h13_person_can_confirm_a_manually_ticked_consent_without_agent_write(sy
 
 
 @pytest.mark.parametrize('kind',['search','time','datetime-local','week','color','range'])
-def test_h13_ordinary_input_types_are_readable(system,kind):
+def test_ordinary_input_types_are_readable(system,kind):
     system.browser.fields[-1]['type']=kind
     system.dispatch('pick','job-one',decision='approved')
     system.dispatch('fill','job-one')
     assert system.review('job-one')['boxes'][-1]['verified']
 
 
-def test_h13_optional_placeholder_retains_what_person_will_see(system):
+def test_optional_placeholder_retains_what_person_will_see(system):
     system.browser.fields.append(dict(name='How did you hear',type='select',required=False,value='Select one',options=['Select one','Web']))
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
     row=next(b for b in system.review('job-one')['boxes'] if b['name']=='How did you hear')
     assert row['value']=='Select one' and row['verified']
 
 
-def test_m14_question_record_writer_serializes_with_attempt_writer(system):
+def test_question_record_writer_serializes_with_attempt_writer(system):
     import threading
     import questions
     paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
@@ -254,7 +254,7 @@ def test_m14_question_record_writer_serializes_with_attempt_writer(system):
     assert system.record('job-one')['submission']['attempted_at']=='synthetic-attempt'
 
 
-def test_m14_stale_record_cannot_erase_a_durable_attempt(system):
+def test_stale_record_cannot_erase_a_durable_attempt(system):
     from test_workflow import ready
     stale=system.record('job-one');ready(system);system.dispatch('submit','job-one')
     write_json(system.root/'data/postings/job-one.json',stale)
@@ -263,7 +263,7 @@ def test_m14_stale_record_cannot_erase_a_durable_attempt(system):
     assert len(system.browser.clicks)==1
 
 
-def test_m15_chosen_pdf_path_and_bytes_are_material(system,tmp_path):
+def test_chosen_pdf_path_and_bytes_are_material(system,tmp_path):
     from test_workflow import ready
     ready(system)
     before=system.fill('job-one')['material_digest']
@@ -274,7 +274,7 @@ def test_m15_chosen_pdf_path_and_bytes_are_material(system,tmp_path):
     assert not system.browser.clicks
 
 @pytest.mark.parametrize('code',['UNTRUSTED_POSTING','FORM_CHANGED','READBACK_MISMATCH','AMBIGUOUS_FIELDS','WRONG_APPLICATION','STEP_CONTRACT','STEP_CONTROL','SUBMIT_CONTROL','SUBMISSION_UNCONFIRMED'])
-def test_m16_each_browser_stop_reaches_questions_and_can_recur(system,code):
+def test_each_browser_stop_reaches_questions_and_can_recur(system,code):
     import questions
     paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
     def refuse():raise Refused(code,'Synthetic stop needing personal attention')
@@ -288,7 +288,7 @@ def test_m16_each_browser_stop_reaches_questions_and_can_recur(system,code):
     assert len(questions.list_q(paths))==2
 
 
-def test_m17_comment_cli_cannot_spoof_person_without_terminal(system,monkeypatch):
+def test_comment_cli_cannot_spoof_person_without_terminal(system,monkeypatch):
     import questions
     from types import SimpleNamespace
     paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
@@ -298,7 +298,7 @@ def test_m17_comment_cli_cannot_spoof_person_without_terminal(system,monkeypatch
     with pytest.raises(questions.AskError,match='person'):questions.cmd_comment(args)
 
 
-def test_m17_agent_cannot_resolve_uncertain_submit(system):
+def test_agent_cannot_resolve_uncertain_submit(system):
     from test_workflow import ready
     system.browser.show_confirmation=False;ready(system)
     with pytest.raises(Refused):system.dispatch('submit','job-one')
@@ -306,13 +306,13 @@ def test_m17_agent_cannot_resolve_uncertain_submit(system):
     assert not system.record('job-one')['submission'].get('resolved_by')
 
 
-def test_m18_common_sponsorship_aliases_share_meaning(system):
+def test_common_sponsorship_aliases_share_meaning(system):
     rec=dict(id='one',url='https://careers.example.org/jobs/one',country='US')
     field={'scope':'country','meaning':'requires sponsorship'}
     assert system.cache_key({**field,'name':'Do you require sponsorship?'},rec,personal=True)==system.cache_key({**field,'name':'Will you now or in the future require sponsorship for employment visa status?'},rec,personal=True)
 
 
-def test_m18_stored_answers_are_named_changeable_and_keep_ask_policy(system):
+def test_stored_answers_are_named_changeable_and_keep_ask_policy(system):
     label='Do you require sponsorship?'
     rec=system.record('job-one');rec['country']='US';system.save(rec)
     system.remember_answer('job-one',label,'No','phone')
@@ -325,7 +325,7 @@ def test_m18_stored_answers_are_named_changeable_and_keep_ask_policy(system):
     assert system.answers()[0]['value']=='No'
 
 
-def test_m19_resume_change_invalidates_saved_draft_plan(system):
+def test_resume_change_invalidates_saved_draft_plan(system):
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
     count=sum(role=='drafter' for role,_ in system.agents.tasks)
     replacement='I built a synthetic marine sensor and documented the synthetic experiment. '*3
@@ -338,7 +338,7 @@ def test_m19_resume_change_invalidates_saved_draft_plan(system):
     assert sum(role=='reviewer' for role,_ in system.agents.tasks)==1
 
 
-def test_m20_expired_tab_restores_exact_approval_without_new_review(system):
+def test_expired_tab_restores_exact_approval_without_new_review(system):
     from test_workflow import ready
     system.browser=Steps();picked(system);approve(system)
     seen=system.record('job-one')['ruling']['submit_digest']
@@ -349,7 +349,7 @@ def test_m20_expired_tab_restores_exact_approval_without_new_review(system):
     assert sum(role=='reviewer' for role,_ in system.agents.tasks)==1
 
 
-def test_m21_public_form_proves_general_bridge_account(system,tmp_path,monkeypatch):
+def test_public_form_proves_general_bridge_account(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
     (system.root/'companies.yml').write_text('companies: [{name: Example Company, login: general}]')
     rec=system.record('job-one');rec.update(ats='invented-board',site='careers.example.org');system.save(rec)
@@ -359,7 +359,7 @@ def test_m21_public_form_proves_general_bridge_account(system,tmp_path,monkeypat
     assert system.browser.state['origin']==rec['url']
 
 
-def test_m21_missing_employer_identity_is_a_changeable_question(system):
+def test_missing_employer_identity_is_a_changeable_question(system):
     import questions
     rec=system.record('job-one');rec.pop('site');system.save(rec)
     system.dispatch('pick','job-one',decision='approved')
@@ -371,15 +371,15 @@ def test_m21_missing_employer_identity_is_a_changeable_question(system):
     assert system.record('job-one')['site']=='example-company'
 
 @pytest.mark.parametrize('variant',['https://careers.example.org/jobs/123/','https://careers.example.org/jobs/123/apply','https://careers.example.org/jobs/123?posting_id=123'])
-def test_m22_same_application_url_variants_have_one_key(system,variant):
+def test_same_application_url_variants_have_one_key(system,variant):
     assert system.application_keys({'url':'https://careers.example.org/jobs/123','job_key':'example:123'}) & system.application_keys({'url':variant,'job_key':'example:123'})
 
 
-def test_m22_different_invented_board_job_is_not_a_duplicate(system):
+def test_different_invented_board_job_is_not_a_duplicate(system):
     assert system.application_keys({'url':'https://careers.example.org/jobs/123'})!=system.application_keys({'url':'https://careers.example.org/jobs/123?posting_id=456'})
 
 
-def test_m23_yaml_numbers_and_dates_become_readable_field_text(system):
+def test_yaml_numbers_and_dates_become_readable_field_text(system):
     import yaml
     profile=yaml.safe_load((system.root/'profile.yml').read_text())
     profile['contact']['phone']=5550100123
@@ -392,7 +392,7 @@ def test_m23_yaml_numbers_and_dates_become_readable_field_text(system):
     assert rows['Phone']=='5550100123' and rows['Start date']=='2027-01-01'
 
 
-def test_h9_later_blocked_steps_get_their_one_review_before_person(system):
+def test_later_blocked_steps_get_their_one_review_before_person(system):
     import questions
     system.browser=Steps();b=system.browser
     for index,label in [(1,'Fact one'),(2,'Fact two')]:b.pages[index]['fields'].append(dict(name=label,type='select',required=True,value='',options=['A','B']))
@@ -426,9 +426,10 @@ def test_low_production_subprocess_error_parser_with_fake_process(monkeypatch,pa
     if isinstance(payload,dict) and isinstance(payload.get('error'),dict):assert caught.value.code=='TAB_MISSING'
 
 @pytest.mark.parametrize('conflict',[False,True])
-def test_h12_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,conflict):
+def test_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,conflict):
     dependency=Path(os.environ.get('SIGN_IN_PLUGIN') or Path(__file__).resolve().parents[2]/'sign-in')
     if not dependency.is_dir():pytest.skip('Dependency checkout required')
+    expected_version=json.loads((dependency/'browser/versions.json').read_text())['opencli']['version']
     helper=Path(__file__).resolve().parents[1]/'scripts/browser-runtime.mjs'
     result=subprocess.run(['node',str(Path(__file__).resolve().parent/'testing/sign-in-output.mjs'),str(dependency),str(helper),*(['conflict'] if conflict else [])],env=dict(os.environ,HOME=str(tmp_path),TMPDIR=str(tmp_path),SIGN_IN_HOME=str(tmp_path/'sign-in-home')),text=True,capture_output=True,check=True)
     receipt=json.loads(result.stdout)
@@ -437,10 +438,10 @@ def test_h12_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,confl
         assert receipt['status']==1 and json.loads(receipt['stderr'])['code']=='DAEMON_CONFLICT'
     else:
         proof=json.loads(receipt['stdout']);assert receipt['status']==0 and proof['ok'] is True
-        assert Path(proof['data']['binary']).is_absolute() and proof['data']['version']=='2.0.2'
+        assert Path(proof['data']['binary']).is_absolute() and proof['data']['version']==expected_version
 
 
-def test_m20_production_runner_sets_owned_session_idle_timeout(system,tmp_path,monkeypatch):
+def test_production_runner_sets_owned_session_idle_timeout(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch);seen=[]
     def process(argv,**kwargs):
         seen.append(kwargs)
@@ -453,7 +454,7 @@ def test_m20_production_runner_sets_owned_session_idle_timeout(system,tmp_path,m
     assert all(c[-2:]==['--window','background'] for c in commands)
 
 
-def test_h13_back_cleared_upload_is_reattached_with_only_approved_bytes(system):
+def test_back_cleared_upload_is_reattached_with_only_approved_bytes(system):
     picked(system);approve(system)
     first=system.browser.first
     def reset():
@@ -479,7 +480,7 @@ def test_low_removed_box_stays_visible_pending_until_person_acknowledges(system)
     assert next(b for b in system.review('job-one')['boxes'] if b.get('removed'))['state']=='approved'
 
 
-def test_h13_phone_formatter_refusal_is_observed_without_retyping(system,tmp_path,monkeypatch):
+def test_phone_formatter_refusal_is_observed_without_retyping(system,tmp_path,monkeypatch):
     import yaml
     fake=browser(system,tmp_path,monkeypatch)
     fake.fields.append(dict(name='Phone',type='tel',required=True,value='',selector='#phone'))
@@ -497,7 +498,7 @@ def test_h13_phone_formatter_refusal_is_observed_without_retyping(system,tmp_pat
     assert len([c for c in fake.calls if len(c)>8 and c[6:8]==['fill','#phone']])==1
 
 
-def test_m19_a_reused_draft_also_expires_with_its_resume(system):
+def test_a_reused_draft_also_expires_with_its_resume(system):
     from test_workflow import ready
     ready(system);system.dispatch('release','job-one');system.dispatch('fill','job-one')
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')['source']=='reused'
@@ -509,7 +510,7 @@ def test_m19_a_reused_draft_also_expires_with_its_resume(system):
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')['value']==replacement
 
 
-def test_m21_general_bridge_identity_change_invalidates_old_form(system,tmp_path,monkeypatch):
+def test_general_bridge_identity_change_invalidates_old_form(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
     (system.root/'companies.yml').write_text('companies: [{name: Example Company, login: example-company}]')
     rec=system.record('job-one');rec['ats']='invented-board';system.save(rec)
@@ -519,7 +520,7 @@ def test_m21_general_bridge_identity_change_invalidates_old_form(system,tmp_path
     assert not fake.clicks
 
 
-def test_h13_own_back_navigation_can_restore_exact_approved_text(system):
+def test_own_back_navigation_can_restore_exact_approved_text(system):
     picked(system);approve(system)
     first=system.browser.first
     def reset():
@@ -532,7 +533,7 @@ def test_h13_own_back_navigation_can_restore_exact_approved_text(system):
     assert len(system.browser.clicks)==1 and sum(role=='reviewer' for role,_ in system.agents.tasks)==1
 
 
-def test_h9_a_new_step_gets_one_review_without_re_reviewing_existing_steps(system):
+def test_a_new_step_gets_one_review_without_re_reviewing_existing_steps(system):
     picked(system);approve(system)
     system.browser.pages.insert(2,dict(id='extra',label='Extra',fields=[dict(name='Start date',type='text',required=True,value='')]))
     with pytest.raises(Refused):system.dispatch('submit','job-one')
@@ -544,7 +545,7 @@ def test_h9_a_new_step_gets_one_review_without_re_reviewing_existing_steps(syste
     assert sum(role=='reviewer' for role,_ in system.agents.tasks)==2
 
 
-def test_h2_a_lost_tab_never_replays_an_uncertain_next(system):
+def test_a_lost_tab_never_replays_an_uncertain_next(system):
     system.browser=Steps();system.browser.drop_after=3
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
@@ -555,7 +556,7 @@ def test_h2_a_lost_tab_never_replays_an_uncertain_next(system):
 from test_workflow import api
 
 
-def test_m18_saved_answers_api_requires_auth_and_accepts_chat_relay(system,api):
+def test_saved_answers_api_requires_auth_and_accepts_chat_relay(system,api):
     system.remember_answer('job-one','Email','person@example.org','phone',{'name':'Email'})
     assert api('GET','/answers',token='wrong')[0]==401
     status,answers=api('GET','/answers');assert status==200 and answers[0]['name']=='Email'
@@ -565,7 +566,7 @@ def test_m18_saved_answers_api_requires_auth_and_accepts_chat_relay(system,api):
     assert api('GET','/answers')[1][0]['value']=='new@example.org'
 
 
-def test_h10_stale_api_client_cannot_approve_a_replaced_fill(system,api):
+def test_stale_api_client_cannot_approve_a_replaced_fill(system,api):
     picked(system);approve(system)
     status,displayed=api('GET','/postings/job-one/review');assert status==200
     system.dispatch('fill','job-one')
@@ -575,7 +576,7 @@ def test_h10_stale_api_client_cannot_approve_a_replaced_fill(system,api):
     assert not system.browser.clicks
 
 
-def test_h13_optional_native_defaults_are_observed_without_rewriting(system):
+def test_optional_native_defaults_are_observed_without_rewriting(system):
     for name,kind,value in [('Highlight','color','#000000'),('Level','range','50')]:system.browser.fields.append(dict(name=name,type=kind,required=False,value=value))
     old=system.browser.fill
     def fill(name,value,kind):
@@ -587,7 +588,7 @@ def test_h13_optional_native_defaults_are_observed_without_rewriting(system):
     assert values['Highlight']=='#000000' and values['Level']=='50'
 
 
-def test_h7_change_after_runtime_guard_never_reaches_submit(system,tmp_path,monkeypatch):
+def test_change_after_runtime_guard_never_reaches_submit(system,tmp_path,monkeypatch):
     from test_workflow import ready
     fake=browser(system,tmp_path,monkeypatch);ready(system)
     original=fake.__call__
@@ -609,7 +610,7 @@ def test_runtime_stderr_refusal_retains_code_without_private_diagnostics(monkeyp
     assert caught.value.code=='DAEMON_CONFLICT' and 'private diagnostic' not in str(caught.value)
 
 
-def test_m18_saved_contact_edit_takes_precedence_over_older_profile(system):
+def test_saved_contact_edit_takes_precedence_over_older_profile(system):
     from test_workflow import ready
     ready(system)
     answer=next(a for a in system.answers() if a['name']=='Email')
@@ -620,7 +621,7 @@ def test_m18_saved_contact_edit_takes_precedence_over_older_profile(system):
     assert box['value']=='updated@example.org' and box['state']=='pending'
 
 
-def test_m18_saved_fact_edit_supersedes_its_older_question_answer(system):
+def test_saved_fact_edit_supersedes_its_older_question_answer(system):
     import questions
     label='Do you require sponsorship?'
     rec=system.record('job-one');rec['country']='US';system.save(rec)

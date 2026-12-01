@@ -16,7 +16,7 @@ posting.deadline_note. Output: the top-level `urgency` block. Nothing else in th
 days_left or reason differ from what is stored, so two runs on the same day write nothing the second
 time. Files keep their exact formatting (2-space JSON, UTF-8, trailing newline as found).
 
-Levels (SCHEMA.md), with the two cases the table leaves open made explicit:
+Default levels (thresholds and note patterns can be overridden under urgency in settings.json):
   now      deadline 0-7 days away, or a stated date has passed while deadline_note says the req is
            still live ("at least until", "req still live", "stated minimum")
   week     deadline 8-21 days away

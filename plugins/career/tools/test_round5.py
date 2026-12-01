@@ -105,7 +105,7 @@ def test_r5_unreadable_page_refuses_at_workflow_boundary(system):
     with pytest.raises(Refused) as error:system.page(page,page['url'])
     assert error.value.code=='FORM_UNREADABLE'
 
-@pytest.mark.parametrize('target',['http://outside.invalid/done','https://www.directory.com/jobs/123','about:blank'])
+@pytest.mark.parametrize('target',['http://outside.invalid/done','https://directory.example.com/jobs/123','about:blank'])
 def test_r5_outside_transition_is_recorded_even_when_destination_itself_refuses(system,target):
     ready(system)
     rec=system.record('job-one');page=system.browser.read();page.update(url=target,confirmation=None)

@@ -156,7 +156,7 @@ def native_roster(host=None):
     # ~/.local/bin is "command not found" and the roster silently comes back empty.
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -lc 'claude agents --json'"] \
         if host else ["claude", "agents", "--json"]
-    # Usually well under a second; a busy machine has taken 20 s, so allow longer and try once more.
+    # Allow 60 seconds for the roster and retry once after a timeout.
     for attempt in (1, 2):
         try:
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)

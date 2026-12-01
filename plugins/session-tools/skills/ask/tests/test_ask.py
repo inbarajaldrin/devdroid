@@ -469,12 +469,12 @@ class CodexMatchingTests(unittest.TestCase):
             codex.resolve_thread(threads[:1], "w_eval")
 
     def test_name_at_host_reaches_the_other_machine(self):
-        with patch("sys.argv", ["ask.py", "--session", "plan47@dual-a4500", "--raw", "--message", "hi"]), \
+        with patch("sys.argv", ["ask.py", "--session", "example-planner@relay-host", "--raw", "--message", "hi"]), \
                 patch.object(ask, "remote_ask", side_effect=SystemExit(0)) as remote:
             with self.assertRaises(SystemExit):
                 ask.main()
         args = remote.call_args.args[0]
-        self.assertEqual((args.session, args.host), ("plan47", "dual-a4500"))
+        self.assertEqual((args.session, args.host), ("example-planner", "relay-host"))
 
     def test_a_recent_login_refresh_is_named_as_the_likely_cause(self):
         with tempfile.TemporaryDirectory() as home:
@@ -509,21 +509,21 @@ def test_the_relay_counts_as_delivered_only_when_its_send_succeeded():
 def test_a_session_moved_to_another_machine_is_never_reopened_here(tmp_path, monkeypatch):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
     folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
-    (folder / "record.json").write_text(json.dumps({"state": "away", "host": "inspiron"}))
-    assert ask.moved_away("abc-uuid") == "inspiron"
+    (folder / "record.json").write_text(json.dumps({"state": "away", "host": "remote-host"}))
+    assert ask.moved_away("abc-uuid") == "remote-host"
     try:
         ask.reopen_session(SimpleNamespace(), "abc-uuid", None)
         raise AssertionError("reopened an away session")
     except SystemExit as error:
-        assert "SESSION_AWAY" in str(error) and "--host inspiron" in str(error)
-    (folder / "record.json").write_text(json.dumps({"state": "home", "host": "inspiron"}))
+        assert "SESSION_AWAY" in str(error) and "--host remote-host" in str(error)
+    (folder / "record.json").write_text(json.dumps({"state": "home", "host": "remote-host"}))
     assert ask.moved_away("abc-uuid") is None
 
 
 def test_a_message_to_an_away_session_follows_it_to_its_host(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
     folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
-    (folder / "record.json").write_text(json.dumps({"state": "away", "host": "inspiron"}))
+    (folder / "record.json").write_text(json.dumps({"state": "away", "host": "remote-host"}))
     monkeypatch.setattr(ask, "native_roster", lambda host=None: [])
     monkeypatch.setattr(ask, "session_inbox", lambda sid: None)
     monkeypatch.setattr(ask, "session_compaction", lambda sid: None)
@@ -537,13 +537,13 @@ def test_a_message_to_an_away_session_follows_it_to_its_host(tmp_path, monkeypat
         ask.main()
     except SystemExit as error:
         assert error.code == 0
-    assert relayed == {"host": "inspiron", "session": "abc-uuid", "body": "hi"}
-    assert "moved to inspiron" in capsys.readouterr().err
+    assert relayed == {"host": "remote-host", "session": "abc-uuid", "body": "hi"}
+    assert "moved to remote-host" in capsys.readouterr().err
     # --inspect answers from the ledger without crossing the network
     monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "abc-uuid", "--exact", "--inspect"])
     relayed.clear()
     ask.main()
-    assert json.loads(capsys.readouterr().out) == {"sessionId": "abc-uuid", "name": None, "host": "inspiron", "compactedAt": None}
+    assert json.loads(capsys.readouterr().out) == {"sessionId": "abc-uuid", "name": None, "host": "remote-host", "compactedAt": None}
     assert relayed == {}
 
 
@@ -574,24 +574,24 @@ def test_a_rename_of_an_away_session_follows_it_to_its_host_and_writes_nothing_h
 def test_a_session_that_went_home_is_forwarded_home_from_the_machine_it_left(tmp_path, monkeypatch):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
     folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
-    note = {"id": "abc-uuid", "home": "aldrininbaraj@aldrin-macbook-pro", "back": "ssh ..."}
+    note = {"id": "abc-uuid", "home": "user@home-host", "back": "ssh ..."}
     (folder / "home.json").write_text(json.dumps(note))
     assert ask.moved_away("abc-uuid") is None              # still here: it was moved here and runs here
     (folder / "home.json").write_text(json.dumps(dict(note, returned=True)))
-    assert ask.moved_away("abc-uuid") == "aldrin-macbook-pro"   # it went home: messages follow it there
+    assert ask.moved_away("abc-uuid") == "home-host"   # it went home: messages follow it there
 
 
 def test_a_short_id_finds_a_session_that_moved_away(tmp_path, monkeypatch):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
-    full = "0f1b4f77-4dd3-4bd8-aef4-6e4e48724381"
+    full = "11111111-1111-4111-8111-111111111111"
     folder = tmp_path / ".devdroid/move-session" / full; folder.mkdir(parents=True)
-    (folder / "home.json").write_text(json.dumps({"id": full, "home": "me@mac", "returned": True}))
-    assert ask.moved_by_prefix("0f1b4f77") == full
-    assert ask.moved_by_prefix("0f1b") is None              # too short to be an id
+    (folder / "home.json").write_text(json.dumps({"id": full, "home": "user@home-host", "returned": True}))
+    assert ask.moved_by_prefix("11111111") == full
+    assert ask.moved_by_prefix("1111") is None              # too short to be an id
     assert ask.moved_by_prefix("devdroid") is None          # a name, not an id
-    (tmp_path / ".devdroid/move-session" / "0f1b4f77-other").mkdir()
-    (tmp_path / ".devdroid/move-session" / "0f1b4f77-other" / "record.json").write_text("{}")
-    assert ask.moved_by_prefix("0f1b4f77") is None          # two matches: no guess
+    (tmp_path / ".devdroid/move-session" / "11111111-other").mkdir()
+    (tmp_path / ".devdroid/move-session" / "11111111-other" / "record.json").write_text("{}")
+    assert ask.moved_by_prefix("11111111") is None          # two matches: no guess
 
 
 def test_one_session_listed_twice_is_one_session_its_newest_process():
@@ -603,30 +603,30 @@ def test_one_session_listed_twice_is_one_session_its_newest_process():
 
 def test_a_name_found_on_one_other_machine_is_sent_there(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)   # no real move records or sessions
-    rosters = {"inspiron": [{"name": "robo-chain-87", "sessionId": "505a5cf2-x"}], "dual-a4500": [{"name": "plan47", "sessionId": "d4"}]}
-    monkeypatch.setattr(ask, "other_machines", lambda: ["dual-a4500", "inspiron"])
+    rosters = {"remote-host": [{"name": "example-worker", "sessionId": "44444444-x"}], "relay-host": [{"name": "example-planner", "sessionId": "d4"}]}
+    monkeypatch.setattr(ask, "other_machines", lambda: ["relay-host", "remote-host"])
     monkeypatch.setattr(ask, "native_roster", lambda host=None: rosters.get(host, []) if host else [])
     monkeypatch.setattr(ask, "native_self_identity", lambda: None)
     sent = {}
     def remote(args, body):
         sent.update(host=args.host, body=body); raise SystemExit(0)
     monkeypatch.setattr(ask, "remote_ask", remote)
-    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "robo-chain-87", "--raw", "--message", "hi"])
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "example-worker", "--raw", "--message", "hi"])
     try:
         ask.main()
     except SystemExit as error:
         assert error.code == 0
-    assert sent == {"host": "inspiron", "body": "hi"}
-    assert "runs on inspiron" in capsys.readouterr().err
+    assert sent == {"host": "remote-host", "body": "hi"}
+    assert "runs on remote-host" in capsys.readouterr().err
     # an id prefix finds it too, and --inspect only reports where it runs
-    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "505a5cf2", "--inspect"])
+    monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "44444444", "--inspect"])
     ask.main()
-    assert json.loads(capsys.readouterr().out) == {"sessionId": "505a5cf2-x", "name": "robo-chain-87", "host": "inspiron"}
+    assert json.loads(capsys.readouterr().out) == {"sessionId": "44444444-x", "name": "example-worker", "host": "remote-host"}
 
 
 def test_a_name_on_two_other_machines_is_refused_with_both_addresses(monkeypatch, tmp_path):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(ask, "other_machines", lambda: ["a4500", "inspiron"])
+    monkeypatch.setattr(ask, "other_machines", lambda: ["compute-host", "remote-host"])
     monkeypatch.setattr(ask, "native_roster", lambda host=None: [{"name": "worker", "sessionId": host + "-id"}] if host else [])
     monkeypatch.setattr(ask, "native_self_identity", lambda: None)
     monkeypatch.setattr(sys, "argv", ["ask.py", "--session", "worker", "--raw", "--message", "hi"])
@@ -634,16 +634,16 @@ def test_a_name_on_two_other_machines_is_refused_with_both_addresses(monkeypatch
         ask.main()
         raise AssertionError("delivered to one of two")
     except SystemExit as error:
-        assert "more than one machine" in str(error) and "worker@a4500" in str(error) and "worker@inspiron" in str(error)
+        assert "more than one machine" in str(error) and "worker@compute-host" in str(error) and "worker@remote-host" in str(error)
 
 
 def test_other_machines_come_from_text_and_move_records(tmp_path, monkeypatch):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
     (tmp_path / ".devdroid/text").mkdir(parents=True)
-    (tmp_path / ".devdroid/text/config.json").write_text(json.dumps({"host": "mac", "machines": ["mac", "dual-a4500", "bad host"]}))
+    (tmp_path / ".devdroid/text/config.json").write_text(json.dumps({"host": "home-host", "machines": ["home-host", "relay-host", "bad host"]}))
     (tmp_path / ".devdroid/move-session/s").mkdir(parents=True)
-    (tmp_path / ".devdroid/move-session/s/record.json").write_text(json.dumps({"host": "inspiron"}))
-    assert real_other_machines() == ["dual-a4500", "inspiron"]
+    (tmp_path / ".devdroid/move-session/s/record.json").write_text(json.dumps({"host": "remote-host"}))
+    assert real_other_machines() == ["relay-host", "remote-host"]
 
 
 class CodexHostTests(unittest.TestCase):

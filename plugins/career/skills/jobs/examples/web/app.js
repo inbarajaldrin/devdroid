@@ -2740,7 +2740,7 @@
 
   // ---------- chat: the round button at the bottom right ----------
   // One ongoing thread with the coordinating agent session (tools/career.py chat, GET/POST /chat). A message is stored on
-  // the server, posted to the session and also copied to the dedicated career WhatsApp group; replies come back here on the next poll.
+  // the server, posted to the session and copied to the dedicated career WhatsApp group when notifications are enabled; replies come back here on the next poll.
   // Unread = agent messages newer than the highest one this browser has shown with the panel open.
   const CHAT_SEEN_KEY = 'careerapp.chat.seen';
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;

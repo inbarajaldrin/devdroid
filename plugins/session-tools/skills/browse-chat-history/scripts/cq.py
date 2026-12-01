@@ -1833,17 +1833,14 @@ def _try_build_index(conn, force=False, project_filter=None, quiet=False):
 
 
 def cmd_search_remote(args):
-    """Remote search: SSH to <host> and grep across ~/.claude/projects/.
+    """Run the host's installed cq against its own index, preserving the search flags.
 
-    Returns the matching JSONL paths and derived session IDs. This is a
-    coarser tool than the local FTS5 path (no tokenization, no ranking, no
-    tier filters), but it works against any host with SSH + grep — no
-    remote cq install or index required. Use it to locate a session on a
-    remote machine, then drill in with `cq turns --host <host> <session>`.
+    Resolve session-tools through the host's Claude Code install record and refuse
+    when that record or its cq script is missing. Use `cq turns --host <host>
+    <session>` to inspect a matching session.
     """
-    # Prefer the remote's own cq: ranked FTS hits, same flags as local. The
-    # grep chain below is the fallback for hosts without a cq install — it
-    # returned no hits for 59% of remote searches.
+    # Run the remote installation's ranked search with the caller's flags.
+    # A missing install record or cq script is an error.
     # A host is searched only through its own cq and index; without an install record it is an error.
     rc = _run_remote_cq(args.host, args._argv)
     if rc is not None:

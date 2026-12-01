@@ -1,6 +1,6 @@
 ---
 name: move-session
-description: Move a Claude Code session or a Codex thread to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on dual-a4500", "bring my sessions back", or asks which sessions are away.
+description: Move a Claude Code session or a Codex thread to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on my workstation", "bring my sessions back", or asks which sessions are away.
 argument-hint: "<session id or 'all open'> [to <host>] | back <id> | status"
 ---
 
@@ -29,12 +29,12 @@ runs on. `out` and `back` point every such chat at the machine the session runs 
 account, through the home engine (which says so in the notice chat; a chat with other people may
 wait for the owner's confirmation, reported as `waiting_for_owner`). The machine a session left keeps
 a note that it went home, so a stale message reaching it there is forwarded home by /ask instead of
-reopening a copy. `routes <id>` repairs both from the move record, for sessions moved before this.
+reopening a copy. `routes <id>` reconciles chat routes and return notes with the move record.
 
 **Model and name are carried, not left to Claude.** A start names the model the session last
 answered with (`model` in the result), its name and its permission mode. Claude takes a resumed
 session's model from its active chain, and once compaction has cut the model record out of it, falls
-back to a default (an Opus session came back as Fable). Resuming a background job that has a saved
+back to a default (the configured default may differ from the session's last model). Resuming a background job that has a saved
 state with any flag starts a copy under a new id, so a start first sets the job's `state.json` aside
 (kept in the move records, `job-state-<time>.json`; the job's other files stay) and then starts with
 the flags. Changing the model later stays `/model` in the session.
@@ -44,8 +44,9 @@ deleted (`crons` in the result counts them). Claude still expires a recurring jo
 was made.
 
 Claude retires a background session that has been idle for 3 hours (`claude agents --all` then shows
-it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens it, and a
-message through `/ask` or WhatsApp reopens it by itself. Nothing reopens one after a reboot by itself.
+it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens an away
+session on its host; a message through `/ask` or WhatsApp also reopens a retired session on its current
+machine. Nothing reopens one after a reboot by itself.
 
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"
@@ -90,7 +91,8 @@ with the user:
   there, with `suggestion_reason`. The folder must contain the session's cwd. It is copied with
   rsync the first time (a clone: `.git` and uncommitted work included), minus `.venv`, `node_modules`, `__pycache__`,
   `.pytest_cache`, `*.pyc`, `.DS_Store`, which are rebuilt on the remote, and the git worktrees in
-  `.claude/worktrees/` and `.git/worktrees/`, which name this machine's paths and stay here.
+  `.claude/worktrees/` and `.git/worktrees/`, whose machine-local paths require transfer through git
+  when their repository travels (see Subagents below).
   Once both sides have the repo, it travels through git, never by copying `.git`: commits go into the
   other side's `refs/remotes/<machine>/*` (pushed by `out`, fetched by `back`), the checked-out branch
   is fast-forwarded only if that side has not moved on, uncommitted edits go as a patch applied only
@@ -124,8 +126,7 @@ with the user:
   started some other way (a script that starts a container) is not seen; ask about it.
 
 - **Subagents** travel with the session: their transcripts (`<session>/subagents/`) go out and come
-  back, and the moved session continues them with SendMessage as before, memory included (tested
-  2026-11-27 to inspiron and back). One that ran in a git worktree (`isolation: worktree`) can be
+  back, and the moved session continues them with SendMessage, including their saved context. One that ran in a git worktree (`isolation: worktree`) can be
   resumed only where its worktree is. `plan` lists them in `subagent_worktrees`, and counts work done
   inside subagents as the session's own. A worktree travels when its repo does (the workspace or a
   `--carry` folder): through git (its commit pushed, `git worktree add` at the same place in the
@@ -141,14 +142,14 @@ with the user:
   - `wait`: the move goes ahead when they finish.
   - `--subagents pause`: the session is asked to tell each one to stop at a safe point and say where
     it is; the move goes ahead once they have. A background subagent reads messages only between its
-    turns (measured 2026-11-27): one waiting on a background command stops at once, but one working
+    turns: one waiting on a background command stops at once, but one working
     through its steps sees the message only when its task is done, so for it pause is the same as wait.
   - `--subagents stop`: cut off now, mid-step (`subagents_cut_off` lists them). Its transcript keeps
     every finished step, so after the move the session continues it with SendMessage ("you were stopped
     by a move; check where you got to and carry on"), memory and files included.
   After the move, continuing a paused or stopped subagent is the session's (or the user's) next message.
-- Sessions moved before 2026-11-27 left their worktrees on the host: `worktrees <id>` shows where each
-  is, and `worktrees <id> --bring` (a session that is home) brings them here. It adds worktree folders
+- `worktrees <id>` shows where each subagent worktree exists. For a session that is home,
+  `worktrees <id> --bring` retrieves worktrees from its recorded host. It adds worktree folders
   to that repo, so ask first.
 
 Put the decision for each session in one table for the user, then move them.
@@ -182,8 +183,9 @@ session's own name and return address at the machine it is on, so a swipe-reply 
 To move the session you are running in, start `out <your-id> --host <host> --after-exit 86400` (it
 returns at once and leaves the waiter), then ask the user to `/exit`. To move another session the user
 is still in, use the same command. A background session nobody is in can be moved at once with
-`out --stop` (refused while a turn runs). Crons it created with CronCreate live in the process and
-do not travel: tell the session after the move, so it can recreate them. Its job folder
+`out --stop` (refused while a turn runs). Scheduled jobs created with CronCreate travel in a
+reconstructed `session_cron_carry` record; creation times and deletions are preserved, so the session
+does not need to recreate them. Its job folder
 (`~/.claude/jobs/<id8>`) travels, so it resumes there as a background session with its saved options.
 
 Before the user exits, tell them what will happen, since you will not be there to report it: a

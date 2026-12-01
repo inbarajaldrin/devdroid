@@ -58,7 +58,7 @@ Session-scoped commands (`turns`, `tools`, `thinking`, `files`, `context`, `user
 ### Scope notes
 
 - `--host` covers session-scoped commands, `search`, `grep` and `provenance`
-- `--host` for `search`, `grep` and `provenance` runs **cq on the remote** (ranked FTS, Claude + Codex), found only through the `session-tools` entry in that host's `~/.claude/plugins/installed_plugins.json` (its user-scope install). With no such entry, all three stop with an error naming the host: install devdroid there, which also gives it its own index
+- `--host` for `search`, `grep` and `provenance` runs **cq on the remote** (ranked FTS, Claude + Codex), found only through the `session-tools` entry in that host's `~/.claude/plugins/installed_plugins.json` (its user-scope install, or a managed install when no user-scope entry exists). With no such entry, all three stop with an error naming the host: install devdroid there, which also gives it its own index
 - `list` and `recent` do not support `--host`
 
 ## NO_COLOR
