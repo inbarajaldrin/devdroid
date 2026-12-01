@@ -1676,7 +1676,7 @@ class Engine {
     const bundle = validate({...before,rules:before.rules.map(r => r.chat===rule.chat ? {...r,expiresAt,timerDurationMs:durationMs} : r)});
     const id = randomUUID(), proposal = this.state.proposals[id] = {id,type:'rules',data:{bundle,base:digest(before)},status:'held',ts:this.now()};
     timer.renewed = id; this.save();
-    try { return await this.applyRules(proposal,m.id,'Renewed '+(rule.label || 'the agent timer')+' until '+expiresAt+'.'); }
+    try { return await this.applyRules(proposal,m.id,'Renewed the agent timer for “'+(rule.label || 'this chat')+'” until '+timing.time(Date.parse(expiresAt),this.config)+'.'); }
     catch (e) { if(proposal.status==='held'){delete timer.renewed;this.save();} throw e; }
   }
   async retryAll() {

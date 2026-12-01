@@ -20,7 +20,7 @@ async function codexThreads(host, here, execute, askScript, { codexAsleepHours =
   return threads.filter(t => t.id && t.status && (t.status !== 'notLoaded' || t.name ||
     activity(t.updatedAt) > 0 && now - activity(t.updatedAt) <= codexAsleepHours * 3600000)).map(t => ({
     handle: t.name ? handleOf(t.name) : base(String(t.cwd || '').split('/').pop() || 'thread') + '-codex',
-    name: t.name || String(t.cwd || '').split('/').pop() || t.id, host, sessionId: t.id, status: t.status === 'notLoaded' ? 'asleep' : t.status, updatedAt: t.updatedAt, agent: 'codex' }));
+    name: t.name || String(t.cwd || '').split('/').pop() || t.id, unnamed: !t.name, host, sessionId: t.id, status: t.status === 'notLoaded' ? 'asleep' : t.status, updatedAt: t.updatedAt, agent: 'codex' }));
 }
 
 async function roster(hosts, here, execute = run, askScript, options = {}) {
@@ -45,6 +45,8 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
   const folders = {};
   for (const a of agents) if (a.agent === 'codex') folders[a.handle] = (folders[a.handle] || 0) + 1;
   for (const a of agents) if (a.agent === 'codex' && folders[a.handle] > 1) a.handle += '-' + a.sessionId.slice(-4).toLowerCase();
+  // An unnamed Codex thread is shown under the name it answers to, so its replies carry what the owner types.
+  for (const a of agents) if (a.agent === 'codex' && a.unnamed) a.name = a.handle;
   // A short name two sessions share would be a guess, so each keeps its full name.
   const count = {};
   for (const a of agents) count[a.handle] = (count[a.handle] || 0) + 1;

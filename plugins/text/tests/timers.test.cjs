@@ -34,7 +34,7 @@ for(const stage of ['warning','ended']) test('renew from the '+stage+' notice st
   f.setNow(now);await f.e.retry();const timer=Object.values(f.e.state.timers)[0], id=timer[stage==='ended'?'endedId':'warningId'];
   await f.reply('renew',id);
   assert.deepEqual(f.e.rules(),{version:1,rules:[{...f.rule,expiresAt:new Date(now+7*day).toISOString()}],permissions:{[f.rule.chat]:{help:'allow',send:'ask'}}});
-  assert.match(f.sends.at(-1).text,/Renewed Project until/);
+  assert.match(f.sends.at(-1).text,/Renewed the agent timer for “Project” until /);
   f.setNow(expiry+1);await f.e.retry();assert.equal(f.sends.filter(s=>s.text.includes('Agent timer ended for')).length,stage==='ended'?1:0);
   await f.reply('renew 90d',id);assert.match(f.sends.at(-1).text,/timer has changed/);
 });

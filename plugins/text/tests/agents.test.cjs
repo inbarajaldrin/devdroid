@@ -14,6 +14,8 @@ test('short names drop the restart ending; a name two sessions share stays whole
   assert.deepEqual(agents.map(a=>a.handle).sort(),['example-worker','home-2e','home-a2','job-hunt']);
   const withCodex=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex').map(a=>a.handle).sort();
   assert.deepEqual(withCodex,['example-folder-codex-beef','example-folder-codex-c0de','old']);
+  const shown=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex'&&a.handle.startsWith('example-folder'));
+  assert.ok(shown.every(a=>a.name===a.handle),'an unnamed thread is shown under the name it answers to');
   assert.ok(!agents.some(a=>a.name==='stopped job'));
 });
 function fixture(t,config={}){
