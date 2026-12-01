@@ -127,3 +127,10 @@ test('a known own-message echo resolves its envelope placeholder without a false
   assert.equal((await f.engine.receive(f.message({fromMe:true,text:'AI: engine echo'}))).ignored,'echo');
   await f.engine.retry();assert.equal(f.sends.length,0);assert.equal(f.engine.state.unreadable['project@g.us:question'].status,'echo');
 });
+test('restart recovery keeps non-content and known own echoes ignored',async t=>{
+  const f=fixture(t);
+  retain(f.engine.intakeDirectory,f.message({id:'protocol',text:'',raw:{message:{protocolMessage:{}}}}));
+  retain(f.engine.intakeDirectory,f.message({id:'own',fromMe:true,text:'AI: a prior engine post'}));
+  const restarted=new Engine(f.options);await restarted.startup();
+  assert.equal(Object.keys(restarted.state.failures).length,0);assert.equal(f.sends.length,0);assert.equal(f.asks.length,0);assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,0);
+});

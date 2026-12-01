@@ -1321,12 +1321,15 @@ class Engine {
       throw e;
     }finally{if(retained)require('./intake.cjs').complete(file,m);}
   }
+  isEcho(m) {
+    return this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'));
+  }
   async receiveInput(m, trustedRelay = false, replay = false, noticeReply = false) {
     // Only the in-process WhatsApp adapter and verified peer envelopes call this.
     if (!m?.id || !m.chat || (!m.unreadable && !String(m.text || '').trim() && !m.media)) return { ok: true, ignored: 'non-content' };
     m.chat = this.canonical(m.chat, m.chatAliases);
     const key = m.chat+':'+m.id, unreadable=this.state.unreadable[key];
-    if (this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'))) {
+    if (this.isEcho(m)) {
       if(unreadable){unreadable.status='echo';if(this.state.inbound[key]?.status==='unreadable')delete this.state.inbound[key];this.save();}
       return { ok: true, ignored: 'echo' };
     }
@@ -1642,6 +1645,8 @@ class Engine {
     for(const name of this.recovery.intake.splice(0)){
       const file=path.join(this.intakeDirectory,name);if(!fs.existsSync(file))continue;
       const op=read(file,null),key=op.inputKey || name.slice(0,-5);
+      // Ignored traffic stays ignored after a stop, rather than becoming a held delivery.
+      if(this.isEcho(op.message) || !op.message.unreadable && !String(op.message.text || '').trim() && !op.message.media){require('./intake.cjs').complete(file,op.message);continue;}
       if(op.message.unreadable){await this.receive(op.message,op.trustedRelay,false,op.noticeReply);require('./intake.cjs').complete(file,op.message);continue;}
       const derived=[...Object.values(this.state.sent),...Object.values(this.state.deliveries).filter(d=>d.prompt),...Object.values(this.state.failures)].some(v=>v.inputKey===key);
       const old=this.state.inbound[(this.state.aliases[op.message.chat] || op.message.chat)+':'+op.message.id];
