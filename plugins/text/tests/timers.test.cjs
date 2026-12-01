@@ -17,6 +17,12 @@ function fixture(t, config = {}, overrides = {}) {
   return {options,sends,rule,setNow:n=>{now=n;},get e(){return e;},restart:()=>{e=new Engine(options);},
     reply:(text,id,sender='owner@lid',chat=options.config.noticeChat || options.config.ownerChat)=>e.receive({id:'in'+(++serial),chat,senders:[sender],text,quotedId:id})};
 }
+test('a timer notice names the agent by its saved name when the live lookup cannot find it',async t=>{
+  const f=fixture(t), expiry=Date.parse(f.rule.expiresAt);
+  write(f.options.rulesFile,{version:1,rules:[{...f.rule,target:{...f.rule.target,name:'example-agent'}}],permissions:{[f.rule.chat]:{help:'allow',send:'ask'}}});f.restart();
+  f.setNow(expiry-3600000);await f.e.retry();
+  assert.match(f.sends[0].text,/answered by example-agent \(11111111\)/);
+});
 test('timers warn once at the configured threshold, end once, survive restart and keep the rule',async t=>{
   const f=fixture(t), expiry=Date.parse(f.rule.expiresAt);
   f.setNow(expiry-3600001);await f.e.retry();assert.equal(f.sends.length,0);

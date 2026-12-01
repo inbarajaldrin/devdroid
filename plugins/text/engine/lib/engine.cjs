@@ -220,7 +220,7 @@ class Engine {
         const home=this.state.homes?.[homeStoreKey(target)],started=typeof home==='string'?home:home?.threadId||home?.sessionId;
         const current=await this.currentAgent(target,info);
         names[key]=started?`${current.name || agents.handleOf(target.name || target.homeKey)} (${String(started).slice(0,8)})`:`a new ${agentKind} agent "${target.homeKey}", not started yet`;
-      }else {const current=await this.currentAgent(target,info);names[key]=current.name?`${current.name} (${String(key).slice(0,8)})`:`${agentKind} ${target.agent==='codex'?'thread':'session'} ${String(key).slice(0,8)}`;}
+      }else {const current=await this.currentAgent(target,info);const shown=current.name||target.name;names[key]=shown?`${shown} (${String(key).slice(0,8)})`:`${agentKind} ${target.agent==='codex'?'thread':'session'} ${String(key).slice(0,8)}`;}
     }
     return names;
   }
