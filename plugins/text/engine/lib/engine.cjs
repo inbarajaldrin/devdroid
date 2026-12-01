@@ -13,6 +13,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { transient } = require('./failure.cjs');
 const messageIds=require('./message-id.cjs');
 const agents=require('./agents.cjs');
+const timing=require('./timing.cjs');
 const digest = value => createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
 // How to answer reaches each agent once. It returns after a compaction, a day or a role change, since the agent may have lost or outgrown it.
 const BRIEFING_MS = 24*60*60*1000;
@@ -86,12 +87,14 @@ class Engine {
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
     insist(config.timerNoticeMinutes === undefined || Number.isInteger(config.timerNoticeMinutes) && config.timerNoticeMinutes >= 0, 'INVALID_CONFIG', 'timerNoticeMinutes must be a nonnegative whole number');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
+    timing.validate(config, insist);
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
     for (const key of ['inbound','sent','deliveries','drafts','homes','hints']) insist(this.state[key] && typeof this.state[key] === 'object', 'INVALID_STATE', key);
     this.state.firstSeenAt ||= Math.floor(now() / 1000);
-    this.state.lastHandledTs ||= this.state.firstSeenAt;
-    this.catchupCutoff = this.state.lastHandledTs;
-    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords','timers']) this.state[key] ||= {};
+    // Installation is the only history boundary; handled times cannot exclude another chat's backlog.
+    this.catchupCutoff = this.state.firstSeenAt;
+    this.state.seen ||= {};
+    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords','timers','unreadable']) this.state[key] ||= {};
     this.recovery = Object.fromEntries(['sent','deliveries','failures'].map(key => [key,new Set(Object.keys(this.state[key]))]));
     this.intakeDirectory=path.join(path.dirname(stateFile),'intake');
     fs.mkdirSync(this.intakeDirectory,{recursive:true,mode:0o700});
@@ -99,6 +102,7 @@ class Engine {
     this.pool = new Pool(config.deliveryConcurrency || 4, config.deliveryCapacity || 100);
     this.failureContext = new AsyncLocalStorage();
     this.inputContext = new AsyncLocalStorage();
+    this.requestContext = new AsyncLocalStorage();
     this.pendingPosts=new Map();
     this.pendingGroups=new Set();
     this.targets = new Map();
@@ -143,6 +147,8 @@ class Engine {
   async messageId(){return messageIds.allocate(this.wa.messageId?await this.wa.messageId():randomUUID().replaceAll('-','').toUpperCase());}
   peers() { return this.#relay.peers; }
   save() {
+    // Compact keys survive payload pruning for as long as WhatsApp can redeliver, without a count limit.
+    for (const [key, value] of Object.entries(this.state.inbound)) if (terminal(value)) this.state.seen[key] = { status: value.status, timestamp: value.message?.timestamp, receivedAt: value.message?.receivedAt };
     const held = [...Object.values(this.state.failures || {}),...Object.values(this.state.drafts || {})].filter(v => !terminal(v));
     const pins = new Set(held.filter(v => v.chat && v.replyTo).map(v => v.chat+':'+v.replyTo));
     for (const timer of Object.values(this.state.timers || {})) for (const field of ['warningId','endedId']) if (timer[field]) pins.add((this.state.sent[timer[field]]?.chat || timer[field+'Chat'] || this.noticeChat())+':'+timer[field]);
@@ -256,6 +262,10 @@ class Engine {
     if (!result.ok) { const e = new Refusal(result.code || 'SSH_FAILED',result.error || 'Peer engine refused the relay'); e.notDelivered = result.notDelivered === true;e.held=result.held===true;e.failureId=result.failureId; throw e; } return result;
   }
   async request(req) {
+    if(['send','respond'].includes(req?.cmd)){
+      req.writtenAt ??= this.now();
+      insist(Number.isFinite(req.writtenAt) && req.writtenAt>=0,'INVALID_REQUEST','writtenAt must be milliseconds since the epoch');
+    }
     if(!['ingress-key','account-key','account-event','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
     // An attachment given as a one-item list is that attachment; several go out as consecutive messages.
     if(Array.isArray(req?.media)){insist(req.media.length>0&&req.media.length<=10,'INVALID_MEDIA','Attach 1 to 10 files');if(req.media.length===1)req.media=req.media[0];}
@@ -263,7 +273,7 @@ class Engine {
       const f=Object.values(this.state.failures).find(f=>!terminal(f)&&f.requestKey===requestKey(req));
       if(f){const e=new Refusal('HELD_MESSAGE_EXISTS','This exact request is held until the owner releases it');e.held=true;e.failureId=f.id;throw e;}
     }
-    try { return await this.executeRequest(req); }
+    try { return await this.requestContext.run(req,()=>this.executeRequest(req)); }
     catch (e) {
       const finishedAnswer = req?.cmd==='respond' && ['RULE_CHANGED','RULE_EXPIRED'].includes(e.code);
       if(finishedAnswer)e.notDelivered=true;
@@ -301,7 +311,7 @@ class Engine {
           insist(p.data.authorization, 'CONFIRM_REQUIRED', 'Publication has no confirmed source');
           insist(!p.data.diagnostic || this.ownerSpace(p.data.chat),'UNTRUSTED_RELAY','Diagnostics belong only in the owner chat');
           if (p.data.authorization.recoveryRelease && this.state.sent[p.data.id]?.status === 'uncertain') this.state.sent[p.data.id].status = 'released';
-          return this.post(p.data.chat, p.data.text, p.data.replyTo, p.data.media, p.data.target, p.data.authorization, p.data.id, p.data.approvalId, true,p.data.diagnostic);
+          return this.post(p.data.chat, p.data.text, p.data.replyTo, p.data.media, p.data.target, p.data.authorization, p.data.id, p.data.approvalId, true,p.data.diagnostic,undefined,p.data.timing);
         }
         if (p.kind === 'failure-report') {
           // The home reports held messages to the agent that fixes them, which may live on a machine linked to it.
@@ -564,7 +574,7 @@ class Engine {
     }
     return stamp(target, name || identity(target), text, this.config, about);
   }
-  async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false, noticeOwner) {
+  async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false, noticeOwner, originalTiming) {
     insist(this.ownerSpace(chat) || authorization, 'CONFIRM_REQUIRED', 'No confirmed authority to send to this chat');
     // System notices use the agent's number; ordinary authorized chat messages keep their chosen sender.
     const wiring = (!authorization || authorization.kind==='owner-only-chat') && this.ownerSpace(chat) ? this.accountWiring() : null;
@@ -583,22 +593,25 @@ class Engine {
       quoted = quotedStub(item.key || { id: replyTo, remoteJid: chat, fromMe: !!this.state.sent[replyTo] || !!item.fromMe }, item.text, item.kind);
     }
     const context = diagnostic ? null : this.failureContext.getStore();
-    const operation = {kind:'post',args:[chat,text,replyTo,media,target,authorization,id,approvalId],rule:chat===this.config.ownerChat?undefined:this.rules().rules.find(r => r.chat === chat),inputKey:this.inputContext.getStore()};
+    const writtenAt=this.state.sent[id]?.writtenAt ?? originalTiming?.writtenAt ?? context?.writtenAt ?? this.state.drafts[authorization?.itemId]?.ts ?? this.requestContext.getStore()?.writtenAt ?? context?.ts ?? this.now();
+    const delayReason=this.state.sent[id]?.delayReason ?? originalTiming?.delayReason ?? (context?.error?.code==='WA_RECONNECTING'?'WhatsApp was down':undefined);
+    const wireText=text+timing.outbound(this.config,writtenAt,this.now(),delayReason);
+    const operation = {kind:'post',args:[chat,text,replyTo,media,target,authorization,id,approvalId],writtenAt,rule:chat===this.config.ownerChat?undefined:this.rules().rules.find(r => r.chat === chat),inputKey:this.inputContext.getStore()};
     if(!context && !recovery && !diagnostic){const existing=Object.values(this.state.failures).find(f=>!terminal(f) && f.postKey===postKey(operation));if(existing){const e=new Refusal('HELD_MESSAGE_EXISTS','This exact message is already held; inspect it and use the owner’s WhatsApp resend');e.held=true;e.failureId=existing.id;throw e;}}
     if (context) { write(context.file,operation); context.chat=chat; context.replyTo=replyTo;context.postKey=postKey(operation); this.save(); }
     const operationFile = path.join(path.dirname(this.stateFile),'outbox',id+'.json');
     fs.mkdirSync(path.dirname(operationFile),{recursive:true,mode:0o700});
     write(operationFile,operation);
-    this.state.sent[id] = { id, chat, text: text.slice(0,20000), target, ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, noticeOwner, noticeSender, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
+    this.state.sent[id] = { id, chat, text: wireText.slice(0,20000), sourceText:text.slice(0,20000), target, writtenAt,delayReason,sendAttemptAt:this.now(), ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, noticeOwner, noticeSender, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
     if (['audio','sticker'].includes(media?.kind)) this.state.sent[id+'A'] = { ...this.state.sent[id], id: id+'A' };
     this.save();
     try {
       // Another machine posts for this one, so a file left on disk here must travel with the message.
       if (this.config.linkedVia && media && !media.data) { insist(fs.statSync(media.source).size <= 24 * 1024 * 1024, 'MEDIA_SIZE', 'Send files over 24 MB from the machine that holds the WhatsApp link'); media = { ...media, data: fs.readFileSync(media.source).toString('base64') }; }
       await this.transmit(id,authorization,()=>{
-        if (noticeSender) return this.accountCall(noticeSender,'notice-publish',{chat,text,replyTo,media,target,id,approvalId,diagnostic,recoveryRelease:authorization?.recoveryRelease,reply:this.state.inbound[chat+':'+replyTo]?.message});
-        if (this.config.linkedVia) return this.relay(this.config.linkedVia,'publish',{chat,text,replyTo,media,target,authorization:authorization || {kind:'owner'},id,approvalId,diagnostic});
-        return this.wa.send(chat,text,{id,quoted,media});
+        if (noticeSender) return this.accountCall(noticeSender,'notice-publish',{chat,text,replyTo,media,target,id,approvalId,diagnostic,timing:{writtenAt,delayReason},recoveryRelease:authorization?.recoveryRelease,reply:this.state.inbound[chat+':'+replyTo]?.message});
+        if (this.config.linkedVia) return this.relay(this.config.linkedVia,'publish',{chat,text,replyTo,media,target,authorization:authorization || {kind:'owner'},id,approvalId,diagnostic,timing:{writtenAt,delayReason}});
+        return this.wa.send(chat,wireText,{id,quoted,media});
       });
       this.completePost(id,authorization);
       this.save(); return { ok: true, id };
@@ -610,7 +623,7 @@ class Engine {
       this.state.sent[id].status = transient(e) && !e.sameIdRetry ? 'not-delivered' : 'uncertain'; this.save();
       e.code ||= e.notDelivered === true ? 'SEND_FAILED' : 'SEND_ACCEPTANCE_UNKNOWN';
       if (!recovery && !diagnostic && !context) {
-        await this.fail({ kind: 'post', args: [chat,text,replyTo,media,target,authorization,id,approvalId], rule: this.rules().rules.find(r => r.chat === chat) }, e, text);
+        await this.fail(operation, e, text);
         e.held = true;
       }
       throw e;
@@ -641,7 +654,7 @@ class Engine {
   }
   completePost(id,authorization,verifiedBy) {
     const sent=this.state.sent[id]; if (!sent) return;
-    sent.status='sent'; if (verifiedBy) sent.verifiedBy=verifiedBy;
+    sent.status='sent'; sent.sentAt=this.now(); if (verifiedBy) sent.verifiedBy=verifiedBy;
     if (this.state.sent[id+'A']) {this.state.sent[id+'A'].status='sent';if (verifiedBy)this.state.sent[id+'A'].verifiedBy=verifiedBy;}
     const item=this.state.drafts[authorization?.itemId] || this.state.proposals[authorization?.itemId];
     if (item) {item.status='sent';if(item.mediaRef)fs.rmSync(item.mediaRef,{force:true});}
@@ -724,6 +737,7 @@ class Engine {
   }
   async performHeld(f) {
     const op = read(f.file, null); insist(op, 'HELD_MESSAGE_MISSING', 'Held message file is missing');
+    f.writtenAt ??= op.writtenAt ?? op.request?.writtenAt ?? f.ts;
     if(op.kind==='input'){
       let chat;try{chat=this.canonical(op.message.chat,op.message.chatAliases);}catch(e){e.notDelivered=true;throw e;}
       delete this.state.inbound[chat+':'+op.message.id];this.save();
@@ -1202,10 +1216,10 @@ class Engine {
     if (p.kind === 'notice-publish') {
       insist(mine===wiring.agent && p.from===wiring.other,'UNTRUSTED_RELAY','Only the agent account publishes another account’s notices');
       const old = this.state.sent[d.id];
-      insist(!old || old.noticeOwner===p.from && old.chat===d.chat && old.text===String(d.text).slice(0,20000),'UNTRUSTED_RELAY','Notice ID belongs to a different publication');
+      insist(!old || old.noticeOwner===p.from && old.chat===d.chat && (old.sourceText ?? old.text)===String(d.text).slice(0,20000),'UNTRUSTED_RELAY','Notice ID belongs to a different publication');
       if (d.recoveryRelease && old?.status==='uncertain' && !this.pendingPosts.has(d.id)) { old.status='released'; this.save(); }
       if (d.replyTo && d.reply?.id===d.replyTo && d.reply.chat===d.chat && !this.state.inbound[d.chat+':'+d.replyTo]) this.state.inbound[d.chat+':'+d.replyTo]={message:d.reply,status:'accepted',ts:this.now()};
-      return this.post(d.chat,d.text,d.replyTo,d.media,d.target,{kind:'account-notice'},d.id,d.approvalId,true,d.diagnostic,p.from);
+      return this.post(d.chat,d.text,d.replyTo,d.media,d.target,{kind:'account-notice'},d.id,d.approvalId,true,d.diagnostic,p.from,d.timing);
     }
     insist(p.kind==='notice-reply' && p.from===wiring.agent && mine===wiring.other,'UNTRUSTED_RELAY','Only the agent account forwards notice replies');
     const sent = this.state.sent[d.quotedId];
@@ -1276,9 +1290,15 @@ class Engine {
     await this.post(this.noticeChat(), this.config.aiPrefix + message, null);
   }
   async receive(m, trustedRelay = false, replay = false, noticeReply = false) {
-    if (!m?.id || !m.chat || (!String(m.text || '').trim() && !m.media)) return {ok:true,ignored:'non-content'};
+    if (!m?.id || !m.chat) return {ok:true,ignored:'non-content'};
+    m.receivedAt ??= this.now();
+    if (!m.unreadable && !String(m.text || '').trim() && !m.media) {
+      const key=this.canonical(m.chat,m.chatAliases)+':'+m.id, pending=this.state.unreadable[key];
+      if(pending){pending.status='non-content';delete this.state.inbound[key];this.save();}
+      return {ok:true,ignored:'non-content'};
+    }
     // Unsubscribed chatter is neither retained work nor an owner-facing failure.
-    if(!isOwner(m,this.config))try{
+    if(!m.unreadable && !(m.timestamp < this.catchupCutoff) && !isOwner(m,this.config))try{
       const candidate={...m,chat:this.canonical(m.chat,m.chatAliases)};
       if(!this.rules().rules.some(r=>r.chat===candidate.chat) && !this.state.sent[m.quotedId])return {ok:true,ignored:'not-allowed'};
     }catch{ /* Invalid rules still take the durable failure path below. */ }
@@ -1299,21 +1319,39 @@ class Engine {
       if(inputRefusal(e)){try{await this.notice(m,e.message);}catch{}retained=true;}
       if(e.held || this.failureContext.getStore())retained=true;
       throw e;
-    }finally{if(retained)fs.rmSync(file,{force:true});}
+    }finally{if(retained)require('./intake.cjs').complete(file,m);}
   }
   async receiveInput(m, trustedRelay = false, replay = false, noticeReply = false) {
     // Only the in-process WhatsApp adapter and verified peer envelopes call this.
-    if (!m?.id || !m.chat || (!String(m.text || '').trim() && !m.media)) return { ok: true, ignored: 'non-content' };
+    if (!m?.id || !m.chat || (!m.unreadable && !String(m.text || '').trim() && !m.media)) return { ok: true, ignored: 'non-content' };
     m.chat = this.canonical(m.chat, m.chatAliases);
-    if (!replay && m.timestamp && m.timestamp < this.catchupCutoff) return { ok: true, ignored: 'history-before-install' };
-    if (this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'))) return { ok: true, ignored: 'echo' };
+    const key = m.chat+':'+m.id, unreadable=this.state.unreadable[key];
+    if (this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'))) {
+      if(unreadable){unreadable.status='echo';if(this.state.inbound[key]?.status==='unreadable')delete this.state.inbound[key];this.save();}
+      return { ok: true, ignored: 'echo' };
+    }
     // Only a verified account envelope (or its retained work) can process a reply to a notice posted by the agent.
     if (this.noticeReference(m)?.noticeSender && !noticeReply) return {ok:true,ignored:'notice-reply-on-agent'};
-    const key = m.chat+':'+m.id;
+    if(m.unreadable && unreadable && !m.raw?.envelopeOnly){
+      unreadable.message={...unreadable.message,...m,raw:undefined,receivedAt:unreadable.message.receivedAt};this.save();
+    }
+    if (!m.unreadable && unreadable && unreadable.reason==='undecryptable') {
+      unreadable.status='recovered'; unreadable.recoveredAt=this.now();
+      m.receivedAt=unreadable.message.receivedAt;
+      if(this.state.inbound[key]?.status==='unreadable')delete this.state.inbound[key];
+      this.save();
+    }
+    if(!replay && this.state.seen[key] && !this.state.inbound[key])return {ok:true,duplicate:true,status:this.state.seen[key].status};
     if (this.state.inbound[key]) return { ok: true, duplicate: true, status: this.state.inbound[key].status };
-    const stub = { id: m.id, chat: m.chat, key: m.key, text: String(m.text || '').slice(0,20000), fromMe: m.fromMe, kind: m.media?.kind, own: isOwner(m, this.config) };
+    if(m.unreadable || !replay && m.timestamp && m.timestamp<this.catchupCutoff){
+      const reason=m.unreadable?'undecryptable':'history-before-install';
+      this.state.unreadable[key]={message:{...m,raw:undefined},reason,status:'pending',ts:this.now()};
+      this.state.inbound[key]={message:{...m,raw:undefined},status:m.unreadable?'unreadable':'ignored',ts:this.now()};this.save();
+      if(!m.unreadable)await this.unreadableNotices();
+      return {ok:true,ignored:reason};
+    }
+    const stub = { id: m.id, chat: m.chat, key: m.key, text: String(m.text || '').slice(0,20000), fromMe: m.fromMe, kind: m.media?.kind, own: isOwner(m, this.config), timestamp:m.timestamp,receivedAt:m.receivedAt,delayReason:m.delayReason };
     this.state.inbound[key] = { message: stub, status: 'dispatching', ts: this.now() }; this.save();
-    if (m.timestamp > this.state.lastHandledTs) this.state.lastHandledTs = m.timestamp;
     try {
       const routed = await this.routeNoticeReply(m);
       if (routed) { this.state.inbound[key].status='accepted'; this.save(); return routed; }
@@ -1382,7 +1420,7 @@ class Engine {
         this.state.inbound[key].status = 'accepted'; this.save(); return result;
       }
       insist(decision.mode==='tell-me' || Object.values(this.state.deliveries).filter(d=>['queued','dispatching','observing'].includes(d.status)).length<(this.config.deliveryCapacity || 100),'DELIVERY_BUSY','Agent input queue is full; this message stays held until capacity is available');
-      const d = { id: randomUUID(), target: decision.target, mode: decision.mode, own: decision.own, chat: m.chat, replyTo: m.id,
+      const d = { id: randomUUID(), target: decision.target, mode: decision.mode, own: decision.own, chat: m.chat, replyTo: m.id, timestamp:m.timestamp,receivedAt:m.receivedAt,delayReason:m.delayReason,
         rule: decision.rule, style: decision.rule?.style || (decision.rule?.private || m.chat===this.config.ownerChat?'stamped':'plain'), inputKey:this.inputContext.getStore(),revisingDraftId: this.state.drafts[sent?.approvalId]?.status === 'held' ? sent.approvalId : undefined, status: 'dispatching', ts: this.now() };
       this.state.deliveries[d.id] = d; this.save();
       if (d.mode === 'tell-me') {
@@ -1487,9 +1525,10 @@ class Engine {
       }catch(e){item.d.status='failed';item.reject(e);}
       if(!eligible.length)return;
       try{
-        const first=eligible[0].d,prompt=eligible.map(({d,requested})=>d.prompt+(requested?'\n[The owner now asks for a private reply.]':'')).join('\n\n');
+        const first=eligible[0].d,prompt=eligible.map(({d,requested})=>{d.agentAttemptAt=this.now();return timing.inbound(this.config,d,d.agentAttemptAt)+d.prompt+(requested?'\n[The owner now asks for a private reply.]':'');}).join('\n\n');
+        this.save();
         const receipt=await this.ask.deliver(first.target,prompt,this.state.homes,{deliveryId:first.id,deliveryIds:eligible.map(({d})=>d.id),account:this.config.account});
-        for(const {d,resolve} of eligible){d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';d.receipt=receipt;const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;resolve(receipt);if(d.own&&d.messageKey&&['accepted','context'].includes(d.status))d.readOwed=true;}
+        for(const {d,resolve} of eligible){d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';if(['queued','observing'].includes(receipt.status))d.agentQueuedAt=this.now();else d.agentDeliveredAt=this.now();d.receipt=receipt;const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;resolve(receipt);if(d.own&&d.messageKey&&['accepted','context'].includes(d.status))d.readOwed=true;}
       }catch(e){for(const {d,resolve,reject} of eligible){if(d.responded || d.receipt?.evidence==='agent-response')resolve(d.receipt);else{d.status='failed';reject(Object.assign(new Refusal(e.code || 'ASK_FAILED',e.message),{notDelivered:e.notDelivered,retryable:false}));}}}
       this.save();
     });});
@@ -1522,6 +1561,22 @@ class Engine {
   async retry() {
     if(this.recovering)return this.recovering;
     this.recovering=this.retryAll().finally(()=>{this.recovering=null;});return this.recovering;
+  }
+  async unreadableNotices() {
+    if(this.reportingUnreadable)return this.reportingUnreadable;
+    this.reportingUnreadable=this.reportUnreadable().finally(()=>{this.reportingUnreadable=null;});return this.reportingUnreadable;
+  }
+  async reportUnreadable() {
+    for(const item of Object.values(this.state.unreadable)) {
+      if(item.status!=='pending' || item.reason==='undecryptable' && this.now()-item.ts<(this.config.unreadableGraceMs ?? 60000))continue;
+      const m=item.message;
+      if(m.fromMe || !isOwner(m,this.config) && !this.ownerSpace(m.chat) && !this.rules().rules.some(r=>r.chat===m.chat)) {item.status='recorded';this.save();continue;}
+      item.noticeId ||= await this.messageId();this.save();
+      if(item.status!=='pending')continue;
+      const words=this.config.aiPrefix+"A message in "+this.label(m.chat)+' from '+(m.senderLabel || m.senders?.join(', ') || 'an unknown sender')+' at '+(m.timestamp?timing.time(m.timestamp*1000):'an unknown send time')+" couldn't be read"+(item.reason==='history-before-install'?' (sent before this engine was installed)':'')+'. Please ask the sender to resend it.';
+      try { await this.post(this.noticeChat(),words,null,null,null,null,item.noticeId);item.status='noticed';this.save(); }
+      catch(e) { if(e.held){item.status='notice-held';item.failureId=e.failureId;this.save();} }
+    }
   }
   startup(){return this.started ||= this.retry();}
   // One home engine emits each timer's two notices. The timer retains its rule and its renewal duration.
@@ -1587,23 +1642,25 @@ class Engine {
     for(const name of this.recovery.intake.splice(0)){
       const file=path.join(this.intakeDirectory,name);if(!fs.existsSync(file))continue;
       const op=read(file,null),key=op.inputKey || name.slice(0,-5);
+      if(op.message.unreadable){await this.receive(op.message,op.trustedRelay,false,op.noticeReply);require('./intake.cjs').complete(file,op.message);continue;}
       const derived=[...Object.values(this.state.sent),...Object.values(this.state.deliveries).filter(d=>d.prompt),...Object.values(this.state.failures)].some(v=>v.inputKey===key);
       const old=this.state.inbound[(this.state.aliases[op.message.chat] || op.message.chat)+':'+op.message.id];
       let proxyForward=old?.status==='forwarding';
       if(old?.status==='foreign')try{proxyForward=(this.config.proxyReceivers || []).includes(old.forwardHost || match(this.rules(),op.message,this.config,this.now()).host);}catch{}
       if(!derived && (proxyForward || !['accepted','ignored','context','foreign','forwarded','queued'].includes(old?.status))){
         for(const d of Object.values(this.state.deliveries))if(d.inputKey===key&&!d.prompt)d.status='discarded';
-        this.state.inbound[(this.state.aliases[op.message.chat] || op.message.chat)+':'+op.message.id]={message:{id:op.message.id,chat:op.message.chat,text:op.message.text},status:'failed',ts:this.now()};this.save();
+        this.state.inbound[(this.state.aliases[op.message.chat] || op.message.chat)+':'+op.message.id]={message:{id:op.message.id,chat:op.message.chat,text:op.message.text,timestamp:op.message.timestamp,receivedAt:op.message.receivedAt},status:'failed',ts:this.now()};this.save();
         await this.fail({kind:'input',...op},Object.assign(new Error(proxyForward?'Engine stopped during forwarding; inspect peer acceptance':'Engine stopped before dispatch; original WhatsApp input retained'),{code:proxyForward?'FORWARD_ACCEPTANCE_UNKNOWN':'INTAKE_INTERRUPTED',notDelivered:!proxyForward}),op.message.text);
       }
       fs.rmSync(file,{force:true});
     }
+    await this.unreadableNotices();
     try { await this.recoverRules(); } catch (e) {
       if (this.now() - (this.state.hints.ruleRecovery || 0) > 60000) { this.state.hints.ruleRecovery = this.now(); this.save(); await this.notice({}, 'Rule update recovery is waiting: ' + e.message); }
     }
     for (const f of Object.values(this.state.failures)) if (['held','released-uncertain'].includes(f.status) && (f.notice === 'waiting' || !f.notice)) await this.failureNotice(f);
     for(const d of Object.values(this.state.deliveries))if(d.status==='observing' && this.ask.observe){
-      try{const receipt=await this.ask.observe(d.receipt.worker,d.target,this.state.homes);if(receipt.status!=='observing'){d.receipt=receipt;d.status=d.mode==='listen'?'context':'accepted';this.save();}}
+      try{const receipt=await this.ask.observe(d.receipt.worker,d.target,this.state.homes);if(receipt.status!=='observing'){d.receipt=receipt;d.status=d.mode==='listen'?'context':'accepted';d.agentDeliveredAt=this.now();this.save();}}
       catch(e){d.status='failed';await this.fail({kind:'delivery',id:d.id,delivery:d},e,d.prompt);}
     }
     for(const d of Object.values(this.state.deliveries))if(d.status==='queued' && d.receipt?.status==='queued'){

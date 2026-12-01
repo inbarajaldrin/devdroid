@@ -33,6 +33,7 @@ function entrances(directory, missingOnly = false) {
   }
 }
 function configOK(c) {
+  require('../engine/lib/timing.cjs').validate(c || {}, insist);
   // Messages are labelled with the platform's name unless the owner chose another label.
   if (c && c.aiPrefix === undefined) c.aiPrefix = 'devdroid — ';
   insist(c && hostOK(c.host) && hostOK(c.homeHost) && /@(s\.whatsapp\.net|lid)$/.test(c.ownerChat || '') && (!c.noticeChat || /@g\.us$/.test(c.noticeChat)) && (!c.othersAccount || /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(c.othersAccount)) && Array.isArray(c.owners) && c.owners.length && c.aiPrefix,
@@ -154,8 +155,9 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
 async function resumePoint({directory,now=Date.now}){
   await ensureSocketFree(path.join(directory,'engine.sock'));
   const file=path.join(directory,'state.json'),state=read(file,{inbound:{},sent:{},deliveries:{},drafts:{},homes:{},hints:{}});
-  state.lastHandledTs=Math.max(state.lastHandledTs || 0,now()/1000);write(file,state);
-  return {ok:true,resumePoint:state.lastHandledTs,serviceChanged:false};
+  // Reactivation records an observation, never a new boundary that could discard unhandled input.
+  state.reactivatedAt=now();write(file,state);
+  return {ok:true,resumePoint:state.reactivatedAt/1000,serviceChanged:false};
 }
 async function repair(options) {
   const { directory, execute = run, env = process.env, platform = process.platform } = options;

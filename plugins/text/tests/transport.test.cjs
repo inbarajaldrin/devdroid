@@ -260,8 +260,9 @@ test('a linked engine forwards respond for a delivery it does not hold to the ma
     forward:async(host,req)=>{wire.push({host,req});return {ok:true,id:'answered-on-mac'};},
     ask:{deliver:async()=>({status:'delivered'})}});
   // A delivery the Mac engine made for a session that now runs on box: box never saw it.
-  assert.deepEqual(await box.request({cmd:'respond',deliveryId:'made-on-mac',message:'answer'}),{ok:true,id:'answered-on-mac'});
-  assert.deepEqual(wire[0],{host:'mac',req:{cmd:'respond',deliveryId:'made-on-mac',message:'answer'}});
+  const writtenAt=Date.now()-480000;
+  assert.deepEqual(await box.request({cmd:'respond',deliveryId:'made-on-mac',message:'answer',writtenAt}),{ok:true,id:'answered-on-mac'});
+  assert.deepEqual(wire[0],{host:'mac',req:{cmd:'respond',deliveryId:'made-on-mac',message:'answer',writtenAt}});
   const file=path.join(dir,'shot.png');fs.writeFileSync(file,'png-bytes');
   await box.request({cmd:'respond',deliveryId:'made-on-mac',message:'with file',media:{kind:'image',source:file}});
   assert.equal(wire[1].req.media.data,Buffer.from('png-bytes').toString('base64'));

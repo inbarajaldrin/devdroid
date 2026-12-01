@@ -86,6 +86,8 @@ async function main(argv = process.argv.slice(2)) {
   }
   if (!argv.includes('--account') && !process.env.TEXT_ACCOUNT && argv[0] !== 'request') twoNumbers(parsed.payload, config, directory, base, installedDirectory);
   if (parsed.account !== 'main') parsed.payload.account = parsed.account;
+  // Keep the writer's time through SSH and socket queues, before the sending engine sees the request.
+  if(['send','respond'].includes(parsed.payload.cmd))parsed.payload.writtenAt ??= Date.now();
   const via = parsed.via;
   // Responses and local rule edits always enter the engine that owns the agent.
   const result = via ? await remote(via, parsed.payload) : await request(path.join(directory, 'engine.sock'), parsed.payload);
