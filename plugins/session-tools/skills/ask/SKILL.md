@@ -15,10 +15,10 @@ ASK=${CLAUDE_PLUGIN_ROOT}/skills/ask/scripts/ask.py   # outside a plugin, see "F
 
 | from → to | existing agent | fresh worker |
 |---|---|---|
-| Claude → Claude | `python3 $ASK --session <name> --message …` (or the SendMessage tool) | `claude -p` (one-shot) or `ask.py --start` (steerable) |
-| Claude → Codex | `python3 $ASK --codex --session <thread> --message …` / `--steer` | `codex exec` (one-shot) or `ask.py --codex --start` (steerable) |
-| Codex → Claude | `python3 $ASK --session <name> --message …` | `claude -p` (one-shot) or `ask.py --start` (steerable) |
-| Codex → Codex | `python3 $ASK --codex …` or `codex queue` | `codex exec` (one-shot) or `ask.py --codex --start` (steerable) |
+| Claude → Claude | `python3 $ASK --session <name> --message …` (or the SendMessage tool) | `claude -p` (one-shot) or `ask.py --start` (persistent) |
+| Claude → Codex | `python3 $ASK --codex --session <thread> --message …` / `--steer` | `codex exec` (one-shot) or `ask.py --codex --start` (persistent) |
+| Codex → Claude | `python3 $ASK --session <name> --message …` | `claude -p` (one-shot) or `ask.py --start` (persistent) |
+| Codex → Codex | `python3 $ASK --codex …` or `codex queue` | `codex exec` (one-shot) or `ask.py --codex --start` (persistent) |
 
 ## Operating rules (read first)
 
@@ -95,8 +95,10 @@ not recall it. `codex queue` also queues a message for an existing Codex session
 
 ## Start a fresh worker
 
-Either agent can start either kind of worker. One-shot workers answer once; steerable workers keep
-running so you can add input mid-task. Both kinds accept image input.
+Either agent can start either kind of worker. `--start --name NAME` creates a persistent,
+callable agent for either harness; without `--name`, the folder names it. Claude uses
+a background session and Codex saves its thread name before submitting work. Both
+remain addressable after the first task. One-shot workers answer once.
 
 **Claude, one-shot:**
 
@@ -106,8 +108,8 @@ claude -p --permission-mode bypassPermissions "Describe what is wrong with the l
 claude -p --resume <session-id> "follow-up"        # continue it; add --fork-session to branch
 ```
 
-`--model` and `--effort` pick the model and effort; `-n <name>` names the worker so it shows up (and
-can be messaged) in `claude agents`; `--append-system-prompt` adds a role.
+`--model` and `--effort` pick the model and effort; `--append-system-prompt` adds a role.
+Use persistent startup below for a callable named agent.
 
 **Codex, one-shot:**
 
@@ -122,23 +124,41 @@ codex exec resume --last "follow-up question"                         # continue
 images (feature `image_generation`); they land in `~/.codex/generated_images/` unless the prompt asks
 Codex to copy them elsewhere.
 
-**Steerable, either agent** (long jobs you may need to redirect mid-task):
+**Persistent, either agent:**
 
 ```bash
-# Claude: keeps one input stream open; --worker-input adds a message to that exact worker
-python3 $ASK --start --no-wait --worker-stream --worker-receipt /tmp/ask-worker-123.json --output /tmp/ask-out-123.txt \
-  --permission-mode bypassPermissions --cwd "$PWD" --prompt-file /tmp/ask-prompt-123.txt
-python3 $ASK --worker-input /tmp/ask-worker-123.json --worker-receipt /tmp/ask-worker-124.json --message "<more>"
-
-# Codex: a thread in Codex's own app; --steer adds input to the running turn
-python3 $ASK --codex --start --raw --cwd "$PWD" --sandbox danger-full-access --approval-policy never \
-  --prompt-file /tmp/ask-prompt-123.txt --output /tmp/ask-out-123.txt --metadata /tmp/ask-thread-123.json
+python3 $ASK --start --name helper --cwd "$PWD" --permission-mode bypassPermissions \
+  --prompt-file /tmp/ask-prompt-123.txt --metadata /tmp/ask-agent-123.json
+python3 $ASK --codex --start --name helper --cwd "$PWD" --sandbox danger-full-access --approval-policy never \
+  --prompt-file /tmp/ask-prompt-123.txt --metadata /tmp/ask-agent-123.json --no-wait
 ```
 
-Run the Codex start as a background task; `--metadata` records the thread id for `--steer`.
-A Codex worker is told your session name; put yours (`python3 $ASK --whoami`) in a Claude worker's
-brief. Either can then message you questions or status with `ask.py`; answer with `--worker-input`
-or `--steer`.
+Both record the conversation id. Claude acknowledges delivery to the background session's
+inbox; Codex's `--no-wait` returns after its first turn is accepted. A launch alone is never
+acceptance. Follow up through `--session <name-or-id>`; active Codex input uses `--steer`.
+Claude replies arrive through cross-session messaging. Codex can wait for its final reply
+without `--no-wait`. `--output` on a persistent Claude start records launch diagnostics.
+
+The retained Claude print-worker path is explicit:
+
+```bash
+python3 $ASK --start --one-shot --no-wait --worker-stream --worker-receipt /tmp/ask-worker-123.json \
+  --output /tmp/ask-out-123.txt --permission-mode bypassPermissions --cwd "$PWD" --prompt-file /tmp/ask-prompt-123.txt
+python3 $ASK --worker-input /tmp/ask-worker-123.json --worker-receipt /tmp/ask-worker-124.json --message "<more>"
+```
+
+This observed stream supports input during a print task. Use persistent startup for a
+callable agent. A Codex worker is told your session name; put yours (`python3 $ASK --whoami`)
+in a Claude worker's brief. Either can message you with `ask.py`.
+
+In `/text`, names come from the session/thread name or the unnamed agent's folder, with
+spaces and punctuation replaced by hyphens and letters lowercase. Names keep their
+endings; collisions append enough of each id's ending to be unique. Both harnesses stay
+on the roster while running, indefinitely when named, or within `agentAsleepHours`
+(default 24) when unnamed and stopped. `codexAsleepHours` remains an alias for both
+harnesses when the neutral key is absent. Stopped agents show as `asleep` and resume
+when messaged. Old `<folder>-codex` handles, chat rules and reply stamps keep reaching
+the same thread. `/list` shows the current name and harness.
 
 ## Reviews
 
@@ -183,14 +203,14 @@ Skills that build on `/ask` (such as `/text`) find the script in this order:
 5. The `session-tools` install path in the plugin registry, or its relative source in an enclosing marketplace catalog, then `skills/ask/scripts/ask.py`.
 
 Stable flags: `--whoami --list --host --session/--to --message --prompt-file --raw --self --from
---no-wait --timeout --codex --start --steer --find --cwd --model --sandbox --approval-policy --effort
+--no-wait --timeout --codex --start --name --one-shot --steer --find --cwd --model --sandbox --approval-policy --effort
 --add-dir --output --metadata --exact --ensure --auto --inspect --rename --outcome`. `--outcome FILE` records versioned `accepted`, `started`, `not-delivered` or `unknown` evidence; a non-zero exit alone does not prove non-delivery. Errors have one
 `ERROR:` line on stderr. `--whoami` / `--list` print to stdout; status goes to stderr.
 Codex outcomes record auth recovery separately; `code` and `turnId` describe the final attempt.
 
-`--exact` follows a Claude UUID to its moved session; `--inspect` reports its current id, name and last compaction; `--raw` stays verbatim. `--rename NAME --session <id>` renames a Claude session in place, keeping its id (a background session keeps the name across restarts; a terminal session's own title bar may keep the old one). `--ensure` reopens a closed session in the background, in its folder with the access it last had, then delivers to its inbox; an exact name/UUID that was never listed starts as a worker; `--start` starts either agent; `--auto` selects Codex start/steer without retry. A background Claude launch needs `--output` and reports `spawned`, before acknowledgement.
+`--exact` follows a Claude UUID to its moved session; `--inspect` reports either agent's current id and name (plus Claude's last compaction); `--raw` stays verbatim. `--rename NAME --session <id>` renames either agent in place, keeping its id (a background session keeps the name across restarts; a terminal session's own title bar may keep the old one). `--ensure` reopens a closed session in the background, in its folder with the access it last had, then delivers to its inbox; an exact name that was never listed starts a persistent Claude agent; `--start --name NAME` starts either harness persistently; `--auto` selects Codex start/steer without retry. A Claude `--one-shot --no-wait` launch needs `--output` and reports `spawned` before acknowledgement.
 `--queue` leaves an active Codex turn untouched (exit 75, typed `TARGET_BUSY`; the caller retains and drains the input); `--startup-timeout` observes Claude readiness, with `--allowed-tools` and `--permission-mode` for new workers.
-`--mid-turn --exact` delivers to a full Codex UUID without interrupting; Claude `--worker-stream --worker-receipt FILE` keeps one observed worker, and `--worker-input FILE` adds input with replay acknowledgements rather than assuming a spawn accepted it.
+`--mid-turn --exact` delivers to a full Codex UUID without interrupting; Claude `--start --one-shot --worker-stream --worker-receipt FILE` keeps one observed worker, and `--worker-input FILE` adds input with replay acknowledgements rather than assuming a spawn accepted it.
 
 ## Failure handling
 

@@ -20,9 +20,16 @@ devdroid's notices in their saved notice chat. A separate notice-only chat is op
 /list shows a monospace agent table with each agent's Claude or Codex harness and
 current state, busiest and most recently active first. Filter by a configured machine,
 claude, codex or a state; --all expands sub-agents and --help explains the filters.
-Codex threads stay callable while unloaded when named or active within `codexAsleepHours`
-(default 24). They show as `asleep`; messaging resumes the exact thread through `/ask`
-and starts a new turn. Older unnamed unloaded threads stay off the roster. Resume failures
+An agent's @name is its session or thread name, or its folder when unnamed, with spaces
+and punctuation rendered as hyphens. Names keep their endings. Agents sharing a name
+each append enough of their id's ending to distinguish them; HARNESS identifies Claude
+or Codex. Replies, notices and routing use that same name. Named agents stay callable
+indefinitely; unnamed agents stay while running or used within `agentAsleepHours`
+(default 24). The old `codexAsleepHours` key is accepted for both harnesses when the new
+key is absent. Stopped agents show as `asleep`; a message resumes their exact conversation
+through `/ask`. Older unnamed stopped agents stay off the roster. Saved Codex
+`<folder>-codex` handles (including id endings), chat rules and reply stamps keep routing
+to the same thread as migration aliases. Resume failures
 are held with a reason through ordinary delivery handling. An unmatched owner @tag gets
 a short notice in their own chat, or the notice chat for shared conversations; matched
 agents still receive the message. Saved wake words and configured names count as matches.

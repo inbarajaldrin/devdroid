@@ -26,7 +26,7 @@ private:true is only for a group containing the user and their agents.
 ~~~
 
 Targets always have host and agent (claude or codex). live needs an exact UUID;
-standing takes an exact Claude name/UUID (Codex always needs a full thread UUID).
+standing takes an exact agent name/UUID; saved Codex folder handles are resolved to their thread UUID before delivery.
 Both reopen a closed session in the background, in its own folder with the access it
 last had, so a restart loses nothing.
 home uses an absolute cwd instead of id, plus homeKey, rolePrompt and permissions;
@@ -61,16 +61,23 @@ alone calls helper when the chat requires `@ai`. An ownerEvery chat still calls 
 when another agent is tagged. Each delivery follows the chat's saved answer mode and
 permissions and answers with that agent's normal name or label. Swipe-replies call only
 the agent replied to; chat commands and /help keep their precedence.
-In any chat, the owner can tag a running Claude session by its name without the restart
-ending (`example-worker-87` answers to @example-worker), or a Codex thread on the roster by its
-name or folder (@example-folder-codex). A name two sessions share reaches neither.
+In any chat, the owner can tag either harness by its own name: `example-worker-87`
+answers to @example-worker-87. An unnamed agent answers to its folder, such as
+@example-folder. Spaces and punctuation become hyphens; letters are lowercase.
+When names collide, each agent appends enough of its id's ending to be unique,
+including collisions across machines and harnesses. `/list`, reply headers, notices
+and routing all use this name. HARNESS tells Claude and Codex apart.
 Only the owner may call arbitrary roster names; configured named targets keep the
-rule's allowed-sender checks. `text agents` lists reachable names. An unloaded Codex
-thread stays on the roster as `asleep` when named or when its `updatedAt` falls within
-`codexAsleepHours` (default 24). Older unnamed unloaded threads are omitted. An asleep
-thread resumes by exact ID and receives a new turn through the ordinary `/ask` path,
-with the same acceptance receipts and held failures. Deleted or unusable threads fail
-with a clear reason. `/list asleep` filters these threads.
+rule's allowed-sender checks. `text agents` lists reachable names. Both harnesses keep
+named agents indefinitely, running agents while running, and unnamed stopped agents
+used within `agentAsleepHours` (default 24). `codexAsleepHours` is an accepted alias when
+the neutral key is absent. Activity includes the harness's timestamp and messages
+exchanged with that exact agent by this engine. Older unnamed stopped agents drop off.
+Stopped agents show as `asleep`; messaging resumes that exact conversation through
+`/ask`, with ordinary acceptance receipts and held failures. `/list asleep` filters them.
+Existing `<folder>-codex` handles, including their id endings, remain aliases to the
+same thread for saved chat rules and reply stamps. UUID return addresses remain exact.
+Ambiguous aliases never guess a recipient, and a canonical agent name takes precedence.
 An unmatched tag in an owner's routing message gets a short notice naming it. The
 owner's own chat or private group keeps the note there; other chats use `noticeChat`,
 else `ownerChat`. Matched agents still receive the message. Configured names and wake
@@ -155,7 +162,7 @@ proposed privately until the owner saves allow, ask (each post), or deny. The ch
 In a chat only the owner reads (their own or notice chat, or a private rule with nobody
 allowed), the owner's /help lists what they can do there, from that chat's rule: agents and
 how to reach them, swipe-reply, /rename, commands and the approval words.
-"/rename NAME" from the owner, in a swipe-reply or after @name, renames that Claude session on
+"/rename NAME" from the owner, in a swipe-reply or after @name, renames that agent on
 its machine through /ask, keeping its id; rules keep working. Nobody else may rename.
 
 A bundle may also contain `permissions`, keyed by exact chat, for example:
