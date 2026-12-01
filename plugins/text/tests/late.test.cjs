@@ -6,12 +6,12 @@ const {normalize}=require('../engine/lib/normalize.cjs');
 const {write,read}=require('../engine/lib/store.cjs');
 const {retain}=require('../engine/lib/intake.cjs');
 const {nativeId}=require('./native-id.cjs');
-const target={kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111'};
+const target={kind:'live',agent:'claude',host:'local',id:'11111111-1111-4111-8111-111111111111'};
 function fixture(t,config={}){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-late-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   let clock=Date.parse('2026-11-30T17:38:00Z');
   const sends=[],asks=[],rule={chat:'project@g.us',label:'Project',answerMode:'answer',target,allow:['person@lid'],triggers:{every:true}};
-  const options={config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],noticeChat:'notices@g.us',aiPrefix:'AI: ',timeZone:'UTC',...config},rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),now:()=>clock,
+  const options={config:{host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],noticeChat:'notices@g.us',aiPrefix:'AI: ',timeZone:'UTC',...config},rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),now:()=>clock,
     wa:{messageId:nativeId,status:async()=>({ready:true,linked:true}),resolve:async c=>c==='me'?'owner@lid':c,send:async(chat,text,opts)=>{sends.push({chat,text,opts});return {key:{id:opts.id}};}},
     ask:{deliver:async(target,prompt)=>{asks.push(prompt);return {status:'delivered'};}}};
   write(options.rulesFile,{version:1,rules:[rule]});
@@ -50,11 +50,11 @@ test('outbound held retry across restart keeps its written time and adds one ita
 });
 test('outbound timing includes time spent reaching the engine and survives signed forwarding',async t=>{
   const f=fixture(t),writtenAt=f.now-480000;
-  f.options.config.linkedVia='home';f.options.config.machines=['mac','home'];
+  f.options.config.linkedVia='home';f.options.config.machines=['local','home'];
   let source,home;
   f.options.forward=async(_host,req)=>home.request(req);
   source=new Engine(f.options);
-  home=new Engine({...f.options,stateFile:path.join(f.dir,'home.json'),config:{...f.options.config,host:'home',homeHost:'home',linkedVia:undefined,proxyReceivers:['mac']},forward:async(_host,req)=>source.request(req)});
+  home=new Engine({...f.options,stateFile:path.join(f.dir,'home.json'),config:{...f.options.config,host:'home',homeHost:'home',linkedVia:undefined,proxyReceivers:['local']},forward:async(_host,req)=>source.request(req)});
   await source.request({cmd:'send',chat:'me',message:'from afar',style:'plain',writtenAt});
   assert.match(f.sends.at(-1).text,/from afar\n\n_written .*5:30 PM UTC, sent .*5:38 PM UTC_/);
   assert.equal(home.state.sent[f.sends.at(-1).opts.id].writtenAt,writtenAt);

@@ -3,7 +3,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 
-// "robo-chain-87" and "robo-chain-b6" are one project across restarts, so both answer to @robo-chain.
+// "example-worker-87" and "example-worker-b6" share the base name @example-worker.
 const base = name => String(name || '').toLowerCase().replace(/\s*\(\d+\)$/, '').replace(/[^a-z0-9/_-]+/g, '-').replace(/^[-/]+|-+$/g, '');
 const handleOf = name => base(name).replace(/-[0-9a-f]{2}$/, '');
 

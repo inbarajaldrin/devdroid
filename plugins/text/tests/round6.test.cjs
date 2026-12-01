@@ -99,8 +99,8 @@ test('M10: ordinary formatted headings and email addresses cannot address a sess
   const {legacyRoute,parseStamp}=require('../engine/lib/rules.cjs');assert.equal(legacyRoute('*Action items*',{legacyHost:'peer.invalid'}),null);assert.equal(parseStamp('`pat@acme.invalid`'),null);
 });
 test('M10: a matching migrated sent-index entry still addresses its known session name',async t=>{
-  const f=fixture(t,{triggers:{keywords:['@agent']}});f.config.legacyHost=f.config.host;f.engine.state.sent['indexed-message']={id:'indexed-message',chat:f.rule.chat,session:'plan/47',text:'`plan/47`\n\nprevious answer',status:'sent',legacy:true};f.engine.save();
-  await f.engine.receive(f.message({senders:['owner@lid'],text:'follow up',quotedId:'indexed-message',quotedOwn:true,quotedText:'`plan/47`\n\nprevious answer'}));assert.equal(f.asks.length,1);assert.equal(f.asks[0][0].id,'plan/47');
+  const f=fixture(t,{triggers:{keywords:['@agent']}});f.config.legacyHost=f.config.host;f.engine.state.sent['indexed-message']={id:'indexed-message',chat:f.rule.chat,session:'example/worker',text:'`example/worker`\n\nprevious answer',status:'sent',legacy:true};f.engine.save();
+  await f.engine.receive(f.message({senders:['owner@lid'],text:'follow up',quotedId:'indexed-message',quotedOwn:true,quotedText:'`example/worker`\n\nprevious answer'}));assert.equal(f.asks.length,1);assert.equal(f.asks[0][0].id,'example/worker');
   const codex={...f.target,agent:'codex'};assert.deepEqual(require('../engine/lib/rules.cjs').indexedRoute({legacy:true,uuid:codex.id},{legacyTargets:{[codex.id]:codex}}),codex);
 });
 test('M11: listen gives the owner a private reply handle and a quoteable notice',async t=>{
@@ -159,7 +159,7 @@ test('H4b: forwarded resend preserves replay and refuses a peer ignored receipt'
   await assert.rejects(f.engine.receive(f.message({chat:'owner@lid',senders:['owner@lid'],text:'resend '+held.id})),{code:'ROUTE_CLOSED'});
   assert.equal(forwarded.replay,true);assert.ok(Object.values(f.engine.state.failures).some(f=>f.status==='held'));
 });
-test('H4c: owner conversation in a person\'s chat, passed on while the peer was offline, is settled by the peer\'s no-match on resend',async t=>{
+test('owner conversation in a person\'s chat, passed on while the peer was offline, is settled by the peer\'s no-match on resend',async t=>{
   const f=fixture(t,{chat:'friend@s.whatsapp.net',allow:['friend@s.whatsapp.net']});write(f.options.rulesFile,{version:1,rules:[{...f.rule,target:{...f.target,host:'peer.invalid'}}]});f.config.proxyReceivers=['peer.invalid'];let fail=true;
   f.options.forward=async()=>{if(fail)throw Object.assign(new Error('fixture offline'),{notDelivered:true});return {ok:true,ignored:'no-match'};};f.restart();
   await assert.rejects(f.engine.receive(f.message({chat:'friend@s.whatsapp.net',senders:['owner@lid'],fromMe:true,text:'just reached my place'})));

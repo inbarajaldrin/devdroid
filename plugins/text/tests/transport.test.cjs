@@ -49,29 +49,29 @@ test('/ask adapter uses prompt files, correct flags and persistent home handles'
     fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted',code:'ENQUEUED'}));
     return { stdout: '', stderr: '' };
   } });
-  const home = { kind: 'home', agent: 'codex', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{sandbox:'read-only',approvalPolicy:'on-request'}, host: 'mac', cwd: '/project' };
+  const home = { kind: 'home', agent: 'codex', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{sandbox:'read-only',approvalPolicy:'on-request'}, host: 'local', cwd: '/project' };
   await ask.deliver(home, '`$(no)`\ntext', homes); await ask.deliver({ ...home }, '`$(no)`\ntext', homes);
   assert.ok(calls[0].includes('--start')); assert.ok(calls[0].includes('--mid-turn')); assert.ok(calls[0].includes('--exact'));
   assert.equal(calls[1][calls[1].indexOf('--session') + 1], 'thread-uuid');
   assert.equal(calls[1][calls[1].indexOf('--cwd') + 1], '/project');
-  await ask.deliver({ kind: 'live', agent: 'claude', host: 'mac', id: 'uuid' }, '`$(no)`\ntext', homes);
+  await ask.deliver({ kind: 'live', agent: 'claude', host: 'local', id: 'uuid' }, '`$(no)`\ntext', homes);
   assert.ok(calls[2].includes('--exact'));
-  await ask.deliver({ kind: 'standing', agent: 'claude', host: 'mac', id: 'plan/47' }, '`$(no)`\ntext', homes);
-  assert.ok(calls[3].includes('--ensure')); assert.ok(calls[3].includes('plan/47'));
+  await ask.deliver({ kind: 'standing', agent: 'claude', host: 'local', id: 'example/worker' }, '`$(no)`\ntext', homes);
+  assert.ok(calls[3].includes('--ensure')); assert.ok(calls[3].includes('example/worker'));
   assert.deepEqual(fs.readdirSync(directory), []);
   assert.throws(() => locateAsk({ ASK_SCRIPT: '/missing/ask.py' }), { code: 'ASK_MISSING' });
 });
 test('signed linked/unlinked forwarding preserves mentions, draft approval, media and reply threads', async t => {
   const dir=temp(t),target={kind:'live',agent:'codex',id:'11111111-1111-4111-8111-111111111111',host:'box'};
   const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'group@g.us',label:'Project',answerMode:'draft',target,allow:['friend@lid'],triggers:{mention:true}}]});
-  const common={homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: '};
+  const common={homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: '};
   const sends=[],asks=[],wire=[];let box;
-  const linked=new Engine({config:{...common,host:'mac',proxyReceivers:['box']},rulesFile,stateFile:path.join(dir,'mac.json'),
+  const linked=new Engine({config:{...common,host:'local',proxyReceivers:['box']},rulesFile,stateFile:path.join(dir,'local.json'),
     wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text,options)=>{sends.push({chat,text,options});return {key:{id:options.id}};}},
     ask:{deliver:async()=>assert.fail('foreign target')},forward:async(host,req)=>{assert.equal(host,'box');wire.push(req);return box.request(req);}});
-  box=new Engine({config:{...common,host:'box',linkedVia:'mac'},rulesFile,stateFile:path.join(dir,'box.json'),
-    wa:proxy({host:'mac',directory:dir,send:async(_host,req)=>linked.request(req)}),
-    forward:async(host,req)=>{assert.equal(host,'mac');wire.push(req);return linked.request(req);},
+  box=new Engine({config:{...common,host:'box',linkedVia:'local'},rulesFile,stateFile:path.join(dir,'box.json'),
+    wa:proxy({host:'local',directory:dir,send:async(_host,req)=>linked.request(req)}),
+    forward:async(host,req)=>{assert.equal(host,'local');wire.push(req);return linked.request(req);},
     ask:{deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}}});
   const m=require('../engine/lib/normalize.cjs').normalize({key:{id:'question',remoteJid:'group@g.us',participant:'friend@lid'},message:{extendedTextMessage:{text:'hi',contextInfo:{mentionedJid:['bot@lid']}}}},['bot@lid']);
   await linked.receive(m);assert.equal(asks.length,1);
@@ -80,7 +80,7 @@ test('signed linked/unlinked forwarding preserves mentions, draft approval, medi
   await linked.receive({id:'approval',chat:'owner@lid',senders:['owner@lid'],text:'send '+draft.draftId});
   assert.equal(sends[1].chat,'group@g.us');assert.equal(sends[1].options.quoted.key.id,'question');
   const signed=wire.find(r=>r.cmd==='relay-event');
-  const victim=signed.envelope.payload.to==='mac'?linked:box;
+  const victim=signed.envelope.payload.to==='local'?linked:box;
   await assert.rejects(victim.request(signed),{code:'RELAY_REPLAY'});
   const forged=structuredClone(signed);forged.envelope.payload.id='new-id';forged.envelope.payload.data.text='forged';
   await assert.rejects(victim.request(forged),{code:'UNTRUSTED_RELAY'});
@@ -88,21 +88,21 @@ test('signed linked/unlinked forwarding preserves mentions, draft approval, medi
 test('confirmed rule changes replicate with prepare/commit and block unsafe stale routing',async t=>{
   const dir=temp(t),bundle={version:1,rules:[]},engines={},sends=[];
   const network=async(host,req)=>engines[host].request(req);
-  for(const host of ['mac','box']){
+  for(const host of ['local','box']){
     const rulesFile=path.join(dir,host+'-rules.json');write(rulesFile,bundle);
-    engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: '},
+    engines[host]=new Engine({config:{host,homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: '},
       rulesFile,stateFile:path.join(dir,host+'-state.json'),forward:network,ask:{},wa:{messageId:require('./native-id.cjs').nativeId,send:async(chat,text,options)=>{sends.push({host,chat,text});return {key:{id:options.id}};}}});
   }
   const next={version:1,rules:[{chat:'project@g.us',label:'Project',private:true,target:{kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'box',cwd:'/project'},triggers:{every:true}}]};
-  const proposed=await engines.mac.request({cmd:'rules-set',bundle:next});
+  const proposed=await engines.local.request({cmd:'rules-set',bundle:next});
   assert.deepEqual(engines.box.rules(),bundle);
-  await engines.mac.receive({id:'approve-rules',chat:'owner@lid',senders:['owner@lid'],text:'confirm '+proposed.proposalId});
-  assert.deepEqual(engines.box.rules(),next);assert.deepEqual(engines.mac.rules(),next);
+  await engines.local.receive({id:'approve-rules',chat:'owner@lid',senders:['owner@lid'],text:'confirm '+proposed.proposalId});
+  assert.deepEqual(engines.box.rules(),next);assert.deepEqual(engines.local.rules(),next);
   assert.ok(sends.every(s=>s.chat==='owner@lid'));
-  const again=await engines.mac.request({cmd:'rules-set',bundle:{version:1,rules:[]}});
+  const again=await engines.local.request({cmd:'rules-set',bundle:{version:1,rules:[]}});
   write(engines.box.rulesFile,{version:1,rules:[{...next.rules[0],label:'Concurrent edit'}]});
-  await assert.rejects(engines.mac.receive({id:'conflict',chat:'owner@lid',senders:['owner@lid'],text:'confirm '+again.proposalId}),{code:'RULE_CONFLICT'});
-  assert.deepEqual(engines.mac.rules(),next);
+  await assert.rejects(engines.local.receive({id:'conflict',chat:'owner@lid',senders:['owner@lid'],text:'confirm '+again.proposalId}),{code:'RULE_CONFLICT'});
+  assert.deepEqual(engines.local.rules(),next);
 });
 test('SSH intake failures are held until genuine owner resend and the peer dedupes input',async t=>{
   const dir=temp(t),engines={},sent=[],asks=[];
@@ -110,57 +110,57 @@ test('SSH intake failures are held until genuine owner resend and the peer dedup
   const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'jobs@g.us',label:'Jobs',target,answerMode:'answer',allow:['friend@lid'],triggers:{every:true}}]});
   let offline=true;
   const network=async(host,req)=>{if(host==='box'&&offline)throw Object.assign(new Error('SSH offline'),{notDelivered:true});return engines[host].request(req);};
-  for(const host of ['mac','box'])engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: ',...(host==='mac'?{proxyReceivers:['box']}:{linkedVia:'mac'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+  for(const host of ['local','box'])engines[host]=new Engine({config:{host,homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: ',...(host==='local'?{proxyReceivers:['box']}:{linkedVia:'local'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
     wa:{messageId:require('./native-id.cjs').nativeId,send:async(chat,text,options)=>{sent.push({chat,text});return {key:{id:options.id}};}},ask:{deliver:async()=>{asks.push('delivered');return {status:'delivered'};}}});
   const m={id:'forward-me',chat:'jobs@g.us',senders:['friend@lid'],text:'hi'};
-  await assert.rejects(engines.mac.receive(m),/offline/);assert.equal(engines.mac.retryQueue.count(),0);assert.equal(sent[0].chat,'owner@lid');
-  offline=false;await engines.mac.retry();assert.equal(asks.length,0);
-  const held=Object.values(engines.mac.state.failures)[0];await engines.mac.receive({id:'resend',chat:'owner@lid',senders:['owner@lid'],text:'resend '+held.id});assert.equal(asks.length,1);
-  assert.equal((await engines.mac.receive(m)).duplicate,true);assert.equal(asks.length,1);
+  await assert.rejects(engines.local.receive(m),/offline/);assert.equal(engines.local.retryQueue.count(),0);assert.equal(sent[0].chat,'owner@lid');
+  offline=false;await engines.local.retry();assert.equal(asks.length,0);
+  const held=Object.values(engines.local.state.failures)[0];await engines.local.receive({id:'resend',chat:'owner@lid',senders:['owner@lid'],text:'resend '+held.id});assert.equal(asks.length,1);
+  assert.equal((await engines.local.receive(m)).duplicate,true);assert.equal(asks.length,1);
 });
 test('a lost rule-commit acknowledgement cannot cause rollback of an already committed peer',async t=>{
   const dir=temp(t),engines={},bundle={version:1,rules:[]};let loseAck=true;
   const network=async(host,req)=>{const result=await engines[host].request(req);if(loseAck&&req.envelope?.payload.kind==='rules-commit'){loseAck=false;throw new Error('lost commit acknowledgement');}return result;};
-  for(const host of ['mac','box']){
+  for(const host of ['local','box']){
     const rulesFile=path.join(dir,host+'rules.json');write(rulesFile,bundle);
-    engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,ask:{},wa:{messageId:require('./native-id.cjs').nativeId,send:async(_c,_t,o)=>({key:{id:o.id}})}});
+    engines[host]=new Engine({config:{host,homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,ask:{},wa:{messageId:require('./native-id.cjs').nativeId,send:async(_c,_t,o)=>({key:{id:o.id}})}});
   }
-  const next={version:1,rules:[{chat:'project@g.us',private:true,target:{kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'mac',cwd:'/project'},triggers:{every:true}}]};
-  const proposal=await engines.mac.request({cmd:'rules-set',bundle:next});
-  const own=(id,text)=>engines.mac.receive({id,chat:'owner@lid',senders:['owner@lid'],text});
+  const next={version:1,rules:[{chat:'project@g.us',private:true,target:{kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'local',cwd:'/project'},triggers:{every:true}}]};
+  const proposal=await engines.local.request({cmd:'rules-set',bundle:next});
+  const own=(id,text)=>engines.local.receive({id,chat:'owner@lid',senders:['owner@lid'],text});
   const approved=await own('confirm1','confirm '+proposal.proposalId);assert.deepEqual(approved.pending,['box']);
-  assert.deepEqual(engines.box.rules(),next);assert.deepEqual(engines.mac.rules(),next);
+  assert.deepEqual(engines.box.rules(),next);assert.deepEqual(engines.local.rules(),next);
   await assert.rejects(own('discard','discard '+proposal.proposalId),{code:'DRAFT_REQUIRED'});
-  await engines.mac.retry();assert.deepEqual(engines.mac.state.proposals[proposal.proposalId].pending,[]);assert.deepEqual(engines.mac.rules(),next);assert.equal(engines.mac.state.prepared,undefined);
+  await engines.local.retry();assert.deepEqual(engines.local.state.proposals[proposal.proposalId].pending,[]);assert.deepEqual(engines.local.rules(),next);assert.equal(engines.local.state.prepared,undefined);
 });
 test('configured linkedVia sends enter the local owning engine rather than bypassing it over SSH',async t=>{
   const dir=temp(t),runtime=path.join(dir,'runtime'),shim=path.join(dir,'shim');fs.cpSync(path.resolve(__dirname,'..'),runtime,{recursive:true});fs.mkdirSync(shim);
   const marker=path.join(dir,'ssh-called');fs.writeFileSync(path.join(shim,'ssh'),'#!/bin/sh\ntouch '+JSON.stringify(marker)+'\nexit 78\n',{mode:0o700});
-  write(path.join(dir,'config.json'),{host:'box',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',linkedVia:'mac'});
+  write(path.join(dir,'config.json'),{host:'box',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',linkedVia:'local'});
   let got;const socket=path.join(dir,'engine.sock'),server=net.createServer(c=>c.once('data',data=>{got=JSON.parse(data);c.end('{"ok":true,"id":"fake"}\n');}));await new Promise(r=>server.listen(require('../engine/lib/socket.cjs').address(socket),r));t.after(()=>server.close());
   const env={...process.env,TEXT_HOME:dir,PATH:shim+':'+process.env.PATH};delete env.TEXT_ACCOUNT;
   const result=await promisify(execFile)(process.execPath,[path.join(runtime,'scripts/text.cjs'),'send','me','local first','--plain','--as','worker','--uuid','11111111-1111-4111-8111-111111111111','--agent','claude'],{env});
   assert.equal(JSON.parse(result.stdout).ok,true);assert.equal(got.cmd,'send');assert.equal(got.message,'local first');assert.equal(fs.existsSync(marker),false);
 });
 test('proxy keeps the linked transport positive non-delivery signal',async()=>{
-  const p=proxy({host:'mac',directory:'/unused',send:async()=>({ok:false,code:'WA_RECONNECTING',notDelivered:true,error:'Not submitted'})});
+  const p=proxy({host:'local',directory:'/unused',send:async()=>({ok:false,code:'WA_RECONNECTING',notDelivered:true,error:'Not submitted'})});
   await assert.rejects(p.resolve('me'),e=>e.code==='WA_RECONNECTING'&&e.notDelivered===true&&require('../engine/lib/failure.cjs').transient(e));
 });
 test('a peer-held agent failure has one owner and genuine resend reaches that owner',async t=>{
   const dir=temp(t),engines={},sends=[],rulesFile=path.join(dir,'rules.json'),target={kind:'live',agent:'codex',host:'box',id:'11111111-1111-4111-8111-111111111111'};
   write(rulesFile,{version:1,rules:[{chat:'jobs@g.us',target,answerMode:'answer',allow:['friend@lid'],triggers:{every:true}}]});
-  const common={homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',machines:['mac','box']};
+  const common={homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',machines:['local','box']};
   const forward=async(host,req)=>{try{return await engines[host].request(req);}catch(e){return {ok:false,code:e.code,error:e.message,held:e.held,failureId:e.failureId,notDelivered:e.notDelivered};}};
-  engines.mac=new Engine({config:{...common,host:'mac',proxyReceivers:['box']},rulesFile,stateFile:path.join(dir,'mac.json'),forward,ask:{},wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true,linked:true}),send:async(chat,text)=>sends.push({chat,text})}});
-  let fail=true,calls=0;const prompts=[];engines.box=new Engine({config:{...common,host:'box',linkedVia:'mac'},rulesFile,stateFile:path.join(dir,'box.json'),forward,wa:proxy({host:'mac',directory:dir,send:forward}),ask:{deliver:async(_target,prompt)=>{calls++;prompts.push(prompt);if(fail)throw Object.assign(new Error('unreachable'),{notDelivered:true});return {status:'delivered'};}}});
-  await assert.rejects(engines.mac.receive({id:'original',chat:'jobs@g.us',senders:['friend@lid'],text:'question'}));
-  assert.equal(Object.keys(engines.mac.state.failures).length,0);const held=Object.values(engines.box.state.failures);assert.equal(held.length,1);assert.ok(sends.every(s=>s.chat==='owner@lid'));
-  fail=false;await engines.mac.receive({id:'owner-resend',chat:'owner@lid',senders:['owner@lid'],text:'resend '+held[0].id});assert.equal(calls,2);assert.equal(engines.box.state.failures[held[0].id].status,'sent');
-  engines.mac.wa.download=async()=>{throw new Error('fetch failed');};
-  await assert.rejects(engines.mac.receive({id:'voice',chat:'jobs@g.us',senders:['friend@lid'],text:'voice question',media:{kind:'voice note',extension:'ogg'}}),{code:'MEDIA_INTAKE_FAILED'});
-  const mediaHold=Object.values(engines.mac.state.failures)[0];assert.equal(calls,2);assert.equal(mediaHold.acceptance,'not-delivered');
-  const mediaFile=path.join(dir,'source.ogg');fs.writeFileSync(mediaFile,'voice bytes');engines.mac.wa.download=async()=>mediaFile;
-  await engines.mac.receive({id:'resend-voice',chat:'owner@lid',senders:['owner@lid'],text:'resend '+mediaHold.id});assert.equal(calls,3);assert.match(prompts.at(-1),/Transcribe locally/);assert.equal(engines.mac.state.failures[mediaHold.id].status,'sent');
+  engines.local=new Engine({config:{...common,host:'local',proxyReceivers:['box']},rulesFile,stateFile:path.join(dir,'local.json'),forward,ask:{},wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true,linked:true}),send:async(chat,text)=>sends.push({chat,text})}});
+  let fail=true,calls=0;const prompts=[];engines.box=new Engine({config:{...common,host:'box',linkedVia:'local'},rulesFile,stateFile:path.join(dir,'box.json'),forward,wa:proxy({host:'local',directory:dir,send:forward}),ask:{deliver:async(_target,prompt)=>{calls++;prompts.push(prompt);if(fail)throw Object.assign(new Error('unreachable'),{notDelivered:true});return {status:'delivered'};}}});
+  await assert.rejects(engines.local.receive({id:'original',chat:'jobs@g.us',senders:['friend@lid'],text:'question'}));
+  assert.equal(Object.keys(engines.local.state.failures).length,0);const held=Object.values(engines.box.state.failures);assert.equal(held.length,1);assert.ok(sends.every(s=>s.chat==='owner@lid'));
+  fail=false;await engines.local.receive({id:'owner-resend',chat:'owner@lid',senders:['owner@lid'],text:'resend '+held[0].id});assert.equal(calls,2);assert.equal(engines.box.state.failures[held[0].id].status,'sent');
+  engines.local.wa.download=async()=>{throw new Error('fetch failed');};
+  await assert.rejects(engines.local.receive({id:'voice',chat:'jobs@g.us',senders:['friend@lid'],text:'voice question',media:{kind:'voice note',extension:'ogg'}}),{code:'MEDIA_INTAKE_FAILED'});
+  const mediaHold=Object.values(engines.local.state.failures)[0];assert.equal(calls,2);assert.equal(mediaHold.acceptance,'not-delivered');
+  const mediaFile=path.join(dir,'source.ogg');fs.writeFileSync(mediaFile,'voice bytes');engines.local.wa.download=async()=>mediaFile;
+  await engines.local.receive({id:'resend-voice',chat:'owner@lid',senders:['owner@lid'],text:'resend '+mediaHold.id});assert.equal(calls,3);assert.match(prompts.at(-1),/Transcribe locally/);assert.equal(engines.local.state.failures[mediaHold.id].status,'sent');
 });
 test('JSON entrance requires cmd and preserves the documented inspection receipt',async t=>{
   const dir=temp(t),socket=path.join(dir,'engine.sock');let calls=0,actual;
@@ -194,9 +194,9 @@ test('the CLI leaves a file over 24 MB on disk, and only the engine on this mach
 });
 test('secondary-account proxy discovery and publication use one bound SSH entrance',async()=>{
   const calls=[],bound=require('../engine/lib/client.cjs').forAccount('us',async(host,payload)=>{calls.push({host,payload});return {ok:true,chat:'owner@lid',id:'message-id',ready:true,linked:true};});
-  const p=proxy({host:'mac',directory:'/unused',send:bound});await p.resolve('me');await p.status();await p.messageId();await bound('mac',{cmd:'relay-event',envelope:{signed:'fake'}});
-  assert.equal(calls.length,4);assert.ok(calls.every(c=>c.host==='mac'&&c.payload.account==='us'));assert.deepEqual(calls[3].payload.envelope,{signed:'fake'});
-  assert.throws(()=>bound('mac',{cmd:'ping',account:'main'}),{code:'ACCOUNT_CONFLICT'});assert.equal(calls.length,4);
+  const p=proxy({host:'local',directory:'/unused',send:bound});await p.resolve('me');await p.status();await p.messageId();await bound('local',{cmd:'relay-event',envelope:{signed:'fake'}});
+  assert.equal(calls.length,4);assert.ok(calls.every(c=>c.host==='local'&&c.payload.account==='us'));assert.deepEqual(calls[3].payload.envelope,{signed:'fake'});
+  assert.throws(()=>bound('local',{cmd:'ping',account:'main'}),{code:'ACCOUNT_CONFLICT'});assert.equal(calls.length,4);
 });
 test('SSH preserves a held JSON receipt even when the remote CLI exits 1',async()=>{
   const expected={ok:false,code:'ASK_FAILED',held:true,failureId:'peer-held',error:'unreachable'};
@@ -227,7 +227,7 @@ test('with two numbers, the CLI leaves the choice of number to the engine and re
 });
 test('SSH that never reached the other machine counts as not delivered and is retried by itself',async()=>{
   const {transient}=require('../engine/lib/failure.cjs');
-  const execute=()=>{const c=new EventEmitter();c.stdout=new PassThrough();c.stderr=new PassThrough();c.stdin=new PassThrough();c.stdin.on('finish',()=>{c.stderr.write('ssh: connect to host mac port 22: Connection timed out\r\n');c.emit('close',255);});return c;};
+  const execute=()=>{const c=new EventEmitter();c.stdout=new PassThrough();c.stderr=new PassThrough();c.stdin=new PassThrough();c.stdin.on('finish',()=>{c.stderr.write('ssh: connect to host local port 22: Connection timed out\r\n');c.emit('close',255);});return c;};
   await assert.rejects(remote('box',{cmd:'send'},execute),e=>e.code==='SSH_UNREACHABLE'&&e.notDelivered===true&&transient(e));
   const refused=()=>{const c=new EventEmitter();c.stdout=new PassThrough();c.stderr=new PassThrough();c.stdin=new PassThrough();c.stdin.on('finish',()=>{c.stderr.write('remote engine crashed');c.emit('close',1);});return c;};
   await assert.rejects(remote('box',{cmd:'send'},refused),e=>e.code==='SSH_FAILED'&&!transient(e));
@@ -241,7 +241,7 @@ test('a linked machine retries a relayed message whose receipt was lost, and the
     if(mode==='never-arrived'){mode='ok';throw Object.assign(new Error('SSH returned no acceptance receipt'),{code:'SSH_ACCEPTANCE_UNKNOWN'});}
     return engines[host].request(req);
   };
-  for(const host of ['mac','box'])engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: ',...(host==='mac'?{proxyReceivers:['box']}:{linkedVia:'mac'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+  for(const host of ['local','box'])engines[host]=new Engine({config:{host,homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: ',...(host==='local'?{proxyReceivers:['box']}:{linkedVia:'local'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
     wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c,send:async(chat,text,options)=>{sent.push(options.id);return {key:{id:options.id}};}},ask:{deliver:async()=>({status:'delivered'})}});
   const target={kind:'live',agent:'claude',id:'11111111-1111-4111-8111-111111111111',host:'box'};
   await engines.box.request({cmd:'send',chat:'owner@lid',message:'one',target}).catch(()=>{});
@@ -253,23 +253,23 @@ test('a linked machine retries a relayed message whose receipt was lost, and the
 });
 test('a linked engine forwards respond for a delivery it does not hold to the machine it is linked through', async t => {
   const dir=temp(t),rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[]});
-  const common={homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: '};
+  const common={homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: '};
   const wire=[];
-  const box=new Engine({config:{...common,host:'box',linkedVia:'mac'},rulesFile,stateFile:path.join(dir,'box.json'),
-    wa:proxy({host:'mac',directory:dir,send:async()=>({ok:true})}),
-    forward:async(host,req)=>{wire.push({host,req});return {ok:true,id:'answered-on-mac'};},
+  const box=new Engine({config:{...common,host:'box',linkedVia:'local'},rulesFile,stateFile:path.join(dir,'box.json'),
+    wa:proxy({host:'local',directory:dir,send:async()=>({ok:true})}),
+    forward:async(host,req)=>{wire.push({host,req});return {ok:true,id:'answered-on-local'};},
     ask:{deliver:async()=>({status:'delivered'})}});
   // A delivery the Mac engine made for a session that now runs on box: box never saw it.
   const writtenAt=Date.now()-480000;
-  assert.deepEqual(await box.request({cmd:'respond',deliveryId:'made-on-mac',message:'answer',writtenAt}),{ok:true,id:'answered-on-mac'});
-  assert.deepEqual(wire[0],{host:'mac',req:{cmd:'respond',deliveryId:'made-on-mac',message:'answer',writtenAt}});
+  assert.deepEqual(await box.request({cmd:'respond',deliveryId:'made-on-local',message:'answer',writtenAt}),{ok:true,id:'answered-on-local'});
+  assert.deepEqual(wire[0],{host:'local',req:{cmd:'respond',deliveryId:'made-on-local',message:'answer',writtenAt}});
   const file=path.join(dir,'shot.png');fs.writeFileSync(file,'png-bytes');
-  await box.request({cmd:'respond',deliveryId:'made-on-mac',message:'with file',media:{kind:'image',source:file}});
+  await box.request({cmd:'respond',deliveryId:'made-on-local',message:'with file',media:{kind:'image',source:file}});
   assert.equal(wire[1].req.media.data,Buffer.from('png-bytes').toString('base64'));
-  assert.deepEqual(await box.request({cmd:'respond-none',deliveryId:'made-on-mac',reason:'nothing to answer here'}),{ok:true,id:'answered-on-mac'});
+  assert.deepEqual(await box.request({cmd:'respond-none',deliveryId:'made-on-local',reason:'nothing to answer here'}),{ok:true,id:'answered-on-local'});
   assert.equal(wire[2].req.cmd,'respond-none');
   // Its own deliveries are still answered here, and an unknown one stays unknown on an unlinked engine.
-  const alone=new Engine({config:{...common,host:'mac'},rulesFile,stateFile:path.join(dir,'mac.json'),wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async()=>({key:{id:'x'}})},forward:async()=>assert.fail('home has no link'),ask:{deliver:async()=>({status:'delivered'})}});
+  const alone=new Engine({config:{...common,host:'local'},rulesFile,stateFile:path.join(dir,'local.json'),wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async()=>({key:{id:'x'}})},forward:async()=>assert.fail('home has no link'),ask:{deliver:async()=>({status:'delivered'})}});
   await assert.rejects(alone.request({cmd:'respond',deliveryId:'nobody',message:'x'}),{code:'UNKNOWN_DELIVERY'});
 });
 test('a message nothing should wake is passed on quietly: the peer\'s "no match" is not a failure',async t=>{
@@ -277,10 +277,10 @@ test('a message nothing should wake is passed on quietly: the peer\'s "no match"
   const target={kind:'live',agent:'claude',id:'11111111-1111-4111-8111-111111111111',host:'box'};
   const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'group@g.us',label:'Group',target,answerMode:'answer',allow:['friend@lid'],triggers:{keywords:['@ai']}}]});
   const network=async(host,req)=>engines[host].request(req);
-  for(const host of ['mac','box'])engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],machines:['mac','box'],aiPrefix:'AI: ',...(host==='mac'?{proxyReceivers:['box']}:{linkedVia:'mac'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+  for(const host of ['local','box'])engines[host]=new Engine({config:{host,homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: ',...(host==='local'?{proxyReceivers:['box']}:{linkedVia:'local'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
     wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c,send:async(chat,text,options)=>{sent.push({chat,text});return {key:{id:options.id}};}},ask:{deliver:async()=>({status:'delivered'})}});
-  await engines.mac.receive({id:'plain-1',chat:'group@g.us',senders:['owner@lid'],text:'just a link, no wake word'});
-  assert.equal(Object.values(engines.mac.state.failures).length,0,'nothing held');
+  await engines.local.receive({id:'plain-1',chat:'group@g.us',senders:['owner@lid'],text:'just a link, no wake word'});
+  assert.equal(Object.values(engines.local.state.failures).length,0,'nothing held');
   assert.equal(sent.length,0,'no error posted');
 });
 test('a held-message report reaches the fixing agent on a machine linked to the home',async t=>{
@@ -288,8 +288,8 @@ test('a held-message report reaches the fixing agent on a machine linked to the 
   const target={kind:'live',agent:'claude',id:'11111111-1111-4111-8111-111111111111',host:'box'};
   const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'notice@g.us',label:'Notices',private:true,target,triggers:{ownerEvery:true}}]});
   const network=async(host,req)=>engines[host].request(req);
-  for(const host of ['mac','box'])engines[host]=new Engine({config:{host,homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],noticeChat:'notice@g.us',machines:['mac','box'],aiPrefix:'AI: ',...(host==='mac'?{proxyReceivers:['box']}:{linkedVia:'mac'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+  for(const host of ['local','box'])engines[host]=new Engine({config:{host,homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],noticeChat:'notice@g.us',machines:['local','box'],aiPrefix:'AI: ',...(host==='local'?{proxyReceivers:['box']}:{linkedVia:'local'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
     wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c,send:async(chat,text,options)=>({key:{id:options.id}})},ask:{deliver:async(t2,prompt)=>{asked.push(prompt);return {status:'delivered'};}}});
-  await engines.mac.reportFailure({host:'mac',code:'SSH_UNREACHABLE',id:'f-1',reason:'link down'});
+  await engines.local.reportFailure({host:'local',code:'SSH_UNREACHABLE',id:'f-1',reason:'link down'});
   assert.equal(asked.length,1);assert.match(asked[0],/Failure id: f-1/);
 });

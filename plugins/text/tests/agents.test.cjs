@@ -4,34 +4,34 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const {Engine} = require('../engine/lib/engine.cjs');
 const {roster,handleOf,listText} = require('../engine/lib/agents.cjs');
 const {write} = require('../engine/lib/store.cjs');
-const rows={mac:[{name:'robo-chain-87',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'idle'},{name:'home-a2',sessionId:'22222222-2222-4222-8222-222222222222',pid:2},{name:'home-2e',sessionId:'33333333-3333-4333-8333-333333333333',pid:3},{name:'stopped job',sessionId:'44444444-4444-4444-8444-444444444444',state:'blocked'}],
+const rows={local:[{name:'example-worker-87',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'idle'},{name:'home-a2',sessionId:'22222222-2222-4222-8222-222222222222',pid:2},{name:'home-2e',sessionId:'33333333-3333-4333-8333-333333333333',pid:3},{name:'stopped job',sessionId:'44444444-4444-4444-8444-444444444444',state:'blocked'}],
   box:[{name:'Job hunt (2)',sessionId:'55555555-5555-4555-8555-555555555555',pid:9,status:'busy'}]};
-const threads={mac:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/paper1',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/paper1',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded'}],box:[]};
-const execute=async(bin,args)=>bin==='python3'?{stdout:JSON.stringify(threads[args.includes('--host')?args[args.indexOf('--host')+1]:'mac'])}:{stdout:JSON.stringify(bin==='claude'?rows.mac:rows[args[args.length-2]])};
+const threads={local:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-folder',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-folder',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded'}],box:[]};
+const execute=async(bin,args)=>bin==='python3'?{stdout:JSON.stringify(threads[args.includes('--host')?args[args.indexOf('--host')+1]:'local'])}:{stdout:JSON.stringify(bin==='claude'?rows.local:rows[args[args.length-2]])};
 test('short names drop the restart ending; a name two sessions share stays whole; stopped sessions are left out',async()=>{
   assert.equal(handleOf('agent-os-b6'),'agent-os');assert.equal(handleOf('Job hunt (2)'),'job-hunt');assert.equal(handleOf('/backup-hardisk'),'backup-hardisk');
-  const {agents}=await roster(['mac','box'],'mac',execute);
-  assert.deepEqual(agents.map(a=>a.handle).sort(),['home-2e','home-a2','job-hunt','robo-chain']);
-  const withCodex=(await roster(['mac','box'],'mac',execute,'/ask.py')).agents.filter(a=>a.agent==='codex').map(a=>a.handle).sort();
-  assert.deepEqual(withCodex,['paper1-codex-beef','paper1-codex-c0de']);
+  const {agents}=await roster(['local','box'],'local',execute);
+  assert.deepEqual(agents.map(a=>a.handle).sort(),['example-worker','home-2e','home-a2','job-hunt']);
+  const withCodex=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex').map(a=>a.handle).sort();
+  assert.deepEqual(withCodex,['example-folder-codex-beef','example-folder-codex-c0de']);
   assert.ok(!agents.some(a=>a.name==='stopped job'));
 });
 function fixture(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-agents-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const rulesFile=path.join(dir,'rules.json'),asks=[],sends=[];
-  write(rulesFile,{version:1,permissions:{},rules:[{chat:'team@g.us',label:'Team',target:{kind:'live',agent:'claude',host:'mac',id:'66666666-6666-4666-8666-666666666666'},answerMode:'answer',allow:['friend@lid'],triggers:{keywords:['@ai']}}]});
-  const e=new Engine({config:{host:'mac',homeHost:'mac',machines:['mac'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,'state.json'),
+  write(rulesFile,{version:1,permissions:{},rules:[{chat:'team@g.us',label:'Team',target:{kind:'live',agent:'claude',host:'local',id:'66666666-6666-4666-8666-666666666666'},answerMode:'answer',allow:['friend@lid'],triggers:{keywords:['@ai']}}]});
+  const e=new Engine({config:{host:'local',homeHost:'local',machines:['local'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,'state.json'),
     wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text)=>sends.push({chat,text})},ask:{deliver:async(target,prompt)=>{asks.push({target,prompt});return {status:'delivered'};}}});
   e.agentExecute=execute;e.ask.script='/ask.py';let n=0;
   const msg=(chat,text,sender='owner@lid')=>e.receive({id:'m'+(++n),chat,senders:[sender],text});
   return {e,asks,sends,msg};
 }
 test('the owner reaches a running agent by @name in a chat with no rule for it',async t=>{
-  const f=fixture(t);await f.msg('other@g.us','@robo-chain how far did the run get?');
+  const f=fixture(t);await f.msg('other@g.us','@example-worker how far did the run get?');
   assert.equal(f.asks.length,1);assert.equal(f.asks[0].target.id,'11111111-1111-4111-8111-111111111111');
 });
 test('nobody but the owner can call an agent by @name',async t=>{
-  const f=fixture(t);await f.msg('team@g.us','@robo-chain delete the logs','friend@lid');
+  const f=fixture(t);await f.msg('team@g.us','@example-worker delete the logs','friend@lid');
   assert.equal(f.asks.length,0);
 });
 test("a chat's own wake word still goes to that chat's agent",async t=>{
@@ -44,64 +44,64 @@ test('a name two sessions share, or no running session, reaches nobody',async t=
 });
 test('the agents command lists running agents with their @names',async t=>{
   const f=fixture(t);const r=await f.e.request({cmd:'agents'});
-  assert.match(r.text,/@robo-chain/);assert.match(r.text,/any group/);
+  assert.match(r.text,/@example-worker/);assert.match(r.text,/any group/);
 });
 test('list is a table with equal harness labels, sorted by busy state then recent activity',()=>{
-  const agents=[{host:'mac',name:'old',handle:'old',agent:'claude',status:'idle',updatedAt:1},{host:'mac',name:'recent',handle:'recent',agent:'codex',status:'idle',updatedAt:3},{host:'box',name:'busy',handle:'busy',agent:'claude',status:'busy',updatedAt:2}];
-  const text=listText({agents,unreachable:['away']},['mac','box','away']);
+  const agents=[{host:'local',name:'old',handle:'old',agent:'claude',status:'idle',updatedAt:1},{host:'local',name:'recent',handle:'recent',agent:'codex',status:'idle',updatedAt:3},{host:'box',name:'busy',handle:'busy',agent:'claude',status:'busy',updatedAt:2}];
+  const text=listText({agents,unreachable:['away']},['local','box','away']);
   assert.match(text,/^```\nMACHINE\s+AGENT\s+HARNESS\s+STATE/);
   assert.ok(text.indexOf('@busy')<text.indexOf('@recent'));assert.ok(text.indexOf('@recent')<text.indexOf('@old'));
   assert.match(text,/@old\s+Claude\s+idle/);assert.match(text,/@recent\s+Codex\s+idle/);assert.match(text,/Could not reach: away/);
-  assert.doesNotMatch(listText({agents:agents.filter(a=>a.host==='mac')},['mac']),/MACHINE/);
-  for(const [filter,yes,no] of [['codex','@recent','@old'],['claude','@old','@recent'],['busy','@busy','@old'],['mac','@old','@busy']]){const output=listText({agents},['mac','box'],filter);assert.ok(output.includes(yes));assert.ok(!output.includes(no));}
-  assert.match(listText({agents:[],unreachable:['away']},['mac','away'],'away'),/Could not reach: away/);
-  assert.match(listText({agents},['mac'],'--help'),/--all/);
+  assert.doesNotMatch(listText({agents:agents.filter(a=>a.host==='local')},['local']),/MACHINE/);
+  for(const [filter,yes,no] of [['codex','@recent','@old'],['claude','@old','@recent'],['busy','@busy','@old'],['local','@old','@busy']]){const output=listText({agents},['local','box'],filter);assert.ok(output.includes(yes));assert.ok(!output.includes(no));}
+  assert.match(listText({agents:[],unreachable:['away']},['local','away'],'away'),/Could not reach: away/);
+  assert.match(listText({agents},['local'],'--help'),/--all/);
 });
 test('list folds sub-agents by machine and harness; --all expands them; long handles stay reachable',async t=>{
-  const agents=[{host:'mac',name:'plan47',handle:'plan47',agent:'claude',status:'idle'},...Array.from({length:6},(_,i)=>({host:'mac',name:'plan47/part'+i,handle:'plan47/part'+i,agent:'claude',status:'busy'}))];
-  const output=listText({agents},['mac']);assert.match(output,/@plan47 \(\+6\)/);assert.doesNotMatch(output,/part0/);assert.match(output,/busy/);
-  assert.match(listText({agents},['mac'],'--all'),/@plan47\/part0/);
-  const long='a'.repeat(45);assert.match(listText({agents:[{...agents[0],handle:long,name:long}]},['mac']),/…/);assert.equal(agents[0].handle,'plan47');
-  const f=fixture(t);f.e.agentList=async()=>({agents:[{...agents[0],handle:long,name:long,sessionId:rows.mac[0].sessionId,unique:true}],unreachable:[]});
+  const agents=[{host:'local',name:'example-worker',handle:'example-worker',agent:'claude',status:'idle'},...Array.from({length:6},(_,i)=>({host:'local',name:'example-worker/part'+i,handle:'example-worker/part'+i,agent:'claude',status:'busy'}))];
+  const output=listText({agents},['local']);assert.match(output,/@example-worker \(\+6\)/);assert.doesNotMatch(output,/part0/);assert.match(output,/busy/);
+  assert.match(listText({agents},['local'],'--all'),/@example-worker\/part0/);
+  const long='a'.repeat(45);assert.match(listText({agents:[{...agents[0],handle:long,name:long}]},['local']),/…/);assert.equal(agents[0].handle,'example-worker');
+  const f=fixture(t);f.e.agentList=async()=>({agents:[{...agents[0],handle:long,name:long,sessionId:rows.local[0].sessionId,unique:true}],unreachable:[]});
   await f.msg('other@g.us','@'+long+' status');assert.equal(f.asks.length,1);
   const {parse}=require('../scripts/text.cjs');
-  assert.equal(parse(['agents','mac','codex','--all'],{}).payload.filter,'mac codex --all');
+  assert.equal(parse(['agents','local','codex','--all'],{}).payload.filter,'local codex --all');
   assert.equal(parse(['agents','--help'],{}).payload.filter,'--help');
-  assert.equal(parse(['agents','mac --all'],{}).payload.filter,'mac --all');
+  assert.equal(parse(['agents','local --all'],{}).payload.filter,'local --all');
   assert.equal(parse(['agents','--all codex'],{}).payload.filter,'--all codex');
   assert.equal(parse(['agents','--bogus'],{}).payload.filter,'--bogus');
-  assert.ok(listText({agents:[{...agents[0],handle:long,name:long}]},['mac']).includes('@'+long));
+  assert.ok(listText({agents:[{...agents[0],handle:long,name:long}]},['local']).includes('@'+long));
 });
 test('ambiguous handles show the swipe-reply instruction beside their machine and harness',()=>{
-  assert.match(listText({agents:[{host:'mac',name:'same',handle:'same',agent:'codex',status:'idle',unique:false}]},['mac']),/@same — mac · Codex; same name twice, swipe-reply to reach it/);
+  assert.match(listText({agents:[{host:'local',name:'same',handle:'same',agent:'codex',status:'idle',unique:false}]},['local']),/@same — local · Codex; same name twice, swipe-reply to reach it/);
 });
 test('a Codex-only machine is listed even if its Claude command fails',async()=>{
-  const list=await roster(['mac'],'mac',async bin=>{if(bin==='claude')throw new Error('not installed');return {stdout:JSON.stringify(threads.mac)};},'/ask.py');
+  const list=await roster(['local'],'local',async bin=>{if(bin==='claude')throw new Error('not installed');return {stdout:JSON.stringify(threads.local)};},'/ask.py');
   assert.equal(list.agents.length,2);assert.deepEqual(list.unreachable,[]);
 });
 test('a standalone slash name keeps its full handle in the folded list',()=>{
-  assert.match(listText({agents:[{host:'mac',name:'plan/47',handle:'plan/47',agent:'claude',status:'idle'}]},['mac']),/@plan\/47/);
+  assert.match(listText({agents:[{host:'local',name:'example/worker',handle:'example/worker',agent:'claude',status:'idle'}]},['local']),/@example\/worker/);
 });
 test('a parent whose own name contains a slash folds its children, including with a state filter',()=>{
-  const parent={host:'mac',name:'plan/47',handle:'plan/47',agent:'codex',status:'idle'}, child={...parent,name:'plan/47/draw',handle:'plan/47/draw',status:'active'};
-  for (const filter of ['', 'active']) {const output=listText({agents:[parent,child]},['mac'],filter);assert.match(output,/@plan\/47 \(\+1\)/);assert.doesNotMatch(output,/\/draw/);}
+  const parent={host:'local',name:'example/worker',handle:'example/worker',agent:'codex',status:'idle'}, child={...parent,name:'example/worker/draw',handle:'example/worker/draw',status:'active'};
+  for (const filter of ['', 'active']) {const output=listText({agents:[parent,child]},['local'],filter);assert.match(output,/@example\/worker \(\+1\)/);assert.doesNotMatch(output,/\/draw/);}
 });
 test('the owner reaches a loaded Codex thread by its folder name',async t=>{
-  const f=fixture(t);await f.msg('other@g.us','@paper1-codex-beef check the figure');
+  const f=fixture(t);await f.msg('other@g.us','@example-folder-codex-beef check the figure');
   assert.equal(f.asks[0].target.agent,'codex');assert.equal(f.asks[0].target.id,'01a1bbbb-0000-7000-8000-00000000beef');
 });
 test("a chat command's output is posted without an agent's name or id",async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-cmd-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const rulesFile=path.join(dir,'rules.json'),sends=[];
-  write(rulesFile,{version:1,permissions:{},rules:[{chat:'mine@g.us',label:'Mine',private:true,style:'stamped',target:{kind:'live',agent:'claude',host:'mac',id:'66666666-6666-4666-8666-666666666666'},triggers:{keywords:['@ai']},commands:{'/usage':{type:'script',host:'mac',argv:['/bin/echo','42% used']}}}]});
-  const e=new Engine({config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,'state.json'),
+  write(rulesFile,{version:1,permissions:{},rules:[{chat:'mine@g.us',label:'Mine',private:true,style:'stamped',target:{kind:'live',agent:'claude',host:'local',id:'66666666-6666-4666-8666-666666666666'},triggers:{keywords:['@ai']},commands:{'/usage':{type:'script',host:'local',argv:['/bin/echo','42% used']}}}]});
+  const e=new Engine({config:{host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,'state.json'),
     wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text)=>sends.push({chat,text})},ask:{deliver:async()=>({status:'delivered'})},runScript:async()=>'42% used'});
   await e.receive({id:'u1',chat:'mine@g.us',senders:['owner@lid'],text:'/usage'});
   const out=sends.find(s=>s.text.includes('42% used'));
   assert.ok(out);assert.ok(out.text.startsWith('AI: '));assert.ok(!out.text.includes('66666666'));assert.ok(!out.text.includes('Claude'));
 });
 test("with two numbers in a chat, only the main number's engine answers @name",async t=>{
-  const f=fixture(t);f.e.config.account='us';await f.msg('other@g.us','@robo-chain how far did the run get?');
+  const f=fixture(t);f.e.config.account='us';await f.msg('other@g.us','@example-worker how far did the run get?');
   assert.equal(f.asks.length,0);
 });
 test('a sent message is deleted for everyone only with the owner\'s explicit word, and only once',async t=>{
@@ -128,7 +128,7 @@ test('attachments may come as a list: one is sent as that attachment, several go
   assert.equal(Object.values(f.e.state.failures).filter(x=>x.status==='held').length,0);
 });
 test("in a group of only the owner's own numbers, an agent's message carries its name even without a rule",async t=>{
-  const f=fixture(t),target={kind:'live',agent:'claude',host:'mac',id:'77777777-7777-4777-8777-777777777777',name:'lab-lead'};
+  const f=fixture(t),target={kind:'live',agent:'claude',host:'local',id:'77777777-7777-4777-8777-777777777777',name:'lab-lead'};
   f.e.config.linkedJids=['engine@lid'];
   f.e.wa.members=async chat=>({participants:chat==='mine@g.us'?[{id:'owner@lid'},{id:'engine@lid'}]:[{id:'owner@lid'},{id:'engine@lid'},{id:'friend@lid'}]});
   f.e.config.defaultSend='allow';

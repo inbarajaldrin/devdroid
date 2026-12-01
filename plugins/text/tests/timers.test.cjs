@@ -8,10 +8,10 @@ const day = 86400000;
 function fixture(t, config = {}, overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'text-timers-')); t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   let now = Date.parse('2035-01-01T00:00:00Z'), serial = 0;
-  const rule = {chat:'project@g.us',label:'Project',target:{kind:'standing',agent:'codex',host:'mac',id:'11111111-1111-4111-8111-111111111111'},allow:['friend@lid'],answerMode:'answer',triggers:{keywords:['@ai']},expiresAt:new Date(now+7*day).toISOString(),timerDurationMs:7*day,...overrides};
+  const rule = {chat:'project@g.us',label:'Project',target:{kind:'standing',agent:'codex',host:'local',id:'11111111-1111-4111-8111-111111111111'},allow:['friend@lid'],answerMode:'answer',triggers:{keywords:['@ai']},expiresAt:new Date(now+7*day).toISOString(),timerDurationMs:7*day,...overrides};
   const rulesFile=path.join(dir,'rules.json'), stateFile=path.join(dir,'state.json'), sends=[];
   write(rulesFile,{version:1,rules:[rule],permissions:{[rule.chat]:{help:'allow',send:'ask'}}});
-  const options={config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',noticeChat:'notices@g.us',owners:['owner@lid'],aiPrefix:'AI: ',...config},rulesFile,stateFile,now:()=>now,
+  const options={config:{host:'local',homeHost:'local',ownerChat:'owner@lid',noticeChat:'notices@g.us',owners:['owner@lid'],aiPrefix:'AI: ',...config},rulesFile,stateFile,now:()=>now,
     wa:{messageId:require('./native-id.cjs').nativeId,send:async(chat,text)=>{sends.push({chat,text});return {};},resolve:async c=>c},ask:{}};
   let e=new Engine(options);
   return {options,sends,rule,setNow:n=>{now=n;},get e(){return e;},restart:()=>{e=new Engine(options);},
@@ -53,7 +53,7 @@ test('timer options, fallback chat, legacy durations, and offline expiry',async 
   await f.reply('renew',id);assert.match(f.sends.at(-1).text,/no saved length/);
   await f.reply('renew 30d',id);assert.equal(f.e.rules().rules[0].timerDurationMs,30*day);
   const g=fixture(t);g.setNow(Date.parse(g.rule.expiresAt)+day);await g.e.retry();assert.equal(g.sends.length,1);assert.match(g.sends[0].text,/has ended/);
-  const peer=fixture(t,{host:'box',homeHost:'mac'});peer.setNow(Date.parse(peer.rule.expiresAt));await peer.e.retry();assert.equal(peer.sends.length,0);
+  const peer=fixture(t,{host:'box',homeHost:'local'});peer.setNow(Date.parse(peer.rule.expiresAt));await peer.e.retry();assert.equal(peer.sends.length,0);
 });
 test('only an owner quoting a notice in its own chat can renew a timer',async t=>{
   const f=fixture(t);f.setNow(Date.parse(f.rule.expiresAt));await f.e.retry();const id=Object.values(f.e.state.timers)[0].endedId;

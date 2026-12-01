@@ -18,7 +18,8 @@ finishes. Claude: `claude auth login`; the pop-up shows the link and takes the c
 gives. Each login is made in a fresh folder beside the account's own and kept only when its email is
 the declared one (a device code approved in a browser signed in as someone else yields THAT account);
 otherwise it is discarded and the account's previous login stays. A Claude login replaces the
-account's folder in one rename; a Codex login replaces the home's auth.json in one rename. Each
+account's folder using an atomic exchange where available, otherwise two renames with
+rollback; a Codex login replaces the home's auth.json in one rename. Each
 account's folder holds one login used only by /usage on that machine, never carried between machines.
 
 Tokens and returned codes are never printed or logged. Native macOS alert data travels on

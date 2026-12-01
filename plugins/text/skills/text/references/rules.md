@@ -10,7 +10,7 @@ private:true is only for a group containing the user and their agents.
   "rules": [{
     "chat": "project@g.us",
     "label": "Jobs",
-    "target": {"kind":"live","agent":"claude","host":"mac","id":"11111111-1111-4111-8111-111111111111"},
+    "target": {"kind":"live","agent":"claude","host":"local","id":"11111111-1111-4111-8111-111111111111"},
     "named": {"reviewer":{"kind":"standing","agent":"claude","host":"box","id":"reviewer"}},
     "triggers": {"keywords":["@ai"],"mention":true,"every":false},
     "allow": ["contact@s.whatsapp.net","contact@lid"],
@@ -18,7 +18,7 @@ private:true is only for a group containing the user and their agents.
     "style": "plain",
     "commands": {
       "/usage": {"type":"script","host":"box","argv":["/usr/bin/uptime"]},
-      "/review": {"type":"instruction","host":"mac","text":"Review the current changes."}
+      "/review": {"type":"instruction","host":"local","text":"Review the current changes."}
     },
     "expiresAt": "2099-01-01T00:00:00Z"
   }]
@@ -46,12 +46,14 @@ cannot grant access to arbitrary sessions or give an unruled outsider a default 
 Phone/LID aliases are learned from WhatsApp and checked for both incoming and outgoing
 messages. An unresolved address cannot evade a protected contact's chosen mode.
 
-Without a rule, only the owner's swipe-reply routes, and any answer to a shared chat
-is a private held draft. A swipe never changes the saved chat mode. Otherwise a keyword anywhere in the message,
-a WhatsApp mention of the linked account, @name or every:true can wake the target.
+Without a rule, the owner can route by swipe-reply or a unique running @name. A
+swipe-reply in a shared chat holds its answer as a private draft; a running @name request
+uses answer mode. A swipe never changes the saved chat mode. Otherwise a keyword anywhere
+in the message, a WhatsApp mention of the linked account, @name or every:true can wake the
+target.
 ownerEvery:true wakes the target on every owner message in that chat, without admitting other people's chatter.
 Defaults: a chat holding only the owner's numbers uses ownerEvery:true; a chat with other people uses a wake word, a mention and @name (keywords:["@ai"], mention:true), so plain talk there wakes nothing. Set every or ownerEvery there only when the owner asks.
-In any chat, the owner can also type @name to reach a running Claude session by its name without the restart ending (`robo-chain-87` answers to @robo-chain), or a Codex thread Codex has loaded, by its name or else its folder (@paper1-codex). This chat's wake words and named agents come first, a name two sessions share reaches neither, and nobody else can do this. `text agents` lists the names, so a script command can show them.
+In any chat, the owner can also type @name to reach a running Claude session by its name without the restart ending (`example-worker-87` answers to @example-worker), or a Codex thread Codex has loaded, by its name or else its folder (@example-folder-codex). This chat's wake words and named agents come first, a name two sessions share reaches neither, and nobody else can do this. `text agents` lists the names, so a script command can show them.
 ownerContext:true lets the chat's agent read the owner's own messages there as context, without answering
 them unless the owner wakes it. Setup asks this once for each chat with other people.
 No match means no guessed destination. A hint appears at most once a minute, only
@@ -101,23 +103,28 @@ introductions or setup notes to third parties. Shared help and proactive sends f
 
 - answer: deliver through /ask; the agent's response goes to the original message.
 - draft: hold every response to other people, including direct send --confirmed.
-  Show the draft privately. Only a genuine owner WhatsApp message in ownerChat saying
-  send <draft-id>, or send while quoting that draft, releases it. Revision creates a
+  Show the draft privately. The owner releases it in the engine’s local window, or with an
+  authenticated WhatsApp message in ownerChat, noticeChat or a private rule chat saying
+  send <draft-id>, or send while quoting the draft. Revision creates a
   new approval ID; the old one cannot be released. Drafts can be discarded.
 - listen: deliver context through /ask, with no response until the owner says
-  reply <delivery-id> in ownerChat. The answer stays in ownerChat. Local calls cannot
+  reply <delivery-id> in an owner space. The answer goes to noticeChat, falls back to
+  ownerChat, or stays in the source chat when its rule is private. Local calls cannot
   simulate that request. Notices are limited to one per chat per minute; the listening
   JSON command lists retained messages and their reply handles.
 - tell-me: notify only the owner; no agent, no script and no outward response.
 
-Bare send never guesses among drafts or machines. Confirmations come only from the
-in-process WhatsApp adapter or an authenticated relay of that actual event. The local
-JSON entrance rejects fabricated inbound messages, approval flags and unsigned relays.
+Bare send never guesses among drafts or machines. Confirmations come from the engine’s
+local approval window, the in-process WhatsApp adapter or an authenticated relay of that
+WhatsApp event. The local JSON entrance rejects fabricated inbound messages, approval
+flags and unsigned relays.
 This is a guardrail for agents using the interface; it is not protection from a shell
 user replacing the runtime or editing its state.
 
-style is stamped or plain. Plain always gets the AI prefix; project-group notifications
-honor the rule's chosen stamped style. Script commands use absolute argv without a
+style is stamped or plain. With the default header, plain text uses the chat’s aiName or
+the general aiPrefix. A custom header supplies its own text, header:none omits it, and an
+attachment without text has no caption or header. Project-group notifications honor the
+rule’s stamped style. Script commands use absolute argv without a
 shell; arguments are appended as one literal argument. A script may set `timeoutSeconds` (1 to 600, default 60) and `"image":"first-line"`: its first output line names an image file to attach and the rest is the caption. A command's `header` is
 chosen at setup: `"label"` (the chat's label, the default), `{"text":"..."}` (the owner's own
 words, up to 60 characters) or `"none"`. Instruction commands expand

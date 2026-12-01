@@ -210,7 +210,7 @@ print(json.dumps([codex.get('email'), s.usage.login_profile(Path(d),None).get('e
   assert.deepEqual(found, ['Owner.Two@Example.com', 'owner.one@example.com', true, false, null]);
 });
 
-test('sign-in: a new login replaces the folder in one step, and the previous one stays until then', t => {
+test('sign-in: verified logins replace their folders through exchange or rename fallback and remove staging folders', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-signin-swap-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const found = py(`import usage_signin as s, os
