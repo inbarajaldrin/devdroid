@@ -198,11 +198,12 @@ test('a changed persistent worker permission choice refuses aloud before reusing
  const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async()=>{throw new Error('must not reuse the old worker');}});await assert.rejects(adapter.deliver(target,'fixture',{}),{code:'ASK_WORKER_PERMISSIONS_CHANGED'});
 });
 
-test('how to answer reaches an agent once, then only what each message needs',async t=>{
- const f=fixture(t);await f.e.receive(f.message({id:'first',text:'one'}));await f.e.receive(f.message({id:'second',text:'two'}));
+test('every message carries response instructions while the long briefing stays conditional',async t=>{
+ const f=fixture(t);f.rule.target.rolePrompt='Fixture role for this chat.';write(f.rulesFile,{version:1,rules:[f.rule]});await f.e.receive(f.message({id:'first',text:'one'}));await f.e.receive(f.message({id:'second',text:'two'}));
  const [first,second]=[f.asks.at(-2)?.[1]??f.asks[0][1],f.asks.at(-1)[1]];
- assert.match(first,/never interpolate WhatsApp content/);assert.doesNotMatch(second,/never interpolate WhatsApp content/);
- assert.match(second,/BEGIN_UNTRUSTED_/);assert.match(second,/mode /);assert.match(second,/delivery /);assert.ok(second.length<first.length/2);
+ for(const prompt of [first,second]){assert.match(prompt,/never interpolate WhatsApp content/);assert.match(prompt,/respond --stdin/);assert.match(prompt,/Feed JSON/);assert.match(prompt,/Mode: answer/);}
+ assert.ok(first.includes(f.rule.target.rolePrompt));assert.ok(!second.includes(f.rule.target.rolePrompt));
+ assert.match(second,/BEGIN_UNTRUSTED_/);assert.match(second,/reply-to handle/);assert.ok(second.length<first.length);
 });
 test('the guidance returns after a compaction, a day, or a delivery that failed',t=>{
  const f=fixture(t),target={agent:'claude',host:'local',id:'a'},d={target};
@@ -282,9 +283,9 @@ test('a change to the same agent says what changed and names it by its id or as 
 
 test('a changed role reaches a running agent with its next message',async t=>{
  const f=fixture(t);await f.e.receive(f.message({id:'r1',text:'one'}));await f.e.receive(f.message({id:'r2',text:'two'}));
- assert.doesNotMatch(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+ assert.doesNotMatch(f.asks.at(-1)[1],/Keep the current task/);
  const key=Object.keys(f.e.state.briefed)[0];f.e.state.briefed[key].role='an older role';
- await f.e.receive(f.message({id:'r3',text:'three'}));assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+ await f.e.receive(f.message({id:'r3',text:'three'}));assert.match(f.asks.at(-1)[1],/Keep the current task/);
 });
 
 test('a fresh agent signs its messages with its roster name and thread id',t=>{

@@ -188,7 +188,7 @@ test('review: ordinary input does not inspect quote history',async t=>{
 test('recheck: ordinary input restores full briefing and saved role after compaction',async t=>{
   const role='Fixture role: verify staging before release.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let compactedAt=0;
   f.ask.inspect=async(_target,probe)=>{assert.equal(probe,undefined);return {compactedAt};};
-  await f.receive();await f.receive();assert.doesNotMatch(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+  await f.receive();await f.receive();assert.ok(!f.asks.at(-1)[1].includes(role));assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
   compactedAt=Date.now()+1000;await f.receive();
   const prompt=f.asks.at(-1)[1];assert.match(prompt,/never interpolate WhatsApp content/);assert.ok(prompt.includes(role));assert.match(prompt,/Feed JSON/);
 });
@@ -196,6 +196,24 @@ test('recheck: ordinary input restores full briefing and saved role after compac
 test('recheck: unknown compaction restores essential guidance on ordinary input',async t=>{
   const f=fixture(t,{answerMode:'answer'});f.ask.inspect=async()=>({compactedAt:null});
   await f.receive();await f.receive();assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+});
+
+test('admission compaction cannot remove essential guidance from the next input',async t=>{
+  const role='Fixture saved role.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let admissions=0,wiped=false;
+  f.ask.inspect=async()=>({compactedAt:0});
+  f.ask.deliver=async(_target,prompt)=>{
+    if(++admissions===2)wiped=true;
+    if(wiped){
+      assert.ok(prompt.includes('respond --stdin'));
+      assert.ok(prompt.includes(require('node:path').resolve(__dirname,'../scripts/text.cjs')));
+      assert.match(prompt,/Feed JSON.*"deliveryId".*"message"/);
+      assert.match(prompt,/Mode: answer/);
+      assert.doesNotMatch(prompt,/as before/);
+      assert.ok(!prompt.includes(role));
+    }
+    return {status:'delivered'};
+  };
+  await f.receive();await f.receive();assert.equal(admissions,2);
 });
 test('owner aliases and plain-message return targets stay exact',async t=>{
   const f=fixture(t,{chat:'friend@s.whatsapp.net',answerMode:'answer'});

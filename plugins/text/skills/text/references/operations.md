@@ -81,7 +81,9 @@ When an agent picks up the owner's message, the owner sees it: read ticks when t
 another number, or a ✅ reaction on their message when they share the agent's account (one number),
 whose own messages never show read ticks.
 
-Every delivery checks compaction independently of quote visibility, using a bounded history tail. An agent gets the full answering guidance and saved role on its first message, after a compaction, after a day, after a failed delivery, or whenever compaction cannot be determined. Every message keeps its sender, fence, delivery ID and mode.
+Every delivery includes short answering instructions: the respond command, JSON shape and mode line. The longer briefing and saved role remain conditional on first delivery, compaction, elapsed time, a failed delivery, or unknown continuity. Compaction is checked independently of quote visibility with a bounded tail. The entire inspection path, including discovery and roster lookup, has a 0.75-second budget and returns unknown on expiry. Every message keeps its sender, fence and delivery ID.
+
+Quote visibility is checked before queueing and admission. If compaction occurs after that check but before the agent receives the reply, an omitted quote may no longer be available. This race is accepted; quotes follow the visibility check. Essential answering instructions still arrive with every delivery.
 
 # JSON entrance and approval
 
