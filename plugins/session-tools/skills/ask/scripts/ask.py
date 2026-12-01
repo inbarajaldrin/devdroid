@@ -36,6 +36,8 @@ import uuid
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
+from context_history import inspect_history
 OUTCOME = {}
 
 
@@ -477,17 +479,12 @@ def reopen_session(args, session_id, row):
 
 
 def session_compaction(session_id):
-    for file in (Path.home() / ".claude/projects").glob("*/" + session_id + ".jsonl"):
-        import re
-        import datetime
-        latest = 0
-        for line in file.read_text().splitlines():
-            if '"compact_boundary"' not in line: continue
-            match = re.search(r'"timestamp"\s*:\s*"([^"]+)"', line)
-            if match:
-                latest = max(latest, int(datetime.datetime.fromisoformat(match[1].replace("Z", "+00:00")).timestamp() * 1000))
-        return latest
-    return None
+    return inspect_history(session_id)["compactedAt"]
+
+
+def inspected_context(args, session_id):
+    probe = json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None
+    return inspect_history(session_id, "codex" if args.codex else "claude", probe)
 
 
 def _write_json(file, data):
@@ -690,6 +687,9 @@ def ensure_codex_daemon() -> None:
 
 def run_codex_backend(args, body):
     """Delegate Claude-to-Codex traffic to the managed app-server helper."""
+    if args.inspect and args.context_file and args.exact:
+        print(json.dumps({"threadId": args.session, **inspected_context(args, args.session)}))
+        return
     ensure_codex_daemon()
     helper = codex_helper_path()
     if helper is None:
@@ -712,7 +712,7 @@ def run_codex_backend(args, body):
     for flag, value in (("--session", args.session), ("--name", args.name), ("--rename", args.rename), ("--cwd", args.cwd), ("--model", args.model),
                         ("--sandbox", args.sandbox), ("--approval-policy", args.approval_policy),
                         ("--effort", args.effort), ("--output", args.output),
-                        ("--metadata", args.metadata), ("--outcome", args.outcome)):
+                        ("--metadata", args.metadata), ("--outcome", args.outcome), ("--context-file", args.context_file)):
         if value is not None:
             cmd.extend((flag, value))
     if args.prompt_file:
@@ -776,6 +776,9 @@ with tempfile.TemporaryDirectory(prefix="ask-remote-") as directory:
  if request["body"] is not None:
   prompt=Path(directory)/"prompt.txt";prompt.write_text(request["body"],encoding="utf-8")
   argv += ["--prompt-file",str(prompt)]
+ if request.get("context") is not None:
+  context=Path(directory)/"context.json";context.write_text(json.dumps(request["context"]),encoding="utf-8")
+  argv += ["--context-file",str(context)]
  result=subprocess.run([sys.executable,str(script),*argv],capture_output=True,text=True)
  record=json.loads(metadata.read_text()) if metadata.exists() else None
  background="--no-wait" in argv
@@ -797,7 +800,7 @@ def remote_ask(args, body):
     argv = sys.argv[1:]
     i = 0
     while i < len(argv):
-        if argv[i].split("=", 1)[0] in ("--host", "--message", "--prompt-file", "--metadata", "--output", "--outcome"):
+        if argv[i].split("=", 1)[0] in ("--host", "--message", "--prompt-file", "--metadata", "--output", "--outcome", "--context-file"):
             i += 1 if "=" in argv[i] else 2
         else:
             forwarded.append(argv[i]); i += 1
@@ -809,7 +812,8 @@ def remote_ask(args, body):
     submitting()
     result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", args.host,
                              "bash -lc " + shlex.quote(command)],
-                            input=json.dumps({"argv": forwarded, "body": body, "metadata": bool(args.metadata), "output": bool(args.output), "outcome": bool(args.outcome)}),
+                            input=json.dumps({"argv": forwarded, "body": body, "metadata": bool(args.metadata), "output": bool(args.output), "outcome": bool(args.outcome),
+                                              "context": json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None}),
                             text=True, capture_output=True)
     try:
         receipt = json.loads(result.stdout)
@@ -1043,6 +1047,7 @@ def _main():
     p.add_argument("--queue", action="store_true", help="With --codex, leave active turns untouched; caller retains queued input")
     p.add_argument("--exact", action="store_true", help="Require an exact Claude session UUID")
     p.add_argument("--inspect", action="store_true", help="Describe an agent and its current continuation without delivering")
+    p.add_argument("--context-file", help="With --inspect, JSON {messageId, deliveryId, text} to check against current context")
     p.add_argument("--rename", metavar="NAME", help="Rename an agent (with --session), keeping its id")
     p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
@@ -1084,6 +1089,15 @@ def _main():
                  "or pass the text with --prompt-file)")
 
     # NAME@HOST names a session on another machine, the same as --session NAME --host HOST.
+    if args.context_file and not args.inspect:
+        p.error("--context-file requires --inspect")
+    if args.context_file:
+        try:
+            probe = json.loads(Path(args.context_file).read_text(encoding="utf-8"))
+            if not isinstance(probe, dict) or any(not isinstance(v, str) for v in probe.values()):
+                raise ValueError("expected string fields")
+        except (OSError, ValueError) as error:
+            p.error("invalid --context-file: " + str(error))
     if args.session and not args.host and "@" in args.session:
         name, _, host = args.session.rpartition("@")
         if name and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", host):
@@ -1122,7 +1136,7 @@ def _main():
         print(json.dumps(record))
         return
     if args.codex:
-        run_codex_backend(args, body)
+        return run_codex_backend(args, body)
     if args.start:
         if not body or not body.strip():
             sys.exit("ERROR: --start requires a nonempty prompt")
@@ -1165,7 +1179,10 @@ def _main():
     rows = native_roster()
     trace("session list read")
     if rows is None:
-        sys.exit("ERROR: could not read the session roster; refusing to assume a standing agent is stopped")
+        if args.inspect and args.context_file and args.exact:
+            rows = []
+        else:
+            sys.exit("ERROR: could not read the session roster; refusing to assume a standing agent is stopped")
     continuation = session_continuation(args.session, rows) if args.exact else None
     trace("moved session followed")
     exact = [continuation] if continuation else [r for r in rows if r.get("sessionId") == args.session]
@@ -1187,7 +1204,7 @@ def _main():
             or moved_by_prefix(args.session)
         away = moved_away(candidate) if candidate else None
         if away and not session_inbox(candidate) and not _pid_alive((known or {}).get("pid")):
-            if args.inspect:
+            if args.inspect and not args.context_file:
                 print(json.dumps({"sessionId": candidate, "name": None, "host": away,
                                   "compactedAt": session_compaction(candidate)}))
                 return
@@ -1216,7 +1233,7 @@ def _main():
         elsewhere = find_elsewhere(args.session)
         if len(elsewhere) == 1:
             host, row = elsewhere[0]
-            if args.inspect:
+            if args.inspect and not args.context_file:
                 print(json.dumps({"sessionId": row.get("sessionId"), "name": row.get("name"), "host": host}))
                 return
             print(f"[ask] {args.session!r} runs on {host}; sending it there", file=sys.stderr)
@@ -1225,6 +1242,9 @@ def _main():
         elif elsewhere:
             sys.exit("ERROR: {!r} runs on more than one machine: {}; use --session NAME@HOST".format(
                 args.session, ", ".join("{}@{}".format(r.get("name") or r.get("sessionId", "")[:8], h) for h, r in elsewhere)))
+    if args.inspect and args.context_file and args.exact and not exact:
+        print(json.dumps({"sessionId": args.session, **inspected_context(args, args.session)}))
+        return
     if args.exact and len(exact) != 1:
         sys.exit("ERROR: exact session UUID is not running")
     matched_name = None if exact else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
@@ -1243,7 +1263,7 @@ def _main():
     target = selected.get("name") or Path(selected.get("cwd") or "").name or selected["sessionId"]
     if args.inspect:
         print(json.dumps({"sessionId": selected["sessionId"], "name": target,
-                          "compactedAt": session_compaction(selected["sessionId"])}))
+                          **inspected_context(args, selected["sessionId"])}))
         return
 
     self_name = native_self_identity()
