@@ -384,21 +384,29 @@
       icon(levelIcon(level)), text);
   }
 
-  // ---------- pay (data/postings/SCHEMA.md "Pay": posting.pay_normalized, parsed by tools/pay.py) ----------
+  // ---------- pay (data/postings/SCHEMA.md "Pay": posting.pay_normalized, parsed by tools/pay.mjs) ----------
   // "$40-50/hr · ≈$83K-104K/yr": both forms, the side the posting did not state marked with a faint "≈".
   function payOf(p) {
     const n = p.posting && p.posting.pay_normalized;
     return n && Array.isArray(n.hourly) && Array.isArray(n.yearly) ? n : null;
   }
-  function paySpan([a, b], fmt) { return a === b ? fmt(a) : `${fmt(a)}-${fmt(b).slice(1)}`; }
+  function paySpan([a, b], fmt, separator = '-') { return a === b ? fmt(a) : `${fmt(a)}${separator}${fmt(b)}`; }
+  const payCurrency = (n) => str(n.currency) || 'USD';
+  function payLabel(n) {
+    const currency = payCurrency(n);
+    return `Pay: ${n.unit !== 'hour' ? 'about ' : ''}${paySpan(n.hourly, String, ' to ')} ${currency} an hour, `
+      + `${n.unit !== 'year' ? 'about ' : ''}${paySpan(n.yearly, (v) => Math.round(v / 1000), ' to ')} thousand ${currency} a year. `
+      + "Conversions use the workspace's pay settings.";
+  }
   function payParts(n) {
-    const approx = (on) => (on ? h('span', { class: 'approx', title: 'converted at 40 h/week' }, '≈') : null);
-    return [approx(n.unit !== 'hour'), paySpan(n.hourly, (v) => `$${v}`) + '/hr', ' · ',
-      approx(n.unit !== 'year'), paySpan(n.yearly, (v) => `$${Math.round(v / 1000)}K`) + '/yr'];
+    const currency = payCurrency(n), prefix = currency === 'USD' ? '$' : currency + ' ';
+    const approx = (on) => (on ? h('span', { class: 'approx', title: "converted using the workspace's pay settings" }, '≈') : null);
+    return [approx(n.unit !== 'hour'), prefix + paySpan(n.hourly, String) + '/hr', ' · ',
+      approx(n.unit !== 'year'), prefix + paySpan(n.yearly, (v) => `${Math.round(v / 1000)}K`) + '/yr'];
   }
   function payChip(p) {
     const n = payOf(p);
-    return n ? h('span', { class: 'chip num pay', title: str(p.posting.pay) }, h('span', null, payParts(n))) : null;
+    return n ? h('span', { class: 'chip num pay', title: str(p.posting.pay), 'aria-label': payLabel(n) }, h('span', null, payParts(n))) : null;
   }
 
   // ---------- small views ----------
@@ -1640,7 +1648,7 @@
     if (!raw) return null;
     const n = payOf(p);
     return h('div', { class: 'payline' },
-      h('div', { class: 'line' }, icon('cash'), n ? h('span', { class: 'num strong' }, payParts(n)) : raw),
+      h('div', { class: 'line' }, icon('cash'), n ? h('span', { class: 'num strong', 'aria-label': payLabel(n) }, payParts(n)) : raw),
       n ? h('div', { class: 'note' }, `Posting says: ${raw}`) : null);
   }
 

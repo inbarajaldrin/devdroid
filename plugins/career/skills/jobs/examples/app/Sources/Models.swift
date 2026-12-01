@@ -96,15 +96,16 @@ struct PostingBody: Codable, Hashable {
     var preferred: [String]?
     var workAuthorization: String?
     var pay: String?
-    /// Parsed from `pay` by tools/pay.py (SCHEMA.md "Pay"); nil when the text has no USD figure.
+    /// Parsed from `pay` by tools/pay.mjs (SCHEMA.md "Pay"); nil when no figure matches the workspace's pay settings.
     var payNormalized: PayNormalized?
     var team: String?
     /// The employer's own page when supplied separately; otherwise the same as `url`.
     var applyUrl: String?
 }
 
-/// `posting.pay_normalized` (SCHEMA.md "Pay"): the posting's pay as USD per hour and per year, 40 h/week.
+/// `posting.pay_normalized` (SCHEMA.md "Pay"): pay per hour and per year in the workspace's configured currency.
 /// `unit` is how the posting states it (hour, week, month, year); the other side is converted.
+/// Conversions use the workspace's pay settings.
 struct PayNormalized: Codable, Hashable {
     var hourly: [Double]?
     var yearly: [Double]?
@@ -114,10 +115,15 @@ struct PayNormalized: Codable, Hashable {
 
     var hourlyConverted: Bool { unit != "hour" }
     var yearlyConverted: Bool { unit != "year" }
+    private var currencyLabel: String {
+        let value = currency?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? "USD" : value
+    }
+    private var currencyPrefix: String { currencyLabel == "USD" ? "$" : currencyLabel + " " }
     /// "$40-50/hr"
-    var hourlyText: String? { Self.span(hourly) { "$\(Int($0.rounded()))" }.map { $0 + "/hr" } }
+    var hourlyText: String? { Self.span(hourly) { "\(Int($0.rounded()))" }.map { currencyPrefix + $0 + "/hr" } }
     /// "$83K-104K/yr"
-    var yearlyText: String? { Self.span(yearly) { "$\(Int(($0 / 1000).rounded()))K" }.map { $0 + "/yr" } }
+    var yearlyText: String? { Self.span(yearly) { "\(Int(($0 / 1000).rounded()))K" }.map { currencyPrefix + $0 + "/yr" } }
 
     var spoken: String {
         func say(_ r: [Double]?, _ scale: Double, _ suffix: String) -> String {
@@ -125,14 +131,15 @@ struct PayNormalized: Codable, Hashable {
             let x = Int((a / scale).rounded()), y = Int((b / scale).rounded())
             return (x == y ? "\(x)" : "\(x) to \(y)") + suffix
         }
-        return "Pay: " + (hourlyConverted ? "about " : "") + say(hourly, 1, " dollars an hour, ")
-            + (yearlyConverted ? "about " : "") + say(yearly, 1000, " thousand a year")
+        return "Pay: " + (hourlyConverted ? "about " : "") + say(hourly, 1, " \(currencyLabel) an hour, ")
+            + (yearlyConverted ? "about " : "") + say(yearly, 1000, " thousand \(currencyLabel) a year")
+            + ". Conversions use the workspace's pay settings."
     }
 
     private static func span(_ r: [Double]?, _ f: (Double) -> String) -> String? {
         guard let r, let a = r.first, let b = r.last else { return nil }
         let x = f(a), y = f(b)
-        return x == y ? x : x + "-" + y.dropFirst()
+        return x == y ? x : x + "-" + y
     }
 }
 

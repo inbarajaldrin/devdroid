@@ -165,6 +165,17 @@ let stamp = try decode("stamp",DataStamp.self)
 assert(questions[0].kindValue == .multiselect)
 assert(chat.messages.count == 1)
 assert(!stamp.stamp.isEmpty)
+let eur = try JSONDecoder.career.decode(PayNormalized.self, from: Data(#"{"hourly":[40,55],"yearly":[40000,55000],"unit":"hour","currency":"EUR","basis":"stated"}"#.utf8))
+assert(eur.hourlyText == "EUR 40-55/hr" && eur.yearlyText == "EUR 40K-55K/yr")
+assert(!eur.hourlyConverted && eur.yearlyConverted)
+assert(eur.spoken == "Pay: 40 to 55 EUR an hour, about 40 to 55 thousand EUR a year. Conversions use the workspace's pay settings.")
+for currency in [nil, "USD", "CAD", "€"] as [String?] {
+    let pay = PayNormalized(hourly:[40, 40], yearly:[40000, 40000], unit:"year", currency:currency)
+    let prefix = currency == nil || currency == "USD" ? "$" : currency! + " "
+    assert(pay.hourlyText == prefix + "40/hr" && pay.yearlyText == prefix + "40K/yr")
+    assert(pay.hourlyConverted && !pay.yearlyConverted)
+    assert(pay.spoken.contains(currency ?? "USD") && !pay.spoken.contains("dollars"))
+}
 print("Native client responses decoded")
 ''')
     binary=tmp_path/'client-model-tests'

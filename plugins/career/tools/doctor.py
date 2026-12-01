@@ -105,6 +105,16 @@ def inspect(root=HOME, *, offline=False, run=None):
         check("profile", isinstance(profile, dict) and bool(profile), "Save the profile agreed in chat")
     except (OSError, ValueError) as error:
         check("profile", False, str(error))
+    companies = []
+    try:
+        targets = read_yaml(root / "companies.yml")
+        if not isinstance(targets, dict) or not isinstance(targets.get("companies"), list):
+            raise ValueError("companies.yml needs a companies list")
+        companies = [c for c in targets["companies"] if isinstance(c, dict) and c.get("enabled") is not False]
+        if not companies:
+            raise ValueError("No target companies saved yet")
+    except (OSError, ValueError) as error:
+        check("scanner runs", False, str(error))
     try:
         if offline:
             check("stock OpenCLI", False, "Unverified offline; run career check with /sign-in installed", unverified=True)
@@ -115,27 +125,36 @@ def inspect(root=HOME, *, offline=False, run=None):
             proof = json.loads(result.stdout)
             check("stock OpenCLI", result.returncode == 0 and proof.get("ok") is True and proof.get("data", {}).get("version") == "2.0.2",
                   "Exact stock binary pinned by /sign-in, checked without starting a daemon")
-            account, site = settings.get("account"), settings.get("bridge_site")
-            if not account or not site:
-                raise ValueError("Save account and bridge_site from /sign-in")
-            result = command(["node", entry, "check", account, "--site", site])
-            envelope = json.loads(result.stdout)
-            proof = envelope.get("data", {})
-            ok = (result.returncode == 0 and envelope.get("ok") is True and
-                  proof.get("account") == account and proof.get("site") == site and
-                  proof.get("status") == "signed-in" and isinstance(proof.get("contextId"), str) and bool(proof["contextId"].strip()))
-            check("sign-in context", ok, "Must be signed in on the chosen account/site with a verified context")
+            account = settings.get("account")
+            if not isinstance(account, str) or not account.strip():
+                raise ValueError("Save your /sign-in account in settings.json (account).")
+            if not companies:
+                raise ValueError("Save enabled companies and their verified /sign-in logins in companies.yml through Questions.")
+            logins = {}
+            for company in companies:
+                site, name = company.get("login"), company.get("name") or "Unnamed company"
+                if not isinstance(site, str) or not site.strip():
+                    check("sign-in context", False, f"Save {name}'s verified /sign-in login in companies.yml through Questions (login).")
+                else:
+                    logins.setdefault(site, []).append(name)
+            for site, names in logins.items():
+                detail = f"Account {account!r}, login {site!r} ({', '.join(names)}): must be signed in with a verified context; save the account in settings.json and the company's verified login in Questions (companies.yml)."
+                try:
+                    result = command(["node", entry, "check", account, "--site", site])
+                    envelope = json.loads(result.stdout)
+                    proof = envelope.get("data", {})
+                    ok = (result.returncode == 0 and envelope.get("ok") is True and
+                          proof.get("account") == account and proof.get("site") == site and
+                          proof.get("status") == "signed-in" and isinstance(proof.get("contextId"), str) and bool(proof["contextId"].strip()))
+                    check("sign-in context", ok, detail)
+                except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+                    check("sign-in context", False, detail + " " + str(error))
     except (Refused, OSError, ValueError, subprocess.TimeoutExpired) as error:
         check("sign-in context", False, str(error))
     try:
-        targets = read_yaml(root / "companies.yml")
-        if not isinstance(targets, dict) or not isinstance(targets.get("companies"), list):
-            raise ValueError("companies.yml needs a companies list")
-        if not any(isinstance(c, dict) and c.get("enabled") is not False for c in targets["companies"]):
-            raise ValueError("No target companies saved yet")
-        if offline:
+        if companies and offline:
             check("scanner runs", False, "Unverified offline; no public feed requests made", unverified=True)
-        else:
+        elif companies:
             result = command(["node", str(CODE / "tools/scan.mjs"), "--dry-run"],
                              cwd=root, env=dict(os.environ, CAREER_HOME=str(root)))
             check("scanner runs", result.returncode == 0, result.stdout.strip() or result.stderr.strip())
@@ -144,8 +163,9 @@ def inspect(root=HOME, *, offline=False, run=None):
     from phone_deploy import readiness
     for row in readiness(root, settings, run=run):
         check(row["check"], row["ok"], row["detail"])
+    contexts = [row for row in rows if row["check"] == "sign-in context"]
     return {"ok": all(row["ok"] for row in rows), "checks": rows,
-            "live_verified": not offline and any(row["check"] == "sign-in context" and row["ok"] for row in rows)}
+            "live_verified": not offline and bool(contexts) and all(row["ok"] for row in contexts)}
 
 
 if __name__ == "__main__":
