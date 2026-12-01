@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const net = require('node:net');
 const [cmd, id] = process.argv.slice(2);
-if (!['list', 'state', 'invoke'].includes(cmd) || cmd === 'invoke' && !/^bridge\.[a-z][a-z0-9-]*\.(up|show|park)$/.test(id || '')) {
+if (!['list', 'state', 'invoke'].includes(cmd) || cmd === 'invoke' && !/^bridge\.[a-z][a-z0-9-]*\.(up|show)$/.test(id || '')) {
   console.error('extctl list | state | invoke bridge.ACCOUNT.up|show'); process.exit(1);
 }
 const socket = net.connect({ host: '127.0.0.1', port: Number(process.env.SIGN_IN_CONTROL_PORT || 47616) }, () => socket.write(JSON.stringify({ cmd, id }) + '\n'));

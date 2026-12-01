@@ -51,8 +51,8 @@ export function verifyRuntime(root = ROOT) {
   return expected;
 }
 const components = () => ['opencli', `opencli-extension/${pins.extension.version}`, 'runtime'];
-// Installs from before regular Chrome also recorded a downloaded Chrome for Testing. That copy is no longer
-// used: its pin and receipt entry are set aside here, and its folder is left on disk untouched.
+// Exclude Chrome for Testing pins and receipt entries from active installation verification.
+// Keep its folder available for reading legacy login state during carry.
 export function currentReceipt(receipt) {
   if (!receipt?.pins?.chrome) return receipt;
   const { chrome, ...rest } = receipt.pins;

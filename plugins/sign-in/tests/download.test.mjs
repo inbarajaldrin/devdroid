@@ -65,7 +65,7 @@ test('multiple completed downloads are refused instead of taking the first',asyn
   }),{code:'DOWNLOAD_AMBIGUOUS'});
   assert.equal(fs.existsSync(to),false);
 });
-test('browser-wide download behavior is serialized and restored after each download',async t=>{
+test('browser-wide download captures are serialized and end in deny mode',async t=>{
   const root=temp(t),a={bridge:{port:124}},events=[];let active=0,max=0;
   const deps={root,sleep:async()=>{},timeout:1000,drive:async()=>{},cdp:async(port,work)=>work(async(method,p)=>{
     if(p.behavior==='allowAndName'){active++;max=Math.max(max,active);events.push('allow');fs.writeFileSync(path.join(p.downloadPath,'file'),'data');await new Promise(resolve=>setImmediate(resolve));}
@@ -74,7 +74,7 @@ test('browser-wide download behavior is serialized and restored after each downl
   await Promise.all(['a','b'].map(n=>privateDownload('accounts','work',a,{session:n,click:'x',to:path.join(root,n)},deps)));
   assert.equal(max,1);assert.deepEqual(events,['allow','deny','allow','deny']);
 });
-test('an unconfirmed download-setting restoration refuses without placing a destination',async t=>{
+test('an unconfirmed download-deny guard refuses without placing a destination',async t=>{
   const root=temp(t),to=path.join(root,'out');
   await assert.rejects(privateDownload('accounts','work',{bridge:{port:125}},{session:'task',click:'x',to},{root,timeout:1000,drive:async()=>{},
     cdp:async(port,work)=>work(async(method,p)=>{if(p.behavior==='allowAndName')fs.writeFileSync(path.join(p.downloadPath,'file'),'data');else throw Error('connection lost');}),

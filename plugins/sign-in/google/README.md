@@ -30,9 +30,9 @@ node scripts/mutation-check.mjs
 node scripts/runtime-check.mjs
 ```
 
-The mutation entrance checks the same seven guards: OAuth endpoint, scopes,
-admin output, browser identity, environment isolation, Console location after an
-action, and concurrent metadata edits. Its implementation lives in this folder.
+The Google mutation checks cover seven guards: OAuth endpoint, scopes, admin
+output, browser identity, environment isolation, on-screen approval before a
+Console action, and concurrent metadata edits.
 
 The [owner-present project proof](owner-project-test.md) covers Console and OAuth
 steps that cannot be verified with a fake service. Do not run it unattended.
