@@ -78,6 +78,7 @@ const inputRefusal=e=>requestRefusal(e)&&!e.code.startsWith('INVALID_');
 const BEFORE_SEND = ['CHAT_RECONFIRM_REQUIRED', 'RULE_CHANGED'];
 class Engine {
   #relay;
+  #accountRelay;
   constructor({ config, rulesFile, stateFile, wa, ask, runScript, forward, screen, reachAccount, now = Date.now }) {
     this.screen = screen || null; this.windows = [];
     // Another account's engine on this machine, reached through its socket.
@@ -152,6 +153,18 @@ class Engine {
     for (const field of ['inbound','sent','deliveries','proposals','drafts','failures']) {
       const entries = Object.entries(this.state[field]);
       if (entries.length > 600) {
+        // A live timer or held approval keeps its reply address on both the owning and posting engines.
+        if (field==='sent') {
+          const owners=new Map();
+          for (const [id,sent] of entries) if ((sent.noticeOwner || sent.noticeSender) && sent.approvalId) {
+            if (sent.noticeOwner && !owners.has(sent.noticeOwner)) {
+              try { owners.set(sent.noticeOwner,read(path.join(this.accountDirectory(sent.noticeOwner),'state.json'),null)); }
+              catch { owners.set(sent.noticeOwner,null); }
+            }
+            const state=sent.noticeOwner?owners.get(sent.noticeOwner):this.state, item=state?.drafts?.[sent.approvalId] || state?.proposals?.[sent.approvalId] || state?.failures?.[sent.approvalId];
+            if (!state || state.timers?.[sent.approvalId] || item && !terminal(item)) pins.add(sent.chat+':'+id);
+          }
+        }
         const removable = entries.filter(([id,v]) => terminal(v) && !(field === 'inbound' && pins.has(id)) && !(field === 'sent' && pins.has(v.chat+':'+id))).sort((a,b) => (a[1].ts || 0) - (b[1].ts || 0));
         for (const [id, value] of removable.slice(0, entries.length - 500)) { if (field === 'failures' && value.file) fs.rmSync(value.file, { force: true }); delete this.state[field][id]; }
       }
@@ -243,7 +256,7 @@ class Engine {
     if (!result.ok) { const e = new Refusal(result.code || 'SSH_FAILED',result.error || 'Peer engine refused the relay'); e.notDelivered = result.notDelivered === true;e.held=result.held===true;e.failureId=result.failureId; throw e; } return result;
   }
   async request(req) {
-    if(!['ingress-key','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
+    if(!['ingress-key','account-key','account-event','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
     // An attachment given as a one-item list is that attachment; several go out as consecutive messages.
     if(Array.isArray(req?.media)){insist(req.media.length>0&&req.media.length<=10,'INVALID_MEDIA','Attach 1 to 10 files');if(req.media.length===1)req.media=req.media[0];}
     if(['send','respond'].includes(req?.cmd)){
@@ -271,6 +284,8 @@ class Engine {
     insist(!['inbound','publish','approve','request-reply','resend'].includes(req.cmd), 'TRANSPORT_ONLY', 'WhatsApp input and owner approval are not local commands');
     insist(!req.relayed && !req.preformatted, 'UNTRUSTED_RELAY', 'Flags cannot grant transport authority');
     switch (req.cmd) {
+      case 'account-key': return {ok:true,publicKey:this.accountRelay().publicKey};
+      case 'account-event': return this.accountEvent(req.envelope);
       case 'ingress-key': return { ok: true, publicKey: this.#relay.publicKey };
       case 'message-id': return { ok: true, id: await this.messageId() };
       case 'listening': return {ok:true,messages:Object.values(this.state.deliveries).filter(d=>d.mode==='listen'&&!d.responseReceipt).map(d=>({id:d.id,chat:this.label(d.chat),text:d.message?.text || this.state.inbound[d.chat+':'+d.replyTo]?.message?.text || '',status:d.status}))};
@@ -549,14 +564,18 @@ class Engine {
     }
     return stamp(target, name || identity(target), text, this.config, about);
   }
-  async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false) {
+  async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false, noticeOwner) {
     insist(this.ownerSpace(chat) || authorization, 'CONFIRM_REQUIRED', 'No confirmed authority to send to this chat');
+    // System notices use the agent's number; ordinary authorized chat messages keep their chosen sender.
+    const wiring = (!authorization || authorization.kind==='owner-only-chat') && this.ownerSpace(chat) ? this.accountWiring() : null;
+    const noticeSender = this.state.sent[messageId]?.noticeSender || (wiring && wiring.agent !== (this.config.account || 'main') ? wiring.agent : undefined);
     const aiName = this.aiName(chat);
-    if (aiName && typeof text === 'string' && text.startsWith(this.config.aiPrefix)) text = aiName + ' — ' + text.slice(this.config.aiPrefix.length);
+    if (!noticeOwner && aiName && typeof text === 'string' && text.startsWith(this.config.aiPrefix)) text = aiName + ' — ' + text.slice(this.config.aiPrefix.length);
     const id = messageId || await this.messageId();
     insist(/^[A-F0-9]{16,64}$/.test(id), 'MESSAGE_ID', 'Invalid message ID');
     if (this.state.sent[id]?.status === 'sent') return { ok: true, id };
-    insist(!this.state.sent[id] || this.state.sent[id].status !== 'uncertain', 'SEND_UNCERTAIN', 'Inspect the earlier send before sending again');
+    if (noticeOwner && this.pendingPosts.has(id)) { await this.pendingPosts.get(id); this.completePost(id,authorization); this.save(); return {ok:true,id}; }
+    insist(!this.state.sent[id] || this.state.sent[id].status !== 'uncertain' || noticeSender, 'SEND_UNCERTAIN', 'Inspect the earlier send before sending again');
     let quoted;
     if (replyTo) {
       const item = this.state.inbound[chat+':'+replyTo]?.message || this.state.sent[replyTo];
@@ -570,16 +589,21 @@ class Engine {
     const operationFile = path.join(path.dirname(this.stateFile),'outbox',id+'.json');
     fs.mkdirSync(path.dirname(operationFile),{recursive:true,mode:0o700});
     write(operationFile,operation);
-    this.state.sent[id] = { id, chat, text: text.slice(0,20000), target, ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
+    this.state.sent[id] = { id, chat, text: text.slice(0,20000), target, ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, noticeOwner, noticeSender, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
     if (['audio','sticker'].includes(media?.kind)) this.state.sent[id+'A'] = { ...this.state.sent[id], id: id+'A' };
     this.save();
     try {
       // Another machine posts for this one, so a file left on disk here must travel with the message.
       if (this.config.linkedVia && media && !media.data) { insist(fs.statSync(media.source).size <= 24 * 1024 * 1024, 'MEDIA_SIZE', 'Send files over 24 MB from the machine that holds the WhatsApp link'); media = { ...media, data: fs.readFileSync(media.source).toString('base64') }; }
-      await this.transmit(id,authorization,()=>this.config.linkedVia?this.relay(this.config.linkedVia,'publish',{chat,text,replyTo,media,target,authorization:authorization || {kind:'owner'},id,approvalId,diagnostic}):this.wa.send(chat,text,{id,quoted,media}));
+      await this.transmit(id,authorization,()=>{
+        if (noticeSender) return this.accountCall(noticeSender,'notice-publish',{chat,text,replyTo,media,target,id,approvalId,diagnostic,recoveryRelease:authorization?.recoveryRelease,reply:this.state.inbound[chat+':'+replyTo]?.message});
+        if (this.config.linkedVia) return this.relay(this.config.linkedVia,'publish',{chat,text,replyTo,media,target,authorization:authorization || {kind:'owner'},id,approvalId,diagnostic});
+        return this.wa.send(chat,text,{id,quoted,media});
+      });
       this.completePost(id,authorization);
       this.save(); return { ok: true, id };
     } catch (e) {
+      if (noticeSender && e.code==='SEND_ACCEPTANCE_UNKNOWN') e.sameIdRetry=true;
       // The engine this machine relays through skips a message ID it already sent and refuses one it is unsure of,
       // so a relay that lost its receipt is retried by itself with the same ID rather than held for an agent.
       if (this.config.linkedVia && ['SSH_ACCEPTANCE_UNKNOWN', 'SSH_FAILED', 'SSH_PROTOCOL', 'SOCKET_TIMEOUT'].includes(e.code)) e.sameIdRetry = true;
@@ -653,7 +677,8 @@ class Engine {
     if (f.notice === 'sent' || f.notice === 'uncertain') return;
     let submitted = false;
     try {
-      if (this.wa.status && (await this.wa.status()).ready === false) { f.notice = 'waiting'; this.save(); return; }
+      const wiring=this.accountWiring();
+      if ((!wiring || wiring.agent===(this.config.account || 'main')) && this.wa.status && (await this.wa.status()).ready === false) { f.notice = 'waiting'; this.save(); return; }
       f.noticeMessageId ||= await this.messageId();
       f.notice = 'uncertain'; this.save();
       submitted = true;
@@ -702,7 +727,7 @@ class Engine {
     if(op.kind==='input'){
       let chat;try{chat=this.canonical(op.message.chat,op.message.chatAliases);}catch(e){e.notDelivered=true;throw e;}
       delete this.state.inbound[chat+':'+op.message.id];this.save();
-      const result=await this.receive(op.message,op.trustedRelay,true);
+      const result=await this.receive(op.message,op.trustedRelay,true,op.noticeReply===true);
       if(result.ignored || result.duplicate && !['accepted','context'].includes(result.status)){const e=new Refusal('ROUTE_CLOSED','The held input is not eligible under the current wiring: '+(result.ignored || result.status));e.notDelivered=true;throw e;}
       return result;
     }
@@ -749,6 +774,8 @@ class Engine {
     insist(['accepted','not-delivered'].includes(req.outcome) && typeof req.evidence === 'string' && req.evidence.trim().length >= 8, 'INSPECTION_REQUIRED', 'Record the observed acceptance outcome and evidence; this never sends the held message');
     const op = read(f.file,null), d = op?.kind === 'delivery' ? this.state.deliveries[op.id] || op.delivery : null;
     insist(req.outcome!=='not-delivered' || op?.kind!=='post' || !this.pendingPosts.has(op.args[6]),'ACCEPTANCE_PENDING','The original transport operation is still in flight; it cannot yet be declared not delivered');
+    const noticeSender=op?.kind==='post' && this.state.sent[op.args[6]]?.noticeSender;
+    if (req.outcome==='not-delivered' && noticeSender) { const remote=await this.reachAccount(noticeSender,{cmd:'publication-status',id:op.args[6]}); insist(remote.ok&&!remote.inFlight,'ACCEPTANCE_PENDING','The agent account is still publishing this notice'); }
     if(req.outcome==='not-delivered' && op?.kind==='post' && this.config.linkedVia){const remote=await this.forward(this.config.linkedVia,{cmd:'publication-status',id:op.args[6]});insist(remote.ok&&!remote.inFlight,'ACCEPTANCE_PENDING','Inspect the linked sender after its original operation has settled');}
     if (req.outcome === 'accepted' && d?.target.kind === 'home') this.ask.remember?.(d.target,req.receipt || {},this.state.homes);
     f.acceptance = req.outcome; f.evidence = req.evidence.slice(0,4000);
@@ -1025,11 +1052,11 @@ class Engine {
     if (this.state.prepared?.id === proposal.id) delete this.state.prepared;
     proposal.status = 'discarded'; this.save(); this.kickDeferred(); return { ok: true };
   }
-  async defer(m, key, trustedRelay) {
+  async defer(m, key, trustedRelay, noticeReply = false) {
     insist(Object.keys(this.state.deferred).length < 100, 'RULE_QUEUE_FULL', 'Rule update has filled its input queue; ask again after it completes');
     const message = { ...m, text: String(m.text || '').slice(0,20000), quotedText: String(m.quotedText || '').slice(0,20000), raw: undefined, forwardedAttachment: undefined };
     if (m.media) try { message.savedAttachment = await this.pool.run(()=>this.wa.download(m)); } catch (e) { message.mediaError = e.message; }
-    this.state.deferred[key] = { message, trustedRelay, ts: this.now() };
+    this.state.deferred[key] = { message, trustedRelay, noticeReply, ts: this.now() };
     this.state.inbound[key].status = 'queued'; this.save(); return { ok: true, queued: 'rules-updating' };
   }
   kickDeferred() {
@@ -1038,7 +1065,7 @@ class Engine {
       for (const [key, item] of Object.entries(this.state.deferred)) {
         if (this.state.prepared) break;
         delete this.state.inbound[key];
-        try { await this.receive(item.message, item.trustedRelay, true); }
+        try { await this.receive(item.message, item.trustedRelay, true, item.noticeReply===true); }
         catch { /* receive already retained and reported the delivery failure. */ }
         delete this.state.deferred[key]; this.save();
       }
@@ -1143,6 +1170,59 @@ class Engine {
     const own = path.dirname(this.stateFile), base = /\/accounts\/[^/]+$/.test(own) ? path.dirname(path.dirname(own)) : own;
     return require('./account.cjs').accountDirectory(base, account);
   }
+  accountWiring() {
+    const root = this.accountDirectory('main'), main = root === path.dirname(this.stateFile) ? this.config : read(path.join(root,'config.json'),{});
+    const agent = main.account || 'main';
+    if (!main.othersAccount || main.othersAccount === agent) return null;
+    this.accountDirectory(agent); this.accountDirectory(main.othersAccount);
+    return {agent,other:main.othersAccount};
+  }
+  accountRelay() {
+    const wiring = this.accountWiring(), account = this.config.account || 'main';
+    insist(wiring && [wiring.agent,wiring.other].includes(account),'UNTRUSTED_RELAY','No two-account notice route is configured');
+    return this.#accountRelay ||= new Relay({host:account,peers:[wiring.agent,wiring.other].filter(a=>a!==account),now:this.now,keyFor:async peer=>{
+      const result = await this.reachAccount(peer,{cmd:'account-key'});
+      insist(result.ok && result.publicKey,'RELAY_KEY','Account engine key is unavailable');
+      return result.publicKey;
+    }});
+  }
+  async accountCall(account, kind, data) {
+    try {
+      const result = await this.reachAccount(account,{cmd:'account-event',envelope:this.accountRelay().seal(account,kind,data)});
+      if (!result.ok) { const e = new Refusal(result.code || 'ACCOUNT_FAILED',result.error || 'The account engine refused the notice'); Object.assign(e,{notDelivered:result.notDelivered===true,held:result.held===true,failureId:result.failureId}); throw e; }
+      return result;
+    } catch (e) {
+      // The receiving engine deduplicates notice IDs and WhatsApp input IDs, so a lost socket receipt can be retried.
+      if (['ENOENT','ECONNREFUSED','ECONNRESET','EPIPE','SOCKET_TIMEOUT','SOCKET_CLOSED'].includes(e.code)) e.sameIdRetry=true;
+      throw e;
+    }
+  }
+  async accountEvent(envelope) {
+    const p = await this.accountRelay().open(envelope), wiring = this.accountWiring(), mine = this.config.account || 'main', d = p.data;
+    if (p.kind === 'notice-publish') {
+      insist(mine===wiring.agent && p.from===wiring.other,'UNTRUSTED_RELAY','Only the agent account publishes another account’s notices');
+      const old = this.state.sent[d.id];
+      insist(!old || old.noticeOwner===p.from && old.chat===d.chat && old.text===String(d.text).slice(0,20000),'UNTRUSTED_RELAY','Notice ID belongs to a different publication');
+      if (d.recoveryRelease && old?.status==='uncertain' && !this.pendingPosts.has(d.id)) { old.status='released'; this.save(); }
+      if (d.replyTo && d.reply?.id===d.replyTo && d.reply.chat===d.chat && !this.state.inbound[d.chat+':'+d.replyTo]) this.state.inbound[d.chat+':'+d.replyTo]={message:d.reply,status:'accepted',ts:this.now()};
+      return this.post(d.chat,d.text,d.replyTo,d.media,d.target,{kind:'account-notice'},d.id,d.approvalId,true,d.diagnostic,p.from);
+    }
+    insist(p.kind==='notice-reply' && p.from===wiring.agent && mine===wiring.other,'UNTRUSTED_RELAY','Only the agent account forwards notice replies');
+    const sent = this.state.sent[d.quotedId];
+    insist(sent?.noticeSender===p.from && sent.chat===d.chat && isOwner(d,this.config),'UNTRUSTED_RELAY','Reply must quote this account’s notice in its own chat');
+    return this.receive(d,true,true,true);
+  }
+  noticeReference(m) {
+    const command = /^(send|resend|confirm|approve|approved|yes|ok|okay|discard|reply|allow|ask|deny|agent|own)\s+([a-f0-9-]+)$/i.exec(String(m.text || '').trim());
+    return command ? Object.values(this.state.sent).find(s=>s.chat===m.chat && s.approvalId===command[2] && (s.noticeSender || s.noticeOwner)) : this.state.sent[m.quotedId];
+  }
+  async routeNoticeReply(m) {
+    const sent = this.noticeReference(m);
+    if (!sent?.noticeOwner || sent.chat!==m.chat || !isOwner(m,this.config)) return null;
+    const result = await this.accountCall(sent.noticeOwner,'notice-reply',{...m,quotedId:sent.id,raw:undefined});
+    insist(!result.duplicate || ['accepted','context','forwarded'].includes(result.status),'NOTICE_REPLY_PENDING','The owning account has not completed this reply; inspect it before retrying');
+    return result;
+  }
   // With two numbers, the owner chooses once per person which number speaks to them; the choice is saved in the
   // rules (speakers) and changed like any rule. The owner's own chats, chats with a rule here, and replies stay here.
   async chooseNumber(chat, aliases, rule, req) {
@@ -1195,7 +1275,7 @@ class Engine {
   async notice(m, message) {
     await this.post(this.noticeChat(), this.config.aiPrefix + message, null);
   }
-  async receive(m, trustedRelay = false, replay = false) {
+  async receive(m, trustedRelay = false, replay = false, noticeReply = false) {
     if (!m?.id || !m.chat || (!String(m.text || '').trim() && !m.media)) return {ok:true,ignored:'non-content'};
     // Unsubscribed chatter is neither retained work nor an owner-facing failure.
     if(!isOwner(m,this.config))try{
@@ -1207,35 +1287,39 @@ class Engine {
     const saved={...m,raw:m.media?m.raw:undefined};
     try{
       // Active intake is durable disk work, not a held-failure capacity charge.
-      require('./intake.cjs').retain(this.intakeDirectory,saved,trustedRelay);
-      const result=await this.inputContext.run(inputKey,()=>this.receiveInput(m,trustedRelay,replay));retained=!(result.duplicate&&result.status==='dispatching');return result;
+      require('./intake.cjs').retain(this.intakeDirectory,saved,trustedRelay,noticeReply);
+      const result=await this.inputContext.run(inputKey,()=>this.receiveInput(m,trustedRelay,replay,noticeReply));retained=!(result.duplicate&&result.status==='dispatching');return result;
     }catch(e){
       if(!e.held && !inputRefusal(e) && !Object.values(this.state.deliveries).some(d=>d.inputKey===inputKey && d.prompt) && !Object.values(this.state.sent).some(s=>s.inputKey===inputKey)){
         e.notDelivered=true;for(const d of Object.values(this.state.deliveries))if(d.inputKey===inputKey && !d.prompt)d.status='discarded';
       }
       if(!e.held && !this.failureContext.getStore() && !inputRefusal(e)){
-        await this.fail({kind:'input',message:saved,trustedRelay,inputKey},e,m.text);
+        await this.fail({kind:'input',message:saved,trustedRelay,noticeReply,inputKey},e,m.text);
       }
       if(inputRefusal(e)){try{await this.notice(m,e.message);}catch{}retained=true;}
       if(e.held || this.failureContext.getStore())retained=true;
       throw e;
     }finally{if(retained)fs.rmSync(file,{force:true});}
   }
-  async receiveInput(m, trustedRelay = false, replay = false) {
+  async receiveInput(m, trustedRelay = false, replay = false, noticeReply = false) {
     // Only the in-process WhatsApp adapter and verified peer envelopes call this.
     if (!m?.id || !m.chat || (!String(m.text || '').trim() && !m.media)) return { ok: true, ignored: 'non-content' };
     m.chat = this.canonical(m.chat, m.chatAliases);
     if (!replay && m.timestamp && m.timestamp < this.catchupCutoff) return { ok: true, ignored: 'history-before-install' };
     if (this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'))) return { ok: true, ignored: 'echo' };
+    // Only a verified account envelope (or its retained work) can process a reply to a notice posted by the agent.
+    if (this.noticeReference(m)?.noticeSender && !noticeReply) return {ok:true,ignored:'notice-reply-on-agent'};
     const key = m.chat+':'+m.id;
     if (this.state.inbound[key]) return { ok: true, duplicate: true, status: this.state.inbound[key].status };
     const stub = { id: m.id, chat: m.chat, key: m.key, text: String(m.text || '').slice(0,20000), fromMe: m.fromMe, kind: m.media?.kind, own: isOwner(m, this.config) };
     this.state.inbound[key] = { message: stub, status: 'dispatching', ts: this.now() }; this.save();
     if (m.timestamp > this.state.lastHandledTs) this.state.lastHandledTs = m.timestamp;
     try {
+      const routed = await this.routeNoticeReply(m);
+      if (routed) { this.state.inbound[key].status='accepted'; this.save(); return routed; }
       const controlled = await this.control(m);
       if (controlled) { this.state.inbound[key].status = 'accepted'; this.save(); return controlled; }
-      if (this.state.prepared) return this.defer(m, key, trustedRelay);
+      if (this.state.prepared) return this.defer(m, key, trustedRelay, noticeReply);
       const sent = this.state.sent[m.quotedId];
       if (sent?.chat === m.chat) {
         m.quotedOwn = true; m.quotedTarget = indexedRoute(sent,this.config) || legacyRoute(m.quotedText, this.config); m.quotedAuthorized = !!m.quotedTarget;
@@ -1494,7 +1578,7 @@ class Engine {
     }
     for (const s of Object.values(this.state.sent)) if (this.recovery.sent.delete(s.id) && s.status === 'sending' && s.operationFile && !s.failureId && !s.diagnostic && fs.existsSync(s.operationFile)) {
       s.status = 'uncertain'; this.save();
-      await this.fail(read(s.operationFile,null), Object.assign(new Error('The engine stopped before recording WhatsApp acceptance'),{code:'ACCEPTANCE_UNKNOWN'}),s.text);
+      await this.fail(read(s.operationFile,null), Object.assign(new Error('The engine stopped before recording WhatsApp acceptance'),{code:'ACCEPTANCE_UNKNOWN',...(s.noticeSender?{sameIdRetry:true}:{})}),s.text);
     }
     for (const d of Object.values(this.state.deliveries)) if (this.recovery.deliveries.delete(d.id) && d.status === 'dispatching' && d.prompt && !d.failureId) {
       d.status = 'failed'; this.save();
