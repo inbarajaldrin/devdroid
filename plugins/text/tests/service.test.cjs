@@ -84,14 +84,14 @@ test('healthy repair leaves patched dependencies and customized service definiti
 test('doctor detects an unpatched receiver and dependency repair installs the checked hook',async t=>{
   const f=fixture(t),options={...f,platform:'linux',bundle:{version:1,rules:[]}};await install(options);
   const file=path.join(f.directory,'runtime/engine/baileys/node_modules/baileys/lib/Socket/messages-recv.js');
-  fs.copyFileSync(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Socket/messages-recv.js'),file);
+  fs.writeFileSync(file,require('./receiver-fixture.cjs').pristineReceiver());
   assert.ok((await doctor(options)).issues.some(i=>i.code==='DEPENDENCIES_MISSING'&&i.file===file));
   const result=await repair(options);assert.equal(result.ok,true,JSON.stringify(result.after?.issues));assert.match(fs.readFileSync(file,'utf8'),/textDurableIntake: true/);
 });
 test('install and repair verify the hook before replacing any runtime or dependencies',async t=>{
   const f=fixture(t),options={...f,platform:'linux',bundle:{version:1,rules:[]}};await install(options);
   const config=fs.readFileSync(path.join(f.directory,'config.json'),'utf8'),root=path.join(f.directory,'runtime/engine/baileys/node_modules'),kept=path.join(root,'baileys/user-patch.txt');fs.writeFileSync(kept,'preserve');
-  const execute=async(cmd,args,opts)=>{const result=await f.execute(cmd,args,opts);if(cmd==='npm'&&args[0]==='ci')fs.copyFileSync(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Socket/messages-recv.js'),path.join(opts.cwd,'node_modules/baileys/lib/Socket/messages-recv.js'));return result;};
+  const execute=async(cmd,args,opts)=>{const result=await f.execute(cmd,args,opts);if(cmd==='npm'&&args[0]==='ci')fs.writeFileSync(path.join(opts.cwd,'node_modules/baileys/lib/Socket/messages-recv.js'),require('./receiver-fixture.cjs').pristineReceiver());return result;};
   await assert.rejects(install({...options,upgrade:true,execute}),/BAILEYS_INTAKE_HOOK/);
   assert.equal(fs.readFileSync(path.join(f.directory,'config.json'),'utf8'),config);assert.equal(fs.readFileSync(kept,'utf8'),'preserve');
   fs.rmSync(path.join(root,'pino/index.js'));await assert.rejects(repair({...options,execute}),/BAILEYS_INTAKE_HOOK/);assert.equal(fs.readFileSync(kept,'utf8'),'preserve');

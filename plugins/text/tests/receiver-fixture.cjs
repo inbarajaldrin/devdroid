@@ -1,9 +1,11 @@
 const fs=require('node:fs'),path=require('node:path');
-const {patch}=require('../engine/baileys/durable.cjs');
+const {patch,original}=require('../engine/baileys/durable.cjs');
+// The pinned receiver as published, whether or not the package on this machine already carries the hook.
+const pristineReceiver=()=>original(fs.readFileSync(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Socket/messages-recv.js'),'utf8'));
 // Execute the pinned receiver itself, with only its socket/crypto dependencies replaced.
 function seedReceiver(root){
   const file=path.join(root,'lib/Socket/messages-recv.js');fs.mkdirSync(path.dirname(file),{recursive:true});
-  fs.copyFileSync(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Socket/messages-recv.js'),file);patch(root);
+  fs.writeFileSync(file,pristineReceiver());patch(root);
 }
 function receiver(directory,retainInbound,overrides={}){
   const root=path.join(directory,'baileys'),file=path.join(root,'lib/Socket/messages-recv.js');seedReceiver(root);
@@ -29,4 +31,4 @@ function receiver(directory,retainInbound,overrides={}){
   const processNode=new Function('scope','with(scope){return ('+source.slice(processStart,processEnd).trim().replace(/;$/,'')+');}')(scope);
   return {handler:(node)=>{node.tag??='message';return processNode('message',node,'test',handler);},msg,calls,scope,root,file};
 }
-module.exports={receiver,seedReceiver};
+module.exports={pristineReceiver,receiver,seedReceiver};

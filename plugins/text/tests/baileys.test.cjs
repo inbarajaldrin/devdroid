@@ -118,7 +118,7 @@ test('a duplicate dispatching result cannot erase the active intake journal',asy
 test('the dependency hook is idempotent and refuses receiver drift without changing the package',async t=>{
   const f=await fixture(t),{seedReceiver}=require('./receiver-fixture.cjs'),{patch}=require('../engine/baileys/durable.cjs'),root=path.join(f.directory,'patched');seedReceiver(root);
   const file=path.join(root,'lib/Socket/messages-recv.js'),before=fs.readFileSync(file,'utf8');patch(root);assert.equal(fs.readFileSync(file,'utf8'),before);
-  const drift=fs.readFileSync(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Socket/messages-recv.js'),'utf8').replace('await decrypt();','await anotherDecrypt();');fs.writeFileSync(file,drift);
+  const drift=require('./receiver-fixture.cjs').pristineReceiver().replace('await decrypt();','await anotherDecrypt();');fs.writeFileSync(file,drift);
   assert.throws(()=>patch(root),/pinned receiver changed/);assert.equal(fs.readFileSync(file,'utf8'),drift);
 });
 test('pre-receipt capture uses Baileys addressing without changing its receipt keys',async t=>{
