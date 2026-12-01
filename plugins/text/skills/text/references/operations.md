@@ -394,15 +394,14 @@ options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"peer.inv
 Both harnesses use their session/thread name as @name, or their folder when unnamed.
 Spaces and punctuation become hyphens and letters lowercase; endings are kept. A leading underscore is valid. Empty normalized names fall back to the folder, then the id.
 Names shared across machines or harnesses each append enough of the id's ending to
-be unique. Reply headers and notices use this same name. Named agents stay callable
+avoid every canonical name and previously allocated generated name. Identical ids that exhaust their endings use an additional numeric registration discriminator. Reply headers and notices use this same name. Named agents stay callable
 indefinitely. Unnamed agents stay while running or used within `agentAsleepHours`
 (a nonnegative number in config.json, default 24). The old `codexAsleepHours` key is
 accepted for both harnesses if `agentAsleepHours` is absent. At 0 only agents used now,
 named agents and running agents remain. Older unnamed stopped agents drop off.
 `/list asleep` shows stopped agents; messaging one resumes its exact conversation
 through `/ask`, with ordinary receipts and held failures. A deleted or unusable agent
-produces a reason. Saved `<folder>-codex` handles, their id endings, chat rules and
-reply stamps keep reaching the same thread through migration aliases. Historical alias bindings persist in engine state across renames and restarts; saved routes migrate to exact UUIDs. UUID-less old routes without historical evidence stay held until the intended UUID is inspected and saved. New folder occupants cannot inherit reserved aliases.
+produces a reason. UUID reply stamps retain their exact return addresses. Listing agents leaves saved rules and retained targets unchanged.
 
 Start a callable agent through `/ask` for either harness:
 

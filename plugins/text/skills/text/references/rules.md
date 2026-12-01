@@ -65,7 +65,7 @@ In any chat, the owner can tag either harness by its own name: `example-worker-8
 answers to @example-worker-87. An unnamed agent answers to its folder, such as
 @example-folder. Spaces and punctuation become hyphens; letters are lowercase. Tags begin with a letter, digit or underscore and continue with letters, digits, underscores, slashes or hyphens. A name that normalizes to nothing falls back to the folder, then the id.
 When names collide, each agent appends enough of its id's ending to be unique,
-including collisions across machines and harnesses. `/list`, reply headers, notices
+including collisions across machines and harnesses. Canonical names are reserved before generated names; id endings extend until the generated name is unused. If identical ids exhaust their endings, a numeric registration discriminator keeps names distinct. `/list`, reply headers, notices
 and routing all use this name. HARNESS tells Claude and Codex apart.
 Only the owner may call arbitrary roster names; configured named targets keep the
 rule's allowed-sender checks. `text agents` lists reachable names. Both harnesses keep
@@ -75,9 +75,7 @@ the neutral key is absent. Activity includes the harness's timestamp and message
 exchanged with that exact agent by this engine. Older unnamed stopped agents drop off.
 Stopped agents show as `asleep`; messaging resumes that exact conversation through
 `/ask`, with ordinary acceptance receipts and held failures. `/list asleep` filters them.
-Existing `<folder>-codex` handles, including their id endings, remain aliases to the
-same thread for saved chat rules and reply stamps. UUID return addresses remain exact.
-Historical aliases are reserved UUID bindings in engine state and survive renames, expiry and restart. Saved routes with those bindings migrate to UUIDs. UUID-bearing saved rules and return addresses seed the bindings. Conflicting history and UUID-less saved aliases with no evidence stay held; the folder's new occupant never inherits them. Inspect the intended agent and save its UUID to resolve a held route. A native name conflicting with a reserved alias gets an id ending for its tag.
+UUID reply stamps keep their exact return addresses. Listing agents leaves saved rules and retained targets unchanged.
 An unmatched tag in an owner's routing message gets a short notice naming it. The
 owner's own chat or private group keeps the note there; other chats use `noticeChat`,
 else `ownerChat`. Matched agents still receive the message. Configured names and wake
