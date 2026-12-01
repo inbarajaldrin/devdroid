@@ -63,6 +63,7 @@ test('doctor never sends; reports absent round trip instead of claiming success'
   const execute=async(cmd,args)=>{if(cmd==='launchctl')return {stdout:'state = running'};if(cmd==='systemctl')return {stdout:'ActiveState=active\nSubState=running\n'};return {};};
   await install({directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute});
   for(const name of ['baileys','pino','qrcode-terminal','sharp','link-preview-js']){const folder=path.join(directory,'runtime/engine/baileys/node_modules',name);fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'index.js'),'module.exports={};');}
+  require('./receiver-fixture.cjs').seedReceiver(path.join(directory,'runtime/engine/baileys/node_modules/baileys'));
   write(path.join(directory, 'auth/creds.json'), { me: { id: 'bot' }, account: { details: 'signed' } });
   const call = async (_socket, req) => { assert.deepEqual(req, { cmd: 'ping' }); return { ok: true, ready: true }; };
   const absent = await doctor({ directory, call, execute,env:{HOME:directory} }); assert.equal(absent.ok, false); assert.equal(absent.checks.roundTrip, 'not-verified');

@@ -132,6 +132,10 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
     catch (e) { issues.push({code:'DEPENDENCY_MANIFEST',file:path.join(runtime,'engine/baileys',name),error:e.message}); }
     if (!fs.existsSync(path.join(runtime,'engine/baileys/node_modules/baileys'))) issues.push({code:'DEPENDENCIES_MISSING',error:'Run setup repair to install the runtime dependencies'});
     else try{await execute('npm',['ls','--omit=dev','--json'],{cwd:path.join(runtime,'engine/baileys'),timeout:10000,maxBuffer:262144});}catch(e){issues.push({code:e.code===1?'DEPENDENCIES_MISSING':'DEPENDENCY_CHECK_FAILED',error:e.stderr || e.message});}
+    if(fs.existsSync(path.join(runtime,'engine/baileys/durable.cjs'))) {
+      const receiver=path.join(runtime,'engine/baileys/node_modules/baileys/lib/Socket/messages-recv.js');
+      if(!fs.existsSync(receiver) || !fs.readFileSync(receiver,'utf8').includes('textDurableIntake: true'))issues.push({code:'DEPENDENCIES_MISSING',file:receiver,error:'The durable intake hook is missing; setup repair reinstalls dependencies with the checked hook'});
+    }
   }
   for(const [name,source] of Object.entries(services.definition({directory,account:config.account,platform,env}).templates)){
     const file=path.join(directory,'service',name);if(!fs.existsSync(file))continue;
@@ -167,7 +171,7 @@ async function repair(options) {
   if(before.issues.some(i=>i.code==='DEPENDENCIES_MISSING')){
     const engine=path.join(runtime,'engine/baileys'),stage=fs.mkdtempSync(path.join(directory,'repair-dependencies-'));
     try{
-      for(const name of ['package.json','package-lock.json'])fs.copyFileSync(path.join(engine,name),path.join(stage,name));
+      for(const name of ['package.json','package-lock.json','durable.cjs'])if(fs.existsSync(path.join(engine,name)))fs.copyFileSync(path.join(engine,name),path.join(stage,name));
       await execute('npm',['ci','--no-audit','--no-fund'],{cwd:stage,maxBuffer:1024*1024});
       insist(fs.existsSync(path.join(stage,'node_modules')),'DEPENDENCY_INSTALL_FAILED','npm did not create dependencies; original runtime remains intact');
       if(fs.existsSync(path.join(engine,'node_modules'))){dependencyBackup=path.join(directory,'dependencies-backup-'+Date.now());fs.renameSync(path.join(engine,'node_modules'),dependencyBackup);}

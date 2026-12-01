@@ -12,6 +12,7 @@ function fixture(t){
   const execute=async(cmd,args,opts)=>{
     calls.push([cmd,args,opts]);
     if(cmd==='npm'&&args[0]==='ci')for(const name of ['baileys','pino','qrcode-terminal','sharp','link-preview-js']){const folder=path.join(opts.cwd,'node_modules',name);fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'index.js'),'module.exports={};');}
+    if(cmd==='npm'&&args[0]==='ci')require('./receiver-fixture.cjs').seedReceiver(path.join(opts.cwd,'node_modules/baileys'));
     if(cmd===process.execPath||cmd==='/bin/sh')return promisify(execFile)(cmd,args,opts);
     return {stdout:cmd==='loginctl'?'Linger=yes\n':cmd==='systemctl'?'ActiveState=active\nSubState=running\nExecMainStatus=0\nRestart=on-failure\nRestartUSec=30s\n':'state = running'};
   };
@@ -79,6 +80,13 @@ test('healthy repair leaves patched dependencies and customized service definiti
   const before=f.calls.filter(([cmd,args])=>cmd==='npm'&&args[0]==='ci').length;
   const result=await repair(options);assert.equal(result.ok,true,JSON.stringify(result.after?.issues));
   assert.equal(f.calls.filter(([cmd,args])=>cmd==='npm'&&args[0]==='ci').length,before);assert.equal(fs.readFileSync(patch,'utf8'),'keep this patch');assert.equal(fs.readFileSync(installed.service.template,'utf8'),customized);
+});
+test('doctor detects an unpatched receiver and dependency repair installs the checked hook',async t=>{
+  const f=fixture(t),options={...f,platform:'linux',bundle:{version:1,rules:[]}};await install(options);
+  const file=path.join(f.directory,'runtime/engine/baileys/node_modules/baileys/lib/Socket/messages-recv.js');
+  fs.copyFileSync(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Socket/messages-recv.js'),file);
+  assert.ok((await doctor(options)).issues.some(i=>i.code==='DEPENDENCIES_MISSING'&&i.file===file));
+  const result=await repair(options);assert.equal(result.ok,true,JSON.stringify(result.after?.issues));assert.match(fs.readFileSync(file,'utf8'),/textDurableIntake: true/);
 });
 test('failed dependency repair stages npm separately and preserves every installed patch',async t=>{
   const f=fixture(t),options={...f,platform:'linux',bundle:{version:1,rules:[]}};await install(options);

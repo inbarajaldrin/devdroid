@@ -72,6 +72,78 @@ test('F7: every item in a received backlog is durable before waiting behind acti
  f.handlers['messages.upsert']({messages});
  try{const dir=path.join(f.directory,'intake');assert.equal(fs.existsSync(dir)?fs.readdirSync(dir).length:0,40);await new Promise(r=>setImmediate(r));assert.equal(started,4);wa.close();assert.ok(fs.readdirSync(dir).length>=36);}finally{finish();}
 });
+test('the pinned receiver persists decrypted content before its delivery receipt, even with buffered upserts',async t=>{
+  const f=await fixture(t),{receiver}=require('./receiver-fixture.cjs');
+  let receipted=false;
+  const r=receiver(f.directory,f.deps.socketOptions.retainInbound,{sendReceipt:async()=>{
+    const files=fs.readdirSync(path.join(f.directory,'intake')).map(n=>JSON.parse(fs.readFileSync(path.join(f.directory,'intake',n))));
+    assert.equal(files.length,1);assert.equal(files[0].message.text,'original text');assert.equal(files[0].message.unreadable,false);receipted=true;
+  }});
+  await r.handler({attrs:{id:'received',from:'project@g.us',participant:'person@lid',t:String(r.msg.messageTimestamp)}});
+  assert.equal(receipted,true);assert.deepEqual(r.calls,['upsert']);await f.wa.drain();
+});
+test('the pinned receiver refuses acknowledgements on durable-write failure and journals no-upsert stubs',async t=>{
+  const f=await fixture(t),{receiver}=require('./receiver-fixture.cjs');
+  const r=receiver(f.directory,raw=>{if(raw.message)throw Object.assign(new Error('disk full'),{code:'INBOUND_DURABILITY'});});
+  await assert.rejects(r.handler({attrs:{id:'received',from:'project@g.us'}}),{code:'INBOUND_DURABILITY'});assert.deepEqual(r.calls,[]);
+  let durableStub=false;
+  const stub=receiver(f.directory,f.deps.socketOptions.retainInbound,{getBinaryNodeChild:()=>({attrs:{type:'msmsg'}}),sendMessageAck:async()=>{
+    const saved=fs.readdirSync(path.join(f.directory,'intake')).map(n=>JSON.parse(fs.readFileSync(path.join(f.directory,'intake',n))));durableStub=saved.some(v=>v.message.unreadable);
+  }});
+  await stub.handler({attrs:{id:'unreadable',from:'project@g.us',participant:'person@lid',t:'1796059800'}});
+  assert.equal(durableStub,true);
+  await f.wa.drain();
+});
+test('catching-up status covers offline handover and outstanding local intake',async t=>{
+  const f=await fixture(t);assert.equal((await f.wa.status()).catchingUp,true);
+  await f.handlers['connection.update']({receivedPendingNotifications:true});assert.equal((await f.wa.status()).catchingUp,false);
+  f.handlers['messages.upsert']({messages:[{key:{id:'late',remoteJid:'owner@lid'},message:{conversation:'hello'}}]});
+  assert.equal((await f.wa.status()).catchingUp,true);await f.wa.drain();assert.equal((await f.wa.status()).catchingUp,false);
+});
+test('catching-up includes offline nodes waiting inside Baileys after server handover',async t=>{
+  const f=await fixture(t),{receiver}=require('./receiver-fixture.cjs'),offline=[];
+  const r=receiver(f.directory,f.deps.socketOptions.retainInbound,{offlineNodeProcessor:{enqueue:(_type,node)=>offline.push(node)}});
+  r.scope.config.finishInbound=f.deps.socketOptions.finishInbound;
+  await r.handler({attrs:{id:'received',from:'project@g.us',participant:'person@lid',offline:'1'}});
+  await f.handlers['connection.update']({receivedPendingNotifications:true});await f.wa.drain();
+  assert.equal((await f.wa.status()).catchingUp,true);assert.equal((await f.wa.status()).decodingPending,1);
+  // The SDK now starts the queued node's decryption.
+  delete offline[0].attrs.offline;await r.handler(offline[0]);await f.wa.drain();assert.equal((await f.wa.status()).catchingUp,false);
+});
+test('a duplicate dispatching result cannot erase the active intake journal',async t=>{
+  const f=await fixture(t);const wa=await f.transport({...f.options,onMessage:async()=>({ok:true,duplicate:true,status:'dispatching'})});t.after(()=>wa.close());
+  f.handlers['messages.upsert']({messages:[{key:{id:'active',remoteJid:'owner@lid'},message:{conversation:'keep'}}]});
+  await wa.drain();assert.equal(fs.readdirSync(path.join(f.directory,'intake')).length,1);
+});
+test('the dependency hook is idempotent and refuses receiver drift without changing the package',async t=>{
+  const f=await fixture(t),{seedReceiver}=require('./receiver-fixture.cjs'),{patch}=require('../engine/baileys/durable.cjs'),root=path.join(f.directory,'patched');seedReceiver(root);
+  const file=path.join(root,'lib/Socket/messages-recv.js'),before=fs.readFileSync(file,'utf8');patch(root);assert.equal(fs.readFileSync(file,'utf8'),before);
+  const drift=fs.readFileSync(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Socket/messages-recv.js'),'utf8').replace('await decrypt();','await anotherDecrypt();');fs.writeFileSync(file,drift);
+  assert.throws(()=>patch(root),/pinned receiver changed/);assert.equal(fs.readFileSync(file,'utf8'),drift);
+});
+test('pre-receipt capture uses Baileys addressing without changing its receipt keys',async t=>{
+  const cleanMessage=require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Utils/process-message.js')).cleanMessage;
+  const f=await fixture(t,{cleanMessage}),{receiver}=require('./receiver-fixture.cjs');
+  const r=receiver(f.directory,f.deps.socketOptions.retainInbound);r.scope.config.finishInbound=f.deps.socketOptions.finishInbound;
+  r.msg.key.remoteJid='123:4@s.whatsapp.net';r.msg.key.participant='456:8@s.whatsapp.net';
+  await r.handler({attrs:{id:'received',from:r.msg.key.remoteJid,participant:r.msg.key.participant}});await f.wa.drain();
+  assert.equal(f.delivered.length,1);assert.equal(f.delivered[0].chat,'123@s.whatsapp.net');assert.ok(f.delivered[0].senders.includes('456@s.whatsapp.net'));
+  assert.equal(r.msg.key.remoteJid,'123:4@s.whatsapp.net');assert.equal((await f.wa.status()).decodingPending,0);
+});
+test('a real encoded placeholder resend is durable before its protocol wrapper is receipted',async t=>{
+  const proto=require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'WAProto/index.js')).proto;
+  const f=await fixture(t,{proto}),{receiver}=require('./receiver-fixture.cjs');
+  const original={id:'missing',chat:'project@g.us',key:{id:'missing',remoteJid:'project@g.us',participant:'person@lid'},timestamp:1796059800,receivedAt:Date.now()-60000};
+  require('../engine/lib/store.cjs').write(path.join(f.directory,'state.json'),{unreadable:{'project@g.us:missing':{message:original,status:'pending'}}});
+  const bytes=proto.WebMessageInfo.encode({key:{id:'missing'},message:{conversation:'the resent words'}}).finish();
+  let durable=false;
+  const r=receiver(f.directory,f.deps.socketOptions.retainInbound,{sendReceipt:async()=>{
+    durable=fs.readdirSync(path.join(f.directory,'intake')).map(n=>JSON.parse(fs.readFileSync(path.join(f.directory,'intake',n)))).some(v=>v.message.id==='missing'&&v.message.text==='the resent words'&&v.message.timestamp===original.timestamp);
+  }});
+  r.msg.message={protocolMessage:{peerDataOperationRequestResponseMessage:{peerDataOperationResult:[{placeholderMessageResendResponse:{webMessageInfoBytes:bytes}}]}}};
+  await r.handler({attrs:{id:'received',from:'project@g.us',participant:'person@lid'}});assert.equal(durable,true);await f.wa.drain();
+  const recovered=f.delivered.find(m=>m.id==='missing');assert.ok(recovered);assert.equal(recovered.chat,original.chat);assert.equal(recovered.receivedAt,original.receivedAt);
+});
 test('H2: a socket write stays pending until server acknowledgement and ERROR 463 refuses it',async t=>{
   const f=await fixture(t);f.deps.manualAck=true;let done=false;const sending=f.wa.send('project@g.us','fixture',{id:'server-refusal'}).finally(()=>done=true);
   await new Promise(r=>setImmediate(r));assert.equal(done,false);assert.equal(typeof f.handlers['messages.update'],'function');
