@@ -32,6 +32,12 @@ notice for the saved duration, or renew 7d, renew 30d or renew 90d. Renewal star
 once and keeps every other setting. An older timer without a saved duration needs
 an explicit length once.
 
+With two numbers, devdroid's notices always come from the agent's number, including
+timers, failures, listening hints, drafts and proposals owned by the other account.
+Swipe-replies go back to the owning account once; its confirmations also come from
+the agent's number. If that engine is down, notices stay held and retry there.
+On-screen approvals keep their local path. One-number setups keep their sender.
+
 A chat’s rule saves the user’s target choice: an existing agent or a fresh persistent
 agent whose role, instructions and permissions you choose together. Recommend a fresh
 agent for other people; explain its powers plainly. Confirm an existing full-access

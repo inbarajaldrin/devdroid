@@ -1,7 +1,7 @@
 const { generateKeyPairSync, sign, verify, randomUUID } = require('node:crypto');
 const { insist } = require('./errors.cjs');
 // The signing key lives only in this engine process. The public socket cannot mint
-// WhatsApp input or publication authority; relays verify a peer's key over SSH.
+// WhatsApp input or publication authority; relays fetch keys from configured peer engines.
 class Relay {
   #private;
   constructor({ host, peers = [], keyFor, now = Date.now }) {

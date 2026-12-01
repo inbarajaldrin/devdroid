@@ -69,6 +69,11 @@ one ended notice. No repeated reminders follow the ended notice. If the engine
 returns after expiry, it posts only the ended notice. The maintenance loop checks
 every 30 seconds while the transport is ready.
 
+With two numbers, the agent account posts both notices, including for a timer
+owned by the other account. A renewal swipe-reply is routed back to that timer's
+account, and its confirmation comes from the agent number. An unavailable agent
+engine leaves the notice held for retry with the same message ID.
+
 The owner can swipe-reply to either notice with `renew` for the saved duration, or
 `renew 7d`, `renew 30d`, `renew 90d`. The new expiry is measured from that reply,
 keeping the complete rule and saved permissions, with a short confirmation.
