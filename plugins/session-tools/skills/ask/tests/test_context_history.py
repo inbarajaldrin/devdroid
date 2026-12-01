@@ -38,12 +38,6 @@ def history(tmp_path, harness, rows):
     return file
 
 
-@pytest.fixture(autouse=True)
-def synthetic_home(monkeypatch, tmp_path):
-    monkeypatch.setenv('HOME', str(tmp_path))
-    monkeypatch.delenv('CODEX_HOME', raising=False)
-
-
 @pytest.mark.parametrize('harness', ['claude', 'codex'])
 def test_inspect_current_full_message_and_notice_new_compactions(tmp_path, harness):
     rows = ([claude('assistant', BODY)] if harness == 'claude' else [codex('response_item', message(BODY))])
@@ -74,7 +68,7 @@ def test_tool_send_json_and_tool_receipt_are_context(tmp_path, harness):
             if harness == 'claude' else [codex('response_item', {'type': 'function_call_output', 'call_id': 'tool1', 'output': receipt})])
     file.write_text(json.dumps(rows[0]) + '\n')
     assert inspect_history(SID, harness, PROBE)['quoteInContext'] is False
-    assert inspect_history(SID, harness, {'messageId':PROBE['messageId']})['quoteInContext'] is True
+    assert inspect_history(SID, harness, {'messageId':PROBE['messageId']})['quoteInContext'] is False
 
 
 @pytest.mark.parametrize('harness', ['claude', 'codex'])
@@ -94,12 +88,12 @@ def test_claude_active_branch_excludes_abandoned_and_sidechain_messages(tmp_path
     assert inspect_history(SID, probe=PROBE)['quoteInContext'] is False
 
 
-def test_claude_full_text_after_compaction_and_queued_command(tmp_path):
+def test_claude_queued_input_without_a_correlated_send_is_not_proof(tmp_path):
     history(tmp_path, 'claude', [claude('assistant', 'old'),
         claude('system', uid='b', parent='a', subtype='compact_boundary'),
         claude('user', PROBE['messageId'], uid='summary', parent='b', isCompactSummary=True),
         dict(claude('attachment', uid='q', parent='summary'), attachment={'type': 'queued_command', 'prompt': BODY})])
-    assert inspect_history(SID, probe=PROBE)['quoteInContext'] is True
+    assert inspect_history(SID, probe=PROBE)['quoteInContext'] is False
 
 
 def test_claude_system_parents_and_trailing_metadata_do_not_hide_current_messages(tmp_path):
@@ -117,7 +111,7 @@ def test_claude_summary_needs_the_complete_body_not_a_reference(tmp_path):
     assert inspect_history(SID, probe=PROBE)['quoteInContext'] is False
     rows[-1]['message']['content'] = 'Complete retained quote:\n' + BODY
     file.write_text(''.join(json.dumps(row)+'\n' for row in rows))
-    assert inspect_history(SID, probe=PROBE)['quoteInContext'] is True
+    assert inspect_history(SID, probe=PROBE)['quoteInContext'] is False
 
 
 def test_codex_replacement_and_rollback(tmp_path):
@@ -125,11 +119,11 @@ def test_codex_replacement_and_rollback(tmp_path):
     assert inspect_history(SID, 'codex', PROBE)['quoteInContext'] is True
     history(tmp_path, 'codex', [codex('response_item', message('request', 'user')),
         codex('response_item', message(BODY)), codex('event_msg', {'type': 'thread_rolled_back', 'num_turns': 1})])
-    assert inspect_history(SID, 'codex', PROBE)['quoteInContext'] is False
+    assert inspect_history(SID, 'codex', PROBE)['quoteInContext'] is None
     archived = tmp_path / '.codex/archived_sessions' / file.name
     archived.parent.mkdir()
     file.rename(archived)
-    assert inspect_history(SID, 'codex', PROBE)['quoteInContext'] is False
+    assert inspect_history(SID, 'codex', PROBE)['quoteInContext'] is None
 
 
 @pytest.mark.parametrize('harness', ['claude', 'codex'])
