@@ -1294,7 +1294,7 @@ class Engine {
     m.receivedAt ??= this.now();
     if (!m.unreadable && !String(m.text || '').trim() && !m.media) {
       const key=this.canonical(m.chat,m.chatAliases)+':'+m.id, pending=this.state.unreadable[key];
-      if(pending){pending.status='non-content';delete this.state.inbound[key];this.save();}
+      if(pending){pending.status='non-content';delete this.state.inbound[key];this.cancelUnreadableNotice(pending);this.save();}
       return {ok:true,ignored:'non-content'};
     }
     // Unsubscribed chatter is neither retained work nor an owner-facing failure.
@@ -1330,7 +1330,7 @@ class Engine {
     m.chat = this.canonical(m.chat, m.chatAliases);
     const key = m.chat+':'+m.id, unreadable=this.state.unreadable[key];
     if (this.isEcho(m)) {
-      if(unreadable){unreadable.status='echo';if(this.state.inbound[key]?.status==='unreadable')delete this.state.inbound[key];this.save();}
+      if(unreadable){unreadable.status='echo';if(this.state.inbound[key]?.status==='unreadable')delete this.state.inbound[key];this.cancelUnreadableNotice(unreadable);this.save();}
       return { ok: true, ignored: 'echo' };
     }
     // Only a verified account envelope (or its retained work) can process a reply to a notice posted by the agent.
@@ -1340,6 +1340,7 @@ class Engine {
     }
     if (!m.unreadable && unreadable && unreadable.reason==='undecryptable') {
       unreadable.status='recovered'; unreadable.recoveredAt=this.now();
+      this.cancelUnreadableNotice(unreadable);
       m.receivedAt=unreadable.message.receivedAt;
       if(this.state.inbound[key]?.status==='unreadable')delete this.state.inbound[key];
       this.save();
@@ -1569,11 +1570,19 @@ class Engine {
     if(this.reportingUnreadable)return this.reportingUnreadable;
     this.reportingUnreadable=this.reportUnreadable().finally(()=>{this.reportingUnreadable=null;});return this.reportingUnreadable;
   }
+  cancelUnreadableNotice(item) {
+    const sent=this.state.sent[item.noticeId],failure=this.state.failures[item.failureId || sent?.failureId];
+    // Recovery cancels future notices even if an earlier notice's acceptance is unknown.
+    if(failure && !terminal(failure)){failure.status='discarded';failure.discardReason='Readable content arrived; the unreadable notice is no longer needed';}
+    if(sent?.status==='not-delivered')sent.status='discarded';
+    this.save();
+    if(failure?.status==='discarded' && failure.file)fs.rmSync(failure.file,{force:true});
+  }
   async reportUnreadable() {
     for(const item of Object.values(this.state.unreadable)) {
       if(item.status!=='pending' || item.reason==='undecryptable' && this.now()-item.ts<(this.config.unreadableGraceMs ?? 60000))continue;
       const m=item.message;
-      if(m.fromMe || !isOwner(m,this.config) && !this.ownerSpace(m.chat) && !this.rules().rules.some(r=>r.chat===m.chat)) {item.status='recorded';this.save();continue;}
+      if(m.auditOnly || m.fromMe || !isOwner(m,this.config) && !this.ownerSpace(m.chat) && !this.rules().rules.some(r=>r.chat===m.chat)) {item.status='recorded';this.save();continue;}
       item.noticeId ||= await this.messageId();this.save();
       if(item.status!=='pending')continue;
       const words=this.config.aiPrefix+"A message in "+this.label(m.chat)+' from '+(m.senderLabel || m.senders?.join(', ') || 'an unknown sender')+' at '+(m.timestamp?timing.time(m.timestamp*1000):'an unknown send time')+" couldn't be read"+(item.reason==='history-before-install'?' (sent before this engine was installed)':'')+'. Please ask the sender to resend it.';
@@ -1647,6 +1656,7 @@ class Engine {
       const op=read(file,null),key=op.inputKey || name.slice(0,-5);
       // Ignored traffic stays ignored after a stop, rather than becoming a held delivery.
       if(this.isEcho(op.message) || !op.message.unreadable && !String(op.message.text || '').trim() && !op.message.media){require('./intake.cjs').complete(file,op.message);continue;}
+      if(op.message.raw?.envelopeOnly)continue; // No acknowledgement was attempted; await WhatsApp's redelivery.
       if(op.message.unreadable){await this.receive(op.message,op.trustedRelay,false,op.noticeReply);require('./intake.cjs').complete(file,op.message);continue;}
       const derived=[...Object.values(this.state.sent),...Object.values(this.state.deliveries).filter(d=>d.prompt),...Object.values(this.state.failures)].some(v=>v.inputKey===key);
       const old=this.state.inbound[(this.state.aliases[op.message.chat] || op.message.chat)+':'+op.message.id];

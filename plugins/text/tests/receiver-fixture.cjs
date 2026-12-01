@@ -11,16 +11,22 @@ function receiver(directory,retainInbound,overrides={}){
   const calls=[],msg={key:{id:'received',remoteJid:'project@g.us',participant:'person@lid'},messageTimestamp:1796059800,message:{conversation:'original text'}};
   const scope={config:{retainInbound},getBinaryNodeChild:()=>null,logger:{debug(){},warn(){},error(){}},
     decodeMessageNode:require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Utils/decode-wa-message.js')).decodeMessageNode,
-    authState:{creds:{me:{id:'bot@s.whatsapp.net'}}},signalRepository:{},messageRetryManager:null,
+    authState:{creds:{me:{id:'bot@s.whatsapp.net'}}},signalRepository:{lidMapping:{getPNForLID:async()=>null,storeLIDPNMappings:async()=>{}},migrateSession:async()=>{}},messageRetryManager:null,
+    jidDecode:require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/WABinary/jid-utils.js')).jidDecode,
     decryptMessageNode:()=>({fullMessage:msg,author:'person@lid',decrypt:async()=>{}}),messageMutex:{mutex:fn=>fn()},
     proto:{WebMessageInfo:{StubType:{CIPHERTEXT:2}}},isJidNewsletter:()=>false,isLidUser:()=>false,sendActiveReceipts:true,
     sendReceipt:async()=>calls.push('receipt'),sendMessageAck:async()=>calls.push('ack'),getHistoryMsg:()=>null,cleanMessage(){},upsertMessage:async()=>calls.push('upsert'),binaryNodeToString:()=>'',
     NACK_REASONS:{MissingMessageSecret:1,UnhandledError:2,ParsingError:3},...overrides};
+  const auditStart=source.indexOf('const textAuditOnly = ')+'const textAuditOnly = '.length,auditEnd=source.indexOf('\n    const handleMessage',auditStart);
+  scope.textAuditOnly=new Function('scope','with(scope){return ('+source.slice(auditStart,auditEnd).trim().replace(/;$/,'')+');}')(scope);
+  scope.sendNode=scope.sendMessageAck;scope.buildAckStanza=require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Utils/stanza-ack.js')).buildAckStanza;
+  const ackStart=source.indexOf('const sendMessageAck = ')+'const sendMessageAck = '.length,ackEnd=source.indexOf('    const rejectCall',ackStart);
+  scope.sendMessageAck=new Function('scope','with(scope){return ('+source.slice(ackStart,ackEnd).trim().replace(/;$/,'')+');}')(scope);
   const handler=new Function('scope','with(scope){return ('+source.slice(start,end).trim().replace(/;$/,'')+');}')(scope);
   const processStart=source.indexOf('const processNode = ')+'const processNode = '.length,processEnd=source.indexOf('    // recv a message',processStart);
   scope.ev={buffer(){},flush(){}};scope.shouldIgnoreJid=()=>false;scope.S_WHATSAPP_NET='s.whatsapp.net';
   scope.processNodeWithBuffer=async(node,_id,exec)=>exec(node);
   const processNode=new Function('scope','with(scope){return ('+source.slice(processStart,processEnd).trim().replace(/;$/,'')+');}')(scope);
-  return {handler:(node)=>processNode('message',node,'test',handler),msg,calls,scope,root,file};
+  return {handler:(node)=>{node.tag??='message';return processNode('message',node,'test',handler);},msg,calls,scope,root,file};
 }
 module.exports={receiver,seedReceiver};

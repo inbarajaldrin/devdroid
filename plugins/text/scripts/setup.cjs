@@ -72,6 +72,7 @@ async function install({ directory, config, bundle, execute = run, env = process
   try {
     for (const name of ['engine', 'skills', 'scripts', '.claude-plugin','LICENSE']) if(fs.existsSync(path.join(plugin,name)))fs.cpSync(path.join(plugin, name), path.join(stage, name), { recursive: true, filter: p => !p.split(path.sep).includes('node_modules') && !p.split(path.sep).includes('__pycache__') });
     await execute('npm', ['ci', '--no-audit', '--no-fund'], { cwd: path.join(stage, 'engine/baileys'), maxBuffer: 1024 * 1024 });
+    await execute(process.execPath,[path.join(stage,'engine/baileys/durable.cjs'),'--verify',path.join(stage,'engine/baileys/node_modules/baileys')]);
     const backup = existing ? path.join(directory, 'runtime-backup-' + Date.now()) : null;
     if (backup) fs.renameSync(path.join(directory, 'runtime'), backup);
     fs.renameSync(stage, path.join(directory, 'runtime'));
@@ -175,6 +176,7 @@ async function repair(options) {
     try{
       for(const name of ['package.json','package-lock.json','durable.cjs'])if(fs.existsSync(path.join(engine,name)))fs.copyFileSync(path.join(engine,name),path.join(stage,name));
       await execute('npm',['ci','--no-audit','--no-fund'],{cwd:stage,maxBuffer:1024*1024});
+      if(fs.existsSync(path.join(stage,'durable.cjs')))await execute(process.execPath,[path.join(stage,'durable.cjs'),'--verify',path.join(stage,'node_modules/baileys')]);
       insist(fs.existsSync(path.join(stage,'node_modules')),'DEPENDENCY_INSTALL_FAILED','npm did not create dependencies; original runtime remains intact');
       if(fs.existsSync(path.join(engine,'node_modules'))){dependencyBackup=path.join(directory,'dependencies-backup-'+Date.now());fs.renameSync(path.join(engine,'node_modules'),dependencyBackup);}
       fs.renameSync(path.join(stage,'node_modules'),path.join(engine,'node_modules'));

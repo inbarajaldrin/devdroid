@@ -39,7 +39,7 @@ test('install isolated source runtime; npm only at destination; no service activ
   const calls = [];
   const result = await install({ directory, config, bundle: { version: 1, rules: [] }, env: { ASK_SCRIPT: dependency }, execute: async (...args) => { calls.push(args); return {}; } });
   assert.equal(result.serviceInstalled, false); assert.equal(result.linked, false);
-  assert.equal(calls.length, 1); assert.equal(calls[0][0], 'npm'); assert.ok(calls[0][2].cwd.startsWith(directory));
+  assert.equal(calls.length, 2); assert.equal(calls[0][0], 'npm'); assert.ok(calls[0][2].cwd.startsWith(directory));assert.ok(calls[1][1].includes('--verify'));
   assert.equal(fs.existsSync(path.join(directory, 'runtime/skills/ask')), false);
   assert.ok(fs.existsSync(path.join(directory, 'runtime/engine/baileys/package-lock.json')));
   const installedAsk = require(path.join(directory, 'runtime/engine/lib/ask.cjs'));

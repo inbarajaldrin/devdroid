@@ -143,11 +143,11 @@ export async function transport({ directory, config, login = false, phone, onMes
       throw e; // The receiver must not acknowledge a failed durable write.
     }
   }
-  function finishInbound(node) {
-    const file=decoding.get(node);decoding.delete(node);
+  function beforeInboundAck(node) {
+    const file=decoding.get(node);
     if(!file)return;
     const pending=store.read(file,null)?.message;
-    // Some SDK branches acknowledge an unreadable envelope without ever emitting an upsert.
+    // Record an unreadable acknowledgement before it can reach the server; unprocessed envelopes are not losses.
     if(pending?.unreadable && pending.raw?.envelopeOnly && !closed)capture({...pending.raw,envelopeOnly:false});
   }
   function requireReady() {
@@ -169,7 +169,7 @@ export async function transport({ directory, config, login = false, phone, onMes
       try { const found = await latest({}); if (!found?.error && Array.isArray(found?.version)) version = found.version; } catch { /* Baileys ships a default version. */ }
     }
     sock = makeWASocket({ auth, version, browser: Browsers.macOS('Safari'), logger: pino({ level: 'silent' }),
-      markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, cachedGroupMetadata: async jid => groups.get(jid), retainInbound: capture, finishInbound });
+      markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, cachedGroupMetadata: async jid => groups.get(jid), retainInbound: capture, beforeInboundAck, finishInbound:node=>decoding.delete(node) });
     insist(dependencies || sock.textDurableIntake, 'BAILEYS_INTAKE_HOOK', 'Reinstall dependencies: durable receiver hook is required');
     sock.ev.on('creds.update', async () => { try { await saveCreds(); } catch (e) { onError(e); } });
     function receipts(items){
@@ -204,7 +204,8 @@ export async function transport({ directory, config, login = false, phone, onMes
         }
         if (u.connection === 'close' && !closed) {
           ready = false; catchingUp = true;
-          for(const node of decoding.keys())finishInbound(node);
+          // Unacknowledged queued nodes remain journaled for WhatsApp's reconnect redelivery.
+          decoding.clear();
           link.offlineSince ||= Date.now(); store.write(linkFile, link);
           const code = u.lastDisconnect?.error?.output?.statusCode;
           console.error(JSON.stringify({ whatsapp: 'closed', code: code ?? null, reason: u.lastDisconnect?.error?.message || null, version: version?.join('.') || null }));

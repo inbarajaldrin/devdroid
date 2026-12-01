@@ -134,3 +134,17 @@ test('restart recovery keeps non-content and known own echoes ignored',async t=>
   const restarted=new Engine(f.options);await restarted.startup();
   assert.equal(Object.keys(restarted.state.failures).length,0);assert.equal(f.sends.length,0);assert.equal(f.asks.length,0);assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,0);
 });
+test('a successful resend cancels an unreadable notice held through an outage',async t=>{
+  const f=fixture(t),send=f.options.wa.send;let offline=true;
+  f.options.wa.status=async()=>({ready:!offline});
+  f.options.wa.send=async(...args)=>{if(offline)throw Object.assign(new Error('link down'),{code:'WA_RECONNECTING',notDelivered:true});return send(...args);};
+  await f.engine.receive(f.message({text:'',unreadable:true}));f.advance(90000);await f.engine.retry();
+  const item=f.engine.state.unreadable['project@g.us:question'];assert.equal(item.status,'notice-held');const failure=f.engine.state.failures[item.failureId];assert.equal(failure.status,'retrying');
+  await f.engine.receive(f.message());offline=false;await f.engine.retry();assert.equal(f.asks.length,1);assert.equal(f.sends.length,0);assert.equal(failure.status,'discarded');assert.equal(f.engine.retryQueue.count(),0);
+});
+test('ignored add-ons are audited without resend notices and unacknowledged envelopes await redelivery',async t=>{
+  const f=fixture(t,{unreadableGraceMs:0});await f.engine.receive(f.message({text:'',unreadable:true,auditOnly:true}));await f.engine.retry();assert.equal(f.sends.length,0);assert.equal(f.engine.state.unreadable['project@g.us:question'].status,'recorded');
+  retain(f.engine.intakeDirectory,f.message({id:'waiting',text:'',unreadable:true,raw:{envelopeOnly:true}}));
+  const restarted=new Engine(f.options);await restarted.startup();f.advance(180000);await restarted.retry();assert.equal(f.sends.length,0);assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,1);
+  await restarted.receive(f.message({id:'waiting'}));assert.equal(f.asks.length,1);assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,0);
+});

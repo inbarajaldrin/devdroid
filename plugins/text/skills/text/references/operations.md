@@ -252,14 +252,18 @@ resend before notifying the notice chat, else ownerChat. Notices identify chat,
 sender and original send time and ask for a resend. Unknown chats keep their record
 without an owner notice. Pre-install input is recorded and notified immediately in
 owner chats and chats with rules. Own engine echoes, broadcasts and non-content
-remain ignored. Compact inbound keys have no count or time expiry; pruning retained
+remain ignored. SDK add-ons (`msmsg`) and failures marked `decrypt-fail="hide"` are
+audit-only. A successful resend cancels any held notice about that message. Envelopes
+still awaiting SDK processing remain journaled for redelivery, without declaring a
+decryption failure. Compact inbound keys have no count or time expiry; pruning retained
 message bodies never makes a handled message eligible again.
 
 Dependency installation runs `engine/baileys/durable.cjs` against the pinned Baileys
 receiver. This checked hook journals incoming envelopes before the SDK queues them,
 and decrypted content before delivery receipts. A failed write stops the link without
 acknowledging that input. Intake and state writes sync both file and directory before
-returning. Keep the hook and its receiver tests aligned when changing the SDK version;
+returning. Install and repair verify the staged hook before replacing a runtime or its
+dependencies, including when npm lifecycle scripts were disabled. Keep the hook and its receiver tests aligned when changing the SDK version;
 the transport refuses an unpatched receiver. Dependency repair runs the same hook.
 
 `ping`/`status` expose `catchingUp`, `intakePending` and `decodingPending`.
@@ -565,7 +569,11 @@ live service behavior is proved by offline template tests.
 `node text/scripts/setup.cjs resume-point --directory <stopped-runtime>` records
 reactivation while the engine is stopped, without changing its history boundary or
 starting a service. Unhandled input since installation remains eligible after every
-restart and reactivation; inbound chat/message keys deduplicate redeliveries.
+restart and reactivation; inbound chat/message keys deduplicate redeliveries recorded
+by this engine. A switch-over keeps routing to the engine that recorded acceptance
+for the gap: `resume-point` does not import another device's handled keys or prove
+that it handled a particular message. Independently processing the same chat on two
+engines needs per-message acceptance evidence, never a timestamp cutoff.
 A rule edit or expiry while an answer is finishing keeps that answer and cause
 privately for review. Resend cannot bypass the new rule; revise/re-authorize it first.
 

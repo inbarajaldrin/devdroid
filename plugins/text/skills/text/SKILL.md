@@ -76,6 +76,8 @@ for the owner's chats and chats with rules, the notice chat names its chat, send
 and send time and asks for a resend because it couldn't be read. A decrypted resend
 still reaches the agent. This request is for content the engine could not deliver,
 distinct from repairing retained readable work.
+Cancel a held unreadable notice when its readable resend arrives. SDK add-ons and
+failures explicitly marked hidden are recorded without resend notices.
 Installation is the only history boundary. Keep inbound message keys through restarts
 and payload pruning. A ping with `catchingUp:true` means wait before restarting;
 deployment waits up to two minutes and skips that restart if catch-up continues.

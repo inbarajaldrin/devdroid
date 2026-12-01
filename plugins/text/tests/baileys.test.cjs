@@ -135,16 +135,16 @@ test('an own-device envelope uses its recipient chat and retains aliases without
   const r=receiver(f.directory,f.deps.socketOptions.retainInbound);r.scope.config.finishInbound=f.deps.socketOptions.finishInbound;
   r.msg.key={id:'received',remoteJid:'person@lid',remoteJidAlt:'123@s.whatsapp.net',fromMe:true};
   await r.handler({attrs:{id:'received',from:'bot@s.whatsapp.net',recipient:'person@lid',recipient_pn:'123@s.whatsapp.net',t:'1796059800'}});
-  await f.wa.drain();assert.equal(f.delivered.length,1);assert.equal(f.delivered[0].chat,'person@lid');assert.equal((await f.wa.status()).decodingPending,0);
+  await f.wa.drain();assert.equal(f.delivered.length,1);assert.equal(f.delivered[0].text,'original text');assert.equal(f.delivered[0].chat,'person@lid');assert.equal((await f.wa.status()).decodingPending,0);
   assert.equal(fs.readdirSync(path.join(f.directory,'intake')).length,0);
 });
-test('a disconnect makes undecoded journaled envelopes eligible for unreadable recovery',async t=>{
+test('a disconnect leaves unacknowledged envelopes journaled for redelivery without declaring them unreadable',async t=>{
   const f=await fixture(t),{receiver}=require('./receiver-fixture.cjs');
   const r=receiver(f.directory,f.deps.socketOptions.retainInbound,{offlineNodeProcessor:{enqueue(){}}});r.scope.config.finishInbound=f.deps.socketOptions.finishInbound;
   await r.handler({attrs:{id:'received',from:'project@g.us',participant:'person@lid',offline:'1'}});
   assert.equal((await f.wa.status()).decodingPending,1);
   await f.handlers['connection.update']({connection:'close',lastDisconnect:{error:{output:{statusCode:500}}}});await f.wa.drain();
-  assert.equal(f.delivered.length,1);assert.equal(f.delivered[0].unreadable,true);
+  assert.equal(f.delivered.length,0);assert.equal(fs.readdirSync(path.join(f.directory,'intake')).length,1);
 });
 test('a real encoded placeholder resend is durable before its protocol wrapper is receipted',async t=>{
   const proto=require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'WAProto/index.js')).proto;
@@ -159,6 +159,16 @@ test('a real encoded placeholder resend is durable before its protocol wrapper i
   r.msg.message={protocolMessage:{peerDataOperationRequestResponseMessage:{peerDataOperationResult:[{placeholderMessageResendResponse:{webMessageInfoBytes:bytes}}]}}};
   await r.handler({attrs:{id:'received',from:'project@g.us',participant:'person@lid'}});assert.equal(durable,true);await f.wa.drain();
   const recovered=f.delivered.find(m=>m.id==='missing');assert.ok(recovered);assert.equal(recovered.chat,original.chat);assert.equal(recovered.receivedAt,original.receivedAt);
+});
+test('acknowledged msmsg add-ons and hidden decryption failures stay audit-only',async t=>{
+  const f=await fixture(t),{receiver}=require('./receiver-fixture.cjs');
+  for(const [id,attrs] of [['addon',{type:'msmsg'}],['hidden',{type:'msg','decrypt-fail':'hide'}]]){
+    const r=receiver(f.directory,f.deps.socketOptions.retainInbound,{getBinaryNodeChild:()=>({attrs}),isJidStatusBroadcast:()=>false,retryMutex:{mutex:fn=>fn()},ws:{isOpen:true},sendRetryRequest:async()=>{},retryRequestDelayMs:0,MISSING_KEYS_ERROR_TEXT:'missing',NO_MESSAGE_FOUND_ERROR_TEXT:'empty'});
+    r.scope.config.beforeInboundAck=f.deps.socketOptions.beforeInboundAck;r.scope.config.finishInbound=f.deps.socketOptions.finishInbound;
+    r.msg.key.id=id;r.msg.message=undefined;r.msg.messageStubType=2;r.msg.messageStubParameters=['failed'];
+    await r.handler({attrs:{id,from:'project@g.us',participant:'person@lid',t:'1796059800'}});await f.wa.drain();
+    assert.ok(r.calls.includes('ack'));const m=f.delivered.find(m=>m.id===id);assert.ok(m);assert.equal(m.auditOnly,true);assert.equal(m.unreadable,true);
+  }
 });
 test('H2: a socket write stays pending until server acknowledgement and ERROR 463 refuses it',async t=>{
   const f=await fixture(t);f.deps.manualAck=true;let done=false;const sending=f.wa.send('project@g.us','fixture',{id:'server-refusal'}).finally(()=>done=true);
