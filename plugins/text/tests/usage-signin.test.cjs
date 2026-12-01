@@ -365,12 +365,25 @@ test('sign-in organizations: an unidentified existing Claude organization blocks
 from pathlib import Path
 from unittest.mock import patch
 d=Path(${JSON.stringify(dir)})
-old=dict(provider='claude',email='same@example.com',login=str(d/'old'));Path(old['login']).mkdir()
+old=dict(provider='claude',email='same@example.com',login=str(d/'old'));Path(old['login']).mkdir();(Path(old['login'])/'.credentials.json').write_text('{}')
 new=dict(provider='claude',email='same@example.com',slot=2,login=str(d/'new'))
 with patch.object(s,'claude_binary',return_value='/fixture/claude'),patch.object(s,'profile_of',return_value={'email':'same@example.com'}),patch.object(s,'Terminal') as terminal:
  result=s.sign_in(new,queue.Queue(),lambda event:None,[old,new])
  print(json.dumps(dict(ok=result['ok'],reason=result['reason'],started=terminal.called)))`);
   assert.equal(out.ok,false);assert.equal(out.started,false);assert.match(out.reason,/could not identify the organization/);
+});
+
+test('sign-in organizations: slots with no login yet never block each other', t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'usage-org-empty-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const out=py(`import usage_signin as s
+from pathlib import Path
+from unittest.mock import patch
+d=Path(${JSON.stringify(dir)})
+first=dict(provider='claude',email='same@example.com',slot=1,login=str(d/'first'));Path(first['login']).mkdir();(Path(first['login'])/'.claude.json').write_text('{}')
+second=dict(provider='claude',email='same@example.com',slot=2,login=str(d/'second'))
+with patch.object(s,'profile_of',return_value={}),patch.object(s.sys,'platform','linux'):
+ print(json.dumps(dict(found=s.other_organizations(second,[first,second]),has=s.has_claude_login(Path(first['login'])))))`);
+  assert.deepEqual(out.found,[]);assert.equal(out.has,false);
 });
 
 test('pop-up forms: macOS NSAlert data, Linux clickable links, timeout and Cancel are distinct', () => {

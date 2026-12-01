@@ -102,6 +102,18 @@ def profile_of(account, folder=None):
     return usage.login_profile(folder, claude_binary()) if account["provider"] == "claude" else usage.codex_profile(folder)
 
 
+def has_claude_login(folder):
+    """Whether a slot holds a Claude login at all. Asking an empty folder for its status leaves a
+    .claude.json behind, so a folder or that file is no login; only stored credentials are."""
+    if (folder / ".credentials.json").is_file():
+        return True
+    if sys.platform == "darwin" and shutil.which("security"):
+        result = subprocess.run(["security", "find-generic-password", "-s", usage.keychain_service(folder)],
+                                capture_output=True, text=True, timeout=30)
+        return result.returncode == 0
+    return False
+
+
 def other_organizations(account, accounts):
     """Inspect the other slots' local logins, including declarations predating organization pins."""
     found = []
@@ -115,7 +127,7 @@ def other_organizations(account, accounts):
         name = profile.get("orgName") or other.get("orgName")
         if org_id:
             found.append({"orgId": org_id, "orgName": name})
-        elif account["provider"] == "claude" and folder_of(other).exists():
+        elif account["provider"] == "claude" and has_claude_login(folder_of(other)):
             raise usage.Unreadable(f"could not identify the organization of your other /usage login for {account['email']}; sign in to {usage.account_selector(other)} again first")
     return found
 
