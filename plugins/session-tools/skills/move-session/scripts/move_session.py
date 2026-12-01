@@ -2401,7 +2401,26 @@ def check(session_id):
 def report_refusal(error):
     """A detached waiter has no one reading its stdout: a refusal also goes to the owner."""
     if os.environ.get("MOVE_SESSION_WAITER"):
-        notify("gave up, nothing moved: {}".format(error))
+        message = "move stopped: {}".format(error)
+        sid = os.environ.get("MOVE_SESSION_WAITER_SESSION")
+        try:
+            record = load_record(sid) if sid else None
+        except (OSError, ValueError):
+            record = None
+        if record:
+            returning = os.environ.get("MOVE_SESSION_WAITER_VERB") == "back"
+            side = "local" if returning else "remote"
+            workspace = record.get("workspace")
+            pairs = ([workspace] if isinstance(workspace, dict) else [])
+            pairs += (record.get("folders") or []) + (record.get("carried") or [])
+            paths = [pair[side] for pair in pairs if pair.get(side)]
+            paths += [record.get(side + "_transcript") or record.get(side + "_cwd")]
+            destinations = list(dict.fromkeys(path for path in paths if path))
+            if not returning:
+                destinations = ["{}:{}".format(record["host"], path) for path in destinations]
+            if destinations:
+                message += " Files may have been copied to {}.".format(", ".join(destinations))
+        notify(message)
 
 
 def detach_waiter(session_id, verb, argv=None):
@@ -2410,7 +2429,8 @@ def detach_waiter(session_id, verb, argv=None):
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a") as stream:
         child = subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + (sys.argv[1:] if argv is None else argv),
-                                 env=clean_env(MOVE_SESSION_WAITER="1"), stdin=subprocess.DEVNULL,
+                                 env=clean_env(MOVE_SESSION_WAITER="1", MOVE_SESSION_WAITER_SESSION=session_id,
+                                               MOVE_SESSION_WAITER_VERB=verb), stdin=subprocess.DEVNULL,
                                  stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
     return {"waiting": session_id, "verb": verb, "waiter_pid": child.pid, "log": str(log)}
 

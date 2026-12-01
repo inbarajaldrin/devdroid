@@ -6,6 +6,7 @@ import tempfile
 import time
 import sys
 import unittest
+from unittest.mock import patch
 
 os.environ["MOVE_SESSION_QUIET"] = "1"  # tests never send WhatsApp notices
 from pathlib import Path
@@ -17,6 +18,59 @@ SPEC.loader.exec_module(move)
 
 MAC = "/Users/me/Projects/untitled folder/app"
 LINUX = "/home/me/Projects/untitled folder/app"
+
+
+class RefusalNoticeTests(unittest.TestCase):
+    def test_waiter_failure_does_not_claim_nothing_changed(self):
+        with patch.dict(os.environ, {"MOVE_SESSION_WAITER":"1"}, clear=True), patch.object(move, "notify") as notify:
+            move.report_refusal(move.Refused("transfer interrupted"))
+        notify.assert_called_once_with("move stopped: transfer interrupted")
+
+    def test_foreground_failure_does_not_send_a_waiter_notice(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(move, "notify") as notify:
+            move.report_refusal(move.Refused("preflight failed"))
+        notify.assert_not_called()
+
+    def test_interrupted_sends_and_pulls_name_possible_copies(self):
+        record = {"host":"worker", "state":"sending", "sent":{"workspace":2},
+                  "workspace":{"local":MAC, "remote":LINUX},
+                  "carried":[{"local":"/local/extra", "remote":"/remote/extra"}],
+                  "local_transcript":"/local/session.jsonl", "remote_transcript":"/remote/session.jsonl"}
+        for verb, destinations in [("out", ["worker:" + LINUX, "worker:/remote/extra", "worker:/remote/session.jsonl"]),
+                                   ("back", [MAC, "/local/extra", "/local/session.jsonl"])]:
+            with self.subTest(verb=verb), patch.dict(os.environ, {"MOVE_SESSION_WAITER":"1",
+                    "MOVE_SESSION_WAITER_SESSION":"session", "MOVE_SESSION_WAITER_VERB":verb}, clear=True), \
+                    patch.object(move, "load_record", return_value=record) as load, patch.object(move, "notify") as notify:
+                move.report_refusal(move.Refused("stopped after copying"))
+                load.assert_called_once_with("session")
+                notice = notify.call_args.args[0]
+                self.assertTrue(notice.startswith("move stopped: stopped after copying"))
+                self.assertNotIn("nothing moved", notice)
+                for destination in destinations:
+                    self.assertIn(destination, notice)
+
+    def test_codex_folder_destinations_are_reported(self):
+        record = {"host":"worker", "workspace":MAC, "folders":[{"local":MAC, "remote":LINUX}],
+                  "remote_transcript":"/remote/rollout.jsonl", "folder_changes":[{"files":1}]}
+        with patch.dict(os.environ, {"MOVE_SESSION_WAITER":"1", "MOVE_SESSION_WAITER_SESSION":"thread",
+                "MOVE_SESSION_WAITER_VERB":"out"}, clear=True), \
+                patch.object(move, "load_record", return_value=record), patch.object(move, "notify") as notify:
+            move.report_refusal(OSError("append failed"))
+        self.assertIn("worker:" + LINUX, notify.call_args.args[0])
+
+    def test_unreadable_record_preserves_the_original_refusal(self):
+        with patch.dict(os.environ, {"MOVE_SESSION_WAITER":"1", "MOVE_SESSION_WAITER_SESSION":"session"}, clear=True), \
+                patch.object(move, "load_record", side_effect=ValueError("invalid record")), patch.object(move, "notify") as notify:
+            move.report_refusal(OSError("transfer interrupted"))
+        notify.assert_called_once_with("move stopped: transfer interrupted")
+
+    def test_detached_waiter_carries_its_session_and_direction(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(move, "LEDGER", Path(directory)), \
+                patch.object(move.subprocess, "Popen") as popen:
+            move.detach_waiter("session", "back", argv=["--codex", "back", "session"])
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(env["MOVE_SESSION_WAITER_SESSION"], "session")
+        self.assertEqual(env["MOVE_SESSION_WAITER_VERB"], "back")
 
 
 def rec(n, cwd=MAC):
