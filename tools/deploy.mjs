@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { waitForCatchup } from './text-catchup.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
@@ -52,10 +53,19 @@ if (only.has('text')) {
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   // Restart so the engines run the new code (an upgrade replaces files only).
-  const services = accounts.map(a => a === 'main' ? 'devdroid-text' : `devdroid-text-${a}`);
-  if (host) step('text engines restarted', ssh(`systemctl --user restart ${services.map(s => s + '.service').join(' ')}`));
-  else if (process.platform === 'darwin') step('text engines restarted', run('bash', ['-c', accounts.map(a => `launchctl kickstart -k gui/$(id -u)/com.devdroid.text${a === 'main' ? '' : '.' + a}`).join(' && ')]));
-  else step('text engines restarted', run('systemctl', ['--user', 'restart', ...services.map(s => s + '.service')]));
+  for (const acct of accounts) {
+    try {
+      await waitForCatchup(async remainingMs => {
+        const argv = [path.join(ROOT,'plugins/text/scripts/text.cjs'),'ping',...(acct==='main'?[]:['--account',acct])];
+        const r=run(process.execPath,[...argv,...(host?['--via',host]:[])],{timeout:Math.min(5000,remainingMs)});
+        return r.ok ? okJSON(r.out) : null;
+      });
+      const service=acct==='main'?'devdroid-text':`devdroid-text-${acct}`;
+      if (host) step(`text ${acct} restarted`,ssh(`systemctl --user restart ${service}.service`));
+      else if (process.platform==='darwin') step(`text ${acct} restarted`,run('bash',['-c',`launchctl kickstart -k gui/$(id -u)/com.devdroid.text${acct==='main'?'':'.'+acct}`]));
+      else step(`text ${acct} restarted`,run('systemctl',['--user','restart',service+'.service']));
+    } catch(e) {step(`text ${acct} restart skipped`,{ok:false,out:e.message});}
+  }
 }
 
 if (only.has('plugins') && !host) {

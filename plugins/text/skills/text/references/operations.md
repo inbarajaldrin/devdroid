@@ -237,6 +237,44 @@ the notification destination; `mode:"single"` and `agentTag` select one-number m
 `deliveryConcurrency`/`deliveryCapacity` bound agent work; `sendTimeoutMs` is 1–60000
 (default 30000). Rules and permissions live in the separate rule bundle.
 
+`lateMessageMinutes` is a nonnegative number (default 2). Only a delay strictly
+greater than that threshold adds timing text. Late input tells the agent the original
+send time, engine arrival, delivery attempt time and known reason. A delayed outgoing
+post carries `_written …, sent … (reason)_` below its text or caption. The engine
+stores `timestamp` (WhatsApp seconds), `receivedAt` (engine milliseconds),
+`agentAttemptAt` and `agentDeliveredAt` on deliveries; a busy agent queue has
+`agentQueuedAt` until acceptance. Outbound records keep `writtenAt`, `sendAttemptAt`
+and `sentAt`. Rendered dates and times explicitly use UTC.
+
+`unreadableGraceMs` is a nonnegative number (default 60000). Pending unreadables
+survive restarts; the retry sweep (every 30 seconds) checks for their decrypted
+resend before notifying the notice chat, else ownerChat. Notices identify chat,
+sender and original send time and ask for a resend. Unknown chats keep their record
+without an owner notice. Pre-install input is recorded and notified immediately in
+owner chats and chats with rules. Own engine echoes, broadcasts and non-content
+remain ignored. SDK add-ons (`msmsg`) and failures marked `decrypt-fail="hide"` are
+audit-only. A successful resend cancels any held notice about that message. Envelopes
+still awaiting SDK processing remain journaled for redelivery, without declaring a
+decryption failure. Compact inbound keys have no count or time expiry; pruning retained
+message bodies never makes a handled message eligible again.
+
+Dependency installation runs `engine/baileys/durable.cjs` against the pinned Baileys
+receiver. This checked hook journals incoming envelopes before the SDK queues them,
+and decrypted content before delivery receipts. A failed write stops the link without
+acknowledging that input. Intake and state writes sync both file and directory before
+returning. Install and repair verify the staged hook before replacing a runtime or its
+dependencies, including when npm lifecycle scripts were disabled. Keep the hook and its receiver tests aligned when changing the SDK version;
+the transport refuses an unpatched receiver. Dependency repair runs the same hook.
+
+`ping`/`status` expose `catchingUp`, `intakePending` and `decodingPending`.
+Catch-up covers offline handover, the SDK's decode queue and local intake.
+`tools/deploy.mjs` announces its wait and checks each engine before restarting it:
+after two minutes of continued catch-up it skips that engine's restart and reports
+failure. An unreadable ping also prevents a restart. SIGTERM closes the receiver,
+then drains outstanding work for up to 15 seconds; remaining inputs stay journaled
+for recovery. Offline tests exercise receipt ordering and SIGTERM with fake sockets;
+they do not prove live WhatsApp delivery behavior.
+
 Keep notices in the devdroid group by default; the owner may choose a separate
 notice-only group as `noticeChat`. Project group creation leaves that choice alone.
 `group-create` proposes a name through the existing approval path before creating
@@ -502,6 +540,20 @@ the person; the person enters them on the phone. Auth is owner-only (0700/0600),
 linking refuses a running engine. Doctor never sends. Repair can report outstanding
 failure notices only to `ownerChat`; it never releases work or activates a service.
 
+# Offline verification
+
+From the checkout root, use Node and a Python environment with Pillow on PATH.
+Point `TEXT_BAILEYS_PACKAGE` at a separate installation of the pinned Baileys release
+in `engine/baileys/package.json`; the tests only read it and patch disposable copies:
+
+```sh
+TEXT_BAILEYS_PACKAGE=/absolute/path/to/node_modules/baileys node --test plugins/text/tests/*.cjs
+```
+
+The suite covers both late directions and thresholds, unreadable resend/grace/notices,
+encoded placeholder resends, out-of-order restart catch-up, dedupe retention, receipt
+ordering, SIGTERM intake recovery, catch-up ping and bounded deploy waiting.
+
 # User-present verification
 
 Keep the previous service and state available for rollback. On every machine/account,
@@ -514,10 +566,15 @@ and ffmpeg), real unit parsing, the chosen lingering policy after logout/boot, r
 on exit 1 and stop on exit 0, logs, SSH pairing, and an actual phone round trip. No
 live service behavior is proved by offline template tests.
 
-Before reactivating after another engine has handled the gap, run
-`node text/scripts/setup.cjs resume-point --directory <stopped-runtime>` while this
-engine is stopped. It advances the inbound cutoff without starting or changing a
-service. Ordinary restarts retain catch-up; use resume-point only for switch-over.
+`node text/scripts/setup.cjs resume-point --directory <stopped-runtime>` records
+reactivation while the engine is stopped, without changing its history boundary or
+starting a service. Unhandled input since installation remains eligible after every
+restart and reactivation; inbound chat/message keys deduplicate redeliveries recorded
+by this engine. During a switch-over, keep routing to the engine that recorded acceptance
+for the gap. Reactivating a different device without its handled keys makes that gap
+eligible there again: `resume-point` does not import another device's handled keys or prove
+that it handled a particular message. Independently processing the same chat on two
+engines needs per-message acceptance evidence, never a timestamp cutoff.
 A rule edit or expiry while an answer is finishing keeps that answer and cause
 privately for review. Resend cannot bypass the new rule; revise/re-authorize it first.
 

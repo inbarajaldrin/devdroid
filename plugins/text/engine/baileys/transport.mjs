@@ -19,7 +19,10 @@ export async function transport({ directory, config, login = false, phone, onMes
   const root = path.basename(path.dirname(directory)) === 'accounts' ? path.dirname(path.dirname(directory)) : directory;
   const guard = inbound.createInboundGuard(new Set(config.ownerNumbers || []), path.join(root, 'engine-sends.log'));
   let sock, ready = false, closed = false, retry = 1000, retryTimer;
-  let intake = Promise.resolve();
+  let intake = Promise.resolve(), queued = 0, catchingUp = true, flushScheduled = false;
+  const pendingIntake = [];
+  const decoding = new Map();
+  const linkFile = path.join(directory, 'connection.json'), link = store.read(linkFile, { outages: [] });
   const acknowledgements=new Map();
   async function acknowledgedSend(chat,content,options){
     let timer,resolve,reject;
@@ -74,6 +77,79 @@ export async function transport({ directory, config, login = false, phone, onMes
   // Recent messages, so an agent can forward one by its key; and the waiters for older history it asked for.
   const recent = new Map(), historyWaiters = [];
   const remember = m => { if (!m?.key?.id) return; recent.set(m.key.remoteJid + ':' + m.key.id, m); if (recent.size > 1000) recent.delete(recent.keys().next().value); };
+  function addressed(raw) {
+    const key={...raw.key};
+    // Match the eventual upsert's addressing without mutating SDK receipt or reaction keys.
+    deps.cleanMessage?.({key},sock?.user?.id,sock?.user?.lid);
+    return {...raw,key};
+  }
+  function capture(raw, node) {
+    if (login || /@(broadcast|newsletter)$/.test(raw.key?.remoteJid || '') || guard.consumeDaemonSend(raw.key?.id)) return;
+    try {
+      raw=addressed(raw);
+      const file = path.join(directory, 'intake');
+      raw.receivedAt ??= Date.now();
+      if (link.outages.some(o => Number(raw.messageTimestamp) * 1000 >= o.from && Number(raw.messageTimestamp) * 1000 <= o.to)) raw.delayReason = 'WhatsApp was down';
+      const resent=[];
+      const responses=normalization.unwrap(raw.message).protocolMessage?.peerDataOperationRequestResponseMessage?.peerDataOperationResult || [];
+      for(const result of responses)if(result.placeholderMessageResendResponse?.webMessageInfoBytes){
+        try {
+          const decoded=deps.proto.WebMessageInfo.decode(result.placeholderMessageResendResponse.webMessageInfoBytes);
+          const originals=Object.values(store.read(path.join(directory,'state.json'),{}).unreadable || {}).filter(v=>v.message.id===decoded.key?.id);
+          if(!originals.length && fs.existsSync(file))for(const name of fs.readdirSync(file).filter(n=>n.endsWith('.json'))){
+            const pending=store.read(path.join(file,name),null)?.message;
+            if(pending?.unreadable && pending.id===decoded.key?.id)originals.push({message:pending});
+          }
+          const original=originals.length===1?originals[0].message:null;
+          const recovered=original?{...decoded,key:{...decoded.key,remoteJid:original.chat,...original.key},messageTimestamp:Number(decoded.messageTimestamp)||original.timestamp,pushName:original.senderLabel,receivedAt:original.receivedAt,delayReason:original.delayReason}:decoded;
+          if(!recovered.key?.id || !recovered.key.remoteJid)throw new Error('Resent message has no address');
+          resent.push(recovered);
+        } catch {raw.unreadable=true;}
+      }
+      const m = normalization.normalize(raw, linked), retained = intakeFiles.retain(file, m);
+      // Envelopes waiting in the SDK are durable, but are not failed decryptions yet.
+      if(raw.envelopeOnly){decoding.set(node,retained.file);return;}
+      raw.receivedAt = store.read(retained.file, {}).message?.receivedAt ?? raw.receivedAt;
+      // A placeholder resend is nested in a protocol message; retain its content before acknowledging the wrapper.
+      for(const recovered of resent)capture(recovered);
+      queued++;
+      pendingIntake.push({ raw, file: retained.file, message: m });
+      if (!flushScheduled) {
+        flushScheduled = true;
+        queueMicrotask(() => {
+          flushScheduled = false;
+          const batch = pendingIntake.splice(0);
+          const process = async items => {
+            if (closed) return;
+            if (onBatch) {
+              const results = await onBatch(items.map(m => m.raw), linked);
+              for (let i = 0; i < items.length; i++) if (results?.[i]?.status !== 'rejected' && !(results?.[i]?.value?.duplicate && results[i].value.status==='dispatching')) intakeFiles.complete(items[i].file, items[i].message);
+            } else await Promise.all(items.map(async ({ raw, file, message }) => {
+              try { const result=await onMessage(raw, linked);if(!(result?.duplicate && result.status==='dispatching'))intakeFiles.complete(file, message); } catch (e) { onError(e); }
+            }));
+          };
+          if (onBatch) intake = intake.then(() => process(batch)).catch(onError).finally(() => queued -= batch.length);
+          else for (let i = 0; i < batch.length; i += 4) {
+            const items = batch.slice(i, i + 4);
+            intake = intake.then(() => process(items)).catch(onError).finally(() => queued -= items.length);
+          }
+        });
+      }
+    } catch (e) {
+      e.code = 'INBOUND_DURABILITY';
+      onError(e);
+      closed = true; ready = false; sock?.end();
+      onExit(1);
+      throw e; // The receiver must not acknowledge a failed durable write.
+    }
+  }
+  function beforeInboundAck(node) {
+    const file=decoding.get(node);
+    if(!file)return;
+    const pending=store.read(file,null)?.message;
+    // Record an unreadable acknowledgement before it can reach the server; unprocessed envelopes are not losses.
+    if(pending?.unreadable && pending.raw?.envelopeOnly && !closed)capture({...pending.raw,envelopeOnly:false});
+  }
   function requireReady() {
     if (ready) return;
     const error = new errors.Refusal(closed ? 'LOGIN_EXPIRED' : 'WA_RECONNECTING', closed ? 'WhatsApp login expired; link again with the user present' : 'WhatsApp is reconnecting; nothing was submitted');
@@ -93,7 +169,8 @@ export async function transport({ directory, config, login = false, phone, onMes
       try { const found = await latest({}); if (!found?.error && Array.isArray(found?.version)) version = found.version; } catch { /* Baileys ships a default version. */ }
     }
     sock = makeWASocket({ auth, version, browser: Browsers.macOS('Safari'), logger: pino({ level: 'silent' }),
-      markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, cachedGroupMetadata: async jid => groups.get(jid) });
+      markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, cachedGroupMetadata: async jid => groups.get(jid), retainInbound: capture, beforeInboundAck, finishInbound:node=>decoding.delete(node) });
+    insist(dependencies || sock.textDurableIntake, 'BAILEYS_INTAKE_HOOK', 'Reinstall dependencies: durable receiver hook is required');
     sock.ev.on('creds.update', async () => { try { await saveCreds(); } catch (e) { onError(e); } });
     function receipts(items){
       for(const {key,update} of items){const receipt=acknowledgements.get(key?.id);if(!receipt)continue;
@@ -111,19 +188,25 @@ export async function transport({ directory, config, login = false, phone, onMes
     let requested = false;
     sock.ev.on('connection.update', async u => {
       try {
+        if (u.receivedPendingNotifications !== undefined) catchingUp = !u.receivedPendingNotifications;
+        if (u.connection === 'connecting') catchingUp = true;
         if (u.qr && login) {
           if (!phone) await (onQr ? onQr(u.qr) : qrcode.generate(u.qr, { small: true }));
           else if (!requested) { requested = true; await onCode(await sock.requestPairingCode(phone)); }
         }
         if (u.connection === 'open') {
           ready = true; retry = 1000;
+          if (link.offlineSince) { link.outages.push({ from: link.offlineSince, to: Date.now() }); delete link.offlineSince; link.outages = link.outages.slice(-100); store.write(linkFile, link); }
           linked.splice(0, linked.length, ...[sock.user?.id, sock.user?.lid].filter(Boolean).map(rules.bare));
           config.linkedJids = linked;
           await saveCreds();
           await onReady?.(linked);
         }
         if (u.connection === 'close' && !closed) {
-          ready = false;
+          ready = false; catchingUp = true;
+          // Unacknowledged queued nodes remain journaled for WhatsApp's reconnect redelivery.
+          decoding.clear();
+          link.offlineSince ||= Date.now(); store.write(linkFile, link);
           const code = u.lastDisconnect?.error?.output?.statusCode;
           console.error(JSON.stringify({ whatsapp: 'closed', code: code ?? null, reason: u.lastDisconnect?.error?.message || null, version: version?.join('.') || null }));
           if (code === DisconnectReason.loggedOut) { closed = true; onExit(0); return; }
@@ -145,17 +228,7 @@ export async function transport({ directory, config, login = false, phone, onMes
     });
     sock.ev.on('group-participants.update', ({ id }) => groups.delete(id));
     sock.ev.on('messages.upsert', ({ messages }) => {
-      if(login)return;
-      for(const m of messages)remember(m);
-      // Status posts and channels are broadcasts, never a chat anyone wrote to; they reach no agent.
-      const batch=messages.filter(m=>m.message && !/@(broadcast|newsletter)$/.test(m.key?.remoteJid||'') && !guard.consumeDaemonSend(m.key?.id)).map(raw=>({raw,file:intakeFiles.retain(path.join(directory,'intake'),normalization.normalize(raw,linked)).file}));
-      if(onBatch){intake=intake.then(async()=>{if(closed)return;const results=await onBatch(batch.map(m=>m.raw),linked);for(let i=0;i<batch.length;i++)if(results?.[i]?.status!=='rejected')fs.rmSync(batch[i].file,{force:true});}).catch(onError);return;}
-      // Baileys flushes its offline backlog in bursts. Bound work across batches too.
-      for(let i=0;i<batch.length;i+=4){const items=batch.slice(i,i+4);
-        intake=intake.then(()=>Promise.all(items.map(async({raw,file})=>{
-          if(closed)return;try{await onMessage(raw,linked);fs.rmSync(file,{force:true});}catch(e){onError(e);}
-        }))).catch(onError);
-      }
+      for (const raw of messages) { remember(raw); capture(raw); }
     });
   }
   const api = {
@@ -165,7 +238,8 @@ export async function transport({ directory, config, login = false, phone, onMes
       return [...new Set([jid, alternate].filter(Boolean))];
     },
     messageId: () => deps.generateMessageIDV2(sock.user?.id),
-    status: async () => ({ ready, linked: linked.length > 0 }),
+    status: async () => ({ ready, linked: linked.length > 0, catchingUp: catchingUp || queued > 0 || decoding.size > 0, intakePending: queued, decodingPending: decoding.size }),
+    async drain() { await new Promise(resolve => queueMicrotask(resolve)); await intake; },
     async find(query) {
       requireReady();
       // WhatsApp rate-limits the full group list, so fetch it at most every few minutes and fall back to the saved names.
