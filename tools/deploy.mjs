@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Deploy this devdroid checkout to one machine in one step, so no part is left on older code:
+// Deploy the selected runtimes or refresh installed plugins on one machine:
 //   sign-in: its installed runtime (setup), on the machine that holds logins;
 //   text: every WhatsApp engine there (the main one and each account), upgraded and restarted;
-//   Claude Code: the devdroid plugins refreshed from this checkout (the Mac running this only).
+//   Claude Code: local devdroid plugins updated from the registered marketplace, only without --host.
 // Usage: node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -73,7 +73,7 @@ if (only.has('plugins') && !host) {
   let installed = [];
   try { installed = Object.keys(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude/plugins/installed_plugins.json'), 'utf8')).plugins || {}).filter(k => k.endsWith('@devdroid')); } catch {}
   for (const p of installed) { const r = run('claude', ['plugin', 'update', p]); step(`plugin ${p}`, r, (r.out.match(/updated from \S+ to \S+|already at the latest version/) || [''])[0]); }
-} else if (only.has('plugins')) report.push({ step: 'Claude Code plugins', ok: true, detail: `skipped: ${host} refreshes its plugins from its own checkout` });
+} else if (only.has('plugins')) report.push({ step: 'Claude Code plugins', ok: true, detail: 'skipped: remote plugin updates are not part of this command' });
 
 for (const r of report) console.log(`${r.ok ? 'ok  ' : 'FAIL'}  ${r.step}${r.detail ? '  —  ' + r.detail.replace(/\s+/g, ' ') : ''}`);
 process.exit(report.every(r => r.ok) ? 0 : 1);

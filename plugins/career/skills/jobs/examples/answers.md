@@ -22,6 +22,6 @@ python tools/career.py save --target "{\"question_id\":\"$QUESTION\"}" --value-f
 python tools/career.py fill "$POSTING"
 ```
 
-Answer keys include normalized label and truth scope. Contact applies to the person, authorization per country, role-specific facts per canonical application URL. Exact same-polarity aliases are declared; sponsorship and authorization are different questions. Checkbox state never becomes permission.
+Answer keys include the declared meaning, scope, scope identity and value or material version. Workspace rules assign person, country, employer or application scope. Authorization reuse includes the confirmed country; application identity uses job_key when present, otherwise the posting URL. Reuse requires the same meaning and scope. Checkbox state never becomes permission.
 
 `GET /answers` lists values. Questions in both clients edits them through `POST /answers/ID {value, by}`. The literal `Ask me every time` suspends reuse for that scope. The coordinating agent may relay that same ruling through `Workflow.change_answer(ID, value, by="chat")`. Changed answers block stale uses until reapplied. An approved essay supplies writing evidence, not reusable assertions about another role.

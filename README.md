@@ -97,6 +97,7 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 ## Deploying to a machine
 
-`node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]` deploys this checkout in one step: sign-in's
-installed runtime, every WhatsApp engine there (upgraded and restarted), and, on the machine running it, Claude
-Code's devdroid plugins. Run it after changes so no part is left on older code.
+`node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]` deploys this checkout's sign-in runtime
+and WhatsApp engines to the selected machine. Without `--host`, it also updates local Claude Code devdroid
+plugins from the registered marketplace. With `--host`, the Claude Code plugin stage is skipped.
+Use `--only` to select the runtime or plugin stages you need.

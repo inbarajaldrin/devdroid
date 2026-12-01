@@ -164,7 +164,7 @@ class GraftTests(unittest.TestCase):
 
 
 class WorktreeTests(unittest.TestCase):
-    def test_git_worktrees_never_travel(self):
+    def test_git_worktrees_are_excluded_from_raw_rsync(self):
         args = move.excludes()
         self.assertIn("--exclude=/.claude/worktrees/", args)
         self.assertIn("--exclude=/.git/worktrees/", args)

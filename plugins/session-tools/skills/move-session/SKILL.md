@@ -44,8 +44,9 @@ deleted (`crons` in the result counts them). Claude still expires a recurring jo
 was made.
 
 Claude retires a background session that has been idle for 3 hours (`claude agents --all` then shows
-it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens it, and a
-message through `/ask` or WhatsApp reopens it by itself. Nothing reopens one after a reboot by itself.
+it `done`; `daemon.log` says `retire … idle 3h`). Its history is kept: `start <id>` reopens an away
+session on its host; a message through `/ask` or WhatsApp also reopens a retired session on its current
+machine. Nothing reopens one after a reboot by itself.
 
 ```bash
 M="python3 <skill-dir>/scripts/move_session.py"
@@ -90,7 +91,8 @@ with the user:
   there, with `suggestion_reason`. The folder must contain the session's cwd. It is copied with
   rsync the first time (a clone: `.git` and uncommitted work included), minus `.venv`, `node_modules`, `__pycache__`,
   `.pytest_cache`, `*.pyc`, `.DS_Store`, which are rebuilt on the remote, and the git worktrees in
-  `.claude/worktrees/` and `.git/worktrees/`, which name this machine's paths and stay here.
+  `.claude/worktrees/` and `.git/worktrees/`, whose machine-local paths require transfer through git
+  when their repository travels (see Subagents below).
   Once both sides have the repo, it travels through git, never by copying `.git`: commits go into the
   other side's `refs/remotes/<machine>/*` (pushed by `out`, fetched by `back`), the checked-out branch
   is fast-forwarded only if that side has not moved on, uncommitted edits go as a patch applied only
@@ -181,8 +183,9 @@ session's own name and return address at the machine it is on, so a swipe-reply 
 To move the session you are running in, start `out <your-id> --host <host> --after-exit 86400` (it
 returns at once and leaves the waiter), then ask the user to `/exit`. To move another session the user
 is still in, use the same command. A background session nobody is in can be moved at once with
-`out --stop` (refused while a turn runs). Crons it created with CronCreate live in the process and
-do not travel: tell the session after the move, so it can recreate them. Its job folder
+`out --stop` (refused while a turn runs). Scheduled jobs created with CronCreate travel in a
+reconstructed `session_cron_carry` record; creation times and deletions are preserved, so the session
+does not need to recreate them. Its job folder
 (`~/.claude/jobs/<id8>`) travels, so it resumes there as a background session with its saved options.
 
 Before the user exits, tell them what will happen, since you will not be there to report it: a

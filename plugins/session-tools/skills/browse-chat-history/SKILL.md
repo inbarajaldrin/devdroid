@@ -108,7 +108,7 @@ A file an agent wrote (a draft, a patch, a script) can usually be rebuilt from t
 
 ## Cross-machine + ad-hoc transcripts
 
-- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** (its own index, Claude + Codex), found through that host's session-tools plugin install record; `search` and `provenance` fall back to a grep/fetch walk if the host has no such install, `grep` stops with an error. A host typed where the command goes (`cq workstation search foo`) is understood.
+- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** (its own index, Claude + Codex), found through that host's session-tools plugin install record; all three stop with an error naming the host if its install record or cq script is missing. A host typed where the command goes (`cq workstation search foo`) is understood.
 - `--host` on session commands (`turns`, `context`, `raw`, …) fetches that session's JSONL into a local cache and inspects it here.
 - `--jsonl <path>` (every session-scoped command) inspects an arbitrary JSONL file — transcripts received via Slack/Syncthing/email.
 

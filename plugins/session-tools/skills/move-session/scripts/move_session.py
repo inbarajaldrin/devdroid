@@ -33,8 +33,9 @@ LEDGER = Path.home() / ".devdroid" / "move-session"
 REMOTE_LEDGER = ".devdroid/move-session"  # relative to the remote home
 # Platform-built folders: rebuilt on the target, never carried either way.
 EXCLUDES = [".venv", "venv", "node_modules", "__pycache__", "*.pyc", ".pytest_cache", ".DS_Store"]
-# Git worktrees name their machine's absolute paths (`gitdir: /home/...`), so a copy is a broken
-# checkout on the other machine: they stay where they were made. Anchored at the workspace root.
+# Git worktrees contain machine-local absolute paths, so exclude them from raw rsync copies.
+# carry_worktrees transfers them through git when their repository travels. Exclusions are anchored
+# at the workspace root.
 PATH_EXCLUDES = ["/.claude/worktrees/", "/.git/worktrees/"]
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 MAC_ONLY_TOOLS = ("mcp__claude-in-chrome", "mcp__plugin_fusion", "mcp__computer-use", "mcp__plugin_kicad")
@@ -580,8 +581,8 @@ def at(host, argv, check=False, input=None, timeout=300):
 
 def is_repo(root, host=None):
     """Whether root is the top of a git checkout here or on a host."""
-    # An empty prefix means root is the top of its checkout, whatever symlinks the path goes through
-    # Git resolves path aliases, including macOS /var and /private/var.
+    # An empty prefix means root is the checkout's top directory. Git resolves path aliases,
+    # including macOS /var and /private/var.
     code, out, _ = at(host, ["git", "-C", root, "rev-parse", "--show-prefix"])
     return code == 0 and out.strip() == ""
 
@@ -2503,7 +2504,7 @@ def main():
     p.add_argument("--stop", action="store_true", help="Close the remote session first (claude stop) if it is idle")
     p.add_argument("--no-start", action="store_true", help="Leave it closed here; a message reopens it")
     p.add_argument("--keep-both", action="store_true",
-                   help="If it was continued here too, put the remote turns first and this machine's after them")
+                   help="If it was continued here too, join the shared start, the block of turns that began earlier, then the later block")
     p.add_argument("--branch", choices=("there", "here"),
                    help="If it was continued here too: keep both as two sessions from the shared point; the "
                         "session's id continues the host's turns (there) or this machine's (here), and the other "
