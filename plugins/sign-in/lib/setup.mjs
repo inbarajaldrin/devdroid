@@ -246,8 +246,8 @@ async function upgradeRuntime(d, receiptFile) {
   const recorded = read(receiptFile), receipt = currentReceipt(recorded);
   insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no upgrade was attempted');
   if (receipt !== recorded) atomicJSON(receiptFile, receipt);
-  // An extension installed before its page-script change gets it now: checked against its receipt first,
-  // then changed and hashed again. Chrome runs the new code from the next browser start.
+  // Verify an extension against its receipt before applying a missing page-script wrapper,
+  // then record the patched hashes. Running browsers load it on their next start.
   const extensionKey = `opencli-extension/${pins.extension.version}`, extensionDir = path.join(d.root, extensionKey);
   let extension = null;
   if (receipt.files?.[extensionKey] && fs.existsSync(extensionDir) && !readsPatched(extensionDir)) {

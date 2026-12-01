@@ -44,8 +44,7 @@ propose ACCOUNT --via google --site calendar
 
 # First-timer paths
 
-**Recommended for a person setting this up for themselves: the Personal audience** (proven live end to end,
-2026-11-29). Google's Personal mode onboarding creates a client that works only for its creator, needs no
+**Recommended for a person setting this up for themselves: the Personal audience.** Google's Personal mode onboarding creates a client that works only for its creator, needs no
 verification, no website, no test users, and is not subject to Testing's seven-day expiry. Use it whenever the
 person is the only one who will connect; see "Personal audience" below for the steps. Testing (just below) is the
 fallback when Personal is unavailable; a public Production app with the person's own homepage and privacy pages is
@@ -61,8 +60,8 @@ existing project can correct its old audience attestation in that same window.
 
 `GOOGLE_TEST_USER_INELIGIBLE` means Google refused the tester. Check the exact
 primary Google account, project/default account, email chip and saved row. An alias,
-group or managed Brand Account is not a substitute tester. Lowercase fixed one
-recorded attempt, but is not a universal remedy. Service eligibility, Workspace
+group or managed Brand Account is not a substitute tester. Trim and lowercase the primary
+account address; normalization does not establish tester eligibility. Service eligibility, Workspace
 policy and Advanced Protection can block authorization. If the normalized account
 is still refused, inspect Google's response and seek support; do not repeat consent
 or bypass policy. Clear a saved blocked outcome only after the person reviews it.
@@ -109,10 +108,9 @@ Import with `google project ACCOUNT --client-file PRIVATE_DOWNLOAD --audience pe
 Omitting `--project` proposes only the private download's public project ID. The
 pinned CLI still proves identity and exact scopes. Enable the needed API in the
 actual imported project, then connect with the person's own OAuth consent. Inspect
-`--step production --click Inspect` for Google's audience label. Personal mode was
-certified live through this path and a counts-only Calendar read; the
-[recorded fixture](../../../tests/fixtures/google-personal.json) distinguishes
-that evidence from untested token longevity. [Google's audience documentation](https://support.google.com/cloud/answer/15549945).
+`--step production --click Inspect` for Google's audience label. The
+[Personal fixture](../../../tests/fixtures/google-personal.json) covers this setup
+path and a counts-only Calendar read; it does not test token longevity. [Google's audience documentation](https://support.google.com/cloud/answer/15549945).
 
 For External Production, publish real homepage/privacy/terms pages under the
 person's control, then fill Branding. Public pages contain the app's own name,
@@ -185,8 +183,7 @@ Firsthand reports document the disabled Publish tooltip by
 [October reports](https://discuss.google.dev/t/google-auth-platform-publish-app-disabled-for-external-testing-personal-use-oauth-app/402925)
 include Calendar readonly and a Desktop client whose button was disabled before
 restricted scopes were declared. These are reports, not an official rollout date.
-No searched Google changelog/release note established when this particular UI gate
-began. An older production project's blank fields may reflect earlier validation
+The linked sources do not establish an official rollout date for this UI gate. An older production project's blank fields may reflect earlier validation
 or preserved state; that is an inference, not proof of a particular rollout or an
 exemption today. Personal-use verification exceptions do not by themselves prove
 an External project's Publish button should work without URLs.

@@ -57,7 +57,7 @@ async function portFree(port) {
 // with; only its inspector's origin is allowed, which no website can take on (a localhost or * origin would let any
 // page on either machine take over the login browser).
 export const LIVE_VIEW_ORIGIN = 'devtools://devtools';
-// Whether a running login browser was started allowing the live view (one started before it was added was not).
+// Whether the running login browser allows the DevTools live-view origin in its launch arguments.
 export async function liveViewReady(profileDir, execute = run) {
   const { stdout } = await execute('ps', ['-ww', '-axo', 'pid=,command=']);
   return stdout.split('\n').some(l => !l.includes('--type=') && l.includes(`--user-data-dir=${profileDir}`) && l.includes(`--remote-allow-origins=${LIVE_VIEW_ORIGIN}`));

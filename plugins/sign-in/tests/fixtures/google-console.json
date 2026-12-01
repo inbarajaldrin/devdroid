@@ -1,6 +1,6 @@
 {
   "source": "Google Cloud Console setup controls and transitions",
-  "agreementLinkFixture": "The transcript recorded the checkbox text; this page-provided reading destination is synthetic.",
+  "agreementLinkFixture": "The agreement checkbox models the Console control; its page-provided reading URL is synthetic.",
   "wizard": [
     {"id":"overview","path":"/auth/overview","controls":[{"ref":10,"role":"link","tag":"a","text":"Get started","visible":true,"to":"/auth/overview/create"}]},
     {"id":"app","path":"/auth/overview/create","controls":[{"ref":20,"role":"textbox","tag":"input","text":"App name","visible":true},{"ref":21,"role":"label","tag":"label","text":"User support email","visible":true},{"ref":22,"role":"option","text":"owner@example.invalid","visible":true},{"ref":23,"role":"button","text":"Next","visible":true},{"ref":24,"role":"button","text":"Create","visible":true},{"ref":25,"role":"button","text":"Cancel","visible":true}]},

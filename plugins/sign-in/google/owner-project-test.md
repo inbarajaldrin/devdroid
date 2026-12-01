@@ -135,5 +135,4 @@ console.log(JSON.stringify({calendarCount:(r.data.data.items||[]).length}));'
 
 Record the check outcome, read count, and any refusal code. The owner separately
 reviews revoking consent and deleting the throwaway Cloud project when finished;
-cleanup is a human action. No Cloud project has been created by preparing this
-procedure.
+cleanup is a human action.
