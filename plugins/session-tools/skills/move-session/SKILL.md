@@ -315,11 +315,11 @@ $M --codex status                                       # `status` without --cod
   The move does not restart the shared daemon or change its features. Headless continuation and
   `/ask` remain available; a cmux tab can show that native compatibility prompt until the owner
   resolves it. Do not approve a shared-server restart on the owner's behalf.
-- Chat rules (including named targets) move in both directions. Forwarding an old stamped
-  Codex reply also needs `/ask` to call `codex_move.moved_destination()` before its host and Codex
-  dispatch. Until that caller is wired, an old quote can reopen the host's stale copy even though
-  the current chat rule and returned home note point home. `routes` repairs those rules and notes;
-  it cannot change an old quote's stored target by itself.
+- Chat rules (including named targets) move in both directions. Before host and Codex dispatch,
+  `/ask` consults `codex_move.moved_destination()` so an old stamped reply follows the move ledger
+  even when its stored target names the previous host. A returned host's home note forwards it
+  home. Install the updated session-tools bundle on each calling machine so `/ask` and its sibling
+  move-session helper are both available. `routes` repairs chat rules and home notes.
 - Dynamic client tools, attached threads, pending goals and queued input are refused when their
   native runtime cannot be reconstructed from the rollout. Auth/config, shell environment snapshots
   and global databases are not copied.
