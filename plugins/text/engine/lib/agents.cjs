@@ -1,4 +1,4 @@
-// The Claude sessions and loaded Codex threads on each of the owner's machines, and the short @name each answers to.
+// The reachable agents on each of the owner's machines, and the short @name each answers to.
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
@@ -11,17 +11,19 @@ function running(row) {
   return !!row.pid || ['idle', 'busy'].includes(row.status) || row.state === 'working';
 }
 
-// A Codex thread is active while Codex has it loaded. Unnamed threads go by their folder.
-async function codexThreads(host, here, execute, askScript) {
+const activity = value => { const n = Number(value); return Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(value) || 0; };
+// Unloaded threads stay reachable when named or recently active. Unnamed threads go by their folder.
+async function codexThreads(host, here, execute, askScript, { codexAsleepHours = 24, now = Date.now() }) {
   if (!askScript) return [];
   const out = await execute('python3', [askScript, '--codex', '--list', '--json', ...(host === here ? [] : ['--host', host])], { maxBuffer: 8 * 1024 * 1024, timeout: 30000 });
   const threads = JSON.parse(out.stdout);
-  return threads.filter(t => t.id && t.status && t.status !== 'notLoaded').map(t => ({
+  return threads.filter(t => t.id && t.status && (t.status !== 'notLoaded' || t.name ||
+    activity(t.updatedAt) > 0 && now - activity(t.updatedAt) <= codexAsleepHours * 3600000)).map(t => ({
     handle: t.name ? handleOf(t.name) : base(String(t.cwd || '').split('/').pop() || 'thread') + '-codex',
-    name: t.name || String(t.cwd || '').split('/').pop() || t.id, host, sessionId: t.id, status: t.status, updatedAt: t.updatedAt, agent: 'codex' }));
+    name: t.name || String(t.cwd || '').split('/').pop() || t.id, host, sessionId: t.id, status: t.status === 'notLoaded' ? 'asleep' : t.status, updatedAt: t.updatedAt, agent: 'codex' }));
 }
 
-async function roster(hosts, here, execute = run, askScript) {
+async function roster(hosts, here, execute = run, askScript, options = {}) {
   const lists = await Promise.all(hosts.map(async host => {
     let rows = [], codex = [], claudeError, codexError;
     try {
@@ -31,7 +33,7 @@ async function roster(hosts, here, execute = run, askScript) {
       const parsed = JSON.parse(out.stdout);
       rows = (Array.isArray(parsed) ? parsed : parsed.agents || []).filter(r => r.sessionId && r.name && running(r));
     } catch (e) { claudeError = e.code || e.message; }
-    try { codex = await codexThreads(host, here, execute, askScript); } catch (e) { codexError = e.code || e.message; }
+    try { codex = await codexThreads(host, here, execute, askScript, options); } catch (e) { codexError = e.code || e.message; }
     return { host, rows, codex, error: claudeError && (!askScript || codexError) ? claudeError : null };
   }));
   const agents = [];
@@ -61,9 +63,8 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   if (selected.some(f => f.startsWith('--'))) return listHelp;
   const machine = selected.find(f => hosts.some(h => h.toLowerCase() === f));
   const matching = agents.filter(a => selected.every(f => hosts.some(h => h.toLowerCase() === f) ? a.host.toLowerCase() === f : ['claude','codex'].includes(f) ? a.agent === f : a.status.toLowerCase() === f));
-  const activity = a => { const n = Number(a.updatedAt); return Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(a.updatedAt) || 0; };
   const busy = a => ['busy','active','working'].includes(a.status.toLowerCase());
-  const order = (a,b) => Number(busy(b)) - Number(busy(a)) || activity(b) - activity(a) || a.name.localeCompare(b.name) || a.host.localeCompare(b.host);
+  const order = (a,b) => Number(busy(b)) - Number(busy(a)) || activity(b.updatedAt) - activity(a.updatedAt) || a.name.localeCompare(b.name) || a.host.localeCompare(b.host);
   const rows = [];
   if (all) rows.push(...matching);
   else {
@@ -97,7 +98,7 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
     const suffix=a.children?' (+'+a.children+')':'', name='@'+clean(a.handle);
     if(Array.from(name).length>30-suffix.length || a.unique===false)lines.push(name+' — '+clean(a.host)+' · '+(a.agent==='codex'?'Codex':'Claude')+(a.unique===false?'; same name twice, swipe-reply to reach it':''));
   }
-  if (!rows.length) lines.push('No matching agents are running.');
+  if (!rows.length) lines.push('No matching agents are reachable.');
   const offline = unreachable.filter(h => !machine || h.toLowerCase() === machine);
   if (offline.length) lines.push('Could not reach: ' + offline.join(', '));
   lines.push('', 'Type the full @name in any group to message one. /list --all shows sub-agents.');

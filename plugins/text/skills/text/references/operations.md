@@ -61,8 +61,11 @@ this route. On-screen approval and one-number sending keep their existing paths.
 
 Tags call agents in addition to the chat's own trigger: `@ai @helper` calls the rule
 target and helper, once each. Swipe-replies, commands and /help keep precedence.
-Arbitrary running names remain owner-only; configured names follow the chat's allow
+Arbitrary roster names remain owner-only; configured names follow the chat's allow
 list. Each delivery keeps the saved answer mode and permissions.
+Unmatched owner tags produce a short note naming the tag, while matched agents still
+receive the message. Notes stay in the owner's own chat or private group; shared chats
+send them to `noticeChat` (else `ownerChat`). Configured names and wake words are known tags.
 
 Approval windows check lock and two-minute idle on macOS. Linux with a display uses
 logind's session lock hint and GNOME idle, falling back to xprintidle on X11. A readable
@@ -388,6 +391,12 @@ Routing still takes the full @name. /list MACHINE, /list claude,
 /list codex and /list STATE filter the roster, and filters can be combined.
 /list --help explains the options. Unreachable machines remain named. The same
 options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"peer.invalid codex --all"}`.
+Unloaded Codex threads show as `asleep` when named or active within the last
+`codexAsleepHours` (a nonnegative number in config.json, default 24). Older unnamed
+unloaded threads stay off the roster; 0 retains named threads and those active now.
+`/list asleep` shows asleep agents. Messaging one resumes that exact thread via `/ask`
+and starts a new turn, with ordinary receipts and held failure handling. A deleted
+thread or `systemError` produces a reason instead of disappearing silently.
 /usage needs Python 3.9+
 with Pillow for its picture. Readings spend no tokens. The machine’s normal Claude or Codex
 login can show only its current account, so /usage uses one dedicated login per declared

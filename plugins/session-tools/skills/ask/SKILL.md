@@ -79,6 +79,7 @@ old is given a moment to settle first. `--self` targets your own session. `--raw
 
 ```bash
 python3 $ASK --codex --list
+python3 $ASK --codex --list --json                                # every saved page, for machine rosters
 python3 $ASK --codex --find "<text>"
 python3 $ASK --codex --session <thread> --prompt-file p.txt          # idle thread: new turn
 python3 $ASK --codex --steer --session <thread> --message "<more>"   # running turn: add input
@@ -87,7 +88,9 @@ python3 $ASK --codex --steer --session <thread> --message "<more>"   # running t
 A thread is in one of three states. **Active**: a turn is running, and `--steer` adds to it.
 **Idle**: finished but alive, and a message starts a new turn that acts on it, so it is a dispatch,
 not a chat line; wake an idle thread you did not start only when its own work needs what you send.
-**notLoaded**: gone; start a new one. A turn lives in Codex's app-server, so stopping `ask.py` does
+**notLoaded**: saved but asleep; a message resumes that exact thread and starts a new turn through
+the same `/ask` transport and acceptance receipts. A deleted thread or one in `systemError` fails
+with a reason before a new turn starts. A turn lives in Codex's app-server, so stopping `ask.py` does
 not recall it. `codex queue` also queues a message for an existing Codex session from any shell.
 
 ## Start a fresh worker
@@ -200,11 +203,11 @@ Codex outcomes record auth recovery separately; `code` and `turnId` describe the
 | `RELAY_NOT_SENT` | the fallback relay did not send (an ambiguous name, or it asked a question): address the session by its full UUID or exact name |
 | relay delivery failed | receiver refuses inbound or its queue (50) is full: tell the user, don't loop |
 | Codex daemon did not come up | `codex app-server daemon version`, then `codex doctor` |
-| Codex thread `active` / `notLoaded` | `--steer` / `codex --remote unix:// resume <id>` to see it in a TUI |
+| Codex thread `active` / `notLoaded` | `--steer` for active input; send normally to resume an asleep thread, or `codex --remote unix:// resume <id>` to see it in a TUI |
 | Codex auth failure before work | `/ask` restarts a stale, idle daemon and resends once; if busy, reports thread IDs and `codex app-server daemon restart`; if login is not newer, run `codex login` |
 | quota, 429 in Codex output | stop and tell the user (rule 4); the error names the machine and that login's plan and usage, since machines can be signed in to different accounts |
 | Codex output says the content was flagged for cybersecurity risk | don't resend the same prompt; finish the work with a Claude worker and remove any worktree the Codex run left |
-| `{"detail":"Bad Request"}` or `systemError` on a long-running thread | resume it once with a short message; if it stops again, start a fresh thread with a compact handoff (the thread has likely grown too long) |
+| `{"detail":"Bad Request"}` on a long-running thread | inspect its state; if idle, resume it once with a short message; if it stops again or shows `systemError`, start a fresh thread with a compact handoff |
 | auth failure after work started, just after Codex refreshed its login | the error says so: usually transient; check `--list`, resend once with `--exact` if the thread is idle, start fresh if it shows `systemError` |
 | `Not inside a trusted directory` from `codex exec` | add `--skip-git-repo-check` |
 | Codex thread in `systemError` after a 503 | start a fresh one (`--start`) rather than resuming it |

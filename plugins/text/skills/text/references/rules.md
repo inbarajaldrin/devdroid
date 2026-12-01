@@ -46,15 +46,15 @@ cannot grant access to arbitrary sessions or give an unruled outsider a default 
 Phone/LID aliases are learned from WhatsApp and checked for both incoming and outgoing
 messages. An unresolved address cannot evade a protected contact's chosen mode.
 
-Without a rule, the owner can route by swipe-reply or a unique running @name. A
-swipe-reply in a shared chat holds its answer as a private draft; a running @name request
+Without a rule, the owner can route by swipe-reply or a unique roster @name. A
+swipe-reply in a shared chat holds its answer as a private draft; an @name request
 uses answer mode. A swipe never changes the saved chat mode. Otherwise a keyword anywhere
 in the message, a WhatsApp mention of the linked account, @name or every:true can wake the
 target.
 ownerEvery:true wakes the target on every owner message in that chat, without admitting other people's chatter.
 Defaults: a chat holding only the owner's numbers uses ownerEvery:true; a chat with other people uses a wake word, a mention and @name (keywords:["@ai"], mention:true), so plain talk there wakes nothing. Set every or ownerEvery there only when the owner asks.
 Tagging means calling the agent. The chat's own trigger calls its rule target when it
-matches, and every matching configured @name or unique running @name also calls its agent.
+matches, and every matching configured @name or unique roster @name also calls its agent.
 Each agent receives the message once, even when it is both the chat target and tagged.
 For example, `@ai @helper status` calls both the keyword target and helper; `@helper status`
 alone calls helper when the chat requires `@ai`. An ownerEvery chat still calls its target
@@ -62,15 +62,24 @@ when another agent is tagged. Each delivery follows the chat's saved answer mode
 permissions and answers with that agent's normal name or label. Swipe-replies call only
 the agent replied to; chat commands and /help keep their precedence.
 In any chat, the owner can tag a running Claude session by its name without the restart
-ending (`example-worker-87` answers to @example-worker), or a loaded Codex thread by its
+ending (`example-worker-87` answers to @example-worker), or a Codex thread on the roster by its
 name or folder (@example-folder-codex). A name two sessions share reaches neither.
-Only the owner may call arbitrary running names; configured named targets keep the
-rule's allowed-sender checks. `text agents` lists running names.
+Only the owner may call arbitrary roster names; configured named targets keep the
+rule's allowed-sender checks. `text agents` lists reachable names. An unloaded Codex
+thread stays on the roster as `asleep` when named or when its `updatedAt` falls within
+`codexAsleepHours` (default 24). Older unnamed unloaded threads are omitted. An asleep
+thread resumes by exact ID and receives a new turn through the ordinary `/ask` path,
+with the same acceptance receipts and held failures. Deleted or unusable threads fail
+with a clear reason. `/list asleep` filters these threads.
+An unmatched tag in an owner's routing message gets a short notice naming it. The
+owner's own chat or private group keeps the note there; other chats use `noticeChat`,
+else `ownerChat`. Matched agents still receive the message. Configured names and wake
+words are recognized; other people's tags produce no owner notice.
 ownerContext:true lets the chat's agent read the owner's own messages there as context, without answering
 them unless the owner wakes it. Setup asks this once for each chat with other people.
 No match means no guessed destination. A hint appears at most once a minute, only
 when an owner's unmatched message quotes an apparent agent frame. Diagnostics go to
-the owner's own chat so ordinary conversation never causes an unconfirmed shared post.
+the owner's notice chat so ordinary conversation never causes an unconfirmed shared post.
 
 Only the owner may wake an agent unless allow lists other person JIDs. Commands have
 their own allow lists, defaulting to owner only. List both phone and LID when needed;

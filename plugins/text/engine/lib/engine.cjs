@@ -87,6 +87,7 @@ class Engine {
     this.reachAccount = reachAccount || ((account, req) => require('./client.cjs').request(path.join(this.accountDirectory(account), 'engine.sock'), req));
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
     insist(config.timerNoticeMinutes === undefined || Number.isInteger(config.timerNoticeMinutes) && config.timerNoticeMinutes >= 0, 'INVALID_CONFIG', 'timerNoticeMinutes must be a nonnegative whole number');
+    insist(config.codexAsleepHours === undefined || Number.isFinite(config.codexAsleepHours) && config.codexAsleepHours >= 0, 'INVALID_CONFIG', 'codexAsleepHours must be a nonnegative number');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
     timing.validate(config, insist);
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
@@ -1119,7 +1120,7 @@ class Engine {
   agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
   async agentList(fresh=false){
     if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
-    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script);
+    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{codexAsleepHours:this.config.codexAsleepHours,now:this.now()});
     // The roster's activity is supplemented by messages this engine exchanged with the exact session.
     for(const a of list.agents){
       const times=[...Object.values(this.state.deliveries),...Object.values(this.state.sent)].filter(v=>v.target?.host===a.host && v.target?.agent===a.agent && v.target?.id===a.sessionId).map(v=>v.ts || 0);
@@ -1128,24 +1129,30 @@ class Engine {
     this.agentCache={at:this.now(),list};return list;
   }
   // The chat trigger calls its target and tags also call their agents, once per agent. Configured names
-  // keep the rule's access checks; only the owner may call arbitrary running names. Swipes and commands win.
+  // keep the rule's access checks; only the owner may call arbitrary roster names. Swipes and commands win.
   async addressed(m, decision, trustedRelay) {
     // With two numbers in one chat, both engines see the message; only the main number's engine answers @name.
     if((this.config.account || 'main')!=='main' && !trustedRelay)return null;
-    if(!isOwner(m,this.config) || !['none','deliver'].includes(decision.kind) || decision.trigger==='swipe-reply')return null;
+    if(!isOwner(m,this.config))return null;
+    const callTags=['none','deliver'].includes(decision.kind) && decision.trigger!=='swipe-reply';
     const rule=this.rules().rules.find(r=>r.chat===m.chat);
+    let unknownTags=[];
     let targets=trustedRelay && Array.isArray(m.ownerAddresses) && m.ownerAddresses.every(targetOK) ? m.ownerAddresses : trustedRelay && targetOK(m.ownerAddress) ? [m.ownerAddress] : null;
     if(!targets){
       const words=[...String(m.text || '').matchAll(/(?:^|\s)@([a-zA-Z0-9][\w/-]*)(?=$|\s|[,.:;!?])/g)].map(x=>x[1].toLowerCase());
       if(!words.length)return null;
-      const {agents:running}=await this.agentList();
-      targets=running.filter(a=>a.unique && words.includes(a.handle)).map(a=>({kind:'live',agent:a.agent || 'claude',host:a.host,id:a.sessionId,name:a.name}));
+      const {agents:roster}=await this.agentList();
+      targets=callTags?roster.filter(a=>a.unique && words.includes(a.handle)).map(a=>({kind:'live',agent:a.agent || 'claude',host:a.host,id:a.sessionId,name:a.name})):[];
+      // Saved names and wake words already have routes; unmatched tags must be visible to the owner.
+      const known=new Set([...roster.filter(a=>a.unique).map(a=>a.handle),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
+        ...(rule?.triggers?.keywords || []).flatMap(k=>[...k.matchAll(/@([a-zA-Z0-9][\w/-]*)/g)].map(x=>x[1].toLowerCase()))]);
+      unknownTags=[...new Set(words.filter(w=>!known.has(w)))];
       m.ownerAddresses=targets;
     }
-    if(!targets.length)return null;
-    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,targets:[...(decision.targets || [decision.target]),...targets]};
+    if(!callTags || !targets.length)return unknownTags.length?{...decision,unknownTags}:null;
+    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,unknownTags,targets:[...(decision.targets || [decision.target]),...targets]};
     const target=targets[0];
-    return {kind:'deliver',target,targets,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
+    return {kind:'deliver',target,targets,unknownTags,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
   }
   // The owner sees that an agent picked up their message. From another number, read ticks show it. When the owner
   // and the agent share one account, their own messages can never show read ticks, so the message gets a ✅ instead.
@@ -1388,9 +1395,11 @@ class Engine {
       if(trustedRelay && calls.some(call=>call.host===this.config.host))calls=calls.filter(call=>call.host===this.config.host);
       const forwarded = new Set(), results = [], errors = [];
       calls=calls.filter(call=>{if(!call.host || call.host===this.config.host)return true;if(forwarded.has(call.host))return false;forwarded.add(call.host);return true;});
-      if(calls.length===1)return await this.routeInput(m,calls[0],key,replay);
-      const outcomes=await Promise.allSettled(calls.map(call=>this.routeInput(m,call,key,replay)));
-      for(const outcome of outcomes)if(outcome.status==='fulfilled')results.push(outcome.value);else errors.push(outcome.reason);
+      if(calls.length===1 && !decision.unknownTags?.length)return await this.routeInput(m,calls[0],key,replay);
+      const operations=calls.map(call=>this.routeInput(m,call,key,replay));
+      if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+'Unknown agent tag: '+decision.unknownTags.map(t=>'@'+t).join(', ')+'. Use /list to find an agent.').then(()=>null));
+      const outcomes=await Promise.allSettled(operations);
+      for(const outcome of outcomes)if(outcome.status==='fulfilled'){if(outcome.value)results.push(outcome.value);}else errors.push(outcome.reason);
       if(errors.length)throw errors[0];
       const result=results.find(r=>!r.ignored) || results[0];
       this.state.inbound[key].status=result.ignored?'ignored':result.status==='forwarded'?'forwarded':'accepted';this.save();

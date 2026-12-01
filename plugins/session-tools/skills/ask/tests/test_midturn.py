@@ -51,7 +51,7 @@ class MidturnTests(unittest.TestCase):
             if method == 'thread/read':
                 return {'thread':{'id':sid,'status':{'type':'idle'}}}
             if method == 'thread/resume':
-                return {}
+                return {'thread':{'id':sid,'status':{'type':'idle'}}}
             if method == 'turn/start':
                 return {'turn':{'id':'new-turn','status':'inProgress'}}
             raise AssertionError(method)
