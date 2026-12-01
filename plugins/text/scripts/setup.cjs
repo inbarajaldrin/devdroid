@@ -94,6 +94,11 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
   if(config && !issues.length)try{const bundle=read(path.join(directory,'rules.json'),null),canonical=require('../engine/lib/rules.cjs').validateWiring(config,bundle);if(JSON.stringify(bundle)!==JSON.stringify(canonical))issues.push({code:'OWNER_RULE_ALIAS',file:path.join(directory,'rules.json'),error:'Use the canonical ownerChat address for the owner rule; its other address belongs in aliases.'});}catch(e){issues.push({code:e.code || 'INVALID_WIRING',file:path.join(directory,'rules.json'),error:e.message});}
   if(issues.length)return {ok:false,checks:{config:!!config,rules:!issues.some(i=>i.file.endsWith('rules.json')),runtime:false},issues,failures:[],next:'Repair the reported files in place, preserving user changes, then run doctor again.'};
   const creds = read(path.join(directory, 'auth/creds.json'), {});
+  // Two numbers on one machine need the main config to name the other account, or its notices and replies have no route.
+  if(!config.linkedVia && (config.account || 'main')==='main'){
+    const accounts=path.join(directory,'accounts'),others=fs.existsSync(accounts)?fs.readdirSync(accounts).filter(a=>fs.existsSync(path.join(accounts,a,'config.json'))):[];
+    if(others.length && !others.includes(config.othersAccount))issues.push({code:'OTHERS_ACCOUNT_MISSING',file:path.join(directory,'config.json'),error:'This machine runs the account'+(others.length>1?'s ':' ')+others.join(', ')+' beside the agent number, but config.json names '+(config.othersAccount?'"'+config.othersAccount+'"':'no othersAccount')+'. Set othersAccount to the account that is the person’s own number, then repair.'});
+  }
   for(const file of require('../engine/lib/auth.cjs').inspect(path.join(directory,'auth')))issues.push({code:'AUTH_PERMISSIONS',file,error:'Credentials must be owner-only (directory 0700, files 0600). Tighten their modes before linking.'});
   let service;
   try { service = await call(path.join(directory, 'engine.sock'), { cmd: 'ping' }); } catch (e) { service = { ok: false, error: e.message }; }

@@ -52,6 +52,19 @@ test('install isolated source runtime; npm only at destination; no service activ
   assert.ok(!fs.readFileSync(path.join(directory, 'service/devdroid-text.service'), 'utf8').includes('ASK_SCRIPT='));
   await assert.rejects(install({ directory, config, bundle: { version: 1, rules: [] } }), { code: 'ALREADY_INSTALLED' });
 });
+test('doctor flags a second account on the machine that config.json does not name', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'text-doctor-others-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));
+  const execute=async(cmd)=>{if(cmd==='launchctl')return {stdout:'state = running'};if(cmd==='systemctl')return {stdout:'ActiveState=active\nSubState=running\n'};return {};};
+  await install({directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute});
+  write(path.join(directory,'accounts/second/config.json'),{...config,account:'second'});
+  const call = async () => ({ ok: true, ready: true });
+  const missing = await doctor({ directory, call, execute, env:{HOME:directory} });
+  assert.ok(missing.issues.some(i=>i.code==='OTHERS_ACCOUNT_MISSING' && /second/.test(i.error)));
+  write(path.join(directory,'config.json'),{...JSON.parse(fs.readFileSync(path.join(directory,'config.json'),'utf8')),othersAccount:'second'});
+  const named = await doctor({ directory, call, execute, env:{HOME:directory} });
+  assert.ok(!named.issues.some(i=>i.code==='OTHERS_ACCOUNT_MISSING'));
+});
 test('install refuses a missing ask dependency before installing or writing runtime state', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'text-dependency-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   await assert.rejects(install({ directory: path.join(directory, 'runtime-root'), config, bundle: { version: 1, rules: [] }, env: { ASK_SCRIPT: path.join(directory, 'missing.py') }, execute: async () => assert.fail('npm must not run') }), { code: 'ASK_MISSING' });
