@@ -22,7 +22,7 @@ current state, busiest and most recently active first. Filter by a configured ma
 claude, codex or a state; --all expands sub-agents and --help explains the filters.
 An agent's @name is its session or thread name, or its folder when unnamed, with spaces
 and punctuation rendered as hyphens. Names keep their endings. Agents sharing a name
-use the shortest common UUID-ending length that distinguishes the whole group and avoids canonical names. Generated queries must uniquely match their owner's UUID ending; absent or ambiguous endings refuse with a reason. Indistinguishable UUIDs get no invented discriminator. HARNESS identifies Claude
+use the shortest common UUID-ending length that distinguishes the whole group and avoids canonical names. Generated queries must uniquely match their owner's UUID ending; absent or ambiguous endings refuse with a reason. Indistinguishable UUIDs get no invented discriminator. An agent's own name outranks a folder-derived one: when exactly one agent chose a shared name, it keeps that name bare and only the folder-named agents take endings. HARNESS identifies Claude
 or Codex. Replies, notices and routing use that same name. Typed tags reach the agent holding the name in the current roster. Saving a generated-name reference resolves it to the agent's full UUID before approval or persistence; missing or ambiguous references refuse the save. Saved generated references keep that exact agent when a short name is reused. Native names remain named routes; unrelated edits leave existing routes unchanged. Every agent, named or not,
 stays callable while running or used within `agentAsleepHours`
 (default 24). The old `codexAsleepHours` key is accepted for both harnesses when the new

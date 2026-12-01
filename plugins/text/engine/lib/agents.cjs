@@ -70,7 +70,12 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
     }
     group.names=null;
   }
-  for(const [base,members] of groups)if(members.length>1){const group={base,members};choose(group);collisions.push(group);}
+  // An agent's own name outranks a name taken from its folder: when exactly one member chose the shared name,
+  // it keeps it bare, and only the folder-named members take UUID endings.
+  for(const [base,members] of groups)if(members.length>1){
+    const own=members.filter(a=>a.nativeName && handleOf(a.nativeName)===base),rest=own.length===1?members.filter(a=>a!==own[0]):members;
+    const group={base,members:rest};choose(group);collisions.push(group);
+  }
   // Extending either conflicting generated group must extend every member of that group.
   while(true){
     const owners=new Map(),extend=new Set();

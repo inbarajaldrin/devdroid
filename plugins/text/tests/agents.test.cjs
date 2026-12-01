@@ -8,6 +8,18 @@ const rows={local:[{name:'example-worker-87',sessionId:'11111111-1111-4111-8111-
   box:[{name:'Job hunt (2)',sessionId:'55555555-5555-4555-8555-555555555555',pid:9,status:'busy'}]};
 const threads={local:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-folder',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-folder',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded',updatedAt:Date.now()}],box:[]};
 const execute=async(bin,args)=>bin==='python3'?{stdout:JSON.stringify(threads[args.includes('--host')?args[args.indexOf('--host')+1]:'local'])}:{stdout:JSON.stringify(bin==='claude'?rows.local:rows[args[args.length-2]])};
+test('an agent whose own name is shared keeps it bare; folder-named agents take endings',async()=>{
+  const claude=[{name:'example-agent',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'busy',cwd:'/w/x'}];
+  const codex=[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-agent',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-agent',status:'idle'}];
+  const run=async bin=>({stdout:JSON.stringify(bin==='python3'?codex:claude)});
+  const {agents}=await roster(['local'],'local',run,'/ask.py');
+  const own=agents.find(a=>a.agent==='claude');assert.equal(own.handle,'example-agent');
+  const folders=agents.filter(a=>a.agent==='codex').map(a=>a.handle);
+  assert.ok(folders.every(h=>h.startsWith('example-agent-')),folders.join());assert.equal(new Set(folders).size,2);
+  assert.equal(resolve(agents,'example-agent')?.sessionId||resolve(agents,'example-agent')?.agent?.sessionId,'11111111-1111-4111-8111-111111111111');
+  const single=await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?codex.slice(0,1):claude)}),'/ask.py');
+  assert.equal(single.agents.find(a=>a.agent==='claude').handle,'example-agent');assert.match(single.agents.find(a=>a.agent==='codex').handle,/^example-agent-/);
+});
 test('agents keep their own names and recently stopped sessions remain callable for either harness',async()=>{
   assert.equal(handleOf('agent-os-b6'),'agent-os-b6');assert.equal(handleOf('Job hunt (2)'),'job-hunt-2');assert.equal(handleOf('/backup-hardisk'),'backup-hardisk');
   const {agents}=await roster(['local','box'],'local',execute);
