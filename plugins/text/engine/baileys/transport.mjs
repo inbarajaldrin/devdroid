@@ -21,7 +21,7 @@ export async function transport({ directory, config, login = false, phone, onMes
   let sock, ready = false, closed = false, retry = 1000, retryTimer;
   let intake = Promise.resolve(), queued = 0, catchingUp = true, flushScheduled = false;
   const pendingIntake = [];
-  const decoding = new Set();
+  const decoding = new Map();
   const linkFile = path.join(directory, 'connection.json'), link = store.read(linkFile, { outages: [] });
   const acknowledgements=new Map();
   async function acknowledgedSend(chat,content,options){
@@ -83,7 +83,7 @@ export async function transport({ directory, config, login = false, phone, onMes
     deps.cleanMessage?.({key},sock?.user?.id,sock?.user?.lid);
     return {...raw,key};
   }
-  function capture(raw) {
+  function capture(raw, node) {
     if (login || /@(broadcast|newsletter)$/.test(raw.key?.remoteJid || '') || guard.consumeDaemonSend(raw.key?.id)) return;
     try {
       raw=addressed(raw);
@@ -108,7 +108,7 @@ export async function transport({ directory, config, login = false, phone, onMes
       }
       const m = normalization.normalize(raw, linked), retained = intakeFiles.retain(file, m);
       // Envelopes waiting in the SDK are durable, but are not failed decryptions yet.
-      if(raw.envelopeOnly){decoding.add(raw.key.remoteJid+':'+raw.key.id);return;}
+      if(raw.envelopeOnly){decoding.set(node,retained.file);return;}
       raw.receivedAt = store.read(retained.file, {}).message?.receivedAt ?? raw.receivedAt;
       // A placeholder resend is nested in a protocol message; retain its content before acknowledging the wrapper.
       for(const recovered of resent)capture(recovered);
@@ -144,10 +144,9 @@ export async function transport({ directory, config, login = false, phone, onMes
     }
   }
   function finishInbound(node) {
-    const chat=addressed({key:{remoteJid:node.attrs.from}}).key.remoteJid;
-    decoding.delete(chat+':'+node.attrs.id);
-    const key=createHash('sha256').update(JSON.stringify([chat,node.attrs.id])).digest('hex');
-    const pending=store.read(path.join(directory,'intake',key+'.json'),null)?.message;
+    const file=decoding.get(node);decoding.delete(node);
+    if(!file)return;
+    const pending=store.read(file,null)?.message;
     // Some SDK branches acknowledge an unreadable envelope without ever emitting an upsert.
     if(pending?.unreadable && pending.raw?.envelopeOnly && !closed)capture({...pending.raw,envelopeOnly:false});
   }
@@ -204,7 +203,8 @@ export async function transport({ directory, config, login = false, phone, onMes
           await onReady?.(linked);
         }
         if (u.connection === 'close' && !closed) {
-          ready = false; catchingUp = true; decoding.clear();
+          ready = false; catchingUp = true;
+          for(const node of decoding.keys())finishInbound(node);
           link.offlineSince ||= Date.now(); store.write(linkFile, link);
           const code = u.lastDisconnect?.error?.output?.statusCode;
           console.error(JSON.stringify({ whatsapp: 'closed', code: code ?? null, reason: u.lastDisconnect?.error?.message || null, version: version?.join('.') || null }));

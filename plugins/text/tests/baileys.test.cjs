@@ -130,6 +130,22 @@ test('pre-receipt capture uses Baileys addressing without changing its receipt k
   assert.equal(f.delivered.length,1);assert.equal(f.delivered[0].chat,'123@s.whatsapp.net');assert.ok(f.delivered[0].senders.includes('456@s.whatsapp.net'));
   assert.equal(r.msg.key.remoteJid,'123:4@s.whatsapp.net');assert.equal((await f.wa.status()).decodingPending,0);
 });
+test('an own-device envelope uses its recipient chat and retains aliases without false unreadables',async t=>{
+  const f=await fixture(t),{receiver}=require('./receiver-fixture.cjs');
+  const r=receiver(f.directory,f.deps.socketOptions.retainInbound);r.scope.config.finishInbound=f.deps.socketOptions.finishInbound;
+  r.msg.key={id:'received',remoteJid:'person@lid',remoteJidAlt:'123@s.whatsapp.net',fromMe:true};
+  await r.handler({attrs:{id:'received',from:'bot@s.whatsapp.net',recipient:'person@lid',recipient_pn:'123@s.whatsapp.net',t:'1796059800'}});
+  await f.wa.drain();assert.equal(f.delivered.length,1);assert.equal(f.delivered[0].chat,'person@lid');assert.equal((await f.wa.status()).decodingPending,0);
+  assert.equal(fs.readdirSync(path.join(f.directory,'intake')).length,0);
+});
+test('a disconnect makes undecoded journaled envelopes eligible for unreadable recovery',async t=>{
+  const f=await fixture(t),{receiver}=require('./receiver-fixture.cjs');
+  const r=receiver(f.directory,f.deps.socketOptions.retainInbound,{offlineNodeProcessor:{enqueue(){}}});r.scope.config.finishInbound=f.deps.socketOptions.finishInbound;
+  await r.handler({attrs:{id:'received',from:'project@g.us',participant:'person@lid',offline:'1'}});
+  assert.equal((await f.wa.status()).decodingPending,1);
+  await f.handlers['connection.update']({connection:'close',lastDisconnect:{error:{output:{statusCode:500}}}});await f.wa.drain();
+  assert.equal(f.delivered.length,1);assert.equal(f.delivered[0].unreadable,true);
+});
 test('a real encoded placeholder resend is durable before its protocol wrapper is receipted',async t=>{
   const proto=require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'WAProto/index.js')).proto;
   const f=await fixture(t,{proto}),{receiver}=require('./receiver-fixture.cjs');

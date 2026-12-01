@@ -9,6 +9,7 @@ test('catch-up waiting observes completion and refuses a bounded timeout',async(
   await waitForCatchup(async()=>({ok:true,catchingUp:++calls<3}),options);assert.equal(calls,3);assert.equal(reports.length,1);
   await assert.rejects(waitForCatchup(async()=>({ok:true,catchingUp:true}),options),/restart skipped/);
   await assert.rejects(waitForCatchup(async()=>null,options),/Cannot inspect/);
+  await assert.rejects(waitForCatchup(()=>new Promise(()=>{}),{timeoutMs:20}),/did not answer.*restart skipped/);
 });
 test('deploy waits for catch-up before invoking its restart command',async t=>{
   const f={dir:temp(t)},preload=path.join(f.dir,'deploy-preload.cjs'),log=path.join(f.dir,'deploy.log');

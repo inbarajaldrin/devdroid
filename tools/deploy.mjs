@@ -55,9 +55,9 @@ if (only.has('text')) {
   // Restart so the engines run the new code (an upgrade replaces files only).
   for (const acct of accounts) {
     try {
-      await waitForCatchup(async () => {
+      await waitForCatchup(async remainingMs => {
         const argv = [path.join(ROOT,'plugins/text/scripts/text.cjs'),'ping',...(acct==='main'?[]:['--account',acct])];
-        const r=run(process.execPath,[...argv,...(host?['--via',host]:[])]);
+        const r=run(process.execPath,[...argv,...(host?['--via',host]:[])],{timeout:Math.min(5000,remainingMs)});
         return r.ok ? okJSON(r.out) : null;
       });
       const service=acct==='main'?'devdroid-text':`devdroid-text-${acct}`;

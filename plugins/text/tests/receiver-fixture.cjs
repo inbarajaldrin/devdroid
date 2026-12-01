@@ -10,6 +10,7 @@ function receiver(directory,retainInbound,overrides={}){
   const source=fs.readFileSync(file,'utf8'),start=source.indexOf('const handleMessage = ')+'const handleMessage = '.length,end=source.indexOf('    const handleCall =',start);
   const calls=[],msg={key:{id:'received',remoteJid:'project@g.us',participant:'person@lid'},messageTimestamp:1796059800,message:{conversation:'original text'}};
   const scope={config:{retainInbound},getBinaryNodeChild:()=>null,logger:{debug(){},warn(){},error(){}},
+    decodeMessageNode:require(path.join(process.env.TEXT_BAILEYS_PACKAGE,'lib/Utils/decode-wa-message.js')).decodeMessageNode,
     authState:{creds:{me:{id:'bot@s.whatsapp.net'}}},signalRepository:{},messageRetryManager:null,
     decryptMessageNode:()=>({fullMessage:msg,author:'person@lid',decrypt:async()=>{}}),messageMutex:{mutex:fn=>fn()},
     proto:{WebMessageInfo:{StubType:{CIPHERTEXT:2}}},isJidNewsletter:()=>false,isLidUser:()=>false,sendActiveReceipts:true,

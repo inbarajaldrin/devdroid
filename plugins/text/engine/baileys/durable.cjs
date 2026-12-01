@@ -11,7 +11,12 @@ function patch(root = path.join(__dirname, 'node_modules/baileys')) {
     source = source.replace(before, after);
   };
   replace('const processNode = async (type, node, identifier, exec) => {', `const processNode = async (type, node, identifier, exec) => {
-        if (type === 'message') config.retainInbound?.({ key: { id: node.attrs.id, remoteJid: node.attrs.from, participant: node.attrs.participant, fromMe: false }, messageTimestamp: Number(node.attrs.t), unreadable: true, envelopeOnly: true });`);
+        if (type === 'message') {
+            let envelope;
+            try { envelope = decodeMessageNode(node, authState.creds.me.id, authState.creds.me.lid || '').fullMessage; }
+            catch { envelope = { key: { id: node.attrs.id, remoteJid: node.attrs.from, participant: node.attrs.participant }, messageTimestamp: Number(node.attrs.t) }; }
+            config.retainInbound?.({ ...envelope, unreadable: true, envelopeOnly: true }, node);
+        }`);
   replace('const handleMessage = async (node) => {', 'const handleMessage = async (node) => {\n        try {');
   replace('    };\n    const handleCall =', '        } finally { config.finishInbound?.(node); }\n    };\n    const handleCall =');
   replace('await decrypt();', 'await decrypt();\n                config.retainInbound?.(msg);');
