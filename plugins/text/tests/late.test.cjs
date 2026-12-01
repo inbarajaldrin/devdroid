@@ -148,3 +148,21 @@ test('ignored add-ons are audited without resend notices and unacknowledged enve
   const restarted=new Engine(f.options);await restarted.startup();f.advance(180000);await restarted.retry();assert.equal(f.sends.length,0);assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,1);
   await restarted.receive(f.message({id:'waiting'}));assert.equal(f.asks.length,1);assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,0);
 });
+test('resend recovery survives a notice already in flight, including a later send failure',async t=>{
+  for(const fail of [false,true]){
+    const f=fixture(t,{unreadableGraceMs:0}),send=f.options.wa.send;let release,started;
+    const gate=new Promise(r=>release=r),sending=new Promise(r=>started=r);
+    f.options.wa.send=async(...args)=>{started();await gate;if(fail)throw Object.assign(new Error('down'),{code:'WA_RECONNECTING',notDelivered:true});return send(...args);};
+    await f.engine.receive(f.message({text:'',unreadable:true}));const retry=f.engine.retry();await sending;
+    await f.engine.receive(f.message());release();await retry;
+    assert.equal(f.engine.state.unreadable['project@g.us:question'].status,'recovered');assert.equal(f.engine.retryQueue.count(),0);assert.equal(f.asks.length,1);
+    if(fail){assert.equal(f.sends.length,0);assert.ok(Object.values(f.engine.state.failures).every(f=>f.status==='discarded'));}
+  }
+});
+test('intake recovery ignores unruled chatter and keeps the installation boundary for old history',async t=>{
+  const f=fixture(t);retain(f.engine.intakeDirectory,f.message({id:'chatter',chat:'outsider@lid'}));
+  retain(f.engine.intakeDirectory,f.message({id:'old-history',timestamp:f.engine.state.firstSeenAt-1}));
+  const restarted=new Engine(f.options);await restarted.startup();
+  assert.equal(Object.keys(restarted.state.failures).length,0);assert.equal(f.asks.length,0);assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/sent before this engine was installed/);
+  assert.equal(restarted.state.inbound['project@g.us:old-history'].status,'ignored');assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,0);
+});

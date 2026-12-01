@@ -570,8 +570,9 @@ live service behavior is proved by offline template tests.
 reactivation while the engine is stopped, without changing its history boundary or
 starting a service. Unhandled input since installation remains eligible after every
 restart and reactivation; inbound chat/message keys deduplicate redeliveries recorded
-by this engine. A switch-over keeps routing to the engine that recorded acceptance
-for the gap: `resume-point` does not import another device's handled keys or prove
+by this engine. During a switch-over, keep routing to the engine that recorded acceptance
+for the gap. Reactivating a different device without its handled keys makes that gap
+eligible there again: `resume-point` does not import another device's handled keys or prove
 that it handled a particular message. Independently processing the same chat on two
 engines needs per-message acceptance evidence, never a timestamp cutoff.
 A rule edit or expiry while an answer is finishing keeps that answer and cause

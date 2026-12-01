@@ -1289,6 +1289,11 @@ class Engine {
   async notice(m, message) {
     await this.post(this.noticeChat(), this.config.aiPrefix + message, null);
   }
+  unsubscribed(m) {
+    if(m.unreadable || m.timestamp<this.catchupCutoff || isOwner(m,this.config))return false;
+    const chat=this.canonical(m.chat,m.chatAliases);
+    return !this.rules().rules.some(r=>r.chat===chat) && !this.state.sent[m.quotedId];
+  }
   async receive(m, trustedRelay = false, replay = false, noticeReply = false) {
     if (!m?.id || !m.chat) return {ok:true,ignored:'non-content'};
     m.receivedAt ??= this.now();
@@ -1298,10 +1303,8 @@ class Engine {
       return {ok:true,ignored:'non-content'};
     }
     // Unsubscribed chatter is neither retained work nor an owner-facing failure.
-    if(!m.unreadable && !(m.timestamp < this.catchupCutoff) && !isOwner(m,this.config))try{
-      const candidate={...m,chat:this.canonical(m.chat,m.chatAliases)};
-      if(!this.rules().rules.some(r=>r.chat===candidate.chat) && !this.state.sent[m.quotedId])return {ok:true,ignored:'not-allowed'};
-    }catch{ /* Invalid rules still take the durable failure path below. */ }
+    try{if(this.unsubscribed(m))return {ok:true,ignored:'not-allowed'};}
+    catch{ /* Invalid rules still take the durable failure path below. */ }
     const inputKey=digest([m.chat,m.id]),file=path.join(this.intakeDirectory,inputKey+'.json');let retained=false;
     if(this.recovery.intake.includes(path.basename(file)))await this.retry();
     const saved={...m,raw:m.media?m.raw:undefined};
@@ -1586,8 +1589,8 @@ class Engine {
       item.noticeId ||= await this.messageId();this.save();
       if(item.status!=='pending')continue;
       const words=this.config.aiPrefix+"A message in "+this.label(m.chat)+' from '+(m.senderLabel || m.senders?.join(', ') || 'an unknown sender')+' at '+(m.timestamp?timing.time(m.timestamp*1000):'an unknown send time')+" couldn't be read"+(item.reason==='history-before-install'?' (sent before this engine was installed)':'')+'. Please ask the sender to resend it.';
-      try { await this.post(this.noticeChat(),words,null,null,null,null,item.noticeId);item.status='noticed';this.save(); }
-      catch(e) { if(e.held){item.status='notice-held';item.failureId=e.failureId;this.save();} }
+      try { await this.post(this.noticeChat(),words,null,null,null,null,item.noticeId);if(item.status==='pending')item.status='noticed';this.save(); }
+      catch(e) { if(e.held){item.failureId=e.failureId;if(item.status==='pending')item.status='notice-held';else this.cancelUnreadableNotice(item);this.save();} }
     }
   }
   startup(){return this.started ||= this.retry();}
@@ -1655,9 +1658,9 @@ class Engine {
       const file=path.join(this.intakeDirectory,name);if(!fs.existsSync(file))continue;
       const op=read(file,null),key=op.inputKey || name.slice(0,-5);
       // Ignored traffic stays ignored after a stop, rather than becoming a held delivery.
-      if(this.isEcho(op.message) || !op.message.unreadable && !String(op.message.text || '').trim() && !op.message.media){require('./intake.cjs').complete(file,op.message);continue;}
+      if(this.isEcho(op.message) || !op.message.unreadable && !String(op.message.text || '').trim() && !op.message.media || this.unsubscribed(op.message)){require('./intake.cjs').complete(file,op.message);continue;}
       if(op.message.raw?.envelopeOnly)continue; // No acknowledgement was attempted; await WhatsApp's redelivery.
-      if(op.message.unreadable){await this.receive(op.message,op.trustedRelay,false,op.noticeReply);require('./intake.cjs').complete(file,op.message);continue;}
+      if(op.message.unreadable || op.message.timestamp && op.message.timestamp<this.catchupCutoff){await this.receive(op.message,op.trustedRelay,false,op.noticeReply);require('./intake.cjs').complete(file,op.message);continue;}
       const derived=[...Object.values(this.state.sent),...Object.values(this.state.deliveries).filter(d=>d.prompt),...Object.values(this.state.failures)].some(v=>v.inputKey===key);
       const old=this.state.inbound[(this.state.aliases[op.message.chat] || op.message.chat)+':'+op.message.id];
       let proxyForward=old?.status==='forwarding';
