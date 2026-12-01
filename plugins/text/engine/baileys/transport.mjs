@@ -14,7 +14,7 @@ import { toWebpSticker, gifToMp4, MIME } from './media.mjs';
 const { insist } = errors;
 export async function transport({ directory, config, login = false, phone, onMessage, onBatch, onCode, onQr, onReady, onError, onExit = () => {}, dependencies }) {
   const deps = dependencies || { ...(await import('baileys')), pino: (await import('pino')).default, qrcode: (await import('qrcode-terminal')).default };
-  const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, downloadMediaMessage, pino, qrcode } = deps;
+  const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestBaileysVersion, fetchLatestWaWebVersion, downloadMediaMessage, pino, qrcode } = deps;
   // Every account under one runtime root shares this list of sent message ids.
   const root = path.basename(path.dirname(directory)) === 'accounts' ? path.dirname(path.dirname(directory)) : directory;
   const guard = inbound.createInboundGuard(new Set(config.ownerNumbers || []), path.join(root, 'engine-sends.log'));
@@ -87,7 +87,11 @@ export async function transport({ directory, config, login = false, phone, onMes
     // Baileys uses me.id for reconnect; QR links need not set registered.
     if (!login && !auth.creds.me?.id) { const e = new Error('Link this runtime with setup link'); e.code = 'NOT_LINKED'; e.exitCode = 0; throw e; }
     let version;
-    try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* Baileys ships a default version. */ }
+    // WhatsApp refuses an outdated web version (405); its own web client says the current one first.
+    for (const latest of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+      if (version || typeof latest !== 'function') continue;
+      try { const found = await latest({}); if (!found?.error && Array.isArray(found?.version)) version = found.version; } catch { /* Baileys ships a default version. */ }
+    }
     sock = makeWASocket({ auth, version, browser: Browsers.macOS('Safari'), logger: pino({ level: 'silent' }),
       markOnlineOnConnect: false, emitOwnEvents: false, syncFullHistory: false, cachedGroupMetadata: async jid => groups.get(jid) });
     sock.ev.on('creds.update', async () => { try { await saveCreds(); } catch (e) { onError(e); } });
@@ -121,6 +125,7 @@ export async function transport({ directory, config, login = false, phone, onMes
         if (u.connection === 'close' && !closed) {
           ready = false;
           const code = u.lastDisconnect?.error?.output?.statusCode;
+          console.error(JSON.stringify({ whatsapp: 'closed', code: code ?? null, reason: u.lastDisconnect?.error?.message || null, version: version?.join('.') || null }));
           if (code === DisconnectReason.loggedOut) { closed = true; onExit(0); return; }
           retryTimer = (deps.setTimeout || setTimeout)(() => connect().catch(e => { onError(e); onExit(1); }), code === DisconnectReason.restartRequired ? 0 : retry);
           retry = Math.min(retry * 2, 60000);

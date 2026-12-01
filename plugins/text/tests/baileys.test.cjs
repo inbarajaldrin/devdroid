@@ -4,17 +4,18 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
 const { Readable } = require('node:stream');
 const {EventEmitter}=require('node:events');
 const { normalize } = require('../engine/lib/normalize.cjs');
-async function fixture(t) {
+async function fixture(t, extra = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'text-baileys-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const handlers = {}, sends = [], delivered = [], timers = [], exits = [], errors = [];
   const sock = { ws:new EventEmitter(), user: { id: '100:2@s.whatsapp.net', lid: '200@lid' }, ev: { on: (name, callback) => handlers[name] = callback },
     sendMessage: async (chat, content, options) => { sends.push({ chat, content, options }); if(!deps.manualAck)queueMicrotask(()=>sock.ws.emit('CB:ack,class:message',{tag:'ack',attrs:{class:'message',id:options.messageId}}));return { key: { remoteJid: chat, id: options.messageId, fromMe: true } }; },
     groupFetchAllParticipating: async () => ({ 'project@g.us': { subject: 'Project' } }),
     groupMetadata: async () => ({ subject: 'Project', participants: [{ id: 'friend@lid', phoneNumber: '123@s.whatsapp.net', lid: 'friend@lid' }] }), end() {} };
-  const deps = { default: () => sock, useMultiFileAuthState: async () => { if (deps.failAuth) throw new Error('reconnect failed'); return { state: { creds: deps.unlinked ? {} : { me: { id: '100@s.whatsapp.net' } } }, saveCreds: async () => {} }; },
+  const deps = { default: opts => { deps.socketOptions = opts; return sock; }, useMultiFileAuthState: async () => { if (deps.failAuth) throw new Error('reconnect failed'); return { state: { creds: deps.unlinked ? {} : { me: { id: '100@s.whatsapp.net' } } }, saveCreds: async () => {} }; },
     DisconnectReason: { loggedOut: 401, restartRequired: 515 }, Browsers: { macOS: name => name }, fetchLatestBaileysVersion: async () => ({ version: [1,2,3] }),
     downloadMediaMessage: async (...args) => deps.download ? deps.download(...args) : Readable.from([Buffer.from('media bytes')]), pino: () => ({}), qrcode: {}, setTimeout: fn => { timers.push(fn); },
     toWebpSticker: async file => ({ out: file, animated: true }), gifToMp4: file => file, generateMessageIDV2: require('./native-id.cjs').nativeId };
+  Object.assign(deps, extra);
   const { transport } = await import('../engine/baileys/transport.mjs');
   const options = { directory, config: { ownerChat: 'owner@lid', ownerNumbers: ['123'] }, dependencies: deps,
     onMessage: async (raw, linked) => delivered.push(normalize(raw, linked)), onError: e => errors.push(e), onExit: c => exits.push(c) };
@@ -22,6 +23,15 @@ async function fixture(t) {
   await handlers['connection.update']({ connection: 'open' });
   return { wa, transport, options, directory, handlers, sock, sends, delivered, timers, exits, errors, deps };
 }
+test('the WhatsApp Web version comes from WhatsApp Web first, then Baileys\' list', async t => {
+  const web = await fixture(t, { fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 9] }) });
+  assert.deepEqual(web.deps.socketOptions.version, [2, 3000, 9]);
+  const fallback = await fixture(t, { fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1], error: new Error('offline') }) });
+  assert.deepEqual(fallback.deps.socketOptions.version, [1, 2, 3]);
+  const thrown = await fixture(t, { fetchLatestWaWebVersion: async () => { throw new Error('offline'); } });
+  assert.deepEqual(thrown.deps.socketOptions.version, [1, 2, 3]);
+});
+
 test('fake Baileys preserves animated WebP, video detection, case-insensitive MIME and ptt', async t => {
   const f = await fixture(t), data = Buffer.from('bytes').toString('base64');
   assert.match(f.wa.messageId(),/^3EB0[A-F0-9]{18}$/);
