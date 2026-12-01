@@ -85,6 +85,28 @@ test('signed linked/unlinked forwarding preserves mentions, draft approval, medi
   const forged=structuredClone(signed);forged.envelope.payload.id='new-id';forged.envelope.payload.data.text='forged';
   await assert.rejects(victim.request(forged),{code:'UNTRUSTED_RELAY'});
 });
+test('a trigger and multiple tags reach local and linked agents once each through one signed input per host',async t=>{
+  const dir=temp(t),engines={},asks=[],envelopes=[];
+  const targets=[
+    {kind:'live',agent:'claude',host:'local',id:'11111111-1111-4111-8111-111111111111',name:'chat-agent'},
+    {kind:'live',agent:'claude',host:'box',id:'22222222-2222-4222-8222-222222222222',name:'helper'},
+    {kind:'live',agent:'codex',host:'box',id:'33333333-3333-4333-8333-333333333333',name:'worker'},
+  ];
+  const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[{chat:'project@g.us',private:true,target:targets[0],triggers:{ownerEvery:true}}]});
+  const network=async(host,req)=>{envelopes.push(req);return engines[host].request(req);};
+  const common={homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],machines:['local','box'],aiPrefix:'AI: '};
+  for(const host of ['local','box'])engines[host]=new Engine({config:{...common,host,...(host==='local'?{proxyReceivers:['box']}:{linkedVia:'local'})},rulesFile,stateFile:path.join(dir,host+'.json'),forward:network,
+    wa:{messageId:require('./native-id.cjs').nativeId,send:async()=>assert.fail('no posts during delivery')},ask:{deliver:async(target,prompt)=>{asks.push({target,prompt});return {status:'delivered'};}}});
+  engines.local.agentList=async()=>({agents:targets.map(target=>({...target,sessionId:target.id,handle:target.name,unique:true}))});
+  engines.box.agentList=async()=>assert.fail('signed input carries the resolved running names');
+  const message={id:'calls',chat:'project@g.us',senders:['owner@lid'],text:'@helper @worker @chat-agent @helper status'};
+  const result=await engines.local.receive(message);
+  assert.equal(result.deliveryIds.length,3);
+  assert.deepEqual(asks.map(a=>a.target.id).sort(),targets.map(t=>t.id).sort());
+  assert.equal(envelopes.filter(r=>r.envelope?.payload.kind==='inbound').length,1);
+  assert.equal(Object.keys(engines.local.state.deliveries).length,1);assert.equal(Object.keys(engines.box.state.deliveries).length,2);
+  await engines.local.receive(message);assert.equal(asks.length,3);
+});
 test('confirmed rule changes replicate with prepare/commit and block unsafe stale routing',async t=>{
   const dir=temp(t),bundle={version:1,rules:[]},engines={},sends=[];
   const network=async(host,req)=>engines[host].request(req);

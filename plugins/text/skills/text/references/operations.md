@@ -59,6 +59,16 @@ the notice stays durable and retries with its original message ID. It never fall
 back to the owner's number. Both account engines must run on the same machine for
 this route. On-screen approval and one-number sending keep their existing paths.
 
+Tags call agents in addition to the chat's own trigger: `@ai @helper` calls the rule
+target and helper, once each. Swipe-replies, commands and /help keep precedence.
+Arbitrary running names remain owner-only; configured names follow the chat's allow
+list. Each delivery keeps the saved answer mode and permissions.
+
+Approval windows check lock and two-minute idle on macOS. Linux with a display uses
+logind's session lock hint and GNOME idle, falling back to xprintidle on X11. A readable
+lock or idle of at least 120 seconds sends the question straight to WhatsApp. Unreadable
+Linux presence still tries the window; an unanswered window falls back after two minutes.
+
 The installed account copy selects itself without nesting accounts twice. `--via HOST`
 uses the same JSON entrance over SSH. Normally an agent calls its local owning engine;
 `linkedVia` delegates only the WhatsApp transport. `index`, `find`, `resolve`, `members`

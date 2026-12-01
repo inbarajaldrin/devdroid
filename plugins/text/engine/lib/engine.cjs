@@ -15,6 +15,7 @@ const messageIds=require('./message-id.cjs');
 const agents=require('./agents.cjs');
 const timing=require('./timing.cjs');
 const digest = value => createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
+const sameTarget = (a,b) => !!a && !!b && a.kind===b.kind && a.agent===b.agent && a.host===b.host && (a.kind==='home' ? a.homeKey===b.homeKey && a.cwd===b.cwd : a.id===b.id);
 // How to answer reaches each agent once. It returns after a compaction, a day or a role change, since the agent may have lost or outgrown it.
 const BRIEFING_MS = 24*60*60*1000;
 const briefingKey = target => digest([target.agent, target.host, target.id || target.homeKey || target.cwd]);
@@ -1126,26 +1127,25 @@ class Engine {
     }
     this.agentCache={at:this.now(),list};return list;
   }
-  // The owner can call any running agent by its @name in any chat. Nobody else can, and a chat's own
-  // wake words and named agents come first.
+  // The chat trigger calls its target and tags also call their agents, once per agent. Configured names
+  // keep the rule's access checks; only the owner may call arbitrary running names. Swipes and commands win.
   async addressed(m, decision, trustedRelay) {
     // With two numbers in one chat, both engines see the message; only the main number's engine answers @name.
     if((this.config.account || 'main')!=='main' && !trustedRelay)return null;
-    if(!isOwner(m,this.config) || ['command','help'].includes(decision.kind) || decision.trigger==='swipe-reply' || /^@/.test(decision.trigger || ''))return null;
+    if(!isOwner(m,this.config) || !['none','deliver'].includes(decision.kind) || decision.trigger==='swipe-reply')return null;
     const rule=this.rules().rules.find(r=>r.chat===m.chat);
-    let target=trustedRelay && targetOK(m.ownerAddress) ? m.ownerAddress : null;
-    if(!target){
+    let targets=trustedRelay && Array.isArray(m.ownerAddresses) && m.ownerAddresses.every(targetOK) ? m.ownerAddresses : trustedRelay && targetOK(m.ownerAddress) ? [m.ownerAddress] : null;
+    if(!targets){
       const words=[...String(m.text || '').matchAll(/(?:^|\s)@([a-zA-Z0-9][\w/-]*)(?=$|\s|[,.:;!?])/g)].map(x=>x[1].toLowerCase());
-      const taken=new Set([...(rule?.triggers?.keywords || []).map(k=>k.replace(/^@/,'').toLowerCase()),...Object.keys(rule?.named || {}).map(k=>k.toLowerCase())]);
-      const wanted=words.filter(w=>!taken.has(w));
-      if(!wanted.length)return null;
+      if(!words.length)return null;
       const {agents:running}=await this.agentList();
-      const hits=running.filter(a=>a.unique && wanted.includes(a.handle));
-      if(hits.length!==1)return null;
-      target={kind:'live',agent:hits[0].agent || 'claude',host:hits[0].host,id:hits[0].sessionId,name:hits[0].name};
-      m.ownerAddress=target;
+      targets=running.filter(a=>a.unique && words.includes(a.handle)).map(a=>({kind:'live',agent:a.agent || 'claude',host:a.host,id:a.sessionId,name:a.name}));
+      m.ownerAddresses=targets;
     }
-    return {kind:'deliver',target,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
+    if(!targets.length)return null;
+    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,targets:[...(decision.targets || [decision.target]),...targets]};
+    const target=targets[0];
+    return {kind:'deliver',target,targets,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
   }
   // The owner sees that an agent picked up their message. From another number, read ticks show it. When the owner
   // and the agent share one account, their own messages can never show read ticks, so the message gets a ✅ instead.
@@ -1376,6 +1376,26 @@ class Engine {
       }
       let decision = match(this.rules(), m, this.config, this.now());
       decision = await this.addressed(m, decision, trustedRelay) || decision;
+      const targets = decision.targets || (decision.kind==='deliver' ? [decision.target] : []);
+      let calls = targets.length ? targets.filter((target, i) => targets.findIndex(t => sameTarget(t,target))===i).map(target => ({...decision,target,host:target.host})) : [decision];
+      // A linked receiver handles only its own calls; one envelope carries all calls for that host.
+      if(trustedRelay && calls.some(call=>call.host===this.config.host))calls=calls.filter(call=>call.host===this.config.host);
+      const forwarded = new Set(), results = [], errors = [];
+      calls=calls.filter(call=>{if(!call.host || call.host===this.config.host)return true;if(forwarded.has(call.host))return false;forwarded.add(call.host);return true;});
+      if(calls.length===1)return await this.routeInput(m,calls[0],key,replay);
+      const outcomes=await Promise.allSettled(calls.map(call=>this.routeInput(m,call,key,replay)));
+      for(const outcome of outcomes)if(outcome.status==='fulfilled')results.push(outcome.value);else errors.push(outcome.reason);
+      if(errors.length)throw errors[0];
+      const result=results.find(r=>!r.ignored) || results[0];
+      this.state.inbound[key].status=result.ignored?'ignored':result.status==='forwarded'?'forwarded':'accepted';this.save();
+      return results.length>1?{...result,deliveryIds:results.flatMap(r=>r.deliveryIds || (r.deliveryId?[r.deliveryId]:[]))}:result;
+    } catch(e) {
+      this.state.inbound[key].status='failed';this.state.inbound[key].error={code:e.code || 'DELIVERY_FAILED',message:e.message};this.save();throw e;
+    }
+  }
+  async routeInput(m, decision, key, replay) {
+    const sent = this.state.sent[m.quotedId];
+    try {
       if (decision.host && decision.host !== this.config.host) {
         const proxy=(this.config.proxyReceivers || []).includes(decision.host);
         this.state.inbound[key].status = proxy?'forwarding':'foreign';this.state.inbound[key].forwardHost=decision.host; this.save();
@@ -1428,6 +1448,8 @@ class Engine {
         }
         this.state.inbound[key].status = 'accepted'; this.save(); return result;
       }
+      const existing = Object.values(this.state.deliveries).find(d => d.chat===m.chat && d.replyTo===m.id && sameTarget(d.target,decision.target) && ['accepted','context','queued','observing'].includes(d.status));
+      if(existing)return {ok:true,status:existing.status,deliveryId:existing.id};
       insist(decision.mode==='tell-me' || Object.values(this.state.deliveries).filter(d=>['queued','dispatching','observing'].includes(d.status)).length<(this.config.deliveryCapacity || 100),'DELIVERY_BUSY','Agent input queue is full; this message stays held until capacity is available');
       const d = { id: randomUUID(), target: decision.target, mode: decision.mode, own: decision.own, chat: m.chat, replyTo: m.id, timestamp:m.timestamp,receivedAt:m.receivedAt,delayReason:m.delayReason,
         rule: decision.rule, style: decision.rule?.style || (decision.rule?.private || m.chat===this.config.ownerChat?'stamped':'plain'), inputKey:this.inputContext.getStore(),revisingDraftId: this.state.drafts[sent?.approvalId]?.status === 'held' ? sent.approvalId : undefined, status: 'dispatching', ts: this.now() };
@@ -1481,7 +1503,7 @@ class Engine {
     } catch (e) {
       this.state.inbound[key].status = 'failed'; this.state.inbound[key].error = { code: e.code || 'DELIVERY_FAILED', message: e.message }; this.save();
       if (!e.held && !this.failureContext.getStore()) {
-        const d = Object.values(this.state.deliveries).find(d => d.chat === m.chat && d.replyTo === m.id && d.status!=='discarded');
+        const d = Object.values(this.state.deliveries).find(d => d.chat === m.chat && d.replyTo === m.id && d.status!=='discarded' && sameTarget(d.target,decision.target));
         if (d?.prompt) { if(d.command?.type==='script' && d.output!==undefined && !d.responseReceipt)e.notDelivered=true;await this.fail({ kind: 'delivery', id: d.id, delivery: d }, e, m.text + (m.media ? '\n['+m.media.kind+' attached; retained with this delivery]' : '')); e.held = true; }
       }
       throw e;
