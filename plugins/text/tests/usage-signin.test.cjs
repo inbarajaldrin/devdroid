@@ -53,7 +53,7 @@ print(answer); sys.exit(0)
 `;
 const FAKE_OSASCRIPT = `import os, sys, json, time
 spec = json.load(sys.stdin)
-open(os.environ['FAKE_LOG'], 'a').write(json.dumps({'tool':'osascript','argv':sys.argv[1:]})+'\\n')
+open(os.environ['FAKE_LOG'], 'a').write(json.dumps({'tool':'osascript','argv':sys.argv[1:],'hint':spec['question'] if 'already has a /usage login' in spec['question'] else ''})+'\\n')
 if not spec['fields'] and len(spec['buttons']) == 2: print(json.dumps({'status':'accepted','choice':'done','values':[]})); sys.exit(0)
 scenario = json.load(open(os.environ['FAKE_SCENARIO']))
 key = spec['title'] + (' Done' if spec['fields'] else ' Cancel')
@@ -70,7 +70,12 @@ print(json.dumps({'status':'accepted','choice':'done','values':[answer]}))
 const FAKE_CLAUDE = `import os, sys, json, time
 if any(os.environ.get(k) for k in ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','CLAUDE_CODE_OAUTH_TOKEN']): sys.exit(4)
 open(os.environ['FAKE_LOG'], 'a').write(json.dumps({'tool': 'claude', 'argv': sys.argv[1:], 'tty': os.isatty(0)}) + '\\n')
-if sys.argv[1:3] == ['auth', 'status']:\n try: email=json.load(open(os.path.join(os.environ['CLAUDE_CONFIG_DIR'],'.claude.json')))['oauthAccount']['emailAddress'];print(json.dumps({'loggedIn':True,'email':email}))\n except: print('{}')\n sys.exit(0)
+if sys.argv[1:3] == ['auth', 'status']:
+ try:
+  info=json.load(open(os.path.join(os.environ['CLAUDE_CONFIG_DIR'],'.claude.json')))['oauthAccount']
+  print(json.dumps({'loggedIn':True,'email':info['emailAddress'],'orgId':info.get('organizationUuid'),'orgName':info.get('organizationName'),'planTier':info.get('planTier'),'subscriptionType':info.get('subscriptionType')}))
+ except: print('{}')
+ sys.exit(0)
 if sys.argv[1:3] != ['auth', 'login'] or not os.isatty(0): sys.exit(2)
 folder = os.environ['CLAUDE_CONFIG_DIR']
 name = os.path.basename(folder).lstrip('.').split('.signin-')[0]
@@ -82,7 +87,8 @@ sys.stdout.flush()
 code = sys.stdin.readline().strip()
 if code != ${JSON.stringify(CODE)}: print('Invalid code'); sys.exit(1)
 json.dump({'claudeAiOauth': {'accessToken': 'fixture-new-access', 'refreshToken': 'fixture-new-refresh', 'expiresAt': 4102444800000, 'subscriptionType': 'max'}}, open(os.path.join(folder, '.credentials.json'), 'w'))
-json.dump({'oauthAccount': {'emailAddress': scenario['emails'][name]}}, open(os.path.join(folder, '.claude.json'), 'w'))
+org=scenario.get('organizations',{}).get(name,{'id':'org-'+scenario['emails'][name],'name':'Example organization'}) or {}
+json.dump({'oauthAccount': {'emailAddress': scenario['emails'][name],'organizationUuid':org.get('id'),'organizationName':org.get('name'),'planTier':org.get('planTier'),'subscriptionType':org.get('subscriptionType')}}, open(os.path.join(folder, '.claude.json'), 'w'))
 print('Login successful.')
 `;
 const FAKE_CODEX = `import os, sys, json, time, base64
@@ -109,7 +115,8 @@ sys.stdout.write('Welcome to Codex\\r\\nFollow these steps to sign in with ChatG
                  '2. Enter this one-time code \\x1b[90m(expires in 15 minutes)\\x1b[0m\\r\\n   \\x1b[94m${DEVICE}\\x1b[0m\\r\\n')
 sys.stdout.flush()
 time.sleep(scenario.get('delays', {}).get(name, 1.5))
-claims = base64.urlsafe_b64encode(json.dumps({'email': scenario['emails'][name]}).encode()).decode().rstrip('=')
+workspace=scenario.get('workspaces',{}).get(name)
+claims = base64.urlsafe_b64encode(json.dumps({'email': scenario['emails'][name], 'https://api.openai.com/auth':{'chatgpt_account_id':workspace}}).encode()).decode().rstrip('=')
 os.makedirs(os.path.join(home, 'log'), exist_ok=True)
 open(os.path.join(home, 'log', 'codex-login.log'), 'w').write('fake log')
 json.dump({'tokens': {'id_token': 'e30.' + claims + '.sig', 'access_token': 'fixture-codex-new-access', 'refresh_token': 'fixture-codex-new-refresh'}}, open(os.path.join(home, 'auth.json'), 'w'))
@@ -188,8 +195,10 @@ test('sign-in: whose login it is comes from the login itself, decoded here', t =
   fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ tokens: { id_token: `e30.${claims}.sig`, access_token: 'fixture-codex-old' } }));
   fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'owner.one@example.com' } }));
   const found = py(`import usage_signin as s
+from pathlib import Path
 d = ${JSON.stringify(dir)}
-print(json.dumps([s.codex_email(d), s.claude_email(d), s.same_email(s.codex_email(d), 'owner.two@example.com'), s.same_email('', ''), s.codex_email('/nonexistent')]))`);
+codex=s.usage.codex_profile(d)
+print(json.dumps([codex.get('email'), s.usage.login_profile(Path(d),None).get('email'), s.same_email(codex.get('email'), 'owner.two@example.com'), s.same_email('', ''), s.usage.codex_profile('/nonexistent').get('email')]))`);
   assert.deepEqual(found, ['Owner.Two@Example.com', 'owner.one@example.com', true, false, null]);
 });
 
@@ -295,6 +304,67 @@ test('sign-in: --add uses provider/email and invalid codes retry without exposin
   assertQuiet(result,log());
 });
 
+for(const provider of ['claude','codex']) test(`sign-in organizations: ${provider} refuses clashes and records a different organization in the selected slot`, {skip}, async t=>{
+  const {srv,base}=await server();t.after(()=>srv.close());
+  const email='same@example.com';
+  const scenario={remote:{emails:{[provider+'-first']:email,[provider+'-second']:email},organizations:{[provider+'-second']:{id:'org-first',name:'First organization'}},workspaces:{[provider+'-second']:'org-first'}},local:{popups:{['Claude · '+email+' Done']:[CODE]}}};
+  const {env,put,remote,log}=world(t,base,scenario);
+  const field=provider==='claude'?'login':'home';
+  const accountFile=put('remote/.devdroid/usage/accounts.json',{version:1,accounts:[
+    {provider,email,[field]:`~/.devdroid/usage/${provider}-first`},
+    {provider,email,slot:2,[field]:`~/.devdroid/usage/${provider}-second`}
+  ]});
+  const claims=Buffer.from(JSON.stringify({email,'https://api.openai.com/auth':{chatgpt_account_id:'org-first'}})).toString('base64url');
+  if(provider==='claude'){
+    put('remote/.devdroid/usage/claude-first/.credentials.json',{claudeAiOauth:{accessToken:'fixture-old-access',expiresAt:4102444800000}});
+    put('remote/.devdroid/usage/claude-first/.claude.json',{oauthAccount:{emailAddress:email,organizationUuid:'org-first',organizationName:'First organization'}});
+    put('remote/.devdroid/usage/claude-second/.credentials.json',{claudeAiOauth:{accessToken:'fixture-old-access',expiresAt:4102444800000}});
+    put('remote/.devdroid/usage/claude-second/.claude.json',{oauthAccount:{emailAddress:email,organizationUuid:'org-second-old',organizationName:'Old second organization'}});
+  }else{
+    put('remote/.devdroid/usage/codex-first/auth.json',{tokens:{id_token:`e30.${claims}.sig`,access_token:'fixture-codex-old'}});
+    put('remote/.devdroid/usage/codex-second/auth.json',{tokens:{id_token:`e30.${claims}.sig`,access_token:'fixture-codex-old'}});
+  }
+  const loginFile=remote(`.devdroid/usage/${provider}-second/${provider==='claude'?'.credentials.json':'auth.json'}`);
+  const before=fs.readFileSync(loginFile,'utf8');const declarationBefore=fs.readFileSync(accountFile,'utf8');
+  const clash=await run(['--sign-in','fixture-host','--account',`${provider}:${email}#2`,'--again'],env);
+  assert.equal(clash.status,2,clash.stdout+clash.stderr);
+  assert.match(clash.stdout,/that's the same organization as your other \/usage login for same@example.com; pick the other organization in the browser/);
+  assert.equal(fs.readFileSync(loginFile,'utf8'),before);
+  assert.equal(fs.readFileSync(accountFile,'utf8'),declarationBefore);
+  if(provider==='claude'){
+    const hints=log().filter(e=>e.tool==='osascript').map(e=>e.hint).filter(Boolean);
+    if(process.platform==='darwin')assert.ok(hints.some(h=>h.includes('First organization')&&h.includes('Pick the other organization')));
+    else assert.ok(log().some(e=>e.tool==='zenity'&&e.argv.some(v=>v.includes('First organization')&&v.includes('Pick the other organization'))));
+  }
+  assertQuiet(clash,log());
+  scenario.remote.organizations[provider+'-second']={id:'org-second',name:'Company organization',subscriptionType:'enterprise'};
+  scenario.remote.workspaces[provider+'-second']='org-second';
+  put('remote/fixture.json',scenario.remote);
+  const success=await run(['--sign-in','fixture-host','--account',`${provider}:${email}#2`,'--again'],env);
+  assert.equal(success.status,0,success.stdout+success.stderr);
+  const stored=JSON.parse(fs.readFileSync(accountFile));
+  assert.equal(stored.accounts[0].orgId,undefined);
+  assert.equal(stored.accounts[1].slot,2);assert.equal(stored.accounts[1].orgId,'org-second');
+  assert.equal(stored.accounts[1].orgName,provider==='claude'?'Company organization':null);
+  const logins=log().filter(e=>e.tool===provider&&e.argv.includes('login'));
+  assert.equal(logins.length,2,'only the selected slot attempts sign-in');
+  assertQuiet(success,log());
+});
+
+test('sign-in organizations: an unidentified existing Claude organization blocks another slot before login', t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'usage-org-unknown-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const out=py(`import usage_signin as s, queue
+from pathlib import Path
+from unittest.mock import patch
+d=Path(${JSON.stringify(dir)})
+old=dict(provider='claude',email='same@example.com',login=str(d/'old'));Path(old['login']).mkdir()
+new=dict(provider='claude',email='same@example.com',slot=2,login=str(d/'new'))
+with patch.object(s,'claude_binary',return_value='/fixture/claude'),patch.object(s,'profile_of',return_value={'email':'same@example.com'}),patch.object(s,'Terminal') as terminal:
+ result=s.sign_in(new,queue.Queue(),lambda event:None,[old,new])
+ print(json.dumps(dict(ok=result['ok'],reason=result['reason'],started=terminal.called)))`);
+  assert.equal(out.ok,false);assert.equal(out.started,false);assert.match(out.reason,/could not identify the organization/);
+});
+
 test('pop-up forms: macOS NSAlert data, Linux clickable links, timeout and Cancel are distinct', () => {
   const out=py(`import usage_signin as u, io
 from unittest.mock import patch
@@ -343,12 +413,13 @@ class Process:
 class Terminal:
  def __init__(self,argv,env,cwd):
   self.process=Process()
-  (Path(cwd)/'.claude.json').write_text(json.dumps({'oauthAccount':{'emailAddress':actual}}))
+  (Path(cwd)/'.claude.json').write_text(json.dumps({'oauthAccount':{'emailAddress':actual,'organizationUuid':'org-fixture','organizationName':'Fixture organization'}}))
  def wait_for(self,*args): return 'https://example.invalid/authorize'
  def close(self): pass
 calls=[]
 def security(argv,**kw):
- calls.append(argv);return type('Result',(),{'returncode':0})()
+ if 'delete-generic-password' in argv: calls.append(argv)
+ return type('Result',(),{'returncode':0})()
 answers=[]
 for match in (True,False):
  actual='declared@example.com' if match else 'different@example.com'

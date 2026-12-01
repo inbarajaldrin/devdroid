@@ -9,6 +9,7 @@ app-server account/read and account/rateLimits/read.
 from __future__ import annotations
 
 import datetime as dt
+import base64
 import fcntl
 import hashlib
 import importlib.util
@@ -271,20 +272,33 @@ def fresh_login(directory, renewable):
 
 
 def login_profile(directory, claude):
-    """Email and plan from `claude auth status --json`, which prints no credential."""
-    if not claude:
-        return {}
-    env = account_environment(CLAUDE_CONFIG_DIR=str(directory))
+    """Only identity/organization/plan leave auth status; local metadata supports older CLIs."""
+    if claude:
+        try:
+            result = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True,
+                                    timeout=30, env=account_environment(CLAUDE_CONFIG_DIR=str(directory)), stdin=subprocess.DEVNULL)
+            status = json.loads(result.stdout)
+            if result.returncode == 0 and isinstance(status, dict) and status.get("loggedIn"):
+                return {"email": identity_text(status.get("email")), "orgId": identity_text(status.get("orgId")),
+                        "orgName": identity_text(status.get("orgName")), "planTier": identity_text(status.get("planTier")),
+                        "plan": identity_text(status.get("subscriptionType"))}
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            pass
     try:
-        result = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True,
-                                timeout=30, env=env, stdin=subprocess.DEVNULL)
-        status = json.loads(result.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        account = json.loads((directory / ".claude.json").read_text()).get("oauthAccount") or {}
+        return {"email": identity_text(account.get("emailAddress")), "orgId": identity_text(account.get("organizationUuid")),
+                "orgName": identity_text(account.get("organizationName"))}
+    except (OSError, ValueError, AttributeError):
         return {}
-    if not isinstance(status, dict) or not status.get("loggedIn"):
-        return {}
-    plan = status.get("planTier") or status.get("subscriptionType")
-    return {"email": status.get("email"), "plan": plan}
+
+
+def identity_text(value):
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def check_organization(account, profile):
+    if account.get("orgId") and account["orgId"] != profile.get("orgId"):
+        raise Unreadable("login organization changed or is unknown; sign in for /usage")
 
 
 def usage_endpoint(token):
@@ -298,17 +312,13 @@ def usage_endpoint(token):
 
 def read_claude(account, claude_cli):
     directory = expand(account["login"])
+    profile = login_profile(directory, claude_cli)
+    check_organization(account, profile)
     oauth = fresh_login(directory, renewable=True)
     token = oauth["accessToken"]
-    row = {"plan": oauth.get("rateLimitTier") or oauth.get("subscriptionType")}
+    row = {"plan": profile.get("planTier") or oauth.get("rateLimitTier") or profile.get("plan") or oauth.get("subscriptionType")}
     oauth.clear()
-    profile = login_profile(directory, claude_cli)
-    row.update(email=profile.get("email"), plan=row.get("plan") or profile.get("plan"))
-    if not row.get("email"):
-        try:
-            row["email"] = json.loads((directory / ".claude.json").read_text()).get("oauthAccount", {}).get("emailAddress")
-        except (OSError, ValueError, AttributeError):
-            pass
+    row.update(email=profile.get("email"), orgName=profile.get("orgName"))
     if not same_email(row.get("email"), account.get("email")):
         raise Unreadable("login email differs or is unknown; sign in for /usage")
     status, _headers, body = usage_endpoint(token)
@@ -474,14 +484,36 @@ def read_codex(account):
             raise Unreadable(f"Codex in {home} is signed in with {account_info.get('type')}, not a ChatGPT plan")
         if not same_email(account_info.get("email"), account.get("email")):
             raise Unreadable("login email differs or is unknown; sign in for /usage")
+        identity = codex_profile(home)
+        check_organization(account, identity)
         windows, plan = parse_codex_limits(server.request("account/rateLimits/read", {}))
     finally:
         server.close()
     row = {"windows": windows, "email": account_info.get("email"),
-           "plan": account_info.get("planType") or plan, "source": "codex app-server"}
+           "plan": account_info.get("planType") or plan, "orgName": identity.get("orgName"), "source": "codex app-server"}
     if stamp(auth) != before:
         row["notice"] = "Codex renewed this sign-in in place while reading"
     return row
+
+
+def codex_profile(home):
+    """Only email and workspace identity leave the locally stored login; no network request."""
+    try:
+        tokens = json.loads((Path(home) / "auth.json").read_text()).get("tokens") or {}
+        org_id = identity_text(tokens.get("account_id"))
+        try:
+            part = str(tokens.get("id_token") or "").split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        except (ValueError, IndexError, TypeError):
+            claims = {}
+        if not isinstance(claims, dict):
+            claims = {}
+        profile = claims.get("https://api.openai.com/profile") or {}
+        auth = claims.get("https://api.openai.com/auth") or {}
+        return {"email": identity_text(claims.get("email")) or identity_text(profile.get("email") if isinstance(profile, dict) else None),
+                "orgId": org_id or identity_text(auth.get("chatgpt_account_id") if isinstance(auth, dict) else None), "orgName": None}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
 
 
 # ------------------------------------------------------------------ the accounts
@@ -501,9 +533,42 @@ def parse_account(value):
     provider, email = provider.strip().lower(), email.strip().casefold()
     if provider not in ("claude", "codex"):
         raise ValueError("provider must be claude or codex")
+    slot = 1
+    if email.rfind("#") > email.rfind("@"):
+        email, _, suffix = email.rpartition("#")
+        if not suffix.isascii() or not suffix.isdigit():
+            raise ValueError("an account slot must be a positive integer: PROVIDER:EMAIL#2")
+        slot = int(suffix)
+    slot = account_slot({"slot": slot})
     if email.count("@") != 1 or not all(email.split("@")) or any(c.isspace() or ord(c) < 32 for c in email) or ":" in email:
         raise ValueError("an account needs PROVIDER:EMAIL")
-    return {"provider": provider, "email": email}
+    return {"provider": provider, "email": email, "slot": slot}
+
+
+def account_slot(account):
+    slot = account.get("slot", 1)
+    if type(slot) is not int or slot < 1:
+        raise ValueError("an account slot must be a positive integer")
+    return slot
+
+
+def account_key(account):
+    return account["provider"], account["email"].strip().casefold(), account_slot(account)
+
+
+def account_selector(account):
+    provider, email, slot = account_key(account)
+    return f"{provider}:{email}" + (f"#{slot}" if slot != 1 else "")
+
+
+def select_accounts(accounts, selector=None):
+    if selector is None:
+        return accounts
+    key = account_key(parse_account(selector))
+    selected = [a for a in accounts if account_key(a) == key]
+    if not selected:
+        raise ValueError(f"no declared account matches {selector}")
+    return selected
 
 
 def load_accounts(path):
@@ -517,9 +582,12 @@ def load_accounts(path):
         seen, folders = set(), set()
         for account in accounts:
             key = parse_account(f"{account['provider']}:{account.get('email', '')}")
-            identity = (key["provider"], key["email"])
+            if key["email"] != str(account.get("email", "")).strip().casefold():
+                raise ValueError("store slot separately from email")
+            key["slot"] = account_slot(account)
+            identity = account_key(key)
             if identity in seen:
-                raise ValueError("duplicate provider/email; remove duplicate declarations")
+                raise ValueError("duplicate provider/email/slot; remove duplicate declarations")
             seen.add(identity)
             value = account.get("login" if key["provider"] == "claude" else "home")
             if not isinstance(value, str) or not value.strip():
@@ -531,6 +599,9 @@ def load_accounts(path):
                 raise ValueError("accounts must not share login folders")
             folders.add(str(folder))
             account.update(key)
+            for field in ("orgId", "orgName"):
+                if account.get(field) is not None and (not isinstance(account[field], str) or not account[field].strip()):
+                    raise ValueError(f"{field} must be a nonempty string or null")
             account.pop("label", None)
         return data
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -552,17 +623,23 @@ def save_json(path, data):
 
 
 def update_accounts(data, base, adds=(), removes=()):
-    """Provider and email identify an account; folders are independent of display names."""
+    """Provider, email and slot identify an account; existing slot 1 folders stay in place."""
     parsed_adds = [parse_account(value) for value in adds]
     parsed_removes = [parse_account(value) for value in removes]
+    accounts = list(data["accounts"])
     for account in parsed_adds:
-        if any(a["provider"] == account["provider"] and same_email(a["email"], account["email"]) for a in data["accounts"]):
+        if any(account_key(a) == account_key(account) for a in accounts):
             continue
         digest = hashlib.sha256(account["email"].encode()).hexdigest()[:24]
-        account["login" if account["provider"] == "claude" else "home"] = f"{base}/logins/{account['provider']}-{digest}"
-        data["accounts"].append(account)
+        suffix = f"-{account['slot']}" if account["slot"] != 1 else ""
+        account["login" if account["provider"] == "claude" else "home"] = f"{base}/logins/{account['provider']}-{digest}{suffix}"
+        folder = expand(account.get("login") or account["home"]).resolve()
+        if any(folder == expand(a.get("login") or a["home"]).resolve() for a in accounts):
+            raise ValueError("generated login folder is already assigned to another slot")
+        accounts.append(account)
     for account in parsed_removes:
-        data["accounts"] = [a for a in data["accounts"] if (a["provider"], a["email"]) != (account["provider"], account["email"])]
+        accounts = [a for a in accounts if account_key(a) != account_key(account)]
+    data["accounts"] = accounts
     return data
 
 
@@ -582,10 +659,11 @@ def edit_accounts(path, adds=(), removes=()):
 
 
 def read_account(account, claude_cli):
-    row = {"provider": account["provider"], "email": account["email"], "plan": None, "reason": None, "limits": []}
+    row = {"provider": account["provider"], "email": account["email"], "slot": account_slot(account),
+           "organization": account.get("orgName"), "plan": None, "reason": None, "limits": []}
     try:
         result = read_claude(account, claude_cli) if account["provider"] == "claude" else read_codex(account)
-        row.update(plan=result.get("plan"), limits=result["windows"])
+        row.update(plan=result.get("plan"), organization=result.get("orgName") or account.get("orgName"), limits=result["windows"])
         row["state"] = "read"
     except Unreadable as error:
         row.update(state="unreadable", reason=str(error))
@@ -610,6 +688,7 @@ def read_all(accounts):
     for index, row in enumerate(rows):
         if row is None:
             rows[index] = {"provider": accounts[index]["provider"], "email": accounts[index]["email"], "limits": [],
+                           "slot": account_slot(accounts[index]), "organization": accounts[index].get("orgName"),
                            "state": "unreadable", "reason": "reading took too long; try again", "plan": None}
     return rows
 
@@ -662,7 +741,7 @@ def subtitle(row):
     if isinstance(plan, str) and plan:
         words = [w for w in plan.replace("_", " ").split() if w.lower() not in ("default", "claude")]
         plan = " ".join(w.capitalize() if w.isalpha() else w for w in words)
-    bits = [b for b in (plan,) if b]
+    bits = [b for b in (plan, row.get("organization")) if b]
     return " · ".join(str(b) for b in bits)
 
 
@@ -779,8 +858,9 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--sign-in", nargs="?", const="", metavar="HOST")
     parser.add_argument("--again", action="store_true")
-    parser.add_argument("--add", action="append", default=[], metavar="PROVIDER:EMAIL")
-    parser.add_argument("--remove", action="append", default=[], metavar="PROVIDER:EMAIL")
+    parser.add_argument("--add", action="append", default=[], metavar="PROVIDER:EMAIL[#SLOT]")
+    parser.add_argument("--remove", action="append", default=[], metavar="PROVIDER:EMAIL[#SLOT]")
+    parser.add_argument("--account", metavar="PROVIDER:EMAIL[#SLOT]", help="select one declared slot for sign-in, listing or reading")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--renderer", help="renderer name for this invocation")
     parser.add_argument("--set-renderer", metavar="NAME", help="save the renderer choice")
@@ -811,11 +891,14 @@ def main(argv=None):
             import usage_signin
             given = args.accounts if args.accounts != str(DEFAULT_ACCOUNTS) else None
             return usage_signin.run(args.sign_in or sign_in_host(chosen), again=args.again,
-                                    adds=args.add, accounts=given)
+                                    adds=args.add, accounts=given, selector=args.account)
         if args.add or args.remove or args.list:
-            print(json.dumps(edit_accounts(path, args.add, args.remove), indent=2))
+            data = edit_accounts(path, args.add, args.remove)
+            data["accounts"] = select_accounts(data["accounts"], args.account)
+            print(json.dumps(data, indent=2))
             return 0
         accounts, timezone = declared(path)
+        accounts = select_accounts(accounts, args.account)
         if not accounts:
             raise ValueError("no accounts declared; ask the owner in chat for each provider's emails, then use --add PROVIDER:EMAIL on the /usage host")
         data = reading(accounts, timezone or os.environ.get("DEVDROID_USAGE_TZ"))
