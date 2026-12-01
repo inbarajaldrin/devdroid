@@ -1,5 +1,6 @@
 // The reachable agents on each of the owner's machines, and the short @name each answers to.
 const { execFile } = require('node:child_process');
+const { Refusal } = require('./errors.cjs');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 
@@ -118,6 +119,33 @@ function resolveStanding(agents, name, scope={}) {
   return found && scoped.includes(found)?found:null;
 }
 
+// New saved generated references hold an exact agent; native names retain their named-route semantics.
+async function pinSavedTarget(target,getRoster) {
+  if(target?.kind!=='standing' || isUUID(target.id) || !/-[0-9a-f]+$/i.test(handleOf(target.id)))return target;
+  const {agents}=await getRoster(),query=handleOf(target.id);
+  const scoped=agents.filter(a=>a.host===target.host && a.agent===target.agent);
+  const native=scoped.filter(a=>a.nativeName && a.nativeName.toLowerCase()===String(target.id).toLowerCase());
+  const canonical=scoped.filter(a=>a.nativeName && !a.generatedSuffix && a.unique!==false && a.handle===query);
+  if(native.length===1 || !native.length && canonical.length===1)return target;
+  const found=!native.length?resolveStanding(agents,target.id,target):null;
+  if(!found || !isUUID(found.sessionId))throw Object.assign(new Refusal('INVALID_SAVED_TARGET','Cannot save '+target.id+': '+(resolveReason(agents,target.id) || 'its UUID ending does not resolve uniquely on the requested machine and harness.')),{notDelivered:true});
+  return {...target,kind:'live',id:found.sessionId,name:found.name};
+}
+async function pinSavedRules(bundle,before,getRoster) {
+  let current;
+  const roster=()=>current ||= getRoster();
+  // Unrelated rule edits preserve existing routes; only new or changed references are bound.
+  const same=(a,b)=>a && b && a.kind===b.kind && a.agent===b.agent && a.host===b.host && a.id===b.id && a.cwd===b.cwd;
+  const target=(value,previous)=>same(value,previous)?value:pinSavedTarget(value,roster);
+  const rules=await Promise.all(bundle.rules.map(async rule=>{
+    const previous=before?.rules.find(r=>r.chat===rule.chat);
+    const saved={...rule,target:await target(rule.target,previous?.target)};
+    if(rule.named)saved.named=Object.fromEntries(await Promise.all(Object.entries(rule.named).map(async([key,value])=>[key,await target(value,previous?.named?.[key])])));
+    return saved;
+  }));
+  return {...bundle,rules};
+}
+
 const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match /text machines. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
 function listText({ agents, unreachable = [] }, hosts, query = '') {
   const filters = String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -168,4 +196,4 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   return lines.join('\n');
 }
 
-module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey, isUUID, tagOK, tags, resolveStanding, resolveReason };
+module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey, isUUID, tagOK, tags, resolveStanding, resolveReason, pinSavedTarget, pinSavedRules };

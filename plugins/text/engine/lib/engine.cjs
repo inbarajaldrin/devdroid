@@ -75,7 +75,9 @@ const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.c
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
 // What wakes which agent does not change where an answer may go, so editing it keeps work in flight.
 const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined}):digest(rule);
-const requestKey=req=>digest([req.cmd,req.chat,req.deliveryId,req.message,req.replyTo,req.style,req.media?{...req.media,source:undefined}:null,req.confirmed,req.target,...(req.header?[req.header]:[])]);
+// Binding a saved return address preserves the caller's identity for held-request deduplication.
+const savedRequestKey=Symbol('saved request identity');
+const requestKey=req=>req[savedRequestKey] || digest([req.cmd,req.chat,req.deliveryId,req.message,req.replyTo,req.style,req.media?{...req.media,source:undefined}:null,req.confirmed,req.target,...(req.header?[req.header]:[])]);
 const inputRefusal=e=>requestRefusal(e)&&!e.code.startsWith('INVALID_');
 const BEFORE_SEND = ['CHAT_RECONFIRM_REQUIRED', 'RULE_CHANGED'];
 class Engine {
@@ -425,12 +427,12 @@ class Engine {
         const requestDigest=digest(req.bundle), pending=Object.values(this.state.proposals).find(p=>p.type==='rules' && p.status==='held' && p.data.requestDigest===requestDigest);
         if(pending)return {ok:true,held:true,proposalId:pending.id};
         const before = this.rules();
-        const bundle = validate({...req.bundle, rules: req.bundle?.rules?.map(r => {
+        const bundle = await agents.pinSavedRules(validate({...req.bundle, rules: req.bundle?.rules?.map(r => {
           const previous = before.rules.find(old => old.chat === r.chat);
           if(r.expiresAt && r.expiresAt===previous?.expiresAt && r.timerDurationMs===undefined && previous.timerDurationMs)return {...r,timerDurationMs:previous.timerDurationMs};
           return r.expiresAt && r.expiresAt !== previous?.expiresAt && r.timerDurationMs === undefined && Date.parse(r.expiresAt) > this.now()
             ? {...r, timerDurationMs: Date.parse(r.expiresAt) - this.now()} : r;
-        })});
+        })}),before,()=>this.agentList(true));
         if (digest(bundle) === digest(this.rules())) return { ok: true, unchanged: true };
         const existing=Object.values(this.state.proposals).find(p=>p.type==='rules'&&p.status==='held'&&digest(p.data.bundle)===digest(bundle));if(existing)return {ok:true,held:true,proposalId:existing.id};
         const chats = [...new Set([...before.rules, ...bundle.rules].map(r => r.chat))];
@@ -527,6 +529,9 @@ class Engine {
         return this.response(d, req.message, req.media);
       }
       case 'send': {
+        const originalKey=requestKey(req),savedTarget=await agents.pinSavedTarget(req.target,()=>this.agentList(true));
+        if(savedTarget!==req.target)req[savedRequestKey]=originalKey;
+        req.target=savedTarget;
         insist(headerOK(req.header), 'INVALID_HEADER', 'A header is "label", "none" or {"text": up to 60 characters on one line}');
         const resolved = await this.wa.resolve(req.chat);
         req.chat = resolved; // A held operation retains the confirmed address, never a name that can resolve differently later.
@@ -820,8 +825,10 @@ class Engine {
     if(req.target && req.listen!==false)validate({version:1,rules:[{chat:'new-group@g.us',private:true,target:req.target}]});
     insist(this.wa.createGroup, 'UNSUPPORTED', 'This transport cannot create groups');
     const data = {subject:req.subject.trim(),project:req.project,target:req.target,listen:req.listen};
-    const existing = Object.values(this.state.proposals).find(p=>(p.type==='group' || p.groupRequest) && (req.project ? (p.groupRequest || p.data).project===req.project : digest(p.groupRequest || p.data)===digest(data)) && p.status!=='sent' && p.status!=='discarded');
+    const requestDigest=digest(data);
+    const existing = Object.values(this.state.proposals).find(p=>(p.type==='group' || p.groupRequest) && (req.project ? (p.groupRequest || p.data).project===req.project : (p.groupRequest || p.data).requestDigest===requestDigest || digest(p.groupRequest || p.data)===requestDigest) && p.status!=='sent' && p.status!=='discarded');
     if (existing) return {ok:true,held:true,proposalId:existing.id,status:existing.status,...(existing.group?{group:existing.group}:{}),...(['creating','failed'].includes(existing.status)?{next:'Inspect groups, then group-resolve with created or not-created evidence; or the owner can swipe-reply direct.'}:{})};
+    data.target=await agents.pinSavedTarget(data.target,()=>this.agentList(true));data.requestDigest=requestDigest;
     return this.propose('group',data,'Use a group for '+(req.project || 'this project')+'? Proposed name: '+data.subject+'.\nSwipe-reply confirm to create it, confirm NAME to choose another name, or direct to keep the direct chat. With a project key, the project choice is saved.','confirm');
   }
   async groupControl(m) {

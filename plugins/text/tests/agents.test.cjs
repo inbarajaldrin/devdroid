@@ -503,3 +503,102 @@ test('generated lookup validates the appended text against the UUID rather than 
   list[0].handle=list[0].name='helper-cafe';
   assert.equal(resolve(list,'helper-cafe'),null);
 });
+
+function savedRouteFixture(t,agent='codex'){
+  const f=fixture(t);f.e.config.confirmRuleChanges=false;let ids=[...suffixIds];
+  f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?ids.map(id=>({id,sessionId:id,name:'helper',status:'idle'})):[])});
+  return {...f,agent,target:{kind:'standing',agent,host:'local',id:'helper-1beef'},replace(next){ids=next;}};
+}
+
+test('saving generated default and named targets pins full UUIDs before a departed suffix can be reused',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=savedRouteFixture(t,agent),bundle=read(f.rulesFile);
+    bundle.rules[0].target=f.target;bundle.rules[0].named={second:{...f.target,id:'helper-2beef'}};
+    const original=JSON.stringify(bundle);await f.e.request({cmd:'rules-set',bundle});
+    const saved=read(f.rulesFile).rules[0];
+    assert.equal(saved.target.kind,'live');assert.equal(saved.target.id,suffixIds[0]);assert.equal(saved.named.second.id,suffixIds[1]);
+    assert.equal(JSON.stringify(bundle),original,'normalizing a proposal does not mutate its caller');
+    const d='44444444-4444-4444-8444-00000011beef';f.replace([...suffixIds.slice(1),d]);
+    const list=await f.e.agentList(true);assert.equal(resolve(list.agents,'helper-1beef').sessionId,d,'typed tags use the current roster');
+    f.e.ask.deliver=async target=>{f.asks.push({target});if(target.id===suffixIds[0])throw Object.assign(new Error('saved agent unavailable'),{notDelivered:true});return {status:'delivered'};};
+    await assert.rejects(f.msg('team@g.us','@ai follow the saved rule','friend@lid'),/saved agent unavailable/);
+    assert.equal(f.asks.at(-1).target.id,suffixIds[0]);assert.equal(Object.values(f.e.state.failures)[0].status,'held');
+    await f.msg('team@g.us','@second named rule','friend@lid');assert.equal(f.asks.at(-1).target.id,suffixIds[1]);
+  }
+});
+
+test('saving a missing or ambiguous generated route refuses the complete rule update',async t=>{
+  for(const id of ['helper-beef','helper-9beef']){
+    const f=savedRouteFixture(t),bundle=read(f.rulesFile),before=fs.readFileSync(f.rulesFile,'utf8');
+    bundle.rules[0].named={bad:{...f.target,id}};
+    await assert.rejects(f.e.request({cmd:'rules-set',bundle}),error=>error.code==='INVALID_SAVED_TARGET' && error.message.includes('UUID ending'));
+    assert.equal(fs.readFileSync(f.rulesFile,'utf8'),before);assert.equal(Object.keys(f.e.state.proposals).length,0);
+  }
+});
+
+test('an actual native name with a UUID-like ending remains a named standing target when saved',async t=>{
+  const f=savedRouteFixture(t),bundle=read(f.rulesFile);bundle.rules[0].target=f.target;
+  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:suffixIds[0],name:'helper-1beef',status:'idle'}]:[])});
+  await f.e.request({cmd:'rules-set',bundle});
+  assert.deepEqual(read(f.rulesFile).rules[0].target,f.target);
+});
+
+test('a rule proposal pins its generated reference before approval and duplicate requests do not rebind it',async t=>{
+  const f=savedRouteFixture(t),bundle=read(f.rulesFile);f.e.config.confirmRuleChanges=true;bundle.rules[0].target=f.target;
+  const proposed=await f.e.request({cmd:'rules-set',bundle});assert.equal(proposed.held,true);
+  assert.equal(f.e.state.proposals[proposed.proposalId].data.bundle.rules[0].target.id,suffixIds[0]);
+  f.replace([...suffixIds.slice(1),'44444444-4444-4444-8444-00000011beef']);await f.e.agentList(true);
+  const again=await f.e.request({cmd:'rules-set',bundle});assert.equal(again.proposalId,proposed.proposalId);
+  await f.msg('owner@lid','confirm '+proposed.proposalId);
+  assert.equal(read(f.rulesFile).rules[0].target.id,suffixIds[0]);
+});
+
+test('group listener proposals pin generated references before a later owner confirmation',async t=>{
+  const f=savedRouteFixture(t);f.e.wa.createGroup=async()=>({id:'pinned@g.us',name:'Pinned'});
+  const proposed=await f.e.request({cmd:'group-create',subject:'Pinned',target:f.target});
+  assert.equal(f.e.state.proposals[proposed.proposalId].data.target.id,suffixIds[0]);
+  f.replace([...suffixIds.slice(1),'44444444-4444-4444-8444-00000011beef']);await f.e.agentList(true);
+  await f.msg('owner@lid','confirm '+proposed.proposalId);
+  assert.equal(read(f.rulesFile).rules.find(r=>r.chat==='pinned@g.us').target.id,suffixIds[0]);
+});
+
+test('queued draft and number-choice routes pin generated send targets before persisting them',async t=>{
+  const f=savedRouteFixture(t),bundle=read(f.rulesFile);bundle.rules[0].answerMode='draft';write(f.rulesFile,bundle);
+  const draft=await f.e.request({cmd:'send',chat:'team@g.us',target:f.target,message:'Keep the return address'});
+  assert.equal(f.e.state.drafts[draft.draftId].target.id,suffixIds[0]);
+  f.e.config.othersAccount='own';
+  const choice=await f.e.request({cmd:'send',chat:'new-person@lid',chooseNumber:true,target:f.target,message:'Choose a number'});
+  assert.equal(f.e.state.proposals[choice.proposalId].data.requests[0].target.id,suffixIds[0]);
+});
+
+test('generated request routes keep a held request identity while the retained operation uses the full UUID',async t=>{
+  const f=savedRouteFixture(t);f.e.wa.resolve=async()=>{throw new Error('mock address lookup failed');};
+  const req=()=>({cmd:'send',chat:'team@g.us',target:{...f.target},message:'Retain this exact origin'});
+  await assert.rejects(f.e.request(req()),/mock address lookup failed/);
+  const failure=Object.values(f.e.state.failures)[0];assert.equal(read(failure.file).request.target.id,suffixIds[0]);
+  f.replace([...suffixIds.slice(1),'44444444-4444-4444-8444-00000011beef']);
+  await assert.rejects(f.e.request(req()),{code:'HELD_MESSAGE_EXISTS'});
+  assert.equal(Object.keys(f.e.state.failures).length,1);
+});
+
+test('saving an unrelated rule edit leaves an existing named route unchanged',async t=>{
+  const f=savedRouteFixture(t),before=read(f.rulesFile);before.rules[0].target=f.target;write(f.rulesFile,before);
+  f.e.agentExecute=async()=>({stdout:'[]'});
+  f.e.ask.script=undefined; // An offline dependency leaves the preview using its saved name.
+  const bundle=read(f.rulesFile);bundle.rules[0].label='Updated label';
+  await f.e.request({cmd:'rules-set',bundle});
+  assert.deepEqual(read(f.rulesFile).rules[0].target,f.target);
+});
+
+test('replicated rule saves send already pinned UUID targets to every peer',async t=>{
+  const f=fixture(t,{machines:['local','box'],confirmRuleChanges:false}),peerRules=path.join(path.dirname(f.rulesFile),'peer/rules.json');
+  write(peerRules,read(f.rulesFile));
+  const peer=new Engine({config:{...f.e.config,host:'box'},rulesFile:peerRules,stateFile:path.join(path.dirname(peerRules),'state.json'),wa:f.e.wa,ask:f.e.ask,forward:async(_host,req)=>f.e.request(req)});
+  f.e.forward=async(_host,req)=>peer.request(req);
+  f.e.agentExecute=async(bin,args)=>({stdout:JSON.stringify(bin==='python3' && !args.includes('--host')?suffixIds.map(id=>({id,name:'helper',status:'idle'})):[])});
+  peer.agentExecute=async()=>{throw new Error('replicas must not re-resolve the coordinator binding');};
+  const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'standing',agent:'codex',host:'local',id:'helper-1beef'};
+  await f.e.request({cmd:'rules-set',bundle});
+  assert.equal(read(f.rulesFile).rules[0].target.id,suffixIds[0]);
+  assert.deepEqual(read(peerRules),read(f.rulesFile));
+});

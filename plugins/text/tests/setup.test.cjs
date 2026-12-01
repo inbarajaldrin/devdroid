@@ -115,3 +115,13 @@ test('a /ask path inside an installed plugin copy is not saved, since every plug
   assert.equal(pinnable('/home/x/.codex/plugins/cache/devdroid/session-tools/local/skills/ask/scripts/ask.py'), undefined);
   assert.equal(pinnable('/opt/ask/ask.py'), '/opt/ask/ask.py');
 });
+
+test('initial rule installation resolves generated names before writing any saved route',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-pin-install-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  const ids=['11111111-1111-4111-8111-00000001beef','22222222-2222-4222-8222-00000002beef'];
+  const bundle={version:1,rules:[{chat:'project@g.us',private:true,target:{kind:'standing',agent:'codex',host:'test',id:'helper-1beef'}}]};
+  await install({directory,config,bundle,env:{HOME:directory,ASK_SCRIPT:dependency},execute:async bin=>({stdout:JSON.stringify(bin==='python3'?ids.map(id=>({id,name:'helper',status:'idle'})):[])})});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'rules.json'))).rules[0].target.id,ids[0]);
+  assert.equal(bundle.rules[0].target.id,'helper-1beef');
+});
