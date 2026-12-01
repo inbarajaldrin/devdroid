@@ -26,7 +26,7 @@ class ObservedWorkerTests(unittest.TestCase):
                 cli.chmod(0o700)
                 env = dict(os.environ, HOME=directory, PATH=directory + os.pathsep + os.environ["PATH"])
                 receipt, typed, metadata = [root / name for name in ("receipt.json", "outcome.json", "meta.json")]
-                result = subprocess.run(["python3", str(script), "--start", "--raw", "--no-wait",
+                result = subprocess.run(["python3", str(script), "--start", "--one-shot", "--raw", "--no-wait",
                                          "--message", "fixture", "--output", str(root / "output"),
                                          "--worker-receipt", str(receipt), "--metadata", str(metadata),
                                          "--outcome", str(typed)], env=env, capture_output=True, text=True)
@@ -65,7 +65,7 @@ for line in sys.stdin:
             def deliver(body, first=False):
                 typed = root / (body + ".outcome")
                 meta = root / (body + ".meta")
-                args = (["--start", "--worker-stream", "--worker-receipt", str(receipt), "--output", str(root / "output")] if first
+                args = (["--start", "--one-shot", "--worker-stream", "--worker-receipt", str(receipt), "--output", str(root / "output")] if first
                         else ["--worker-input", str(receipt), "--worker-receipt", str(root / (body + ".receipt"))])
                 done = subprocess.run(["python3", str(script), "--raw", "--no-wait", "--message", body,
                                        "--outcome", str(typed), "--metadata", str(meta), *args],

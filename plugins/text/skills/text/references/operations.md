@@ -20,7 +20,7 @@ Read saved rules and permissions before asking a question. `permissions[chat].se
 is `allow`, `ask` (confirm each message), or `deny`. With no choice, ask once and save
 it through `rules-set`. A draft, listen or tell-me rule still takes precedence.
 Other-person messages use the visible AI prefix. A private project group can use a
-stamp. The CLI reads a Claude session name or Codex thread title; `--as` overrides it.
+stamp. The engine resolves the current agent name from the shared roster for either harness; `--as` supplies an explicit label.
 `--uuid`, `--agent` and `--target-host` supply an explicit origin.
 
 A scheduled message or a send for the owner carries the header chosen for it at setup:
@@ -391,12 +391,28 @@ Routing still takes the full @name. /list MACHINE, /list claude,
 /list codex and /list STATE filter the roster, and filters can be combined.
 /list --help explains the options. Unreachable machines remain named. The same
 options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"peer.invalid codex --all"}`.
-Unloaded Codex threads show as `asleep` when named or active within the last
-`codexAsleepHours` (a nonnegative number in config.json, default 24). Older unnamed
-unloaded threads stay off the roster; 0 retains named threads and those active now.
-`/list asleep` shows asleep agents. Messaging one resumes that exact thread via `/ask`
-and starts a new turn, with ordinary receipts and held failure handling. A deleted
-thread or `systemError` produces a reason instead of disappearing silently.
+Both harnesses use their session/thread name as @name, or their folder when unnamed.
+Spaces and punctuation become hyphens and letters lowercase; endings are kept. A leading underscore is valid. Empty normalized names fall back to the folder, then the id.
+Names shared across machines or harnesses use the shortest common UUID-ending length that distinguishes the whole group and avoids all canonical names. Generated-group conflicts extend whole groups. Every appended part belongs to that agent's UUID; identical UUIDs or exhausted endings refuse group tags. Generated-name lookup checks the ending's unique UUID owner across the whole group before applying machine or harness scope. Old endings may still reach their matching UUID if unique, but absent or ambiguous endings are refused with a reason. Typed tags follow current-roster ownership. Rule saves, group listener proposals, queued sends and initial installation resolve generated references before saving and store their full UUID; missing or ambiguous references refuse the save. Saved generated references remain exact when their short ending is reused. Native names stay named references, and existing unchanged routes are preserved. Binding happens before approval and replication, so replicas receive the same UUID. Reply headers and notices use this same name. Named agents stay callable
+indefinitely. Unnamed agents stay while running or used within `agentAsleepHours`
+(a nonnegative number in config.json, default 24). The old `codexAsleepHours` key is
+accepted for both harnesses if `agentAsleepHours` is absent. At 0 only agents used now,
+named agents and running agents remain. Older unnamed stopped agents drop off.
+`/list asleep` shows stopped agents; messaging one resumes its exact conversation
+through `/ask`, with ordinary receipts and held failures. A deleted or unusable agent
+produces a reason. UUID reply stamps retain their exact return addresses. Listing agents leaves saved rules and retained targets unchanged.
+
+Start a callable agent through `/ask` for either harness:
+
+~~~bash
+python3 "$ASK_SCRIPT" --start --name helper --cwd /absolute/project --prompt-file /tmp/prompt.txt --metadata /tmp/helper.json
+python3 "$ASK_SCRIPT" --codex --start --name helper --cwd /absolute/project --prompt-file /tmp/prompt.txt --metadata /tmp/helper.json --no-wait
+~~~
+
+Claude starts as a named background session; Codex saves the thread name before its
+first turn. Use the resulting full @name from `/list` when names collide. One-shot
+print workers remain available through `/ask --start --one-shot` or `claude -p`;
+`codex exec` supplies Codex one-shots.
 /usage needs Python 3.9+
 with Pillow for its picture. Readings spend no tokens. The machine’s normal Claude or Codex
 login can show only its current account, so /usage uses one dedicated login per declared

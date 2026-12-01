@@ -704,12 +704,12 @@ def run_codex_backend(args, body):
     for enabled, flag in ((args.list, "--list"), (args.start, "--start"), (args.steer, "--steer"), (args.auto, "--auto"),
                           (args.mid_turn, "--mid-turn"), (args.exact, "--exact"),
                           (args.queue, "--queue"), (getattr(args, "json", False), "--json"),
-                          (args.no_wait, "--no-wait"), (args.raw, "--raw")):
+                          (args.no_wait, "--no-wait"), (args.inspect, "--inspect"), (args.raw, "--raw")):
         if enabled:
             cmd.append(flag)
     if args.find:
         cmd.extend(("--find", args.find))
-    for flag, value in (("--session", args.session), ("--cwd", args.cwd), ("--model", args.model),
+    for flag, value in (("--session", args.session), ("--name", args.name), ("--rename", args.rename), ("--cwd", args.cwd), ("--model", args.model),
                         ("--sandbox", args.sandbox), ("--approval-policy", args.approval_policy),
                         ("--effort", args.effort), ("--output", args.output),
                         ("--metadata", args.metadata), ("--outcome", args.outcome)):
@@ -827,6 +827,69 @@ def remote_ask(args, body):
     raise SystemExit(result.returncode)
 
 
+def persistent_claude_worker(args, body):
+    """Start a named background session, then submit through its ordinary inbox with acknowledgement."""
+    import time
+    sid = str(uuid.uuid4())
+    folder = Path(args.cwd or os.getcwd()).resolve()
+    if not folder.is_dir():
+        sys.exit("ERROR: working folder does not exist")
+    name = args.name or (args.session if args.ensure else None) or folder.name
+    cmd = ["claude", "--bg", "--session-id", sid, "--name", name]
+    if args.permission_mode:
+        cmd += ["--permission-mode", args.permission_mode]
+    if args.model:
+        cmd += ["--model", args.model]
+    for tool in args.allowed_tools:
+        cmd += ["--allowedTools", tool]
+    record = {"sessionId": sid, "name": name, "status": "started"}
+    if args.metadata:
+        Path(args.metadata).write_text(json.dumps(record))
+    # Launch carries no task input: failure before the inbox write proves non-delivery.
+    outcome("not-delivered", "SESSION_START_FAILED", **record)
+    fresh = {k:v for k,v in os.environ.items() if k not in SESSION_MARKERS}
+    try:
+        launched = subprocess.run(cmd, cwd=str(folder), stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=REOPEN_SECONDS, env=fresh)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"ERROR: could not start Claude agent: {error}")
+    if args.output:
+        Path(args.output).write_text(launched.stdout + launched.stderr)
+    if launched.returncode:
+        sys.exit(f"ERROR: could not start Claude agent: {(launched.stderr or launched.stdout)[-2000:]}")
+    deadline = time.monotonic() + (args.startup_timeout or REOPEN_SECONDS)
+    launched_id = re.search(r"backgrounded \S+ ([0-9a-f]{8})", launched.stdout)
+    prefix = launched_id[1] if launched_id else sid
+    opened = None
+    while not opened:
+        # The launcher's returned id identifies the agent even if the CLI chose its own UUID.
+        if not sid.startswith(prefix):
+            matches = [r for r in native_roster() or [] if (r.get("sessionId") or "").startswith(prefix)]
+            if len(matches) == 1:
+                sid = matches[0]["sessionId"]
+                record["sessionId"] = sid
+                if args.metadata:
+                    Path(args.metadata).write_text(json.dumps(record))
+        opened = session_inbox(sid) if sid.startswith(prefix) else None
+        if opened or time.monotonic() >= deadline:
+            break
+        time.sleep(.05)
+    if not opened:
+        outcome("not-delivered", "INBOX_MISSING", **record)
+        sys.exit(f"ERROR: Claude agent {sid} did not open its inbox in time")
+    sender = None if args.raw else args.from_id or native_self_identity() or os.environ.get("CODEX_THREAD_ID") or "an external process"
+    text = body if args.raw else native_envelope(body, sender)
+    submitting()
+    ok, detail = direct_socket_send(opened["messagingSocketPath"], text)
+    if not ok:
+        sys.exit(f"ERROR: Claude agent inbox did not acknowledge input: {detail}")
+    record["status"] = "accepted"
+    outcome("accepted", "ENQUEUED", **record)
+    if args.metadata:
+        Path(args.metadata).write_text(json.dumps(record))
+    print(json.dumps(record))
+
+
 def claude_worker(args, body):
     """Start or resume Claude, keeping its exact session ID and launch receipt."""
     sid = args.session or str(uuid.uuid4())
@@ -905,9 +968,9 @@ def claude_worker(args, body):
 
 
 def rename_name(p, args, body):
-    """--rename takes one Claude session and one line of name, and no message."""
-    if args.codex or body is not None or not args.session:
-        p.error("--rename needs --session naming a Claude session, and no message")
+    """--rename takes one agent and one line of name, and no message."""
+    if body is not None or not args.session:
+        p.error("--rename needs --session naming an agent, and no message")
     name = args.rename.strip()
     if not name or len(name) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in name):
         sys.exit("ERROR: a session name is one line of 1 to 100 characters")
@@ -971,17 +1034,19 @@ def _main():
                         "waiting until it finishes")
     p.add_argument("--codex", action="store_true", help="Target Codex threads on the managed app-server")
     p.add_argument("--find", default=None, help="With --codex, search threads for this text")
-    p.add_argument("--start", action="store_true", help="Start a new headless worker: a Codex thread with --codex, otherwise Claude")
+    p.add_argument("--start", action="store_true", help="Start a persistent agent: a Codex thread with --codex, otherwise a Claude background session")
+    p.add_argument("--name", help="Name a new persistent agent (with --start), for either harness")
+    p.add_argument("--one-shot", action="store_true", help="With --start, run the Claude print worker instead of a persistent agent")
     p.add_argument("--steer", action="store_true", help="With --codex, add input to the active turn")
     p.add_argument("--auto", action="store_true", help="With --codex, inspect status then start or steer exactly once")
     p.add_argument("--mid-turn", action="store_true", help="With --codex --exact, deliver into an active turn without interrupting")
     p.add_argument("--queue", action="store_true", help="With --codex, leave active turns untouched; caller retains queued input")
     p.add_argument("--exact", action="store_true", help="Require an exact Claude session UUID")
-    p.add_argument("--inspect", action="store_true", help="Describe a Claude session and its current continuation without delivering")
-    p.add_argument("--rename", metavar="NAME", help="Rename a Claude session (with --session), keeping its id; a background session keeps the name across restarts")
+    p.add_argument("--inspect", action="store_true", help="Describe an agent and its current continuation without delivering")
+    p.add_argument("--rename", metavar="NAME", help="Rename an agent (with --session), keeping its id")
     p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
-    p.add_argument("--model", default=None, help="With --codex, model override")
+    p.add_argument("--model", default=None, help="Model override for a new or resumed worker")
     p.add_argument("--sandbox", choices=("read-only", "workspace-write", "danger-full-access"),
                    help="With --codex, sandbox override")
     p.add_argument("--add-dir", action="append", default=[],
@@ -1001,6 +1066,16 @@ def _main():
     p.add_argument("--allowed-tools", action="append", default=[], help="Allowed tool for a newly started Claude worker; repeatable")
     args = p.parse_args()
     OUTCOME["file"] = args.outcome
+    if args.name is not None:
+        args.name = args.name.strip()
+        if not args.start or args.one_shot or not args.name or len(args.name) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in args.name):
+            p.error("--name needs --start and a name of 1 to 100 characters on one line")
+    if args.one_shot and (not args.start or args.codex):
+        p.error("--one-shot requires a Claude --start; use codex exec for a Codex one-shot")
+    if args.start and args.session and not args.one_shot:
+        p.error("--start creates a new agent; drop --session")
+    if args.start and not args.one_shot and not args.codex and (args.worker_stream or args.worker_receipt):
+        p.error("--worker-stream and --worker-receipt require --one-shot; persistent agents use --session")
 
     body = read_body(args)
     sending = body is not None and (args.session or args.self_target or args.start or args.steer)
@@ -1051,7 +1126,7 @@ def _main():
     if args.start:
         if not body or not body.strip():
             sys.exit("ERROR: --start requires a nonempty prompt")
-        claude_worker(args, body)
+        (claude_worker if args.one_shot else persistent_claude_worker)(args, body)
         return
     if args.find:
         sys.exit("ERROR: --find is only for --codex; use --list to see Claude sessions")
@@ -1094,7 +1169,7 @@ def _main():
     continuation = session_continuation(args.session, rows) if args.exact else None
     trace("moved session followed")
     exact = [continuation] if continuation else [r for r in rows if r.get("sessionId") == args.session]
-    named = [r for r in rows if r.get("name") == args.session]
+    named = [] if args.exact else [r for r in rows if r.get("name") == args.session]
     if not exact and not named and not args.exact:
         moved = renamed_session(args.session, rows)
         if moved:
@@ -1152,10 +1227,12 @@ def _main():
                 args.session, ", ".join("{}@{}".format(r.get("name") or r.get("sessionId", "")[:8], h) for h, r in elsewhere)))
     if args.exact and len(exact) != 1:
         sys.exit("ERROR: exact session UUID is not running")
-    target = exact[0].get("name") if len(exact) == 1 else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
-    if not target:
+    matched_name = None if exact else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
+    selected = exact[0] if len(exact) == 1 else next((r for r in rows if matched_name and r.get("name") == matched_name), None)
+    # Recipient identity is its resolved record and UUID; a readable name is only presentation.
+    if selected is None:
         if args.ensure:
-            claude_worker(args, body)
+            persistent_claude_worker(args, body)
             return
         names = [r.get("name") for r in (native_roster(host=args.host) or []) if r.get("name")]
         hint = ", ".join(sorted(names)[:15]) or "none"
@@ -1163,7 +1240,7 @@ def _main():
                  f"{' on ' + args.host if args.host else ''}. Reachable: {hint}"
                  f"{'' if args.host else '. If it runs on another machine, use --session NAME@HOST (see --list --host HOST)'}")
 
-    selected = exact[0] if exact else next(r for r in rows if r.get("name") == target)
+    target = selected.get("name") or Path(selected.get("cwd") or "").name or selected["sessionId"]
     if args.inspect:
         print(json.dumps({"sessionId": selected["sessionId"], "name": target,
                           "compactedAt": session_compaction(selected["sessionId"])}))
@@ -1212,7 +1289,7 @@ def _main():
         print(f"[ask] {how}; trying headless relay", file=sys.stderr)
 
     submitting()
-    ok, log = native_relay_send(target, text, host=args.host, timeout=180 if args.timeout is None else args.timeout)
+    ok, log = native_relay_send(selected.get("name") or selected["sessionId"], text, host=args.host, timeout=180 if args.timeout is None else args.timeout)
     if not ok:
         sys.exit(f"ERROR: delivery to '{target}' failed: {log}")
     outcome("accepted", "ENQUEUED")

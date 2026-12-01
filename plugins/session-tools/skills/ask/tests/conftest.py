@@ -1,0 +1,31 @@
+"""Tests may start fixture CLIs, never the user's agents or SSH services."""
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def fixture_clis_only(monkeypatch):
+    def guarded(call):
+        def invoke(argv, *args, **kwargs):
+            if isinstance(argv, (list, tuple)) and argv:
+                program = Path(str(argv[0])).name
+                if program in {'claude', 'codex', 'ssh'}:
+                    env = kwargs.get('env') or os.environ
+                    executable = shutil.which(str(argv[0]), path=env.get('PATH'))
+                    root = Path(env.get('HOME', '')).resolve()
+                    temporary = root.is_relative_to(Path(tempfile.gettempdir()).resolve()) or root.is_relative_to(Path('/tmp').resolve())
+                    assert program != 'ssh' and temporary and executable and Path(executable).resolve().is_relative_to(root), \
+                        f'real {program} is forbidden in /ask tests; mock the adapter or supply a fixture CLI'
+            return call(argv, *args, **kwargs)
+        return invoke
+    def no_service_connection(*args, **kwargs):
+        raise AssertionError('real service connections are forbidden in /ask tests; supply a fake transport')
+    monkeypatch.setattr(socket.socket, 'connect', no_service_connection)
+    monkeypatch.setattr(subprocess, 'run', guarded(subprocess.run))
+    monkeypatch.setattr(subprocess, 'Popen', guarded(subprocess.Popen))

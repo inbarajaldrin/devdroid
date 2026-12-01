@@ -7,7 +7,7 @@ const {install,doctor,repair}=require('../scripts/setup.cjs');
 const {write}=require('../engine/lib/store.cjs');
 function fixture(t){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-service-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
-  const ask=path.join(directory,'ask.py');fs.writeFileSync(ask,['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));const calls=[],requests=[];
+  const ask=path.join(directory,'ask.py');fs.writeFileSync(ask,['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));const calls=[],requests=[];
   const config={host:'test',homeHost:'test',owners:['owner@lid'],ownerChat:'owner@lid',aiPrefix:'AI: '};
   const execute=async(cmd,args,opts)=>{
     calls.push([cmd,args,opts]);

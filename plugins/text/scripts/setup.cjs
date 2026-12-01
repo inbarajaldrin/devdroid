@@ -65,7 +65,11 @@ async function install({ directory, config, bundle, execute = run, env = process
     insist(!changed.length,'CUSTOMIZED_RUNTIME','Preserve and merge user changes in place before upgrading: '+changed.join(', '));
   }
   // A path inside an installed plugin copy changes with every plugin update, so it is looked up at start instead of saved.
-  const askScript = pinnable(locateAsk(env));
+  const dependency=locateAsk(env),askScript=pinnable(dependency);
+  if(!fs.existsSync(path.join(directory,'rules.json'))){
+    const agents=require('../engine/lib/agents.cjs');
+    bundle=await agents.pinSavedRules(bundle,{rules:[]},()=>agents.roster([...new Set([config.host,...(config.machines || [])])],config.host,execute,dependency,{agentAsleepHours:config.agentAsleepHours,codexAsleepHours:config.codexAsleepHours}));
+  }
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   fs.chmodSync(directory,0o700);
   const stage = fs.mkdtempSync(path.join(directory, 'install-'));
@@ -110,7 +114,7 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
   if(manager.staleAskOverride || fs.existsSync(activated) && fs.readFileSync(activated,'utf8').includes('ASK_SCRIPT') && !fs.readFileSync(activated,'utf8').includes(config.askScript || 'NO_CONFIGURED_ASK'))issues.push({code:'SERVICE_ENV_STALE',file:activated,error:'Activated service overrides /ask with an old path. Update that override or re-register the staged service with the user present; no reload was performed.'});
   let dependency;
   try { dependency = locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || config.askScript }); } catch (e) { issues.push({ code: e.code, error: e.message }); }
-  if(dependency){const flags=new Set([...fs.readFileSync(dependency,'utf8').matchAll(/^\s*\w+\.add_argument\(["'](--[^"']+)["']/gm)].map(m=>m[1]));const missing=['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].filter(f=>!flags.has(f));if(missing.length)issues.push({code:'ASK_CAPABILITY',error:'Update the separate /ask dependency; missing '+missing.join(', ')});}
+  if(dependency){const flags=new Set([...fs.readFileSync(dependency,'utf8').matchAll(/^\s*\w+\.add_argument\(["'](--[^"']+)["']/gm)].map(m=>m[1]));const missing=['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].filter(f=>!flags.has(f));if(missing.length)issues.push({code:'ASK_CAPABILITY',error:'Update the separate /ask dependency; missing '+missing.join(', ')});}
   const runtime = path.join(directory,'runtime');
   if (!fs.existsSync(runtime)) issues.push({code:'RUNTIME_MISSING', file:runtime});
   else {

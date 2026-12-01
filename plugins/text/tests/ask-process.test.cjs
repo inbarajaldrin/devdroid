@@ -53,7 +53,7 @@ with patch.object(ask,'ensure_codex_daemon'),patch.object(ask.subprocess,'run',s
     const e=new Engine({config:{host:'test',homeHost:'test',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(directory,'state.json'),ask,
       wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text)=>sends.push({chat,text})}});
     e.agentExecute=async(bin,args,options)=>bin==='claude'?{stdout:'[]'}:execute(bin,args,options);
-    const msg={id:'wake',chat:'owner@lid',senders:['owner@lid'],text:'@tag-test-codex say hi'};
+    const msg={id:'wake',chat:'owner@lid',senders:['owner@lid'],text:'@tag-test say hi'};
     if(failure){
       await assert.rejects(e.receive(msg),error=>error.code==='ASK_FAILED' && error.notDelivered && error.message.includes(failure==='deleted'?'thread was deleted':failure));
       const failures=Object.values(e.state.failures);assert.equal(failures.length,1);assert.equal(failures[0].status,'held');
@@ -77,12 +77,13 @@ test('engine invokes real Python fake /ask process; home survives engine restart
   write(rulesFile, { version: 1, rules: [{ chat: 'project@g.us', private: true, target: { kind: 'home', agent: 'codex', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{sandbox:'read-only',approvalPolicy:'on-request'}, host: 'test', cwd: '/project' }, triggers: { every: true } }] });
   const options = { config: { host: 'test', homeHost: 'test', ownerChat: 'owner@lid', owners: ['owner@lid'], aiPrefix: 'AI: ' }, rulesFile,
     stateFile: path.join(directory, 'state.json'), wa: { messageId:require('./native-id.cjs').nativeId, resolve: async c => c, send: async (_c, _t, opts) => ({ key: { id: opts.id } }) }, ask: new Ask({ script, directory }) };
-  await new Engine(options).receive({ id: 'one', chat: 'project@g.us', senders: ['owner@lid'], text: '`$HOME` $(literal)' });
-  await new Engine(options).receive({ id: 'two', chat: 'project@g.us', senders: ['owner@lid'], text: 'follow up' });
+  const makeEngine=()=>{const e=new Engine(options);e.agentExecute=async()=>({stdout:'[]'});return e;};
+  await makeEngine().receive({ id: 'one', chat: 'project@g.us', senders: ['owner@lid'], text: '`$HOME` $(literal)' });
+  await makeEngine().receive({ id: 'two', chat: 'project@g.us', senders: ['owner@lid'], text: 'follow up' });
   const calls = fs.readFileSync(path.join(directory, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(calls.length, 2); assert.ok(calls[0].args.includes('--start')); assert.ok(!calls[1].args.includes('--start'));
   assert.ok(calls[1].args.includes('11111111-1111-4111-8111-111111111111')); assert.match(calls[0].prompt, /\$\(literal\)/);
-  const restarted = new Engine(options);
+  const restarted = makeEngine();
   const notification = await restarted.request({ cmd: 'send', chat: 'owner@lid', message: 'done', target: { kind: 'live', agent: 'codex', host: 'test', id: '11111111-1111-4111-8111-111111111111' } });
   assert.equal(restarted.state.sent[notification.id].target.kind, 'home');
 });

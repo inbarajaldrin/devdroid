@@ -26,7 +26,7 @@ test('conversion preserves live answers, WA_INTAKE, WA_OWN, marker mode and the 
 test('readable session names and single-number stamps preserve the live return address and quote stripping',t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-name-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const dir=path.join(root,'.claude/sessions');fs.mkdirSync(dir,{recursive:true});write(path.join(dir,'fake.json'),{name:'example/worker',sessionId:id});
-  const target={kind:'live',agent:'claude',host:'local',id};
+  const target={kind:'live',agent:'claude',host:'local',id,name:'example/worker'};
   assert.equal(identity(target,{HOME:root}),'example/worker');
   const framed=stamp(target,identity(target,{HOME:root}),'body',{mode:'single',agentTag:'[helper]'});
   assert.ok(framed.startsWith('[helper]\n`Claude · example/worker`\n'));assert.equal(stripFrame(framed),'body');assert.doesNotMatch(framed,/_text:/);

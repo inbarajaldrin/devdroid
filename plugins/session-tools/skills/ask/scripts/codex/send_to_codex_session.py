@@ -533,6 +533,8 @@ def create_thread(client, args, message):
     # turn wait — dispatchers that plan to --steer need the handle immediately,
     # and the completion-time write below never arrives for a killed turn.
     write_json(args.metadata, {"threadId": thread_id, "turnId": None, "status": "started"})
+    name = getattr(args, "name", None) or Path(args.cwd or os.getcwd()).name
+    client.request("thread/name/set", {"threadId": thread_id, "name": name})
     overrides = turn_overrides(args)
     turn_id, reply = start_turn(
         client, thread_id, message, args.timeout, args.no_wait, args.raw, overrides, args.from_session,
@@ -888,6 +890,9 @@ def _main():
     parser.add_argument("--find", help="List threads matching an ID, name, preview, or cwd substring")
     parser.add_argument("--doctor", action="store_true", help="Repair and verify the managed app-server transport")
     parser.add_argument("--start", action="store_true", help="Create a headless app-server thread and start its first turn")
+    parser.add_argument("--name", help="Name the new thread before its first turn (with --start)")
+    parser.add_argument("--rename", help="Rename the target thread, keeping its id")
+    parser.add_argument("--inspect", action="store_true", help="Describe the target thread without delivering")
     parser.add_argument("--steer", action="store_true", help="Add input to the target's currently active turn")
     parser.add_argument("--auto", action="store_true", help="Select steer/start from the target state; no retries")
     parser.add_argument("--mid-turn", action="store_true", help="Deliver to an exact target mid-turn without interrupting; handle a completed-turn race")
@@ -912,6 +917,14 @@ def _main():
     parser.add_argument("--metadata", help="Write thread/turn identifiers as JSON")
     parser.add_argument("--outcome", help="Write versioned delivery evidence and auth recovery details")
     args = parser.parse_args()
+    if args.name is not None:
+        args.name = args.name.strip()
+        if not args.start or not args.name or len(args.name) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in args.name):
+            parser.error("--name needs --start and a name of 1 to 100 characters on one line")
+    if args.rename is not None:
+        args.rename = args.rename.strip()
+        if not args.session or args.start or args.message is not None or args.prompt_file or not args.rename or len(args.rename) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in args.rename):
+            parser.error("--rename needs --session and a name of 1 to 100 characters on one line, and no message")
     if args.mid_turn and not args.exact:
         parser.error("--mid-turn requires --exact")
     if args.mid_turn and (args.queue or args.steer or args.auto):
@@ -935,7 +948,7 @@ def _main():
         parser.error("--add-dir requires --sandbox workspace-write")
     if args.steer and (args.sandbox or args.add_dir or args.cwd or args.approval_policy):
         parser.error("execution settings cannot be changed during --steer; start a new turn")
-    if not (args.doctor or args.list or args.find or args.start or (args.session and message is not None)):
+    if not (args.doctor or args.list or args.find or args.start or (args.session and (message is not None or args.inspect or args.rename is not None))):
         parser.error("use --doctor, --list, --find QUERY, --start with input, or --session TARGET with input")
 
     if args.doctor:
@@ -945,7 +958,7 @@ def _main():
     client = connect_app_server(args.socket, args.timeout)
     try:
         # Machine rosters include every saved page so old named threads remain addressable.
-        threads = list_threads(client, args.limit, all_pages=args.list and args.json)
+        threads = list_threads(client, args.limit, all_pages=(args.list and args.json) or bool(args.session))
         if args.find:
             print_threads([thread for thread in threads if matches(thread, args.find)])
         elif args.list and args.json:
@@ -959,6 +972,13 @@ def _main():
                 emit_reply(reply, args.output)
         else:
             target = resolve_thread_exact(client, threads, args.session) if args.exact else resolve_thread_live(client, threads, args.session)
+            if args.inspect:
+                print(json.dumps({"threadId":target["id"], "name":target.get("name"), "cwd":target.get("cwd"), "status":status_type(target)}))
+                return
+            if args.rename is not None:
+                client.request("thread/name/set", {"threadId":target["id"], "name":args.rename})
+                print(json.dumps({"threadId":target["id"], "name":args.rename, "previous":target.get("name")}))
+                return
             if args.mid_turn:
                 thread_id, turn_id, reply = deliver_midturn(client, target, args, message)
                 write_json(args.metadata, {"threadId":thread_id,"turnId":turn_id,"status":"accepted" if args.no_wait else "completed"})
