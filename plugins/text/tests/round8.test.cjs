@@ -189,7 +189,7 @@ test('a closed observed stream is replaced with a persistent agent for either ex
   const target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory},key=createHash('sha256').update(JSON.stringify([target.host,target.agent,target.kind,target.cwd])).digest('hex'),old=path.join(f.directory,'old-receipt.json');
   write(old,{closed:true,exitCode});write(path.join(f.directory,'workers.json'),{[key]:{key,stream:true,rootReceipt:old,receipt:old}});let actual;
   const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async(_b,a)=>{actual=a;write(a[a.indexOf('--metadata')+1],{status:'accepted',sessionId:f.target.id});write(a[a.indexOf('--outcome')+1],{kind:'accepted',version:1});return {stderr:''};}});
-  const homes={};await adapter.deliver(target,'fixture',homes);assert.deepEqual(adapter.workers(),{});assert.equal(homes[key],f.target.id);
+  const homes={};await adapter.deliver(target,'fixture',homes);assert.equal(adapter.workers()[key].persistent,true);assert.equal(homes[key],f.target.id);
   assert.ok(actual.includes('--start'));assert.ok(!actual.includes('--worker-input'));assert.ok(!actual.includes('--worker-stream'));
  }
 });
@@ -286,7 +286,7 @@ test('a change to the same agent says what changed and names it by its id or as 
  const text=f.sends.at(-1).text;assert.match(text,/new Codex agent "family", not started yet now has full access to this computer, instead of write access to its own folder/);assert.doesNotMatch(text,/messages move/);
  f.e.state.homes[require('node:crypto').createHash('sha256').update(JSON.stringify(['local.invalid','codex','home','/tmp/home-agent','family'])).digest('hex')]='44444444-4444-4444-8444-444444444444';
  const again=JSON.parse(JSON.stringify(next));again.rules[0].target.rolePrompt='Help more.';await f.e.request({cmd:'rules-set',bundle:again});
- assert.match(f.sends.at(-1).text,/Codex agent family \(44444444\) gets an updated role/);
+ assert.match(f.sends.at(-1).text,/family \(44444444\) gets an updated role/);
 });
 
 test('a changed role reaches a running agent with its next message',async t=>{

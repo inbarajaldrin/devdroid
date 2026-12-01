@@ -58,7 +58,7 @@ test('/ask adapter uses prompt files, correct flags and persistent home handles'
   assert.ok(calls[2].includes('--exact'));
   await ask.deliver({ kind: 'standing', agent: 'claude', host: 'local', id: 'example/worker' }, '`$(no)`\ntext', homes);
   assert.ok(calls[3].includes('--ensure')); assert.ok(calls[3].includes('example/worker'));
-  assert.deepEqual(fs.readdirSync(directory), []);
+  assert.deepEqual(fs.readdirSync(directory), ['workers.json']);
   assert.throws(() => locateAsk({ ASK_SCRIPT: '/missing/ask.py' }), { code: 'ASK_MISSING' });
 });
 test('signed linked/unlinked forwarding preserves mentions, draft approval, media and reply threads', async t => {
@@ -314,4 +314,23 @@ test('a held-message report reaches the fixing agent on a machine linked to the 
     wa:{messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async c=>c,send:async(chat,text,options)=>({key:{id:options.id}})},ask:{deliver:async(t2,prompt)=>{asked.push(prompt);return {status:'delivered'};}}});
   await engines.local.reportFailure({host:'local',code:'SSH_UNREACHABLE',id:'f-1',reason:'link down'});
   assert.equal(asked.length,1);assert.match(asked[0],/Failure id: f-1/);
+});
+
+test('persistent home permissions survive adapter restart and changed choices refuse before delivery for either harness',async t=>{
+  for(const agent of ['claude','codex']){
+    const directory=temp(t),homes={},calls=[];
+    const target={kind:'home',agent,host:'local',cwd:'/project',homeKey:'helper',permissions:agent==='claude'?{permissionMode:'plan',allowedTools:['Read']}:{sandbox:'read-only',approvalPolicy:'never'}};
+    const options={directory,script:'/fixture/ask.py',execute:async(_bin,args)=>{
+      calls.push(args);
+      fs.writeFileSync(args[args.indexOf('--metadata')+1],JSON.stringify({sessionId:'11111111-1111-4111-8111-111111111111',status:'accepted'}));
+      fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted'}));
+      return {stderr:''};
+    }};
+    await new Ask(options).deliver(target,'one',homes);
+    await new Ask(options).deliver(target,'two',homes);
+    assert.equal(calls.length,2);
+    const permissions=agent==='claude'?{permissionMode:'bypassPermissions',allowedTools:[]}:{sandbox:'danger-full-access',approvalPolicy:'never'};
+    await assert.rejects(new Ask(options).deliver({...target,permissions},'three',homes),{code:'ASK_WORKER_PERMISSIONS_CHANGED'});
+    assert.equal(calls.length,2);
+  }
 });

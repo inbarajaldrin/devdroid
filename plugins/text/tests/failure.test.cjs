@@ -13,10 +13,11 @@ function fixture(t, mode='answer') {
   const wa={messageId:require('./native-id.cjs').nativeId,resolve:async c=>c==='me'?'owner@lid':c,send:async(chat,text,options)=>sends.push({chat,text,options})};
   const ask={deliver:async(...a)=>{asks.push(a);return {status:'delivered'};}};
   const options={config:{host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile,wa,ask};
-  let engine=new Engine(options), serial=0;
+  const makeEngine=()=>{const e=new Engine(options);e.agentExecute=async()=>({stdout:'[]'});return e;};
+  let engine=makeEngine(), serial=0;
   const receive=(m={})=>engine.receive({id:'phone'+(++serial),chat:'jobs@g.us',senders:['friend@lid'],text:'original question',...m});
   const owner=(text,m={})=>receive({chat:'owner@lid',senders:['owner@lid'],text,...m});
-  return {options,dir,wa,ask,sends,asks,target,receive,owner,get e(){return engine;},restart(){engine=new Engine(options);return engine;}};
+  return {options,dir,wa,ask,sends,asks,target,receive,owner,get e(){return engine;},restart(){engine=makeEngine();return engine;}};
 }
 test('agent unreachable, login, quota, broken customization and uncertain acceptance are held with the message and cause',async t=>{
   for(const why of ['agent unreachable','login expired','quota 429','customization TypeError','uncertain acceptance']) {

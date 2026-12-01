@@ -98,6 +98,7 @@ class Ask {
     const args = [this.script, '--raw', '--no-wait', '--prompt-file', promptFile, '--metadata', metadata,'--outcome',outcome];
     if(target.permissions){for(const [name,value] of Object.entries(target.permissions))if(['sandbox','approvalPolicy','permissionMode'].includes(name))args.push('--'+name.replace(/[A-Z]/g,c=>'-'+c.toLowerCase()),value);for(const tool of target.permissions.allowedTools || [])args.push('--allowed-tools',tool);}
     let pending=this.workers()[key];
+    if(pending?.persistent && JSON.stringify(pending.permissions || null)!==JSON.stringify(target.permissions || null)){fs.rmSync(temp,{recursive:true,force:true});insist(false,'ASK_WORKER_PERMISSIONS_CHANGED','The chosen permissions changed. Apply them to the existing agent or choose a new homeKey before releasing this message; the old agent was not reused.');}
     if(pending?.stream){
       const root=require('./store.cjs').read(pending.rootReceipt,null);
       // A worker that has exited, cleanly or not, cannot take more input; its last message was already settled.
@@ -144,6 +145,8 @@ class Ask {
       if (target.kind === 'home') {
         insist(meta.threadId || meta.sessionId || saved, 'ASK_METADATA', 'Home start did not record an agent id');
         homes[key] = meta.threadId || meta.sessionId || saved;
+        // Retain the chosen powers for every persistent agent, so later messages cannot silently change them.
+        const workers=this.workers();if(!workers[key]?.stream){workers[key]={key,persistent:true,sessionId:homes[key],permissions:target.permissions};this.saveWorkers(workers);}
       }
       return { status: meta.status || 'delivered', ...meta, detail: result.stderr || '' };
     } catch (e) {
