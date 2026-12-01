@@ -29,7 +29,7 @@ indefinitely; unnamed agents stay while running or used within `agentAsleepHours
 key is absent. Stopped agents show as `asleep`; a message resumes their exact conversation
 through `/ask`. Older unnamed stopped agents stay off the roster. Saved Codex
 `<folder>-codex` handles (including id endings), chat rules and reply stamps keep routing
-to the same thread as migration aliases. Resume failures
+to the same thread through persistent historical UUID bindings, including after renames and restarts. Saved routes migrate to UUIDs; an old UUID-less route with no historical evidence stays held until its intended UUID is inspected and saved. Resume failures
 are held with a reason through ordinary delivery handling. An unmatched owner @tag gets
 a short notice in their own chat, or the notice chat for shared conversations; matched
 agents still receive the message. Saved wake words and configured names count as matches.

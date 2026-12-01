@@ -158,7 +158,7 @@ on the roster while running, indefinitely when named, or within `agentAsleepHour
 (default 24) when unnamed and stopped. `codexAsleepHours` remains an alias for both
 harnesses when the neutral key is absent. Stopped agents show as `asleep` and resume
 when messaged. Old `<folder>-codex` handles, chat rules and reply stamps keep reaching
-the same thread. `/list` shows the current name and harness.
+the same thread through persistent historical UUID bindings. Missing historical evidence holds a UUID-less old route for inspection. `/list` shows the current name and harness.
 
 ## Reviews
 

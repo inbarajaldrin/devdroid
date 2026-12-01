@@ -26,7 +26,7 @@ private:true is only for a group containing the user and their agents.
 ~~~
 
 Targets always have host and agent (claude or codex). live needs an exact UUID;
-standing takes an exact agent name/UUID; saved Codex folder handles are resolved to their thread UUID before delivery.
+standing takes an exact native agent name (such as `Review Helper`), canonical tag, or UUID. Names resolve uniquely to UUIDs before exact delivery; missing or ambiguous names stay held. A live UUID never resolves through another agent's name.
 Both reopen a closed session in the background, in its own folder with the access it
 last had, so a restart loses nothing.
 home uses an absolute cwd instead of id, plus homeKey, rolePrompt and permissions;
@@ -63,7 +63,7 @@ permissions and answers with that agent's normal name or label. Swipe-replies ca
 the agent replied to; chat commands and /help keep their precedence.
 In any chat, the owner can tag either harness by its own name: `example-worker-87`
 answers to @example-worker-87. An unnamed agent answers to its folder, such as
-@example-folder. Spaces and punctuation become hyphens; letters are lowercase.
+@example-folder. Spaces and punctuation become hyphens; letters are lowercase. Tags begin with a letter, digit or underscore and continue with letters, digits, underscores, slashes or hyphens. A name that normalizes to nothing falls back to the folder, then the id.
 When names collide, each agent appends enough of its id's ending to be unique,
 including collisions across machines and harnesses. `/list`, reply headers, notices
 and routing all use this name. HARNESS tells Claude and Codex apart.
@@ -77,7 +77,7 @@ Stopped agents show as `asleep`; messaging resumes that exact conversation throu
 `/ask`, with ordinary acceptance receipts and held failures. `/list asleep` filters them.
 Existing `<folder>-codex` handles, including their id endings, remain aliases to the
 same thread for saved chat rules and reply stamps. UUID return addresses remain exact.
-Ambiguous aliases never guess a recipient, and a canonical agent name takes precedence.
+Historical aliases are reserved UUID bindings in engine state and survive renames, expiry and restart. Saved routes with those bindings migrate to UUIDs. UUID-bearing saved rules and return addresses seed the bindings. Conflicting history and UUID-less saved aliases with no evidence stay held; the folder's new occupant never inherits them. Inspect the intended agent and save its UUID to resolve a held route. A native name conflicting with a reserved alias gets an id ending for its tag.
 An unmatched tag in an owner's routing message gets a short notice naming it. The
 owner's own chat or private group keeps the note there; other chats use `noticeChat`,
 else `ownerChat`. Matched agents still receive the message. Configured names and wake

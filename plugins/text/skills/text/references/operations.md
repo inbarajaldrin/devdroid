@@ -392,7 +392,7 @@ Routing still takes the full @name. /list MACHINE, /list claude,
 /list --help explains the options. Unreachable machines remain named. The same
 options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"peer.invalid codex --all"}`.
 Both harnesses use their session/thread name as @name, or their folder when unnamed.
-Spaces and punctuation become hyphens and letters lowercase; endings are kept.
+Spaces and punctuation become hyphens and letters lowercase; endings are kept. A leading underscore is valid. Empty normalized names fall back to the folder, then the id.
 Names shared across machines or harnesses each append enough of the id's ending to
 be unique. Reply headers and notices use this same name. Named agents stay callable
 indefinitely. Unnamed agents stay while running or used within `agentAsleepHours`
@@ -402,7 +402,7 @@ named agents and running agents remain. Older unnamed stopped agents drop off.
 `/list asleep` shows stopped agents; messaging one resumes its exact conversation
 through `/ask`, with ordinary receipts and held failures. A deleted or unusable agent
 produces a reason. Saved `<folder>-codex` handles, their id endings, chat rules and
-reply stamps keep reaching the same thread through migration aliases.
+reply stamps keep reaching the same thread through migration aliases. Historical alias bindings persist in engine state across renames and restarts; saved routes migrate to exact UUIDs. UUID-less old routes without historical evidence stay held until the intended UUID is inspected and saved. New folder occupants cannot inherit reserved aliases.
 
 Start a callable agent through `/ask` for either harness:
 
