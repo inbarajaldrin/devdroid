@@ -50,8 +50,11 @@ For each scheduled message and chat command, ask which header it carries: the ch
 Keep a chat’s saved behaviour until the user asks to change it.
 
 A draft or change waits for the user. When they are at the screen where the engine runs, a window
-asks them (one click); when they are away (locked, idle two minutes) or do not answer, it goes to
-their notice chat, where they say send or confirm, revise or discard. A local command cannot stand in for that approval. Broader
+asks them (one click). macOS checks screen lock and idle; Linux with a display checks logind's
+lock hint and GNOME or X11 idle where readable. Locked or idle for at least two minutes sends
+the question straight to their notice chat. Unreadable Linux presence still shows the window;
+an unanswered window goes to the notice chat after two minutes. There they say send or confirm,
+revise or discard. A local command cannot stand in for that approval. Broader
 access or authority needs the user’s confirmation too. Explain rules and introduce the
 AI to new people only after confirmation; /help follows its saved allow, ask or deny choice.
 For a chat with other people, optionally propose a one-line helpIntro (up to 120

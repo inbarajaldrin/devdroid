@@ -53,7 +53,19 @@ in the message, a WhatsApp mention of the linked account, @name or every:true ca
 target.
 ownerEvery:true wakes the target on every owner message in that chat, without admitting other people's chatter.
 Defaults: a chat holding only the owner's numbers uses ownerEvery:true; a chat with other people uses a wake word, a mention and @name (keywords:["@ai"], mention:true), so plain talk there wakes nothing. Set every or ownerEvery there only when the owner asks.
-In any chat, the owner can also type @name to reach a running Claude session by its name without the restart ending (`example-worker-87` answers to @example-worker), or a Codex thread Codex has loaded, by its name or else its folder (@example-folder-codex). This chat's wake words and named agents come first, a name two sessions share reaches neither, and nobody else can do this. `text agents` lists the names, so a script command can show them.
+Tagging means calling the agent. The chat's own trigger calls its rule target when it
+matches, and every matching configured @name or unique running @name also calls its agent.
+Each agent receives the message once, even when it is both the chat target and tagged.
+For example, `@ai @helper status` calls both the keyword target and helper; `@helper status`
+alone calls helper when the chat requires `@ai`. An ownerEvery chat still calls its target
+when another agent is tagged. Each delivery follows the chat's saved answer mode and
+permissions and answers with that agent's normal name or label. Swipe-replies call only
+the agent replied to; chat commands and /help keep their precedence.
+In any chat, the owner can tag a running Claude session by its name without the restart
+ending (`example-worker-87` answers to @example-worker), or a loaded Codex thread by its
+name or folder (@example-folder-codex). A name two sessions share reaches neither.
+Only the owner may call arbitrary running names; configured named targets keep the
+rule's allowed-sender checks. `text agents` lists running names.
 ownerContext:true lets the chat's agent read the owner's own messages there as context, without answering
 them unless the owner wakes it. Setup asks this once for each chat with other people.
 No match means no guessed destination. A hint appears at most once a minute, only

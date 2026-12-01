@@ -123,7 +123,7 @@ function indexedRoute(item,config){
   const target={kind:/^[a-f0-9-]{36}$/i.test(id)?'live':'standing',agent:item.agent || (item.threadId?'codex':'claude'),host:item.host || config.legacyHost,id};
   return targetOK(target)?target:null;
 }
-// Precedence is global: an exact swipe address wins over this chat's default or @name.
+// A swipe calls only its exact agent. Otherwise the chat trigger and each named target call independently.
 function match(bundle, m, config, now = Date.now()) {
   validate(bundle);
   const rule = bundle.rules.find(r => r.chat === m.chat);
@@ -149,10 +149,9 @@ function match(bundle, m, config, now = Date.now()) {
   }
   if (!own && !allowed(rule?.allow, m)) return { kind: 'none', reason: 'not-allowed' };
   let trigger = target ? 'swipe-reply' : null;
+  let namedTargets = [];
   if (!target && rule) {
-    for (const [name, t] of Object.entries(rule.named || {})) {
-      if (new RegExp(`(?:^|\\s)@${name}(?=$|\\s|[,:!?])`, 'i').test(text)) { target = t; trigger = `@${name}`; break; }
-    }
+    namedTargets = Object.entries(rule.named || {}).filter(([name]) => new RegExp(`(?:^|\\s)@${name}(?=$|\\s|[,.:;!?])`, 'i').test(text));
     const t = rule.triggers || {};
     // A wake word counts anywhere in the message, as a whole word ("fix this @ai", "@ai: fix this").
     const word = k => new RegExp(`(?:^|\\s)${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s|[,.:;!?])`, 'i');
@@ -161,16 +160,18 @@ function match(bundle, m, config, now = Date.now()) {
     const ordinaryOwnDM=own && m.fromMe && !m.chat.endsWith('@g.us') && m.chat!==config.ownerChat;
     if (!target && !trigger && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
     if (trigger && !target) target = rule.target;
+    if (!target && namedTargets.length) { target = namedTargets[0][1]; trigger = '@' + namedTargets[0][0]; }
     // The owner chose to let this chat's agent read their own messages here, as context it does not answer.
     if (!target && own && t.ownerContext && !(ownerOnly(rule, m, config) && /^\/rename(?:\s|$)/i.test(text))) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
   }
   // The owner renames the session they addressed, as /rename does in its terminal. Nobody else may.
-  const addressed = trigger === 'swipe-reply' ? text : trigger?.startsWith('@') ? text.replace(new RegExp(`(?:^|\\s)${trigger}(?=$|\\s|[,:!?])`, 'i'), ' ').trim() : null;
+  const nameTrigger = namedTargets.length ? '@' + namedTargets[0][0] : null;
+  const addressed = trigger === 'swipe-reply' ? text : nameTrigger ? text.replace(new RegExp(`(?:^|\\s)${nameTrigger}(?=$|\\s|[,.:;!?])`, 'i'), ' ').trim() : null;
   // A bare /rename in a chat that belongs to one agent (only the owner reads it, or it is marked private) renames that agent.
   const renaming = /^\/rename(?:[ \t]+(.*))?$/i.exec(addressed ?? (own && (ownerOnly(rule, m, config) || rule?.private) ? text : ''));
-  const named = addressed === null ? rule?.target || null : target;
+  const named = nameTrigger ? namedTargets[0][1] : addressed === null ? rule?.target || null : target;
   if (renaming) return own ? { kind: 'rename', target: named, name: (renaming[1] || '').trim(), rule, host: named?.host || controlHost, own, style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'rename-not-allowed' };
-  return target ? { kind: 'deliver', target, rule, host: target.host, trigger, own, mode: answerMode(rule) || (m.chat===config.ownerChat?'answer':'draft'), style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'no-match', own, host: controlHost };
+  return target ? { kind: 'deliver', target, targets: [target, ...namedTargets.map(([, t]) => t)], rule, host: target.host, trigger, own, mode: answerMode(rule) || (m.chat===config.ownerChat?'answer':'draft'), style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'no-match', own, host: controlHost };
 }
 // What the owner can do in a chat only they read, generated from that chat's rule.
 function ownerHelp(rule, { approvals = false, names = {} } = {}) {

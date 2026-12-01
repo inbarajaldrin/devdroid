@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {Engine} = require('../engine/lib/engine.cjs');
 const {roster,handleOf,listText} = require('../engine/lib/agents.cjs');
-const {write} = require('../engine/lib/store.cjs');
+const {write,read} = require('../engine/lib/store.cjs');
 const rows={local:[{name:'example-worker-87',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'idle'},{name:'home-a2',sessionId:'22222222-2222-4222-8222-222222222222',pid:2},{name:'home-2e',sessionId:'33333333-3333-4333-8333-333333333333',pid:3},{name:'stopped job',sessionId:'44444444-4444-4444-8444-444444444444',state:'blocked'}],
   box:[{name:'Job hunt (2)',sessionId:'55555555-5555-4555-8555-555555555555',pid:9,status:'busy'}]};
 const threads={local:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-folder',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-folder',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded'}],box:[]};
@@ -24,8 +24,80 @@ function fixture(t){
     wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text)=>sends.push({chat,text})},ask:{deliver:async(target,prompt)=>{asks.push({target,prompt});return {status:'delivered'};}}});
   e.agentExecute=execute;e.ask.script='/ask.py';let n=0;
   const msg=(chat,text,sender='owner@lid')=>e.receive({id:'m'+(++n),chat,senders:[sender],text});
-  return {e,asks,sends,msg};
+  return {e,asks,sends,msg,rulesFile};
 }
+const chatTarget={kind:'live',agent:'claude',host:'local',id:'66666666-6666-4666-8666-666666666666',name:'chat-agent'};
+const helperTarget={...chatTarget,id:'77777777-7777-4777-8777-777777777777',name:'helper'};
+function callsFixture(t,patch={}){
+  const f=fixture(t),bundle=read(f.rulesFile);bundle.rules[0]={...bundle.rules[0],target:chatTarget,style:'stamped',...patch};write(f.rulesFile,bundle);
+  f.e.agentList=async()=>({agents:[chatTarget,helperTarget].map(target=>({...target,sessionId:target.id,handle:target.name,unique:true}))});
+  return f;
+}
+test('the chat trigger and every running tag call each agent once',async t=>{
+  for(const [label,triggers,text,ids] of [
+    ['ownerEvery',{ownerEvery:true},'@helper status',[chatTarget.id,helperTarget.id]],
+    ['keyword and tag',{keywords:['@ai']},'@ai @helper status',[chatTarget.id,helperTarget.id]],
+    ['tag alone',{keywords:['@ai']},'@helper status',[helperTarget.id]],
+    ['target also tagged',{ownerEvery:true},'@chat-agent @chat-agent status',[chatTarget.id]],
+    ['no call',{keywords:['@ai']},'ordinary chatter',[]],
+    ['multiple tags',{keywords:['@ai']},'@helper @chat-agent @helper status',[chatTarget.id,helperTarget.id]],
+    ['mention and tag',{mention:true},'@helper status',[chatTarget.id,helperTarget.id]],
+    ['keyword is a running name',{keywords:['@helper']},'@helper status',[chatTarget.id,helperTarget.id]],
+  ])await t.test(label,async t=>{
+    const f=callsFixture(t,{triggers});
+    await f.e.receive({id:'calls',chat:'team@g.us',senders:['owner@lid'],text,mentionsOwn:true});
+    assert.deepEqual(f.asks.map(a=>a.target.id).sort(),ids.slice().sort());
+    assert.equal(Object.keys(f.e.state.deliveries).length,ids.length);
+    for(const d of Object.values(f.e.state.deliveries))assert.equal(d.mode,'answer');
+  });
+});
+test('configured named targets add to the trigger and tags, preserving allowed-sender access',async t=>{
+  for(const sender of ['owner@lid','friend@lid']){
+    const f=callsFixture(t,{named:{helper:helperTarget,alias:helperTarget}});
+    await f.msg('team@g.us','@ai @helper @alias check',sender);
+    assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id,helperTarget.id]);
+  }
+  const f=callsFixture(t,{named:{helper:helperTarget}});
+  await f.msg('team@g.us','@ai @helper check','stranger@lid');assert.equal(f.asks.length,0);
+});
+test('one called agent failing does not block another or hold its accepted delivery',async t=>{
+  const f=callsFixture(t);f.e.ask.deliver=async(target)=>{
+    f.asks.push({target});
+    if(target.id===chatTarget.id)throw Object.assign(new Error('agent unavailable'),{notDelivered:true});
+    return {status:'delivered'};
+  };
+  await assert.rejects(f.msg('team@g.us','@ai @helper status'),/agent unavailable/);
+  assert.equal(f.asks.length,2);
+  const failed=Object.values(f.e.state.deliveries).find(d=>d.target.id===chatTarget.id);
+  const accepted=Object.values(f.e.state.deliveries).find(d=>d.target.id===helperTarget.id);
+  assert.equal(failed.status,'failed');assert.equal(accepted.status,'accepted');
+  const failures=Object.values(f.e.state.failures);assert.equal(failures.length,1);
+  assert.equal(read(failures[0].file).id,failed.id);
+});
+test('swipes, chat commands and help keep precedence over tags',async t=>{
+  const f=callsFixture(t,{triggers:{ownerEvery:true},commands:{'/check':{type:'instruction',host:'local',text:'Check status'}}});
+  await f.e.receive({id:'swipe',chat:'team@g.us',senders:['owner@lid'],text:'@helper @ai status',quotedOwn:true,quotedTarget:chatTarget});
+  assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id]);
+  await f.msg('team@g.us','/check @helper');assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id,chatTarget.id]);
+  await f.msg('team@g.us','/help');assert.equal(f.asks.length,2);
+});
+test('each called agent answers with its own label through the saved chat mode',async t=>{
+  for(const mode of ['answer','draft','listen','tell-me'])await t.test(mode,async t=>{
+    const f=callsFixture(t,{answerMode:mode});await f.msg('team@g.us','@ai @helper status');
+    const deliveries=Object.values(f.e.state.deliveries);assert.equal(deliveries.length,2);
+    assert.ok(deliveries.every(d=>d.mode===mode));
+    if(mode==='tell-me'){assert.equal(f.asks.length,0);return;}
+    assert.equal(f.asks.length,2);
+    if(mode==='listen'){assert.ok(deliveries.every(d=>d.status==='context'));return;}
+    for(const d of deliveries)await f.e.request({cmd:'respond',deliveryId:d.id,message:'Ready'});
+    if(mode==='draft'){
+      assert.equal(Object.keys(f.e.state.drafts).length,2);assert.ok(f.sends.every(s=>s.chat!=='team@g.us'));
+    }else{
+      assert.equal(f.sends.length,2);
+      assert.match(f.sends[0].text,/chat-agent/);assert.match(f.sends[1].text,/helper/);
+    }
+  });
+});
 test('the owner reaches a running agent by @name in a chat with no rule for it',async t=>{
   const f=fixture(t);await f.msg('other@g.us','@example-worker how far did the run get?');
   assert.equal(f.asks.length,1);assert.equal(f.asks[0].target.id,'11111111-1111-4111-8111-111111111111');
