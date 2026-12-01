@@ -608,7 +608,7 @@ class ServiceTests(unittest.TestCase):
                    self.bash("systemctl --user enable --now app.service; systemctl --user restart other.service"),
                    self.bash("docker run -d --rm --name app-chat-realtest --network app-chats img\ndocker run --rm --name once img"),
                    self.bash("tailscale funnel --bg --https=10000 http://127.0.0.1:8788"),
-                   self.bash("cd ~/robo-chain/app/edge && npx -y wrangler deploy 2>&1 | tail -8"),
+                   self.bash("cd ~/sample-project/app/edge && npx -y wrangler deploy 2>&1 | tail -8"),
                    self.bash("crontab -l; (crontab -l; echo '0 * * * * x') | crontab -"),
                    self.bash("nohup python3 server.py --port 9000 > log 2>&1 &")]
         found = {(c["kind"], c["name"]): c["started"] for c in move.service_claims(records)}
@@ -619,7 +619,7 @@ class ServiceTests(unittest.TestCase):
             ("systemd", "app.service"): True, ("systemd", "other.service"): False,
             ("docker", "app-chat-realtest"): True,       # detached; the foreground one is not a service
             ("tailscale", "funnel :10000"): True,
-            ("cloudflare", "worker deployed from ~/robo-chain/app/edge"): True,
+            ("cloudflare", "worker deployed from ~/sample-project/app/edge"): True,
             ("cron", "crontab"): True,
             ("process", "python3 server.py --port 9000"): True})
 
