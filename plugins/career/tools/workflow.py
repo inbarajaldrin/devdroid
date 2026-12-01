@@ -598,7 +598,7 @@ class Workflow:
             self.save(rec)
         if not isinstance(account, str) or not account.strip() or not rec.get("site") or not proof_site:
             self.site_question(rec)
-            raise Refused("ACCOUNT_REQUIRED", "Choose a verified employer identity or general bridge identity in Questions first.")
+            raise Refused("ACCOUNT_REQUIRED", "Save your /sign-in account in settings.json and choose this company's verified login in Questions (companies.yml).")
         if active.get("handle") and (active.get("account") != account or active.get("site") != rec["site"] or active.get("proof_site", rec["site"]) != proof_site or active.get("url") != url):
             raise Refused("IDENTITY_OR_PAGE", "The chosen account, employer or application changed; release the old form first.")
         input_digest = self.material_digest(rec, include_rules=False)
