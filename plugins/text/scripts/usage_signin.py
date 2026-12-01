@@ -293,6 +293,15 @@ def discard_claude_keychain(folder):
             raise usage.Unreadable("could not remove the temporary keychain sign-in")
 
 
+def login_refusal(output):
+    """Claude Code's own one-line reason for a refused login, without links or anything typed."""
+    plain = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", output or "")
+    found = re.findall(r"Couldn't log in:\s*([^\r\n]{1,300})", plain)
+    if not found:
+        return None
+    return re.sub(r"https?://\S+", "the link", found[-1]).strip() or None
+
+
 def sign_in(account, inbox, emit):
     """One account's login, start to finish. Returns the `done` event (ok, account or reason)."""
     provider, email = account["provider"], account["email"]
@@ -351,7 +360,8 @@ def sign_in(account, inbox, emit):
         terminal.process.wait()
         if terminal.process.returncode != 0:
             why = "Claude Code did not accept the code" if typed else "the sign-in did not finish"
-            return {"ok": False, "reason": f"{why}; the previous login is kept"}
+            said = login_refusal(terminal.text()) if provider == "claude" else None
+            return {"ok": False, "reason": f"{why}{f' ({said})' if said else ''}; the previous login is kept"}
         if provider == "claude":
             if not (new / ".credentials.json").is_file():
                 try:

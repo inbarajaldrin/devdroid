@@ -181,6 +181,14 @@ print(json.dumps({'plain': s.plain(claude), 'claude': s.claude_link(s.plain(clau
   assert.equal(found.early, null, 'no prompt before the code is printed');
 });
 
+test('sign-in: a refused Claude code reports Claude Code\'s own reason, without links or the code', () => {
+  const found = py(`import usage_signin as s
+out = 'Paste code here if prompted > fixture-auth-code#st\\r\\n\\x1b[31mCouldn\\'t log in: That code wasn\\'t accepted. It may be from an earlier sign-in attempt. See https://claude.ai/x\\x1b[0m\\r\\n'
+print(json.dumps({'said': s.login_refusal(out), 'none': s.login_refusal('Signing in...')}))`);
+  assert.equal(found.said, "That code wasn't accepted. It may be from an earlier sign-in attempt. See the link");
+  assert.equal(found.none, null);
+});
+
 test('sign-in: whose login it is comes from the login itself, decoded here', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'usage-signin-id-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
