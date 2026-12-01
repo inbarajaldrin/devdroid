@@ -1,4 +1,5 @@
 const { insist } = require('./errors.cjs');
+const { tagOK } = require('./agents.cjs');
 const MODES = ['answer', 'draft', 'listen', 'tell-me'];
 const bare = jid => String(jid || '').replace(/:\d+(?=@)/, '').toLowerCase();
 const hostOK = host => typeof host === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host);
@@ -48,7 +49,7 @@ function validate(bundle) {
       (t.keywords === undefined || Array.isArray(t.keywords) && t.keywords.every(k => typeof k === 'string' && !!k.trim())) &&
       ['mention', 'every', 'ownerEvery', 'ownerContext'].every(k => t[k] === undefined || typeof t[k] === 'boolean'), 'INVALID_TRIGGER', 'Unknown or malformed trigger');
     for (const [name, target] of Object.entries(r.named || {})) {
-      insist(/^[a-zA-Z][\w-]*$/.test(name) && targetOK(target), 'INVALID_TARGET', 'Named agent must have a valid name and target');
+      insist(tagOK(name) && targetOK(target), 'INVALID_TARGET', 'Named agent must have a valid name and target');
     }
     for (const [name, c] of Object.entries(r.commands || {})) {
       insist(/^\/[a-zA-Z][\w-]*$/.test(name) && name !== '/help', 'INVALID_COMMAND', 'Command must be /name; /help is reserved');
@@ -181,7 +182,7 @@ function ownerHelp(rule, { approvals = false, names = {} } = {}) {
   if (rule) lines.push('Default agent: ' + agent(rule.target) + (wake.length ? '. Reach it with ' + wake.join(', ') : '. Nothing here wakes it on its own') + (t.ownerContext ? '; your other messages reach it as context only.' : '.'));
   for (const [name, target] of Object.entries(rule?.named || {})) lines.push('@' + name + ' reaches ' + agent(target) + '.');
   lines.push('Swipe-reply to an agent’s message to answer that exact session.');
-  lines.push('/rename new name, in a swipe-reply or after @name, renames that Claude session.');
+  lines.push('/rename new name, in a swipe-reply or after @name, renames that agent.');
   lines.push('Commands: ' + ['/help', ...Object.keys(rule?.commands || {})].join(', ') + '.');
   if (approvals) lines.push('Approvals: swipe-reply send, confirm or discard to a draft or proposal; allow, ask or deny to a permission question; resend to a held message.');
   return lines.join('\n');

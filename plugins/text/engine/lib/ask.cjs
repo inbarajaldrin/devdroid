@@ -4,7 +4,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { insist } = require('./errors.cjs');
+const { insist, Refusal } = require('./errors.cjs');
 const run = promisify(execFile);
 // Codex writes a timestamped compacted record to the thread's rollout. Files only grow, so each read starts where the last ended.
 const rollouts = new Map();
@@ -91,6 +91,14 @@ class Ask {
     homes[key] = receipt.threadId || receipt.sessionId;
   }
   async deliver(target, prompt, homes, context = {}) {
+    let standingId;
+    const agents=require('./agents.cjs');
+    if(target.kind==='standing' && !agents.isUUID(target.id)){
+      const list=await agents.roster([target.host],target.host,this.execute,this.script);
+      const found=agents.resolveStanding(list.agents.filter(a=>a.agent===target.agent).map(a=>({...a,aliases:[]})),target.id);
+      if(!found || !agents.isUUID(found.sessionId))throw Object.assign(new Refusal('AGENT_UNRESOLVED','No unique agent matches the standing name; this message stays held'),{notDelivered:true});
+      standingId=found.sessionId;
+    }
     const temp = fs.mkdtempSync(path.join(this.directory, 'ask-'));
     const promptFile = path.join(temp, 'prompt.txt'), metadata = path.join(temp, 'metadata.json'), outcome = path.join(temp,'outcome.json');
     fs.writeFileSync(promptFile, prompt, { mode: 0o600 });
@@ -119,9 +127,9 @@ class Ask {
     if (target.cwd) args.push('--cwd', target.cwd);
     if (target.kind === 'home' && !saved) args.push('--start', '--name', target.name || target.homeKey || path.basename(target.cwd));
     else {
-      let session = saved || target.id;
+      let session = saved || standingId || target.id;
       args.push('--session', session);
-      if (target.agent === 'claude') args.push(...(target.kind === 'live' ? ['--exact', '--ensure'] : ['--ensure']));
+      if (target.agent === 'claude') args.push(...(target.kind === 'live' || standingId || agents.isUUID(session) ? ['--exact', '--ensure'] : ['--ensure']));
     }
     const workerLog=path.join(this.directory, `${key}-${path.basename(temp)}.log`);
     const workerReceipt=workerLog+'.receipt.json';

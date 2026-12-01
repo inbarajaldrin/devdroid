@@ -5,6 +5,9 @@ const run = promisify(execFile);
 
 // Names keep their endings. Spaces and punctuation become tag-safe separators for either harness.
 const handleOf = name => String(name || '').toLowerCase().replace(/[^a-z0-9/_-]+/g, '-').replace(/^[-/]+|-+$/g, '');
+const isUUID = value => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value || '');
+const tagOK = value => typeof value === 'string' && /^[a-zA-Z0-9_][\w/-]*$/.test(value);
+const tags = text => [...String(text || '').matchAll(/(?:^|\s)@([a-zA-Z0-9_][\w/-]*)(?=$|\s|[,.:;!?])/g)].map(m=>m[1].toLowerCase());
 const activity = value => { if (value == null || value === '') return 0; const n = Number(value); return Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(value) || 0; };
 const folderOf = cwd => String(cwd || '').replace(/\/+$/, '').split('/').pop();
 const agentKey = a => JSON.stringify([a.host, a.agent, a.sessionId]);
@@ -48,8 +51,8 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
       const updatedAt = Math.max(activity(row.updatedAt), recent[agentKey({ ...row, host })] || 0);
       // Named agents remain callable indefinitely; unnamed agents remain while running or recently used.
       if (!row.running && !row.name && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
-      const name = handleOf(row.name || folderOf(row.cwd) || row.sessionId);
-      agents.push({ handle: name, name, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name,
+      const name = handleOf(row.name) || handleOf(folderOf(row.cwd)) || handleOf(row.sessionId) || 'agent';
+      agents.push({ handle: name, name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name,
         // Saved Codex folder handles are aliases only; they never determine the displayed name.
         aliases: row.agent === 'codex' && !row.name ? [handleOf(folderOf(row.cwd) || 'thread') + '-codex'] : [] });
     }
@@ -70,6 +73,7 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
   const legacyCounts = new Map();
   for (const a of agents) for (const alias of a.aliases) legacyCounts.set(alias, (legacyCounts.get(alias) || 0) + 1);
   for (const a of agents) {
+    a.legacyAliases = a.aliases.flatMap(alias=>[alias,alias+'-'+a.sessionId.slice(-4).toLowerCase()]);
     a.aliases = a.aliases.flatMap(alias => [...(legacyCounts.get(alias) === 1 ? [alias] : []), alias + '-' + a.sessionId.slice(-4).toLowerCase()]);
     a.name = a.handle;
     a.unique = !agents.some(b => b !== a && b.handle === a.handle);
@@ -77,11 +81,49 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
   return { agents, unreachable: lists.filter(l => l.error).map(l => l.host) };
 }
 
-// Canonical names win over migration aliases; ambiguous names never select a recipient.
+// Names and historical aliases identify a recipient only when the match is unambiguous.
 function resolve(agents, name) {
   const exact = agents.filter(a => a.handle === String(name).toLowerCase());
   const hits = exact.length ? exact : agents.filter(a => (a.aliases || []).includes(String(name).toLowerCase()));
   return hits.length === 1 ? hits[0] : null;
+}
+function resolveStanding(agents, name) {
+  const native = agents.filter(a => a.nativeName && a.nativeName.toLowerCase() === String(name).toLowerCase());
+  return native.length ? (native.length === 1 ? native[0] : null) : resolve(agents, handleOf(name));
+}
+const aliasKey = (target, name) => JSON.stringify([target.host, target.agent, name]);
+const legacyAlias = name => typeof name === 'string' && /-codex(?:-[a-f0-9]{4})?$/.test(name);
+function aliasTarget(bindings, target) {
+  if (target.kind !== 'standing' || isUUID(target.id)) return null;
+  const id = bindings[aliasKey(target, handleOf(target.id))];
+  return isUUID(id) ? {...target, kind:'live', id} : null;
+}
+// Historical aliases are permanent UUID bindings. Conflicting first evidence reserves an unusable alias.
+function bindAliases(agents, bindings, savedTargets = []) {
+  function remember(rows) {
+    const candidates = new Map();
+    for (const [target, name] of rows) {
+      const key = aliasKey(target, name);
+      if (!candidates.has(key)) candidates.set(key, new Set());
+      candidates.get(key).add(target.sessionId || target.id);
+    }
+    for (const [key, ids] of candidates) if (!Object.hasOwn(bindings,key)) bindings[key] = ids.size === 1 ? [...ids][0] : null;
+  }
+  // UUID-bearing saved routes are stronger evidence than a folder's current occupant.
+  remember(savedTargets.filter(t=>t?.agent==='codex' && isUUID(t.id) && legacyAlias(handleOf(t.name))).map(t=>[t,handleOf(t.name)]));
+  for(const t of savedTargets)if(t?.kind==='standing' && t.agent==='codex' && legacyAlias(handleOf(t.id))){
+    const key=aliasKey(t,handleOf(t.id));if(!Object.hasOwn(bindings,key))bindings[key]=null;
+  }
+  remember(agents.flatMap(a=>(a.legacyAliases || a.aliases || []).map(name=>[a,name])));
+  const entries=Object.entries(bindings).map(([key,id])=>({key:JSON.parse(key),id}));
+  for (const a of agents) {
+    a.aliases=entries.filter(({key:[host,harness],id})=>host===a.host && harness===a.agent && id===a.sessionId).map(({key})=>key[2]);
+    // A new native name cannot take over an address retained for another conversation.
+    if(entries.some(({key:[host,harness,name],id})=>name===a.handle && (host!==a.host || harness!==a.agent || id!==a.sessionId))){
+      a.handle+='-'+a.sessionId.slice(-4).toLowerCase();a.name=a.handle;
+    }
+  }
+  for(const a of agents)a.unique=!agents.some(b=>b!==a && b.handle===a.handle);
 }
 
 const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match /text machines. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
@@ -134,4 +176,4 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   return lines.join('\n');
 }
 
-module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey };
+module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey, isUUID, tagOK, tags, resolveStanding, aliasTarget, bindAliases, aliasKey };

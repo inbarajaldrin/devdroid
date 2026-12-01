@@ -31,7 +31,7 @@ test('H1: a real-sized concurrent backlog does not hold unrouted chatter or lose
 });
 test('H7: session names and log prose cannot establish non-delivery',async t=>{
   const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs');
-  const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async()=>{throw new Error('relay timeout for issue-429-fix: acceptance unknown');}});
+  const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async(bin,args)=>{if(bin==='claude')return {stdout:JSON.stringify([{sessionId:f.target.id,name:'issue-429-fix',status:'idle'}])};if(args.includes('--list'))return {stdout:'[]'};throw new Error('relay timeout for issue-429-fix: acceptance unknown');}});
   await assert.rejects(adapter.deliver({...f.target,kind:'standing',id:'issue-429-fix'},'fixture',{}),e=>e.notDelivered===false);
 });
 test('H7: zero exit without typed acceptance evidence cannot close a delivery',async t=>{

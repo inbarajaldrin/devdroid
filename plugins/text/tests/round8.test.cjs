@@ -313,14 +313,15 @@ test('the not-routed hint comes only for this engine own frames, and in place in
  assert.equal(f.sends.at(-1).chat,'mine@g.us');assert.match(f.sends.at(-1).text,/not routed/);
 });
 
-test('standing agent names keep their endings on the way to /ask for either harness',async t=>{
+test('standing agent names resolve by their full endings for either harness',async t=>{
  const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs');
  for(const agent of ['claude','codex']){
   let actual;const ask=new Ask({script:'/fixture/ask.py',directory:f.directory,execute:async(bin,args)=>{
+   if(bin==='claude' || args.includes('--list'))return {stdout:JSON.stringify((bin==='claude')===(agent==='claude')?[{id:f.target.id,sessionId:f.target.id,name:'project-9b',status:'idle'}]:[])};
    assert.equal(bin,'python3');actual=args;write(args[args.indexOf('--outcome')+1],{version:1,kind:'accepted'});return {stderr:''};
   }});
   await ask.deliver({kind:'standing',agent,host:'local',id:'project-9b'},'input',{});
-  assert.equal(actual[actual.indexOf('--session')+1],'project-9b');
+  assert.equal(actual[actual.indexOf('--session')+1],f.target.id);
  }
 });
 test('a held message whose non-delivery is proven goes out again without the owner',async t=>{

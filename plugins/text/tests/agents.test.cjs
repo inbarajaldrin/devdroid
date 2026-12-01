@@ -360,3 +360,80 @@ test('notices name a retained home agent by its current roster name for either h
     assert.equal(names['saved-key'],'current-name (11111111)');
   }
 });
+
+test('review 1: exact live UUIDs never resolve through another agent name, including external delivery',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=fixture(t),original='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+    f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?[{id:other,sessionId:other,name:original,status:'idle'}]:[])});
+    const target={kind:'live',agent,host:'local',id:original};
+    assert.equal((await f.e.currentAgent(target)).id,original);
+    const bundle=read(f.rulesFile);bundle.rules[0].target=target;write(f.rulesFile,bundle);
+    f.e.ask.deliver=async target=>{assert.equal(target.id,original);throw Object.assign(new Error('original agent unavailable'),{notDelivered:true});};
+    await assert.rejects(f.msg('team@g.us','@ai authorized external input','friend@lid'),/original agent unavailable/);
+    assert.equal(Object.values(f.e.state.deliveries)[0].target.id,original);
+    assert.equal(Object.values(f.e.state.failures)[0].status,'held');
+  }
+});
+
+test('review 3: historical folder aliases and saved standing routes stay bound across rename, restart and replacement',async t=>{
+  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+  let threads=[{id:a,cwd:'/work/project',status:'idle'}];
+  const execute=async bin=>({stdout:JSON.stringify(bin==='python3'?threads:[])});
+  f.e.agentExecute=execute;
+  await f.e.agentList(true);
+  const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'standing',agent:'codex',host:'local',id:'project-codex'};write(f.rulesFile,bundle);
+  await f.msg('team@g.us','@ai bind it');
+  assert.equal(read(f.rulesFile).rules[0].target.id,a,'saved route is migrated to its exact UUID');
+  threads=[{id:a,name:'renamed',cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}];
+  const restarted=new Engine({config:f.e.config,rulesFile:f.rulesFile,stateFile:f.e.stateFile,ask:f.e.ask,wa:f.e.wa});restarted.agentExecute=execute;
+  const list=await restarted.agentList(true);
+  assert.equal(resolve(list.agents,'project-codex').sessionId,a);
+  await restarted.receive({id:'after-rename',chat:'owner@lid',senders:['owner@lid'],text:'@project-codex follow up'});
+  assert.equal(f.asks.at(-1).target.id,a);
+  const old={kind:'standing',agent:'codex',host:'local',id:'project-codex'};
+  const quotedText='_text:'+Buffer.from(JSON.stringify(old)).toString('base64url')+'_';
+  await restarted.receive({id:'old-stamp',chat:'owner@lid',senders:['owner@lid'],text:'reply to old stamp',quotedOwn:true,quotedText});
+  assert.equal(f.asks.at(-1).target.id,a);
+  // Even an old stamp without a UUID follows the historical binding when that agent is absent.
+  threads=[{id:b,cwd:'/work/project',status:'idle'}];await restarted.agentList(true);
+  const target=await restarted.currentAgent({kind:'standing',agent:'codex',host:'local',id:'project-codex'});
+  assert.equal(target.id,a);
+  assert.notEqual(resolve((await restarted.agentList()).agents,'project-codex')?.sessionId,b);
+});
+
+test('review 3: saved UUID return addresses seed alias ownership before a renamed agent is listed',async t=>{
+  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+  const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'live',agent:'codex',host:'local',id:a,name:'project-codex'};write(f.rulesFile,bundle);
+  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:a,name:'renamed',cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}]:[])});
+  assert.equal(resolve((await f.e.agentList(true)).agents,'project-codex').sessionId,a);
+});
+
+test('review 5: every displayed tag, including underscores and empty normalized names, is callable',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=fixture(t),ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'];
+    const rows=[{id:ids[0],sessionId:ids[0],name:'_helper',cwd:'/work/helper',status:'idle'},{id:ids[1],sessionId:ids[1],name:'!!!',cwd:'/work/fallback',status:'idle'}];
+    f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?rows:[])});
+    const list=await f.e.agentList(true);assert.ok(list.agents.every(a=>a.handle.length>0));
+    for(const a of list.agents)await f.msg('owner@lid','@'+a.handle+' status');
+    assert.deepEqual(f.asks.map(a=>a.target.id),ids);
+  }
+});
+
+test('review 3: a historically ambiguous alias stays blocked after one occupant leaves',async t=>{
+  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+  let threads=[{id:a,cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}];
+  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?threads:[])});
+  await f.e.agentList(true);
+  threads=[{id:b,name:'project-codex',cwd:'/work/project',status:'idle'}];await f.e.agentList(true);
+  await assert.rejects(f.e.currentAgent({kind:'standing',agent:'codex',host:'local',id:'project-codex'}),{code:'AGENT_UNRESOLVED'});
+  assert.notEqual(resolve((await f.e.agentList()).agents,'project-codex')?.sessionId,b);
+});
+
+test('review 3: UUID-less saved aliases without historical evidence cannot bind to a replacement occupant',async t=>{
+  const f=fixture(t),a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+  const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'standing',agent:'codex',host:'local',id:'project-codex'};write(f.rulesFile,bundle);
+  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:a,name:'renamed',cwd:'/work/project',status:'idle'},{id:b,cwd:'/work/project',status:'idle'}]:[])});
+  await assert.rejects(f.msg('team@g.us','@ai held','friend@lid'),{code:'AGENT_UNRESOLVED'});
+  assert.equal(f.asks.length,0);assert.equal(Object.values(f.e.state.failures)[0].status,'held');
+  assert.equal(read(f.rulesFile).rules[0].target.id,'project-codex');
+});

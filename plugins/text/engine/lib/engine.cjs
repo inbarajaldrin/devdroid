@@ -1121,14 +1121,33 @@ class Engine {
   }
   agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
   async agentList(fresh=false){
-    if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
+    if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000){this.migrateAgentRoutes();return this.agentCache.list;}
     const recent = {};
     for (const item of [...Object.values(this.state.deliveries), ...Object.values(this.state.sent)]) if (item.target?.id) {
       const key = agents.agentKey({host:item.target.host, agent:item.target.agent, sessionId:item.target.id});
       recent[key] = Math.max(recent[key] || 0, item.ts || 0);
     }
     const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{agentAsleepHours:this.config.agentAsleepHours,codexAsleepHours:this.config.codexAsleepHours,now:this.now(),recent});
+    this.state.agentAliases ||= {};
+    agents.bindAliases(list.agents,this.state.agentAliases,this.agentRouteTargets());
+    this.save();this.migrateAgentRoutes();
     this.agentCache={at:this.now(),list};return list;
+  }
+  agentRouteTargets() {
+    const bundle=read(this.rulesFile,{rules:[]});
+    return [...bundle.rules.flatMap(r=>[r.target,...Object.values(r.named || {})]),
+      ...Object.values(this.state.origins),...['sent','deliveries','drafts'].flatMap(field=>Object.values(this.state[field]).map(v=>v.target))].filter(Boolean);
+  }
+  // Persist equivalent exact routes before a folder can acquire another occupant.
+  migrateAgentRoutes() {
+    const bindings=this.state.agentAliases || {};let changed=false;
+    const migrate=target=>{if(!target)return;const exact=agents.aliasTarget(bindings,target);if(exact){Object.assign(target,exact);changed=true;}};
+    const rule=r=>{if(!r)return;migrate(r.target);for(const t of Object.values(r.named || {}))migrate(t);};
+    const bundle=read(this.rulesFile,{rules:[]});for(const r of bundle.rules)rule(r);
+    if(changed)write(this.rulesFile,bundle);
+    for(const target of Object.values(this.state.origins))migrate(target);
+    for(const field of ['sent','deliveries','drafts'])for(const item of Object.values(this.state[field])){migrate(item.target);rule(item.rule);}
+    if(changed)this.save();
   }
   // The chat trigger calls its target and tags also call their agents, once per agent. Configured names
   // keep the rule's access checks; only the owner may call arbitrary roster names. Swipes and commands win.
@@ -1141,13 +1160,13 @@ class Engine {
     let unknownTags=[];
     let targets=trustedRelay && Array.isArray(m.ownerAddresses) && m.ownerAddresses.every(targetOK) ? m.ownerAddresses : trustedRelay && targetOK(m.ownerAddress) ? [m.ownerAddress] : null;
     if(!targets){
-      const words=[...String(m.text || '').matchAll(/(?:^|\s)@([a-zA-Z0-9][\w/-]*)(?=$|\s|[,.:;!?])/g)].map(x=>x[1].toLowerCase());
+      const words=agents.tags(m.text);
       if(!words.length)return null;
       const {agents:roster}=await this.agentList();
       targets=callTags?[...new Set(words.map(word=>agents.resolve(roster,word)).filter(Boolean))].map(a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name})):[];
       // Saved names and wake words already have routes; unmatched tags must be visible to the owner.
       const known=new Set([...roster.flatMap(a=>[a.handle,...(a.aliases || [])]).filter(name=>agents.resolve(roster,name)),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
-        ...(rule?.triggers?.keywords || []).flatMap(k=>[...k.matchAll(/@([a-zA-Z0-9][\w/-]*)/g)].map(x=>x[1].toLowerCase()))]);
+        ...(rule?.triggers?.keywords || []).flatMap(agents.tags)]);
       unknownTags=[...new Set(words.filter(w=>!known.has(w)))];
       m.ownerAddresses=targets;
     }
@@ -1535,12 +1554,17 @@ class Engine {
       if (!id) return target;
       target={...target,id};
     }
+    let unresolved=target.kind==='standing' && !agents.isUUID(target.id) && !!this.ask.script;
     if (this.ask.script) try {
       const {agents:roster}=await this.agentList(fresh);
+      const historical=Object.hasOwn(this.state.agentAliases || {},agents.aliasKey(target,agents.handleOf(target.id)));
+      target=agents.aliasTarget(this.state.agentAliases || {},target) || target;
+      if(agents.isUUID(target.id))unresolved=false;
       const found=roster.find(a=>a.host===target.host && a.agent===target.agent && a.sessionId===target.id)
-        || agents.resolve(roster.filter(a=>a.host===target.host && a.agent===target.agent),target.id);
+        || (target.kind==='standing' && !agents.isUUID(target.id) && !historical ? agents.resolveStanding(roster.filter(a=>a.host===target.host && a.agent===target.agent),target.id) : null);
       if (found) return {...target,kind:target.kind==='home'?'home':'live',id:found.sessionId,name:found.name};
     } catch { /* Inspection can still supply a current name when a machine's roster is unavailable. */ }
+    if(unresolved)throw Object.assign(new Refusal('AGENT_UNRESOLVED','No unique agent matches the standing name; this message stays held'),{notDelivered:true});
     if (!info && this.ask.inspect) try { info=await this.pool.run(()=>this.ask.inspect(target)); } catch { /* Keep the saved return address. */ }
     const name=info?.name || info?.cwd?.replace(/\/+$/, '').split('/').pop() || target.name;
     return name ? {...target,name:agents.handleOf(name)} : target;
