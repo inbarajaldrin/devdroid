@@ -180,9 +180,22 @@ test('review: header none preserves the exact body in both quote probe and fallb
 });
 
 test('review: ordinary input does not inspect quote history',async t=>{
-  const f=fixture(t,{answerMode:'answer'});let inspected=0;
-  f.ask.inspect=async()=>{inspected++;return {};};
-  await f.receive();assert.equal(inspected,0);
+  const f=fixture(t,{answerMode:'answer'});const probes=[];
+  f.ask.inspect=async(_target,probe)=>{probes.push(probe);return {compactedAt:0};};
+  await f.receive();assert.deepEqual(probes,[undefined]);
+});
+
+test('recheck: ordinary input restores full briefing and saved role after compaction',async t=>{
+  const role='Fixture role: verify staging before release.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let compactedAt=0;
+  f.ask.inspect=async(_target,probe)=>{assert.equal(probe,undefined);return {compactedAt};};
+  await f.receive();await f.receive();assert.doesNotMatch(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+  compactedAt=Date.now()+1000;await f.receive();
+  const prompt=f.asks.at(-1)[1];assert.match(prompt,/never interpolate WhatsApp content/);assert.ok(prompt.includes(role));assert.match(prompt,/Feed JSON/);
+});
+
+test('recheck: unknown compaction restores essential guidance on ordinary input',async t=>{
+  const f=fixture(t,{answerMode:'answer'});f.ask.inspect=async()=>({compactedAt:null});
+  await f.receive();await f.receive();assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
 });
 test('owner aliases and plain-message return targets stay exact',async t=>{
   const f=fixture(t,{chat:'friend@s.whatsapp.net',answerMode:'answer'});

@@ -226,7 +226,7 @@ class Engine {
   }
   needsBriefing(d,compactedAt){
     const seen=this.state.briefed?.[briefingKey(d.target)];
-    return !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || this.state.deliveries[seen.id]?.status==='failed' || !!compactedAt && compactedAt>seen.ts || Date.now()-seen.ts>BRIEFING_MS;
+    return !Number.isFinite(compactedAt) || compactedAt<0 || !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || this.state.deliveries[seen.id]?.status==='failed' || !!compactedAt && compactedAt>seen.ts || Date.now()-seen.ts>BRIEFING_MS;
   }
   // The engine's own notices and approvals go to the notice chat the person chose (a private group), else their own chat.
   // Notices about the owner's own private group stay in that group; going to the owner separately is for chats
@@ -1498,7 +1498,8 @@ class Engine {
       const hit = sent?.chat === m.chat ? sent : null;
       const body = quoteBody({hit, quotedText:m.quotedText});
       const probe = hit && body.complete && sameTarget(hit.target,d.target) ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), text:body.text} : undefined;
-      if (probe && this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe)); } catch { /* Unreadable history needs the full quote. */ }
+      // Every delivery checks compaction; only a complete quote requests a context scan.
+      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe)); } catch { /* Unknown history needs the full quote and essential guidance. */ }
       d.target = await this.currentAgent(d.target, info);
       const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
         inContext: hit ? info.quoteInContext : false });

@@ -7,7 +7,7 @@ function fixture(t,overrides={}){
  const config={host:'local.invalid',homeHost:'local.invalid',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},sends=[],asks=[];
  const rulesFile=path.join(directory,'rules.json'),stateFile=path.join(directory,'state.json');write(rulesFile,{version:1,rules:[rule]});
  const wa={messageId:nativeId,status:async()=>({ready:true,linked:true}),resolve:async c=>c==='me'?config.ownerChat:c,send:async(chat,text,options)=>{sends.push({chat,text,options});return {key:{id:options.id}};}};
- const ask={deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}};const options={config,rulesFile,stateFile,wa,ask};let engine=new Engine(options),serial=0;
+ const ask={inspect:async()=>({compactedAt:0}),deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}};const options={config,rulesFile,stateFile,wa,ask};let engine=new Engine(options),serial=0;
  return {directory,target,rule,config,rulesFile,stateFile,wa,ask,asks,sends,options,get e(){return engine;},restart(){engine=new Engine(options);return engine;},message:m=>({id:'input-'+(++serial),chat:rule.chat,senders:['contact@lid'],text:'fixture input',...m})};
 }
 test('F1: the real pinned Baileys ID function supports owner sends, responses and failure notices',async t=>{
@@ -209,7 +209,7 @@ test('the guidance returns after a compaction, a day, or a delivery that failed'
  assert.equal(f.e.needsBriefing(d),true);
  const key=Object.keys(f.e.state.briefed||{});f.e.state.briefed={};
  const brief=ts=>{f.e.state.briefed={};f.e.state.briefed[require('node:crypto').createHash('sha256').update(JSON.stringify(['claude','local','a'])).digest('hex')]={id:'x',ts};};
- const now=Date.now();brief(now);assert.equal(f.e.needsBriefing(d),false);
+ const now=Date.now();brief(now);assert.equal(f.e.needsBriefing(d,0),false);assert.equal(f.e.needsBriefing(d),true);
  assert.equal(f.e.needsBriefing(d,now+1000),true);
  brief(now-25*60*60*1000);assert.equal(f.e.needsBriefing(d),true);
  brief(now);f.e.state.deliveries.x={status:'failed'};assert.equal(f.e.needsBriefing(d),true);

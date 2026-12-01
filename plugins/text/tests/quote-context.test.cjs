@@ -21,10 +21,12 @@ for(const agent of ['claude','codex'])test(`${agent}: inspect reads fixture hist
   const probe={messageId:hit.id,text:body};
   let info=await ask.inspect(target,probe);
   assert.equal(info.quoteInContext,true);assert.equal(info.compactedAt,0);
+  const light=await ask.inspect(target);assert.equal(light.compactedAt,0);assert.ok(!Object.hasOwn(light,'quoteInContext'));
   assert.equal(quotedBlock({hit,inContext:info.quoteInContext}),'');
   const boundary=agent==='claude'?{type:'system',subtype:'compact_boundary',uuid:'boundary',parentUuid:'answer',timestamp:'2026-10-25T12:00:00Z'}:
     {type:'compacted',payload:{message:'Only a summary',replacement_history:[]},timestamp:'2026-10-25T12:00:00Z'};
   fs.appendFileSync(file,JSON.stringify(boundary)+'\n');
+  assert.ok((await ask.inspect(target)).compactedAt>0);
   info=await ask.inspect(target,probe);
   assert.equal(info.quoteInContext,false);assert.ok(info.compactedAt>0);
   assert.ok(quotedBlock({hit,inContext:info.quoteInContext}).includes(body));

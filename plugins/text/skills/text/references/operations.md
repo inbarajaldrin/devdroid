@@ -81,7 +81,7 @@ When an agent picks up the owner's message, the owner sees it: read ticks when t
 another number, or a ✅ reaction on their message when they share the agent's account (one number),
 whose own messages never show read ticks.
 
-An agent gets the full answering guidance on its first message, and again after a compaction, after a day, or after a failed delivery. Every message keeps its sender, fence, delivery ID and mode.
+Every delivery checks compaction independently of quote visibility, using a bounded history tail. An agent gets the full answering guidance and saved role on its first message, after a compaction, after a day, after a failed delivery, or whenever compaction cannot be determined. Every message keeps its sender, fence, delivery ID and mode.
 
 # JSON entrance and approval
 

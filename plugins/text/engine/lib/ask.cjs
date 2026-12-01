@@ -156,7 +156,7 @@ class Ask {
     }
   }
   async inspect(target, probe) {
-    if (!['claude','codex'].includes(target.agent) || !target.id || (!probe && target.kind !== 'live')) return {};
+    if (!['claude','codex'].includes(target.agent) || !target.id) return {};
     const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
       ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
     let temp;
@@ -165,7 +165,7 @@ class Ask {
         temp=fs.mkdtempSync(path.join(this.directory,'context-'));
         const file=path.join(temp,'probe.json');fs.writeFileSync(file,JSON.stringify(probe),{mode:0o600});
         args.push('--context-file',file);
-      }
+      } else args.push('--compaction-only');
       const result=await this.execute('python3',args,{maxBuffer:1024*1024,timeout:5000});
       return JSON.parse(result.stdout);
     } finally { if(temp)fs.rmSync(temp,{recursive:true,force:true}); }
