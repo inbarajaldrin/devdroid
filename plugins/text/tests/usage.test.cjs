@@ -317,6 +317,27 @@ test('usage: reading refuses an email mismatch for either provider', { skip }, a
   assert.equal(seen.length,0);
 });
 
+test('usage JSON: a Codex login without a ChatGPT plan reports its type without its login path', async t => {
+  const { home, accounts, env } = workspace(t, 'http://127.0.0.1:9');
+  const declaration = JSON.parse(fs.readFileSync(accounts, 'utf8'));
+  const account = declaration.accounts.find(a => a.provider === 'codex');
+  declaration.accounts = [account];
+  fs.writeFileSync(accounts, JSON.stringify(declaration));
+  const fixtureFile = path.join(account.home, 'fixture.json');
+  const fixture = JSON.parse(fs.readFileSync(fixtureFile, 'utf8'));
+  fixture.account.type = 'apiKey';
+  fs.writeFileSync(fixtureFile, JSON.stringify(fixture));
+
+  const result = await run(['--accounts', accounts, '--json'], env);
+  assert.equal(result.status, 0, result.stderr);
+  const [row] = JSON.parse(result.stdout).accounts;
+  assert.equal(row.state, 'unreadable');
+  assert.equal(row.reason, 'Codex is signed in with apiKey, not a ChatGPT plan');
+  assert.deepEqual(row.limits, []);
+  assert.ok(!result.stdout.includes(account.home));
+  assert.ok(!result.stdout.includes(home));
+});
+
 test('grouped renderer: highest used limit first per provider, unreadable last, no lost text', { skip }, t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(),'usage-render-')); t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const result = spawnSync(PYTHON, ['-c', `

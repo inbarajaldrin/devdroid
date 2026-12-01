@@ -84,7 +84,7 @@ The socket is `<account-directory>/engine.sock`; a conflicting account refuses.
 | act | action, args | any WhatsApp action by its Baileys name, arguments as Baileys takes them (see below) |
 | index / find / resolve / members / roster | query or chat | discovery |
 | rules-get | none | saved bundle and revision |
-| rules-set | bundle | exact private diff; one WhatsApp confirmation per change |
+| rules-set | bundle | exact private diff; applies saved automatic choices or asks for owner approval on screen or WhatsApp |
 | announce | chat | private proposal for that chat's explanation |
 | send | chat, message, target?, style?, header?, confirmed?, replyTo?, media? | send permission checked; draft rules always hold |
 | respond | deliveryId, message, receipt?, media? | answer using the delivery's mode |
@@ -117,7 +117,9 @@ Receipts have `ok`, an ID or a typed `code` and `error`. Held failures include
 JSON `account` and `--account` must agree. Local validation/connection errors go to
 stderr; an engine receipt goes to stdout.
 
-Only a genuine owner message arriving through WhatsApp in `ownerChat` releases work:
+The owner can approve drafts and proposals in the engine’s local window or through an
+authenticated WhatsApp message in ownerChat, noticeChat or a private rule chat. WhatsApp
+controls include:
 
 - `send ID`, or quote its preview and say `send`, releases that draft/proposal once.
 - `resend ID`, or quote its failure notice and say `resend`, releases a repaired hold once.
@@ -142,16 +144,18 @@ For an inspected failure, use a literal JSON tool input or file, for example:
 ~~~
 
 `accepted` closes work; accepted home work also needs `receipt.sessionId` or
-`receipt.threadId`. `not-delivered` permits a new genuine owner release; it does not
-send anything. Unknown/in-flight acceptance cannot be declared undelivered without
-inspection. Consumed releases stay consumed across crashes; an uncertain release
+`receipt.threadId`. `not-delivered` permits `failure-retry` or an authenticated owner
+WhatsApp resend; recording the outcome itself sends nothing. Unknown/in-flight acceptance
+cannot be declared undelivered without inspection. Consumed releases stay consumed across
+crashes; an uncertain release
 needs inspection and a fresh held ID before another release. Revised drafts get new IDs.
 
 # Delivery, failure and recovery
 
 Install session-tools `/ask` separately. Lookup follows its contract: `ASK_SCRIPT`,
 sibling ask skill, `CLAUDE_PLUGIN_ROOT`, user skills, installed session-tools registry,
-then an enclosing marketplace source. Setup records the discovered path. An explicit
+then an enclosing marketplace source. Setup records a discovered path outside plugin
+caches; paths inside a plugin cache are discovered again at engine startup. An explicit
 invalid override refuses; there is no bundled copy of `/ask`.
 Each successful lookup returns before lower-priority sources are read. The first
 enclosing catalog that declares session-tools selects its source; if that source is
@@ -203,8 +207,11 @@ separate 32-character hex identifier with a reserved 48-bit engine tag and
 64 bits from the native random suffix, so another machine suppresses captionless echoes
 without contacting a sleeping peer. Ordinary untagged phone IDs remain input.
 
-Only typed `WA_RECONNECTING`, `SSH_UNREACHABLE` or `INTAKE_INTERRUPTED` with proven non-delivery retries
-automatically. A disconnected link spends no attempts; reconnect drains pending work.
+Proven non-delivery with `WA_RECONNECTING`, `SSH_UNREACHABLE` or `INTAKE_INTERRUPTED` retries
+automatically. Signed relay and account-notice operations can also retry an uncertain
+receipt with the same message ID; the receiving engine deduplicates it or refuses an
+uncertain publication. A disconnected link spends no attempts; reconnect drains pending
+work.
 The bound is 120 actual attempts or seven days, checked when the link returns. Other
 failures tell the owner the cause, original content and held ID. Notice publication is
 idempotent; uncertain notice acceptance also needs inspection. Histories retain about
@@ -339,12 +346,15 @@ runs the same installer; no existing remote `/text` entrance or person at that m
 is required. Local temporary staging honors `TMPDIR` and is removed on completion;
 `--directory` selects local runtimes only, and refuses with `--host` for install/link.
 Node, Python and npm must already be available. Install stages `npm ci`
-inside the destination, records the source baseline and writes service definitions;
-it links and activates nothing. Saved config/rules/state are detected even without a
-runtime. Explicit upgrade config merges the supplied choices, preserves rules/auth/state,
+inside the destination, records the source baseline and writes service definitions.
+Fresh installation stages the service without linking or activating it. An upgrade can
+add ProcessType Interactive to an existing macOS service for this runtime and reload that
+job. Saved config/rules/state are detected even without a runtime. Explicit upgrade config
+merges the supplied choices, preserves rules/auth/state,
 and refuses customized source for an in-place merge. Repair preserves customizations,
 resolves literal dependencies without executing user code, and stages dependency repair
-separately. Existing service files and healthy dependency patches stay intact.
+separately. Healthy dependency patches and custom service settings are preserved; macOS
+plists without ProcessType gain Interactive, and the matching installed job is reloaded.
 
 `setup convert` imports an earlier configuration into this format.
 
@@ -538,7 +548,9 @@ unset PHONE_DIGITS
 `--account second` also selects the pairing-code notification account. Codes are shown to
 the person; the person enters them on the phone. Auth is owner-only (0700/0600), and
 linking refuses a running engine. Doctor never sends. Repair can report outstanding
-failure notices only to `ownerChat`; it never releases work or activates a service.
+failures through the configured notice route, keeping private-chat failures in that chat.
+It does not release held work; on macOS it can reload the matching installed service to
+apply ProcessType Interactive.
 
 # Offline verification
 

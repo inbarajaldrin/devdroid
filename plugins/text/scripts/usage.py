@@ -481,7 +481,7 @@ def read_codex(account):
         if not account_info:
             raise Unreadable(SIGN_IN)
         if account_info.get("type") not in (None, "chatgpt"):
-            raise Unreadable(f"Codex in {home} is signed in with {account_info.get('type')}, not a ChatGPT plan")
+            raise Unreadable(f"Codex is signed in with {account_info.get('type')}, not a ChatGPT plan")
         if not same_email(account_info.get("email"), account.get("email")):
             raise Unreadable("login email differs or is unknown; sign in for /usage")
         identity = codex_profile(home)

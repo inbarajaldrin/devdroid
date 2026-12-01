@@ -709,8 +709,9 @@ class Engine {
       const file = this.state.sent[f.noticeMessageId]?.operationFile; if (file) fs.rmSync(file,{force:true}); this.save();
     }
   }
-  // A report that does not get through is tried again (after 1, 5 and 15 minutes, and after a restart)
-  // while the message is still held, so a busy or briefly stuck agent still hears of it.
+  // Failed reports are retried by maintenance while reportAttempts is below four,
+  // and by scheduled callbacks after 1, 5 and 15 minutes.
+  // A retry runs only while the message is held and its report is unsent.
   sendReport(f){
     if(f.reported==='sent' || !['held','released-uncertain'].includes(f.status))return;
     f.reportAttempts=(f.reportAttempts || 0)+1;this.save();
@@ -817,7 +818,7 @@ class Engine {
     const data = {subject:req.subject.trim(),project:req.project,target:req.target,listen:req.listen};
     const existing = Object.values(this.state.proposals).find(p=>(p.type==='group' || p.groupRequest) && (req.project ? (p.groupRequest || p.data).project===req.project : digest(p.groupRequest || p.data)===digest(data)) && p.status!=='sent' && p.status!=='discarded');
     if (existing) return {ok:true,held:true,proposalId:existing.id,status:existing.status,...(existing.group?{group:existing.group}:{}),...(['creating','failed'].includes(existing.status)?{next:'Inspect groups, then group-resolve with created or not-created evidence; or the owner can swipe-reply direct.'}:{})};
-    return this.propose('group',data,'Use a group for '+(req.project || 'this project')+'? Proposed name: '+data.subject+'.\nSwipe-reply confirm to create it, confirm NAME to choose another name, or direct to keep the direct chat. The project choice is saved.','confirm');
+    return this.propose('group',data,'Use a group for '+(req.project || 'this project')+'? Proposed name: '+data.subject+'.\nSwipe-reply confirm to create it, confirm NAME to choose another name, or direct to keep the direct chat. With a project key, the project choice is saved.','confirm');
   }
   async groupControl(m) {
     if (!isOwner(m,this.config) || !this.ownerSpace(m.chat)) return null;

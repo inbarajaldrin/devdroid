@@ -28,7 +28,8 @@ function recent(file, bytes = 600000) {
   } finally { fs.closeSync(fd); }
 }
 const text = content => typeof content === 'string' ? content : Array.isArray(content) ? content.map(c => c?.type === 'text' ? c.text : '').join('\n') : '';
-// Taken in: a real user turn (not a queued copy, not a tool result) that carries the delivery's id.
+// Taken in: a user turn or a mid-turn queued_command carrying the delivery's id;
+// queue-operation records and tool results do not count.
 // A message reaches the session as a user turn when it is idle, or, mid-turn, as a queued
 // command attached to the running turn; either way the agent has taken it.
 function takenIn(entries, deliveryId) {

@@ -198,7 +198,7 @@ async function repair(options) {
     try { notices=await (options.call || request)(path.join(directory,'engine.sock'),{cmd:'failure-notices'}); }
     catch(e) { notices={ok:false,error:e.message}; }
   }
-  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Source and service files are preserved/staged. Repair reports held failures privately but never releases their work. Service activation and linking need the user-present live round. Inspect unknown acceptance before the owner’s WhatsApp resend.'};
+  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Repair preserves source and custom service settings. It reports held failures privately without releasing their work. Linking needs the user present. On macOS, repair can reload this runtime’s installed service to apply ProcessType Interactive. Inspect unknown acceptance before the owner’s WhatsApp resend.'};
 }
 // An interrupted link leaves credentials WhatsApp never accepted, which would end every later attempt.
 function setAsideUnfinishedLink(directory) {
