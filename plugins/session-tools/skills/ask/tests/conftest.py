@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 
@@ -23,5 +24,8 @@ def fixture_clis_only(monkeypatch):
                         f'real {program} is forbidden in /ask tests; mock the adapter or supply a fixture CLI'
             return call(argv, *args, **kwargs)
         return invoke
+    def no_service_connection(*args, **kwargs):
+        raise AssertionError('real service connections are forbidden in /ask tests; supply a fake transport')
+    monkeypatch.setattr(socket.socket, 'connect', no_service_connection)
     monkeypatch.setattr(subprocess, 'run', guarded(subprocess.run))
     monkeypatch.setattr(subprocess, 'Popen', guarded(subprocess.Popen))
