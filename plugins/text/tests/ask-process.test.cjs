@@ -69,6 +69,59 @@ with patch.object(ask,'ensure_codex_daemon'),patch.object(ask.subprocess,'run',s
     assert.ok(!requests.some(([m])=>m==='thread/start'));
   });
 });
+test('recent done and stopped Claude sessions list as asleep and wake their exact UUID through /ask',async t=>{
+  const askFile=path.resolve(__dirname,'../../session-tools/skills/ask/scripts/ask.py');
+  for(const state of ['done','stopped'])await t.test(state,async t=>{
+    const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-claude-wake-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+    const script=path.join(directory,'fake-claude.py'),sid='44444444-4444-4444-8444-444444444444',now=Date.parse('2026-12-01T12:00:00Z');
+    fs.writeFileSync(script,`import importlib.util,json,socket,sys,types
+from pathlib import Path
+from unittest.mock import patch
+root=Path(__file__).parent
+spec=importlib.util.spec_from_file_location('ask',${JSON.stringify(askFile)})
+ask=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ask)
+sid=${JSON.stringify(sid)}
+row={'sessionId':sid,'name':'tag-test-claude','cwd':str(root),'state':${JSON.stringify(state)}}
+opened=dict(row,messagingSocketPath=str(root/'fake.sock'))
+launched=False
+def record(event):
+    with (root/'events.jsonl').open('a') as f: f.write(json.dumps(event)+'\\n')
+def launch(command,**kwargs):
+    global launched
+    assert command[:6]==['claude','--bg','--resume',sid,'--name','tag-test-claude'],command
+    assert len(command)==8 and command[6]=='--allowedTools' and command[7].startswith('Bash(node ') and command[7].endswith(' respond --stdin)'),command
+    assert kwargs['cwd']==str(root),kwargs
+    launched=True
+    record(['resume',command])
+    return types.SimpleNamespace(returncode=0,stdout='backgrounded',stderr='')
+def send(sock,text):
+    assert launched and sock==opened['messagingSocketPath']
+    record(['inbox',sock,text])
+    return True,'fake inbox'
+def forbid_launch(*args,**kwargs):
+    raise AssertionError('real process launch forbidden')
+ask.subprocess.Popen=forbid_launch
+with patch.object(ask.Path,'home',return_value=root),patch.object(ask.tempfile,'gettempdir',return_value=str(root)),patch.object(ask,'native_roster',return_value=[]),patch.object(ask,'native_self_identity',return_value=None),patch.object(ask,'session_continuation',return_value=row),patch.object(ask,'moved_away',return_value=None),patch.object(ask,'session_last_settings',return_value=(str(root),None,None)),patch.object(ask,'session_process_running',return_value=False),patch.object(ask,'session_inbox',side_effect=lambda _:opened if launched else None),patch.object(ask,'set_job_state_aside',return_value=None),patch.object(ask,'carry_crons',return_value=None),patch.object(ask,'_local_session_files',return_value=[]),patch.object(ask.subprocess,'run',side_effect=launch),patch.object(ask,'direct_socket_send',side_effect=send),patch.object(socket,'socket',side_effect=AssertionError('real socket forbidden')):
+    ask.main()
+`);
+    const rulesFile=path.join(directory,'rules.json');write(rulesFile,{version:1,rules:[]});
+    const ask=new Ask({script,directory});ask.inspect=async()=>({});
+    const e=new Engine({config:{host:'test',homeHost:'test',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(directory,'state.json'),ask,
+      wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async()=>({})}});
+    e.now=()=>now;e.agentExecute=async(bin,args)=>{
+      if(bin==='claude'){assert.deepEqual(args,['agents','--json','--all']);return {stdout:JSON.stringify([{sessionId:sid,name:'tag-test-claude',cwd:directory,state,updatedAt:now-3600000}])};}
+      assert.equal(bin,'python3');assert.ok(args.includes('--list'));return {stdout:'[]'};
+    };
+    const list=await e.request({cmd:'agents'});assert.match(list.text,/@tag-test-claude\s+Claude\s+asleep/);
+    const msg={id:'wake',chat:'owner@lid',senders:['owner@lid'],text:'@tag-test-claude say hi'};
+    await e.receive(msg);await e.receive(msg);
+    const events=fs.readFileSync(path.join(directory,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(events.map(e=>e[0]),['resume','inbox']);assert.match(events[1][2],/say hi/);
+    const delivery=Object.values(e.state.deliveries)[0];assert.equal(delivery.target.id,sid);assert.equal(delivery.status,'accepted');
+    assert.equal(Object.keys(e.state.failures).length,0);
+  });
+});
 test('engine invokes real Python fake /ask process; home survives engine restart', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'text-process-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const script = path.join(directory, 'fake-ask.py');
