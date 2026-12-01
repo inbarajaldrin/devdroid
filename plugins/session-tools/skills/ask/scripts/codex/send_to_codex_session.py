@@ -250,9 +250,19 @@ def thread_label(thread):
     return thread.get("name") or thread.get("preview") or "(untitled)"
 
 
-def list_threads(client, limit):
-    result = client.request("thread/list", {"limit": limit, "archived": False})
-    return result.get("data") or []
+def list_threads(client, limit, all_pages=False):
+    threads, cursors = [], set()
+    params = {"limit": limit, "archived": False}
+    while True:
+        result = client.request("thread/list", params)
+        threads.extend(result.get("data") or [])
+        cursor = result.get("nextCursor")
+        if not all_pages or not cursor:
+            return threads
+        if cursor in cursors:
+            raise ProtocolError("thread/list repeated its pagination cursor")
+        cursors.add(cursor)
+        params = {**params, "cursor": cursor}
 
 
 def print_threads(threads):
@@ -534,7 +544,8 @@ def create_thread(client, args, message):
 def send_message(client, thread, args, message, timeout, no_wait, raw, sender=None):
     current_status = status_type(thread)
     if current_status not in {"notLoaded", "idle", "active"}:
-        raise ProtocolError(f"target status is {current_status}; expected notLoaded, idle, or active")
+        record_outcome("not-delivered", "TARGET_UNAVAILABLE", threadId=thread["id"])
+        raise ProtocolError(f"Codex thread {thread['id']} cannot receive a message: status is {current_status}")
     if current_status == "active":
         raise ProtocolError("target has an active turn; use --steer to add input to it")
 
@@ -542,10 +553,7 @@ def send_message(client, thread, args, message, timeout, no_wait, raw, sender=No
     # Same synchronous-at-launch id persistence as create_thread — a resumed
     # dispatch must be steerable before its turn completes.
     write_json(args.metadata, {"threadId": thread_id, "turnId": None, "status": "started"})
-    # A notLoaded thread is a saved transcript that is not currently attached to
-    # the daemon. Loading it headlessly is exactly what this transport is for;
-    # refusing it forces callers onto codex exec and permanently strands the
-    # thread outside the managed path.
+    # Saved threads resume through the same transport before accepting a new turn.
     resume_params = {"threadId": thread_id, "excludeTurns": True}
     for key, value in (
         ("approvalPolicy", args.approval_policy),
@@ -559,7 +567,10 @@ def send_message(client, thread, args, message, timeout, no_wait, raw, sender=No
         resume_params["config"] = {
             "sandbox_workspace_write": {"writable_roots": writable_roots(args)}
         }
-    client.request("thread/resume", resume_params)
+    record_outcome("not-delivered", "RESUME_FAILED", threadId=thread_id)
+    resumed = client.request("thread/resume", resume_params).get("thread") or {}
+    if resumed.get("id") != thread_id or status_type(resumed) != "idle":
+        raise ProtocolError(f"Codex thread {thread_id} could not resume ready for a new turn: status is {status_type(resumed)}")
     return (thread_id,) + start_turn(
         client,
         thread_id,
@@ -889,7 +900,7 @@ def _main():
     parser.add_argument("--raw", action="store_true", help="Do not add the inter-session envelope")
     parser.add_argument("--from-session", help="Sender thread/session id for the inter-session envelope")
     parser.add_argument("--timeout", type=float, default=180, help="Reply timeout in seconds")
-    parser.add_argument("--limit", type=int, default=200, help="Maximum threads to inspect")
+    parser.add_argument("--limit", type=int, default=200, help="Maximum threads to inspect (page size for --list --json)")
     parser.add_argument("--socket", default=str(DEFAULT_SOCKET), help="Managed app-server Unix socket")
     parser.add_argument("--cwd", default=None, help="Working directory override for a new or resumed thread")
     parser.add_argument("--model", help="Model override for a new or resumed thread")
@@ -933,7 +944,8 @@ def _main():
 
     client = connect_app_server(args.socket, args.timeout)
     try:
-        threads = list_threads(client, args.limit)
+        # Machine rosters include every saved page so old named threads remain addressable.
+        threads = list_threads(client, args.limit, all_pages=args.list and args.json)
         if args.find:
             print_threads([thread for thread in threads if matches(thread, args.find)])
         elif args.list and args.json:
