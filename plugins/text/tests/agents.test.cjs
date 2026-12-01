@@ -13,14 +13,14 @@ test('short names drop the restart ending; a name two sessions share stays whole
   const {agents}=await roster(['local','box'],'local',execute);
   assert.deepEqual(agents.map(a=>a.handle).sort(),['example-worker','home-2e','home-a2','job-hunt']);
   const withCodex=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex').map(a=>a.handle).sort();
-  assert.deepEqual(withCodex,['example-folder-codex-beef','example-folder-codex-c0de']);
+  assert.deepEqual(withCodex,['example-folder-codex-beef','example-folder-codex-c0de','old']);
   assert.ok(!agents.some(a=>a.name==='stopped job'));
 });
-function fixture(t){
+function fixture(t,config={}){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-agents-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const rulesFile=path.join(dir,'rules.json'),asks=[],sends=[];
   write(rulesFile,{version:1,permissions:{},rules:[{chat:'team@g.us',label:'Team',target:{kind:'live',agent:'claude',host:'local',id:'66666666-6666-4666-8666-666666666666'},answerMode:'answer',allow:['friend@lid'],triggers:{keywords:['@ai']}}]});
-  const e=new Engine({config:{host:'local',homeHost:'local',machines:['local'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile:path.join(dir,'state.json'),
+  const e=new Engine({config:{host:'local',homeHost:'local',machines:['local'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',...config},rulesFile,stateFile:path.join(dir,'state.json'),
     wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(chat,text)=>sends.push({chat,text})},ask:{deliver:async(target,prompt)=>{asks.push({target,prompt});return {status:'delivered'};}}});
   e.agentExecute=execute;e.ask.script='/ask.py';let n=0;
   const msg=(chat,text,sender='owner@lid')=>e.receive({id:'m'+(++n),chat,senders:[sender],text});
@@ -149,7 +149,67 @@ test('ambiguous handles show the swipe-reply instruction beside their machine an
 });
 test('a Codex-only machine is listed even if its Claude command fails',async()=>{
   const list=await roster(['local'],'local',async bin=>{if(bin==='claude')throw new Error('not installed');return {stdout:JSON.stringify(threads.local)};},'/ask.py');
-  assert.equal(list.agents.length,2);assert.deepEqual(list.unreachable,[]);
+  assert.equal(list.agents.length,3);assert.deepEqual(list.unreachable,[]);
+});
+test('unloaded Codex threads stay asleep when named or within the configured activity window',async()=>{
+  const now=Date.parse('2026-12-01T12:00:00Z'),hour=3600000;
+  const inputs=[
+    ['recent',null,(now-hour)/1000],['boundary',null,now-24*hour],['expired',null,(now-24*hour-1)/1000],
+    ['named','saved-agent',1],['missing',null,undefined],['invalid',null,'invalid'],['iso',null,new Date(now-hour).toISOString()],
+  ].map(([id,name,updatedAt])=>({id,name,updatedAt,cwd:'/w/'+id,status:'notLoaded'}));
+  inputs.push({id:'loaded',cwd:'/w/loaded',status:'idle'});
+  const execute=async bin=>({stdout:JSON.stringify(bin==='python3'?inputs:[])});
+  const list=await roster(['local'],'local',execute,'/ask.py',{now});
+  assert.deepEqual(list.agents.map(a=>a.sessionId),['recent','boundary','named','iso','loaded']);
+  assert.ok(list.agents.filter(a=>a.sessionId!=='loaded').every(a=>a.status==='asleep'));
+  assert.match(listText(list,['local'],'asleep'),/@recent-codex\s+Codex\s+asleep/);
+  assert.doesNotMatch(listText(list,['local'],'asleep'),/@loaded-codex/);
+  const narrow=await roster(['local'],'local',execute,'/ask.py',{now,codexAsleepHours:0.5});
+  assert.deepEqual(narrow.agents.map(a=>a.sessionId),['named','loaded']);
+});
+test('the engine passes its asleep window and clock to the roster',async t=>{
+  const f=fixture(t),now=Date.parse('2026-12-01T12:00:00Z');f.e.now=()=>now;
+  f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:'saved',status:'notLoaded',cwd:'/w/recent',updatedAt:now-2*3600000}]:[])});
+  f.e.config.codexAsleepHours=1;assert.equal((await f.e.agentList(true)).agents.length,0);
+  f.e.config.codexAsleepHours=3;assert.equal((await f.e.agentList(true)).agents[0].status,'asleep');
+});
+test('asleep window config rejects malformed values and accepts zero and fractional hours',t=>{
+  for(const codexAsleepHours of [-1,'24',null,Infinity,NaN])assert.throws(()=>fixture(t,{codexAsleepHours}),{code:'INVALID_CONFIG'});
+  for(const codexAsleepHours of [0,0.5,24])assert.doesNotThrow(()=>fixture(t,{codexAsleepHours}));
+});
+test('the owner calls an asleep Codex thread alongside Claude using the ordinary delivery path',async t=>{
+  const f=fixture(t);await f.msg('other@g.us','@example-worker @old say hi');
+  assert.deepEqual(f.asks.map(a=>a.target.agent).sort(),['claude','codex']);
+  assert.ok(Object.values(f.e.state.deliveries).every(d=>d.status==='accepted'));
+});
+test('unknown tags are named once, privately, while matched agents still receive the message',async t=>{
+  for(const [chat,privateChat,expected] of [['owner@lid',false,'owner@lid'],['team@g.us',false,'notices@g.us'],['team@g.us',true,'team@g.us']])await t.test(chat+privateChat,async t=>{
+    const f=callsFixture(t,{private:privateChat,named:{alias:helperTarget}});f.e.config.noticeChat='notices@g.us';
+    await f.msg(chat,'@helper @missing, @MISSING @other! @alias @ai status');
+    assert.ok(f.asks.some(a=>a.target.id===helperTarget.id));
+    const notes=f.sends.filter(s=>s.text.includes('Unknown agent tag:'));assert.equal(notes.length,1);
+    assert.equal(notes[0].chat,expected);assert.match(notes[0].text,/@missing, @other/);
+    if(chat==='team@g.us')assert.doesNotMatch(notes[0].text,/@alias|@ai/);
+    assert.equal(notes[0].text.split('@missing').length,2);
+  });
+});
+test('unknown-only input tells the owner; non-owner and secondary-account input does not',async t=>{
+  const f=fixture(t);await f.msg('other@g.us','@unknown status');
+  assert.equal(f.asks.length,0);assert.match(f.sends[0].text,/@unknown/);
+  await f.msg('team@g.us','@unknown status','friend@lid');assert.equal(f.sends.length,1);
+  f.e.config.account='us';await f.msg('other@g.us','@unknown status');assert.equal(f.sends.length,1);
+});
+test('unknown tags are reported in swipes and commands without changing who they call',async t=>{
+  const f=callsFixture(t,{commands:{'/check':{type:'instruction',host:'local',text:'Check status'}}});
+  await f.e.receive({id:'swipe-unknown',chat:'team@g.us',senders:['owner@lid'],text:'@helper @missing status',quotedOwn:true,quotedTarget:chatTarget});
+  await f.msg('team@g.us','/check @helper @missing');
+  assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id,chatTarget.id]);
+  assert.equal(f.sends.filter(s=>s.text.includes('Unknown agent tag: @missing')).length,2);
+});
+test('a failed unknown-tag notice does not prevent a matched delivery',async t=>{
+  const f=callsFixture(t);f.e.wa.send=async()=>{throw Object.assign(new Error('notice unavailable'),{notDelivered:true});};
+  await assert.rejects(f.msg('team@g.us','@helper @unknown status'),/notice unavailable/);
+  assert.equal(f.asks.length,1);assert.equal(Object.values(f.e.state.deliveries)[0].status,'accepted');
 });
 test('a standalone slash name keeps its full handle in the folded list',()=>{
   assert.match(listText({agents:[{host:'local',name:'example/worker',handle:'example/worker',agent:'claude',status:'idle'}]},['local']),/@example\/worker/);

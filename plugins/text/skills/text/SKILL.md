@@ -20,6 +20,12 @@ devdroid's notices in their saved notice chat. A separate notice-only chat is op
 /list shows a monospace agent table with each agent's Claude or Codex harness and
 current state, busiest and most recently active first. Filter by a configured machine,
 claude, codex or a state; --all expands sub-agents and --help explains the filters.
+Codex threads stay callable while unloaded when named or active within `codexAsleepHours`
+(default 24). They show as `asleep`; messaging resumes the exact thread through `/ask`
+and starts a new turn. Older unnamed unloaded threads stay off the roster. Resume failures
+are held with a reason through ordinary delivery handling. An unmatched owner @tag gets
+a short notice in their own chat, or the notice chat for shared conversations; matched
+agents still receive the message. Saved wake words and configured names count as matches.
 Shortened display names have their full @name below the table for routing. A failed
 project group creation needs inspection and group-resolve when its receipt is unknown.
 If the group receipt is already saved, fix rule synchronization and confirm the same
