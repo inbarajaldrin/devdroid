@@ -157,7 +157,7 @@ endings; each collision group uses its shortest distinguishing UUID endings, avo
 on the roster while running, indefinitely when named, or within `agentAsleepHours`
 (default 24) when unnamed and stopped. `codexAsleepHours` remains an alias for both
 harnesses when the neutral key is absent. Stopped agents show as `asleep` and resume
-when messaged. `/list` shows the current name and harness.
+when messaged. `/list` shows the current name and harness. Typed tags use current-roster ownership. `/text` resolves generated names to full UUIDs when routes are saved, before approval or replication; unresolved or ambiguous saves refuse. Those saved routes retain the exact agent when an ending is reused. Native names remain named references.
 
 ## Reviews
 
