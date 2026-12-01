@@ -46,6 +46,19 @@ transfers bytes and all options. Audio/stickers get a separate text message. Bot
 message IDs must receive a server acknowledgement. A partial publication is uncertain.
 
 `--account second` selects `<TEXT_HOME>/accounts/second`; main uses the base directory. With two numbers, `othersAccount` in the agent account's config names the owner's own number. The first time an agent's `send` (or a JSON send with `chooseNumber:true`) goes to a person, the owner is asked which number speaks to them (`agent ID` or `own ID`, or a window at the screen), noting a number that has never talked to them; the message waits and the answer is saved in the rules as `speakers` (`{"person@lid":"ACCOUNT"}`), changed like any rule. `--account`, a chat with a rule on the agent account, the owner's own chats and a reply to a received message are never asked about. The receipt names the sending account.
+With two numbers, the agent account named by the main config's `account` (default
+`main`) posts all devdroid notices, including notices for `othersAccount`'s own rules,
+timers, held failures, drafts and proposals. Each account keeps its own rules and
+held work. The engines use signed requests over their local sockets; the posting
+engine records which account owns each notice and routes authenticated owner
+swipe-replies there; controls naming an exact draft, failure or proposal ID follow
+the same route. Renewal, send, revise, discard and proposal decisions apply
+once on that account; system confirmations use the agent's number too. Notice text,
+attachments and approval choices are preserved. If the agent engine is unavailable,
+the notice stays durable and retries with its original message ID. It never falls
+back to the owner's number. Both account engines must run on the same machine for
+this route. On-screen approval and one-number sending keep their existing paths.
+
 The installed account copy selects itself without nesting accounts twice. `--via HOST`
 uses the same JSON entrance over SSH. Normally an agent calls its local owning engine;
 `linkedVia` delegates only the WhatsApp transport. `index`, `find`, `resolve`, `members`
