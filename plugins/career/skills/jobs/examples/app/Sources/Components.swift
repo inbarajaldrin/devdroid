@@ -177,6 +177,7 @@ struct PayChip: View {
                 .padding(.vertical, 2)
                 .background(Color(.tertiarySystemFill), in: Capsule())
                 .accessibilityLabel(pay.spoken)
+                .help("Conversions use the workspace's pay settings.")
                 .accessibilityIdentifier("row.pay")
         }
     }
