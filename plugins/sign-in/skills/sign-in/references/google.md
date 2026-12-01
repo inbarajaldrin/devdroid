@@ -189,8 +189,7 @@ No searched Google changelog/release note established when this particular UI ga
 began. An older production project's blank fields may reflect earlier validation
 or preserved state; that is an inference, not proof of a particular rollout or an
 exemption today. Personal-use verification exceptions do not by themselves prove
-an External project's Publish button should work without URLs. The friend's route
-is unknown.
+an External project's Publish button should work without URLs.
 
 # Saved rulings and changes
 

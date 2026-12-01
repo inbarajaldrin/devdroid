@@ -330,7 +330,7 @@
         "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page\u2019s field errors."
       }
     ],
-    "observed": "Console transcript 0f1b4f77 Branding snapshot around L47383; email chip typing/Enter observed in the live test"
+    "observed": "Branding uses the declared named fields; email entries are committed with typing followed by Enter."
   },
   "domain": {
     "origin": "https://search.google.com",

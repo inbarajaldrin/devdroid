@@ -1,5 +1,5 @@
 {
-  "source": {"session": "0f1b4f77-4dd3-4bd8-aef4-6e4e48724381", "lines": {"project": [45306,45314], "overview": [46107,46114], "app": [46145,46195], "audience": [46202,46217], "contact": [46217,46232], "finish": [46275,46535], "client": [46676,46682], "production": [47983,47995]}},
+  "source": "Google Cloud Console setup controls and transitions",
   "agreementLinkFixture": "The transcript recorded the checkbox text; this page-provided reading destination is synthetic.",
   "wizard": [
     {"id":"overview","path":"/auth/overview","controls":[{"ref":10,"role":"link","tag":"a","text":"Get started","visible":true,"to":"/auth/overview/create"}]},

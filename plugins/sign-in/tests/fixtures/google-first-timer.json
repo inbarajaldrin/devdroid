@@ -1,6 +1,6 @@
 {
   "branding": {
-    "source": "Recorded Console transcript 0f1b4f77, Branding snapshot around L47383",
+    "source": "Google Cloud Console Branding fields",
     "path": "/auth/branding",
     "fields": ["App name", "User support email", "Application home page", "Application privacy policy link", "Application terms of service link", "Authorized domain 1", "Email addresses"]
   },

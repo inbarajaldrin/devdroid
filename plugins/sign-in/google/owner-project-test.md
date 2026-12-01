@@ -1,9 +1,8 @@
 # Owner-present throwaway project proof
 
-Prepared steps only. The owner must be present, the real-login hold must have
-been lifted by devdroid, and another worker must have installed the runtime.
-Do not run `sign-in setup`. Use a fresh local login and scratch accounts file;
-these steps neither modify `google-personal` nor borrow its credentials.
+The person must be present and the sign-in runtime must be installed.
+Use a fresh local login and a separate accounts file; do not reuse existing
+login profiles or API credentials. Do not run setup as part of this procedure.
 The agent drives Cloud setup and asks in one native approval window before each
 click, with editable values in that window. The owner alone signs in, accepts
 Google Terms of Service (a legal agreement in their name), and approves Google’s
