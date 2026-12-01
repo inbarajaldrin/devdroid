@@ -168,6 +168,22 @@ test('unreadable history includes the complete sent body after restart',async t=
   await restarted.receive(f.message({quotedId:sent.id,quotedOwn:true,quotedText:'short bubble',text:'follow up'}));
   assert.ok(f.asks.at(-1)[1].includes(body));assert.doesNotMatch(f.asks.at(-1)[1],/before your context was compacted/);
 });
+
+test('review: header none preserves the exact body in both quote probe and fallback',async t=>{
+  const f=fixture(t,{answerMode:'answer'}),body='*Do not deploy*\n\nUse staging.';let probe;
+  const sent=await f.engine.request({cmd:'send',chat:f.config.ownerChat,confirmed:true,target,header:'none',message:body});
+  f.ask.inspect=async(_target,p)=>{if(p)probe=p;return {quoteInContext:null};};
+  await f.receive({chat:f.config.ownerChat,senders:['owner@lid'],quotedId:sent.id,quotedOwn:true,quotedText:body,text:'follow up'});
+  assert.equal(probe.text,body);
+  assert.ok(f.asks.at(-1)[1].includes(body));
+  assert.equal(f.engine.state.sent[sent.id].body,body);
+});
+
+test('review: ordinary input does not inspect quote history',async t=>{
+  const f=fixture(t,{answerMode:'answer'});let inspected=0;
+  f.ask.inspect=async()=>{inspected++;return {};};
+  await f.receive();assert.equal(inspected,0);
+});
 test('owner aliases and plain-message return targets stay exact',async t=>{
   const f=fixture(t,{chat:'friend@s.whatsapp.net',answerMode:'answer'});
   const incoming=await f.receive({chat:'friend@lid',chatAliases:['friend@lid','friend@s.whatsapp.net'],text:'@ai hi'});assert.ok(incoming.deliveryId);

@@ -4,7 +4,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly, headerOK } = require('./rules.cjs');
 const { insist, Refusal } = require('./errors.cjs');
 const { read, write } = require('./store.cjs');
-const { quotedStub, quotedBlock, quoteText } = require('./quoted.cjs');
+const { quotedStub, quotedBlock, quoteBody } = require('./quoted.cjs');
 const { createExternalQueue } = require('./external-queue.cjs');
 const { Pool } = require('./pool.cjs');
 const { Relay } = require('./relay.cjs');
@@ -560,7 +560,7 @@ class Engine {
         insist(String(req.message || '').trim() || req.media, 'MESSAGE_REQUIRED', 'A message needs text or an attachment');
         const confirmWords=this.confirmWords(chat,req.message,req.header);
         if(!personal && (permission!=='allow' || confirmWords))return this.hold({chat,target,style,replyTo:req.replyTo,rule,own:false,header:req.header,confirmWords},req.message,req.media);
-        return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined, chat, req.header), req.replyTo, req.media, target, { kind: 'explicit-send' });
+        return this.post(chat, this.format(req.message, style, target, req.name, chat === this.config.ownerChat ? this.chatOf(target) : undefined, chat, req.header), req.replyTo, req.media, target, { kind: 'explicit-send', body:req.message });
       }
       default: insist(false, 'UNKNOWN_COMMAND', 'Unknown engine command ' + req.cmd);
     }
@@ -584,6 +584,7 @@ class Engine {
     return stamp(target, name || identity(target), text, this.config, about);
   }
   async post(chat, text, replyTo, media, target, authorization, messageId, approvalId, recovery = false, diagnostic = false, noticeOwner, originalTiming) {
+    const body=authorization?.body ?? text;
     insist(this.ownerSpace(chat) || authorization, 'CONFIRM_REQUIRED', 'No confirmed authority to send to this chat');
     // System notices use the agent's number; ordinary authorized chat messages keep their chosen sender.
     const wiring = (!authorization || authorization.kind==='owner-only-chat') && this.ownerSpace(chat) ? this.accountWiring() : null;
@@ -611,7 +612,7 @@ class Engine {
     const operationFile = path.join(path.dirname(this.stateFile),'outbox',id+'.json');
     fs.mkdirSync(path.dirname(operationFile),{recursive:true,mode:0o700});
     write(operationFile,operation);
-    this.state.sent[id] = { id, chat, text: wireText, sourceText:text, target, deliveryId:authorization?.deliveryId, writtenAt,delayReason,sendAttemptAt:this.now(), ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, noticeOwner, noticeSender, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
+    this.state.sent[id] = { id, chat, text: wireText, sourceText:text, body, bodyComplete:true, target, deliveryId:authorization?.deliveryId, writtenAt,delayReason,sendAttemptAt:this.now(), ts: this.now(), status: 'sending', kind: media?.kind || 'text', file: media?.source || media?.name, approvalId, operationFile, diagnostic, noticeOwner, noticeSender, inputKey:operation.inputKey, failureId:context?.id || this.state.sent[id]?.failureId };
     if (['audio','sticker'].includes(media?.kind)) this.state.sent[id+'A'] = { ...this.state.sent[id], id: id+'A' };
     this.save();
     try {
@@ -1009,7 +1010,7 @@ class Engine {
       insist(digest(this.rules().rules.find(r => r.chat === draft.chat)) === digest(draft.rule), 'RULE_CHANGED', 'Rule changed since this draft was prepared');
       draft.status = 'sending'; this.save();
       const media = draft.mediaRef ? read(draft.mediaRef, null) : null;
-      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target, undefined, undefined, draft.chat, draft.header), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: approvalId, itemId:draft.id });
+      const result = await this.post(draft.chat, this.format(draft.message, draft.style, draft.target, undefined, undefined, draft.chat, draft.header), draft.replyTo, media, draft.target, { kind: 'draft-release', approvalId: approvalId, itemId:draft.id, deliveryId:draft.deliveryId, body:draft.message });
       if (draft.confirmWords) this.state.approvedWords[digest(draft.message.trim())] = this.now();
       draft.status = 'sent'; if (draft.deliveryId) this.state.deliveries[draft.deliveryId].responseReceipt = result;
       if (draft.mediaRef) fs.rmSync(draft.mediaRef, { force: true }); this.save(); return result;
@@ -1195,7 +1196,7 @@ class Engine {
     if (action !== 'sendMessage') return this.wa.act(action, args);
     // A message sent this way carries an engine ID, so its echo is never taken as input.
     const id = await this.messageId(), chat = args[0];
-    this.state.sent[id] = { id, chat, text: String(text || ''), ts: this.now(), status: 'sending', kind: 'action' }; this.save();
+    this.state.sent[id] = { id, chat, text: String(text || ''), body:String(text || ''), bodyComplete:true, ts: this.now(), status: 'sending', kind: 'action' }; this.save();
     try { const result = await this.wa.act(action, [chat, args[1], { ...(args[2] || {}), messageId: id }]); this.state.sent[id].status = 'sent'; this.save(); return result; }
     catch (e) { this.state.sent[id].status = 'failed'; this.save(); throw e; }
   }
@@ -1495,10 +1496,9 @@ class Engine {
       let info = {};
       d.target = await this.currentAgent(d.target, info);
       const hit = sent?.chat === m.chat ? sent : null;
-      let body = quoteText({hit, quotedText:m.quotedText});
-      if(body.startsWith(this.config.aiPrefix))body=body.slice(this.config.aiPrefix.length);
-      const probe = hit ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), ...(body?{text:body}:{})} : undefined;
-      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe)); } catch { /* Unreadable history needs the full quote. */ }
+      const body = quoteBody({hit, quotedText:m.quotedText});
+      const probe = hit && body.complete && sameTarget(hit.target,d.target) ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), text:body.text} : undefined;
+      if (probe && this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe)); } catch { /* Unreadable history needs the full quote. */ }
       d.target = await this.currentAgent(d.target, info);
       const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
         inContext: hit ? info.quoteInContext : false });
@@ -1557,7 +1557,6 @@ class Engine {
       if (found) return {...target,kind:target.kind==='home'?'home':'live',id:found.sessionId,name:found.name};
     } catch { /* Inspection can still supply a current name when a machine's roster is unavailable. */ }
     if(unresolved)throw Object.assign(new Refusal('AGENT_UNRESOLVED',reason || 'No unique agent matches the standing name; this message stays held'),{notDelivered:true});
-    if (!info && this.ask.inspect) try { info=await this.pool.run(()=>this.ask.inspect(target)); } catch { /* Keep the saved return address. */ }
     const name=info?.name || info?.cwd?.replace(/\/+$/, '').split('/').pop() || target.name;
     return name ? {...target,name:agents.handleOf(name)} : target;
   }
@@ -1572,7 +1571,7 @@ class Engine {
   }
   // The owner's /rename changes the addressed agent's own name, keeping its id.
   async rename(m, decision) {
-    const say = (text, target, name) => this.post(m.chat, target && decision.style === 'stamped' ? this.format(text, 'stamped', target, name, undefined, m.chat) : this.config.aiPrefix + text, m.id, null, target || null, { kind: 'owner-request' });
+    const say = (text, target, name) => this.post(m.chat, target && decision.style === 'stamped' ? this.format(text, 'stamped', target, name, undefined, m.chat) : this.config.aiPrefix + text, m.id, null, target || null, { kind: 'owner-request', body:text });
     const { target, name } = decision;
     // With two numbers in one chat both engines read /rename; one without this chat's rule leaves it to the one that holds it.
     if (!target && !decision.rule && m.chat !== this.config.ownerChat) return { ok: true, ignored: 'rename-not-held' };
@@ -1633,13 +1632,13 @@ class Engine {
     this.save();
     if(d.mode==='listen'){
       insist(d.replyRequested,'CONTEXT_ONLY','Wait for the owner to request a private answer');
-      const result=await this.post(this.noticeChat(d.chat),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target);d.responseReceipt=result;this.save();return result;
+      const result=await this.post(this.noticeChat(d.chat),this.config.aiPrefix+'Private answer from '+this.label(d.chat)+':\n'+message,null,media,d.target,{kind:'owner-only-chat',body:message,deliveryId:d.id});d.responseReceipt=result;this.save();return result;
     }
     if (d.revisingDraftId) return this.request({ cmd: 'draft-revise', draftId: d.revisingDraftId, message, media });
     const confirmWords = this.confirmWords(d.chat, message, header);
     if (d.chat!==this.config.ownerChat && (d.mode==='draft' || d.rule?.answerMode==='draft' || confirmWords)) return this.hold({ ...d, deliveryId: d.id, header, confirmWords }, message, media);
     const result = await this.post(d.chat, formatted, d.replyTo, media, d.target,
-      { kind: d.own ? 'owner-request' : 'confirmed-answer-rule', revision: digest(d.rule), deliveryId:d.id });
+      { kind: d.own ? 'owner-request' : 'confirmed-answer-rule', revision: digest(d.rule), deliveryId:d.id, body:message });
     d.responseReceipt = result; this.save(); return result;
   }
   async retry() {

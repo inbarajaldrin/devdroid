@@ -1,15 +1,7 @@
-// Drop the routing frame an agent message carries: the `name` header, an optional _title_ line,
-// and the trailing _uuid_ line.
-function stripFrame(text) {
-  const lines = String(text || '').split('\n');
-  if (lines[0] && /^\[[^\]\n]{1,40}\]$/.test(lines[0].trim())) lines.shift();
-  if (lines[0] && /^[`*][^`*\n]{1,80}[`*]\s*$/.test(lines[0].trim())) {
-    lines.shift();
-    if (lines[0] && /^_[^_\n]{1,80}_\s*$/.test(lines[0].trim())) lines.shift();
-  }
-  while (lines.length && (!lines[lines.length - 1].trim()
-    || /^[_`]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[_`]?\s*$/i.test(lines[lines.length - 1].trim()))) lines.pop();
-  return lines.join('\n').trim();
+// Strip only a transport frame verified against the sent record's agent and exact return id.
+function stripFrame(text, target) {
+  const body=String(text || '');
+  return verifiedFrame(body,{target}) ?? body;
 }
 
 const KIND = { imageMessage: 'image', videoMessage: 'video', documentMessage: 'file', stickerMessage: 'sticker',
@@ -27,22 +19,38 @@ function quotedStub(key, text, kind) {
 
 // Omit the entire quote only when the receiving agent's current history proves it is visible.
 // Otherwise include the complete body; unknown history has the same safe full-text fallback.
-function quoteText({ hit, quotedText, fromAgent }) {
-  if (!hit && !fromAgent) return String(quotedText || '');
-  const original = hit?.sourceText || hit?.text;
-  const saved = stripFrame(original);
-  const quoted = stripFrame(quotedText);
-  // A complete saved body excludes transport timing frames. A capped record can be recovered from the reply bubble.
-  return original && original.length !== 20000 ? saved : quoted.length > saved.length ? quoted : saved;
+function verifiedFrame(text, hit) {
+  const id=hit?.target?.id, agent=hit?.target?.agent;
+  if(!id || !['claude','codex'].includes(agent))return null;
+  const kind=agent==='claude'?'Claude':'Codex';
+  const head=new RegExp('^(?:\\[[^\\n]+\\]\\n)?`'+kind+'(?: · [^`\\n]+)?`\\n\\n').exec(text);
+  const tail='\n\n_'+id+'_';
+  return head && text.endsWith(tail) ? text.slice(head[0].length,-tail.length) : null;
+}
+function quoteBody({ hit, quotedText }) {
+  if(hit?.bodyComplete===true && typeof hit.body==='string')return {text:hit.body,complete:true};
+  const original=hit?.sourceText ?? hit?.text, quoted=String(quotedText || '');
+  if(typeof original!=='string')return {text:quoted,complete:false};
+  const saved=verifiedFrame(original,hit) ?? original;
+  if(original.length!==20000)return {text:saved,complete:true};
+  // A capped record proves no complete body. Only a matching, closed transport frame can recover it.
+  const recovered=verifiedFrame(quoted,hit);
+  if(recovered!==null && quoted.startsWith(original))return {text:recovered,complete:true};
+  return {text:quoted.length>original.length?quoted:original,complete:false};
+}
+function quoteText(options) {
+  return quoteBody(options).text;
 }
 function quotedBlock({ hit, quotedType, quotedText, fromAgent, inContext }) {
-  if (!hit && !quotedType && !quotedText || inContext === true) return '';
-  const full = quoteText({ hit, quotedText, fromAgent });
+  const body=quoteBody({hit,quotedText});
+  if (!hit && !quotedType && !quotedText || inContext === true && body.complete) return '';
+  const full = body.text;
   const kind = hit ? String(hit.kind || 'message').toLowerCase().replace('text', 'message') : (KIND[quotedType] || 'message');
   const when = hit?.ts ? ` sent ${require('./timing.cjs').time(hit.ts)}` : '';
   const file = hit?.file ? ` (file: ${hit.file})` : '';
   const head = `[Replying to ${hit || fromAgent ? 'your' : 'a'} ${kind}${when}${file}${full ? ':' : ''}]`;
-  return full ? `${head}\n${full}\n[end of quoted message]` : head;
+  const incomplete=hit && !body.complete?'\n[The complete quoted message is unavailable; ask for its full text before relying on this quote.]':'';
+  return full ? `${head}\n${full}\n[end of quoted message]${incomplete}` : head;
 }
 
-module.exports = { stripFrame, quoteText, quotedBlock, quotedStub };
+module.exports = { stripFrame, quoteText, quoteBody, quotedBlock, quotedStub };
