@@ -192,7 +192,7 @@ class LeavingTests(unittest.TestCase):
         with patch.object(move, "running", side_effect=lambda sid, host=None: next(states)), \
              patch.object(move, "viewers", side_effect=lambda sid, host=None: next(attached)), \
              patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
-            result = move.wait_left("abcdefgh-1111", limit, host="inspiron", tell=told.append)
+            result = move.wait_left("abcdefgh-1111", limit, host="remote-host", tell=told.append)
         return result, told
 
     def test_waits_while_attached_or_busy_and_tells_the_owner_once(self):
@@ -201,7 +201,7 @@ class LeavingTests(unittest.TestCase):
         self.assertEqual(result, shell)
         self.assertEqual(len(told), 1)
         self.assertIn("/exit", told[0])
-        self.assertIn("on inspiron", told[0])
+        self.assertIn("on remote-host", told[0])
 
     def test_one_left_reading_is_not_enough(self):
         idle, busy = {"status": "idle", "kind": "bg"}, {"status": "busy", "kind": "bg"}
@@ -219,7 +219,7 @@ class LeavingTests(unittest.TestCase):
     def test_a_dropped_connection_is_retried_not_fatal(self):
         from unittest.mock import patch
         idle = {"status": "idle", "kind": "bg"}
-        calls = iter([move.Refused("ssh inspiron failed (255): timed out"), idle, idle])
+        calls = iter([move.Refused("ssh remote-host failed (255): timed out"), idle, idle])
         def flaky(sid, host=None):
             value = next(calls)
             if isinstance(value, Exception):
@@ -228,7 +228,7 @@ class LeavingTests(unittest.TestCase):
         clock = iter(range(0, 10 ** 6, 3))
         with patch.object(move, "running", side_effect=flaky), patch.object(move, "viewers", return_value=0), \
              patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
-            self.assertEqual(move.wait_left("abcdefgh-1111", 3600, host="inspiron"), idle)
+            self.assertEqual(move.wait_left("abcdefgh-1111", 3600, host="remote-host"), idle)
 
     def test_stop_here_accepts_a_session_with_background_commands(self):
         from unittest.mock import patch
@@ -244,22 +244,22 @@ class LeavingTests(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d:
             script = Path(d) / ".devdroid/text/runtime/scripts/text.cjs"; script.parent.mkdir(parents=True); script.write_text("")
-            (Path(d) / ".devdroid/text/config.json").write_text(json.dumps({"host": "mac"}))
+            (Path(d) / ".devdroid/text/config.json").write_text(json.dumps({"host": "home-host"}))
             env = {k: v for k, v in os.environ.items() if k != "MOVE_SESSION_QUIET"}
             env["TEXT_TARGET"] = '{"kind":"live","id":"the-caller"}'
             with patch.object(move.Path, "home", return_value=Path(d)), patch.dict(os.environ, env, clear=True), \
                  patch.object(move.subprocess, "run") as run:
                 run.return_value.returncode = 0
                 move.NOTICE_FOR.clear()
-                move.notice_for("0f1b4f77-aaaa", host="inspiron", name="devdroid skills marketplace")
+                move.notice_for("22222222-aaaa", host="remote-host", name="Example session")
                 self.assertTrue(move.notify("waiting"))
                 argv, kwargs = run.call_args[0][0], run.call_args[1]
-                self.assertEqual(argv[-8:], ["--uuid", "0f1b4f77-aaaa", "--agent", "claude", "--target-host", "inspiron",
-                                             "--as", "devdroid skills marketplace"])
+                self.assertEqual(argv[-8:], ["--uuid", "22222222-aaaa", "--agent", "claude", "--target-host", "remote-host",
+                                             "--as", "Example session"])
                 self.assertNotIn("TEXT_TARGET", kwargs["env"])   # the caller's identity never leaks in
-                move.notice_for("0f1b4f77-aaaa")                 # home again: this machine, same name
+                move.notice_for("22222222-aaaa")                 # home again: this machine, same name
                 move.notify("home")
-                self.assertEqual(run.call_args[0][0][-3:], ["mac", "--as", "devdroid skills marketplace"])
+                self.assertEqual(run.call_args[0][0][-3:], ["home-host", "--as", "Example session"])
             move.NOTICE_FOR.clear()
 
     def test_notice_is_skipped_when_quiet(self):
@@ -280,12 +280,12 @@ class NameTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_registry_name_wins_and_travels_as_an_agent_name_record(self):
-        (move.CLAUDE_DIR / "sessions/1.json").write_text(json.dumps({"sessionId": "s1", "name": "devdroid-56", "updatedAt": 5}))
-        (move.CLAUDE_DIR / "sessions/2.json").write_text(json.dumps({"sessionId": "s1", "name": "devdroid-old", "updatedAt": 1}))
-        records = [rec(1), {"type": "agent-name", "agentName": "devdroid skills marketplace", "sessionId": "s1"}]
+        (move.CLAUDE_DIR / "sessions/1.json").write_text(json.dumps({"sessionId": "s1", "name": "sample-session-2", "updatedAt": 5}))
+        (move.CLAUDE_DIR / "sessions/2.json").write_text(json.dumps({"sessionId": "s1", "name": "sample-session-1", "updatedAt": 1}))
+        records = [rec(1), {"type": "agent-name", "agentName": "Example session", "sessionId": "s1"}]
         name, out = move.carry_name(records, "s1")
-        self.assertEqual(name, "devdroid-56")
-        self.assertEqual(out[-1], {"type": "agent-name", "agentName": "devdroid-56", "sessionId": "s1"})
+        self.assertEqual(name, "sample-session-2")
+        self.assertEqual(out[-1], {"type": "agent-name", "agentName": "sample-session-2", "sessionId": "s1"})
         self.assertEqual(len(records), 2)  # input untouched
 
     def test_transcript_name_is_kept_without_a_duplicate_record(self):
@@ -331,13 +331,13 @@ class BackgroundSessionTests(unittest.TestCase):
 
 
 class JobStateTests(unittest.TestCase):
-    record = {"id": "e0d9abb3-x", "local_transcript": "/Users/me/.claude/projects/-Users-me-p/e0d9abb3-x.jsonl",
-              "remote_transcript": "/home/r/.claude/projects/-home-r-moved/e0d9abb3-x.jsonl",
+    record = {"id": "11111111-x", "local_transcript": "/Users/me/.claude/projects/-Users-me-p/11111111-x.jsonl",
+              "remote_transcript": "/home/r/.claude/projects/-home-r-moved/11111111-x.jsonl",
               "local_cwd": "/Users/me/p", "remote_cwd": "/home/r/moved", "remote_home": "/home/r"}
 
     def test_paths_remap_out_and_back_losslessly(self):
         from unittest.mock import patch
-        state = {"cwd": "/Users/me/p", "linkScanPath": self.record["local_transcript"], "name": "robosort",
+        state = {"cwd": "/Users/me/p", "linkScanPath": self.record["local_transcript"], "name": "sample-project",
                  "providerEnv": {"PATH": "/Users/me/.local/bin:/usr/bin"}, "tokens": 3, "respawnFlags": ["--cwd", "/Users/me/p/sub"]}
         with patch.object(move.Path, "home", return_value=Path("/Users/me")):
             out = move.remap_paths(state, move.job_mapping(self.record))
@@ -345,7 +345,7 @@ class JobStateTests(unittest.TestCase):
             self.assertEqual(out["linkScanPath"], self.record["remote_transcript"])
             self.assertEqual(out["providerEnv"]["PATH"], "/home/r/.local/bin:/usr/bin")
             self.assertEqual(out["respawnFlags"], ["--cwd", "/home/r/moved/sub"])
-            self.assertEqual(out["name"], "robosort")
+            self.assertEqual(out["name"], "sample-project")
             self.assertEqual(move.remap_paths(out, move.job_mapping(self.record, outbound=False)), state)
 
     def test_name_comes_from_the_job_state_when_the_registry_is_gone(self):
@@ -353,9 +353,9 @@ class JobStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             saved, move.CLAUDE_DIR = move.CLAUDE_DIR, Path(d)
             try:
-                (Path(d) / "sessions").mkdir(); (Path(d) / "jobs/e0d9abb3").mkdir(parents=True)
-                (Path(d) / "jobs/e0d9abb3/state.json").write_text(json.dumps({"name": "robosort", "nameSource": "user"}))
-                self.assertEqual(move.session_name("e0d9abb3-x", [{"type": "agent-name", "agentName": "other"}]), "robosort")
+                (Path(d) / "sessions").mkdir(); (Path(d) / "jobs/11111111").mkdir(parents=True)
+                (Path(d) / "jobs/11111111/state.json").write_text(json.dumps({"name": "sample-project", "nameSource": "user"}))
+                self.assertEqual(move.session_name("11111111-x", [{"type": "agent-name", "agentName": "other"}]), "sample-project")
             finally:
                 move.CLAUDE_DIR = saved
 
@@ -402,62 +402,62 @@ class FreshSessionTests(unittest.TestCase):
 class CmuxTests(unittest.TestCase):
     """cmux on this machine: where a session is shown, and where it lands. A stand-in replaces cmux."""
 
-    LAYOUT = [{"ref": "workspace:2", "title": "agentos", "host": None, "connected": False,
+    LAYOUT = [{"ref": "workspace:2", "title": "sample-workspace", "host": None, "connected": False,
                "tabs": [{"ref": "surface:6", "tty": "ttys004"}, {"ref": "surface:29", "tty": "ttys000"}]},
-              {"ref": "workspace:7", "title": "inspiron", "host": "inspiron", "connected": True,
+              {"ref": "workspace:7", "title": "remote-host", "host": "remote-host", "connected": True,
                "tabs": [{"ref": "surface:15", "tty": None}]}]
 
     def test_place_is_the_tab_whose_terminal_shows_the_session(self):
         from unittest.mock import patch
         with patch.object(move, "cmux_bin", return_value="/x/cmux"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "local_ttys", return_value={"ttys000"}):
-            self.assertEqual(move.cmux_place("0f1b4f77-x"),
-                             {"workspace": "agentos", "workspace_ref": "workspace:2", "tab": "surface:29", "tty": "ttys000"})
+            self.assertEqual(move.cmux_place("22222222-x"),
+                             {"workspace": "sample-workspace", "workspace_ref": "workspace:2", "tab": "surface:29", "tty": "ttys000"})
         with patch.object(move, "cmux_bin", return_value=None):
-            self.assertIsNone(move.cmux_place("0f1b4f77-x"))
+            self.assertIsNone(move.cmux_place("22222222-x"))
 
     def test_a_new_tab_is_found_by_comparison_then_typed_into(self):
         from unittest.mock import patch
         tabs = iter([["surface:15"], ["surface:15"], ["surface:15", "surface:31"]])
         calls = []
         with patch.object(move, "cmux_tabs", side_effect=lambda ws: next(tabs)), \
-             patch.object(move, "cmux", side_effect=lambda *a, **k: calls.append(a) or "aldrin@host:~$ "), \
+             patch.object(move, "cmux", side_effect=lambda *a, **k: calls.append(a) or "user@host:~$ "), \
              patch.object(move.time, "sleep"):
-            self.assertEqual(move.cmux_new_tab("workspace:7", "claude attach 0f1b4f77"), "surface:31")
+            self.assertEqual(move.cmux_new_tab("workspace:7", "claude attach 22222222"), "surface:31")
         self.assertEqual(calls[0], ("new-surface", "--workspace", "workspace:7", "--focus", "false"))
-        self.assertIn(("send", "--surface", "surface:31", "claude attach 0f1b4f77"), calls)
+        self.assertIn(("send", "--surface", "surface:31", "claude attach 22222222"), calls)
         self.assertEqual(calls[-1], ("send-key", "--surface", "surface:31", "enter"))
 
     def test_home_lands_in_the_workspace_it_left_else_a_new_one_named_after_it(self):
         from unittest.mock import patch
-        record = {"id": "0f1b4f77-x", "name": "devdroid skills marketplace", "local_cwd": "/Users/me/devdroid",
-                  "claude_args": [], "cmux": {"workspace": "agentos"}}
+        record = {"id": "22222222-x", "name": "Example session", "local_cwd": "/Users/me/devdroid",
+                  "claude_args": [], "cmux": {"workspace": "sample-workspace"}}
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux_new_tab", return_value="surface:40") as tab:
-            self.assertEqual(move.land_in_cmux_here(record), "cmux tab surface:40 in workspace agentos")
-            tab.assert_called_once_with("workspace:2", "claude attach 0f1b4f77")
-        gone = dict(record, cmux={"workspace": "inspiron"})  # a remote workspace is never a home landing
+            self.assertEqual(move.land_in_cmux_here(record), "cmux tab surface:40 in workspace sample-workspace")
+            tab.assert_called_once_with("workspace:2", "claude attach 22222222")
+        gone = dict(record, cmux={"workspace": "remote-host"})  # a remote workspace is never a home landing
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux", return_value="OK workspace:12") as cmux:
-            self.assertEqual(move.land_in_cmux_here(gone), "cmux workspace inspiron (workspace:12)")
-        closed = dict(record, cmux={"workspace": "agentos-closed"})  # the workspace it left is gone: same title
+            self.assertEqual(move.land_in_cmux_here(gone), "cmux workspace remote-host (workspace:12)")
+        closed = dict(record, cmux={"workspace": "sample-workspace-closed"})  # the workspace it left is gone: same title
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux", return_value="OK workspace:13") as cmux:
-            self.assertEqual(move.land_in_cmux_here(closed), "cmux workspace agentos-closed (workspace:13)")
-            self.assertEqual(cmux.call_args[0], ("new-workspace", "--name", "agentos-closed", "--cwd",
-                                                 "/Users/me/devdroid", "--command", "claude attach 0f1b4f77", "--focus", "false"))
+            self.assertEqual(move.land_in_cmux_here(closed), "cmux workspace sample-workspace-closed (workspace:13)")
+            self.assertEqual(cmux.call_args[0], ("new-workspace", "--name", "sample-workspace-closed", "--cwd",
+                                                 "/Users/me/devdroid", "--command", "claude attach 22222222", "--focus", "false"))
         nowhere = dict(record, cmux=None)  # never shown in cmux: a workspace named after the session
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux", return_value="OK workspace:14") as cmux:
-            self.assertEqual(move.land_in_cmux_here(nowhere), "cmux workspace devdroid skills marketplace (workspace:14)")
+            self.assertEqual(move.land_in_cmux_here(nowhere), "cmux workspace Example session (workspace:14)")
 
     def test_away_tab_goes_in_the_hosts_ssh_workspace(self):
         from unittest.mock import patch
-        record = {"id": "0f1b4f77-x", "host": "inspiron"}
+        record = {"id": "22222222-x", "host": "remote-host"}
         with patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux_new_tab", return_value="surface:41") as tab:
-            self.assertEqual(move.land_in_cmux_there(record), "cmux tab surface:41 in workspace inspiron")
-            tab.assert_called_once_with("workspace:7", "claude attach 0f1b4f77")
+            self.assertEqual(move.land_in_cmux_there(record), "cmux tab surface:41 in workspace remote-host")
+            tab.assert_called_once_with("workspace:7", "claude attach 22222222")
         self.assertEqual(record["cmux_remote_tab"], "surface:41")
 
     def test_a_tab_is_closed_only_when_just_a_shell_is_left(self):
@@ -504,9 +504,9 @@ class ModelTests(unittest.TestCase):
 
     def test_a_start_names_permission_model_and_name(self):
         record = {"claude_args": ["--dangerously-skip-permissions"], "model": "claude-opus-5-5",
-                  "name": "devdroid skills marketplace"}
+                  "name": "Example session"}
         self.assertEqual(move.start_flags(record), ["--dangerously-skip-permissions", "--model", "claude-opus-5-5",
-                                                    "--name", "devdroid skills marketplace"])
+                                                    "--name", "Example session"])
         self.assertEqual(move.start_flags({"claude_args": []}, [self.answer("claude-sonnet-5-5")]),
                          ["--model", "claude-sonnet-5-5"])
 
@@ -517,24 +517,24 @@ class ModelTests(unittest.TestCase):
             saved_dir, saved_ledger = move.CLAUDE_DIR, move.LEDGER
             move.CLAUDE_DIR, move.LEDGER = Path(d) / ".claude", Path(d) / "ledger"
             try:
-                state = move.CLAUDE_DIR / "jobs/0f1b4f77/state.json"; state.parent.mkdir(parents=True)
+                state = move.CLAUDE_DIR / "jobs/22222222/state.json"; state.parent.mkdir(parents=True)
                 state.write_text('{"respawnFlags": ["--model", "opus"]}')
                 (state.parent / "tmp").mkdir()
                 transcript = Path(d) / "t.jsonl"; transcript.write_text('{"type":"user","uuid":"u","cwd":"/w"}\n')
-                record = {"id": "0f1b4f77-x", "local_cwd": d, "claude_args": ["--dangerously-skip-permissions"],
-                          "model": "claude-opus-5-5", "name": "devdroid skills marketplace",
+                record = {"id": "22222222-x", "local_cwd": d, "claude_args": ["--dangerously-skip-permissions"],
+                          "model": "claude-opus-5-5", "name": "Example session",
                           "local_transcript": str(transcript)}
                 opened = iter([None, {"pid": 1, "status": "idle", "kind": "bg"}])
                 with patch.object(move, "running", side_effect=lambda sid: next(opened)), \
                      patch.object(move.subprocess, "run") as run:
-                    run.return_value.stdout = "backgrounded · 0f1b4f77 (idle)"; run.return_value.stderr = ""
+                    run.return_value.stdout = "backgrounded · 22222222 (idle)"; run.return_value.stderr = ""
                     move.start_here(record)
-                self.assertEqual(run.call_args[0][0], ["claude", "--bg", "--resume", "0f1b4f77-x",
+                self.assertEqual(run.call_args[0][0], ["claude", "--bg", "--resume", "22222222-x",
                                                        "--dangerously-skip-permissions", "--model", "claude-opus-5-5",
-                                                       "--name", "devdroid skills marketplace"])
+                                                       "--name", "Example session"])
                 self.assertFalse(state.exists())                      # set aside, so the flags start no copy
                 self.assertTrue((state.parent / "tmp").is_dir())      # the job's files stay
-                kept = list((move.LEDGER / "0f1b4f77-x").glob("job-state-*.json"))
+                kept = list((move.LEDGER / "22222222-x").glob("job-state-*.json"))
                 self.assertEqual(len(kept), 1)                        # never deleted
                 self.assertIn("opus", kept[0].read_text())
             finally:
@@ -547,10 +547,10 @@ class ChatRouteTests(unittest.TestCase):
 
     def bundle(self):
         return {"version": 1, "rules": [
-            {"chat": "a@g.us", "label": "devdroid", "target": {"kind": "live", "id": "0f1b4f77-x", "host": "inspiron"}},
-            {"chat": "b@g.us", "label": "AgentOS test", "target": {"kind": "live", "id": "0f1b4f77-x", "host": "mac"}},
-            {"chat": "c@g.us", "label": "pose6d", "target": {"kind": "live", "id": "8d65759c-y", "host": "mac"}},
-            {"chat": "d@g.us", "label": "Amma", "target": {"kind": "home", "homeKey": "0f1b4f77-x", "host": "mac"}}]}
+            {"chat": "a@g.us", "label": "Example group", "target": {"kind": "live", "id": "22222222-x", "host": "remote-host"}},
+            {"chat": "b@g.us", "label": "Example project", "target": {"kind": "live", "id": "22222222-x", "host": "home-host"}},
+            {"chat": "c@g.us", "label": "example-project", "target": {"kind": "live", "id": "33333333-y", "host": "home-host"}},
+            {"chat": "d@g.us", "label": "Personal example", "target": {"kind": "home", "homeKey": "22222222-x", "host": "home-host"}}]}
 
     def run_retarget(self, answers, accounts=(None,)):
         from unittest.mock import patch
@@ -558,21 +558,21 @@ class ChatRouteTests(unittest.TestCase):
         def request(payload, account=None):
             sent.append((payload, account))
             return answers(payload, account)
-        with patch.object(move, "text_config", return_value={"host": "mac", "homeHost": "dual-a4500"}), \
+        with patch.object(move, "text_config", return_value={"host": "home-host", "homeHost": "relay-host"}), \
              patch.object(move, "text_accounts", return_value=list(accounts)), \
              patch.object(move, "text_request", side_effect=request):
-            return move.retarget_chats("0f1b4f77-x", "mac"), sent
+            return move.retarget_chats("22222222-x", "home-host"), sent
 
     def test_only_this_sessions_live_chats_move(self):
         result, sent = self.run_retarget(lambda p, a: {"ok": True, "bundle": self.bundle()} if p["cmd"] == "rules-get"
                                          else {"ok": True, "applied": True})
-        self.assertEqual(result, {"main": {"chats": ["devdroid"], "to": "mac", "applied": True, "waiting_for_owner": False}})
+        self.assertEqual(result, {"main": {"chats": ["Example group"], "to": "home-host", "applied": True, "waiting_for_owner": False}})
         saved = sent[-1][0]["bundle"]["rules"]
-        self.assertEqual([r["target"]["host"] for r in saved], ["mac", "mac", "mac", "mac"])
-        self.assertEqual(saved[2]["target"]["id"], "8d65759c-y")   # another session's chat is untouched
+        self.assertEqual([r["target"]["host"] for r in saved], ["home-host", "home-host", "home-host", "home-host"])
+        self.assertEqual(saved[2]["target"]["id"], "33333333-y")   # another session's chat is untouched
 
     def test_nothing_is_written_when_the_routes_are_right(self):
-        right = self.bundle(); right["rules"][0]["target"]["host"] = "mac"
+        right = self.bundle(); right["rules"][0]["target"]["host"] = "home-host"
         result, sent = self.run_retarget(lambda p, a: {"ok": True, "bundle": right})
         self.assertEqual(result, {})
         self.assertEqual([p["cmd"] for p, _ in sent], ["rules-get"])
@@ -580,7 +580,7 @@ class ChatRouteTests(unittest.TestCase):
     def test_every_account_is_checked_and_one_failure_does_not_stop_the_rest(self):
         def answers(p, account):
             if account == "us":
-                raise move.Refused("ssh dual-a4500 failed (255)")
+                raise move.Refused("ssh relay-host failed (255)")
             return {"ok": True, "bundle": self.bundle()} if p["cmd"] == "rules-get" else {"ok": True, "proposalId": "p1"}
         result, _ = self.run_retarget(answers, accounts=(None, "us"))
         self.assertEqual(result["main"]["waiting_for_owner"], True)   # held for the owner's confirmation
@@ -589,7 +589,7 @@ class ChatRouteTests(unittest.TestCase):
     def test_without_text_nothing_is_tried(self):
         from unittest.mock import patch
         with patch.object(move, "text_config", return_value=None), patch.object(move, "text_request") as request:
-            self.assertIsNone(move.retarget_chats("0f1b4f77-x", "mac"))
+            self.assertIsNone(move.retarget_chats("22222222-x", "home-host"))
             request.assert_not_called()
 
 
@@ -693,14 +693,14 @@ class WhereTheWorkWasTests(unittest.TestCase):
 
     def test_ssh_targets_skip_options_and_read_the_folder_cd_into(self):
         work = move.ssh_work([
-            "ssh dual-a4500 'cd ~/p2p/pose6d && git status'",
-            "ssh -o ConnectTimeout=5 -t dual-a4500 \"cd ~/p2p/pose6d; ls\"",
-            "gtimeout 30 ssh aaugus11@a4500 nvidia-smi",
+            "ssh relay-host 'cd ~/p2p/example-project && git status'",
+            "ssh -o ConnectTimeout=5 -t relay-host \"cd ~/p2p/example-project; ls\"",
+            "gtimeout 30 ssh user@compute-host nvidia-smi",
             "ls -la && echo sshfs",                     # not an ssh command
-            "ssh dual-a4500 ls; ssh dual-a4500 df",     # one command, counted once
+            "ssh relay-host ls; ssh relay-host df",     # one command, counted once
         ])
-        self.assertEqual(work["dual-a4500"], {"commands": 3, "folders": {"~/p2p/pose6d": 2}})
-        self.assertEqual(work["a4500"]["commands"], 1)
+        self.assertEqual(work["relay-host"], {"commands": 3, "folders": {"~/p2p/example-project": 2}})
+        self.assertEqual(work["compute-host"]["commands"], 1)
         self.assertNotIn("sshfs", work)
 
     def test_local_commands_count_where_they_cd_into(self):
@@ -749,7 +749,7 @@ class SubagentWorktreeTests(unittest.TestCase):
     """A subagent that worked in a git worktree can be resumed only where that worktree exists."""
 
     def git(self, *args, cwd):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=test@example.com", *args], cwd=cwd, check=True,
                        capture_output=True)
 
     def test_worktree_subagents_are_found_and_metas_remapped(self):

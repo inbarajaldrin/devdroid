@@ -1,6 +1,6 @@
 ---
 name: move-session
-description: Move a Claude Code session or a Codex thread to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on dual-a4500", "bring my sessions back", or asks which sessions are away.
+description: Move a Claude Code session or a Codex thread to another machine over ssh so it carries on there, with its workspace when it needs one, and bring it back later with the new turns and file changes restored. Use when the user says move/send/transfer/migrate a session to a remote or another PC, "my Mac is going offline", "keep this running on my workstation", "bring my sessions back", or asks which sessions are away.
 argument-hint: "<session id or 'all open'> [to <host>] | back <id> | status"
 ---
 
