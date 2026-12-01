@@ -30,7 +30,7 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header(p)
                 if let a = p.application { ApplicationTimelineCard(application: a, postingId: p.id) }
-                // The Application preview replaced the per-box review cards: one card points at it.
+                // A card opens the Application preview.
                 if Self.showsReview(p) { ApplicationLinkCard(posting: p) }
                 if !p.images.isEmpty {
                     ImageStrip(images: p.images) { pager = PagerSelection(images: p.images, start: $0) }

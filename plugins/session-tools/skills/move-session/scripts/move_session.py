@@ -67,7 +67,7 @@ for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
 
 
 # A process started by a Claude session carries these; a session resumed with them believes it is
-# that session's child and runs without saving its transcript (seen 2026-11-24). Settings the user
+# that session's child and runs without saving its transcript. Settings the user
 # applies to every session (effort, output limits) are not in this list and pass through.
 SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
                    "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
@@ -204,7 +204,7 @@ def last_of(records, kind, key):
 def session_model(records):
     """The model the session last answered with. A restart must name it: Claude takes a resumed
     session's model from its active chain, and once compaction has cut the model record out of that
-    chain it falls back to a default (seen 2026-11-24: Opus came back as Fable)."""
+    chain it falls back to a default."""
     for record in reversed(records):
         model = (record.get("message") or {}).get("model") if record.get("type") == "assistant" else None
         if isinstance(model, str) and model.startswith("claude-"):
@@ -260,7 +260,7 @@ def session_name(session_id, records):
 def carry_name(records, session_id, name=None):
     """Records to send: the transcript plus, when needed, the name a resume there should take.
 
-    Claude names a resumed session from its last agent-name record (tested 2026-11-20)."""
+    Claude names a resumed session from its last agent-name record."""
     name = name or session_name(session_id, records)
     out = list(records)
     if name and last_of(records, "agent-name", "agentName") != name:
@@ -563,7 +563,7 @@ def excludes():
 
 # ---------- git workspaces ----------
 # Once both sides have the repo, it travels through git: copying .git over the other side replaces
-# that side's branches with these and drops commits made there (seen 2026-11-24).
+# that side's branches with these and drops commits made there.
 
 def at(host, argv, check=False, input=None, timeout=300):
     """Run argv here (host None) or on a host; (exit code, stdout, stderr)."""
@@ -581,7 +581,7 @@ def at(host, argv, check=False, input=None, timeout=300):
 def is_repo(root, host=None):
     """Whether root is the top of a git checkout here or on a host."""
     # An empty prefix means root is the top of its checkout, whatever symlinks the path goes through
-    # (macOS /var is /private/var); comparing paths as text missed those.
+    # Git resolves path aliases, including macOS /var and /private/var.
     code, out, _ = at(host, ["git", "-C", root, "rev-parse", "--show-prefix"])
     return code == 0 and out.strip() == ""
 
@@ -925,7 +925,7 @@ def viewers(session_id, host=None, kind="claude"):
     """How many `claude attach <id8>` processes show this session: someone is still in it.
 
     A viewer that attached through `claude agents` instead does not show up here."""
-    # POSIX ERE only: macOS pgrep matches nothing for \S, which read every Mac viewer as none.
+    # Use POSIX ERE: macOS pgrep does not support \S.
     command = "pgrep -f {} | wc -l".format(shlex.quote(viewer_pattern(session_id, kind)))
     if host:
         out = ssh(host, command, check=False)
@@ -1117,7 +1117,7 @@ print(bool(last) and last["type"] == "assistant" and not any(
 
 def between_turns(state, session_id, host=None):
     """No turn of the session's own is in progress. Claude reports `busy` while a background subagent
-    works even after the session itself has replied (seen 2026-11-27), so busy counts as between turns
+    works even after the session itself has replied, so busy counts as between turns
     when its own last message is a finished reply and its subagents are what is working; every stop
     checks those subagents first (hold_for_subagents)."""
     status = (state or {}).get("status")

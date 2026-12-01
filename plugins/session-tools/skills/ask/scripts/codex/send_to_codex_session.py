@@ -282,8 +282,7 @@ def resolve_thread(threads, query):
     exact_name = [thread for thread in threads if (thread.get("name") or "").casefold() == query.casefold()]
     if len(exact_name) == 1:
         return exact_name[0]
-    # A partial name matches thread names only: matching preview text once sent one worker's
-    # instructions to another worker whose first message happened to mention the name.
+    # A partial name matches thread names only; preview text does not identify a recipient.
     candidates = [thread for thread in threads if query.casefold() in (thread.get("name") or "").casefold()]
     if len(candidates) == 1:
         return candidates[0]
@@ -598,7 +597,7 @@ def steer_thread(client, thread, message, raw, sender=None):
         record_outcome("not-delivered", "TURN_ENDED", threadId=thread_id)
         raise TurnEnded("the selected turn ended before input submission")
     turn_id = active_turn["id"]
-    # Steering a turn in its first moments has failed the whole thread; give a new turn time to settle.
+    # Allow a recently started turn to settle before steering it.
     started = active_turn.get("startedAt") or active_turn.get("createdAt")
     if isinstance(started, (int, float)):
         age = time.time() - (started / 1000 if started > 1e11 else started)
