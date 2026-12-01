@@ -212,11 +212,11 @@ test('script timeouts and image settings are validated',async t=>{
   const bundle=c=>({version:1,rules:[{chat:'g@g.us',label:'G',target,answerMode:'answer',commands:{'/x':{type:'script',host:'local',argv:['/bin/true'],...c}}}]});
   for (const bad of [{timeoutSeconds:0},{timeoutSeconds:601},{image:'last-line'}]) assert.throws(()=>validateRules(bundle(bad)),{code:'INVALID_COMMAND'});
 });
-test('the owner\'s own sessions are stamped with their name; a home agent shows only its kind',async t=>{
+test('all stamped agents carry their roster name',async t=>{
   const id='11111111-1111-4111-8111-111111111111';
   assert.ok(stamp({kind:'live',agent:'claude',host:'local',id},'devdroid-07','hi').startsWith('`Claude · devdroid-07`\n'));
-  assert.ok(stamp({kind:'home',agent:'codex',host:'local',id,homeKey:'helper'},'helper','hi',{},'Family (US)').startsWith('`Codex · Family (US)`\n'));
-  assert.ok(stamp({kind:'home',agent:'codex',host:'local',id,homeKey:'helper'},'helper','hi').startsWith('`Codex`\n'));
+  assert.ok(stamp({kind:'home',agent:'codex',host:'local',id,homeKey:'helper'},'helper','hi',{},'Family (US)').startsWith('`Codex · helper`\n'));
+  assert.ok(stamp({kind:'home',agent:'codex',host:'local',id,homeKey:'helper'},'helper','hi').startsWith('`Codex · helper`\n'));
 });
 test('shared help starts with an approved introduction and keeps its generated commands',async t=>{
   const f=fixture(t,{aiName:'Helper',answerMode:'answer'}),bundle=f.engine.rules();bundle.permissions['group@g.us'].help='allow';bundle.rules[0].helpIntro='I help this group organize its project.';
@@ -318,7 +318,7 @@ test('a rename from someone else in a group reaches neither ask nor the agent',a
   assert.equal((await f.receive({senders:['friend@lid'],text:'@codex /rename taken'})).ignored,'rename-not-allowed');
   assert.equal(renames.length+f.asks.length+f.sends.length,0);
   await f.receive({senders:['owner@lid'],text:'@codex /rename taken'});
-  assert.equal(renames.length,0);assert.match(f.sends.at(-1).text,/^AI: Only a Claude session addressed by its id/);
+  assert.equal(renames.length,1);assert.equal(renames[0][0].agent,'codex');assert.match(f.sends.at(-1).text,/Renamed to x/);
 });
 test('owner /help in a chat only they read lists what they can do there, without a permission question',async t=>{
   const f=fixture(t,{private:true,allow:[],answerMode:'answer',label:'Desk',commands:{'/usage':{type:'script',host:'local',argv:['/usr/bin/uptime']}}});

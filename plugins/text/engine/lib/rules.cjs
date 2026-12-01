@@ -6,7 +6,7 @@ function targetOK(t) {
   return t && hostOK(t.host) && ['claude', 'codex'].includes(t.agent) &&
     ['live', 'standing', 'home'].includes(t.kind) &&
     (t.kind === 'home' ? typeof t.cwd === 'string' && t.cwd.startsWith('/') : typeof t.id === 'string' && !!t.id.trim()) &&
-    (t.kind === 'home' || t.kind !== 'live' && t.agent!=='codex' || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(t.id));
+    (t.kind !== 'live' || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(t.id));
 }
 // A message's header: the chat's label (the default), owner-chosen text, or none at all.
 const headerOK = h => h === undefined || h === 'label' || h === 'none' || !!h && typeof h === 'object' && Object.keys(h).join() === 'text' && typeof h.text === 'string' && /^[^\n`]{1,60}$/.test(h.text.trim());
@@ -87,11 +87,10 @@ function stamp(target, name, body, config = {}, about) {
   const label = String(name || target.name || (target.kind === 'standing' ? target.id : target.agent)).replace(/[`\n]/g, '');
   const id = /^[0-9a-f-]{36}$/i.test(target.id || '') ? target.id : '';
   const marker = config.mode === 'single' ? (config.agentTag || '[agent]') + '\n' : '';
-  // An agent the owner gave to someone else (a home agent) is shown as just Claude or Codex with its id.
-  // The owner's own sessions keep the name the owner gave them.
+  // Every stamped agent uses the same name as its roster entry. The exact id carries the return address.
   const kind = target.agent === 'codex' ? 'Codex' : 'Claude';
-  const named = label && label.toLowerCase() !== String(target.agent || '').toLowerCase() && label !== target.id;
-  const head = target.kind === 'home' || !named
+  const named = label && label !== target.id && (target.name || label.toLowerCase() !== String(target.agent || '').toLowerCase());
+  const head = !named
     ? (id ? kind + (about ? ' · ' + String(about).replace(/[`\n]/g, '') : '') : kind + ' · ' + label + '@' + target.host)
     : kind + ' · ' + label + (id ? '' : '@' + target.host);
   return marker + '`' + head + '`\n\n' + body + (id ? '\n\n_' + id + '_' : '');

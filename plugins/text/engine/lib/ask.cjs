@@ -116,17 +116,17 @@ class Ask {
     insist(!['home','standing'].includes(target.kind) || saved || Object.keys(homes).length < 500, 'HOME_CAPACITY', 'Too many retained agents; review unused agents before creating another');
     insist(pending || Object.keys(this.workers()).length<500,'HOME_CAPACITY','Too many observed workers; inspect and retire unused agents before starting another');
     if (target.cwd) args.push('--cwd', target.cwd);
-    if (target.kind === 'home' && !saved) args.push('--start');
+    if (target.kind === 'home' && !saved) args.push('--start', '--name', target.name || target.homeKey || path.basename(target.cwd));
     else {
       let session = saved || target.id;
-      if (target.agent === 'claude' && target.kind === 'standing' && !saved) session = await this.currentSession(session) || session;
       args.push('--session', session);
       if (target.agent === 'claude') args.push(...(target.kind === 'live' ? ['--exact', '--ensure'] : ['--ensure']));
     }
     const workerLog=path.join(this.directory, `${key}-${path.basename(temp)}.log`);
     const workerReceipt=workerLog+'.receipt.json';
     if (target.agent === 'claude') {
-      args.push('--output', workerLog,'--startup-timeout','2','--worker-receipt',workerReceipt,'--worker-stream');
+      args.push('--output', workerLog,'--startup-timeout','2');
+      if (pending?.stream) args.push('--worker-receipt',workerReceipt);
       if(context.deliveryId)args.push('--allowed-tools',`Bash(node ${JSON.stringify(path.resolve(__dirname,'../../scripts/text.cjs'))} respond --stdin${context.account && context.account!=='main'?' --account '+context.account:''})`);
     }
     try {
@@ -160,24 +160,11 @@ class Ask {
       throw error;
     } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   }
-  // A Claude session's name gets a new suffix when it restarts (project-9b, then project-fa).
-  // An exact name wins; otherwise one running session with the same project name is the same session.
-  async currentSession(name) {
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name)) return name;
-    let agents;
-    try { const out = await this.execute('claude', ['agents', '--json'], { maxBuffer: 4 * 1024 * 1024, timeout: 10000 }); const parsed = JSON.parse(out.stdout); agents = Array.isArray(parsed) ? parsed : parsed.agents || []; }
-    catch { return null; }
-    if (agents.some(a => a.name === name)) return name;
-    const project = name.replace(/-[0-9a-f]{2,}$/i, '');
-    if (project === name) return null;
-    const same = agents.filter(a => typeof a.name === 'string' && a.name.replace(/-[0-9a-f]{2,}$/i, '') === project && a.sessionId);
-    return same.length === 1 ? same[0].sessionId : null;
-  }
-  // Renames a Claude session where it runs, keeping its id; /ask follows a moved session as it does for a message.
+  // Rename the addressed agent where it runs, keeping its id.
   async rename(target, name) {
-    insist(target.agent === 'claude' && target.kind === 'live', 'RENAME_UNSUPPORTED', 'Only a Claude session addressed by its id can be renamed');
+    insist(target.kind === 'live', 'RENAME_UNSUPPORTED', 'Only an agent addressed by its id can be renamed');
     try {
-      const result = await this.execute('python3', [this.script, '--rename', name, '--session', target.id, '--exact'], { maxBuffer: 1024 * 1024, timeout: 20000 });
+      const result = await this.execute('python3', [this.script, ...(target.agent==='codex'?['--codex']:[]), '--rename', name, '--session', target.id, '--exact'], { maxBuffer: 1024 * 1024, timeout: 20000 });
       return JSON.parse(result.stdout);
     } catch (e) {
       const { Refusal } = require('./errors.cjs');
@@ -185,7 +172,12 @@ class Ask {
     }
   }
   async inspect(target) {
-    if (target.agent === 'codex') return { compactedAt: target.id ? codexCompactedAt(target.id) : null };
+    if (target.agent === 'codex') {
+      const compactedAt = target.id ? codexCompactedAt(target.id) : null;
+      if (target.kind !== 'live') return {compactedAt};
+      const result=await this.execute('python3',[this.script,'--codex','--inspect','--exact','--session',target.id],{maxBuffer:1024*1024,timeout:5000});
+      return {...JSON.parse(result.stdout),compactedAt};
+    }
     if (target.agent !== 'claude' || target.kind !== 'live') return {};
     const result = await this.execute('python3', [this.script, '--inspect', '--exact', '--session', target.id], { maxBuffer: 1024 * 1024, timeout: 5000 });
     return JSON.parse(result.stdout);

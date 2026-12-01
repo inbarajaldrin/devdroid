@@ -48,7 +48,7 @@ function parse(argv, env = process.env) {
   let inherited;
   if (env.TEXT_TARGET) { try { inherited = JSON.parse(env.TEXT_TARGET); } catch { insist(false, 'INVALID_TARGET', 'TEXT_TARGET must contain JSON'); } }
   const target = inherited || (id ? { kind: 'live', agent, host: flags['--target-host'] || env.TEXT_HOST || os.hostname(), id } : undefined);
-  const payload = cmd === 'send' ? { cmd, chat: positional[0], message: positional[1] || '', style: flags['--plain'] ? 'plain' : undefined, confirmed: !!flags['--confirmed'], replyTo: flags['--reply-to'], target, name: flags['--as'] || (target && identity(target, env)), media, ...(header ? { header } : {}) }
+  const payload = cmd === 'send' ? { cmd, chat: positional[0], message: positional[1] || '', style: flags['--plain'] ? 'plain' : undefined, confirmed: !!flags['--confirmed'], replyTo: flags['--reply-to'], target, name: flags['--as'], media, ...(header ? { header } : {}) }
     : cmd === 'respond' ? { cmd, deliveryId: flags['--delivery-id'], message: positional[0] || '', media, ...(id ? {receipt:agent === 'codex' ? {threadId:id} : {sessionId:id}} : {}) }
     : cmd === 'unsend' ? { cmd, chat: positional[0], id: positional[1], confirmed: !!flags['--confirmed'] }
     : cmd === 'agents' ? {cmd, filter: [...positional,...(flags['--all']?['--all']:[]),...(flags['--help']?['--help']:[])].join(' ')}

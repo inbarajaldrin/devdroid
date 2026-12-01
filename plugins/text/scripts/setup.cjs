@@ -110,7 +110,7 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
   if(manager.staleAskOverride || fs.existsSync(activated) && fs.readFileSync(activated,'utf8').includes('ASK_SCRIPT') && !fs.readFileSync(activated,'utf8').includes(config.askScript || 'NO_CONFIGURED_ASK'))issues.push({code:'SERVICE_ENV_STALE',file:activated,error:'Activated service overrides /ask with an old path. Update that override or re-register the staged service with the user present; no reload was performed.'});
   let dependency;
   try { dependency = locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || config.askScript }); } catch (e) { issues.push({ code: e.code, error: e.message }); }
-  if(dependency){const flags=new Set([...fs.readFileSync(dependency,'utf8').matchAll(/^\s*\w+\.add_argument\(["'](--[^"']+)["']/gm)].map(m=>m[1]));const missing=['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].filter(f=>!flags.has(f));if(missing.length)issues.push({code:'ASK_CAPABILITY',error:'Update the separate /ask dependency; missing '+missing.join(', ')});}
+  if(dependency){const flags=new Set([...fs.readFileSync(dependency,'utf8').matchAll(/^\s*\w+\.add_argument\(["'](--[^"']+)["']/gm)].map(m=>m[1]));const missing=['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].filter(f=>!flags.has(f));if(missing.length)issues.push({code:'ASK_CAPABILITY',error:'Update the separate /ask dependency; missing '+missing.join(', ')});}
   const runtime = path.join(directory,'runtime');
   if (!fs.existsSync(runtime)) issues.push({code:'RUNTIME_MISSING', file:runtime});
   else {

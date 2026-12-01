@@ -3,58 +3,85 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const run = promisify(execFile);
 
-// "example-worker-87" and "example-worker-b6" share the base name @example-worker.
-const base = name => String(name || '').toLowerCase().replace(/\s*\(\d+\)$/, '').replace(/[^a-z0-9/_-]+/g, '-').replace(/^[-/]+|-+$/g, '');
-const handleOf = name => base(name).replace(/-[0-9a-f]{2}$/, '');
+// Names keep their endings. Spaces and punctuation become tag-safe separators for either harness.
+const handleOf = name => String(name || '').toLowerCase().replace(/[^a-z0-9/_-]+/g, '-').replace(/^[-/]+|-+$/g, '');
+const activity = value => { if (value == null || value === '') return 0; const n = Number(value); return Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(value) || 0; };
+const folderOf = cwd => String(cwd || '').replace(/\/+$/, '').split('/').pop();
+const agentKey = a => JSON.stringify([a.host, a.agent, a.sessionId]);
 
 function running(row) {
-  return !!row.pid || ['idle', 'busy'].includes(row.status) || row.state === 'working';
-}
-
-const activity = value => { const n = Number(value); return Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(value) || 0; };
-// Unloaded threads stay reachable when named or recently active. Unnamed threads go by their folder.
-async function codexThreads(host, here, execute, askScript, { codexAsleepHours = 24, now = Date.now() }) {
-  if (!askScript) return [];
-  const out = await execute('python3', [askScript, '--codex', '--list', '--json', ...(host === here ? [] : ['--host', host])], { maxBuffer: 8 * 1024 * 1024, timeout: 30000 });
-  const threads = JSON.parse(out.stdout);
-  return threads.filter(t => t.id && t.status && (t.status !== 'notLoaded' || t.name ||
-    activity(t.updatedAt) > 0 && now - activity(t.updatedAt) <= codexAsleepHours * 3600000)).map(t => ({
-    handle: t.name ? handleOf(t.name) : base(String(t.cwd || '').split('/').pop() || 'thread') + '-codex',
-    name: t.name || String(t.cwd || '').split('/').pop() || t.id, unnamed: !t.name, host, sessionId: t.id, status: t.status === 'notLoaded' ? 'asleep' : t.status, updatedAt: t.updatedAt, agent: 'codex' }));
+  return !!row.pid || ['idle', 'busy', 'active', 'working'].includes(row.status) || row.state === 'working';
 }
 
 async function roster(hosts, here, execute = run, askScript, options = {}) {
+  const { now = Date.now(), recent = {} } = options;
+  const hours = options.agentAsleepHours ?? options.codexAsleepHours ?? 24;
   const lists = await Promise.all(hosts.map(async host => {
-    let rows = [], codex = [], claudeError, codexError;
+    let rows = [], threads = [], claudeError, codexError;
     try {
       const out = host === here
         ? await execute('claude', ['agents', '--json'], { maxBuffer: 4 * 1024 * 1024, timeout: 10000 })
         : await execute('ssh', ['-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes', host, 'bash -lc "claude agents --json"'], { maxBuffer: 4 * 1024 * 1024, timeout: 15000 });
       const parsed = JSON.parse(out.stdout);
-      rows = (Array.isArray(parsed) ? parsed : parsed.agents || []).filter(r => r.sessionId && r.name && running(r));
+      rows = Array.isArray(parsed) ? parsed : parsed.agents || [];
     } catch (e) { claudeError = e.code || e.message; }
-    try { codex = await codexThreads(host, here, execute, askScript, options); } catch (e) { codexError = e.code || e.message; }
-    return { host, rows, codex, error: claudeError && (!askScript || codexError) ? claudeError : null };
+    if (askScript) try {
+      const out = await execute('python3', [askScript, '--codex', '--list', '--json', ...(host === here ? [] : ['--host', host])], { maxBuffer: 8 * 1024 * 1024, timeout: 30000 });
+      threads = JSON.parse(out.stdout);
+    } catch (e) { codexError = e.code || e.message; }
+    return { host, rows, threads, error: claudeError && (!askScript || codexError) ? claudeError : null };
   }));
   const agents = [];
-  for (const { host, rows = [], codex = [] } of lists) {
-    for (const r of rows) agents.push({ handle: handleOf(r.name), name: r.name, host, sessionId: r.sessionId, status: r.status || r.state || '', updatedAt: r.updatedAt || r.lastActiveAt || r.lastActivity || r.startedAt, agent: 'claude' });
-    agents.push(...codex);
+  for (const { host, rows, threads } of lists) {
+    const candidates = [
+      ...rows.filter(r => r.sessionId).map(r => ({ ...r, agent: 'claude', running: running(r), updatedAt: r.updatedAt || r.lastActiveAt || r.lastActivity || r.startedAt })),
+      ...threads.filter(t => t.id && t.status).map(t => ({ ...t, agent: 'codex', sessionId: t.id, running: t.status !== 'notLoaded' })),
+    ];
+    // One conversation may have more than one process record; its newest record represents it.
+    const latest = new Map();
+    for (const row of candidates) {
+      const key = agentKey({ ...row, host });
+      const kept = latest.get(key);
+      if (!kept || activity(row.startedAt || row.updatedAt) >= activity(kept.startedAt || kept.updatedAt)) latest.set(key, row);
+    }
+    for (const row of latest.values()) {
+      const updatedAt = Math.max(activity(row.updatedAt), recent[agentKey({ ...row, host })] || 0);
+      // Named agents remain callable indefinitely; unnamed agents remain while running or recently used.
+      if (!row.running && !row.name && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
+      const name = handleOf(row.name || folderOf(row.cwd) || row.sessionId);
+      agents.push({ handle: name, name, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name,
+        // Saved Codex folder handles are aliases only; they never determine the displayed name.
+        aliases: row.agent === 'codex' && !row.name ? [handleOf(folderOf(row.cwd) || 'thread') + '-codex'] : [] });
+    }
   }
-  // Unnamed Codex threads in one folder are told apart by the end of their id, so each stays reachable.
-  const folders = {};
-  for (const a of agents) if (a.agent === 'codex') folders[a.handle] = (folders[a.handle] || 0) + 1;
-  for (const a of agents) if (a.agent === 'codex' && folders[a.handle] > 1) a.handle += '-' + a.sessionId.slice(-4).toLowerCase();
-  // An unnamed Codex thread is shown under the name it answers to, so its replies carry what the owner types.
-  for (const a of agents) if (a.agent === 'codex' && a.unnamed) a.name = a.handle;
-  // A short name two sessions share would be a guess, so each keeps its full name.
-  const count = {};
-  for (const a of agents) count[a.handle] = (count[a.handle] || 0) + 1;
-  for (const a of agents) if (count[a.handle] > 1) a.handle = base(a.name);
-  const seen = {};
-  for (const a of agents) seen[a.handle] = (seen[a.handle] || 0) + 1;
-  for (const a of agents) a.unique = seen[a.handle] === 1;
+  const count = new Map();
+  for (const a of agents) count.set(a.name, (count.get(a.name) || 0) + 1);
+  // Every member of a name collision gets enough of its id's ending to be addressable.
+  for (const a of agents) if (count.get(a.name) > 1) {
+    let length = 4;
+    while (length < a.sessionId.length && agents.some(b => b !== a && b.name === a.name && b.sessionId.slice(-length).toLowerCase() === a.sessionId.slice(-length).toLowerCase())) length++;
+    a.handle = a.name + '-' + a.sessionId.slice(-length).toLowerCase();
+  }
+  // An explicit name can itself look like another agent's generated name. Extend the id until unique.
+  for (let length = 5; length <= 36 && agents.some(a => agents.some(b => b !== a && b.handle === a.handle)); length++) {
+    const duplicates = new Set(agents.filter(a => agents.some(b => b !== a && b.handle === a.handle)).map(a => a.handle));
+    for (const a of agents) if (duplicates.has(a.handle)) a.handle = a.name + '-' + a.sessionId.slice(-length).toLowerCase();
+  }
+  const legacyCounts = new Map();
+  for (const a of agents) for (const alias of a.aliases) legacyCounts.set(alias, (legacyCounts.get(alias) || 0) + 1);
+  for (const a of agents) {
+    a.aliases = a.aliases.flatMap(alias => [...(legacyCounts.get(alias) === 1 ? [alias] : []), alias + '-' + a.sessionId.slice(-4).toLowerCase()]);
+    a.name = a.handle;
+    a.unique = !agents.some(b => b !== a && b.handle === a.handle);
+  }
   return { agents, unreachable: lists.filter(l => l.error).map(l => l.host) };
+}
+
+// Canonical names win over migration aliases; ambiguous names never select a recipient.
+function resolve(agents, name) {
+  const exact = agents.filter(a => a.handle === String(name).toLowerCase());
+  const hits = exact.length ? exact : agents.filter(a => (a.aliases || []).includes(String(name).toLowerCase()));
+  return hits.length === 1 ? hits[0] : null;
 }
 
 const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match /text machines. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
@@ -107,4 +134,4 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   return lines.join('\n');
 }
 
-module.exports = { roster, listText, listHelp, handleOf };
+module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey };

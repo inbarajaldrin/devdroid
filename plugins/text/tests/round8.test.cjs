@@ -107,24 +107,18 @@ test('adding a name or wake word to a chat leaves an answer in flight free to go
  await f.e.request({cmd:'respond',deliveryId:input.deliveryId,message:'the finished answer'});
  assert.equal(Object.keys(f.e.state.failures).length,0);assert.ok(f.sends.some(s=>s.text.includes('the finished answer')));
 });
-test('F10: a healthy four-second real /ask worker is observed and one home is reused',async t=>{
- const f=fixture(t),{Ask,locateAsk}=require('../engine/lib/ask.cjs'),{promisify}=require('node:util'),{execFile}=require('node:child_process');
- const bin=path.join(f.directory,'bin');fs.mkdirSync(bin);fs.writeFileSync(path.join(bin,'claude'),`#!/usr/bin/env python3
-import sys,time,json,os
-from pathlib import Path
-a=sys.argv[1:]
-if a[:1]==['agents']: print('[]');sys.exit(0)
-with (Path(os.environ['HOME'])/'workers.jsonl').open('a') as f:f.write(json.dumps(a)+'\\n')
-sys.stdin.read()
-if '--session-id' in a: time.sleep(4)
-print(json.dumps({'type':'result','session_id':a[a.index('--session-id' if '--session-id' in a else '--resume')+1],'is_error':False,'result':'fixture'}))
-`,{mode:0o700});
- const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('CLAUDE_CODE_')&&!k.startsWith('ASK_')));Object.assign(env,{HOME:f.directory,PATH:bin+path.delimiter+process.env.PATH});
- const adapter=new Ask({directory:f.directory,script:locateAsk(),execute:(b,a,o)=>promisify(execFile)(b,a.filter(flag=>flag!=='--worker-stream'),{...o,env})}),target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory},homes={};
- const first=await adapter.deliver(target,'one',homes);assert.equal(first.status,'observing');assert.deepEqual(homes,{});assert.equal((await adapter.deliver(target,'two',homes)).status,'queued');
- // Real processes on a busy machine: wait up to 30 s for completion; a passing run still ends as soon as it completes.
- let observed;for(let i=0;i<600;i++){observed=await adapter.observe(first.worker,target,homes);if(observed.status!=='observing')break;await new Promise(resolve=>setTimeout(resolve,50));}assert.equal(observed.status,'completed');const second=await adapter.deliver(target,'two',homes);if(second.worker)for(let i=0;i<100&&(await adapter.observe(second.worker,target,homes)).status==='observing';i++)await new Promise(resolve=>setTimeout(resolve,25));
- const calls=fs.readFileSync(path.join(f.directory,'workers.jsonl'),'utf8').trim().split('\n').map(JSON.parse);assert.equal(calls.length,2);assert.equal(calls.filter(a=>a.includes('--session-id')).length,1);assert.ok(calls[1].includes(Object.values(homes)[0]));
+test('F10: a persistent Claude home is acknowledged, named and reused after adapter restart',async t=>{
+ const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs');const calls=[];
+ const options={directory:f.directory,script:'/fixture/ask.py',execute:async(_b,args)=>{
+  calls.push(args);write(args[args.indexOf('--metadata')+1],{sessionId:f.target.id,status:'accepted'});
+  write(args[args.indexOf('--outcome')+1],{version:1,kind:'accepted',code:'ENQUEUED'});return {stderr:''};
+ }},target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory,homeKey:'helper'},homes={};
+ const first=await new Ask(options).deliver(target,'one',homes);assert.equal(first.status,'accepted');
+ assert.deepEqual(Object.values(homes),[f.target.id]);
+ await new Ask(options).deliver(target,'two',homes);
+ assert.ok(calls[0].includes('--start'));assert.equal(calls[0][calls[0].indexOf('--name')+1],'helper');
+ assert.ok(!calls[0].includes('--worker-stream'));assert.ok(!calls[1].includes('--start'));
+ assert.equal(calls[1][calls[1].indexOf('--session')+1],f.target.id);assert.ok(calls[1].includes('--ensure'));
 });
 test('F10: an unproven worker prevents another start even after adapter restart',async t=>{
  const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs');let calls=0;
@@ -166,8 +160,8 @@ test('backlog attachment downloads share the same bounded work pool',async t=>{
  const f=fixture(t);let active=0,maximum=0,release;const gate=new Promise(r=>release=r);f.wa.download=async()=>{active++;maximum=Math.max(maximum,active);await gate;active--;return '/fixture/voice.ogg';};
  const work=f.e.receiveBatch(Array.from({length:20},()=>f.message({media:{kind:'voice note',extension:'ogg'}})));for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));const before=maximum;release();await work;assert.ok(before<=4);assert.ok(maximum<=4);
 });
-test('F10: the engine adapter reuses one persistent worker for mid-turn input and survives restart',async t=>{
- const f=fixture(t),{Ask,locateAsk}=require('../engine/lib/ask.cjs'),{promisify}=require('node:util'),{execFile}=require('node:child_process'),bin=path.join(f.directory,'bin');fs.mkdirSync(bin);
+test('the adapter retains an existing observed stream for mid-turn input after restart',async t=>{
+ const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs'),{promisify}=require('node:util'),{execFile}=require('node:child_process'),bin=path.join(f.directory,'bin');fs.mkdirSync(bin);
  fs.writeFileSync(path.join(bin,'claude'),`#!/usr/bin/env python3
 import sys,json,os
 from pathlib import Path
@@ -178,7 +172,7 @@ for line in sys.stdin:
  print(json.dumps(dict(frame,session_id='00000000-0000-4000-8000-000000000001')),flush=True)
 `,{mode:0o700});
  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.startsWith('CLAUDE_CODE_')&&!k.startsWith('ASK_')));Object.assign(env,{HOME:f.directory,PATH:bin+path.delimiter+process.env.PATH});
- const options={directory:f.directory,script:locateAsk(),execute:(b,a,o)=>promisify(execFile)(b,a,{...o,env})},target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory},homes={};
+ const options={directory:f.directory,script:path.resolve(__dirname,'../../session-tools/skills/ask/scripts/ask.py'),execute:(b,a,o)=>{if(a.includes('--start')){const n=a.indexOf('--name');a.splice(n,2);a.push('--one-shot','--worker-stream','--worker-receipt',path.join(f.directory,'initial.receipt'));}return promisify(execFile)(b,a,{...o,env});}},target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory},homes={};
  const first=await new Ask(options).deliver(target,'first',homes);
  try{const second=await new Ask(options).deliver(target,'second',homes);assert.notEqual(second.status,'queued');if(second.worker)for(let i=0;i<1500&&(await new Ask(options).observe(second.worker,target,homes)).status==='observing';i++)await new Promise(r=>setTimeout(r,20));assert.equal(fs.readFileSync(path.join(f.directory,'processes'),'utf8').trim().split('\n').length,1);assert.equal(Object.values(new Ask(options).workers()).length,1);}
  finally{const handle=Object.values(new Ask(options).workers())[0];if(handle){const record=read(handle.rootReceipt,null);if(record?.pid){try{process.kill(record.pid,'SIGTERM');}catch{}for(let i=0;i<100&&!read(handle.rootReceipt,{}).closed;i++)await new Promise(r=>setTimeout(r,20));}}}
@@ -189,15 +183,15 @@ test('docs consumer: rules validate through the public CLI without an installed 
  const good=JSON.parse((await run()).stdout);assert.equal(good.ok,true);assert.deepEqual(good.bundle.rules,[f.rule]);assert.equal(fs.existsSync(destination),false);
  write(f.rulesFile,{version:1,rules:[{...f.rule,target:{...f.target,host:'undeclared.invalid'}}]});await assert.rejects(run(),e=>e.stderr.includes('UNKNOWN_RULE_HOST'));assert.equal(fs.existsSync(destination),false);
 });
-test('observed worker recovery replaces a normally closed stream root instead of reusing it',async t=>{
- const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs'),{createHash}=require('node:crypto'),target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory},key=createHash('sha256').update(JSON.stringify([target.host,target.agent,target.kind,target.cwd])).digest('hex'),old=path.join(f.directory,'old-receipt.json');write(old,{closed:true,exitCode:0});write(path.join(f.directory,'workers.json'),{[key]:{key,stream:true,rootReceipt:old,receipt:old}});let next;
- const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async(_b,a)=>{next=a[a.indexOf('--worker-receipt')+1];write(next,{kind:'started',version:1});write(a[a.indexOf('--metadata')+1],{socket:'/fixture/new-socket',workerReceipt:next,status:'spawned',sessionId:f.target.id});write(a[a.indexOf('--outcome')+1],{kind:'started',version:1});return {stderr:''};}});
- await adapter.deliver(target,'fixture',{});assert.equal(adapter.workers()[key].rootReceipt,next);assert.notEqual(next,old);
-});
-test('a worker that exited with an error is replaced, not sent more input',async t=>{
- const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs'),{createHash}=require('node:crypto'),target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory},key=createHash('sha256').update(JSON.stringify([target.host,target.agent,target.kind,target.cwd])).digest('hex'),old=path.join(f.directory,'old-receipt.json');write(old,{closed:true,exitCode:1});write(path.join(f.directory,'workers.json'),{[key]:{key,stream:true,rootReceipt:old,receipt:old}});let next;
- const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async(_b,a)=>{next=a[a.indexOf('--worker-receipt')+1];write(next,{kind:'started',version:1});write(a[a.indexOf('--metadata')+1],{socket:'/fixture/new-socket',workerReceipt:next,status:'spawned',sessionId:f.target.id});write(a[a.indexOf('--outcome')+1],{kind:'started',version:1});return {stderr:''};}});
- await adapter.deliver(target,'fixture',{});assert.equal(adapter.workers()[key].rootReceipt,next);assert.notEqual(next,old);
+test('a closed observed stream is replaced with a persistent agent for either exit code',async t=>{
+ for(const exitCode of [0,1]){
+  const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs'),{createHash}=require('node:crypto');
+  const target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory},key=createHash('sha256').update(JSON.stringify([target.host,target.agent,target.kind,target.cwd])).digest('hex'),old=path.join(f.directory,'old-receipt.json');
+  write(old,{closed:true,exitCode});write(path.join(f.directory,'workers.json'),{[key]:{key,stream:true,rootReceipt:old,receipt:old}});let actual;
+  const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async(_b,a)=>{actual=a;write(a[a.indexOf('--metadata')+1],{status:'accepted',sessionId:f.target.id});write(a[a.indexOf('--outcome')+1],{kind:'accepted',version:1});return {stderr:''};}});
+  const homes={};await adapter.deliver(target,'fixture',homes);assert.deepEqual(adapter.workers(),{});assert.equal(homes[key],f.target.id);
+  assert.ok(actual.includes('--start'));assert.ok(!actual.includes('--worker-input'));assert.ok(!actual.includes('--worker-stream'));
+ }
 });
 test('a changed persistent worker permission choice refuses aloud before reusing the old powers',async t=>{
  const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs'),{createHash}=require('node:crypto'),target={kind:'home',agent:'claude',host:f.config.host,cwd:f.directory,permissions:{permissionMode:'plan',allowedTools:[]}},key=createHash('sha256').update(JSON.stringify([target.host,target.agent,target.kind,target.cwd])).digest('hex'),receipt=path.join(f.directory,'worker.json');write(receipt,{socket:'/fixture/socket'});write(path.join(f.directory,'workers.json'),{[key]:{key,stream:true,rootReceipt:receipt,receipt,permissions:{permissionMode:'default',allowedTools:[]}}});
@@ -302,10 +296,10 @@ test('a changed role reaches a running agent with its next message',async t=>{
  await f.e.receive(f.message({id:'r3',text:'three'}));assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
 });
 
-test('a fresh agent signs its messages with its kind and thread id',t=>{
+test('a fresh agent signs its messages with its roster name and thread id',t=>{
  const f=fixture(t),target={kind:'home',agent:'codex',host:'local',cwd:'/tmp/agent',homeKey:'helper',rolePrompt:'r',permissions:{sandbox:'read-only',approvalPolicy:'never'}};
  f.e.state.homes[require('node:crypto').createHash('sha256').update(JSON.stringify(['local','codex','home','/tmp/agent','helper'])).digest('hex')]='33333333-3333-4333-8333-333333333333';
- const text=f.e.format('Here it is.','stamped',target);assert.match(text,/^`Codex`\n/);assert.match(text,/_33333333-3333-4333-8333-333333333333_$/);
+ const text=f.e.format('Here it is.','stamped',target);assert.match(text,/^`Codex · helper`\n/);assert.match(text,/_33333333-3333-4333-8333-333333333333_$/);
 });
 
 test('the not-routed hint comes only for this engine own frames, and in place in an owner-only chat',async t=>{
@@ -319,13 +313,15 @@ test('the not-routed hint comes only for this engine own frames, and in place in
  assert.equal(f.sends.at(-1).chat,'mine@g.us');assert.match(f.sends.at(-1).text,/not routed/);
 });
 
-test('a renamed Claude session is followed by its project name, and only when exactly one matches',async t=>{
- const {Ask}=require('../engine/lib/ask.cjs');let agents=[{name:'project-fa',sessionId:'22222222-2222-4222-8222-222222222222'},{name:'example-folder-de',sessionId:'x'}];
- const ask=new Ask({script:'/dev/null',directory:os.tmpdir(),execute:async()=>({stdout:JSON.stringify(agents)})});
- assert.equal(await ask.currentSession('project-9b'),'22222222-2222-4222-8222-222222222222');
- assert.equal(await ask.currentSession('example-folder-de'),'example-folder-de');
- agents.push({name:'project-c3',sessionId:'other'});assert.equal(await ask.currentSession('project-9b'),null);
- assert.equal(await ask.currentSession('job hunt'),null);
+test('standing agent names keep their endings on the way to /ask for either harness',async t=>{
+ const f=fixture(t),{Ask}=require('../engine/lib/ask.cjs');
+ for(const agent of ['claude','codex']){
+  let actual;const ask=new Ask({script:'/fixture/ask.py',directory:f.directory,execute:async(bin,args)=>{
+   assert.equal(bin,'python3');actual=args;write(args[args.indexOf('--outcome')+1],{version:1,kind:'accepted'});return {stderr:''};
+  }});
+  await ask.deliver({kind:'standing',agent,host:'local',id:'project-9b'},'input',{});
+  assert.equal(actual[actual.indexOf('--session')+1],'project-9b');
+ }
 });
 test('a held message whose non-delivery is proven goes out again without the owner',async t=>{
  const f=fixture(t);let fail=true;f.ask.deliver=async(...a)=>{if(fail){const e=new Error('resume failed');e.code='ASK_FAILED';throw e;}f.asks.push(a);return {status:'delivered'};};

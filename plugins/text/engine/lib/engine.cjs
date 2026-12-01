@@ -87,7 +87,7 @@ class Engine {
     this.reachAccount = reachAccount || ((account, req) => require('./client.cjs').request(path.join(this.accountDirectory(account), 'engine.sock'), req));
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
     insist(config.timerNoticeMinutes === undefined || Number.isInteger(config.timerNoticeMinutes) && config.timerNoticeMinutes >= 0, 'INVALID_CONFIG', 'timerNoticeMinutes must be a nonnegative whole number');
-    insist(config.codexAsleepHours === undefined || Number.isFinite(config.codexAsleepHours) && config.codexAsleepHours >= 0, 'INVALID_CONFIG', 'codexAsleepHours must be a nonnegative number');
+    for (const key of ['agentAsleepHours', 'codexAsleepHours']) insist(config[key] === undefined || Number.isFinite(config[key]) && config[key] >= 0, 'INVALID_CONFIG', key + ' must be a nonnegative number');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
     timing.validate(config, insist);
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
@@ -216,8 +216,9 @@ class Engine {
       const agentKind=target.agent==='codex'?'Codex':'Claude';
       if(target.kind==='home'){
         const home=this.state.homes?.[homeStoreKey(target)],started=typeof home==='string'?home:home?.threadId||home?.sessionId;
-        names[key]=started?`${agentKind} agent ${target.homeKey} (${String(started).slice(0,8)})`:`a new ${agentKind} agent "${target.homeKey}", not started yet`;
-      }else names[key]=info.name?`${info.name} (${String(key).slice(0,8)})`:`${agentKind} ${target.agent==='codex'?'thread':'session'} ${String(key).slice(0,8)}`;
+        const current=await this.currentAgent(target,info);
+        names[key]=started?`${current.name || agents.handleOf(target.name || target.homeKey)} (${String(started).slice(0,8)})`:`a new ${agentKind} agent "${target.homeKey}", not started yet`;
+      }else {const current=await this.currentAgent(target,info);names[key]=current.name?`${current.name} (${String(key).slice(0,8)})`:`${agentKind} ${target.agent==='codex'?'thread':'session'} ${String(key).slice(0,8)}`;}
     }
     return names;
   }
@@ -546,6 +547,7 @@ class Engine {
         insist(personal || permission!=='deny','CONFIRM_REQUIRED','The user has disabled proactive sends to this chat');
         let target = req.target;
         if (target?.kind === 'live') target = this.state.origins[target.agent+':'+target.id] || target;
+        target = await this.currentAgent(target);
         // A stamp names an agent; a scheduled job has none, so it posts plainly. A group of only the owner's own
         // numbers is the owner's own space even without a rule, so agents there are named like in the owner's chat.
         const own = personal || rule?.private || (!rule && chat.endsWith('@g.us') && await this.ownerOnlyGroup(chat));
@@ -572,7 +574,7 @@ class Engine {
     if (target.kind === 'home') {
       // A fresh agent is named by its saved key and identified by its thread, like any other agent.
       const thread = this.state.homes?.[homeStoreKey(target)];
-      return stamp({ ...target, id: typeof thread === 'string' ? thread : undefined }, name || target.homeKey, text, this.config, about);
+      return stamp({ ...target, id: typeof thread === 'string' ? thread : undefined }, name || target.name || target.homeKey, text, this.config, about);
     }
     return stamp(target, name || identity(target), text, this.config, about);
   }
@@ -1120,12 +1122,12 @@ class Engine {
   agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
   async agentList(fresh=false){
     if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
-    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{codexAsleepHours:this.config.codexAsleepHours,now:this.now()});
-    // The roster's activity is supplemented by messages this engine exchanged with the exact session.
-    for(const a of list.agents){
-      const times=[...Object.values(this.state.deliveries),...Object.values(this.state.sent)].filter(v=>v.target?.host===a.host && v.target?.agent===a.agent && v.target?.id===a.sessionId).map(v=>v.ts || 0);
-      if(times.length){const n=Number(a.updatedAt), recorded=Number.isFinite(n)?(n<1e12?n*1000:n):Date.parse(a.updatedAt)||0;a.updatedAt=Math.max(recorded,...times);}
+    const recent = {};
+    for (const item of [...Object.values(this.state.deliveries), ...Object.values(this.state.sent)]) if (item.target?.id) {
+      const key = agents.agentKey({host:item.target.host, agent:item.target.agent, sessionId:item.target.id});
+      recent[key] = Math.max(recent[key] || 0, item.ts || 0);
     }
+    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{agentAsleepHours:this.config.agentAsleepHours,codexAsleepHours:this.config.codexAsleepHours,now:this.now(),recent});
     this.agentCache={at:this.now(),list};return list;
   }
   // The chat trigger calls its target and tags also call their agents, once per agent. Configured names
@@ -1142,9 +1144,9 @@ class Engine {
       const words=[...String(m.text || '').matchAll(/(?:^|\s)@([a-zA-Z0-9][\w/-]*)(?=$|\s|[,.:;!?])/g)].map(x=>x[1].toLowerCase());
       if(!words.length)return null;
       const {agents:roster}=await this.agentList();
-      targets=callTags?roster.filter(a=>a.unique && words.includes(a.handle)).map(a=>({kind:'live',agent:a.agent || 'claude',host:a.host,id:a.sessionId,name:a.name})):[];
+      targets=callTags?[...new Set(words.map(word=>agents.resolve(roster,word)).filter(Boolean))].map(a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name})):[];
       // Saved names and wake words already have routes; unmatched tags must be visible to the owner.
-      const known=new Set([...roster.filter(a=>a.unique).map(a=>a.handle),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
+      const known=new Set([...roster.flatMap(a=>[a.handle,...(a.aliases || [])]).filter(name=>agents.resolve(roster,name)),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
         ...(rule?.triggers?.keywords || []).flatMap(k=>[...k.matchAll(/@([a-zA-Z0-9][\w/-]*)/g)].map(x=>x[1].toLowerCase()))]);
       unknownTags=[...new Set(words.filter(w=>!known.has(w)))];
       m.ownerAddresses=targets;
@@ -1484,7 +1486,7 @@ class Engine {
       }
       let info = {};
       if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target)); } catch { /* Unknown compaction needs the full quote. */ }
-      if (info.name) d.target = { ...d.target, name: info.name };
+      d.target = await this.currentAgent(d.target, info);
       const hit = sent || null, same = Object.values(this.state.sent).filter(s => s.chat === m.chat && digest(s.target) === digest(hit?.target));
       const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
         compactedAt: info.compactedAt, latest: hit ? same.every(s => s.ts <= hit.ts) : false });
@@ -1524,16 +1526,35 @@ class Engine {
       throw e;
     }
   }
+  // Every route and reply uses the roster name, including saved handles and replies to older stamps.
+  async currentAgent(target, info, fresh=false) {
+    if (!target) return target;
+    if (target.kind==='home') {
+      const saved=this.state.homes?.[homeStoreKey(target)];
+      const id=typeof saved==='string'?saved:saved?.threadId || saved?.sessionId;
+      if (!id) return target;
+      target={...target,id};
+    }
+    if (this.ask.script) try {
+      const {agents:roster}=await this.agentList(fresh);
+      const found=roster.find(a=>a.host===target.host && a.agent===target.agent && a.sessionId===target.id)
+        || agents.resolve(roster.filter(a=>a.host===target.host && a.agent===target.agent),target.id);
+      if (found) return {...target,kind:target.kind==='home'?'home':'live',id:found.sessionId,name:found.name};
+    } catch { /* Inspection can still supply a current name when a machine's roster is unavailable. */ }
+    if (!info && this.ask.inspect) try { info=await this.pool.run(()=>this.ask.inspect(target)); } catch { /* Keep the saved return address. */ }
+    const name=info?.name || info?.cwd?.replace(/\/+$/, '').split('/').pop() || target.name;
+    return name ? {...target,name:agents.handleOf(name)} : target;
+  }
   // Current session names for the owner's /help; a session that cannot be inspected keeps its short id.
   async agentLabels(rule) {
     const names = {};
     for (const target of rule ? [rule.target, ...Object.values(rule.named || {})] : []) {
-      if (target.kind !== 'live' || target.agent !== 'claude' || !this.ask.inspect) continue;
-      try { const info = await this.pool.run(() => this.ask.inspect(target)); if (info?.name) names[target.id] = info.name; } catch { /* The short id still identifies it. */ }
+      if (target.kind !== 'live') continue;
+      try { const current = await this.currentAgent(target); if (current.name) names[target.id] = current.name; } catch { /* The short id still identifies it. */ }
     }
     return names;
   }
-  // The owner's /rename: the addressed Claude session takes the new name on its own machine, keeping its id.
+  // The owner's /rename changes the addressed agent's own name, keeping its id.
   async rename(m, decision) {
     const say = (text, target, name) => this.post(m.chat, target && decision.style === 'stamped' ? this.format(text, 'stamped', target, name, undefined, m.chat) : this.config.aiPrefix + text, m.id, null, target || null, { kind: 'owner-request' });
     const { target, name } = decision;
@@ -1541,14 +1562,15 @@ class Engine {
     if (!target && !decision.rule && m.chat !== this.config.ownerChat) return { ok: true, ignored: 'rename-not-held' };
     if (!target) return say('Say which session: swipe-reply to its message with /rename new name, or write @name /rename new name.');
     if (!name) return say('Give the new name: /rename new name.');
-    if (target.agent !== 'claude' || target.kind !== 'live') return say('Only a Claude session addressed by its id can be renamed from WhatsApp.');
+    if (target.kind !== 'live') return say('Only an agent addressed by its id can be renamed from WhatsApp.');
     let renamed;
     try { renamed = await this.pool.run(() => this.ask.rename(target, name)); }
     catch (e) { return say('Could not rename that session: ' + String(e.message || e).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, 'its id')); }
     // A remembered return address carries the name its later sends are stamped with.
-    for (const origin of Object.values(this.state.origins)) if (origin.agent === 'claude' && [target.id, renamed.sessionId].includes(origin.id)) origin.name = renamed.name;
-    this.save();
-    return say('Renamed' + (renamed.previous && renamed.previous !== renamed.name ? ' from ' + renamed.previous : '') + ' to ' + renamed.name + '.', target, renamed.name);
+    for (const origin of Object.values(this.state.origins)) if (origin.agent === target.agent && [target.id, renamed.sessionId || renamed.threadId].includes(origin.id)) origin.name = renamed.name;
+    this.agentCache=null;this.save();
+    const current=await this.currentAgent({...target,name:renamed.name},{name:renamed.name},true);
+    return say('Renamed' + (renamed.previous && renamed.previous !== renamed.name ? ' from ' + renamed.previous : '') + ' to ' + renamed.name + '.', current, current.name);
   }
   async dispatch(d, requested = false) {
     const key=digest(d.target);this.deliveryBatches ||= new Map();
@@ -1588,7 +1610,7 @@ class Engine {
     insist(d.own || !d.rule?.expiresAt || Date.parse(d.rule.expiresAt)>this.now(),'RULE_EXPIRED','External wiring expired before the response');
     // A chat command's script is not an agent, so its output carries no agent's name or id.
     // A reply carries the session's current name, however it was renamed since the message arrived.
-    if (d.target?.agent === 'claude' && this.ask.inspect && d.command?.type !== 'script') try { const info = await this.pool.run(() => this.ask.inspect(d.target)); if (info?.name) d.target = { ...d.target, name: info.name }; } catch { /* keep the name it had */ }
+    if (d.command?.type !== 'script') d.target = await this.currentAgent(d.target, undefined, true);
     const header = d.command?.header, formatted = this.format(message, d.command?.type === 'script' ? 'plain' : d.style, d.target, undefined, undefined, d.chat, header);
     d.responded = true;
     if (d.readOwed) { d.readOwed = false; void this.acknowledge(d.messageKey).catch(() => {}); }

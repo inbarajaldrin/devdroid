@@ -54,7 +54,7 @@ test('install isolated source runtime; npm only at destination; no service activ
 });
 test('doctor flags a second account on the machine that config.json does not name', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'text-doctor-others-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));
+  const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));
   const execute=async(cmd)=>{if(cmd==='launchctl')return {stdout:'state = running'};if(cmd==='systemctl')return {stdout:'ActiveState=active\nSubState=running\n'};return {};};
   await install({directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute});
   write(path.join(directory,'accounts/second/config.json'),{...config,account:'second'});
@@ -72,7 +72,7 @@ test('install refuses a missing ask dependency before installing or writing runt
 });
 test('doctor never sends; reports absent round trip instead of claiming success', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'text-doctor-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));
+  const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));
   const execute=async(cmd,args)=>{if(cmd==='launchctl')return {stdout:'state = running'};if(cmd==='systemctl')return {stdout:'ActiveState=active\nSubState=running\n'};return {};};
   await install({directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute});
   for(const name of ['baileys','pino','qrcode-terminal','sharp','link-preview-js']){const folder=path.join(directory,'runtime/engine/baileys/node_modules',name);fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'index.js'),'module.exports={};');}

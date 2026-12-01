@@ -2,22 +2,22 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {Engine} = require('../engine/lib/engine.cjs');
-const {roster,handleOf,listText} = require('../engine/lib/agents.cjs');
+const {roster,handleOf,listText,resolve} = require('../engine/lib/agents.cjs');
 const {write,read} = require('../engine/lib/store.cjs');
 const rows={local:[{name:'example-worker-87',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'idle'},{name:'home-a2',sessionId:'22222222-2222-4222-8222-222222222222',pid:2},{name:'home-2e',sessionId:'33333333-3333-4333-8333-333333333333',pid:3},{name:'stopped job',sessionId:'44444444-4444-4444-8444-444444444444',state:'blocked'}],
   box:[{name:'Job hunt (2)',sessionId:'55555555-5555-4555-8555-555555555555',pid:9,status:'busy'}]};
 const threads={local:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-folder',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-folder',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded'}],box:[]};
 const execute=async(bin,args)=>bin==='python3'?{stdout:JSON.stringify(threads[args.includes('--host')?args[args.indexOf('--host')+1]:'local'])}:{stdout:JSON.stringify(bin==='claude'?rows.local:rows[args[args.length-2]])};
-test('short names drop the restart ending; a name two sessions share stays whole; stopped sessions are left out',async()=>{
-  assert.equal(handleOf('agent-os-b6'),'agent-os');assert.equal(handleOf('Job hunt (2)'),'job-hunt');assert.equal(handleOf('/backup-hardisk'),'backup-hardisk');
+test('agents keep their own names and named stopped sessions remain callable for either harness',async()=>{
+  assert.equal(handleOf('agent-os-b6'),'agent-os-b6');assert.equal(handleOf('Job hunt (2)'),'job-hunt-2');assert.equal(handleOf('/backup-hardisk'),'backup-hardisk');
   const {agents}=await roster(['local','box'],'local',execute);
-  assert.deepEqual(agents.map(a=>a.handle).sort(),['example-worker','home-2e','home-a2','job-hunt']);
-  const withCodex=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex').map(a=>a.handle).sort();
-  assert.deepEqual(withCodex,['example-folder-codex-beef','example-folder-codex-c0de','old']);
-  const shown=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex'&&a.handle.startsWith('example-folder'));
-  assert.ok(shown.every(a=>a.name===a.handle),'an unnamed thread is shown under the name it answers to');
-  assert.ok(!agents.some(a=>a.name==='stopped job'));
+  assert.deepEqual(agents.map(a=>a.handle).sort(),['example-worker-87','home-2e','home-a2','job-hunt-2','stopped-job']);
+  const shown=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex');
+  assert.deepEqual(shown.map(a=>a.handle).sort(),['example-folder-beef','example-folder-c0de','old']);
+  assert.ok(shown.every(a=>a.name===a.handle));
+  assert.equal(agents.find(a=>a.name==='stopped-job').status,'asleep');
 });
+
 function fixture(t,config={}){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-agents-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const rulesFile=path.join(dir,'rules.json'),asks=[],sends=[];
@@ -101,11 +101,11 @@ test('each called agent answers with its own label through the saved chat mode',
   });
 });
 test('the owner reaches a running agent by @name in a chat with no rule for it',async t=>{
-  const f=fixture(t);await f.msg('other@g.us','@example-worker how far did the run get?');
+  const f=fixture(t);await f.msg('other@g.us','@example-worker-87 how far did the run get?');
   assert.equal(f.asks.length,1);assert.equal(f.asks[0].target.id,'11111111-1111-4111-8111-111111111111');
 });
 test('nobody but the owner can call an agent by @name',async t=>{
-  const f=fixture(t);await f.msg('team@g.us','@example-worker delete the logs','friend@lid');
+  const f=fixture(t);await f.msg('team@g.us','@example-worker-87 delete the logs','friend@lid');
   assert.equal(f.asks.length,0);
 });
 test("a chat's own wake word still goes to that chat's agent",async t=>{
@@ -118,7 +118,7 @@ test('a name two sessions share, or no running session, reaches nobody',async t=
 });
 test('the agents command lists running agents with their @names',async t=>{
   const f=fixture(t);const r=await f.e.request({cmd:'agents'});
-  assert.match(r.text,/@example-worker/);assert.match(r.text,/any group/);
+  assert.match(r.text,/@example-worker-87/);assert.match(r.text,/any group/);
 });
 test('list is a table with equal harness labels, sorted by busy state then recent activity',()=>{
   const agents=[{host:'local',name:'old',handle:'old',agent:'claude',status:'idle',updatedAt:1},{host:'local',name:'recent',handle:'recent',agent:'codex',status:'idle',updatedAt:3},{host:'box',name:'busy',handle:'busy',agent:'claude',status:'busy',updatedAt:2}];
@@ -164,8 +164,8 @@ test('unloaded Codex threads stay asleep when named or within the configured act
   const list=await roster(['local'],'local',execute,'/ask.py',{now});
   assert.deepEqual(list.agents.map(a=>a.sessionId),['recent','boundary','named','iso','loaded']);
   assert.ok(list.agents.filter(a=>a.sessionId!=='loaded').every(a=>a.status==='asleep'));
-  assert.match(listText(list,['local'],'asleep'),/@recent-codex\s+Codex\s+asleep/);
-  assert.doesNotMatch(listText(list,['local'],'asleep'),/@loaded-codex/);
+  assert.match(listText(list,['local'],'asleep'),/@recent\s+Codex\s+asleep/);
+  assert.doesNotMatch(listText(list,['local'],'asleep'),/@loaded/);
   const narrow=await roster(['local'],'local',execute,'/ask.py',{now,codexAsleepHours:0.5});
   assert.deepEqual(narrow.agents.map(a=>a.sessionId),['named','loaded']);
 });
@@ -176,11 +176,13 @@ test('the engine passes its asleep window and clock to the roster',async t=>{
   f.e.config.codexAsleepHours=3;assert.equal((await f.e.agentList(true)).agents[0].status,'asleep');
 });
 test('asleep window config rejects malformed values and accepts zero and fractional hours',t=>{
-  for(const codexAsleepHours of [-1,'24',null,Infinity,NaN])assert.throws(()=>fixture(t,{codexAsleepHours}),{code:'INVALID_CONFIG'});
-  for(const codexAsleepHours of [0,0.5,24])assert.doesNotThrow(()=>fixture(t,{codexAsleepHours}));
+  for(const key of ['agentAsleepHours','codexAsleepHours']){
+    for(const value of [-1,'24',null,Infinity,NaN])assert.throws(()=>fixture(t,{[key]:value}),{code:'INVALID_CONFIG'});
+    for(const value of [0,0.5,24])assert.doesNotThrow(()=>fixture(t,{[key]:value}));
+  }
 });
 test('the owner calls an asleep Codex thread alongside Claude using the ordinary delivery path',async t=>{
-  const f=fixture(t);await f.msg('other@g.us','@example-worker @old say hi');
+  const f=fixture(t);await f.msg('other@g.us','@example-worker-87 @old say hi');
   assert.deepEqual(f.asks.map(a=>a.target.agent).sort(),['claude','codex']);
   assert.ok(Object.values(f.e.state.deliveries).every(d=>d.status==='accepted'));
 });
@@ -235,7 +237,7 @@ test("a chat command's output is posted without an agent's name or id",async t=>
   assert.ok(out);assert.ok(out.text.startsWith('AI: '));assert.ok(!out.text.includes('66666666'));assert.ok(!out.text.includes('Claude'));
 });
 test("with two numbers in a chat, only the main number's engine answers @name",async t=>{
-  const f=fixture(t);f.e.config.account='us';await f.msg('other@g.us','@example-worker how far did the run get?');
+  const f=fixture(t);f.e.config.account='us';await f.msg('other@g.us','@example-worker-87 how far did the run get?');
   assert.equal(f.asks.length,0);
 });
 test('a sent message is deleted for everyone only with the owner\'s explicit word, and only once',async t=>{
@@ -271,12 +273,90 @@ test("in a group of only the owner's own numbers, an agent's message carries its
   await f.e.request({cmd:'send',chat:'shared@g.us',message:'plan settled',target});
   assert.ok(!f.sends.at(-1).text.includes('lab-lead'),'a group with other people stays plain');
 });
-test("a renamed Claude session is stamped with its current name, not one saved before the rename",()=>{
+test('formatting uses the resolved roster name for either harness',()=>{
   const {identity}=require('../engine/lib/identity.cjs');
-  const home=fs.mkdtempSync(path.join(os.tmpdir(),'id-'));fs.mkdirSync(path.join(home,'.claude/sessions'),{recursive:true});
-  const id='77777777-7777-4777-8777-777777777777';
-  fs.writeFileSync(path.join(home,'.claude/sessions/1.json'),JSON.stringify({sessionId:id,name:'new name'}));
-  assert.equal(identity({kind:'live',agent:'claude',id,name:'old name'},{HOME:home}),'new name');
-  assert.equal(identity({kind:'live',agent:'claude',id:'88888888-8888-4888-8888-888888888888',name:'saved'},{HOME:home}),'saved');
-  fs.rmSync(home,{recursive:true,force:true});
+  for(const agent of ['claude','codex']){
+    assert.equal(identity({kind:'live',agent,name:'new name'}),'new-name');
+    assert.equal(identity({kind:'live',agent,cwd:'/work/folder/'}),'folder');
+  }
+});
+
+test('names, collisions, folder fallback and expiry follow one rule across harnesses and machines',async()=>{
+  const now=Date.parse('2026-12-01T12:00:00Z'),hour=3600000;
+  const data=[
+    {id:'11111111-1111-4111-8111-11111111beef',name:'same',status:'idle'},
+    {id:'22222222-2222-4222-8222-22222222beef',name:'same',status:'idle'},
+    {id:'folder',cwd:'/work/plain/',status:'notLoaded',updatedAt:now-hour},
+    {id:'old',cwd:'/work/old',status:'notLoaded',updatedAt:now-25*hour},
+    {id:'named',name:'kept',status:'notLoaded',updatedAt:1},
+  ];
+  const execute=async(bin,args)=>({stdout:JSON.stringify(bin==='python3'?data:data.map(({id,...row})=>({...row,sessionId:id,status:row.status==='notLoaded'?'stopped':row.status})))});
+  const list=await roster(['local'],'local',execute,'/ask.py',{now,agentAsleepHours:24});
+  for(const harness of ['claude','codex']){
+    const agents=list.agents.filter(a=>a.agent===harness);
+    assert.deepEqual(agents.map(a=>a.sessionId),data.filter(a=>a.id!=='old').map(a=>a.id));
+    assert.equal(agents.find(a=>a.sessionId==='folder').name,'plain-folder');
+    assert.equal(agents.find(a=>a.sessionId==='named').status,'asleep');
+    assert.ok(agents.filter(a=>a.sessionId.includes('-')).every(a=>a.name.startsWith('same-') && a.name.endsWith('beef')));
+  }
+  // The same id on two hosts cannot be told apart by its ending; it must never route by guess.
+  assert.ok(list.agents.filter(a=>a.sessionId.includes('-')).every(a=>!a.unique));
+  const unique=await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?[data[1]]:[{...data[0],sessionId:data[0].id}])}),'/ask.py',{now});
+  assert.equal(new Set(unique.agents.map(a=>a.name)).size,2);
+  assert.ok(unique.agents.every(a=>a.unique && a.name===a.handle));
+  const narrow=await roster(['local'],'local',execute,'/ask.py',{now,agentAsleepHours:0,codexAsleepHours:24});
+  assert.ok(!narrow.agents.some(a=>a.sessionId==='folder'));
+});
+
+test('recent engine activity keeps an otherwise expired unnamed agent callable for either harness',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=fixture(t),now=Date.parse('2026-12-01T12:00:00Z'),id=rows.local[0].sessionId;f.e.now=()=>now;
+    f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?[{id,sessionId:id,cwd:'/work/recent',status:agent==='codex'?'notLoaded':'stopped',updatedAt:1}]:[])});
+    assert.equal((await f.e.agentList(true)).agents.length,0);
+    f.e.state.sent.fixture={target:{agent,host:'local',id},ts:now-1000};
+    const list=await f.e.agentList(true);assert.equal(list.agents[0].name,'recent');assert.equal(list.agents[0].status,'asleep');
+  }
+});
+
+test('Codex migration aliases and saved stamps use the thread id and canonical reply name',async t=>{
+  const f=fixture(t,{legacyHost:'local'}),id=threads.local[1].id;
+  for(const [n,text] of ['@example-folder-beef hello','@example-folder-codex-beef hello'].entries()) await f.e.receive({id:'alias'+n,chat:'owner@lid',senders:['owner@lid'],text});
+  await f.e.receive({id:'stamp',chat:'owner@lid',senders:['owner@lid'],text:'follow up',quotedOwn:true,quotedText:'`Codex · example-folder-codex-beef`\n\nold\n\n_'+id+'_'});
+  const bundle=read(f.rulesFile);bundle.rules[0].style='stamped';bundle.rules[0].target={kind:'standing',agent:'codex',host:'local',id:'example-folder-codex-beef'};write(f.rulesFile,bundle);
+  await f.msg('team@g.us','@ai follow up');
+  assert.equal(f.asks.length,4);assert.ok(f.asks.every(a=>a.target.id===id && a.target.name==='example-folder-beef'));
+  for(const d of Object.values(f.e.state.deliveries)) await f.e.request({cmd:'respond',deliveryId:d.id,message:'Ready'});
+  assert.ok(f.sends.filter(s=>s.text.includes('Ready')).every(s=>s.text.includes('Codex · example-folder-beef')));
+  assert.ok(!f.sends.some(s=>s.text.includes('Unknown agent tag')));
+});
+
+test('replies refresh a renamed agent through the roster for either harness',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=fixture(t),id=rows.local[0].sessionId;let name='work';
+    f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?[{id,sessionId:id,name,status:'idle'}]:[])});
+    await f.msg('owner@lid','@work status');
+    const d=Object.values(f.e.state.deliveries)[0];name='renamed';
+    await f.e.request({cmd:'respond',deliveryId:d.id,message:'Ready'});
+    assert.match(f.sends.at(-1).text,new RegExp((agent==='codex'?'Codex':'Claude')+' · renamed'));
+    assert.equal(d.target.id,id);
+  }
+});
+
+
+test('an id-suffixed migration alias stays valid after the other folder agent leaves the roster',async()=>{
+  const id=threads.local[1].id;
+  const list=await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?[threads.local[1]]:[])}),'/ask.py');
+  assert.equal(list.agents[0].name,'example-folder');
+  for(const alias of ['example-folder','example-folder-codex','example-folder-codex-beef']) assert.equal(resolve(list.agents,alias).sessionId,id);
+});
+
+test('notices name a retained home agent by its current roster name for either harness',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=fixture(t),id=rows.local[0].sessionId,target={kind:'home',agent,host:'local',cwd:'/project',homeKey:'saved-key',name:'initial-name'};
+    const {createHash}=require('node:crypto');
+    f.e.state.homes[createHash('sha256').update(JSON.stringify(['local',agent,'home','/project','saved-key'])).digest('hex')]=id;
+    f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?[{id,sessionId:id,name:'current-name',status:'idle'}]:[])});
+    const names=await f.e.agentNames([{after:{target}}]);
+    assert.equal(names['saved-key'],'current-name (11111111)');
+  }
 });
