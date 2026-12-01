@@ -429,6 +429,7 @@ def test_low_production_subprocess_error_parser_with_fake_process(monkeypatch,pa
 def test_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,conflict):
     dependency=Path(os.environ.get('SIGN_IN_PLUGIN') or Path(__file__).resolve().parents[2]/'sign-in')
     if not dependency.is_dir():pytest.skip('Dependency checkout required')
+    expected_version=json.loads((dependency/'browser/versions.json').read_text())['opencli']['version']
     helper=Path(__file__).resolve().parents[1]/'scripts/browser-runtime.mjs'
     result=subprocess.run(['node',str(Path(__file__).resolve().parent/'testing/sign-in-output.mjs'),str(dependency),str(helper),*(['conflict'] if conflict else [])],env=dict(os.environ,HOME=str(tmp_path),TMPDIR=str(tmp_path),SIGN_IN_HOME=str(tmp_path/'sign-in-home')),text=True,capture_output=True,check=True)
     receipt=json.loads(result.stdout)
@@ -437,7 +438,7 @@ def test_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,conflict)
         assert receipt['status']==1 and json.loads(receipt['stderr'])['code']=='DAEMON_CONFLICT'
     else:
         proof=json.loads(receipt['stdout']);assert receipt['status']==0 and proof['ok'] is True
-        assert Path(proof['data']['binary']).is_absolute() and proof['data']['version']=='2.0.2'
+        assert Path(proof['data']['binary']).is_absolute() and proof['data']['version']==expected_version
 
 
 def test_production_runner_sets_owned_session_idle_timeout(system,tmp_path,monkeypatch):
