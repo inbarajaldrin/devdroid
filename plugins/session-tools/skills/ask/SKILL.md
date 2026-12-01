@@ -153,9 +153,9 @@ in a Claude worker's brief. Either can message you with `ask.py`.
 
 In `/text`, names come from the session/thread name or the unnamed agent's folder, with
 spaces and punctuation replaced by hyphens and letters lowercase. Names keep their
-endings; each collision group uses its shortest distinguishing UUID endings, avoiding canonical names. Generated-name resolution checks the ending against its unique UUID owner before machine or harness scope; missing or ambiguous endings refuse. Identical UUIDs get no invented discriminator. Both harnesses stay
-on the roster while running, indefinitely when named, or within `agentAsleepHours`
-(default 24) when unnamed and stopped. `codexAsleepHours` remains an alias for both
+endings; each collision group uses its shortest distinguishing UUID endings, avoiding canonical names. Generated-name resolution checks the ending against its unique UUID owner before machine or harness scope; missing or ambiguous endings refuse. Identical UUIDs get no invented discriminator. Agents of both harnesses stay
+on the roster while running, or within `agentAsleepHours`
+(default 24) after they stop, named or not. `codexAsleepHours` remains an alias for both
 harnesses when the neutral key is absent. Stopped agents show as `asleep` and resume
 when messaged. `/list` shows the current name and harness. Typed tags use current-roster ownership. `/text` resolves generated names to full UUIDs when routes are saved, before approval or replication; unresolved or ambiguous saves refuse. Those saved routes retain the exact agent when an ending is reused. Native names remain named references.
 

@@ -24,8 +24,8 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
     let rows = [], threads = [], claudeError, codexError;
     try {
       const out = host === here
-        ? await execute('claude', ['agents', '--json'], { maxBuffer: 4 * 1024 * 1024, timeout: 10000 })
-        : await execute('ssh', ['-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes', host, 'bash -lc "claude agents --json"'], { maxBuffer: 4 * 1024 * 1024, timeout: 15000 });
+        ? await execute('claude', ['agents', '--json', '--all'], { maxBuffer: 4 * 1024 * 1024, timeout: 10000 })
+        : await execute('ssh', ['-o', 'ConnectTimeout=5', '-o', 'BatchMode=yes', host, 'bash -lc "claude agents --json --all"'], { maxBuffer: 4 * 1024 * 1024, timeout: 15000 });
       const parsed = JSON.parse(out.stdout);
       rows = Array.isArray(parsed) ? parsed : parsed.agents || [];
     } catch (e) { claudeError = e.code || e.message; }
@@ -50,8 +50,8 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
     }
     for (const row of latest.values()) {
       const updatedAt = Math.max(activity(row.updatedAt), recent[agentKey({ ...row, host })] || 0);
-      // Named agents remain callable indefinitely; unnamed agents remain while running or recently used.
-      if (!row.running && !row.name && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
+      // Any agent, Claude or Codex, named or not, stays listed and callable while running or used within the window.
+      if (!row.running && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
       const name = handleOf(row.name) || handleOf(folderOf(row.cwd)) || handleOf(row.sessionId) || 'agent';
       agents.push({ handle: name, name, baseName: name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name });
     }
