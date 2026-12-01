@@ -89,7 +89,7 @@ test('the extension runs page scripts with the browser\'s own attribute reads, c
   assert.equal(plain(stealth+';\nsettle()'),"\n    'skipped'\n  ;\nsettle()");assert.equal(plain('settle()'),'settle()');
   assert.throws(()=>patchSource('async function other() {}'),{code:'EXTENSION_PATCH'});
 });
-test('an extension installed before the change gets it at upgrade, checked against its receipt first',async t=>{
+test('an extension missing its page-script wrapper is patched at upgrade after receipt verification',async t=>{
   const f=layer(t);await setup(f.file,f.source,f.deps);
   const ext=path.join(f.root,'opencli-extension',pins.extension.version),receiptFile=path.join(f.root,'install.json'),receipt=read(receiptFile);
   fakeExtension(ext);receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(ext);fs.writeFileSync(receiptFile,JSON.stringify(receipt));

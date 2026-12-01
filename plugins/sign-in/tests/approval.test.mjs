@@ -126,7 +126,7 @@ test('native content keeps the question separate and replaces URL pairs with fri
  const content=alertContent(message);assert.equal(content.question,'Create this client?');assert.equal(content.body,'Account: owner@example.invalid\n\n📄 Read the policy\n\nhttps://example.invalid/unlabelled');assert.deepEqual(content.links,[{url:'https://example.invalid/policy',start:content.body.indexOf('📄'),length:'📄 Read the policy'.length}]);
  assert.deepEqual(alertContent('Confirm?'),{question:'Confirm?',body:'',links:[]});
 });
-test('layout A uses native question text, friendly and email links, small body type and a default blue action without showing a window',{skip:process.platform!=='darwin'},async()=>{
+test('the native alert uses native question text, friendly and email links, small body type and a default blue action without showing a window',{skip:process.platform!=='darwin'},async()=>{
  const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
  const message='Create a Desktop client?\n\nAccount: owner@example.invalid\n\nRead the policy\nhttps://example.invalid/policy',content=alertContent(message);
  const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:"));

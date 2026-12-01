@@ -1,7 +1,8 @@
 // Whether a login is signed in, read from the browser itself instead of words on a page: when a sign-in completes,
 // the cookie names that appeared for the site (HttpOnly, persistent, lasting at least a day) are learned as that login's
 // sign-in cookies. Later, all of them present and unexpired means the site still holds the sign-in; any of them gone
-// or expired means it does not. Only names, hosts and expiry are ever read; cookie values never leave the browser.
+// or expired means it does not. File reads select cookie metadata only. DevTools returns cookie values into
+// process memory; liveCookies returns only host, name, expiry and HttpOnly metadata.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,9 +43,8 @@ export async function liveCookies(port, origin, cdp) {
   const { cookies = [] } = await cdp(port, send => send('Storage.getCookies'));
   return cookies.filter(c => onSite(c.domain, domain)).map(c => ({ host: c.domain, name: c.name, expires: c.session || c.expires <= 0 ? 0 : c.expires * 1000, httpOnly: !!c.httpOnly }));
 }
-// The sign-in cookies: names present after signing in that were not there before, persistent for at least a day, and
-// HttpOnly. A site keeps its sign-in where its pages' scripts cannot read it; analytics and advertising cookies are
-// written by those scripts, so they never qualify. No cookie or site is named.
+// Learn cookie candidates absent before sign-in that are HttpOnly and expire more than a day later.
+// The filter uses cookie metadata and does not establish a cookie's purpose; JavaScript-written cookies cannot qualify.
 export function learn(before, after, now = Date.now()) {
   const had = new Set(before.map(key)), seen = new Set(), out = [];
   for (const c of after) if (!had.has(key(c)) && c.httpOnly === true && c.expires > now + DAY && !seen.has(key(c))) { seen.add(key(c)); out.push({ host: String(c.host).replace(/^\./, ''), name: c.name }); }
@@ -62,7 +62,8 @@ export function validCookies(list) {
 
 // A site that keeps its sign-in only "for this browser session" loses it whenever the login's browser closes.
 // Before sign-in closes a login's browser, those sessions are kept: the site's session cookies are given an expiry,
-// so the next start still holds the sign-in. Only the login's own sites; values never leave the browser.
+// so the next start retains those cookies. Only the login's own sites are changed;
+// the function returns only a count.
 export async function keepSessions(port, origins, cdp, { days = 30, now = Date.now() } = {}) {
   const domains = [...new Set(origins.map(siteDomain))];
   return cdp(port, async send => {

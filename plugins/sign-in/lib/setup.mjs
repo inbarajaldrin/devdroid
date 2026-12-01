@@ -51,8 +51,8 @@ export function verifyRuntime(root = ROOT) {
   return expected;
 }
 const components = () => ['opencli', `opencli-extension/${pins.extension.version}`, 'runtime'];
-// Installs from before regular Chrome also recorded a downloaded Chrome for Testing. That copy is no longer
-// used: its pin and receipt entry are set aside here, and its folder is left on disk untouched.
+// Exclude Chrome for Testing pins and receipt entries from active installation verification.
+// Keep its folder available for reading legacy login state during carry.
 export function currentReceipt(receipt) {
   if (!receipt?.pins?.chrome) return receipt;
   const { chrome, ...rest } = receipt.pins;
@@ -246,8 +246,8 @@ async function upgradeRuntime(d, receiptFile) {
   const recorded = read(receiptFile), receipt = currentReceipt(recorded);
   insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no upgrade was attempted');
   if (receipt !== recorded) atomicJSON(receiptFile, receipt);
-  // An extension installed before its page-script change gets it now: checked against its receipt first,
-  // then changed and hashed again. Chrome runs the new code from the next browser start.
+  // Verify an extension against its receipt before applying a missing page-script wrapper,
+  // then record the patched hashes. Running browsers load it on their next start.
   const extensionKey = `opencli-extension/${pins.extension.version}`, extensionDir = path.join(d.root, extensionKey);
   let extension = null;
   if (receipt.files?.[extensionKey] && fs.existsSync(extensionDir) && !readsPatched(extensionDir)) {

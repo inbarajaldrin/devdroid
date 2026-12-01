@@ -170,19 +170,20 @@ globals or credentials. Google Workspace separately checks the active account
 email for its API feature.
 
 Generic sites need no website-specific code. The hand-off records an exposed
-account/avatar label as a marker and saves `recordedAt`. Later checks require
-the configured HTTPS origin, no recognizable login, signed-out or challenge
-page, and that marker when one was recorded. A changed visible label refuses.
-The marker comes from the page where sign-in finished, and other pages of the
-site (an editor, a JSON view) often never show it. A check that finds the page
-settled without it refuses with `MARKER_NOT_ON_PAGE`: waiting will not help, so
-check on the page where the person signed in.
+account/avatar label as a marker and saves `recordedAt`. Checks require the
+configured HTTPS origin and refuse challenges or a different account label.
+Learned sign-in cookies, then an available site-account check, provide evidence
+that can resolve signed-out wording or a missing marker. Without that evidence,
+a settled check page missing its marker refuses with `MARKER_NOT_ON_PAGE`;
+check on the page where sign-in finished. Task pages with no account-label
+candidates can be read when otherwise signed in.
 
 Generic results carry `assurance:generic-lower` and `personalIdentityVerified:false`.
 A public page can contain the same name, and a generic classifier cannot recognize
 every sign-in interface. When no account label is exposed, the recorded identity
-is empty: later checks establish only origin and page state and cannot detect
-an unexposed person change. Never invent identity facts or use a page title as one.
+is empty. Later checks can use learned cookies or a site-account check as well
+as origin and page state, but cannot identify an account change without an
+exposed identity. Never invent identity facts or use a page title as one.
 `list` reports the recording separately from an enrolled personal identity.
 
 `enroll LOGIN` re-records the current observable identity without
@@ -206,8 +207,9 @@ Page JavaScript is not a sandbox against hostile local code, alternate JavaScrip
 exploits or code with independent shell/network access.
 
 An adapter can prepare a download selection. `sign-in download LOGIN --adapter SITE --to FILE`
-adopts its tab, validates the offered filename and runs the pinned adapter's content/provenance
-validator. The destination and `.source.json` are created exclusively. Ordinary
+adopts its tab and checks an offered filename when the selection specifies one. A pinned
+adapter with a selection also runs its content/provenance validator; `.source.json` is
+created only when that validator returns provenance. Destination files are created exclusively. Ordinary
 `download LOGIN --session TASK --click TARGET --to FILE` also preserves existing files. Chrome's
 browser-wide download setting is locked through completion and the acknowledged deny guard.
 A private download capture keeps uncertain files in its owner-only take folder.
@@ -243,8 +245,9 @@ checked rather than a fresh page, and the browser stays open for 15 minutes afte
 each command instead of closing when idle. If the browser has closed since, the
 person signs in again. Grants and the stops inside the page apply as for any tab.
 
-The page must stay on the login's HTTPS site and be signed in, checked before and
-after every command; Google Console and Google sign-in pages refuse.
+Drive checks the task page before reads and actions, and checks its location
+and identity after page-changing commands. Navigation is checked after opening;
+close reads no page. Google Console and Google sign-in pages refuse.
 
 Reading, moving around, `run` and `eval` need no grant. Every other command changes the page
 and needs the person's standing grant for that part of the site. Ask for it with
@@ -308,7 +311,7 @@ the person or changing a saved drive-blocking choice.
 
 # Existing logins and remote access
 
-Removed identity kinds load as generic: the observation URL is preserved, old
+Only kinds listed in `retired-identities.json` load as generic; unknown or unavailable kinds refuse. For listed kinds, the observation URL is preserved, old
 expected facts are cleared and `recordedAt` is removed. Open the login to record
 fresh page evidence before checking it again. Existing generic markers and Google
 Workspace email checks are preserved.
