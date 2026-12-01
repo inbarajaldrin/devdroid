@@ -13,7 +13,7 @@ test('agents keep their own names and named stopped sessions remain callable for
   const {agents}=await roster(['local','box'],'local',execute);
   assert.deepEqual(agents.map(a=>a.handle).sort(),['example-worker-87','home-2e','home-a2','job-hunt-2','stopped-job']);
   const shown=(await roster(['local','box'],'local',execute,'/ask.py')).agents.filter(a=>a.agent==='codex');
-  assert.deepEqual(shown.map(a=>a.handle).sort(),['example-folder-beef','example-folder-c0de','old']);
+  assert.deepEqual(shown.map(a=>a.handle).sort(),['example-folder-e','example-folder-f','old']);
   assert.ok(shown.every(a=>a.name===a.handle));
   assert.equal(agents.find(a=>a.name==='stopped-job').status,'asleep');
 });
@@ -223,7 +223,7 @@ test('a parent whose own name contains a slash folds its children, including wit
   for (const filter of ['', 'active']) {const output=listText({agents:[parent,child]},['local'],filter);assert.match(output,/@example\/worker \(\+1\)/);assert.doesNotMatch(output,/\/draw/);}
 });
 test('the owner reaches a loaded Codex thread by its folder name',async t=>{
-  const f=fixture(t);await f.msg('other@g.us','@example-folder-beef check the figure');
+  const f=fixture(t);await f.msg('other@g.us','@example-folder-f check the figure');
   assert.equal(f.asks[0].target.agent,'codex');assert.equal(f.asks[0].target.id,'01a1bbbb-0000-7000-8000-00000000beef');
 });
 test("a chat command's output is posted without an agent's name or id",async t=>{
@@ -295,12 +295,11 @@ test('names, collisions, folder fallback and expiry follow one rule across harne
   for(const harness of ['claude','codex']){
     const agents=list.agents.filter(a=>a.agent===harness);
     assert.deepEqual(agents.map(a=>a.sessionId),data.filter(a=>a.id!=='old').map(a=>a.id));
-    assert.ok(agents.find(a=>a.sessionId==='folder').name.startsWith('plain-'));
+    assert.equal(agents.find(a=>a.sessionId==='folder').name,'plain');
     assert.equal(agents.find(a=>a.sessionId==='named').status,'asleep');
-    assert.ok(agents.filter(a=>a.sessionId.includes('-')).every(a=>a.name.startsWith('same-') && a.name.endsWith('beef')));
+    assert.ok(agents.filter(a=>a.sessionId.includes('-')).every(a=>a.name==='same' && !a.unique));
   }
-  assert.equal(new Set(list.agents.map(a=>a.name)).size,list.agents.length);
-  assert.ok(list.agents.every(a=>a.unique));
+  assert.ok(list.agents.every(a=>!a.unique && resolve(list.agents,a.name)===null));
   const unique=await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?[data[1]]:[{...data[0],sessionId:data[0].id}])}),'/ask.py',{now});
   assert.equal(new Set(unique.agents.map(a=>a.name)).size,2);
   assert.ok(unique.agents.every(a=>a.unique && a.name===a.handle));
@@ -320,11 +319,11 @@ test('recent engine activity keeps an otherwise expired unnamed agent callable f
 
 test('UUID reply stamps route to the exact thread and replies use its current name',async t=>{
   const f=fixture(t,{legacyHost:'local'}),id=threads.local[1].id;
-  await f.msg('owner@lid','@example-folder-beef hello');
+  await f.msg('owner@lid','@example-folder-f hello');
   await f.e.receive({id:'stamp',chat:'owner@lid',senders:['owner@lid'],text:'follow up',quotedOwn:true,quotedText:'`Codex · old display label`\n\nold\n\n_'+id+'_'});
-  assert.equal(f.asks.length,2);assert.ok(f.asks.every(a=>a.target.id===id && a.target.name==='example-folder-beef'));
+  assert.equal(f.asks.length,2);assert.ok(f.asks.every(a=>a.target.id===id && a.target.name==='example-folder-f'));
   for(const d of Object.values(f.e.state.deliveries))await f.e.request({cmd:'respond',deliveryId:d.id,message:'Ready'});
-  assert.ok(f.sends.filter(s=>s.text.includes('Ready')).every(s=>s.text.includes('Codex · example-folder-beef')));
+  assert.ok(f.sends.filter(s=>s.text.includes('Ready')).every(s=>s.text.includes('Codex · example-folder-f')));
 });
 
 test('replies refresh a renamed agent through the roster for either harness',async t=>{
@@ -378,25 +377,27 @@ test('review 5: every displayed tag, including underscores and empty normalized 
 
 test('generated id endings never displace canonical names across harnesses',async()=>{
   const inputs=[
-    {agent:'claude',id:'11111111-1111-4111-8111-00000000aaaa',name:'project-codex-beef'},
+    {agent:'claude',id:'11111111-1111-4111-8111-00000000aaaa',name:'project-codex-f'},
     {agent:'codex',id:'22222222-2222-4222-8222-00000000beef',name:'project-codex'},
     {agent:'claude',id:'33333333-3333-4333-8333-00000000cafe',name:'project-codex'},
-    {agent:'codex',id:'44444444-4444-4444-8444-00000000aaaa',name:'project-codex-0beef'},
+    {agent:'codex',id:'44444444-4444-4444-8444-00000000aaaa',name:'project-codex-ef'},
   ];
   const execute=async bin=>({stdout:JSON.stringify(inputs.filter(a=>(a.agent==='claude')===(bin==='claude')).map(a=>({...a,sessionId:a.id,status:'idle'})))});
   const {agents}=await roster(['local'],'local',execute,'/fixture/ask.py');
-  assert.equal(agents.find(a=>a.sessionId===inputs[0].id).name,'project-codex-beef');
-  assert.equal(agents.find(a=>a.sessionId===inputs[3].id).name,'project-codex-0beef');
+  assert.equal(agents.find(a=>a.sessionId===inputs[0].id).name,'project-codex-f');
+  assert.equal(agents.find(a=>a.sessionId===inputs[3].id).name,'project-codex-ef');
   assert.equal(new Set(agents.map(a=>a.name)).size,agents.length);
   assert.ok(agents.every(a=>resolve(agents,a.name)?.sessionId===a.sessionId));
-  assert.notEqual(agents.find(a=>a.sessionId===inputs[1].id).name,'project-codex-beef');
+  assert.equal(agents.find(a=>a.sessionId===inputs[1].id).name,'project-codex-eef');
+  assert.equal(agents.find(a=>a.sessionId===inputs[2].id).name,'project-codex-afe');
 });
 
-test('two generated names remain distinct even when the same UUID appears in both harnesses',async()=>{
+test('identical UUIDs refuse ambiguous names without inventing a non-UUID discriminator',async()=>{
   const row={id:'11111111-1111-4111-8111-11111111beef',sessionId:'11111111-1111-4111-8111-11111111beef',name:'same',status:'idle'};
   const {agents}=await roster(['local'],'local',async()=>({stdout:JSON.stringify([row])}),'/fixture/ask.py');
-  assert.equal(new Set(agents.map(a=>a.name)).size,2);
-  assert.ok(agents.every(a=>a.unique && resolve(agents,a.name)===a));
+  assert.ok(agents.every(a=>a.name==='same' && !a.generatedSuffix && !a.unique));
+  assert.equal(resolve(agents,'same'),null);
+  assert.match(listText({agents},['local']),/No UUID ending can distinguish/);
 });
 
 test('listing preserves rules and retained targets while native names ending in -codex remain callable',async t=>{
@@ -414,12 +415,12 @@ test('listing preserves rules and retained targets while native names ending in 
   assert.equal(read(f.rulesFile).rules[0].target.id,'helper-codex');
 });
 
-test('generated names stay unique and stable across many repeated registrations and roster ordering',async()=>{
+test('indistinguishable UUID registrations refuse consistently regardless of roster ordering',async()=>{
   const id='11111111-1111-4111-8111-11111111beef',hosts=Array.from({length:40},(_,i)=>'box'+i);
   const execute=async bin=>({stdout:JSON.stringify([bin==='python3'?{id,name:'shared',status:'idle'}:{sessionId:id,name:'shared',status:'idle'}])});
   const first=(await roster(hosts,'local',execute,'/fixture/ask.py')).agents;
-  assert.equal(new Set(first.map(a=>a.name)).size,first.length);
-  assert.ok(first.every(a=>a.unique && resolve(first,a.name)===a));
+  assert.ok(first.every(a=>!a.unique && !a.generatedSuffix && a.name==='shared'));
+  assert.equal(resolve(first,'shared'),null);
   const second=(await roster([...hosts].reverse(),'local',execute,'/fixture/ask.py')).agents;
   const identities=rows=>rows.map(a=>JSON.stringify([a.host,a.agent,a.sessionId,a.name])).sort();
   assert.deepEqual(identities(first),identities(second));
@@ -432,4 +433,73 @@ test('unnamed agents answer to their canonical folder tag without synthetic harn
     await f.msg('owner@lid','@project-'+agent+' status');assert.equal(f.asks.length,0);
     await f.msg('owner@lid','@project status');assert.equal(f.asks.length,1);assert.equal(f.asks[0].target.id,id);
   }
+});
+
+const suffixIds=['11111111-1111-4111-8111-00000001beef','22222222-2222-4222-8222-00000002beef','33333333-3333-4333-8333-00000003beef'];
+async function helpers(ids, extra=[]){
+  return (await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?[...ids.map(id=>({id,name:'helper',status:'idle'})),...extra]:[])}),'/fixture/ask.py')).agents;
+}
+
+test('same-name groups compute distinguishing UUID endings together and stale tags cannot transfer when a member leaves',async()=>{
+  const first=await helpers(suffixIds);
+  assert.deepEqual(first.map(a=>a.handle),['helper-1beef','helper-2beef','helper-3beef']);
+  for(const a of first)assert.ok(a.sessionId.endsWith(a.handle.slice('helper-'.length)));
+  const after=await helpers(suffixIds.slice(1));
+  assert.equal(resolve(after,first[0].handle),null);
+  assert.equal(resolve(after,'helper-beef'),null);
+  for(const a of first.slice(1))assert.equal(resolve(after,a.handle)?.sessionId,a.sessionId);
+});
+
+test('joining members cannot take existing generated names or make an ambiguous UUID ending callable',async()=>{
+  const first=await helpers(suffixIds.slice(1));
+  const joined=await helpers(suffixIds);
+  for(const a of first)assert.equal(resolve(joined,a.handle)?.sessionId,a.sessionId);
+  const d='44444444-4444-4444-8444-00000011beef';
+  const collision=await helpers([...suffixIds,d]);
+  assert.deepEqual(collision.map(a=>a.handle),['helper-01beef','helper-02beef','helper-03beef','helper-11beef']);
+  assert.equal(resolve(collision,'helper-1beef'),null);
+  assert.equal(resolve(collision,'helper-beef'),null);
+  for(const a of first)assert.equal(resolve(collision,a.handle)?.sessionId,a.sessionId);
+});
+
+test('standing targets using an absent agent generated name stay held with the UUID-ending reason',async t=>{
+  for(const agent of ['claude','codex']){
+    const f=fixture(t);let ids=[...suffixIds];
+    f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?ids.map(id=>({id,sessionId:id,name:'helper',status:'idle'})):[])});
+    const initial=(await f.e.agentList(true)).agents;
+    const savedName=initial.find(a=>a.sessionId===suffixIds[0]).handle;
+    const bundle=read(f.rulesFile);bundle.rules[0].target={kind:'standing',agent,host:'local',id:savedName};write(f.rulesFile,bundle);
+    ids=ids.slice(1);await f.e.agentList(true);
+    await assert.rejects(f.msg('team@g.us','@ai follow up','friend@lid'),error=>error.code==='AGENT_UNRESOLVED' && error.message.includes('UUID ending'));
+    assert.equal(f.asks.length,0);assert.equal(Object.values(f.e.state.failures)[0].status,'held');
+    assert.equal(read(f.rulesFile).rules[0].target.id,savedName);
+  }
+});
+
+test('UUID-ending refusal notes do not stop another valid tag from receiving its message',async t=>{
+  const f=fixture(t);f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?suffixIds.slice(1).map(id=>({id,name:'helper',status:'idle'})):[])});
+  await f.msg('owner@lid','@helper-beef @helper-2beef status');
+  assert.deepEqual(f.asks.map(a=>a.target.id),[suffixIds[1]]);
+  assert.ok(f.sends.some(s=>s.text.includes('UUID ending') && s.text.includes('ambiguous')));
+});
+
+test('generated suffix uniqueness is checked across harnesses before applying a standing target scope',async t=>{
+  const f=fixture(t);f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:suffixIds[1],name:'helper',status:'idle'}]:[{sessionId:suffixIds[2],name:'helper',status:'idle'}])});
+  await assert.rejects(f.e.currentAgent({kind:'standing',agent:'codex',host:'local',id:'helper-beef'}),error=>error.code==='AGENT_UNRESOLVED' && error.message.includes('ambiguous'));
+  const found=await f.e.currentAgent({kind:'standing',agent:'codex',host:'local',id:'helper-2beef'});
+  assert.equal(found.id,suffixIds[1]);
+});
+
+test('current generated names retain their UUID owner when another base name overlaps their ending',async()=>{
+  const ids=['11111111-1111-4111-8111-00000000beef','22222222-2222-4222-8222-00000000beef'];
+  const list=await helpers(ids,[{id:'33333333-3333-4333-8333-00000000beef',name:'helper-1',status:'idle'}]);
+  const a=list.find(a=>a.sessionId===ids[0]);
+  assert.equal(a.generatedSuffix,'1-00000000beef');
+  assert.equal(resolve(list,a.handle)?.sessionId,ids[0]);
+});
+
+test('generated lookup validates the appended text against the UUID rather than trusting its label metadata',async()=>{
+  const list=await helpers(suffixIds);
+  list[0].handle=list[0].name='helper-cafe';
+  assert.equal(resolve(list,'helper-cafe'),null);
 });

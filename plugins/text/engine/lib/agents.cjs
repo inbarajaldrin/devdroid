@@ -52,37 +52,72 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
       // Named agents remain callable indefinitely; unnamed agents remain while running or recently used.
       if (!row.running && !row.name && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
       const name = handleOf(row.name) || handleOf(folderOf(row.cwd)) || handleOf(row.sessionId) || 'agent';
-      agents.push({ handle: name, name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name });
+      agents.push({ handle: name, name, baseName: name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name });
     }
   }
-  const count = new Map();
-  for (const a of agents) count.set(a.name, (count.get(a.name) || 0) + 1);
-  // Canonical names are reserved before any generated name is allocated, across both harnesses.
-  const used = new Set(agents.map(a=>a.name));
-  for (const a of [...agents].sort((a,b)=>agentKey(a).localeCompare(agentKey(b)))) {
-    if (count.get(a.name) > 1) {
-      const name=a.name,id=a.sessionId.toLowerCase();let length=4,candidate;
-      do {
-        // Repeated identical ids can exhaust their endings; a number then distinguishes their registrations.
-        candidate=name+'-'+id.slice(-Math.min(length,id.length))+(length>id.length?'-'+(length-id.length):'');
-        length++;
-      } while (used.has(candidate));
-      a.name=a.handle=candidate;used.add(candidate);
+  const groups=new Map();
+  for(const a of agents){if(!groups.has(a.baseName))groups.set(a.baseName,[]);groups.get(a.baseName).push(a);}
+  const canonical=new Set(groups.keys()),collisions=[];
+  // A whole same-name group shares the shortest distinguishing UUID-ending length.
+  function choose(group, start=1){
+    const ids=group.members.map(a=>a.sessionId.toLowerCase()),maximum=Math.max(...ids.map(id=>id.length));
+    for(let length=start;length<=maximum;length++){
+      const endings=ids.map(id=>id.slice(-length)),names=endings.map(end=>group.base+'-'+end);
+      if(new Set(endings).size===ids.length && names.every(name=>!canonical.has(name))){group.length=length;group.names=names;return;}
     }
-    a.unique=true;
+    group.names=null;
+  }
+  for(const [base,members] of groups)if(members.length>1){const group={base,members};choose(group);collisions.push(group);}
+  // Extending either conflicting generated group must extend every member of that group.
+  while(true){
+    const owners=new Map(),extend=new Set();
+    for(const group of collisions)for(const name of group.names || []){
+      if(owners.has(name)){extend.add(group);extend.add(owners.get(name));}else owners.set(name,group);
+    }
+    if(!extend.size)break;
+    for(const group of extend)choose(group,group.length+1);
+  }
+  for(const a of agents)a.unique=true;
+  for(const group of collisions)for(const [index,a] of group.members.entries()){
+    if(group.names){a.name=a.handle=group.names[index];a.generatedSuffix=a.sessionId.toLowerCase().slice(-group.length);}
+    else {a.unique=false;a.nameIssue='No UUID ending can distinguish every agent named '+group.base+' while avoiding canonical names; use an exact UUID and machine/harness.';}
   }
   return { agents, unreachable: lists.filter(l => l.error).map(l => l.host) };
 }
 
-// A tag identifies a recipient only when its canonical name is unambiguous.
-function resolve(agents, name) {
-  const hits=agents.filter(a=>a.handle===String(name).toLowerCase());
-  return hits.length===1?hits[0]:null;
+// Generated addresses select only a unique owner of that UUID ending, even when group membership changes.
+function resolution(agents, name) {
+  const query=String(name).toLowerCase();
+  const canonical=agents.filter(a=>a.handle===query && !a.generatedSuffix);
+  if(canonical.length)return canonical.length===1 && canonical[0].unique!==false?{agent:canonical[0]}:{agent:null,reason:canonical[0].nameIssue || 'This name is ambiguous; use its exact UUID and machine/harness.'};
+  function endingOwner(base,ending){
+    const owners=agents.filter(a=>(a.baseName || a.handle)===base && a.sessionId?.toLowerCase().endsWith(ending));
+    return owners.length===1?{agent:owners[0]}:{agent:null,reason:'UUID ending '+ending+' is '+(owners.length?'ambiguous':'absent')+' among agents named '+base+'.'};
+  }
+  const current=agents.filter(a=>a.handle===query && a.generatedSuffix);
+  if(current.length){
+    if(current.length!==1)return {agent:null,reason:'This generated name is ambiguous; use an exact UUID.'};
+    const a=current[0],ending=query.startsWith(a.baseName+'-')?query.slice(a.baseName.length+1):'';
+    if(!ending || ending!==a.generatedSuffix || !a.sessionId.toLowerCase().endsWith(ending))return {agent:null,reason:'The generated ending does not match its UUID owner.'};
+    const found=endingOwner(a.baseName,ending);
+    return found.agent===a?found:{agent:null,reason:found.reason || 'The generated ending does not match its UUID owner.'};
+  }
+  const bases=[...new Set(agents.map(a=>a.baseName || a.handle))];
+  const prefixes=bases.filter(base=>query.startsWith(base+'-') && /^[0-9a-f-]+$/.test(query.slice(base.length+1)));
+  if(prefixes.length>1)return {agent:null,reason:'The UUID ending has ambiguous name prefixes; use a current name from /list.'};
+  if(prefixes.length)return endingOwner(prefixes[0],query.slice(prefixes[0].length+1));
+  return {agent:null};
 }
-function resolveStanding(agents, name) {
-  const native = agents.filter(a => a.nativeName && a.nativeName.toLowerCase() === String(name).toLowerCase());
-  return native.length ? (native.length === 1 ? native[0] : null) : resolve(agents, handleOf(name));
+function resolve(agents,name){return resolution(agents,name).agent;}
+function resolveReason(agents,name){return resolution(agents,handleOf(name)).reason || '';}
+function resolveStanding(agents, name, scope={}) {
+  const scoped=agents.filter(a=>(!scope.agent || a.agent===scope.agent) && (!scope.host || a.host===scope.host));
+  const native=scoped.filter(a=>a.nativeName && a.nativeName.toLowerCase()===String(name).toLowerCase());
+  if(native.length)return native.length===1?native[0]:null;
+  const found=resolve(agents,handleOf(name));
+  return found && scoped.includes(found)?found:null;
 }
+
 const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match /text machines. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
 function listText({ agents, unreachable = [] }, hosts, query = '') {
   const filters = String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -124,7 +159,7 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   for(const a of rows){
     if(a.synthetic)continue;
     const suffix=a.children?' (+'+a.children+')':'', name='@'+clean(a.handle);
-    if(Array.from(name).length>30-suffix.length || a.unique===false)lines.push(name+' — '+clean(a.host)+' · '+(a.agent==='codex'?'Codex':'Claude')+(a.unique===false?'; same name twice, swipe-reply to reach it':''));
+    if(Array.from(name).length>30-suffix.length || a.unique===false)lines.push(name+' — '+clean(a.host)+' · '+(a.agent==='codex'?'Codex':'Claude')+(a.unique===false?'; '+(a.nameIssue || 'same name twice, swipe-reply to reach it'):''));
   }
   if (!rows.length) lines.push('No matching agents are reachable.');
   const offline = unreachable.filter(h => !machine || h.toLowerCase() === machine);
@@ -133,4 +168,4 @@ function listText({ agents, unreachable = [] }, hosts, query = '') {
   return lines.join('\n');
 }
 
-module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey, isUUID, tagOK, tags, resolveStanding };
+module.exports = { roster, listText, listHelp, handleOf, resolve, agentKey, isUUID, tagOK, tags, resolveStanding, resolveReason };

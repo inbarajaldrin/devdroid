@@ -95,8 +95,8 @@ class Ask {
     const agents=require('./agents.cjs');
     if(target.kind==='standing' && !agents.isUUID(target.id)){
       const list=await agents.roster([target.host],target.host,this.execute,this.script);
-      const found=agents.resolveStanding(list.agents.filter(a=>a.agent===target.agent),target.id);
-      if(!found || !agents.isUUID(found.sessionId))throw Object.assign(new Refusal('AGENT_UNRESOLVED','No unique agent matches the standing name; this message stays held'),{notDelivered:true});
+      const found=agents.resolveStanding(list.agents,target.id,target);
+      if(!found || !agents.isUUID(found.sessionId))throw Object.assign(new Refusal('AGENT_UNRESOLVED',agents.resolveReason(list.agents,target.id) || 'No unique agent matches the standing name; this message stays held'),{notDelivered:true});
       standingId=found.sessionId;
     }
     const temp = fs.mkdtempSync(path.join(this.directory, 'ask-'));

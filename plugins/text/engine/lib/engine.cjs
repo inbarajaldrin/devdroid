@@ -1138,7 +1138,7 @@ class Engine {
     if(!isOwner(m,this.config))return null;
     const callTags=['none','deliver'].includes(decision.kind) && decision.trigger!=='swipe-reply';
     const rule=this.rules().rules.find(r=>r.chat===m.chat);
-    let unknownTags=[];
+    let unknownTags=[],unknownTagReasons=[];
     let targets=trustedRelay && Array.isArray(m.ownerAddresses) && m.ownerAddresses.every(targetOK) ? m.ownerAddresses : trustedRelay && targetOK(m.ownerAddress) ? [m.ownerAddress] : null;
     if(!targets){
       const words=agents.tags(m.text);
@@ -1146,15 +1146,16 @@ class Engine {
       const {agents:roster}=await this.agentList();
       targets=callTags?[...new Set(words.map(word=>agents.resolve(roster,word)).filter(Boolean))].map(a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name})):[];
       // Saved names and wake words already have routes; unmatched tags must be visible to the owner.
-      const known=new Set([...roster.filter(a=>a.unique).map(a=>a.handle),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
+      const known=new Set([...words.filter(word=>agents.resolve(roster,word)),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
         ...(rule?.triggers?.keywords || []).flatMap(agents.tags)]);
       unknownTags=[...new Set(words.filter(w=>!known.has(w)))];
+      unknownTagReasons=unknownTags.map(word=>agents.resolveReason(roster,word)).filter(Boolean);
       m.ownerAddresses=targets;
     }
-    if(!callTags || !targets.length)return unknownTags.length?{...decision,unknownTags}:null;
-    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,unknownTags,targets:[...(decision.targets || [decision.target]),...targets]};
+    if(!callTags || !targets.length)return unknownTags.length?{...decision,unknownTags,unknownTagReasons}:null;
+    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,unknownTags,unknownTagReasons,targets:[...(decision.targets || [decision.target]),...targets]};
     const target=targets[0];
-    return {kind:'deliver',target,targets,unknownTags,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
+    return {kind:'deliver',target,targets,unknownTags,unknownTagReasons,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
   }
   // The owner sees that an agent picked up their message. From another number, read ticks show it. When the owner
   // and the agent share one account, their own messages can never show read ticks, so the message gets a ✅ instead.
@@ -1399,7 +1400,7 @@ class Engine {
       calls=calls.filter(call=>{if(!call.host || call.host===this.config.host)return true;if(forwarded.has(call.host))return false;forwarded.add(call.host);return true;});
       if(calls.length===1 && !decision.unknownTags?.length)return await this.routeInput(m,calls[0],key,replay);
       const operations=calls.map(call=>this.routeInput(m,call,key,replay));
-      if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+'Unknown agent tag: '+decision.unknownTags.map(t=>'@'+t).join(', ')+'. Use /list to find an agent.').then(()=>null));
+      if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+'Unknown agent tag: '+decision.unknownTags.map(t=>'@'+t).join(', ')+'. Use /list to find an agent.'+(decision.unknownTagReasons?.length?' '+decision.unknownTagReasons.join(' '):'')).then(()=>null));
       const outcomes=await Promise.allSettled(operations);
       for(const outcome of outcomes)if(outcome.status==='fulfilled'){if(outcome.value)results.push(outcome.value);}else errors.push(outcome.reason);
       if(errors.length)throw errors[0];
@@ -1536,13 +1537,15 @@ class Engine {
       target={...target,id};
     }
     let unresolved=target.kind==='standing' && !agents.isUUID(target.id) && !!this.ask.script;
+    let reason='';
     if (this.ask.script) try {
       const {agents:roster}=await this.agentList(fresh);
+      reason=agents.resolveReason(roster,target.id);
       const found=roster.find(a=>a.host===target.host && a.agent===target.agent && a.sessionId===target.id)
-        || (target.kind==='standing' && !agents.isUUID(target.id) ? agents.resolveStanding(roster.filter(a=>a.host===target.host && a.agent===target.agent),target.id) : null);
+        || (target.kind==='standing' && !agents.isUUID(target.id) ? agents.resolveStanding(roster,target.id,target) : null);
       if (found) return {...target,kind:target.kind==='home'?'home':'live',id:found.sessionId,name:found.name};
     } catch { /* Inspection can still supply a current name when a machine's roster is unavailable. */ }
-    if(unresolved)throw Object.assign(new Refusal('AGENT_UNRESOLVED','No unique agent matches the standing name; this message stays held'),{notDelivered:true});
+    if(unresolved)throw Object.assign(new Refusal('AGENT_UNRESOLVED',reason || 'No unique agent matches the standing name; this message stays held'),{notDelivered:true});
     if (!info && this.ask.inspect) try { info=await this.pool.run(()=>this.ask.inspect(target)); } catch { /* Keep the saved return address. */ }
     const name=info?.name || info?.cwd?.replace(/\/+$/, '').split('/').pop() || target.name;
     return name ? {...target,name:agents.handleOf(name)} : target;
