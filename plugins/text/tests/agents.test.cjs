@@ -4,11 +4,11 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const {Engine} = require('../engine/lib/engine.cjs');
 const {roster,handleOf,listText,resolve} = require('../engine/lib/agents.cjs');
 const {write,read} = require('../engine/lib/store.cjs');
-const rows={local:[{name:'example-worker-87',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'idle'},{name:'home-a2',sessionId:'22222222-2222-4222-8222-222222222222',pid:2},{name:'home-2e',sessionId:'33333333-3333-4333-8333-333333333333',pid:3},{name:'stopped job',sessionId:'44444444-4444-4444-8444-444444444444',state:'blocked'}],
+const rows={local:[{name:'example-worker-87',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'idle'},{name:'home-a2',sessionId:'22222222-2222-4222-8222-222222222222',pid:2},{name:'home-2e',sessionId:'33333333-3333-4333-8333-333333333333',pid:3},{name:'stopped job',sessionId:'44444444-4444-4444-8444-444444444444',state:'stopped',updatedAt:Date.now()}],
   box:[{name:'Job hunt (2)',sessionId:'55555555-5555-4555-8555-555555555555',pid:9,status:'busy'}]};
-const threads={local:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-folder',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-folder',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded'}],box:[]};
+const threads={local:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-folder',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-folder',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded',updatedAt:Date.now()}],box:[]};
 const execute=async(bin,args)=>bin==='python3'?{stdout:JSON.stringify(threads[args.includes('--host')?args[args.indexOf('--host')+1]:'local'])}:{stdout:JSON.stringify(bin==='claude'?rows.local:rows[args[args.length-2]])};
-test('agents keep their own names and named stopped sessions remain callable for either harness',async()=>{
+test('agents keep their own names and recently stopped sessions remain callable for either harness',async()=>{
   assert.equal(handleOf('agent-os-b6'),'agent-os-b6');assert.equal(handleOf('Job hunt (2)'),'job-hunt-2');assert.equal(handleOf('/backup-hardisk'),'backup-hardisk');
   const {agents}=await roster(['local','box'],'local',execute);
   assert.deepEqual(agents.map(a=>a.handle).sort(),['example-worker-87','home-2e','home-a2','job-hunt-2','stopped-job']);
@@ -153,11 +153,11 @@ test('a Codex-only machine is listed even if its Claude command fails',async()=>
   const list=await roster(['local'],'local',async bin=>{if(bin==='claude')throw new Error('not installed');return {stdout:JSON.stringify(threads.local)};},'/ask.py');
   assert.equal(list.agents.length,3);assert.deepEqual(list.unreachable,[]);
 });
-test('unloaded Codex threads stay asleep when named or within the configured activity window',async()=>{
+test('unloaded Codex threads stay asleep only within the configured activity window, named or not',async()=>{
   const now=Date.parse('2026-12-01T12:00:00Z'),hour=3600000;
   const inputs=[
     ['recent',null,(now-hour)/1000],['boundary',null,now-24*hour],['expired',null,(now-24*hour-1)/1000],
-    ['named','saved-agent',1],['missing',null,undefined],['invalid',null,'invalid'],['iso',null,new Date(now-hour).toISOString()],
+    ['named','saved-agent',now-hour],['named-expired','old-agent',now-24*hour-1],['missing',null,undefined],['invalid',null,'invalid'],['iso',null,new Date(now-hour).toISOString()],
   ].map(([id,name,updatedAt])=>({id,name,updatedAt,cwd:'/w/'+id,status:'notLoaded'}));
   inputs.push({id:'loaded',cwd:'/w/loaded',status:'idle'});
   const execute=async bin=>({stdout:JSON.stringify(bin==='python3'?inputs:[])});
@@ -167,7 +167,7 @@ test('unloaded Codex threads stay asleep when named or within the configured act
   assert.match(listText(list,['local'],'asleep'),/@recent\s+Codex\s+asleep/);
   assert.doesNotMatch(listText(list,['local'],'asleep'),/@loaded/);
   const narrow=await roster(['local'],'local',execute,'/ask.py',{now,codexAsleepHours:0.5});
-  assert.deepEqual(narrow.agents.map(a=>a.sessionId),['named','loaded']);
+  assert.deepEqual(narrow.agents.map(a=>a.sessionId),['loaded']);
 });
 test('the engine passes its asleep window and clock to the roster',async t=>{
   const f=fixture(t),now=Date.parse('2026-12-01T12:00:00Z');f.e.now=()=>now;
@@ -185,6 +185,26 @@ test('the owner calls an asleep Codex thread alongside Claude using the ordinary
   const f=fixture(t);await f.msg('other@g.us','@example-worker-87 @old say hi');
   assert.deepEqual(f.asks.map(a=>a.target.agent).sort(),['claude','codex']);
   assert.ok(Object.values(f.e.state.deliveries).every(d=>d.status==='accepted'));
+});
+test('local and SSH rosters request completed Claude sessions with --all',async()=>{
+  const calls=[],now=Date.parse('2026-12-01T12:00:00Z');
+  const execute=async(bin,args)=>{
+    calls.push([bin,args]);
+    return {stdout:JSON.stringify([{sessionId:'completed',name:'saved',state:'done',updatedAt:now-1000}])};
+  };
+  const list=await roster(['local','box'],'local',execute,undefined,{now});
+  assert.deepEqual(calls,[['claude',['agents','--json','--all']],['ssh',['-o','ConnectTimeout=5','-o','BatchMode=yes','box','bash -lc "claude agents --json --all"']]]);
+  assert.deepEqual(list.agents.map(a=>[a.host,a.status]),[['local','asleep'],['box','asleep']]);
+});
+test('terminal Claude states sleep or expire despite retained PIDs, while blocked sessions remain running',async()=>{
+  const now=Date.parse('2026-12-01T12:00:00Z'),hour=3600000,rows=[];
+  for(const field of ['state','status'])for(const state of ['done','stopped','failed'])for(const pid of [undefined,123])for(const age of [1,25]){
+    const sessionId=[field,state,pid || 'no-pid',age].join('-');
+    rows.push({sessionId,name:sessionId,[field]:state,pid,updatedAt:now-age*hour});
+  }
+  for(const field of ['state','status'])rows.push({sessionId:field+'-blocked',name:field+'-blocked',[field]:'blocked',updatedAt:now-25*hour});
+  const list=await roster(['local'],'local',async()=>({stdout:JSON.stringify(rows)}),undefined,{now});
+  assert.deepEqual(list.agents.map(a=>[a.sessionId,a.status]),rows.filter(r=>r.updatedAt===now-hour || r.state==='blocked' || r.status==='blocked').map(r=>[r.sessionId,r.state==='blocked' || r.status==='blocked'?'blocked':'asleep']));
 });
 test('unknown tags are named once, privately, while matched agents still receive the message',async t=>{
   for(const [chat,privateChat,expected] of [['owner@lid',false,'owner@lid'],['team@g.us',false,'notices@g.us'],['team@g.us',true,'team@g.us']])await t.test(chat+privateChat,async t=>{
@@ -288,13 +308,14 @@ test('names, collisions, folder fallback and expiry follow one rule across harne
     {id:'22222222-2222-4222-8222-22222222beef',name:'same',status:'idle'},
     {id:'folder',cwd:'/work/plain/',status:'notLoaded',updatedAt:now-hour},
     {id:'old',cwd:'/work/old',status:'notLoaded',updatedAt:now-25*hour},
-    {id:'named',name:'kept',status:'notLoaded',updatedAt:1},
+    {id:'named',name:'kept',status:'notLoaded',updatedAt:now-hour},
+    {id:'named-old',name:'expired-name',status:'notLoaded',updatedAt:now-25*hour},
   ];
   const execute=async(bin,args)=>({stdout:JSON.stringify(bin==='python3'?data:data.map(({id,...row})=>({...row,sessionId:id,status:row.status==='notLoaded'?'stopped':row.status})))});
   const list=await roster(['local'],'local',execute,'/ask.py',{now,agentAsleepHours:24});
   for(const harness of ['claude','codex']){
     const agents=list.agents.filter(a=>a.agent===harness);
-    assert.deepEqual(agents.map(a=>a.sessionId),data.filter(a=>a.id!=='old').map(a=>a.id));
+    assert.deepEqual(agents.map(a=>a.sessionId),data.filter(a=>!['old','named-old'].includes(a.id)).map(a=>a.id));
     assert.equal(agents.find(a=>a.sessionId==='folder').name,'plain');
     assert.equal(agents.find(a=>a.sessionId==='named').status,'asleep');
     assert.ok(agents.filter(a=>a.sessionId.includes('-')).every(a=>a.name==='same' && !a.unique));

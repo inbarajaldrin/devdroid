@@ -14,7 +14,9 @@ const folderOf = cwd => String(cwd || '').replace(/\/+$/, '').split('/').pop();
 const agentKey = a => JSON.stringify([a.host, a.agent, a.sessionId]);
 
 function running(row) {
-  return !!row.pid || ['idle', 'busy', 'active', 'working'].includes(row.status) || row.state === 'working';
+  // Terminal lifecycle state wins over a retained PID; blocked agents are still waiting in a live session.
+  if ([row.status,row.state].some(state=>['done','stopped','failed'].includes(state))) return false;
+  return !!row.pid || [row.status,row.state].some(state=>['idle','busy','active','working','blocked'].includes(state));
 }
 
 async function roster(hosts, here, execute = run, askScript, options = {}) {
