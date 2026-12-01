@@ -159,7 +159,7 @@ test('H4b: forwarded resend preserves replay and refuses a peer ignored receipt'
   await assert.rejects(f.engine.receive(f.message({chat:'owner@lid',senders:['owner@lid'],text:'resend '+held.id})),{code:'ROUTE_CLOSED'});
   assert.equal(forwarded.replay,true);assert.ok(Object.values(f.engine.state.failures).some(f=>f.status==='held'));
 });
-test('H4c: owner conversation in a person\'s chat, passed on while the peer was offline, is settled by the peer\'s no-match on resend',async t=>{
+test('owner conversation in a person\'s chat, passed on while the peer was offline, is settled by the peer\'s no-match on resend',async t=>{
   const f=fixture(t,{chat:'friend@s.whatsapp.net',allow:['friend@s.whatsapp.net']});write(f.options.rulesFile,{version:1,rules:[{...f.rule,target:{...f.target,host:'peer.invalid'}}]});f.config.proxyReceivers=['peer.invalid'];let fail=true;
   f.options.forward=async()=>{if(fail)throw Object.assign(new Error('fixture offline'),{notDelivered:true});return {ok:true,ignored:'no-match'};};f.restart();
   await assert.rejects(f.engine.receive(f.message({chat:'friend@s.whatsapp.net',senders:['owner@lid'],fromMe:true,text:'just reached my place'})));

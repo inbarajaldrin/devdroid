@@ -42,7 +42,7 @@ test('F4: short hex words and numbered replies are agent input rather than appro
  for(const text of ['ask dad','send 2','discard 1','reply bad','deny ace','send 5'])await f.e.receive(f.message({chat:'owner@lid',senders:['owner@lid'],quotedId:sent.id,text}));
  assert.equal(f.asks.length,6);assert.equal(f.sends.length,1);
 });
-test('F5: reactivation preserves the installation boundary and accepts unhandled backlog',async t=>{
+test('reactivation preserves the installation boundary and accepts unhandled backlog',async t=>{
  const f=fixture(t),now=Date.now();f.e.state.firstSeenAt=Math.floor(now/1000)-4*86400;f.e.state.lastHandledTs=Math.floor(now/1000)-3*86400;f.e.save();
  const {resumePoint}=require('../scripts/setup.cjs');assert.equal(typeof resumePoint,'function');await resumePoint({directory:f.directory,now:()=>now});f.restart();
  await f.e.receive(f.message({timestamp:Math.floor(now/1000)-2*86400}));assert.equal(f.asks.length,1);
