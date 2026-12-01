@@ -1588,7 +1588,7 @@ class Engine {
       if(m.auditOnly || m.fromMe || !isOwner(m,this.config) && !this.ownerSpace(m.chat) && !this.rules().rules.some(r=>r.chat===m.chat)) {item.status='recorded';this.save();continue;}
       item.noticeId ||= await this.messageId();this.save();
       if(item.status!=='pending')continue;
-      const words=this.config.aiPrefix+"A message in "+this.label(m.chat)+' from '+(m.senderLabel || m.senders?.join(', ') || 'an unknown sender')+' at '+(m.timestamp?timing.time(m.timestamp*1000):'an unknown send time')+" couldn't be read"+(item.reason==='history-before-install'?' (sent before this engine was installed)':'')+'. Please ask the sender to resend it.';
+      const words=this.config.aiPrefix+"A message in "+this.label(m.chat)+' from '+(m.senderLabel || m.senders?.join(', ') || 'an unknown sender')+' at '+(m.timestamp?timing.time(m.timestamp*1000,this.config):'an unknown send time')+" couldn't be read"+(item.reason==='history-before-install'?' (sent before this engine was installed)':'')+'. Please ask the sender to resend it.';
       try { await this.post(this.noticeChat(),words,null,null,null,null,item.noticeId);if(item.status==='pending')item.status='noticed';this.save(); }
       catch(e) { if(e.held){item.failureId=e.failureId;if(item.status==='pending')item.status='notice-held';else this.cancelUnreadableNotice(item);this.save();} }
     }

@@ -69,7 +69,7 @@ Inbound records retain WhatsApp's send time, engine arrival and agent delivery t
 Messages delayed over `lateMessageMinutes` (default 2) show their original time:
 late input tells the agent when it was sent and delivered; a delayed outgoing post
 carries a short italic written/sent line. On-time messages keep their usual format.
-Include the delay's reason when known. Times are labelled UTC.
+Include the delay's reason when known. Times are in the machine's own zone (or `timeZone` in the config), with the zone named.
 Unreadable input waits `unreadableGraceMs` (default 60000) for WhatsApp's decrypted
 resend. A message still unreadable, or skipped as pre-install history, is recorded;
 for the owner's chats and chats with rules, the notice chat names its chat, sender

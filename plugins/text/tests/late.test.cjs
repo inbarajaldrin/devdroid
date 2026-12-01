@@ -11,7 +11,7 @@ function fixture(t,config={}){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-late-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   let clock=Date.parse('2026-11-30T17:38:00Z');
   const sends=[],asks=[],rule={chat:'project@g.us',label:'Project',answerMode:'answer',target,allow:['person@lid'],triggers:{every:true}};
-  const options={config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],noticeChat:'notices@g.us',aiPrefix:'AI: ',...config},rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),now:()=>clock,
+  const options={config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],noticeChat:'notices@g.us',aiPrefix:'AI: ',timeZone:'UTC',...config},rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),now:()=>clock,
     wa:{messageId:nativeId,status:async()=>({ready:true,linked:true}),resolve:async c=>c==='me'?'owner@lid':c,send:async(chat,text,opts)=>{sends.push({chat,text,opts});return {key:{id:opts.id}};}},
     ask:{deliver:async(target,prompt)=>{asks.push(prompt);return {status:'delivered'};}}};
   write(options.rulesFile,{version:1,rules:[rule]});
@@ -27,7 +27,7 @@ test('inbound timestamps survive normalization, intake, records and delivery; on
   const result=await f.engine.receive(m),d=f.engine.state.deliveries[result.deliveryId],inbound=f.engine.state.inbound['project@g.us:question'];
   assert.equal(inbound.message.timestamp,sent);assert.equal(inbound.message.receivedAt,f.now);
   assert.equal(d.timestamp,sent);assert.equal(d.receivedAt,f.now);assert.equal(d.agentDeliveredAt,f.now);
-  assert.match(f.asks[0],/sent 2026-11-30 17:30:00 UTC, reached engine .*17:38:00 UTC, delivered .*17:38:00 UTC \(8 min late; WhatsApp was down\)/);
+  assert.match(f.asks[0],/sent Nov 30, 5:30 PM UTC, reached engine .*5:38 PM UTC, delivered .*5:38 PM UTC \(8 min late; WhatsApp was down\)/);
   await f.engine.receive(f.message({id:'ontime'}));assert.doesNotMatch(f.asks[1],/min late|reached engine/);
 });
 test('lateness uses the configurable strict threshold in both directions',async t=>{
@@ -44,7 +44,7 @@ test('outbound held retry across restart keeps its written time and adds one ita
   await assert.rejects(f.engine.request({cmd:'send',chat:'me',message:'build done',style:'plain'}));
   f.advance(11*60000);f.options.wa.send=send;
   const restarted=new Engine(f.options);await restarted.startup();
-  const post=f.sends.find(s=>s.text.includes('build done'));assert.ok(post);assert.match(post.text,/build done\n\n_written .*17:38:00 UTC, sent .*17:49:00 UTC \(WhatsApp was down\)_$/);
+  const post=f.sends.find(s=>s.text.includes('build done'));assert.ok(post);assert.match(post.text,/build done\n\n_written .*5:38 PM UTC, sent .*5:49 PM UTC \(WhatsApp was down\)_$/);
   const record=restarted.state.sent[post.opts.id];assert.equal(record.writtenAt,written);assert.equal(record.sentAt,f.now);assert.equal((post.text.match(/_written/g)||[]).length,1);
   await restarted.request({cmd:'send',chat:'me',message:'on time',style:'plain'});assert.equal(f.sends.at(-1).text,'AI: on time');
 });
@@ -56,7 +56,7 @@ test('outbound timing includes time spent reaching the engine and survives signe
   source=new Engine(f.options);
   home=new Engine({...f.options,stateFile:path.join(f.dir,'home.json'),config:{...f.options.config,host:'home',homeHost:'home',linkedVia:undefined,proxyReceivers:['mac']},forward:async(_host,req)=>source.request(req)});
   await source.request({cmd:'send',chat:'me',message:'from afar',style:'plain',writtenAt});
-  assert.match(f.sends.at(-1).text,/from afar\n\n_written .*17:30:00 UTC, sent .*17:38:00 UTC_/);
+  assert.match(f.sends.at(-1).text,/from afar\n\n_written .*5:30 PM UTC, sent .*5:38 PM UTC_/);
   assert.equal(home.state.sent[f.sends.at(-1).opts.id].writtenAt,writtenAt);
 });
 test('undecryptable input waits for resend; a decrypted copy cancels its notice and delivers once',async t=>{
@@ -70,7 +70,7 @@ test('undecryptable input waits for resend; a decrypted copy cancels its notice 
 test('an unreadable message survives restart and reports chat, sender, time and resend after grace',async t=>{
   const f=fixture(t);await f.engine.receive(f.message({text:'',unreadable:true}));f.advance(61000);
   const restarted=new Engine(f.options);await restarted.startup();
-  assert.equal(f.sends.length,1);assert.equal(f.sends[0].chat,'notices@g.us');assert.match(f.sends[0].text,/Project from Person at .*17:38:00 UTC couldn't be read.*resend/);
+  assert.equal(f.sends.length,1);assert.equal(f.sends[0].chat,'notices@g.us');assert.match(f.sends[0].text,/Project from Person at .*5:38 PM UTC couldn't be read.*resend/);
   await restarted.retry();assert.equal(f.sends.length,1);
   await restarted.receive(f.message());assert.equal(f.asks.length,1);
 });

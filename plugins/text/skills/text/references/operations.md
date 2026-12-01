@@ -244,7 +244,7 @@ post carries `_written …, sent … (reason)_` below its text or caption. The e
 stores `timestamp` (WhatsApp seconds), `receivedAt` (engine milliseconds),
 `agentAttemptAt` and `agentDeliveredAt` on deliveries; a busy agent queue has
 `agentQueuedAt` until acceptance. Outbound records keep `writtenAt`, `sendAttemptAt`
-and `sentAt`. Rendered dates and times explicitly use UTC.
+and `sentAt`. Rendered times use the machine's own zone, or `timeZone` (an IANA name such as America/Phoenix) in the config, and name the zone.
 
 `unreadableGraceMs` is a nonnegative number (default 60000). Pending unreadables
 survive restarts; the retry sweep (every 30 seconds) checks for their decrypted

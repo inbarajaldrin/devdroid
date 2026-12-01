@@ -66,7 +66,7 @@ function quotedBlock({ hit, quotedType, quotedText, fromAgent, compactedAt, late
   }
   const full = stripFrame(hit && hit.text ? hit.text : quotedText);
   const kind = hit ? String(hit.kind || 'message').toLowerCase().replace('text', 'message') : (KIND[quotedType] || 'message');
-  const when = sentAt ? ` sent ${new Date(sentAt).toISOString().replace('T', ' ').slice(0, 16)} UTC` : '';
+  const when = sentAt ? ` sent ${require('./timing.cjs').time(sentAt)}` : '';
   const file = hit?.file ? ` (file: ${hit.file})` : '';
   const why = own ? (sentAt ? ', from before your context was compacted' : '') : '';
   const head = `[Replying to ${own ? 'your' : 'a'} ${kind}${when}${file}${why}${full ? ':' : ''}]`;
