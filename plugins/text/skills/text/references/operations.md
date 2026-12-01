@@ -320,7 +320,7 @@ options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"mac code
 /usage needs Python 3.9+
 with Pillow for its picture. Readings spend no tokens. The machine’s normal Claude or Codex
 login can show only its current account, so /usage uses one dedicated login per declared
-provider/email on the always-on WhatsApp home. Ask which host that is; default to the user’s
+provider/email/slot on the always-on WhatsApp home. Ask which host that is; default to the user’s
 WhatsApp home. Never copy logins between machines. No declaration means no readings.
 
 Ask the owner **in chat**, one provider at a time, for the Claude and Codex account emails.
@@ -331,21 +331,29 @@ host (TEXT below is this plugin’s folder or the installed runtime):
 python3 TEXT/scripts/usage.py --add claude:person@example.com --add codex:person@example.com
 python3 TEXT/scripts/usage.py --list
 python3 TEXT/scripts/usage.py --remove claude:person@example.com
+python3 TEXT/scripts/usage.py --add 'claude:person@example.com#2'
+python3 TEXT/scripts/usage.py --list --account 'claude:person@example.com#2'
+python3 TEXT/scripts/usage.py --remove 'claude:person@example.com#2'
 ~~~
 
 Run these commands on HOST through ssh when working elsewhere. `--accounts FILE` selects
 an alternate declaration. Accounts live in `~/.devdroid/usage/accounts.json` as
-`{"version":1,"accounts":[{"provider":"claude","email":"person@example.com","login":"/absolute/dedicated/folder"}]}`;
+`{"version":1,"accounts":[{"provider":"claude","email":"person@example.com","slot":1,"login":"/absolute/dedicated/folder","orgId":"organization-id","orgName":"Organization name"}]}`;
 Codex uses `home` instead of `login`. Add generates distinct folders under `usage/logins/`.
-Provider and email identify an account; adding it again is idempotent. Remove forgets the
-account and keeps its login folder. No invented account names are needed. The same email
-can occur once per provider. Declarations cannot use normal CLI homes or shared folders.
+Provider, email and slot identify an account; adding that same slot again is idempotent.
+A plain email means slot 1. `#2`, `#3`, etc. explicitly add or address another account of
+the same provider/email. Slots are positive integers and get independent login folders;
+accounts with no `slot` field continue to mean slot 1, keeping their current folder.
+Remove forgets only that slot and keeps its login folder. No invented account names are
+needed. `--account PROVIDER:EMAIL#2` filters listing or a reading to that one slot, and
+selects it for sign-in. Declarations cannot use normal CLI homes or shared folders.
 
 For sign-in, run from the machine whose screen the owner is at:
 
 ~~~sh
 python3 TEXT/scripts/usage.py --set-host HOST
 python3 TEXT/scripts/usage.py --sign-in
+python3 TEXT/scripts/usage.py --sign-in HOST --account 'claude:person@example.com#2'
 ~~~
 
 `--sign-in HOST` overrides the saved host; without either, the host defaults to `homeHost`
@@ -360,6 +368,23 @@ macOS uses a floating document-icon NSAlert; Linux uses zenity. Timeout, Cancel 
 failure are distinct outcomes. Never print credentials or codes, type the owner’s codes,
 or start live sign-in without the owner present and ready. A new login is kept only if
 its email matches the declared email; otherwise it is discarded and the previous login stays.
+Claude's `auth status --json` reports its organization ID/name and plan. Every new Claude
+login must identify its organization, and cannot reuse an organization already held by
+another slot of that provider/email. The dialog names the existing organization and says
+to choose the other organization when the browser asks. Never ask the owner to classify
+their plan as personal, Team or Enterprise. A clash discards the attempted login and
+keeps both previous logins. Existing unpinned logins are inspected locally to identify
+their organization; if Claude's organization remains unknown, re-sign that existing
+slot first. Local CLI metadata supports older auth-status implementations.
+
+A successful sign-in records `orgId` and `orgName` in the account entry. Readings refuse
+if the saved login's organization no longer matches the recorded ID, or cannot be
+identified. Existing entries without a pin remain readable; sign-in records their pin.
+Codex follows the same rule when `tokens.account_id` or the ID-token claim
+`claims["https://api.openai.com/auth"]["chatgpt_account_id"]` supplies a workspace ID. Without an ID,
+Codex slots still work, with no organization pin; its organization name can be null.
+Organization checks and local identity inspection spend no model tokens.
+
 If Claude initially stores a new login in macOS Keychain, the verified login is written to
 its dedicated file on that same host and the temporary keychain item is removed. A rejected
 or cancelled attempt also removes only its temporary keychain item.
@@ -376,15 +401,18 @@ version 1 JSON, without importing Pillow or a renderer:
 
 ~~~json
 {"version":1,"measured_at":1700000000,"timezone":"UTC","accounts":[
-  {"provider":"claude","email":"person@example.com","plan":"pro","state":"read","reason":null,
+  {"provider":"claude","email":"person@example.com","slot":1,"organization":"Organization name","plan":"pro","state":"read","reason":null,
    "limits":[{"name":"weekly Fable","percent":42.5,"resets_at":1700100000,"note":null}]},
-  {"provider":"codex","email":"other@example.com","plan":null,"state":"unreadable",
+  {"provider":"codex","email":"other@example.com","slot":1,"organization":null,"plan":null,"state":"unreadable",
    "reason":"sign in for /usage","limits":[]}
 ]}
 ~~~
 
 Times are Unix seconds (UTC); timezone is an IANA name or null for the host’s timezone.
-Provider is `claude` or `codex`; plan is the provider’s plan string or null. State is `read`
+Provider is `claude` or `codex`; plan is the provider’s plan string or null.
+`slot` is a positive integer (1 for older declarations), and `organization`
+is the provider's organization name or null. A failed reading retains a recorded organization
+name so its card remains identifiable. State is `read`
 or `unreadable`; reason is null on success. Every reported limit is included. Percent and
 reset time may be null when unstated; note explains a missing percent, such as `not started`.
 Account data follows declaration order. No login paths, labels, tokens or authorization
@@ -392,8 +420,11 @@ codes appear in this JSON.
 
 The one shipped renderer, `grouped`, draws Claude and Codex headings and one slim card per
 account, with full email and plan. Accounts closest to any limit come first within their
-provider; unreadable accounts come last. The normal command prints just the image path
-for `image: "first-line"`, with **no caption by default**. To add a caption or change renderer:
+provider; unreadable accounts come last.
+When slots share an email within one provider, their organization appears small beside
+the plan. If the name is unavailable, the card says organization unknown and gives its slot.
+The normal command prints just the image path for `image: "first-line"`, with **no caption
+by default**. To add a caption or change renderer:
 
 ~~~sh
 python3 TEXT/scripts/usage.py --set-caption on

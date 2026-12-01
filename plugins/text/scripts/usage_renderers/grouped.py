@@ -1,5 +1,6 @@
 """The grouped /usage renderer. Input is the documented version 1 reading JSON."""
 import datetime as dt
+from collections import Counter
 from pathlib import Path
 
 INK, SUB, FAINT = '#111827', '#6b7280', '#9ca3af'
@@ -32,6 +33,8 @@ def reset_words(limit, data):
 
 def unreadable_words(account):
     reason = account.get('reason') or 'reading unavailable'
+    if 'organization' in reason:
+        return 'Login organization changed or is unknown — sign in for /usage'
     if 'email' in reason:
         return 'Login email differs or is unknown — sign in for /usage'
     if 'expired' in reason:
@@ -68,10 +71,15 @@ def render(data, output_path):
         return fonts[size, bold]
 
     accounts = ordered(data['accounts'])
+    counts = Counter((a['provider'], a['email'].casefold()) for a in accounts)
     probe = ImageDraw.Draw(Image.new('RGB', (1, 1)))
     def plan(a):
         words = str(a.get('plan') or 'Plan unknown').replace('default_claude_', '').replace('_', ' ').split()
-        return ' '.join(w.capitalize() if w.isalpha() else w for w in words)
+        text = ' '.join(w.capitalize() if w.isalpha() else w for w in words)
+        if counts[a['provider'], a['email'].casefold()] > 1:
+            organization = a.get('organization') or f"Organization unknown (slot {a.get('slot', 1)})"
+            text += ' · ' + organization
+        return text
     # Grow for full emails, long model names and reasons; never mask or elide an account.
     width = max([1000] + [int(probe.textlength(a['email'], font=font(18, True)) + probe.textlength(plan(a), font=font(15)) + 120) for a in accounts])
     width = max([width] + [int(probe.textlength(unreadable_words(a), font=font(13))) + 92 for a in accounts if a['state'] != 'read'])

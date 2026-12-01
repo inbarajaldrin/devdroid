@@ -128,7 +128,7 @@ test('usage JSON: full identity, every limit, unreadable accounts, free renewal,
   assert.equal(data.timezone, 'UTC');
   assert.ok(data.measured_at <= Date.now() / 1000);
   assert.equal(rows.length, 8);
-  for (const row of rows) assert.deepEqual(Object.keys(row).sort(), ['email','limits','plan','provider','reason','state']);
+  for (const row of rows) assert.deepEqual(Object.keys(row).sort(), ['email','limits','organization','plan','provider','reason','slot','state']);
   assert.equal(rows[0].email, 'main@example.com');
   assert.equal(rows[0].plan, 'default_claude_max_5x');
   assert.equal(rows[0].reason, null);
@@ -201,6 +201,77 @@ test('usage: add, remove, list by provider and email, privately and without sign
   assert.deepEqual(JSON.parse((await run(['--list'],env)).stdout), JSON.parse(removed.stdout));
 });
 
+test('usage slots: explicit slots are independent, idempotent, removable, and compatible with unslotted accounts', async t => {
+  const {home,env}=workspace(t,'http://127.0.0.1:9');
+  const added=await run(['--add','claude:same@example.com','--add','claude:same@example.com#2','--add','codex:same@example.com','--add','codex:same@example.com#2','--add','claude:same@example.com'],env);
+  assert.equal(added.status,0,added.stderr);
+  const data=JSON.parse(added.stdout);
+  assert.deepEqual(data.accounts.map(a=>[a.provider,a.email,a.slot]),[['claude','same@example.com',1],['claude','same@example.com',2],['codex','same@example.com',1],['codex','same@example.com',2]]);
+  assert.equal(new Set(data.accounts.map(a=>a.login||a.home)).size,4);
+  assert.equal((await run(['--list','--account','claude:same@example.com#2'],env)).status,0);
+  const selected=JSON.parse((await run(['--list','--account','claude:same@example.com#2'],env)).stdout).accounts;
+  assert.deepEqual(selected,[data.accounts[1]]);
+  const file=path.join(home,'.devdroid/usage/accounts.json');
+  delete data.accounts[0].slot;
+  fs.writeFileSync(file,JSON.stringify(data));const legacy=fs.readFileSync(file,'utf8');
+  const old=JSON.parse((await run(['--list','--account','claude:same@example.com#1'],env)).stdout).accounts[0];
+  assert.equal(old.slot,1);assert.equal(old.login,data.accounts[0].login);
+  assert.equal(fs.readFileSync(file,'utf8'),legacy,'listing does not rewrite the declaration');
+  fs.mkdirSync(data.accounts[1].login,{recursive:true});
+  const marker=path.join(data.accounts[1].login,'marker');fs.writeFileSync(marker,'keep');
+  const removed=await run(['--remove','claude:SAME@example.com#2'],env);
+  assert.equal(removed.status,0,removed.stderr);
+  assert.deepEqual(JSON.parse(removed.stdout).accounts.map(a=>[a.provider,a.slot]),[['claude',1],['codex',1],['codex',2]]);
+  assert.equal(fs.readFileSync(marker,'utf8'),'keep');
+  for(const value of ['claude:same@example.com#0','claude:same@example.com#-1','claude:same@example.com#abc']){
+    const bad=await run(['--add',value],env);assert.equal(bad.status,1,bad.stdout);
+  }
+  for(const slot of [0,-1,true,'2']){
+    const invalid=JSON.parse(removed.stdout);invalid.accounts[0].slot=slot;fs.writeFileSync(file,JSON.stringify(invalid));
+    const bad=await run(['--list'],env);assert.equal(bad.status,1);assert.match(bad.stderr,/positive integer/);
+  }
+});
+
+test('usage organizations: auth status identifies each Claude slot and a changed or unknown organization refuses reading', {skip}, async t=>{
+  const {server,seen,base}=await claudeServer();t.after(()=>server.close());
+  const {home,accounts,env}=workspace(t,base);
+  const data=JSON.parse(fs.readFileSync(accounts));
+  data.accounts=[data.accounts[0],data.accounts[1]];
+  for(const [i,a] of data.accounts.entries()){
+    a.email='same@example.com';a.slot=i+1;a.orgId=i?'org-company':'org-personal';a.orgName=i?'Company organization':'Personal organization';
+    fs.writeFileSync(path.join(a.login,'.cli-profile.json'),JSON.stringify({loggedIn:true,email:a.email,orgId:a.orgId,orgName:a.orgName,planTier:i?'enterprise':'max_20x',subscriptionType:i?'enterprise':'max'}));
+  }
+  fs.writeFileSync(accounts,JSON.stringify(data));
+  fs.writeFileSync(path.join(home,'bin/claude'),`#!/usr/bin/python3\nimport os,sys,json\nassert sys.argv[1:]==['auth','status','--json']\nprint(open(os.path.join(os.environ['CLAUDE_CONFIG_DIR'],'.cli-profile.json')).read())\n`,{mode:0o700});
+  env.PATH=path.join(home,'bin')+':'+env.PATH;
+  const good=await run(['--accounts',accounts,'--json'],env);
+  assert.equal(good.status,0,good.stderr);
+  const rows=JSON.parse(good.stdout).accounts;
+  assert.deepEqual(rows.map(a=>[a.email,a.slot,a.organization,a.plan,a.state]),[['same@example.com',1,'Personal organization','max_20x','read'],['same@example.com',2,'Company organization','enterprise','read']]);
+  const selected=await run(['--accounts',accounts,'--json','--account','claude:same@example.com#2'],env);
+  assert.equal(JSON.parse(selected.stdout).accounts.length,1);
+  const profileFile=path.join(data.accounts[1].login,'.cli-profile.json');
+  for(const orgId of ['org-other',null]){
+    const changed=JSON.parse(fs.readFileSync(profileFile));changed.orgId=orgId;fs.writeFileSync(profileFile,JSON.stringify(changed));
+    const before=seen.length;
+    const reading=await run(['--accounts',accounts,'--json','--account','claude:same@example.com#2'],env);
+    const row=JSON.parse(reading.stdout).accounts[0];
+    assert.equal(row.state,'unreadable');assert.match(row.reason,/organization changed or is unknown/);
+    assert.equal(row.organization,'Company organization');assert.deepEqual(row.limits,[]);
+    assert.equal(seen.length,before,'an organization mismatch makes no usage request');
+  }
+});
+
+test('usage organizations: Codex workspace IDs are checked locally when pinned', {skip}, async t=>{
+  const {home,accounts,env}=workspace(t,'http://127.0.0.1:9');
+  const data=JSON.parse(fs.readFileSync(accounts));data.accounts=[data.accounts[5]];data.accounts[0].orgId='workspace-expected';
+  fs.writeFileSync(accounts,JSON.stringify(data));
+  const authFile=path.join(home,'codex-a/auth.json');const auth=JSON.parse(fs.readFileSync(authFile));auth.tokens.account_id='workspace-expected';fs.writeFileSync(authFile,JSON.stringify(auth));
+  const good=await run(['--accounts',accounts,'--json'],env);assert.equal(JSON.parse(good.stdout).accounts[0].state,'read');
+  auth.tokens.account_id='workspace-other';fs.writeFileSync(authFile,JSON.stringify(auth));
+  const bad=await run(['--accounts',accounts,'--json'],env);assert.match(JSON.parse(bad.stdout).accounts[0].reason,/organization changed/);
+});
+
 test('usage: image alone by default, captions and renderer settings can vary by chat', { skip }, async t => {
   const { server, base } = await claudeServer(); t.after(()=>server.close());
   const { home, accounts, env } = workspace(t, base);
@@ -269,4 +340,38 @@ print(json.dumps(dict(order=[a['email'] for a in g.ordered(rows)],texts=texts)))
   assert.deepEqual(out.order,['high@example.com','low@example.com','broken@example.com','high@example.com','low@example.com']);
   assert.ok(out.texts.includes('Claude') && out.texts.includes('Codex') && out.texts.includes('weekly Fable'));
   assert.ok(out.texts.some(s=>s.includes('Sign-in required')&&s.includes('--sign-in')));
+});
+
+test('grouped renderer: same-email slots show organization beside the plan, including unreadable cards', {skip}, t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'usage-org-render-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const result=spawnSync(PYTHON,['-c',`
+import sys,json
+from pathlib import Path
+sys.path.insert(0,${JSON.stringify(path.dirname(script))})
+from usage_renderers import grouped as g
+from PIL import Image,ImageDraw
+rows=[dict(provider='claude',email='same.person@example.com',slot=slot,organization=org,plan=plan,state=state,reason='login organization changed or is unknown; sign in for /usage' if state!='read' else None,limits=[dict(name='weekly',percent=percent,resets_at=None)] if state=='read' else []) for slot,org,plan,state,percent in [(1,'Personal organization','max_20x','read',20),(2,'Company organization','enterprise','read',90),(3,'Organization with an unusually long name that must never overlap the full email','team','unreadable',0)]]
+rows.append(dict(provider='codex',email='unique@example.com',slot=1,organization='Unique organization',plan='plus',state='read',reason=None,limits=[]))
+texts=[]
+real=ImageDraw.ImageDraw.text
+def record(self,xy,text,*a,**kw):
+ texts.append(dict(x=xy[0],y=xy[1],text=text,width=kw['font'].getlength(text)))
+ return real(self,xy,text,*a,**kw)
+ImageDraw.ImageDraw.text=record
+file=Path(${JSON.stringify(path.join(home,'org.png'))})
+g.render(dict(version=1,measured_at=1,timezone='UTC',accounts=rows),file)
+print(json.dumps(dict(texts=texts,width=Image.open(file).width,order=[a.get('slot') for a in g.ordered(rows)])))
+`],{encoding:'utf8',env:{...process.env,HOME:home}});
+  assert.equal(result.status,0,result.stderr);const out=JSON.parse(result.stdout);
+  assert.deepEqual(out.order,[2,1,3,1]);
+  assert.equal(out.texts.filter(t=>t.text==='same.person@example.com').length,3);
+  for(const org of ['Personal organization','Company organization','Organization with an unusually long name'])assert.ok(out.texts.some(t=>t.text.includes(org)&&t.text.includes(' · ')));
+  assert.ok(!out.texts.some(t=>t.text.includes('Unique organization')));
+  const emails=out.texts.filter(t=>t.text==='same.person@example.com');
+  for(const email of emails){
+    const meta=out.texts.find(t=>t.y===email.y+2&&t.text.includes(' · '));
+    assert.ok(meta.x>email.x+email.width+12,'the plan/organization must not cover the email');
+    assert.ok(meta.x+meta.width<=out.width-40);
+  }
+  assert.ok(out.texts.some(t=>t.text==='Login organization changed or is unknown — sign in for /usage'));
 });

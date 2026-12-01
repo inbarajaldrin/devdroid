@@ -27,7 +27,6 @@ through the pop-up's output, the ssh connection and the login's terminal.
 """
 from __future__ import annotations
 
-import base64
 import fcntl
 import json
 import os
@@ -98,28 +97,34 @@ def same_email(a, b):
     return usage.same_email(a, b)
 
 
-def claude_email(folder):
-    """The account a Claude Code config folder is signed in to, as its .claude.json states it."""
-    try:
-        account = json.loads((Path(folder) / ".claude.json").read_text()).get("oauthAccount") or {}
-        return account.get("emailAddress") if isinstance(account, dict) else None
-    except (OSError, ValueError, AttributeError):
-        return None
+def profile_of(account, folder=None):
+    folder = folder or folder_of(account)
+    return usage.login_profile(folder, claude_binary()) if account["provider"] == "claude" else usage.codex_profile(folder)
 
 
-def codex_email(home):
-    """The account a Codex auth.json is signed in to: its id_token's email claim, decoded here and
-    nowhere else. Nothing but the email leaves this function."""
-    try:
-        tokens = json.loads((Path(home) / "auth.json").read_text()).get("tokens") or {}
-        part = str(tokens.get("id_token") or "").split(".")[1]
-        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-    except (OSError, ValueError, AttributeError, IndexError, TypeError):
-        return None
-    profile = claims.get("https://api.openai.com/profile") if isinstance(claims, dict) else None
-    email = claims.get("email") or (profile.get("email") if isinstance(profile, dict) else None)
-    claims.clear()
-    return email if isinstance(email, str) else None
+def other_organizations(account, accounts):
+    """Inspect the other slots' local logins, including declarations predating organization pins."""
+    found = []
+    for other in accounts:
+        if other["provider"] != account["provider"] or not same_email(other["email"], account["email"]) or usage.account_key(other) == usage.account_key(account):
+            continue
+        profile = profile_of(other)
+        if not same_email(profile.get("email"), account["email"]):
+            profile = {}
+        org_id = profile.get("orgId") or other.get("orgId")
+        name = profile.get("orgName") or other.get("orgName")
+        if org_id:
+            found.append({"orgId": org_id, "orgName": name})
+        elif account["provider"] == "claude" and folder_of(other).exists():
+            raise usage.Unreadable(f"could not identify the organization of your other /usage login for {account['email']}; sign in to {usage.account_selector(other)} again first")
+    return found
+
+
+def organization_hint(email, organizations):
+    if not organizations:
+        return ""
+    names = ", ".join(dict.fromkeys(org.get("orgName") or f"organization {org['orgId']}" for org in organizations))
+    return f"{email} already has a /usage login for {names}. Pick the other organization when the browser asks."
 
 
 def folder_of(account):
@@ -152,7 +157,7 @@ def save(path, data):
 
 
 def upsert(data, entries, base):
-    usage.update_accounts(data, base, adds=[f"{e.get('provider', '')}:{e.get('email', '')}" for e in entries])
+    usage.update_accounts(data, base, adds=[usage.account_selector(e) for e in entries])
 
 
 # ------------------------------------------------------------------ putting a login in place
@@ -302,13 +307,18 @@ def login_refusal(output):
     return re.sub(r"https?://\S+", "the link", found[-1]).strip() or None
 
 
-def sign_in(account, inbox, emit):
+def sign_in(account, inbox, emit, accounts=()):
     """One account's login, start to finish. Returns the `done` event (ok, account or reason)."""
     provider, email = account["provider"], account["email"]
     folder = folder_of(account)
     binary = claude_binary() if provider == "claude" else usage.codex_binary(account)
     if not binary:
         return {"ok": False, "reason": f"{'Claude Code' if provider == 'claude' else 'Codex'} is not installed on this machine"}
+    try:
+        organizations = other_organizations(account, accounts)
+    except usage.Unreadable as error:
+        return {"ok": False, "reason": str(error)}
+    hint = organization_hint(email, organizations)
     folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     new = Path(tempfile.mkdtemp(prefix=f".{folder.name}.signin-", dir=folder.parent))
     terminal = None
@@ -326,13 +336,13 @@ def sign_in(account, inbox, emit):
                 return {"ok": False, "reason": "Claude Code printed no sign-in link"}
             terminal.wait_for(lambda t: "paste code" in t.lower(), 3)
             emit({"event": "prompt", "provider": provider, "link": link,
-                  "account": email})
+                  "account": email, "hint": hint})
         else:
             device = terminal.wait_for(codex_device, LINK_WAIT_S)
             if not device:
                 return {"ok": False, "reason": "Codex printed no sign-in link and code"}
             emit({"event": "prompt", "provider": provider, "link": device[0], "code": device[1],
-                  "account": email})
+                  "account": email, "hint": hint})
         typed, deadline = False, time.monotonic() + LOGIN_WAIT_S
         while terminal.process.poll() is None:
             if time.monotonic() > deadline:
@@ -370,16 +380,20 @@ def sign_in(account, inbox, emit):
                     return {"ok": False, "reason": "Claude Code kept no readable sign-in; nothing changed"}
                 if kept_in != "keychain" or not keychain_login.get("accessToken"):
                     return {"ok": False, "reason": "Claude Code kept no readable sign-in; nothing changed"}
-            got = claude_email(new)
         else:
             if not (new / "auth.json").is_file():
                 return {"ok": False, "reason": "Codex wrote no auth.json; nothing changed"}
-            got = codex_email(new)
+        profile = profile_of(account, new)
+        got = profile.get("email")
         if not got:
             return {"ok": False, "reason": "the new login names no account, so it was discarded; the previous login is kept"}
         if not same_email(got, email):
             return {"ok": False, "reason": f"that signed in {got}, not {email}, "
                                            "so it was discarded; the previous login is kept"}
+        if provider == "claude" and not profile.get("orgId"):
+            return {"ok": False, "reason": "Claude did not identify the organization; update Claude Code and sign in again; the previous login is kept"}
+        if profile.get("orgId") and any(profile["orgId"] == org["orgId"] for org in organizations):
+            return {"ok": False, "reason": f"that's the same organization as your other /usage login for {email}; pick the other organization in the browser; the previous login is kept"}
         if provider == "claude":
             if keychain_login:
                 # A staging folder's keychain name cannot follow a rename. Keep the verified
@@ -390,7 +404,7 @@ def sign_in(account, inbox, emit):
             swap_folder(new, folder)
         else:
             swap_codex(new, folder)
-        return {"ok": True, "account": got}
+        return {"ok": True, "account": got, "orgId": profile.get("orgId"), "orgName": profile.get("orgName")}
     finally:
         if terminal:
             terminal.close()
@@ -419,13 +433,11 @@ def describe(data):
     for index, (account, row) in enumerate(zip(accounts, rows)):
         why = refusal(account)
         item = {"index": index, "provider": account.get("provider"), "email": account.get("email"),
-                "account": account.get("email"), "has_email": bool(account.get("email"))}
+                "slot": usage.account_slot(account), "account": account.get("email"), "has_email": bool(account.get("email"))}
         if why and account.get("email"):
             item.update(state="refused", reason=why)
         else:
-            folder = folder_of(account)
-            got = (claude_email(folder) if account.get("provider") == "claude" else codex_email(folder)) if folder else None
-            ready = row.get("state") == "read" and same_email(got, account.get("email"))
+            ready = row.get("state") == "read"
             item.update(state="ready" if ready else "sign-in")
         out.append(item)
     return out
@@ -492,9 +504,18 @@ def serve(argv=None):
                 emit({"event": "done", "index": index, "ok": False, "reason": refusal(account) if account else "no such account"})
                 continue
             try:
-                result = sign_in(account, inbox, emit)
+                result = sign_in(account, inbox, emit, data["accounts"])
             except Exception as error:  # noqa: BLE001 - one account's fault is that account's line
                 result = {"ok": False, "reason": f"the sign-in failed ({type(error).__name__}); the previous login is kept"}
+            if result.get("ok"):
+                previous = dict(account)
+                account.update(orgId=result.get("orgId"), orgName=result.get("orgName"))
+                try:
+                    save(path, data)
+                except OSError:
+                    account.clear()
+                    account.update(previous)
+                    result = {"ok": False, "reason": "login finished but its organization could not be recorded; fix accounts.json permissions and sign in again"}
             emit(dict(result, event="done", index=index))
         elif op == "read":
             rows = usage.read_all(data["accounts"] or usage.declared(path)[0])
@@ -530,8 +551,8 @@ class Screen:
                 "buttons": buttons, "seconds": POPUP_WAIT_S, "deliberate": False}
         return self._start(["osascript", str(Path(__file__).with_name("usage-alert.applescript"))], json.dumps(spec))
 
-    def device(self, title, account, link, code):
-        question = f"Sign in as {account}"
+    def device(self, title, account, link, code, hint=""):
+        question = hint or f"Sign in as {account}"
         body = f"{link}\n\nDevice code: {code}\n\nThis window closes when sign-in finishes."
         if self.platform == "darwin":
             return self._alert(title, question, body, watching=True)
@@ -542,8 +563,8 @@ class Screen:
         popup.watching = True
         return popup
 
-    def code(self, title, account, link):
-        question = f"Sign in as {account}"
+    def code(self, title, account, link, hint=""):
+        question = hint or f"Sign in as {account}"
         body = f"{link}\n\nOpen the link, approve, then paste the returned code below."
         if self.platform == "darwin":
             return self._alert(title, question, body, fields=[{"label": "Sign-in code", "value": ""}])
@@ -612,7 +633,7 @@ def remote_command(host, accounts=None):
     return ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", host, words]
 
 
-def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line: print(line, flush=True)):
+def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line: print(line, flush=True), selector=None):
     """The owner's half. Returns the process exit status."""
     screen = screen or Screen()
     here = Path(__file__).resolve().parent
@@ -663,8 +684,9 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
             say(f"No accounts declared in {listed['file']}. Ask the owner in chat for each provider's emails, then use --add PROVIDER:EMAIL.")
             send({"op": "bye"})
             return 1
+        selected = usage.select_accounts(listed["accounts"], selector)
         results = []
-        for item in listed["accounts"]:
+        for item in selected:
             if item["state"] == "refused" or not item["has_email"]:
                 results.append((item, False, item.get("reason") or "has no email in accounts.json"))
                 say(f"{name(item)}: skipped — {results[-1][2]}")
@@ -693,7 +715,7 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
                             send({"op": what[0]})
                         elif what[0] == "text" and item["provider"] == "claude":
                             if not what[1] or what[1].startswith("http"):
-                                popup = screen.code(name(item), item["account"], prompt["link"])
+                                popup = screen.code(name(item), item["account"], prompt["link"], prompt.get("hint", ""))
                                 threading.Thread(target=watch, args=(popup,), daemon=True).start()
                             else:
                                 send({"op": "code", "code": what[1]})
@@ -705,8 +727,8 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
                     if kind == "prompt":
                         prompt = event
                         say(f"{name(item)}: waiting for you on the pop-up")
-                        popup = (screen.code(name(item), item["account"], event["link"]) if item["provider"] == "claude"
-                                 else screen.device(name(item), item["account"], event["link"], event["code"]))
+                        popup = (screen.code(name(item), item["account"], event["link"], event.get("hint", "")) if item["provider"] == "claude"
+                                 else screen.device(name(item), item["account"], event["link"], event["code"], event.get("hint", "")))
                         threading.Thread(target=watch, args=(popup,), daemon=True).start()
                     elif kind == "retry":
                         retries += 1
@@ -714,7 +736,7 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
                         if retries >= 3:
                             send({"op": "cancel"})
                             continue
-                        popup = screen.code(name(item), item["account"], prompt["link"])
+                        popup = screen.code(name(item), item["account"], prompt["link"], prompt.get("hint", ""))
                         threading.Thread(target=watch, args=(popup,), daemon=True).start()
                     elif kind == "done":
                         done = event
