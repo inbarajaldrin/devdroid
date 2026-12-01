@@ -29,8 +29,11 @@ function recent(file, bytes = 600000) {
 }
 const text = content => typeof content === 'string' ? content : Array.isArray(content) ? content.map(c => c?.type === 'text' ? c.text : '').join('\n') : '';
 // Taken in: a real user turn (not a queued copy, not a tool result) that carries the delivery's id.
+// A message reaches the session as a user turn when it is idle, or, mid-turn, as a queued
+// command attached to the running turn; either way the agent has taken it.
 function takenIn(entries, deliveryId) {
-  return entries.some(e => e.type === 'user' && !e.toolUseResult && text(e.message?.content).includes(deliveryId));
+  return entries.some(e => e.type === 'user' && !e.toolUseResult && text(e.message?.content).includes(deliveryId)
+    || e.type === 'attachment' && e.attachment?.type === 'queued_command' && text(e.attachment.prompt).includes(deliveryId));
 }
 // The question box the session is waiting on: its last question call with no result after it.
 function pendingQuestion(entries) {

@@ -391,11 +391,13 @@ test('a resend refused before sending leaves the same message held, with no new 
  assert.equal(Object.keys(f.e.state.failures).length,count);assert.equal(f.sends.length,sent);
 });
 const watch=require('../engine/lib/watch.cjs');
-test('session history: a user turn carrying the delivery id is taken in; a queued copy is not',()=>{
+test('session history: a user turn or a mid-turn queued command carrying the delivery id is taken in; a queue entry is not',()=>{
  const id='11111111-2222-4333-8444-555555555555';
  assert.equal(watch.takenIn([{type:'queue-operation',operation:'enqueue',content:'[delivery '+id+']'}],id),false);
  assert.equal(watch.takenIn([{type:'user',message:{content:[{type:'text',text:'hello [delivery '+id+']'}]}}],id),true);
  assert.equal(watch.takenIn([{type:'user',toolUseResult:{},message:{content:'[delivery '+id+']'}}],id),false,'a tool result is not a turn');
+ assert.equal(watch.takenIn([{type:'attachment',attachment:{type:'queued_command',prompt:'hello [delivery '+id+']'}}],id),true,'a message taken mid-turn is taken in');
+ assert.equal(watch.takenIn([{type:'attachment',attachment:{type:'file',prompt:'[delivery '+id+']'}}],id),false);
 });
 test('session history: a question call with no result after it is the question the session waits on',()=>{
  const ask={type:'assistant',timestamp:'2026-11-26T00:20:00Z',message:{content:[{type:'tool_use',id:'q1',name:'AskUserQuestion',input:{questions:[{question:'What felt wrong?',options:[{label:'Too long'},{label:'Too slow'}]}]}}]}};
