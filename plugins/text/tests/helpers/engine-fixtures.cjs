@@ -20,7 +20,7 @@ function answerFixture(t,overrides={}){
  const config={host:'local.invalid',homeHost:'local.invalid',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},sends=[],asks=[];
  const rulesFile=path.join(directory,'rules.json'),stateFile=path.join(directory,'state.json');write(rulesFile,{version:1,rules:[rule]});
  const wa={messageId:nativeId,status:async()=>({ready:true,linked:true}),resolve:async c=>c==='me'?config.ownerChat:c,send:async(chat,text,options)=>{sends.push({chat,text,options});return {key:{id:options.id}};}};
- const ask={inspect:async()=>({compactedAt:0}),deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}};const options={config,rulesFile,stateFile,wa,ask};let engine=new Engine(options),serial=0;
+ const ask={inspect:async(_target,_probe,anchor)=>({compactedAt:0,since:anchor?.id,briefingMarker:anchor?.marker,compactedSince:anchor?false:null}),deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}};const options={config,rulesFile,stateFile,wa,ask};let engine=new Engine(options),serial=0;
  return {directory,target,rule,config,rulesFile,stateFile,wa,ask,asks,sends,options,get e(){return engine;},restart(){engine=new Engine(options);return engine;},message:m=>({id:'input-'+(++serial),chat:rule.chat,senders:['contact@lid'],text:'fixture input',...m})};
 }
 

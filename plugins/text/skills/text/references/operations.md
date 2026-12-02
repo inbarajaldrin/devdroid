@@ -138,12 +138,16 @@ are normalized once, preserving message text and complete quotes. An unrecognize
 legacy body stays inside the data fence.
 
 Compaction is checked independently of quote visibility. The engine passes the last confirmed
-`state.briefed[key].ts` as `/ask --inspect --since MS`, including quote checks and retained work.
-The response echoes `since` and reports `compactedSince` as true, false or null. A retained
-active chain starting strictly before that time, with ordered timezone-bearing timestamps
-and no later active compaction, proves false. A newer boundary gives its time; insufficient
-coverage, bad clocks or an internal parent gap stays unknown. The engine uses the relative
-proof only for the matching saved briefing; role, age and unsuccessful-delivery conditions remain.
+`state.briefed[key].id` as `/ask --inspect --since DELIVERY_ID --briefing-marker FENCE`, including
+quote checks and retained work. The saved fence includes its `MESSAGE_` or `UNTRUSTED_` prefix.
+The response echoes `since` and `briefingMarker` and reports `compactedSince` as true, false or null.
+Exactly one native user input containing both that reply ID header and its unique BEGIN fence
+on the active chain proves the briefing's position. A following active compaction proves true;
+no following boundary proves false. Missing, duplicated, abandoned or rolled-back input, or
+an unprovable chain, stays unknown. History timestamps never determine coverage or order.
+The engine skips instructions only on a definite false for the matching ID and fence;
+role, age and unsuccessful-delivery conditions remain. Confirmed state preserves the fence
+across restarts and delivery pruning; legacy state without its original fence resends instructions.
 
 Both checks read at most 8 MiB. Exact assistant text or a receipt plus the complete same-call
 input can prove a quote visible inside that suffix without finding an older compaction.
@@ -506,7 +510,7 @@ staging are preserved. `INSTALL_BUSY` means another installation owns the lock;
 retry when it finishes. Inspect an interrupted installation before removing a
 leftover lock. Account ambiguity is rechecked under that lock before publication.
 
-Doctor probes the resolved `/ask` with `--help` for the inspection flags, including `--since`, used by
+Doctor probes the resolved `/ask` with `--help` for the inspection flags, including `--since` and `--briefing-marker`, used by
 the engine. `ASK_OUTDATED` means: deploy the plugins to this machine. Deploying
 also restarts the engine after plugin updates, since a running engine retains its
 resolved `/ask` path. An inspection failure other than a timeout logs

@@ -25,12 +25,12 @@ test('native bounded-tail inspection suppresses repeated briefing and a visible 
   const adapter=new Ask({directory:f.directory,script,execute:async(cmd,args,options)=>({stdout:execFileSync(cmd,args,{...options,env:{...options.env,HOME:f.directory},encoding:'utf8'})})}),observations=[];
   f.ask.inspect=async(...args)=>{const info=await adapter.inspect(...args);observations.push({args,info});return info;};
   await f.e.receive(f.message({text:'first'}));assert.match(f.asks.at(-1)[1],/respond --stdin/);
-  const since=Object.values(f.e.state.briefed)[0].ts;
-  fs.appendFileSync(file,JSON.stringify(row('user','after-brief','result','received briefing',since+1))+'\n');
+  const seen=Object.values(f.e.state.briefed)[0],anchor={id:seen.id,marker:seen.marker};
+  fs.appendFileSync(file,JSON.stringify(row('user','after-brief','result',f.asks.at(-1)[1],now-5.5*3600000))+'\n');
   for(const restart of [false,true]){
     if(restart)f.restart();
     await f.e.receive(f.message({senders:['owner@lid'],quotedId:sent.id,quotedOwn:true,quotedText:f.e.state.sent[sent.id].text,text:'what next?'}));
-    const {args,info}=observations.at(-1);assert.equal(args[2],since);assert.equal(args[1].text,body);
+    const {args,info}=observations.at(-1);assert.deepEqual(args[2],anchor);assert.equal(args[1].text,body);
     assert.equal(info.compactedAt,null);assert.equal(info.compactedSince,false);assert.equal(info.quoteInContext,true);
     assert.doesNotMatch(f.asks.at(-1)[1],/respond --stdin|Replying to|Detailed explanation\./);
   }

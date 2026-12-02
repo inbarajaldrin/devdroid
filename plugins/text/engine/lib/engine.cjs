@@ -224,15 +224,19 @@ class Engine {
     }
     return names;
   }
-  briefingSince(target){
-    const ts=this.state.briefed?.[briefingKey(target)]?.ts;
-    return Number.isSafeInteger(ts) && ts>=0?ts:undefined;
+  briefingAnchor(target){
+    const seen=this.state.briefed?.[briefingKey(target)];
+    if(!seen?.id)return;
+    // Older state can recover the original fence from its saved delivery, never
+    // from normalization (which may generate a new fence for a legacy prompt).
+    const delivery=this.state.deliveries[seen.id];
+    const marker=seen.marker || (delivery?.content?.marker?(delivery.own?'MESSAGE_':'UNTRUSTED_')+delivery.content.marker:undefined);
+    if(typeof marker==='string' && /^(MESSAGE|UNTRUSTED)_[a-f0-9]{32}$/.test(marker))return {id:seen.id,marker};
   }
   needsBriefing(d,continuity){
-    const seen=this.state.briefed?.[briefingKey(d.target)];
-    const compactedAt=continuity && typeof continuity==='object'?continuity.compactedAt:continuity;
-    const relative=continuity?.compactedSince===false && continuity.since===seen?.ts && (compactedAt==null || Number.isFinite(compactedAt) && compactedAt>=0);
-    return !relative && (!Number.isFinite(compactedAt) || compactedAt<0) || !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || ['failed','queued','observing','dispatching'].includes(this.state.deliveries[seen.id]?.status) || !!compactedAt && compactedAt>seen.ts || Date.now()-seen.ts>BRIEFING_MS;
+    const seen=this.state.briefed?.[briefingKey(d.target)],anchor=this.briefingAnchor(d.target);
+    const retained=!!anchor && continuity?.since===anchor.id && continuity?.briefingMarker===anchor.marker && continuity?.compactedSince===false;
+    return !retained || !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || ['failed','queued','observing','dispatching'].includes(this.state.deliveries[seen.id]?.status) || Date.now()-seen.ts>BRIEFING_MS;
   }
   confirmBriefing(d) {
     if(!d.briefing)return;
@@ -1608,7 +1612,7 @@ class Engine {
       const body = quoteBody({hit, quotedText:m.quotedText});
       const probe = hit && body.complete && sameTarget(hit.target,d.target) ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), text:body.text} : undefined;
       // Every delivery checks compaction; only a complete quote requests a context scan.
-      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe, this.briefingSince(d.target))); } catch { /* Unknown history needs the full quote and briefing. */ }
+      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe, this.briefingAnchor(d.target))); } catch { /* Unknown history needs the full quote and briefing. */ }
       d.target = await this.currentAgent(d.target, info);
       const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
         inContext: hit ? info.quoteInContext : false });
@@ -1746,12 +1750,12 @@ class Engine {
         const first=eligible[0].d;
         let continuity;
         if(eligible.some(({d})=>!this.deliveryContinuity?.has(d)))
-          try { continuity=await this.ask.inspect?.(first.target,undefined,this.briefingSince(first.target)); } catch { /* Unknown continuity restores the briefing. */ }
+          try { continuity=await this.ask.inspect?.(first.target,undefined,this.briefingAnchor(first.target)); } catch { /* Unknown continuity restores the briefing. */ }
         const briefing=eligible.some(({d})=>d.briefing || this.needsBriefing(d,this.deliveryContinuity?.has(d)?this.deliveryContinuity.get(d):continuity));
         const prompt=eligible.map(({d,requested},i)=>{
           this.deliveryContinuity?.delete(d);
           d.agentAttemptAt=this.now();d.prompt=this.deliveryPrompt(d,briefing && i===0,timing.inbound(this.config,d,d.agentAttemptAt));
-          if(briefing && i===0)d.briefing={ts:Date.now(),role:digest(d.target.rolePrompt||null)};else delete d.briefing;
+          if(briefing && i===0)d.briefing={ts:Date.now(),role:digest(d.target.rolePrompt||null),marker:(d.own?'MESSAGE_':'UNTRUSTED_')+d.content.marker};else delete d.briefing;
           return d.prompt+(requested?'\n[The owner now asks for a private reply.]':'');
         }).join('\n\n');
         const assignmentFile=path.join(path.dirname(this.stateFile),'assignments',first.id+'-'+randomUUID()+'.json');
