@@ -100,7 +100,7 @@ test('the installed secondary-account CLI uses its own socket even with inherite
   assert.equal(JSON.parse(result.stdout).ok,true);assert.equal(got.deliveryId,'delivery');assert.equal(got.account,'us');
 });
 test('secondary-account prompts, pairing and service definitions consistently select that account',async t=>{
-  const f=fixture(t);f.e.config.account='us';await f.receive();assert.match(f.asks[0].p,/--account us/);
+  const f=fixture(t);f.e.config.account='us';await f.receive();assert.match(f.asks[0].p,/ · via us · reply /);assert.doesNotMatch(f.asks[0].p,/--account us/);
   const {install,pairRemote}=require('../scripts/setup.cjs');let invocation;
   pairRemote('box','0'.repeat(11),(...args)=>{invocation=args;return {stdin:{end(){}}};},'us');assert.match(invocation[1].at(-1),/accounts\/us\/runtime\/bin\/text-setup.*--account us/);
   const dependency=path.join(f.dir,'ask.py');fs.writeFileSync(dependency,'# dependency');const directory=path.join(f.dir,'accounts/us');

@@ -19,6 +19,9 @@ from datetime import datetime
 from pathlib import Path
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from assignment import record as record_assignment
+
 DEFAULT_SOCKET = Path.home() / ".codex/app-server-control/app-server-control.sock"
 CLIENT = {"name": "send_to_codex_session", "title": "Send to Codex Session", "version": "1.0.0"}
 MANAGED_CODEX = Path.home() / ".codex/packages/standalone/current/bin/codex"
@@ -475,6 +478,7 @@ def submit_turn(client, params):
         daemon_identity(client)
     except (OSError, ProtocolError):
         pass
+    record_assignment("codex", params["threadId"])
     record_outcome("unknown", "ACCEPTANCE_UNKNOWN", threadId=params["threadId"], turnId=None, status="unknown")
     try:
         result = client.request("turn/start", params)
@@ -619,6 +623,7 @@ def steer_thread(client, thread, message, raw, sender=None):
     with daemon_lock(client.socket_path):
         record_outcome("unknown", "ACCEPTANCE_UNKNOWN", threadId=thread_id)
         try:
+            record_assignment("codex", thread_id)
             client.request("turn/steer", {
                 "threadId": thread_id,
                 "expectedTurnId": turn_id,

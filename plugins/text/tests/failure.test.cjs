@@ -196,7 +196,7 @@ test('a home start with missing metadata stays held until an inspected session I
   await f.receive();assert.equal(calls.length,2);assert.equal(calls[1].includes('--start'),false);assert.equal(calls[1][calls[1].indexOf('--session')+1],f.target.id);
 });
 test('an accepted agent reply reconciles a lost ask acknowledgement instead of rejecting its answer',async t=>{
-  const f=fixture(t);f.ask.deliver=async()=>{throw new Error('acknowledgement lost after acceptance');};await assert.rejects(f.receive());
+  const f=fixture(t);f.ask.deliver=async()=>{throw Object.assign(new Error('acknowledgement lost after acceptance'),{assignment:{agent:f.target.agent,id:f.target.id}});};await assert.rejects(f.receive());
   const d=Object.values(f.e.state.deliveries)[0],held=Object.values(f.e.state.failures)[0];
   await f.e.request({cmd:'respond',deliveryId:d.id,message:'the answer',receipt:{sessionId:f.target.id}});
   assert.equal(f.e.state.deliveries[d.id].receipt.evidence,'agent-response');assert.equal(f.e.state.failures[held.id].status,'sent');

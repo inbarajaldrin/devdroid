@@ -286,12 +286,13 @@ test('a linked engine forwards respond for a delivery it does not hold to the ma
   // A delivery the Mac engine made for a session that now runs on box: box never saw it.
   const writtenAt=Date.now()-480000;
   assert.deepEqual(await box.request({cmd:'respond',deliveryId:'made-on-local',message:'answer',writtenAt}),{ok:true,id:'answered-on-local'});
-  assert.deepEqual(wire[0],{host:'local',req:{cmd:'respond',deliveryId:'made-on-local',message:'answer',writtenAt}});
+  assert.equal(wire[0].host,'local');assert.equal(wire[0].req.cmd,'relay-event');assert.equal(wire[0].req.envelope.payload.kind,'reply');
+  assert.deepEqual(wire[0].req.envelope.payload.data,{cmd:'respond',deliveryId:'made-on-local',message:'answer',writtenAt});
   const file=path.join(dir,'shot.png');fs.writeFileSync(file,'png-bytes');
   await box.request({cmd:'respond',deliveryId:'made-on-local',message:'with file',media:{kind:'image',source:file}});
-  assert.equal(wire[1].req.media.data,Buffer.from('png-bytes').toString('base64'));
+  assert.equal(wire[1].req.envelope.payload.data.media.data,Buffer.from('png-bytes').toString('base64'));
   assert.deepEqual(await box.request({cmd:'respond-none',deliveryId:'made-on-local',reason:'nothing to answer here'}),{ok:true,id:'answered-on-local'});
-  assert.equal(wire[2].req.cmd,'respond-none');
+  assert.equal(wire[2].req.envelope.payload.data.cmd,'respond-none');
   // Its own deliveries are still answered here, and an unknown one stays unknown on an unlinked engine.
   const alone=new Engine({config:{...common,host:'local'},rulesFile,stateFile:path.join(dir,'local.json'),wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async()=>({key:{id:'x'}})},forward:async()=>assert.fail('home has no link'),ask:{deliver:async()=>({status:'delivered'})}});
   await assert.rejects(alone.request({cmd:'respond',deliveryId:'nobody',message:'x'}),{code:'UNKNOWN_DELIVERY'});

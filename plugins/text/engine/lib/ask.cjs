@@ -39,7 +39,7 @@ class Ask {
     }
     if(receipt.kind!=='accepted'){
       const {Refusal}=require('./errors.cjs');const e=new Refusal('ASK_FAILED',receipt.code+': '+(receipt.detail || 'Inspect the worker output before releasing this message'));
-      e.notDelivered=receipt.kind==='not-delivered';throw e;
+      e.notDelivered=receipt.kind==='not-delivered';const id=receipt.threadId || receipt.sessionId || worker.sessionId;if(id)e.assignment={agent:target.agent,id};throw e;
     }
     this.remember(target,receipt,homes);
     if(target.kind==='standing')homes[worker.key]=receipt.sessionId;
@@ -98,13 +98,13 @@ class Ask {
     if (target.agent === 'claude') {
       args.push('--output', workerLog,'--startup-timeout','2');
       if (pending?.stream) args.push('--worker-receipt',workerReceipt);
-      if(context.deliveryId)args.push('--allowed-tools',`Bash(node ${JSON.stringify(path.resolve(__dirname,'../../scripts/text.cjs'))} respond --stdin${context.account && context.account!=='main'?' --account '+context.account:''})`);
+      if(context.deliveryId)args.push('--allowed-tools',`Bash(node ${JSON.stringify(path.resolve(__dirname,'../../scripts/text.cjs'))} respond --stdin)`);
     }
     try {
       // --no-wait waits only for a transport acceptance, never for the agent's turn.
       // A hung handshake releases its slot; a killed call is uncertain and cannot retry.
       // A closed session has to come back first, which outlasts an ordinary handshake.
-      const result = await this.execute('python3', args, { maxBuffer: 1024 * 1024, timeout: target.kind === 'live' ? 150000 : 30000, env: { ...process.env, TEXT_TARGET: JSON.stringify(target) } });
+      const result = await this.execute('python3', args, { maxBuffer: 1024 * 1024, timeout: target.kind === 'live' ? 150000 : 30000, env: { ...process.env, TEXT_TARGET: JSON.stringify(target), ...(context.assignmentFile?{ASK_ASSIGNMENT_FILE:context.assignmentFile}:{}) } });
       const meta = fs.existsSync(metadata) ? JSON.parse(fs.readFileSync(metadata, 'utf8')) : {};
       const typed = fs.existsSync(outcome) ? JSON.parse(fs.readFileSync(outcome,'utf8')) : null;
       if(typed?.version===1 && (typed.kind==='started' || meta.socket)){
@@ -127,6 +127,11 @@ class Ask {
       const notDelivered = !e.killed && !e.signal && (['ENOENT','ENOTDIR'].includes(e.code) || typed?.version===1 && typed.kind==='not-delivered');
       const error = new Refusal(notDelivered ? 'ASK_FAILED' : 'ASK_ACCEPTANCE_UNKNOWN', reason);
       error.notDelivered = notDelivered;
+      if(typed?.version===1){
+        let meta;try{meta=JSON.parse(fs.readFileSync(metadata,'utf8'));}catch{}
+        const id=typed.threadId || typed.sessionId || meta?.threadId || meta?.sessionId;
+        if(typeof id==='string' && id)error.assignment={agent:target.agent,id};
+      }
       // Agent failures always need repair and the owner's explicit resend.
       // A missing session is not a momentary WhatsApp transport failure.
       error.retryable = false;
@@ -186,4 +191,4 @@ class Ask {
     }
   }
 }
-module.exports = { Ask, locateAsk };
+module.exports = { Ask, locateAsk, inspectProcess };

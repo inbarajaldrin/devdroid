@@ -221,6 +221,11 @@ needed); they do not search sibling skills, user skill folders or marketplace
 catalogs. The source contract and synchronization command live in
 `shared/ask-location.md` in the devdroid repository.
 
+`ASK_ASSIGNMENT_FILE` (absolute path) is an optional integration record: the transport
+atomically persists `{agent,id}` for the resolved recipient before submitting input.
+It records identity independently of acceptance; unknown outcomes can still name the
+recipient.
+
 Stable flags: `--whoami --list --host --session/--to --message --prompt-file --raw --self --from
 --no-wait --timeout --codex --start --name --one-shot --steer --find --cwd --model --sandbox --approval-policy --effort
 --add-dir --output --metadata --exact --ensure --auto --inspect --rename --outcome`. `--outcome FILE` records versioned `accepted`, `started`, `not-delivered` or `unknown` evidence; a non-zero exit alone does not prove non-delivery. Errors have one
