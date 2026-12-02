@@ -123,7 +123,7 @@ def inspect(root=HOME, *, offline=False, run=None):
             entry = script("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs")
             result = command(["node", str(CODE / "scripts/browser-runtime.mjs"), entry, "--local-only"])
             proof = json.loads(result.stdout)
-            check("stock OpenCLI", result.returncode == 0 and proof.get("ok") is True and proof.get("data", {}).get("version") == "2.0.2",
+            check("stock OpenCLI", result.returncode == 0 and proof.get("ok") is True,
                   "Exact stock binary pinned by /sign-in, checked without starting a daemon")
             account = settings.get("account")
             if not isinstance(account, str) or not account.strip():

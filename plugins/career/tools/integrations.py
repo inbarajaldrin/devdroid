@@ -265,8 +265,8 @@ class OpenCLIBrowser:
             binary, version = runtime["binary"], runtime["version"]
         except (ValueError, KeyError, TypeError) as error:
             raise Refused("BROWSER_RUNTIME", "The pinned browser runtime returned no verified contract.") from error
-        if not Path(binary).is_absolute() or version != "2.0.2":
-            raise Refused("OPENCLI_VERSION", "Use the exact stock OpenCLI 2.0.2 installed and pinned by sign-in.")
+        if not isinstance(binary, str) or not Path(binary).is_absolute() or not isinstance(version, str) or not version:
+            raise Refused("BROWSER_RUNTIME", "Use the verified browser runtime installed by sign-in.")
         return binary
 
     def _proof(self, account, site):

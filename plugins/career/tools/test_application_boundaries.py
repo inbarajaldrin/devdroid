@@ -426,7 +426,7 @@ def test_production_subprocess_error_parser_with_fake_process(monkeypatch,payloa
     if isinstance(payload,dict) and isinstance(payload.get('error'),dict):assert caught.value.code=='TAB_MISSING'
 
 @pytest.mark.parametrize('conflict',[False,True])
-def test_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,conflict):
+def test_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,monkeypatch,conflict):
     dependency=Path(os.environ.get('SIGN_IN_PLUGIN') or Path(__file__).resolve().parents[2]/'sign-in')
     if not dependency.is_dir():pytest.skip('Dependency checkout required')
     expected_version=json.loads((dependency/'browser/versions.json').read_text())['opencli']['version']
@@ -439,6 +439,10 @@ def test_real_dependency_compatibility_guard_with_fake_daemon(tmp_path,conflict)
     else:
         proof=json.loads(receipt['stdout']);assert receipt['status']==0 and proof['ok'] is True
         assert Path(proof['data']['binary']).is_absolute() and proof['data']['version']==expected_version
+        browser = integrations.OpenCLIBrowser({'live_browser_writes':'Enabled'}, root=tmp_path,
+                                               runner=lambda argv: receipt['stdout'])
+        monkeypatch.setattr(integrations, 'script', lambda *args: str(dependency/'scripts/sign-in.mjs'))
+        assert browser._runtime() == proof['data']['binary']
 
 
 def test_production_runner_sets_owned_session_idle_timeout(system,tmp_path,monkeypatch):
