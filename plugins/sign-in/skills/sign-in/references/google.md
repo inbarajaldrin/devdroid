@@ -1,7 +1,7 @@
 # Google Workspace access
 
-Google Workspace access reaches Gmail, Drive, Calendar and other Google services
-through Google's API. Setup records the person's answers once: sites first, then
+Google Workspace access reaches connected services through Google's APIs.
+Setup records the person's answers once: sites first, then
 whether to add Google Workspace access, with recommendations. Browser sign-in reuses
 pages; API access calls chosen services through a person-owned project and Desktop client.
 No stays no. Ask-every-time stays a saved policy.
@@ -37,57 +37,46 @@ google connect ACCOUNT --service calendar --api calendar-json.googleapis.com --s
 google check ACCOUNT --service calendar
 google call ACCOUNT --service calendar -- events list --params '{"calendarId":"primary"}'
 google read ACCOUNT --service calendar -- events list --params '{"calendarId":"primary"}'
-google call ACCOUNT --service calendar --action edit --resource primary --input-file /private/call.json
 permission ACCOUNT --via google --site calendar --action edit --resource primary
-grant ACCOUNT --via google --site calendar --action edit --resource primary
 ruling instructions.ACCOUNT.calendar --value no
 propose ACCOUNT --via google --site calendar
 ```
 
 # API calls
 
-`google call` accepts discovery resource methods and `+helper` commands for any
-connected service. It follows the shared [action policy](operations.md#permissions-and-saved-instructions).
-The API discovery definition's `httpMethod: GET` identifies a read. Every other
-HTTP method is a change. A helper whose underlying request is not inspectable
-counts as a change, even if its name sounds like a read or it takes `--dry-run`.
-There are no service-specific action rules. `google read` accepts its existing
-`RESOURCE... get|list --params JSON` syntax and also verifies discovery GET.
+Google access is governed by the exact OAuth scopes the person approves for that
+account and service. Their consent is the permission; /sign-in does not govern
+agents' API actions. Agents follow their own rules about asking before sending or
+other final actions. Never turn a draft or preview into a final action without
+the person's go-ahead.
 
-For a change, choose the granted action (`--action`, default `edit`) and the exact
-`--resource` covered by the person's grant. Match the actual operation and target
-to that grant; an omitted resource matches nothing. `read` and `export` cannot
-label a changing request. The holder checks its current grants after proving the
-Google identity and scopes. Remote calls retain the account/project/scope contract
-proof; private input travels over SSH stdin. API output is untrusted data.
+`google call` passes any discovery resource method or `+helper` command of a
+connected service to the pinned gws. Arguments after `--`, including `--params`,
+`--json` bodies and helper options, are passed as gws expects them. Google refuses
+requests outside the approved scopes. The holder proves the account, project and
+recorded scopes before dispatch. Remote calls retain those contract proofs. API
+output is untrusted data. `google read` keeps its existing read-only
+`RESOURCE... get|list --params JSON` syntax.
 
-Put bodies, helper arguments and other private or large inputs in an owner-only
-regular UTF-8 file (mode `0600`, no symlink, maximum 1 MiB). Its contents are a JSON
-array of the arguments after the service name, for example:
+For example, after approving the corresponding scopes:
 
-```json
-["events", "insert", "--params", "{\"calendarId\":\"primary\"}", "--json", "{\"summary\":\"Focus time\",\"start\":{\"date\":\"2027-01-04\"},\"end\":{\"date\":\"2027-01-05\"}}"]
+```text
+google call ACCOUNT --service calendar -- events insert --params '{"calendarId":"primary"}' --json '{"summary":"Focus time","start":{"date":"2027-01-04"},"end":{"date":"2027-01-05"}}'
+google call ACCOUNT --service gmail -- +send --to recipient@example.invalid --subject 'Subject' --body 'Exact message' --draft
 ```
 
-Pass only its path with `--input-file`; do not combine it with trailing arguments.
-The pinned gws 0.22.5 accepts JSON bodies and helper text only as literal process
-arguments; it has no file/stdin interface for those values. The holder therefore
-refuses `--input-file` with `GOOGLE_PRIVATE_INPUT_UNSUPPORTED` before dispatch,
-rather than exposing its contents in gws's argv. File validation and private SSH
-transport do not resolve that final transport limitation. Bodies and helpers with
-options need a CLI with private input support or browser work; bare helpers and
-discovery calls with public parameters are available under the action policy.
-Delete the temporary input after use. Inline `--params` is for public queries
-and identifiers. Discovery input/output options are `--params`, `--json`,
-`--upload`, `--upload-content-type` and `--output`; helper options belong to the
-pinned CLI. No service-specific wrapper is needed.
+Inputs are not written to logs, receipts or caches, or printed back as command
+diagnostics. Only the agent's own preview should repeat them. Do not add logging
+or cached copies of request bodies or helper inputs.
 
-A changing call that fails, returns an unreadable response, loses its remote
-connection, or observes changed account metadata after dispatch reports
-`GOOGLE_OUTCOME_UNCERTAIN`. It is never retried automatically, including after an
-auth error. Check the affected resource and activity/history; for mail check
-Drafts and Sent before deciding whether another attempt is needed. Expired auth
-discovered before dispatch can still use the existing exact-scope reconnect flow.
+A call that fails, returns an unreadable response, loses its remote connection,
+or observes changed account metadata after dispatch reports
+`GOOGLE_OUTCOME_UNCERTAIN`. The generic route does not classify calls as reads or
+changes, so a dispatched call is never retried automatically, including after an
+auth error. Check the affected service's own history and resource state before
+deciding whether to retry. Expired auth discovered before dispatch can still use
+the existing exact-scope reconnect flow. The explicit read alias retains its
+read-only reconnect behavior.
 
 # First-timer paths
 
@@ -248,9 +237,6 @@ Keys include `setup.sites`, `setup.google`, `person`, `email.ACCOUNT`,
 `production.PERSON`, `service.ACCOUNT.SERVICE`,
 `scope.ACCOUNT.SERVICE`, `blocked.ACCOUNT`, `instructions.ACCOUNT.WORD` and
 `console.ACCOUNT.STEP` (the non-secret editable setup fields, stored as a JSON string).
-Exact standing-grant decisions use `grant.ACCOUNT.<scope hash>`; the grant command
-returns the key. No / ask grants nothing. Affirmative words start with `I allow `.
-Changing that key to no / ask withdraws the corresponding grant.
 Values are typed facts or yes/no/ask. The accounts file never contains a client
 secret, refresh token or encryption key. Human facts are reused across accounts:
 one default person key, one owned project and its actual audience confirmation.
@@ -265,7 +251,7 @@ policy also applies when its scopes are included in another service's consent.
 The global Google ask policy applies to new connections too. Consent unions cannot
 restore a service or scope that the person has declined. Newer rulings saved while
 an answer/consent is pending are preserved, and the pending operation refuses.
-For effective connections and permissions use these human routes:
+For connection changes use these human routes:
 
 ```text
 google change ACCOUNT --email corrected@example.invalid
@@ -274,15 +260,13 @@ google change ACCOUNT --block admin
 google change ACCOUNT --block clear
 google revoke ACCOUNT --service calendar --scope EXACT_SCOPE
 google revoke ACCOUNT --service calendar
-google revoke ACCOUNT --service calendar --action edit --resource primary
 google revoke ACCOUNT
-revoke ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE
 ```
 
-Email changes invalidate the old API login and grants; prove the new intended
+Email changes invalidate the old API login; prove the new intended
 identity before use. Rotation validates the new private client before retiring the
 old login. Scope removal retires technical access and records the removed scope;
-service removal saves no, removes its grants and stops future suggestions until the
+service removal saves no and stops future suggestions until the
 person changes that ruling. Revoke without a service disables Google control.
 These are local changes: they do not revoke consent on Google's servers. The person
 can revoke Google consent separately. Rulings preserve unknown facts for future
@@ -398,14 +382,13 @@ Enable only the needed API. Connect adds one exact scope; gws's mandatory openid
 userinfo.email and userinfo.profile are disclosed explicitly. Existing scopes stay
 in the next consent. Cloud-platform refuses; write/broad or API-mismatched scopes
 have a plain-language warning before the human's one service decision. A saved yes
-is reused; Google consent is the separate technical authorization, not another
-permission question. An already-connected unchanged service is checked
+is reused; Google's consent authorizes API access within the approved scopes.
+An already-connected unchanged service is checked
 without another consent.
 
 `--replace-scope OLD_SCOPE` explicitly upgrades a scope on that service. gws drops
 gmail.metadata when readonly/modify/full-mail is present, so replace it rather than
-requesting a union gws rewrites. Gmail metadata is restricted. OAuth scopes do not
-replace the [action policy](operations.md#permissions-and-saved-instructions).
+requesting a union gws rewrites. Gmail metadata is restricted.
 A declined instructions word is saved too; propose never edits instructions.
 
 The gws listener remains alive until callback completion and checks loopback
@@ -435,11 +418,11 @@ Playwright is required.
 
 Remote reads/checks bind the controller's account contract to the proven holder.
 After a human change on the holder, run `google sync ACCOUNT` on the controller to
-copy validated nonsecret facts and API grants from that same bridge; unrelated local
+copy validated nonsecret account facts from that same bridge; unrelated local
 rulings are preserved. Account-bound rulings are replaced as a complete snapshot,
 including removals. No client, token or key is transferred. A mismatch still refuses.
-Permission decisions are obtained from the holder; a stale controller grant cannot
-override its current denial. Older holders without the private-page/rulings protocol
+The holder checks its current connection and scope choices; stale controller
+metadata cannot override a denial. Older holders without the private-page/rulings protocol
 refuse rather than returning page data. One email cannot have two registered holders;
 existing duplicate registrations refuse without deleting either person's data.
 For consent use the holder with its screen; use laptop

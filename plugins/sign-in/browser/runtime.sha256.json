@@ -65,9 +65,9 @@
   "scripts/runtime-check.mjs": "47989f70cbfa57afb3342b19c0b3d3291e21e056c49b2bfc53b270a9ee3521ba",
   "scripts/sign-in.mjs": "8f471c3e7b6c0063e567581d831fec6c911a6e47ebce0a7bbc965f1bddd37818",
   "scripts/test.mjs": "92724263b8a9cbf37849a728961c2ace3b535aa1fa3f3339587334bc39c74bfe",
-  "skills/sign-in/SKILL.md": "541c229e1498d5df16fc04a5375b0afd80721cbc861ca355065d957670688afc",
-  "skills/sign-in/references/google.md": "aa3e4bdeb448d0de33e2f1589b9fc2ede3e1b4a421a871c6818224a0a5a6a55c",
-  "skills/sign-in/references/operations.md": "2588f09c3a85717ecdbd6528dcd861dc9bbfb4bb413e34e084b4827b31477571",
+  "skills/sign-in/SKILL.md": "94901900392d98a895217059ba815063afe1b00248471ebb2da7650c9da32bf8",
+  "skills/sign-in/references/google.md": "60e5889e523663d9b3f8258d43266d8a89632755a2c140989de2ebedd7de5958",
+  "skills/sign-in/references/operations.md": "249e8d5e9214bfd8f1fe12dfac2c831c47f25789f1469c3dffbb69db193d2216",
   "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e",
   "skills/sign-in/references/site-skill-template.md": "cead62c5fd7512da8ffbb18ea93c5f823bd48ea74fa85ea44cb65772d3383009",
   "skills/sign-in/references/site-skills.md": "84fa72b8869cd746a14cefca8131db08b4f1f21cbc5173296017e836c7cee002"
