@@ -120,15 +120,10 @@ def test_budget_and_cache_invalidation_cover_growth_replacement_and_deadline(tmp
     assert inspect(tmp_path,'codex') is None
 
 
-def test_large_history_is_refused_before_opening_it(tmp_path,monkeypatch):
+def test_large_history_without_a_boundary_is_unknown(tmp_path,monkeypatch):
     file=history(tmp_path,'codex',[codex('response_item',message(BODY))])
     with file.open('ab') as stream:
         stream.truncate(106 * 1024 * 1024)
-    original=Path.open
-    def guarded(path,*args,**kwargs):
-        assert path != file, 'oversized rollout must not be read'
-        return original(path,*args,**kwargs)
-    monkeypatch.setattr(Path,'open',guarded)
     assert inspect(tmp_path,'codex') is None
 
 

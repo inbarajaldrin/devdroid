@@ -64,7 +64,7 @@ def test_ordinary_compaction_check_uses_a_bounded_tail_not_a_context_scan(tmp_pa
         def __exit__(self,*args):return self.stream.__exit__(*args)
         def seek(self,*args):return self.stream.seek(*args)
         def read(self,n=-1):
-            assert 0<=n<=256*1024
+            assert 0<=n<=8*1024*1024
             data=self.stream.read(n);opened.append(len(data));return data
         def readline(self,n=-1):
             assert 0<=n<=64*1024+1
@@ -74,7 +74,7 @@ def test_ordinary_compaction_check_uses_a_bounded_tail_not_a_context_scan(tmp_pa
         return Tail(stream) if path==file else stream
     monkeypatch.setattr(Path,'open',bounded)
     assert inspect_history(SID,harness)['compactedAt']==1792929600000
-    assert 0<sum(opened)<=320*1024+1
+    assert 0<sum(opened)<=8*1024*1024
 
 
 @pytest.mark.parametrize('harness',['claude','codex'])

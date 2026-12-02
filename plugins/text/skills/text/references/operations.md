@@ -137,7 +137,9 @@ held and linked-host deliveries use the same format at dispatch; saved legacy fr
 are normalized once, preserving message text and complete quotes. An unrecognized
 legacy body stays inside the data fence.
 
-Compaction is checked independently of quote visibility with a bounded tail. The entire
+Compaction is checked independently of quote visibility. Both checks read back up to 8 MiB,
+find a validated compaction boundary in bytes and decode only the retained suffix of a large
+transcript. A missing boundary, incomplete chain, changing file or exceeded budget stays unknown. The entire
 inspection path, including discovery and roster lookup, shares a 0.75-second deadline.
 Node starts a dedicated process-group leader, which runs the inspector and reports
 completion separately from exit. Success, failure and timeout all receive group-scoped

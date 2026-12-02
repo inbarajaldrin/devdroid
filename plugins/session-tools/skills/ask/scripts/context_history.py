@@ -11,7 +11,7 @@ from history_source import Reader, Unknown, version
 
 MAX_HISTORY_BYTES = 8 * 1024 * 1024
 MAX_SECONDS = 0.75
-CACHE_VERSION = 5
+CACHE_VERSION = 6
 
 
 def boundary(row):
@@ -267,7 +267,7 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
                 return {"compactedAt":cached["compactedAt"], "quoteInContext":contains(cached["index"], probe)}
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        rows = reader.read(file)
+        rows = reader.recent(file)
         if harness == "claude":
             rows, messages = claude_context(rows)
             boundaries = [r for r in rows if boundary(r)]
