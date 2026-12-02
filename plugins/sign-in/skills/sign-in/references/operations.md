@@ -136,8 +136,12 @@ code, cookie or token. Notifications go through the installed session-tools `/as
 script, using a private temporary prompt file and transport acknowledgement.
 They do not wait for the recipient agent to finish its turn.
 
-`ASK_SCRIPT` can name an absolute `ask.py`. Otherwise the plugin discovers the
-session-tools provider through its installation or marketplace. A missing provider
+`ASK_SCRIPT` can name an absolute `ask.py`; an invalid override refuses. Otherwise
+the vendored shared reader checks the owner-only `~/.devdroid/ask/location.json`,
+then the session-tools installation in Claude's plugin registry and Codex's
+(`CODEX_HOME` or `~/.codex`). `ask.py` publishes its path on every run, including
+`--help`. A stale or malformed record falls through to install records. The reader
+does not search skill folders or marketplace catalogs. A missing provider
 or failed delivery is recorded; it never fails sign-in and is never retried in a
 loop. `sign-in-status` includes `opener`, `notify` and `notification`. Notification
 states are `pending`, `sending`, `delivered`, `failed` or `skipped`. With no opener

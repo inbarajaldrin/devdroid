@@ -170,13 +170,16 @@ needs inspection and a fresh held ID before another release. Revised drafts get 
 # Delivery, failure and recovery
 
 Install session-tools `/ask` separately. Lookup follows its contract: `ASK_SCRIPT`,
-sibling ask skill, `CLAUDE_PLUGIN_ROOT`, user skills, installed session-tools registry,
-then an enclosing marketplace source. Setup records a discovered path outside plugin
+the owner-only `~/.devdroid/ask/location.json`, then the installed session-tools
+record in Claude's plugin registry or Codex's (`CODEX_HOME` or `~/.codex`).
+`ask.py` publishes its resolved path on every run; `--help` registers a source
+checkout without contacting an agent. A stale or malformed location falls through
+to install records. The vendored shared reader also serves remote probes.
+Setup records a discovered path outside plugin
 caches; paths inside a plugin cache are discovered again at engine startup. An explicit
 invalid override refuses; there is no bundled copy of `/ask`.
-Each successful lookup returns before lower-priority sources are read. The first
-enclosing catalog that declares session-tools selects its source; if that source is
-missing, lookup refuses rather than borrowing one from another enclosing checkout.
+Each successful lookup returns before lower-priority sources are read. The reader
+does not walk sibling skills, user skill folders or marketplace catalogs.
 
 The adapter reads `/ask --outcome FILE`: version 1 `accepted`, `started`,
 `not-delivered` or `unknown`. Error wording never grants retry/resend authority.

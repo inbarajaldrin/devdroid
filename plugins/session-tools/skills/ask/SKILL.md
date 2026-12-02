@@ -254,4 +254,5 @@ Codex outcomes record auth recovery separately; `code` and `turnId` describe the
 | Codex thread in `systemError` after a 503 | start a fresh one (`--start`) rather than resuming it |
 | a long Codex turn stops silently, no error | Codex updated its package and restarted the daemon (`codex app-server daemon version`); steer or message the thread to continue |
 
-`--codex --host` re-enters `/ask` on that host, found through its `ASK_SCRIPT`, plugin root or user skills. Broadcast is not supported.
+`--codex --host` re-enters `/ask` on that host using the same override, published
+location and install-record contract. Broadcast is not supported.

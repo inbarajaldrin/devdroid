@@ -152,6 +152,21 @@ test('M2/discovery: inventory opens no SSH until a host is chosen, then reports 
   await discover(execute,{env:{HOME:home}});assert.equal(calls.filter(c=>c[0]==='ssh').length,0);
   const result=await discover(execute,{env:{HOME:home},selected:['peer.invalid']});assert.equal(result.hosts[0].textInstalled,false);assert.equal(result.hosts[0].askInstalled,true);
 });
+test('remote dependency probe reads the published location without launching SSH',async t=>{
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'text-probe-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const provider=path.join(home,'fixture ask.py');fs.writeFileSync(provider,'# fake provider');
+  const record=path.join(home,'.devdroid/ask/location.json');fs.mkdirSync(path.dirname(record),{recursive:true});
+  fs.writeFileSync(record,JSON.stringify({version:1,script:provider}),{mode:0o600});
+  const execute=async(cmd,args)=>{
+    if(cmd==='tailscale')return {stdout:'{}'};
+    assert.equal(cmd,'ssh');
+    // Decode the generated command, then run only its Python probe in the fake home.
+    const decode="import shlex,sys;exec(shlex.split(shlex.split(sys.argv[1])[2])[2])";
+    return {stdout:require('node:child_process').execFileSync('python3',['-c',decode,args.at(-1)],{env:{HOME:home,CODEX_HOME:path.join(home,'.codex')},encoding:'utf8'})};
+  };
+  const result=await discover(execute,{env:{HOME:home},selected:['fixture.invalid']});
+  assert.equal(result.hosts[0].askInstalled,true);
+});
 test('M1: upgrade applies an explicit replacement configuration',async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-upgrade-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,'# fixture');
   const options={directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async()=>({})};await install(options);await install({...options,upgrade:true,config:{...config,aiPrefix:'Assistant: '}});

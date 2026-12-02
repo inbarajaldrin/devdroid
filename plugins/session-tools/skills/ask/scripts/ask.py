@@ -791,24 +791,16 @@ def run_codex_backend(args, body):
     raise SystemExit(result.returncode)
 
 
-REMOTE_BOOTSTRAP = '''import json,os,sys,tempfile
+# Remote discovery embeds the same vendored reader; no remote cross-plugin import is needed.
+REMOTE_BOOTSTRAP = "reader = {'__name__':'ask_location'}\nexec(" + repr(
+    (SKILL_DIR / 'scripts/ask_location.py').read_text(encoding='utf-8')
+) + ", reader)\n" + '''import json,os,sys,tempfile
 from pathlib import Path
 import subprocess
 request=json.load(sys.stdin)
-override=os.environ.get("ASK_SCRIPT")
-root=os.environ.get("CLAUDE_PLUGIN_ROOT")
-candidates=[Path(override)] if override else ([Path(root)/"skills/ask/scripts/ask.py"] if root else [])+[Path.home()/".claude/skills/ask/scripts/ask.py"]
-script=next((p for p in candidates if p.is_absolute() and p.is_file()),None)
-registry=Path.home()/".claude/plugins/installed_plugins.json"
-if script is None and not override and registry.is_file():
- for name,entries in json.loads(registry.read_text()).get("plugins",{}).items():
-  if name.split("@")[0]!="session-tools":continue
-  for entry in entries if isinstance(entries,list) else [entries]:
-   if entry.get("installPath"):
-    candidate=Path(entry["installPath"])/"skills/ask/scripts/ask.py"
-    if candidate.is_absolute() and candidate.is_file():script=candidate;break
-if script is None:
- print("ERROR: remote /ask missing; install it or set ASK_SCRIPT on this host",file=sys.stderr);sys.exit(1)
+try: script=reader['locate_ask']()
+except reader['AskMissing'] as error:
+ print("ERROR: remote /ask missing: "+str(error),file=sys.stderr);sys.exit(1)
 with tempfile.TemporaryDirectory(prefix="ask-remote-") as directory:
  argv=request["argv"]
  metadata=Path(directory)/"metadata.json"
@@ -1360,6 +1352,7 @@ def _main():
 
 
 def request_main():
+    publish_location()
     OUTCOME.clear()
     outcome("not-delivered", "REQUEST_REJECTED")
     try:
@@ -1381,7 +1374,6 @@ def request_main():
 
 
 def main():
-    publish_location()
     return bounded_inspection(request_main)
 
 

@@ -71,15 +71,19 @@ test('notification-worker failure does not block cancellation and is visible as 
   await cancelHandoff(f.stateFile,f.state,f.a,{notify});await notify(f.stateFile,f.state.generation);
   assert.equal(read(f.stateFile).status,'cancelled');assert.equal(read(f.stateFile).notification.code,'NOTIFICATION_KEEPER_FAILED');assert.equal(attempts,1);
 });
-test('ask lookup honours the override, installed session-tools and the enclosing marketplace',t=>{
+test('ask lookup honours the override, published location and installed session-tools',t=>{
   const f=config(t),root=path.join(f.dir,'checkout/plugins/sign-in'),provider=path.join(f.dir,'provider/skills/ask/scripts/ask.py'),write=(file,value)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,typeof value==='string'?value:JSON.stringify(value));};
   write(provider,'# fixture provider');
   assert.equal(locateAsk({HOME:f.dir,ASK_SCRIPT:provider},root),provider);
   assert.throws(()=>locateAsk({HOME:f.dir,ASK_SCRIPT:path.join(f.dir,'missing.py')},root),{code:'ASK_MISSING'});
+  write(path.join(f.dir,'.devdroid/ask/location.json'),{version:1,script:provider});
+  fs.chmodSync(path.join(f.dir,'.devdroid/ask/location.json'),0o600);
+  assert.equal(locateAsk({HOME:f.dir},root),provider);
+  fs.unlinkSync(path.join(f.dir,'.devdroid/ask/location.json'));
   write(path.join(f.dir,'.claude/plugins/installed_plugins.json'),{plugins:{'session-tools@fixture':[{installPath:path.join(f.dir,'provider')}]}});
   assert.equal(locateAsk({HOME:f.dir},root),provider);fs.rmSync(path.join(f.dir,'.claude'),{recursive:true});
   write(path.join(f.dir,'checkout/.claude-plugin/marketplace.json'),{plugins:[{name:'session-tools',source:'../provider'}]});
-  assert.equal(locateAsk({HOME:f.dir},root),provider);
+  assert.throws(()=>locateAsk({HOME:f.dir},root),{code:'ASK_MISSING'});
 });
 test('ask transport uses a private prompt file, exact session routing and typed acceptance',async t=>{
   const f=fixture(t,'completed'),script=path.join(f.dir,'ask.py');fs.writeFileSync(script,'# fixture provider');
