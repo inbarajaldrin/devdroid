@@ -66,6 +66,10 @@ async function install({ directory, config, bundle, execute = run, env = process
   }
   // A path inside an installed plugin copy changes with every plugin update, so it is looked up at start instead of saved.
   const dependency=locateAsk(env),askScript=pinnable(dependency);
+  config = {...config, machines: require('../engine/lib/machines.cjs').machines({
+    home: env.HOME || os.homedir(), localHost: config.host,
+    add: [config.host, config.homeHost, ...(config.machines || [])], legacyConfig: config
+  }).hosts};
   if(!fs.existsSync(path.join(directory,'rules.json'))){
     const agents=require('../engine/lib/agents.cjs');
     bundle=await agents.pinSavedRules(bundle,{rules:[]},()=>agents.roster([...new Set([config.host,...(config.machines || [])])],config.host,execute,dependency,{agentAsleepHours:config.agentAsleepHours}));

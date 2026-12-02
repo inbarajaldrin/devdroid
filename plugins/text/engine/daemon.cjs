@@ -16,8 +16,9 @@ async function main() {
   const installedDirectory = path.resolve(__dirname,'../..');
   const installed = read(path.join(installedDirectory,'config.json'),{});
   const directory = runtimeDirectory(process.env.TEXT_HOME, process.env.TEXT_ACCOUNT || installed.account || 'main', installedDirectory);
-  const config = read(path.join(directory, 'config.json'), null);
-  if (!config) throw new Error('CONFIG_REQUIRED: run setup install with a config first');
+  const savedConfig = read(path.join(directory, 'config.json'), null);
+  if (!savedConfig) throw new Error('CONFIG_REQUIRED: run setup install with a config first');
+  const config = require('./lib/machines.cjs').withMachines(savedConfig);
   const socket = path.join(directory, 'engine.sock');
   await ensureSocketFree(socket);
   const fatal = e => { console.error(JSON.stringify({ code: e.code || 'ENGINE_FAILED', error: e.message })); };
