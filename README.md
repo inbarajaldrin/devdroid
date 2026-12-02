@@ -102,3 +102,12 @@ and WhatsApp engines to the selected machine. Without `--host`, it also updates 
 plugins from the registered marketplace. With `--host`, the Claude Code plugin stage is skipped.
 Sign-in is upgraded only where it is already installed; its first setup runs with the person at that machine.
 Use `--only` to select the runtime or plugin stages you need.
+
+Before any local or remote deployment stage, the command verifies that both
+vendored macOS alert renderers match `shared/mac-alert.applescript` and that
+sign-in's runtime checksum manifest covers its current files. A failed preflight
+exits before SSH, copying, installation, service or plugin changes. Prepare and
+commit changes with `node scripts/vendor-mac-alert.mjs` followed by
+`node plugins/sign-in/scripts/runtime-check.mjs --update`. Check without deploying
+with `node scripts/vendor-mac-alert.mjs --check` and
+`node plugins/sign-in/scripts/runtime-check.mjs`.
