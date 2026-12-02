@@ -69,8 +69,7 @@ and routing all use this name. HARNESS tells Claude and Codex apart.
 Only the owner may call arbitrary roster names; configured named targets keep the
 rule's allowed-sender checks. `text agents` lists reachable names. Both harnesses keep
 every agent, named or not, while running and, once stopped, while it was
-used within `agentAsleepHours` (default 24). `codexAsleepHours` is an accepted alias when
-the neutral key is absent. Activity includes the harness's timestamp and messages
+used within `agentAsleepHours` (default 24). Activity includes the harness's timestamp and messages
 exchanged with that exact agent by this engine. Older unnamed stopped agents drop off.
 Stopped agents show as `asleep`; messaging resumes that exact conversation through
 `/ask`, with ordinary acceptance receipts and held failures. `/list asleep` filters them.

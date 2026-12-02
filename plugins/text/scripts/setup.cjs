@@ -68,7 +68,7 @@ async function install({ directory, config, bundle, execute = run, env = process
   const dependency=locateAsk(env),askScript=pinnable(dependency);
   if(!fs.existsSync(path.join(directory,'rules.json'))){
     const agents=require('../engine/lib/agents.cjs');
-    bundle=await agents.pinSavedRules(bundle,{rules:[]},()=>agents.roster([...new Set([config.host,...(config.machines || [])])],config.host,execute,dependency,{agentAsleepHours:config.agentAsleepHours,codexAsleepHours:config.codexAsleepHours}));
+    bundle=await agents.pinSavedRules(bundle,{rules:[]},()=>agents.roster([...new Set([config.host,...(config.machines || [])])],config.host,execute,dependency,{agentAsleepHours:config.agentAsleepHours}));
   }
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   fs.chmodSync(directory,0o700);

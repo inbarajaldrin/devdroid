@@ -89,7 +89,7 @@ class Engine {
     this.reachAccount = reachAccount || ((account, req) => require('./client.cjs').request(path.join(this.accountDirectory(account), 'engine.sock'), req));
     insist(config?.host && config.homeHost && config.ownerChat && config.aiPrefix, 'CONFIG_REQUIRED', 'host, homeHost, ownerChat and AI prefix are required');
     insist(config.timerNoticeMinutes === undefined || Number.isInteger(config.timerNoticeMinutes) && config.timerNoticeMinutes >= 0, 'INVALID_CONFIG', 'timerNoticeMinutes must be a nonnegative whole number');
-    for (const key of ['agentAsleepHours', 'codexAsleepHours']) insist(config[key] === undefined || Number.isFinite(config[key]) && config[key] >= 0, 'INVALID_CONFIG', key + ' must be a nonnegative number');
+    for (const key of ['agentAsleepHours']) insist(config[key] === undefined || Number.isFinite(config[key]) && config[key] >= 0, 'INVALID_CONFIG', key + ' must be a nonnegative number');
     Object.assign(this, { config, rulesFile, stateFile, wa, ask, runScript, forward, now });
     timing.validate(config, insist);
     this.state = read(stateFile, { inbound: {}, sent: {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
@@ -1134,7 +1134,7 @@ class Engine {
       const key = agents.agentKey({host:item.target.host, agent:item.target.agent, sessionId:item.target.id});
       recent[key] = Math.max(recent[key] || 0, item.ts || 0);
     }
-    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{agentAsleepHours:this.config.agentAsleepHours,codexAsleepHours:this.config.codexAsleepHours,now:this.now(),recent});
+    const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{agentAsleepHours:this.config.agentAsleepHours,now:this.now(),recent});
     this.agentCache={at:this.now(),list};return list;
   }
   // The chat trigger calls its target and tags also call their agents, once per agent. Configured names

@@ -25,8 +25,7 @@ and punctuation rendered as hyphens. Names keep their endings. Agents sharing a 
 use the shortest common UUID-ending length that distinguishes the whole group and avoids canonical names. Generated queries must uniquely match their owner's UUID ending; absent or ambiguous endings refuse with a reason. Indistinguishable UUIDs get no invented discriminator. An agent's own name outranks a folder-derived one: when exactly one agent chose a shared name, it keeps that name bare and only the folder-named agents take endings. HARNESS identifies Claude
 or Codex. Replies, notices and routing use that same name. Typed tags reach the agent holding the name in the current roster. Saving a generated-name reference resolves it to the agent's full UUID before approval or persistence; missing or ambiguous references refuse the save. Saved generated references keep that exact agent when a short name is reused. Native names remain named routes; unrelated edits leave existing routes unchanged. Every agent, named or not,
 stays callable while running or used within `agentAsleepHours`
-(default 24). The old `codexAsleepHours` key is accepted for both harnesses when the new
-key is absent. Stopped agents show as `asleep`; a message resumes their exact conversation
+(default 24). Stopped agents show as `asleep`; a message resumes their exact conversation
 through `/ask`. Older unnamed stopped agents stay off the roster. Resume failures
 are held with a reason through ordinary delivery handling. An unmatched owner @tag gets
 a short notice in their own chat, or the notice chat for shared conversations; matched

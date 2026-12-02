@@ -21,7 +21,7 @@ function running(row) {
 
 async function roster(hosts, here, execute = run, askScript, options = {}) {
   const { now = Date.now(), recent = {} } = options;
-  const hours = options.agentAsleepHours ?? options.codexAsleepHours ?? 24;
+  const hours = options.agentAsleepHours ?? 24;
   const lists = await Promise.all(hosts.map(async host => {
     let rows = [], threads = [], claudeError, codexError;
     try {

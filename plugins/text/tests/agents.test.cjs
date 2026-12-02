@@ -178,17 +178,17 @@ test('unloaded Codex threads stay asleep only within the configured activity win
   assert.ok(list.agents.filter(a=>a.sessionId!=='loaded').every(a=>a.status==='asleep'));
   assert.match(listText(list,['local'],'asleep'),/@recent\s+Codex\s+asleep/);
   assert.doesNotMatch(listText(list,['local'],'asleep'),/@loaded/);
-  const narrow=await roster(['local'],'local',execute,'/ask.py',{now,codexAsleepHours:0.5});
+  const narrow=await roster(['local'],'local',execute,'/ask.py',{now,agentAsleepHours:0.5});
   assert.deepEqual(narrow.agents.map(a=>a.sessionId),['loaded']);
 });
 test('the engine passes its asleep window and clock to the roster',async t=>{
   const f=fixture(t),now=Date.parse('2026-12-01T12:00:00Z');f.e.now=()=>now;
   f.e.agentExecute=async bin=>({stdout:JSON.stringify(bin==='python3'?[{id:'saved',status:'notLoaded',cwd:'/w/recent',updatedAt:now-2*3600000}]:[])});
-  f.e.config.codexAsleepHours=1;assert.equal((await f.e.agentList(true)).agents.length,0);
-  f.e.config.codexAsleepHours=3;assert.equal((await f.e.agentList(true)).agents[0].status,'asleep');
+  f.e.config.agentAsleepHours=1;assert.equal((await f.e.agentList(true)).agents.length,0);
+  f.e.config.agentAsleepHours=3;assert.equal((await f.e.agentList(true)).agents[0].status,'asleep');
 });
 test('asleep window config rejects malformed values and accepts zero and fractional hours',t=>{
-  for(const key of ['agentAsleepHours','codexAsleepHours']){
+  for(const key of ['agentAsleepHours']){
     for(const value of [-1,'24',null,Infinity,NaN])assert.throws(()=>fixture(t,{[key]:value}),{code:'INVALID_CONFIG'});
     for(const value of [0,0.5,24])assert.doesNotThrow(()=>fixture(t,{[key]:value}));
   }
@@ -336,7 +336,7 @@ test('names, collisions, folder fallback and expiry follow one rule across harne
   const unique=await roster(['local'],'local',async bin=>({stdout:JSON.stringify(bin==='python3'?[data[1]]:[{...data[0],sessionId:data[0].id}])}),'/ask.py',{now});
   assert.equal(new Set(unique.agents.map(a=>a.name)).size,2);
   assert.ok(unique.agents.every(a=>a.unique && a.name===a.handle));
-  const narrow=await roster(['local'],'local',execute,'/ask.py',{now,agentAsleepHours:0,codexAsleepHours:24});
+  const narrow=await roster(['local'],'local',execute,'/ask.py',{now,agentAsleepHours:0});
   assert.ok(!narrow.agents.some(a=>a.sessionId==='folder'));
 });
 
