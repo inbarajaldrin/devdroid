@@ -207,10 +207,19 @@ driving you: say so in your reply and continue.
 Skills that build on `/ask` (such as `/text`) find the script in this order:
 
 1. `$ASK_SCRIPT` (absolute path to `ask.py`)
-2. `<this skill's parent folder>/ask/scripts/ask.py` (sibling in the same skills folder)
-3. `${CLAUDE_PLUGIN_ROOT}/skills/ask/scripts/ask.py`
-4. `~/.claude/skills/ask/scripts/ask.py`
-5. The `session-tools` install path in the plugin registry, or its relative source in an enclosing marketplace catalog, then `skills/ask/scripts/ask.py`.
+2. `~/.devdroid/ask/location.json`: `{"version":1,"script":"/absolute/path/to/ask.py"}`
+3. The `session-tools` install path in the Claude plugin registry, then the Codex
+   plugin registry (`CODEX_HOME` or `~/.codex`), plus `skills/ask/scripts/ask.py`.
+
+`ask.py` atomically publishes its own resolved path whenever it runs, including
+`--help`. The location directory is `0700` and the record is `0600`; imports do
+not publish. A stale or malformed automatic record falls through to install
+records. An invalid explicit `ASK_SCRIPT` refuses. A source checkout can register
+with `python3 /absolute/path/to/ask.py --help`, without contacting an agent.
+Consumers vendor the shared `ask_location.py` reader (and its Node adapter where
+needed); they do not search sibling skills, user skill folders or marketplace
+catalogs. The source contract and synchronization command live in
+`shared/ask-location.md` in the devdroid repository.
 
 Stable flags: `--whoami --list --host --session/--to --message --prompt-file --raw --self --from
 --no-wait --timeout --codex --start --name --one-shot --steer --find --cwd --model --sandbox --approval-policy --effort

@@ -29,6 +29,7 @@ import io
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import re
@@ -1380,7 +1381,31 @@ def request_main():
 
 
 def main():
+    publish_location()
     return bounded_inspection(request_main)
+
+
+def publish_location():
+    """Publish this provider, never a caller's override, in an owner-only record."""
+    directory = Path.home() / '.devdroid/ask'
+    temporary = None
+    try:
+        directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise OSError('ask location directory must be owned by this user and not a symlink')
+        directory.chmod(0o700)
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.location-')
+        with os.fdopen(fd, 'w') as stream:
+            json.dump({'version': 1, 'script': str(Path(__file__).resolve())}, stream)
+            stream.write('\n')
+        os.replace(temporary, directory / 'location.json')
+    except OSError as error:
+        sys.exit('ERROR: cannot publish /ask location: ' + str(error))
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 if __name__ == "__main__":
