@@ -62,4 +62,3 @@ class ChoiceBrowser(Browser):
         if field.get('options') and value not in field['options']:
             raise Refused('CHOICE_REJECTED', 'This control does not accept an unmatched option.')
         return super().fill(name, value, kind)
-

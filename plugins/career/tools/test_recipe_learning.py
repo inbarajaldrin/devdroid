@@ -19,4 +19,3 @@ def test_learned_recipe_is_a_workspace_page_script_with_no_personal_values(syste
     assert learned['steps']==['Application']
     assert all(set(field)=={'name','type','write','compare'} for field in learned['fields'])
     assert MATERIAL.strip() not in path.read_text() and 'person@example.org' not in path.read_text()
-

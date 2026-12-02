@@ -78,4 +78,3 @@ def test_questions_cli_cannot_claim_an_app_person(system, monkeypatch):
           'answer',q['id'],'Yes','--by','phone']
     assert questions.main(args) != 0
     assert system.record('job-one')['status']=='new'
-

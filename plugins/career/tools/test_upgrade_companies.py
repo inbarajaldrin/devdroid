@@ -43,4 +43,3 @@ def test_templates_can_finish_an_unresolved_upgrade_without_losing_the_original_
     assert yaml.safe_load(path.read_text())['companies'][0]['feed_recipe']['url']=='https://example.org/board'
     assert path.with_suffix('.yml.before-core').read_bytes()==original
     assert not upgrade(path)
-

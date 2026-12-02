@@ -80,4 +80,3 @@ def test_reviewer_cannot_mark_its_own_block_as_internal_workflow_metadata(system
     system.dispatch('pick','job-one',decision='approved');review=system.dispatch('fill','job-one')
     box=next(b for b in review['boxes'] if b['name']=='Why this role?')
     assert any(f['severity']=='block' for f in box['flags']) and system.gate('job-one')
-

@@ -289,4 +289,3 @@ def test_manual_answer_waits_for_country_then_reuses_without_asking_again(system
     review=system.dispatch('fill','job-one')
     assert next(b for b in review['boxes'] if b['name']==label)['value']=='No'
     assert len(questions.list_q(paths(system)))==1
-

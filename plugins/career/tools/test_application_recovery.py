@@ -70,4 +70,3 @@ def test_same_application_cannot_be_submitted_under_another_record(system, alias
         ready(system, 'job-two'); system.dispatch('submit', 'job-two')
     assert error.value.code == 'DUPLICATE_APPLICATION'
     assert len(system.browser.clicks) == 1
-

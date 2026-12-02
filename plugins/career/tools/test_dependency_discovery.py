@@ -89,4 +89,3 @@ def test_installer_reuses_documented_installed_dependency_fallbacks(tmp_path,mon
     calls=[]
     result=dependencies.install(marketplace='local-test',runner=lambda argv:calls.append(argv))
     assert len(result)==3 and all(item['state']=='available' for item in result) and not calls
-

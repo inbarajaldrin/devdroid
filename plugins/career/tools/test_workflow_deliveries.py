@@ -16,4 +16,3 @@ def test_pending_coordinator_delivery_is_exposed(system):
     pending=system.deliveries()
     assert pending['pending']==1 and pending['events'][0]['delivery_error']['code']=='DEPENDENCY_MISSING'
     assert 'career.py events' in pending['help']
-

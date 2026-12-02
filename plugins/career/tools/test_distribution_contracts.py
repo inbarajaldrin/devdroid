@@ -26,4 +26,3 @@ def test_plugin_has_its_own_license_and_manifest_license():
     assert 'Apache License' in (root/'LICENSE').read_text()
     manifest=read_json(root/'.claude-plugin/plugin.json')
     assert manifest['license'] == 'Apache-2.0' and manifest.get('author')
-

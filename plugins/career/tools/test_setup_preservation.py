@@ -112,4 +112,3 @@ def test_shared_server_ui_names_the_server_and_actual_pairing_command():
     ui=(root/'skills/jobs/examples/web/app.js').read_text()+'\n'+'\n'.join(p.read_text() for p in (root/'skills/jobs/examples/app/Sources').glob('*.swift'))
     for stale in ("Can't reach the Mac",'The Mac refused','Pair with Mac','scripts/setup.sh prints'):
         assert stale not in ui
-
