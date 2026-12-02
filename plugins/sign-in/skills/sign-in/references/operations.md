@@ -269,12 +269,8 @@ with `GRANT_REQUIRED` and prints the request; a `run` or `eval` script without o
 read-only, and any click, submit, typing or value change it attempts is blocked in the
 page and reported.
 
-With a grant, agents decide when to ask, as in Claude in Chrome. Before anything
-final, paid, legal or hard to undo (submitting, publishing, sending, paying,
-deleting, signing out, accepting terms or a license), ask the person first:
-`ask LOGIN --why "what you are about to do"` shows the question in a window on their
-screen and returns `allowed` only after a click on Allow; it is never saved, so the
-next such step asks again. Asking in chat works too.
+With a grant, follow the shared [action policy](#permissions-and-saved-instructions)
+for decisions before final actions.
 
 The page itself keeps only the identity boundaries, whatever command or script
 reaches it: nothing types into or sets a password or code field (they are also
@@ -407,13 +403,32 @@ keys, are listed as skipped), how many cookies carried, and whether sign-in's ow
 
 # Permissions and saved instructions
 
-Permission is an agent policy, not a shell security boundary. Reads are allowed;
-writes require the person's current approval or an exact standing grant for the
-login, site, action and resource. An omitted resource matches no grant. Only the
-person creates a standing grant through the on-screen `grant` approval
-window. Browser and API grants remain separate. `permission` reports the decision
-and identity readiness; it never grants access. A drive-blocking choice overrides
-every grant.
+For browser work, reads and read-only scripts need no grant. Every changing
+operation needs the person's standing grant for that login, site, action and
+resource. Only the person records it through the existing on-screen `grant`
+window. An omitted resource matches no grant. `permission` reports the decision
+and identity readiness; it never grants access. Drive blocks override every grant.
+Browser permissions are an agent policy, not a shell security boundary; flags,
+OAuth scopes and agent-authored files do not create browser permission.
+
+With a grant, agents decide when to ask, as in Claude in Chrome. Before anything
+final, paid, legal or hard to undo (submitting, publishing, sending or forwarding
+mail, reaching other people, sharing, changing permissions, deleting, paying,
+signing out, accepting terms or a license), show the person the specific proposed
+call in full: what will happen, to whom, and the exact content or change. Then ask
+through `ask LOGIN --why "what you are about to do"` or in chat. The window
+returns `allowed` only after the person's click, saves nothing, and the next such
+action asks again. Do not treat a flag, an OAuth scope, a standing grant or a past
+approval as the person's current decision. Never turn a draft or preview into a
+final action without the person's go-ahead.
+If the target or content is ambiguous, ask. Report success only after confirmation.
+
+Google API access is governed by the exact OAuth scopes the person approves for
+the account and service. /sign-in does not govern agents' API actions; agents
+follow their own rules about asking before sending or other final actions. The
+[call contract](google.md#api-calls) covers direct arguments, identity and scope
+proofs, and checking the affected service's own history after uncertain outcomes
+without automatic retries.
 
 `create --from` accepts a single-site login with a fresh profile and no imported
 grants or Google Workspace authorization. It refuses existing profiles or aliases.

@@ -22,7 +22,7 @@ export const explanation = {
   browser:'A bridge reuses the pages you signed into; you sign in by hand.',
   api:'Google API control lets agents call explicitly chosen services directly, using your own project and Desktop OAuth client. You choose exact scopes and give consent.',
   recommendation:'Offer this during setup. Choose browser-only unless you want API control now; you can add it later.',
-  permissions:'OAuth scopes give technical access, not permission to change things. Writes still need your OK or your exact standing grant.',
+  permissions:'The exact OAuth scopes you approve authorize API access. Agents follow their own rules about asking before final actions.',
   gates:'Your agent sets up your project after your approval in an on-screen window for each commit. Only you accept Google Terms of Service (a legal agreement in your name) and approve Google OAuth consent in the browser. Workspace admin blocks stop setup.',
 };
 const now = () => new Date().toISOString();
@@ -66,7 +66,7 @@ export async function syncGoogle(file,name,a,{delegate=remote}={}){
  insist(!local(a.machine),'GOOGLE_SYNC_LOCAL','Run sync on the controller');
  const report=await delegate(a,['google','metadata',name]);
  insist(report?.protocol==='google-rulings-v1'&&report.account===name&&report.machine===a.machine.id&&JSON.stringify(report.bridge)===JSON.stringify({name:a.bridge.name,port:a.bridge.port,profileDir:a.bridge.profileDir}),'GOOGLE_REMOTE_CONTRACT','Metadata came from another bridge, holder or protocol');
- insist(report.rulings&&typeof report.rulings==='object'&&!Array.isArray(report.rulings)&&Array.isArray(report.permissions),'GOOGLE_REMOTE_CONTRACT','Holder metadata must include a complete ruling and API-grant snapshot');
+ insist(report.rulings&&typeof report.rulings==='object'&&!Array.isArray(report.rulings)&&Array.isArray(report.permissions),'GOOGLE_REMOTE_CONTRACT','Holder metadata must include a complete ruling and account metadata snapshot');
  await mutate(file,name,(fresh,data)=>{if(report.google)fresh.google=report.google;else delete fresh.google;fresh.permissions=[...fresh.permissions.filter(p=>p.via!=='google'),...(report.google?report.permissions||[]:[])];for(const key of Object.keys(data.rulings))if(accountRuling(key,name))delete data.rulings[key];for(const [key,r]of Object.entries(report.rulings||{})){insist(accountRuling(key,name)||key===`project.${fresh.google?.person}`||key===`production.${fresh.google?.person}`||key===`audience.${fresh.google?.person}`||key===`website.${fresh.google?.person}`,'GOOGLE_REMOTE_CONTRACT','Unrelated ruling in remote metadata');data.rulings[key]=r;}});
  return {account:name,synced:true,secretsTransferred:false};
 }
@@ -286,19 +286,36 @@ export function readArgs(service,args) {
   if(split>=0){insist(args.length===split+2,'GOOGLE_READ_ONLY','Only one --params JSON object is allowed');try{params=JSON.parse(args.at(-1));}catch{}insist(params&&typeof params==='object'&&!Array.isArray(params),'GOOGLE_READ_ONLY','Expected a params object');}
   return [service,...words,...(params?['--params',JSON.stringify(params)]:[])];
 }
-export async function readGoogle(file,name,a,service,args,deps={}) {
-  enabled(file);
-  googleService(a,service);drivable(a);const command=readArgs(service,args);
-  if(!local(a.machine))return untrusted(await delegateGoogle(a,name,'read',['--service',service,'--',...args],deps.delegate),'remote-google-api');
+const uncertainCall=()=>new Refusal('GOOGLE_OUTCOME_UNCERTAIN','Google did not confirm the call. Do not retry automatically. Check the affected service’s own history and resource state before deciding whether to retry.');
+export async function callGoogle(file,name,a,service,args,deps={}){
+  enabled(file);googleService(a,service);drivable(a);
+  insist(Array.isArray(args)&&args.length&&args.every(v=>typeof v==='string'&&!v.includes('\0')),'GOOGLE_CALL_ARGS','Provide native gws arguments as strings without null bytes');
+  if(!local(a.machine)){
+    try{return untrusted(await delegateGoogle(a,name,'call',['--service',service,'--',...args],deps.delegate),'remote-google-api');}
+    catch(e){if(['COMMAND_FAILED','GOOGLE_REMOTE_CONTRACT','WRONG_MACHINE'].includes(e.code))throw uncertainCall();throw e;}
+  }
   const d={root:HOME,guard:privateHolder,install:installGws,execute:run,...deps};await d.guard(a.machine);
   currentGoogle(file,name,a);
-  const rules=await servicePolicy(file,name,a,service,deps.ask);
-  const home=googleHome(file,name,a,d.root);
+  const rules=await servicePolicy(file,name,a,service,d.ask),home=googleHome(file,name,a,d.root);
+  let dispatched=false;
   try{return await locked(path.join(home,'operation'),async()=>{
     const bin=await d.install({root:d.root}),env=isolatedEnv(home);
     judgeGoogle(a,service,await gwsJSON(bin,['auth','status'],env,d.execute));
-    currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during identity proof');const result=await gwsJSON(bin,command,env,d.execute);currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during the operation');return untrusted(result,'google-api');
-  });}catch(e){return recoverGrant(e,file,name,a,service,deps,()=>readGoogle(file,name,accountAt(load(file),name),service,args,{...deps,renewed:true}));}
+    currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during identity proof');
+    try{
+      dispatched=!deps.readOnly;
+      const result=await gwsJSON(bin,[service,...args],env,d.execute);
+      currentGoogle(file,name,a);drivable(accountAt(load(file),name));insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during the call');
+      return untrusted(result,'google-api');
+    }catch(e){if(!deps.readOnly)throw uncertainCall();throw e;}
+  });}catch(e){if(dispatched)throw e;return recoverGrant(e,file,name,a,service,deps,()=>callGoogle(file,name,accountAt(load(file),name),service,args,{...deps,renewed:true}));}
+}
+export async function readGoogle(file,name,a,service,args,deps={}) {
+  enabled(file);googleService(a,service);drivable(a);
+  readArgs(service,args);
+  // Preserve the read-only alias's remote protocol for older controllers.
+  if(!local(a.machine))return untrusted(await delegateGoogle(a,name,'read',['--service',service,'--',...args],deps.delegate),'remote-google-api');
+  return callGoogle(file,name,a,service,args,{...deps,readOnly:true});
 }
 async function recoverGrant(error,file,name,a,service,deps,retry){
   if(error.code!=='GOOGLE_GRANT_EXPIRED'||deps.renewed)throw error;
@@ -376,7 +393,7 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
   for(const [key,s]of Object.entries(candidate.google.services)){const r=load(file).rulings,sr=r[`scope.${name}.${key}`],serviceRule=r[`service.${name}.${key}`];insist(serviceRule?.value!=='no','GOOGLE_SERVICE_CONSENT','A service in this consent union was declined');insist(!scopeDenied(sr,s.scopes),'GOOGLE_SCOPE_REVOKED','A scope in this consent union was revoked');if(key!==service&&(!serviceRule||serviceRule.value==='ask'))insist(await decide(file,`service.${name}.${key}`,ask,`Allow this consent for existing service ${name}/${key}, ${s.api}, scopes ${s.scopes.join(', ')}?`,{api:s.api,scopes:s.scopes})==='yes','GOOGLE_SERVICE_CONSENT','Existing service request declined or deferred');if(sr?.value==='ask')insist(await decide(file,`scope.${name}.${key}`,ask,`Allow this consent for ${name}/${key}, scopes ${s.scopes.join(', ')}?`,{scopes:s.scopes})==='yes','GOOGLE_SERVICE_CONSENT','Scope request declined or deferred');}
   if(scopeRuling?.value==='yes'&&scopeRuling.scopes?.includes(scope)&&load(file).rulings[`service.${name}.${service}`]?.value!=='ask')await remember(file,`service.${name}.${service}`,'yes',{api,scopes:candidate.google.services[service].scopes});
   insist(!(scopes.includes('https://www.googleapis.com/auth/gmail.metadata')&&['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.modify','https://mail.google.com/'].some(s=>scopes.includes(s))),'GOOGLE_SCOPE_REPLACEMENT','gws removes redundant Gmail metadata access. Review --replace-scope https://www.googleapis.com/auth/gmail.metadata instead of silently changing the chosen scopes.');
-  insist(await decide(file,`service.${name}.${service}`,ask,`${warning}Connect ${name}/${service} for ${a.google.expectedEmail} using ${api}, adding ${scope}${replaceScope?`, replacing ${replaceScope}`:''}? Requested scopes, including identity and existing services: ${scopes.join(', ')}. This is technical access, not permission to write. Only you approve Google’s OAuth consent page in the browser; sign-in never clicks it.`,{api,scopes:candidate.google.services[service].scopes})==='yes','GOOGLE_SERVICE_CONSENT','Service request declined or deferred');
+  insist(await decide(file,`service.${name}.${service}`,ask,`${warning}Connect ${name}/${service} for ${a.google.expectedEmail} using ${api}, adding ${scope}${replaceScope?`, replacing ${replaceScope}`:''}? Requested scopes, including identity and existing services: ${scopes.join(', ')}. Your OAuth consent authorizes API access within these scopes. Agents follow their own rules about final actions. Only you approve Google’s OAuth consent page in the browser; sign-in never clicks it.`,{api,scopes:candidate.google.services[service].scopes})==='yes','GOOGLE_SERVICE_CONSENT','Service request declined or deferred');
   const approvedRules=JSON.stringify(load(file).rulings);
   const home=googleHome(file,name,a,d.root);
   return locked(path.join(home,'operation'),async()=>{

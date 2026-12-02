@@ -10,7 +10,7 @@ import {manualClock} from './clock.mjs';
 import { promisify } from 'node:util';
 import { config, account, temp } from './support.mjs';
 import { read, atomicJSON, run, machineId } from '../lib/core.mjs';
-import { validate, permission, grant } from '../lib/accounts.mjs';
+import { validate, permission } from '../lib/accounts.mjs';
 import { main, parse } from '../scripts/sign-in.mjs';
 import { instructionProposal } from '../lib/sign-in.mjs';
 import { setupInterview, identityScopes } from '../google/contract.mjs';
@@ -44,13 +44,10 @@ test('only the human opt-in records their words; the account format rejects secr
   data.accounts.work.google=metadata();const b=account(dir,'other');b.google={...metadata(),expectedEmail:'second@example.invalid',project:'a-different-project'};data.accounts.other=b;assert.throws(()=>validate(data),{code:'GOOGLE_CONFLICT'});
   const no=config(t);await assert.rejects(optIn(no.file,'work',{ask:async()=>'',guard:async()=>{}}),{code:'RULING_REQUIRED'});assert.equal(read(no.file).accounts.work.google,undefined);
 });
-test('Google and browser permissions stay separate; omitted resource never widens API grants; proposed word is not written',async t=>{
+test('API permission reports recorded OAuth scopes while browser changes still need permission',async t=>{
   const {file,a}=fixture(t,{connected:true});
-  assert.equal(permission(a,'calendar','edit','primary','google').needsUserOK,true);
-  const answers=['I allow edits to my primary calendar','yes'];await grant(file,'work',{site:'calendar',via:'google',action:'edit',resource:'primary',ask:async()=>answers.shift(),prove:async()=>report()});
-  const saved=read(file).accounts.work;assert.equal(permission(saved,'calendar','edit','primary','google').needsUserOK,false);assert.equal(permission(saved,'calendar','edit',undefined,'google').needsUserOK,true);assert.equal(permission(saved,'calendar','read',undefined,'google').needsUserOK,false);
-  assert.throws(()=>permission(saved,'calendar','edit','primary'),{code:'SITE_UNKNOWN'});
-  const cli=await main(['--accounts',file,'permission','work','--via','google','--site','calendar','--action','edit']);assert.equal(cli.needsUserOK,true);
+  assert.equal(permission(a,'portal','fill','portal.example.invalid/form').needsUserOK,true);
+  const cli=await main(['--accounts',file,'permission','work','--via','google','--site','calendar','--action','edit']);assert.equal(cli.needsUserOK,false);assert.equal(cli.reason,'oauth-scopes');assert.deepEqual(cli.scopes,[scope]);
   const proposal=instructionProposal('work','calendar',{identity:{email:a.google.expectedEmail}});assert.equal(proposal.written,false);assert.equal(proposal.needsUserOK,true);assert.ok(proposal.proposals.every(p=>p.after.endsWith('calendar')));
 });
 test('Desktop client is explicit, private, person owned and never imported from live gws',async t=>{
