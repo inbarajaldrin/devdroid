@@ -10,6 +10,27 @@ os.environ["CAREER_HOME"] = _suite_home.name
 import pytest
 
 
+@pytest.fixture(scope='session')
+def browser_dependencies(tmp_path_factory,pytestconfig):
+    """Discover Chrome and install the pinned parser only in the suite's temporary home."""
+    import json
+    from pathlib import Path
+    import shutil
+    import subprocess
+    def unavailable(reason):
+        reporter=pytestconfig.pluginmanager.get_plugin('terminalreporter')
+        if reporter:reporter.write_line('SKIP browser dependency: '+reason)
+        pytest.skip(reason)
+    node=shutil.which('node')
+    if not node:unavailable('Browser dependency unavailable: node is not installed')
+    root=tmp_path_factory.mktemp('browser-dependencies')
+    resolver=Path(__file__).resolve().parents[2]/'sign-in/tests/browser-dependencies.mjs'
+    result=subprocess.run([node,str(resolver),str(root),'CAREER_TEST_CHROME','CAREER_TEST_OPENCLI'],text=True,capture_output=True,check=True)
+    dependencies=json.loads(result.stdout)
+    if dependencies.get('reason'):unavailable(dependencies['reason'])
+    return dependencies
+
+
 @pytest.fixture(autouse=True)
 def private_dependency_home(tmp_path, monkeypatch):
     """All dependency discovery, including registry reads, stays in the test workspace."""

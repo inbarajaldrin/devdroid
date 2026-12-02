@@ -54,9 +54,8 @@ def test_checkbox_groups_cannot_disguise_terms_or_standalone_consent(reader):
 
 
 @pytest.fixture(scope='module')
-def reader(tmp_path_factory):
-    chrome=os.environ.get('CAREER_TEST_CHROME');package=os.environ.get('CAREER_TEST_OPENCLI')
-    if not chrome or not package:pytest.fail('Set CAREER_TEST_CHROME and CAREER_TEST_OPENCLI to owned browser dependencies')
+def reader(tmp_path_factory,browser_dependencies):
+    chrome=browser_dependencies['chrome'];package=browser_dependencies['opencli']
     root=tmp_path_factory.mktemp('owned-browser');profile=root/'profile';pages={};posts=[]
     class Page(BaseHTTPRequestHandler):
         def log_message(self,*args):pass

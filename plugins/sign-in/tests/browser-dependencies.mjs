@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
 const pins=JSON.parse(fs.readFileSync(new URL('../browser/versions.json',import.meta.url))).opencli;
@@ -23,11 +22,15 @@ function inspectOpencli(source){
   try{
     const root=path.resolve(source),manifest=JSON.parse(fs.readFileSync(path.join(root,'package.json')));
     if(manifest.name!==pins.package||manifest.version!==pins.version)return {reason:`Pinned OpenCLI ${pins.package}@${pins.version} is unavailable at ${root}`};
-    const require=createRequire(path.join(root,'package.json')),commander=path.dirname(require.resolve('commander'));
+    const commander=[path.join(root,'node_modules/commander'),path.resolve(root,'../../commander')].find(dir=>fs.existsSync(path.join(dir,'esm.mjs')));
+    if(!commander)return {reason:'OpenCLI test dependency has no nested or hoisted Commander package: '+root};
     for(const file of ['dist/src/discovery.js','dist/src/registry.js','dist/src/commands/browser.js','dist/src/browser/cdp.js'])fs.accessSync(path.join(root,file));
     fs.accessSync(path.join(commander,'esm.mjs'));
     return {opencli:root,commander};
-  }catch(error){return {reason:'OpenCLI test dependency is unavailable at '+source+': '+error.message};}
+  }catch(error){
+    if(!(error instanceof SyntaxError)&&!['ENOENT','ENOTDIR','EACCES','EPERM','ELOOP'].includes(error.code))throw error;
+    return {reason:'OpenCLI test dependency is unavailable at '+source+': '+error.message};
+  }
 }
 
 export function discoverOpencli(root,override){
