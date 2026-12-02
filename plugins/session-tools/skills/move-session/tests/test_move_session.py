@@ -246,7 +246,8 @@ class LeavingTests(unittest.TestCase):
         with patch.object(move, "running", side_effect=lambda sid, host=None: next(states)), \
              patch.object(move, "viewers", side_effect=lambda sid, host=None: next(attached)), \
              patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
-            result = move.wait_left("abcdefgh-1111", limit, host="remote-host", tell=told.append)
+            with patch.object(move, "running_subagents", return_value=[]):
+                result = move.wait_left("abcdefgh-1111", limit, host="remote-host", tell=told.append)
         return result, told
 
     def test_waits_while_attached_or_busy_and_tells_the_owner_once(self):
@@ -444,13 +445,6 @@ class FreshSessionTests(unittest.TestCase):
         self.assertEqual(clean, {"CLAUDE_EFFORT": "high", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "64000",
                                  "HOME": "/h", "MOVE_SESSION_WAITER": "1"})
 
-    def test_ask_drops_the_same_markers(self):
-        # /ask reopens sessions too and keeps its own copy of the list, since it runs alone on other hosts
-        spec = importlib.util.spec_from_file_location("ask_for_markers", Path(__file__).resolve().parents[2] / "ask/scripts/ask.py")
-        ask = importlib.util.module_from_spec(spec); spec.loader.exec_module(ask)
-        self.assertEqual(ask.SESSION_MARKERS, move.SESSION_MARKERS)
-
-
 
 
 class CmuxTests(unittest.TestCase):
@@ -613,6 +607,7 @@ class ChatRouteTests(unittest.TestCase):
             sent.append((payload, account))
             return answers(payload, account)
         with patch.object(move, "text_config", return_value={"host": "home-host", "homeHost": "relay-host"}), \
+             patch.object(move.Path, "is_file", return_value=True), \
              patch.object(move, "text_accounts", return_value=list(accounts)), \
              patch.object(move, "text_request", side_effect=request):
             return move.retarget_chats("22222222-x", "home-host"), sent
@@ -643,7 +638,7 @@ class ChatRouteTests(unittest.TestCase):
     def test_without_text_nothing_is_tried(self):
         from unittest.mock import patch
         with patch.object(move, "text_config", return_value=None), patch.object(move, "text_request") as request:
-            self.assertIsNone(move.retarget_chats("22222222-x", "home-host"))
+            self.assertIn("not installed", move.retarget_chats("22222222-x", "home-host")["skipped"])
             request.assert_not_called()
 
 

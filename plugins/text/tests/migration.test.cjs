@@ -46,6 +46,7 @@ test('install and reversible upgrade preserve link/rules/state and persist ask l
   const directory=path.join(root,'runtime'),config={host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},bundle={version:1,rules:[]};
   const options={directory,config,bundle,env:{HOME:home},execute:async()=>({})};
   await install(options);assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'config.json'))).askScript,ask);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home,'.devdroid/machines.json'))).hosts,['local']);
   write(path.join(directory,'auth/creds.json'),{me:{id:'keep'}});write(path.join(directory,'state.json'),{keep:true});
   const upgraded=await install({...options,upgrade:true});assert.ok(fs.existsSync(upgraded.backup));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory,'auth/creds.json'))),{me:{id:'keep'}});

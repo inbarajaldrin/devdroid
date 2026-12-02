@@ -153,7 +153,7 @@ async function pinSavedRules(bundle,before,getRoster) {
   return {...bundle,rules};
 }
 
-const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match /text machines. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
+const listHelp = '/list [machine | claude | codex | state] [--all]\nMachine names match this engine and its WhatsApp links. Combine filters to narrow the list.\n--all shows sub-agents; --help shows this help. Use the full @name to message an agent.';
 function listText({ agents, unreachable = [] }, hosts, query = '') {
   const filters = String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (filters.includes('--help')) return listHelp;

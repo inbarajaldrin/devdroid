@@ -68,12 +68,24 @@ A listed session that is not running is reopened in the background and receives 
 session as a cross-session message, not on stdout. `--session` takes a name, unique substring or
 8+ character sessionId prefix; `NAME@HOST` reaches a session on another machine (the same as
 `--host HOST`). A name or id that matches nothing here is looked up on the user's other machines
-(`/text`'s machine list and every host move-session has used) and sent where it runs, when that is one
+(`~/.devdroid/machines.json`) and sent where it runs, when that is one
 machine; on several, the error lists each `NAME@HOST`. A session listed twice (an old process of it
 lingering) is one session: its newest process gets the message. For Codex, a partial name matches thread names only, and each send prints the
 thread it matched; give a full thread id with `--exact` for any message carrying instructions.
 A `--steer` to a thread with no running turn goes as a new message, and a turn only seconds
 old is given a moment to settle first. `--self` targets your own session. `--raw` drops the sender header.
+
+Session locations come from `~/.devdroid/sessions/<id>/location.json`; a published
+remote location prevents reopening a stale local copy. The bundled reader supports
+old move records when no location is published. `/ask` runs without move-session or
+`/text`; its shared reopen helpers are imported by transfer tools. See the
+[registry contracts](references/registry.md) for schemas, setup/move machine-list
+migration and compatibility rules. Redirects require a host already enrolled in
+the user's machine registry. Registry and routing files must be owned by this user
+with owner-only access; unknown hosts and unsafe files refuse delivery and hold
+the message. Verified legacy files from the old writer are migrated once from
+readable `0644` permissions to owner-only mode; wrong owners, symlinks and
+group/world-writable files refuse without repair. Reading a location cannot enroll its host.
 
 **Codex threads** (Codex's own managed app-server; `ask.py` starts its daemon if needed):
 

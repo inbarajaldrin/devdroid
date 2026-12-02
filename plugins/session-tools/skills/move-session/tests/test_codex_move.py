@@ -587,15 +587,16 @@ class RoundTripTests(unittest.TestCase):
         self.assertTrue(codex.load(SID)["returned_at"])
 
     def test_canonical_message_destination_tracks_move_and_return(self):
+        from session_registry import moved_destination, RegistryError
         self.out()
-        self.assertEqual(codex.moved_destination(SID[:8]), "test-host")
+        self.assertEqual(moved_destination(SID[:8], "codex"), "test-host")
         codex.move_back(SID, start=False)
-        self.assertEqual(codex.moved_destination(SID), "")
+        self.assertEqual(moved_destination(SID, "codex"), "")
         record = codex.load(SID)
         record["state"] = "sending"
         codex.move.save_record(record)
-        with self.assertRaisesRegex(codex.Refused, "unfinished"):
-            codex.moved_destination(SID)
+        with self.assertRaisesRegex(RegistryError, "unfinished"):
+            moved_destination(SID, "codex")
 
     def test_status_uses_the_shared_tolerant_kind_listing(self):
         import contextlib
@@ -1121,7 +1122,15 @@ def connect_app_server():return Client()
                 if time.monotonic() > deadline:
                     self.fail("observer never closed its completed subscription")
                 time.sleep(0.02)
-            completed = json.loads(Path(result["completionFile"]).read_text())
+            # Closing the subscription precedes writing its completion receipt.
+            while True:
+                try:
+                    completed = json.loads(Path(result["completionFile"]).read_text())
+                    break
+                except (FileNotFoundError, json.JSONDecodeError):
+                    if time.monotonic() > deadline:
+                        self.fail("observer never wrote its completion receipt")
+                    time.sleep(0.02)
             self.assertEqual(completed["status"], "completed")
             self.assertIn('"thread/unsubscribe"', events.read_text())
 

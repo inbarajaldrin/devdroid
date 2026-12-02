@@ -67,14 +67,11 @@ for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
 '''
 
 
-# A process started by a Claude session carries these; a session resumed with them believes it is
-# that session's child and runs without saving its transcript. Settings the user
-# applies to every session (effort, output limits) are not in this list and pass through.
-SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
-                   "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-                   "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
-                   "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CODEX_COMPANION_SESSION_ID", "CMUX_SURFACE_ID",
-                   "TEXT_TARGET")
+# /ask owns session reopen state; transfer callers depend on that public helper.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ask" / "scripts"))
+from session_reopen import SESSION_MARKERS, carry_record, session_crons
+from session_registry import machines, publish_location, location_payload, WRITE_LOCATION_PY
+import session_registry
 
 
 def clean_env(**extra):
@@ -267,74 +264,6 @@ def carry_name(records, session_id, name=None):
     if name and last_of(records, "agent-name", "agentName") != name:
         out.append({"type": "agent-name", "agentName": name, "sessionId": session_id})
     return name, out
-
-
-def _ms(timestamp):
-    try:
-        return int(datetime.strptime(timestamp[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
-                   .timestamp() * 1000)
-    except (TypeError, ValueError):
-        return int(time.time() * 1000)
-
-
-def session_crons(records):
-    """The session's scheduled jobs now, or None when it never had any: the newest carry record Claude
-    wrote, then every CronCreate and CronDelete after it. A one-time job whose prompt already arrived
-    has fired and is gone. Jobs keep their creation time, so Claude's expiry still applies."""
-    carry_at = max((i for i, r in enumerate(records) if r.get("type") == "attachment"
-                    and isinstance(r.get("attachment"), dict) and r["attachment"].get("type") == "session_cron_carry"),
-                   default=None)
-    jobs, seen = {}, carry_at is not None
-    if seen:
-        jobs = {task["id"]: dict(task) for task in records[carry_at]["attachment"].get("tasks") or [] if task.get("id")}
-    calls = {}
-    for i, record in enumerate(records[(carry_at or -1) + 1:], start=(carry_at or -1) + 1):
-        content = (record.get("message") or {}).get("content")
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "tool_use" and block.get("name") in ("CronCreate", "CronDelete"):
-                calls[block.get("id")] = (block["name"], block.get("input") or {}, record.get("timestamp"))
-                seen = True
-            elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls and not block.get("is_error"):
-                name, args, timestamp = calls.pop(block["tool_use_id"])
-                text = json.dumps(block.get("content"))
-                if name == "CronCreate":
-                    found = re.search(r"job ([0-9a-f]{6,})", text)
-                    if found:
-                        jobs[found.group(1)] = {"id": found.group(1), "cron": args.get("cron"),
-                                                "prompt": args.get("prompt", ""), "createdAt": _ms(timestamp),
-                                                "recurring": args.get("recurring", True) is not False, "_at": i}
-                else:
-                    jobs.pop(args.get("id"), None)
-    if not seen:
-        return None
-    for job_id, job in list(jobs.items()):  # a one-time job that has fired
-        if not job.get("recurring", True):
-            after = records[job.get("_at", carry_at or 0) + 1:]
-            if any(r.get("type") == "user" and job["prompt"][:200] in json.dumps((r.get("message") or {}).get("content"))
-                   for r in after):
-                jobs.pop(job_id)
-    return [{k: v for k, v in job.items() if k != "_at"} for job in jobs.values()]
-
-
-def carry_record(records, session_id):
-    """A session_cron_carry record naming the session's jobs now, attached to its newest message, or
-    None when it never had jobs. Claude restores a resumed session's jobs from the newest such record,
-    so a stale one would bring back deleted jobs and drop new ones."""
-    crons = session_crons(records)
-    if crons is None:
-        return None
-    leaf = next((r for r in reversed(records) if r.get("uuid") and not r.get("isSidechain")), None)
-    base = next((r for r in reversed(records) if r.get("cwd")), {})
-    if not leaf:
-        return None
-    return {"parentUuid": leaf["uuid"], "isSidechain": False,
-            "attachment": {"type": "session_cron_carry", "tasks": crons},
-            "type": "attachment", "uuid": str(uuid_mod.uuid4()),
-            "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-            "userType": "external", "entrypoint": "cli", "cwd": base.get("cwd"), "sessionId": session_id,
-            "version": base.get("version")}
 
 
 APPEND_PY = r"""
@@ -669,7 +598,12 @@ def save_record(record):
     path.parent.chmod(0o700)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, indent=2) + "\n")
+    tmp.chmod(0o600)
     tmp.replace(path)
+    publish_location(record["id"], record.get("host", "") if record["state"] == "away" else "",
+                     record.get("kind", record.get("provider", "claude")),
+                     "ready" if record["state"] in {"away", "home"} else "moving")
+    machines(add=[record["host"]] if record.get("host") else [])
 
 
 def stamp():
@@ -1763,9 +1697,9 @@ def text_accounts():
 
 def retarget_chats(session_id, host_now, kind=None):
     """Point every /text chat answered by this session at the machine it runs on now, on every account.
-    Returns what changed per account; None without /text."""
-    if not text_config():
-        return None
+    Returns what changed per account, or a skip note without /text."""
+    if not text_config() or not (TEXT_HOME / "runtime/scripts/text.cjs").is_file():
+        return {"skipped": "/text is not installed here; chat routes were not changed"}
     results = {}
     for account in text_accounts():
         label = account or "main"
@@ -1808,6 +1742,7 @@ except (OSError, ValueError):
 note["returned"] = True
 tmp = path + ".tmp"
 json.dump(note, open(tmp, "w"), indent=2)
+os.chmod(tmp, 0o600)
 os.replace(tmp, path)
 print("marked returned")
 """
@@ -1815,6 +1750,7 @@ print("marked returned")
 
 def mark_returned(record):
     """On the machine a session left: say it went home, so /ask there forwards instead of reopening a copy."""
+    publish_remote_location(record, (record.get("home_note") or record.get("home") or {}).get("home_host") or text_host())
     path = "~/{}/{}/home.json".format(REMOTE_LEDGER, record["id"])
     return ssh(record["host"], "python3 -c {} {}".format(shlex.quote(RETURNED_PY), shlex.quote(path)),
                check=False).strip() or "no note there"
@@ -1859,17 +1795,30 @@ def home_note(record):
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         me = os.uname().nodename
     here = "{}@{}".format(getpass.getuser(), me)
-    kind = record.get("kind", "claude")
+    kind = record.get("kind", record.get("provider", "claude"))
     argv = ["python3", str(Path(__file__).resolve())] + (["--codex"] if kind == "codex" else [])
     remote_cmd = " ".join(shlex.quote(a) for a in argv + ["back", record["id"], "--stop", "--after-idle", "86400"])
     if kind == "codex":
         remote_cmd = "bash -lc " + shlex.quote(remote_cmd)
-    note = {"id": record["id"], "kind": kind, "home": here, "home_host": text_host(),
+    origin = machines().get("localHost") or me
+    machines(local_host=origin)
+    note = {"id": record["id"], "kind": kind, "home": here, "home_host": origin,
             "back": "ssh {} {}".format(here, shlex.quote(remote_cmd))}
     path = "{}/{}/{}/home.json".format(record["remote_home"], REMOTE_LEDGER, record["id"])
-    ssh(record["host"], "mkdir -p {} && cat > {}".format(shlex.quote(str(Path(path).parent)), shlex.quote(path)),
+    ssh(record["host"], "umask 077; mkdir -p {} && cat > {} && chmod 600 {}".format(
+        shlex.quote(str(Path(path).parent)), shlex.quote(path), shlex.quote(path)),
         input=json.dumps(note, indent=2) + "\n")
+    publish_remote_location(record, "", origin=origin)
     return note
+
+
+def publish_remote_location(record, host_now, origin=None):
+    """Publish on the visited machine before a continuation can reopen a stale transcript."""
+    payload = location_payload(host_now, record.get("kind", record.get("provider", "claude")))
+    known_hosts = [host for host in (host_now, origin) if host]
+    command = "python3 -c {} {} {} {}".format(shlex.quote(WRITE_LOCATION_PY), shlex.quote(record["id"]),
+                                             shlex.quote(json.dumps(payload)), shlex.quote(json.dumps(known_hosts)))
+    ssh(record["host"], command, input=Path(session_registry.__file__).read_text(encoding="utf-8"))
 
 
 def start_remote(record, records=None):

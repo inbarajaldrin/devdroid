@@ -38,5 +38,6 @@ def fixture_clis_only(monkeypatch):
     def no_service_connection(*args, **kwargs):
         raise AssertionError('real service connections are forbidden in /ask tests; supply a fake transport')
     monkeypatch.setattr(socket.socket, 'connect', no_service_connection)
+    monkeypatch.setattr(socket.socket, 'bind', no_service_connection)
     monkeypatch.setattr(subprocess, 'run', guarded(subprocess.run))
     monkeypatch.setattr(subprocess, 'Popen', guarded(subprocess.Popen))

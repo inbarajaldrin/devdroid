@@ -980,32 +980,6 @@ def load(query):
     return record
 
 
-def moved_destination(query):
-    """Canonical /ask destination: empty means here, None means no known move."""
-    if not re.fullmatch(r"[0-9a-fA-F-]{8,36}", query or ""):
-        return None
-    folders = [path for path in move.LEDGER.glob(query.lower() + "*") if path.is_dir() and
-               ((path / "record.json").is_file() or (path / "home.json").is_file())]
-    if len(folders) != 1:
-        return None
-    folder = folders[0]
-    record_path = folder / "record.json"
-    if record_path.is_file():
-        record = json.loads(record_path.read_text())
-        if record.get("kind", record.get("provider")) == "codex":
-            if record.get("state") == "away":
-                return record["host"]
-            if record.get("state") == "home":
-                return ""
-            raise Refused("Codex transfer is unfinished; inspect its move ledger before messaging")
-    note_path = folder / "home.json"
-    if note_path.is_file():
-        note = json.loads(note_path.read_text())
-        if note.get("kind") == "codex" and note.get("returned"):
-            return note.get("home_host") or note.get("home", "").rpartition("@")[2]
-    return None
-
-
 def preflight_runtime(info, host):
     warnings = []
     if info["resume"].get("modelProvider", "openai") != "openai":

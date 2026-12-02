@@ -44,7 +44,6 @@ def backend(command,*args,**kwargs):
             print('ERROR: '+str(error),file=sys.stderr)
             return types.SimpleNamespace(returncode=1)
     return types.SimpleNamespace(returncode=0)
-sys.modules['codex_move']=types.SimpleNamespace(moved_destination=lambda _:None,Refused=RuntimeError)
 with patch.object(ask,'ensure_codex_daemon'),patch.object(ask.subprocess,'run',side_effect=backend),patch.object(codex,'connect_app_server',return_value=Server()),patch.object(codex,'daemon_identity',return_value={}),patch.object(socket,'socket',side_effect=AssertionError('real socket forbidden')):
     ask.main()
 `);
