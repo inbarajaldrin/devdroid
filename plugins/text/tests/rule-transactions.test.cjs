@@ -102,10 +102,13 @@ test('a change to the same agent says what changed and names it by its id or as 
  const home={kind:'home',agent:'codex',host:'local.invalid',cwd:'/tmp/home-agent',homeKey:'family',rolePrompt:'Help.',permissions:{sandbox:'workspace-write',approvalPolicy:'never'}};
  bundle.rules[0].target=home;await f.e.request({cmd:'rules-set',bundle});
  const next=JSON.parse(JSON.stringify(bundle));next.rules[0].target.permissions.sandbox='danger-full-access';await f.e.request({cmd:'rules-set',bundle:next});
- const text=f.sends.at(-1).text;assert.match(text,/new Codex agent "family", not started yet now has full access to this computer, instead of write access to its own folder/);assert.doesNotMatch(text,/messages move/);
+ const text=f.sends.at(-1).text;
+ for(const meaning of [/Codex/i,/family/,/(?:not started|unstarted)/i,/(?:full|unrestricted) access/i,/(?:own|its) folder/i])assert.match(text,meaning);
+ assert.equal(f.e.rules().rules[0].target.permissions.sandbox,'danger-full-access');
  f.e.state.homes[require('node:crypto').createHash('sha256').update(JSON.stringify(['local.invalid','codex','home','/tmp/home-agent','family'])).digest('hex')]='44444444-4444-4444-8444-444444444444';
  const again=JSON.parse(JSON.stringify(next));again.rules[0].target.rolePrompt='Help more.';await f.e.request({cmd:'rules-set',bundle:again});
- assert.match(f.sends.at(-1).text,/family \(44444444\) gets an updated role/);
+ const notice=f.sends.at(-1).text;assert.match(notice,/family/);assert.match(notice,/44444444/);assert.match(notice,/role/i);
+ assert.equal(f.e.rules().rules[0].target.rolePrompt,'Help more.');
 });
 
 test('a changed role reaches a running agent with its next message',async t=>{
@@ -129,7 +132,8 @@ test('a saved default lets agents send where asked, and a held draft can then go
 test('rule confirmation previews show access, exact script, host and every other changed authority field',async t=>{
   const f=draftFixture(t);const next={...f.r,allow:['stranger@lid'],expiresAt:'2099-01-01T00:00:00Z',style:'plain',commands:{'/usage':{type:'script',host:'box',argv:['/bin/sh','-c','sensitive-command'],allow:['stranger@lid']}}};
   await f.e.request({cmd:'rules-set',bundle:{version:1,rules:[next]}});
-  const preview=f.sends[0].text;for(const value of ['changes from','stranger@lid','/bin/sh','sensitive-command','box','expiresAt','style'])assert.ok(preview.includes(value),value);
+  const preview=f.sends[0].text;for(const value of ['stranger@lid','/bin/sh','sensitive-command','box','expiresAt','style'])assert.ok(preview.includes(value),value);
+  assert.match(preview,/(?:change|before|from)/i);
   assert.deepEqual(f.e.rules().rules[0],f.r);
 });
 

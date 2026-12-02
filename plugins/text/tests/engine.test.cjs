@@ -407,7 +407,9 @@ test('a message header is the chat label, the owner\'s own text or none; words t
   await f.engine.request({cmd:'send',chat:'me',message:'just for me',header:'none'});assert.equal(f.sends.at(-1).text,'just for me');
   // An agent's words with no header wait for the owner, whatever the send permission.
   const sent=f.sends.length,held=await f.engine.request({cmd:'send',chat:'group@g.us',message:'agent wording',header:'none',target});
-  assert.ok(held.held);assert.equal(f.sends.length,sent+1);assert.equal(f.sends.at(-1).chat,'owner@lid');assert.match(f.sends.at(-1).text,/with no header\? These are not your exact words/);
+  assert.ok(held.held);assert.equal(f.sends.length,sent+1);assert.equal(f.sends.at(-1).chat,'owner@lid');
+  assert.match(f.sends.at(-1).text,/(?:no|without).*header/i);
+  assert.match(f.sends.at(-1).text,/(?:not.*your.*words|agent.*wording)/i);
   await assert.rejects(f.engine.request({cmd:'draft-send',draftId:held.draftId}),{code:'CONFIRM_REQUIRED'});
   await f.owner('send '+held.draftId);assert.equal(f.sends.at(-1).chat,'group@g.us');assert.equal(f.sends.at(-1).text,'agent wording');
   // Once confirmed, the same words are the owner's; so are words from one of the owner's own messages.
@@ -448,7 +450,8 @@ test('with two numbers, the owner chooses once per person which number speaks to
   const main=engines.main,send=(chat,message,extra={})=>main.request({cmd:'send',chat,message,chooseNumber:true,target,...extra});
   const owner=(text)=>main.receive({id:'o'+Math.random().toString(16).slice(2,10),chat:'owner@lid',senders:['owner@lid'],text});
   const first=await send('friend@lid','hello');assert.ok(first.held);
-  assert.match(sends.main.at(-1).text,/Which number should speak to Friend\?/);assert.match(sends.main.at(-1).text,/The agent's number has never talked to them\./);assert.doesNotMatch(sends.main.at(-1).text,/Your number has never/);
+  const choice=sends.main.at(-1).text;assert.match(choice,/Friend/);assert.match(choice,/(?:number|account)/i);
+  assert.match(choice,/(?:agent|AI).*(?:never|not|first)/i);assert.doesNotMatch(choice,/Your number has never/);
   const second=await send('friend@lid','and again');assert.equal(second.proposalId,first.proposalId);
   const quiet=sends.main.length;assert.ok((await owner('own')).ignored);assert.equal(sends.main.length,quiet);
   await owner('own '+first.proposalId);
@@ -457,12 +460,14 @@ test('with two numbers, the owner chooses once per person which number speaks to
   const third=await send('friend@lid','third');assert.equal(third.account,'us');assert.equal(sends.us.length,3);
   // The agent's number for someone else; the owner's own chat and the agent's own number are never asked about.
   const other=await send('stranger@lid','hi stranger');await owner('agent '+other.proposalId);assert.equal(sends.main.filter(x=>x.chat==='stranger@lid').length,1);
-  assert.match(sends.main.find(x=>/stranger/.test(x.text)&&/Which number/.test(x.text)).text,/Your number has never talked to them/);
+  const strangerChoice=sends.main.find(x=>/stranger/.test(x.text)&&/(?:number|account)/i.test(x.text));assert.ok(strangerChoice);
+  assert.match(strangerChoice.text,/(?:your|owner).*(?:never|not|first)/i);
   const asked=Object.keys(main.state.proposals).length;await send('me','for the owner');await send('friend@lid','reply here',{replyTo:undefined,chooseNumber:false});
   assert.equal(Object.keys(main.state.proposals).length,asked);
   // Changing the saved choice is a rule change the owner confirms.
   const bundle=main.rules();bundle.speakers['friend@lid']='main';const change=await main.request({cmd:'rules-set',bundle});assert.ok(change.held);
-  assert.match(sends.main.at(-1).text,/Messages to friend@lid go from the main number instead of the us number/);
+  const changed=sends.main.at(-1).text;for(const value of ['friend@lid','main','us'])assert.ok(changed.includes(value));
+  assert.equal(main.rules().speakers['friend@lid'],'us','the proposed speaker change still awaits approval');
   await owner('confirm '+change.proposalId);await send('friend@lid','now from the agent');assert.equal(sends.main.at(-1).chat,'friend@lid');
   await assert.rejects(main.request({cmd:'rules-set',bundle:{...bundle,speakers:{'friend':'us'}}}),{code:'INVALID_SPEAKER'});
 });

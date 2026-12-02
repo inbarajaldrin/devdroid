@@ -41,9 +41,18 @@ test('a listen backlog has a private notice bound while every message still reac
 });
 
 test('mid-turn rate: large backlog blocks are bounded in size and spaced per exact target',async t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.parse('2035-01-01T00:00:00Z')});
  const f=answerFixture(t),times=[];f.ask.deliver=async(...args)=>{times.push(Date.now());f.asks.push(args);return {status:'delivered'};};
- await f.e.receiveBatch(Array.from({length:40},(_,i)=>f.message({text:String(i)+' '+('x'.repeat(5000))})));
- assert.ok(f.asks.length>=4);assert.ok(f.asks.every(a=>a[1].length<=64000));assert.equal(f.asks.reduce((n,a)=>n+a[3].deliveryIds.length,0),40);assert.ok(times.slice(1).every((v,i)=>v-times[i]>=200));
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ let complete=false;
+ const pending=f.e.receiveBatch(Array.from({length:40},(_,i)=>f.message({text:String(i)+' '+('x'.repeat(5000))})));
+ pending.then(()=>{complete=true;},()=>{complete=true;});
+ for(let i=0;i<50&&!times.length;i++)await flush();
+ assert.equal(times.length,1);
+ t.mock.timers.tick(249);await flush();assert.equal(times.length,1,'the next batch waits for its target interval');
+ for(let i=0;i<100&&!complete;i++){t.mock.timers.tick(i===0?1:250);await flush();}
+ assert.equal(complete,true);await pending;
+ assert.ok(f.asks.length>=4);assert.ok(f.asks.every(a=>a[1].length<=64000));assert.equal(f.asks.reduce((n,a)=>n+a[3].deliveryIds.length,0),40);assert.ok(times.slice(1).every((v,i)=>v-times[i]>=250));
 });
 
 test('backlog attachment downloads share the same bounded work pool',async t=>{

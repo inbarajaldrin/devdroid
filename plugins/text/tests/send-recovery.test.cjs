@@ -30,9 +30,13 @@ test('a finished answer survives a rule edit or expiry as a visible held message
 });
 
 test('an engine timeout followed by an ack timeout produces one uncertainty notice',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
  const f=answerFixture(t);f.config.sendTimeoutMs=5;write(f.rulesFile,{...f.e.rules(),permissions:{[f.rule.chat]:{send:'allow'}}});let reject;
  f.wa.send=async(chat,text,options)=>{if(chat===f.rule.chat)return new Promise((_r,j)=>reject=j);f.sends.push({chat,text,options});};
- await assert.rejects(f.e.request({cmd:'send',chat:f.rule.chat,message:'fixture',target:f.target}),{code:'SEND_ACCEPTANCE_UNKNOWN'});assert.equal(f.sends.length,1);
+ const pending=f.e.request({cmd:'send',chat:f.rule.chat,message:'fixture',target:f.target});
+ const refused=assert.rejects(pending,{code:'SEND_ACCEPTANCE_UNKNOWN'});
+ for(let i=0;i<50&&!reject;i++)await new Promise(r=>setImmediate(r));assert.equal(typeof reject,'function');
+ t.mock.timers.tick(5);await refused;assert.equal(f.sends.length,1);
  reject(Object.assign(new Error('ack deadline elapsed'),{code:'WA_ACK_UNKNOWN'}));for(let i=0;i<3;i++)await new Promise(r=>setImmediate(r));assert.equal(f.sends.length,1);assert.equal(Object.values(f.e.state.failures).length,1);
 });
 

@@ -306,18 +306,22 @@ const noticeFixture=t=>{
   write(f.options.rulesFile,bundle);f.options.config.noticeChat='notice@g.us';f.restart();
   return {...f,fixer,get e(){return f.e;}};
 };
-const settle=()=>new Promise(resolve=>setTimeout(resolve,20));
+function reportCompletion(f){
+  const report=f.e.reportFailure.bind(f.e);let pending;
+  f.e.reportFailure=(...args)=>(pending=report(...args));
+  return async()=>{assert.ok(pending,'failure reporting started');await pending.catch(()=>{});};
+}
 test('the notice chat agent hears of a held message without its text',async t=>{
-  const f=noticeFixture(t);let calls=[];
+  const f=noticeFixture(t),reported=reportCompletion(f);let calls=[];
   f.ask.deliver=async(target,prompt)=>{calls.push({target,prompt});if(target.id===f.target.id)throw notDelivered('agent unreachable');return {status:'delivered'};};
-  await assert.rejects(f.receive(),/agent unreachable/);await settle();
+  await assert.rejects(f.receive(),/agent unreachable/);await reported();
   const held=Object.values(f.e.state.failures)[0],report=calls.find(c=>c.target.id===f.fixer.id);
   assert.ok(report.prompt.includes(held.id));assert.match(report.prompt,/agent unreachable/);
   assert.doesNotMatch(report.prompt,/original question/);assert.equal(held.reported,'sent');
 });
 test('a report that cannot reach the agent stays quiet and never becomes another failure',async t=>{
-  const f=noticeFixture(t);f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};
-  await assert.rejects(f.receive(),/agent unreachable/);await settle();
+  const f=noticeFixture(t),reported=reportCompletion(f);f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};
+  await assert.rejects(f.receive(),/agent unreachable/);await reported();
   assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(Object.values(f.e.state.failures)[0].reported,'failed');
 });
 test('a scheduled job posts plainly in a private group, where agents are stamped',async t=>{
@@ -353,11 +357,11 @@ test('an attachment on its own is held as a draft and posted with no caption',as
   await assert.rejects(f.e.request({cmd:'send',chat:'jobs@g.us',message:'  '}),{code:'MESSAGE_REQUIRED'});
 });
 test('a report that does not get through is tried again while the message is held',async t=>{
-  const f=noticeFixture(t);let reports=0;
+  const f=noticeFixture(t),reported=reportCompletion(f);let reports=0;
   f.ask.deliver=async target=>{if(target.id===f.fixer.id){reports++;if(reports===1)throw Object.assign(new Error('stuck'),{code:'ASK_ACCEPTANCE_UNKNOWN'});return {status:'delivered'};}throw notDelivered('agent unreachable');};
   const timers=[];const real=global.setTimeout;global.setTimeout=(fn,ms)=>{timers.push({fn,ms});return {unref(){}};};t.after(()=>{global.setTimeout=real;});
-  await assert.rejects(f.receive(),/agent unreachable/);await new Promise(r=>real(r,20));
+  await assert.rejects(f.receive(),/agent unreachable/);await reported();
   const held=Object.values(f.e.state.failures)[0];assert.equal(held.reported,'failed');assert.equal(timers.at(-1).ms,60000);
-  timers.at(-1).fn();await new Promise(r=>real(r,20));
+  timers.at(-1).fn();await reported();
   assert.equal(held.reported,'sent');assert.equal(reports,2);
 });

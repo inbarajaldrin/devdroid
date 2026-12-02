@@ -19,12 +19,14 @@ test('every message carries a reply header while answering instructions stay in 
 });
 
 test('the guidance returns after a compaction, a day, or a delivery that failed',t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2035-01-01T00:00:00Z')});
  const f=answerFixture(t),target={agent:'claude',host:'local',id:'a'},d={target};
  assert.equal(f.e.needsBriefing(d),true);
  const key=Object.keys(f.e.state.briefed||{});f.e.state.briefed={};
  const brief=ts=>{f.e.state.briefed={};f.e.state.briefed[require('node:crypto').createHash('sha256').update(JSON.stringify(['claude','local','a'])).digest('hex')]={id:'x',ts};};
  const now=Date.now();brief(now);assert.equal(f.e.needsBriefing(d,0),false);assert.equal(f.e.needsBriefing(d),true);
  assert.equal(f.e.needsBriefing(d,now+1000),true);
- brief(now-25*60*60*1000);assert.equal(f.e.needsBriefing(d),true);
- brief(now);f.e.state.deliveries.x={status:'failed'};assert.equal(f.e.needsBriefing(d),true);
+ brief(now-23*60*60*1000);assert.equal(f.e.needsBriefing(d,0),false);
+ brief(now-25*60*60*1000);assert.equal(f.e.needsBriefing(d,0),true);
+ brief(now);f.e.state.deliveries.x={status:'failed'};assert.equal(f.e.needsBriefing(d,0),true);
 });

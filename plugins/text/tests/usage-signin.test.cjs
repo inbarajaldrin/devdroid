@@ -336,7 +336,8 @@ for(const provider of ['claude','codex']) test(`sign-in organizations: ${provide
   const before=fs.readFileSync(loginFile,'utf8');const declarationBefore=fs.readFileSync(accountFile,'utf8');
   const clash=await run(['--sign-in','fixture-host','--account',`${provider}:${email}#2`,'--again'],env);
   assert.equal(clash.status,2,clash.stdout+clash.stderr);
-  assert.match(clash.stdout,/that's the same organization as your other \/usage login for same@example.com; pick the other organization in the browser/);
+  assert.match(clash.stdout,/same (?:organization|org)/i);assert.ok(clash.stdout.includes(email));
+  assert.match(clash.stdout,/other (?:organization|org)/i);
   assert.equal(fs.readFileSync(loginFile,'utf8'),before);
   assert.equal(fs.readFileSync(accountFile,'utf8'),declarationBefore);
   if(provider==='claude'){

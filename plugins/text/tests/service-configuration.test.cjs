@@ -9,9 +9,8 @@ test('pairing code notification enters the selected secondary account',async t=>
   fs.writeFileSync(path.join(runtime,'engine/baileys/transport.mjs'),`import fs from 'node:fs';import path from 'node:path';export async function transport(o){await o.onCode('ABCD-EFGH');fs.mkdirSync(path.join(o.directory,'auth'),{recursive:true,mode:0o700});fs.writeFileSync(path.join(o.directory,'auth/creds.json'),JSON.stringify({me:{id:'fixture'},account:{details:'signed'}}));await o.onReady();return {close(){}};}`);
   const bin=path.join(root,'bin');fs.mkdirSync(bin);const capture=path.join(root,'notification.json');
   fs.writeFileSync(path.join(bin,'ssh'),'#!/usr/bin/env python3\nimport os,sys,json\nfrom pathlib import Path\np=json.load(sys.stdin)\nPath(os.environ["PAIR_CAPTURE"]).write_text(json.dumps(p))\nprint(json.dumps({"ok":True}))\n',{mode:0o700});
-  const script=path.join(runtime,'scripts/setup.cjs'),current=fs.readFileSync(script,'utf8').includes('PHONE_STDIN_REQUIRED');
-  // This compatibility branch lets the same account regression exercise the earlier CLI.
-  const command=promisify(execFile)(process.execPath,[script,'link',...(current?['--phone-stdin']:['--phone','0'.repeat(11)]),'--account','us'],{env:{...process.env,HOME:root,TEXT_HOME:root,TEXT_ACCOUNT:'us',PATH:bin+path.delimiter+process.env.PATH,PAIR_CAPTURE:capture}});
+  const script=path.join(runtime,'scripts/setup.cjs');
+  const command=promisify(execFile)(process.execPath,[script,'link','--phone-stdin','--account','us'],{env:{...process.env,HOME:root,TEXT_HOME:root,TEXT_ACCOUNT:'us',PATH:bin+path.delimiter+process.env.PATH,PAIR_CAPTURE:capture}});
   command.child.stdin.end('0'.repeat(11)+'\n');await command;
   assert.equal(JSON.parse(fs.readFileSync(capture)).account,'us');
 });
