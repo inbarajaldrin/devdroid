@@ -2,11 +2,12 @@ import extension,{runtimeFolders,runtimeFiles} from '../extensions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {pathToFileURL} from 'node:url';
 import { ROOT, HOME, insist, Refusal, run, json, read, privateDir, writeNew, locked,atomicJSON } from './core.mjs';
 import { load,validate } from './accounts.mjs';
 import {installAdapters} from './adapters.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
-import { daemonStatus, sharedUsers, compatible } from './daemon.mjs';
+import { daemonStatus, sharedUsers } from './daemon.mjs';
 import { patchExtension, readsPatched } from '../browser/extension-reads.mjs';
 import { focusRule, focusRuleQuestion, focusGuard, focusGuardQuestion, kdePlasma, gnome } from '../browser/desktop.mjs';
 // On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus, and on GNOME the
@@ -214,10 +215,13 @@ async function closeLogins(accountsFile, root) {
 // Used by an explicit runtime update: busy or unowned browsers retain their leases.
 // Only this installation's stock daemon may be stopped; login profiles stay in place.
 export async function controlRuntime(action,accountsFile,dependencies={}) {
-  const d={root:HOME,execute:run,status:daemonStatus,closeLogins,compatible,...dependencies};
+  const d={root:HOME,execute:run,status:daemonStatus,closeLogins,...dependencies};
   insist(fs.existsSync(path.join(d.root,'install.json')),'NOT_INSTALLED','Browser runtime is not installed; nothing was started');
   if(action==='runtime-start'){
-    const daemon=await d.compatible({start:true,execute:d.execute,status:d.status});
+    // A restored runtime must start with its own pins, even while the newer
+    // plugin remains installed. This also supports runtimes predating this CLI.
+    const compatible=d.compatible||(await import(pathToFileURL(path.join(d.root,'runtime/lib/daemon.mjs')).href)).compatible;
+    const daemon=await compatible({start:true,execute:d.execute,status:d.status});
     return {ready:true,daemonVersion:daemon.daemonVersion};
   }
   insist(action==='runtime-stop','USAGE','Use runtime-start or runtime-stop');

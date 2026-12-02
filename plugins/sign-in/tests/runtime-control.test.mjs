@@ -14,3 +14,11 @@ test('runtime stop closes only idle owned logins and checks daemon ownership bef
   await assert.rejects(controlRuntime('runtime-stop','/fixture/accounts.json',{...deps,execute:async()=>({stdout:'/other/daemon.js'})}),{code:'DAEMON_NOT_OWNED'});assert.deepEqual(calls,['close']);
   await assert.rejects(controlRuntime('runtime-stop','/fixture/accounts.json',{...deps,closeLogins:async()=>{throw Error('busy login');}}),/busy login/);
 });
+test('starting a restored runtime uses its own daemon compatibility code and pins',async t=>{
+  const {controlRuntime}=await import('../lib/setup.mjs'),root=installation(t);
+  fs.mkdirSync(path.join(root,'runtime/lib'),{recursive:true});
+  fs.writeFileSync(path.join(root,'runtime/lib/daemon.mjs'),`export async function compatible({start,execute}) { if(!start)throw Error('start not requested'); const result=await execute('prior-opencli',['--version']); if(result.stdout.trim()!=='2.0.2')throw Error('wrong prior version');return {daemonVersion:'2.0.2'}; }`);
+  const calls=[];
+  const result=await controlRuntime('runtime-start','/fixture/accounts.json',{root,execute:async(bin,args)=>{calls.push([bin,args]);return {stdout:'2.0.2'};}});
+  assert.deepEqual(result,{ready:true,daemonVersion:'2.0.2'});assert.deepEqual(calls,[['prior-opencli',['--version']]]);
+});
