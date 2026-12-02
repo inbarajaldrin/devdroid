@@ -30,16 +30,24 @@ export function remotePlugins({host,release,run}) {
   const invoke = request => {
     const r = ssh('python3 -c '+quote(helper),{input:JSON.stringify(request)});
     let info;try{info=JSON.parse(r.out.trim());}catch{throw new Error(r.out.trim() || 'No plugin deployment receipt');}
-    if(!r.ok || !info.ok)throw new Error(`${host}: ${info.before || 'unknown'} -> ${info.after || 'unknown'}; ${info.error || r.out}`);
+    if(!r.ok || !info.ok)throw Object.assign(new Error(`${host}: ${info.before || 'unknown'} -> ${info.after || 'unknown'}; ${info.error || r.out}; completed plugins: ${info.completed?.join(', ') || 'none'}; working tree: ${info.status === '' ? 'clean' : info.status ?? 'unknown'}${info.stateError?'; state inspection failed: '+info.stateError:''}`),{receipt:info});
     return info;
   };
   const before = invoke({action:'inspect'});
   const stage = checked(ssh('mktemp -d /tmp/devdroid-deploy.XXXXXXXX'));
   // SCP's destination is also interpreted by the remote shell.
   if(!/^\/tmp\/devdroid-deploy\.[A-Za-z0-9]+$/.test(stage))throw new Error('Invalid remote deployment staging path');
+  let result, failure;
   try {
     checked(run('scp',['-q',release.bundle,`${host}:${stage}/deploy.bundle`]));
     const after = invoke({action:'update',commit:release.commit,bundle:stage+'/deploy.bundle'});
-    return {ok:true,out:'',detail:`${host}: ${before.before} -> ${after.after}; ${after.plugins.length} plugins updated`};
-  } finally { checked(ssh('rm -rf -- '+quote(stage))); }
+    result={ok:true,out:'',detail:`${host}: ${before.before} -> ${after.after}; ${after.plugins.length} plugins updated`};
+  } catch(error) { failure=error; }
+  try { checked(ssh('rm -rf -- '+quote(stage))); }
+  catch(error) {
+    if(failure)failure.message+='; cleanup failed: '+error.message;
+    else failure=new Error(result.detail+'; cleanup failed: '+error.message);
+  }
+  if(failure)throw failure;
+  return result;
 }
