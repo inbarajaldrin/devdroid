@@ -158,7 +158,11 @@ def test_chat_is_available_while_the_reviewer_is_working(system):
     finally:
         release.set()
         thread.join(5)
-    assert not failures and "resolve the application comment in chat" in system.gate("job-one")
+    assert not failures
+    blocked=system.gate("job-one")
+    assert any('comment' in reason.casefold() and 'chat' in reason.casefold() for reason in blocked)
+    with pytest.raises(Refused):other.dispatch('approve-submit','job-one',fill_digest=other.review('job-one')['fill_digest'])
+    assert not system.browser.clicks
 
 
 def test_comment_arriving_during_final_readback_prevents_the_click(system):
