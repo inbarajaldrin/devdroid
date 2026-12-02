@@ -399,31 +399,10 @@ the transport refuses an unpatched receiver. Dependency repair runs the same hoo
 
 `ping`/`status` expose `catchingUp`, `intakePending` and `decodingPending`.
 Catch-up covers offline handover, the SDK's decode queue and local intake.
-`tools/deploy.mjs --host HOST` requires a clean local HEAD and deploys the runtime
-and a plugin bundle from that same commit. The plugin stage finds the remote marketplace
-checkout from its registry, refuses local changes or a non-git directory, checks out the
-commit detached and updates the marketplace and installed devdroid plugins. It reports
-before/after commits; plugin failure stops runtime deployment. Checkout refuses ignored-file
-conflicts, and cleanliness is checked before each plugin copy and before success. Failures
-report actual HEAD, status and completed updates; cleanup errors do not replace that evidence.
-Installed session-tools files must match the deployed commit. The automatic ask location
-record is reconciled atomically with mode 0600 in an owned 0700 directory; unsafe symlinks
-are refused. The daemon and doctor share the provider resolver used to verify each engine’s
-saved config and service environment, including explicit overrides. The user manager and unit
-environment are followed by declared environment files in order, then `UnsetEnvironment` removals.
-Systemd resolves declaration quoting and optional `-` prefixes; file values support literal quotes,
-backslash escapes and continuations without shell expansion. Missing optional files are skipped;
-required unreadable files and unsupported content prevent restart without printing their values.
-The resolver receives only `askScript` through stdin, with no owner configuration in argv. Verification repeats
-after catch-up, immediately before restart; an outdated resolved provider prevents restart.
-Engine restarts follow
-plugin updates so each engine resolves the updated `/ask`. `--only` selects stages.
-The command announces its wait and checks each engine before restarting it:
-after two minutes of continued catch-up it skips that engine's restart and reports
-failure. An unreadable ping also prevents a restart. SIGTERM closes the receiver,
-then drains outstanding work for up to 15 seconds; remaining inputs stay journaled
-for recovery. Offline tests exercise receipt ordering and SIGTERM with fake sockets;
-they do not prove live WhatsApp delivery behavior.
+Use `/devdroid:update` to update this machine's installed plugins and runtimes.
+It waits for each stopped engine before replacing its code, then restarts and
+checks it. SIGTERM closes the receiver and drains outstanding work for up to
+15 seconds; remaining inputs stay journaled for recovery.
 
 Keep notices in the devdroid group by default; the owner may choose a separate
 notice-only group as `noticeChat`. Project group creation leaves that choice alone.
@@ -511,9 +490,8 @@ retry when it finishes. Inspect an interrupted installation before removing a
 leftover lock. Account ambiguity is rechecked under that lock before publication.
 
 Doctor probes the resolved `/ask` with `--help` for the inspection flags, including `--since` and `--briefing-marker`, used by
-the engine. `ASK_OUTDATED` means: deploy the plugins to this machine. Deploying
-also restarts the engine after plugin updates, since a running engine retains its
-resolved `/ask` path. An inspection failure other than a timeout logs
+the engine. `ASK_OUTDATED` means: run `/devdroid:update` on this machine. The update
+restarts installed engines so they resolve the updated `/ask` path. An inspection failure other than a timeout logs
 `ASK_INSPECTION_FAILED` once per engine process; unknown history still includes
 the full quote and answering instructions.
 
@@ -767,7 +745,7 @@ TEXT_BAILEYS_PACKAGE=/absolute/path/to/node_modules/baileys node --test plugins/
 
 The suite covers both late directions and thresholds, unreadable resend/grace/notices,
 encoded placeholder resends, out-of-order restart catch-up, dedupe retention, receipt
-ordering, SIGTERM intake recovery, catch-up ping and bounded deploy waiting.
+ordering, SIGTERM intake recovery and catch-up ping.
 
 # User-present verification
 

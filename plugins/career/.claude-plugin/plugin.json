@@ -8,8 +8,10 @@
   },
   "homepage": "https://github.com/inbarajaldrin/devdroid",
   "dependencies": [
+    "devdroid",
     "sign-in",
     "session-tools",
     "docs"
-  ]
+  ],
+  "version": "1.0.0"
 }

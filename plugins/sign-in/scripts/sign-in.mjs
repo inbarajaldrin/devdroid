@@ -42,6 +42,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   setup [--sites WORDS|none|ask] ${siteCLI.setupOptions.map(k=>`[--${k} yes|no|ask]`).join(' ')} [--accounts-from FILE]
     Saves each human answer once before installing. Answers are choices, not grants.
 ${siteCLI.help}  doctor
+  runtime-stop | runtime-start (quiesce owned idle browsers and daemon, or start the installed daemon; no login opens)
   accounts-upgrade
   ruling KEY [--value ANSWER] [--remove] (on-screen approval; yes/no/ask or a fact)
 Permissions are advisory rules for agents, not a shell security boundary.
@@ -57,6 +58,7 @@ export function parse(argv){
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
+    'runtime-stop':[0,[]],'runtime-start':[0,[]],
   };
   const definition=definitions[cmd]||siteCLI.definition(cmd,args);insist(definition,'USAGE',HELP);const [count,allowed]=definition,values=[],options={};let rest=[];
   while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run'].includes(cmd)||siteCLI.takesRest(cmd),'USAGE','This command does not take trailing arguments');rest=args.splice(0);break;}
@@ -80,6 +82,7 @@ async function dispatch(argv,dependencies={}){
   const {cmd,file,name,route,options:o,onHolder,rest}=parse(argv);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
   if(cmd==='machine')return {id:machineId(),note:'Stable platform identifier; hostnames are labels only'};
+  if(cmd==='runtime-stop'||cmd==='runtime-start')return dependencies.runtimeControl?dependencies.runtimeControl(cmd,file):(await import('../lib/setup.mjs')).controlRuntime(cmd,file);
   if(cmd==='migrate'){insist(o.registry,'USAGE','Supply --registry');return migrate(file,o.registry,{identitiesFile:o.identities,sitesFile:o['sites-from'],exclusive:!!o['private-machine']});}
   if(cmd==='setup'||cmd==='doctor'){
     if(cmd==='setup')return siteCLI.setup(file,o,human);
