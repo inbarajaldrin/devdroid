@@ -23,7 +23,7 @@ async function fixture(t,{distinct=false,agent='claude',mode='answer',linked=fal
     await new Promise(r=>server.listen(require('../engine/lib/socket.cjs').address(path.join(dir,'engine.sock')),r));servers.push(server);
   }
   let serial=0;
-  const receive=account=>engines[account].receive({id:'m'+ ++serial,chat,senders:['owner@lid'],senderLabel:'Aldrin',text:'hello'});
+  const receive=account=>engines[account].receive({id:'m'+ ++serial,chat,senders:['owner@lid'],senderLabel:'Owner',text:'hello'});
   const invoke=async(payload,{account,request=false,caller,relay=false}={})=>{
     const env={...process.env,TEXT_HOME:root};
     for(const key of ['TEXT_ACCOUNT','TEXT_TARGET','CLAUDE_CODE_SESSION_ID','CODEX_THREAD_ID','CODEX_SESSION_ID'])delete env[key];

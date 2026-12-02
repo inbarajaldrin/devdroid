@@ -247,7 +247,7 @@ class AskTests(unittest.TestCase):
                 self.assertEqual(relay.call_args.kwargs["timeout"], timeout)
 
     def _closed_session(self, _=None):
-        sid = "3a0d2fa4-6898-42a9-86b3-9b9c49838ed9"
+        sid = "00000000-0000-4000-8000-000000000001"
         row = {"name": "paper", "sessionId": sid, "cwd": "/tmp", "kind": "background", "state": "blocked"}
         launched = SimpleNamespace(returncode=0, stdout="backgrounded", stderr="")
         return sid, row, launched
@@ -368,7 +368,7 @@ class AskTests(unittest.TestCase):
         reopen.assert_not_called()
 
     def test_last_settings_read_the_newest_folder_and_mode(self):
-        sid = "3a0d2fa4-6898-42a9-86b3-9b9c49838ed9"
+        sid = "00000000-0000-4000-8000-000000000001"
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home) / ".claude/projects/p"
             folder.mkdir(parents=True)

@@ -99,7 +99,7 @@ test('script customization failures retain exact argv, arguments and message unt
   const held=Object.values(f.e.state.failures)[0];f.e.runScript=async(argv,args)=>{assert.deepEqual(argv,['/custom','literal']);assert.equal(args,'$(literal)');return 'fixed';};
   await f.owner('resend '+held.id);assert.match(f.sends.at(-1).text,/fixed/);assert.equal(f.asks.length,0);
 });
-test('legacy pending agent retries become held without delivering under the new policy',async t=>{
+test('legacy pending agent retries become held without automatic delivery',async t=>{
   const f=fixture(t);f.e.state.deliveries.old={id:'old',status:'pending',prompt:'old message',target:f.target,chat:'jobs@g.us',rule:f.e.rules().rules[0]};f.e.save();
   write(path.join(f.dir,'retry.json'),[{id:'old',route:{id:'old'},message:'',kind:'text',attempts:0}]);f.restart();await f.e.retry();
   assert.equal(f.asks.length,0);assert.equal(f.e.retryQueue.count(),0);assert.equal(Object.values(f.e.state.failures)[0].status,'held');

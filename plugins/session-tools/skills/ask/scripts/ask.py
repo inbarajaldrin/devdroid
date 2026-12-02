@@ -13,8 +13,7 @@ Two transports:
 2. CODEX (--codex): threads on the managed Codex app-server, via the bundled
    send_to_codex_session.py helper (start, message, steer).
 
-Remote Control is not used (removed 2026-10-29; native messaging covers every
-target on ssh-reachable machines).
+Native messaging reaches targets on ssh-reachable machines.
 
 Usage:
     ask.py --whoami
@@ -160,7 +159,6 @@ def codex_helper_path():
 #      LLM in the loop. Own-parent posts are child-process-verified on Linux.
 #   2. HEADLESS RELAY (`claude -p` + SendMessage) — the public-API fallback
 #      when the socket can't be reached (sandboxes, containers).
-# Verified live 2026-08-28 (workstation, Claude Code 2.1.251).
 
 RELAY_MODEL = os.environ.get("ASK_RELAY_MODEL", "haiku")
 REOPEN_SECONDS = 60
@@ -1106,8 +1104,8 @@ def _main():
                    help="With --codex, approval-policy override")
     p.add_argument("--effort", choices=("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
                    help="With --codex, reasoning-effort override")
-    p.add_argument("--output", default=None, help="With --codex, write the final response here")
-    p.add_argument("--metadata", default=None, help="With --codex, write thread/turn ids as JSON here")
+    p.add_argument("--output", default=None, help="Write the agent's final response or worker output here")
+    p.add_argument("--metadata", default=None, help="Write the session or thread and turn ids, with status, as JSON here")
     p.add_argument("--outcome", help="Write versioned acceptance evidence as JSON; started is not acceptance")
     p.add_argument("--startup-timeout", type=float, default=0, help="Observe a background Claude start for readiness or early exit, in seconds")
     p.add_argument("--worker-receipt", help="Keep a background worker's typed completion receipt at this path")

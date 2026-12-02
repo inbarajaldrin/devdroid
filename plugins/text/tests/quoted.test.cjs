@@ -3,12 +3,12 @@ const assert = require('node:assert/strict');
 const { stripFrame, quoteText, quoteBody, quotedBlock, quotedStub } = require('../engine/lib/quoted.cjs');
 
 const target={agent:'claude',id:'00000000-aaaa-4bbb-8ccc-dddddddddddd'};
-const framed = '`Claude · example-agent`\n\nStatus image, redone: one run end to end.\n\n_'+target.id+'_';
+const framed = '`Claude · example-agent`\n\nFixture status message.\n\n_'+target.id+'_';
 const full = 'Line one of a long agent message.\n'.repeat(800).trim();
 const hit = { id: 'sent-fixture', kind: 'text', body:full,bodyComplete:true,text: '`Claude · example-session`\n\n' + full + '\n\n_00000000-aaaa-4bbb-8ccc-eeeeeeeeeeee_', ts: Date.parse('2026-10-24T18:31:00Z') };
 
 test('the routing frame is stripped from a quoted agent message', () => {
-  assert.equal(stripFrame(framed,target), 'Status image, redone: one run end to end.');
+  assert.equal(stripFrame(framed,target), 'Fixture status message.');
   assert.equal(stripFrame('*Do not deploy*\n\nUse staging.'), '*Do not deploy*\n\nUse staging.');
   assert.equal(stripFrame(framed,{...target,id:'different'}),framed);
   assert.equal(stripFrame('plain text from a person'), 'plain text from a person');
@@ -51,7 +51,7 @@ test('the complete quoted body can recover a capped saved record', () => {
 
 test('a complete saved body excludes the transport timing frame on a late quote', () => {
   const wire=framed+'\n\n_written Oct 25, 11:00 AM MST, sent Oct 25, 11:03 AM MST_';
-  assert.equal(quoteText({hit:{text:wire,sourceText:framed,target},quotedText:wire}),'Status image, redone: one run end to end.');
+  assert.equal(quoteText({hit:{text:wire,sourceText:framed,target},quotedText:wire}),'Fixture status message.');
 });
 
 test('another person’s full quote preserves lines that resemble routing frames', () => {
@@ -59,14 +59,14 @@ test('another person’s full quote preserves lines that resemble routing frames
   assert.ok(quotedBlock({quotedType:'conversation',quotedText:body}).includes('\n'+body+'\n[end of quoted message]'));
 });
 
-test('review: an incomplete capped record cannot suppress the quote even if inspect claims visibility',()=>{
+test('an incomplete capped record cannot suppress the quote even if inspect claims visibility',()=>{
   const prefix='body '.repeat(4000),hit={text:prefix};
   assert.equal(quoteBody({hit,quotedText:'short bubble'}).complete,false);
   const block=quotedBlock({hit,quotedText:'short bubble',inContext:true});
   assert.ok(block.includes(prefix));assert.match(block,/complete quoted message is unavailable/);
 });
 
-test('review: a verified reply frame recovers a capped body without stripping its content',()=>{
+test('a verified reply frame recovers a capped body without stripping its content',()=>{
   const body='*Do not deploy*\n\n'+'body '.repeat(5000),wire='`Claude · fixture`\n\n'+body+'\n\n_'+target.id+'_';
   const hit={target,text:wire.slice(0,20000)};
   assert.deepEqual(quoteBody({hit,quotedText:wire}),{text:body,complete:true});

@@ -29,7 +29,7 @@ test('an unacknowledged spawned home is held and never becomes a saved home',asy
   await assert.rejects(adapter.deliver({kind:'home',agent:'claude',host:'local.invalid',cwd:f.directory},'fixture',homes),{code:'ASK_ACCEPTANCE_UNKNOWN'});assert.deepEqual(homes,{});
 });
 
-test('mid-turn adapter: exact mid-turn flags replace queue and worker tool authority is exact',async t=>{
+test('Codex delivery uses exact mid-turn flags without queueing; worker response permissions name the exact command',async t=>{
  const f=answerFixture(t),{Ask}=require('../engine/lib/ask.cjs');let actual;
  const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async(_bin,args)=>{actual=args;fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted',code:'STEERED'}));return {stderr:''};}});
  await adapter.deliver({...f.target,agent:'codex'},'fixture',{}, {deliveryId:f.target.id});assert.ok(actual.includes('--mid-turn'));assert.ok(actual.includes('--exact'));assert.ok(!actual.includes('--queue'));

@@ -169,7 +169,7 @@ test('unreadable history includes the complete sent body after restart',async t=
   assert.ok(f.asks.at(-1)[1].includes(body));assert.doesNotMatch(f.asks.at(-1)[1],/before your context was compacted/);
 });
 
-test('review: header none preserves the exact body in both quote probe and fallback',async t=>{
+test('header none preserves the exact body in both quote probe and fallback',async t=>{
   const f=fixture(t,{answerMode:'answer'}),body='*Do not deploy*\n\nUse staging.';let probe;
   const sent=await f.engine.request({cmd:'send',chat:f.config.ownerChat,confirmed:true,target,header:'none',message:body});
   f.ask.inspect=async(_target,p)=>{if(p)probe=p;return {quoteInContext:null};};
@@ -179,13 +179,13 @@ test('review: header none preserves the exact body in both quote probe and fallb
   assert.equal(f.engine.state.sent[sent.id].body,body);
 });
 
-test('review: ordinary input does not inspect quote history',async t=>{
+test('ordinary input does not inspect quote history',async t=>{
   const f=fixture(t,{answerMode:'answer'});const probes=[];
   f.ask.inspect=async(_target,probe)=>{probes.push(probe);return {compactedAt:0};};
   await f.receive();assert.deepEqual(probes,[undefined]);
 });
 
-test('recheck: ordinary input restores full briefing and saved role after compaction',async t=>{
+test('ordinary input restores full briefing and saved role after compaction',async t=>{
   const role='Fixture role: verify staging before release.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let compactedAt=0;
   f.ask.inspect=async(_target,probe)=>{assert.equal(probe,undefined);return {compactedAt};};
   await f.receive();await f.receive();assert.ok(!f.asks.at(-1)[1].includes(role));assert.doesNotMatch(f.asks.at(-1)[1],/respond --stdin/);
@@ -193,7 +193,7 @@ test('recheck: ordinary input restores full briefing and saved role after compac
   const prompt=f.asks.at(-1)[1];assert.match(prompt,/never interpolate WhatsApp content/);assert.ok(prompt.includes(role));assert.match(prompt,/Feed JSON/);
 });
 
-test('recheck: unknown compaction restores the briefing on ordinary input',async t=>{
+test('unknown compaction restores the briefing on ordinary input',async t=>{
   const f=fixture(t,{answerMode:'answer'});f.ask.inspect=async()=>({compactedAt:null});
   await f.receive();await f.receive();assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
 });
