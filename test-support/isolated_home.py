@@ -6,6 +6,8 @@ from pathlib import Path
 import pwd
 import sys
 import tempfile
+import shutil
+import shlex
 
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 WORKSPACE = Path(__file__).resolve().parents[1]
@@ -25,13 +27,28 @@ if _scratch:
         os.environ[name] = str(directory)
     os.environ["DEVDROID_TEST_ROOT"] = str(HOME)
     os.environ["CAPTURE_WINDOW_SETTINGS"] = str(_homes["CAPTURE_WINDOW_HOME"] / "settings.json")
-    for name in ("ASK_SCRIPT", "SIGN_IN_SCRIPT", "TEXT_SCRIPT", "CLAUDE_PLUGIN_ROOT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID"):
+    for name in ("ASK_SCRIPT", "SIGN_IN_SCRIPT", "TEXT_SCRIPT", "CLAUDE_PLUGIN_ROOT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "DEVDROID_UPDATE_SOURCE", "DEVDROID_UPDATE_CHANNEL", "DEVDROID_UPDATE_REF", "DEVDROID_NO_UPDATE_CHECK"):
         os.environ.pop(name, None)
 _support = Path(__file__).resolve().parent
 os.environ["PYTHONPATH"] = str(_support) if _scratch else os.pathsep.join(filter(None, (str(_support), os.environ.get("PYTHONPATH"))))
 _preload = "--require=" + json.dumps(str(_support / "home.cjs"))
 if _preload not in os.environ.get("NODE_OPTIONS", ""):
     os.environ["NODE_OPTIONS"] = " ".join(filter(None, (os.environ.get("NODE_OPTIONS"), _preload)))
+
+if not os.environ.get("DEVDROID_TEST_BIN"):
+    node = shutil.which("node")
+    bin_dir = HOME / "fixture-bin"
+    bin_dir.mkdir(mode=0o700, exist_ok=True)
+    for name in ("claude", "codex", "gh", "systemctl", "launchctl", "ssh", "npm", "curl", "wget", "osascript", "open", "xdg-open"):
+        executable = bin_dir / name
+        executable.write_text(f'#!/bin/sh\necho "No fixture for {name}" >&2\nexit 99\n')
+        executable.chmod(0o700)
+    if node:
+        executable = bin_dir / "node"
+        executable.write_text('#!/bin/sh\nexec ' + shlex.quote(node) + ' "$@"\n')
+        executable.chmod(0o700)
+    os.environ["DEVDROID_TEST_BIN"] = str(bin_dir)
+    os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 # Imported Python packages are code inputs; their caches must stay out of the real home.
 sys.dont_write_bytecode = True
@@ -58,6 +75,10 @@ def _check(file, write=False):
 
 
 def _audit(event, args):
+    if event == "socket.connect" and isinstance(args[1], tuple) and args[1][0] not in ("localhost", "127.0.0.1", "::1"):
+        message = "External network is forbidden in tests: " + str(args[1][0])
+        _violations.append(message)
+        raise AssertionError(message)
     if event == "open":
         _check(args[0], bool(args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)))
     elif event in {"os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.utime", "os.truncate"}:

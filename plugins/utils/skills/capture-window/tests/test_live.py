@@ -108,6 +108,8 @@ def concurrent_steps(test, title, folder, env=None):
 class LiveMac(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if os.environ.get("DEVDROID_TEST_BIN"):
+            raise unittest.SkipTest("Native capture CLI is excluded from the offline suite")
         if platform.system() != "Darwin":
             raise unittest.SkipTest("Mac platform absent")
         cls.temp = tempfile.TemporaryDirectory(dir=TEMP_ROOT)
