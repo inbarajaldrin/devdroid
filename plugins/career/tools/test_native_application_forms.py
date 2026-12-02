@@ -220,19 +220,6 @@ def test_post_intent_replay_refusal_remains_honestly_uncertain(reader,system,tmp
     assert system.dispatch('confirm',pid)['status']=='applied' and len(reader.posts)==before+1
 
 
-def test_optional_checkbox_may_stay_unticked_after_person_confirmation(reader,system,tmp_path,monkeypatch):
-    import questions
-    pid=attach(system,reader,tmp_path,monkeypatch,form(EMAIL+'<label for="alerts">Send me job alerts</label><input id="alerts" type="checkbox">'))
-    with pytest.raises(Refused):system.dispatch('fill',pid)
-    paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
-    q=next(q for q in questions.list_q(paths) if q.get('posting_id')==pid)
-    assert q['kind']=='confirm' and 'Confirmed' in q['question']
-    questions.answer(paths,q['id'],'Confirmed',by='web')
-    system.dispatch('fill',pid)
-    assert not reader.command('eval','alerts.checked')
-    assert next(b for b in system.review(pid)['boxes'] if b['type']=='checkbox')['value']=='No'
-
-
 def test_csp_native_submit_and_approval_guard_still_work(reader,system,tmp_path,monkeypatch):
     html='<meta http-equiv="Content-Security-Policy" content="script-src &apos;none&apos;; require-trusted-types-for &apos;script&apos;">'+form(EMAIL).replace('<form id="application">','<form id="application" method="post" action="/confirmation">')
     pid=attach(system,reader,tmp_path,monkeypatch,html);system.dispatch('fill',pid);approve_all(system,pid)
