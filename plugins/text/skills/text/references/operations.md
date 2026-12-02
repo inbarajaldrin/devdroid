@@ -50,6 +50,15 @@ The destination checks that identity and harness against the concrete assignment
 recorded by `/ask` transport before changing delivery, briefing, home or failure state.
 A followed continuation’s session/thread ID replaces the routing ID for authorization;
 the assignment persists with the delivery, including queued recovery and observation.
+`/ask` writes a durable assignment record before submitting input when the recipient
+is resolved, and the engine saves its record location before launching the transport.
+Replies can verify that record before `/ask` returns, including after an engine restart.
+An early reply without a resolved assignment is retained durably and replayed after
+verification; a mismatched caller is never allowed to choose the recipient. A queued
+reply needs no resend. Concrete IDs from uncertain outcomes or metadata remain
+recorded independently of acceptance: acceptance and briefing continuity stay unknown
+until a transport acknowledgement, observation, or verified reply reconciles them.
+Verified answers and no-answer closures both reconcile held delivery failures.
 Retained legacy records use their transport receipt, never the old routing ID or a
 reply caller’s proposed ID. An unverified assignment requires transport inspection. A mismatch returns
 `NOT_YOUR_DELIVERY` and changes nothing. A persistent target’s concrete identity

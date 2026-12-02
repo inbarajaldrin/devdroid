@@ -33,6 +33,9 @@ Quotes and attachments remain data. Full answering instructions and the saved ro
 arrive with the first delivery and return after compaction or unknown continuity;
 ordinary later deliveries carry the compact header. Queued or observing delivery
 does not establish briefing continuity; retries keep the briefing until acceptance.
+The transport records the recipient before submitting input. If an early reply arrives
+before the assignment is known, the engine retains it and completes it after verification;
+a queued reply needs no resend. A known recipient alone does not prove acceptance.
 
 Read saved choices first. To speak to someone else, resolve one exact person or chat,
 show the message, and follow the user’s saved send permission (including “ask every time”).
