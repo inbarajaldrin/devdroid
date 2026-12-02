@@ -156,7 +156,7 @@ test('quoted context omits visible messages of any age and includes absent messa
   assert.equal(probes.at(-1).messageId,first.id);assert.equal(probes.at(-1).text,'first body');
   f.ask.inspect=async()=>({quoteInContext:false});
   await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai compacted'});assert.match(f.asks.at(-1)[1],/first body/);assert.match(f.asks.at(-1)[1],/report.pdf/);assert.doesNotMatch(f.asks.at(-1)[1],/_11111111/);
-  assert.match(f.asks[0][1],/\[reply-to handle: [0-9a-f-]+\]/);
+  assert.match(f.asks[0][1],/\[WhatsApp · .* · answer · reply [0-9a-f-]+\]/);
 });
 
 test('unreadable history includes the complete sent body after restart',async t=>{
@@ -188,29 +188,21 @@ test('review: ordinary input does not inspect quote history',async t=>{
 test('recheck: ordinary input restores full briefing and saved role after compaction',async t=>{
   const role='Fixture role: verify staging before release.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let compactedAt=0;
   f.ask.inspect=async(_target,probe)=>{assert.equal(probe,undefined);return {compactedAt};};
-  await f.receive();await f.receive();assert.ok(!f.asks.at(-1)[1].includes(role));assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+  await f.receive();await f.receive();assert.ok(!f.asks.at(-1)[1].includes(role));assert.doesNotMatch(f.asks.at(-1)[1],/respond --stdin/);
   compactedAt=Date.now()+1000;await f.receive();
   const prompt=f.asks.at(-1)[1];assert.match(prompt,/never interpolate WhatsApp content/);assert.ok(prompt.includes(role));assert.match(prompt,/Feed JSON/);
 });
 
-test('recheck: unknown compaction restores essential guidance on ordinary input',async t=>{
+test('recheck: unknown compaction restores the briefing on ordinary input',async t=>{
   const f=fixture(t,{answerMode:'answer'});f.ask.inspect=async()=>({compactedAt:null});
   await f.receive();await f.receive();assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
 });
 
-test('admission compaction cannot remove essential guidance from the next input',async t=>{
-  const role='Fixture saved role.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let admissions=0,wiped=false;
+test('continuity at inspection controls briefing despite compaction just before admission',async t=>{
+  const f=fixture(t,{answerMode:'answer'});let admissions=0;
   f.ask.inspect=async()=>({compactedAt:0});
   f.ask.deliver=async(_target,prompt)=>{
-    if(++admissions===2)wiped=true;
-    if(wiped){
-      assert.ok(prompt.includes('respond --stdin'));
-      assert.ok(prompt.includes(require('node:path').resolve(__dirname,'../scripts/text.cjs')));
-      assert.match(prompt,/Feed JSON.*"deliveryId".*"message"/);
-      assert.match(prompt,/Mode: answer/);
-      assert.doesNotMatch(prompt,/as before/);
-      assert.ok(!prompt.includes(role));
-    }
+    assert.equal(prompt.includes('respond --stdin'),admissions===0);admissions++;
     return {status:'delivered'};
   };
   await f.receive();await f.receive();assert.equal(admissions,2);
