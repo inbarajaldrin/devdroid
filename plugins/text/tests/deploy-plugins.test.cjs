@@ -56,7 +56,7 @@ test('remote commands are found on the login shell PATH that plain ssh lacks',t=
   fs.renameSync(path.join(bin,'claude'),path.join(login,'claude'));
   // No real claude may be reachable, or the test would pass by calling it: keep only folders outside the real home.
   const real=os.userInfo().homedir+path.sep;
-  f.env.PATH=[bin,...rest.filter(dir=>dir && dir!==process.env.DEVDROID_TEST_BIN && !(dir+path.sep).startsWith(real))].join(path.delimiter);
+  f.env.PATH=[bin,...rest.filter(dir=>dir && !(dir+path.sep).startsWith(real))].join(path.delimiter);
   fs.writeFileSync(path.join(f.home,'.bash_profile'),'export PATH="$HOME/login tools:$PATH"\n');
   const r=f.run();assert.equal(r.status,0,r.stdout+r.stderr);
   assert.ok(f.events().some(c=>c[0]==='claude'));

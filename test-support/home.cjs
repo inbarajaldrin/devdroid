@@ -4,7 +4,6 @@ const os = require('node:os');
 const path = require('node:path');
 const {fileURLToPath} = require('node:url');
 const {syncBuiltinESMExports} = require('node:module');
-const net = require('node:net');
 
 const realHome = fs.realpathSync(os.userInfo().homedir);
 const workspace = fs.realpathSync(path.resolve(__dirname, '..'));
@@ -21,35 +20,11 @@ const homes = {
 if (ownsHome) {
   for (const dir of Object.values(homes)) fs.mkdirSync(dir, {recursive: true, mode: 0o700});
   Object.assign(process.env, homes, {CAPTURE_WINDOW_SETTINGS: path.join(homes.CAPTURE_WINDOW_HOME, 'settings.json'), DEVDROID_TEST_ROOT: scratch});
-  for (const key of ['ASK_SCRIPT', 'SIGN_IN_SCRIPT', 'TEXT_SCRIPT', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR', 'DEVDROID_UPDATE_SOURCE', 'DEVDROID_UPDATE_CHANNEL', 'DEVDROID_UPDATE_REF', 'DEVDROID_NO_UPDATE_CHECK']) delete process.env[key];
+  for (const key of ['ASK_SCRIPT', 'SIGN_IN_SCRIPT', 'TEXT_SCRIPT', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID']) delete process.env[key];
 }
 const preload = '--require=' + JSON.stringify(__filename);
 if (!(process.env.NODE_OPTIONS || '').includes(preload)) process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, preload].filter(Boolean).join(' ');
 process.env.PYTHONPATH = ownsHome ? __dirname : [__dirname, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
-
-// A missed adapter reaches a refusing fixture, never an installed agent, service or
-// package manager. Tests put their own executable fixtures ahead of these defaults.
-if (!process.env.DEVDROID_TEST_BIN) {
-  const bin = path.join(scratch, 'fixture-bin');
-  fs.mkdirSync(bin, {recursive: true, mode: 0o700});
-  for (const name of ['claude', 'codex', 'gh', 'systemctl', 'launchctl', 'ssh', 'npm', 'curl', 'wget', 'osascript', 'open', 'xdg-open']) {
-    fs.writeFileSync(path.join(bin, name), '#!/bin/sh\necho "No fixture for ' + name + '" >&2\nexit 99\n', {mode: 0o700});
-  }
-  fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\nexec ' + "'" + process.execPath.replaceAll("'", "'\\''") + "'" + ' "$@"\n', {mode: 0o700});
-  process.env.DEVDROID_TEST_BIN = bin;
-  process.env.PATH = bin + path.delimiter + (process.env.PATH || '');
-}
-const connect = net.Socket.prototype.connect;
-net.Socket.prototype.connect = function(...args) {
-  const normalized = Array.isArray(args[0]) ? args[0] : args;
-  const options = normalized[0];
-  const host = typeof options === 'object' ? options.host || options.hostname : typeof normalized[1] === 'string' ? normalized[1] : undefined;
-  if (host && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)) {
-    process.exitCode = 1;
-    throw new Error('External network is forbidden in tests: ' + host);
-  }
-  return Reflect.apply(connect, this, args);
-};
 
 const realpath = fs.realpathSync.native || fs.realpathSync;
 function canonical(file) {

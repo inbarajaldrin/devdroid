@@ -14,7 +14,7 @@ test('native alert vendors match the canonical renderer byte for byte',()=>{
     assert.deepEqual(fs.readFileSync(path.resolve(__dirname,file)),canonical,'Run node scripts/vendor-mac-alert.mjs');
 });
 
-test('stdin forms keep native fields, Edit shortcuts, Done default and reply outcomes',{skip:process.env.DEVDROID_TEST_BIN?'Native AppleScript execution is excluded from the offline suite':process.platform!=='darwin'},t=>{
+test('stdin forms keep native fields, Edit shortcuts, Done default and reply outcomes',{skip:process.platform!=='darwin'},t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'usage-alert-form-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const renderer=fs.readFileSync(path.resolve(__dirname,'../scripts/usage-alert.applescript'),'utf8');
   const prefix=renderer.slice(0,renderer.indexOf("  theApp's activateIgnoringOtherApps:"));
