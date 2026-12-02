@@ -66,6 +66,22 @@ def approve_all(system,pid):
     system.dispatch('approve-submit',pid,by='web',fill_digest=system.review(pid)['fill_digest'])
 
 
+def test_authorized_preferences_public_username_and_referral_code_fill_natively(reader,system,tmp_path,monkeypatch):
+    from testing.workflow_fakes import profile_answer
+    answers={'Send me job updates':'Yes','Public username':'applicant','Referral code':'CAREERS'}
+    for label,value in answers.items():
+        profile_answer(system,label,value)
+    pid=attach(system,reader,tmp_path,monkeypatch,form(
+        '<label><input id="updates" type="checkbox">Send me job updates</label>'
+        '<label>Public username<input id="username"></label>'
+        '<label>Referral code<input id="referral"></label>'))
+    system.dispatch('fill',pid)
+    assert reader.command('eval',"[updates.checked,username.value,referral.value]")==[True,'applicant','CAREERS']
+    assert all(row['verified'] for row in system.fill(pid)['rows'])
+    system.browser.fill('Send me job updates','No','checkbox')
+    assert reader.command('eval','updates.checked') is False
+
+
 def test_preceding_heading_preserves_other_person_and_employer_meaning(reader,system,tmp_path,monkeypatch):
     import yaml
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile.update(name={'full_name':'Synthetic Applicant'},location={'city':'Synthetic City'});profile['contact']['phone']='5550100123'
@@ -202,19 +218,6 @@ def test_post_intent_replay_refusal_remains_honestly_uncertain(reader,system,tmp
     with pytest.raises(Refused):system.dispatch('submit',pid)
     assert len(reader.posts)==before+1
     assert system.dispatch('confirm',pid)['status']=='applied' and len(reader.posts)==before+1
-
-
-def test_optional_checkbox_may_stay_unticked_after_person_confirmation(reader,system,tmp_path,monkeypatch):
-    import questions
-    pid=attach(system,reader,tmp_path,monkeypatch,form(EMAIL+'<label for="alerts">Send me job alerts</label><input id="alerts" type="checkbox">'))
-    with pytest.raises(Refused):system.dispatch('fill',pid)
-    paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
-    q=next(q for q in questions.list_q(paths) if q.get('posting_id')==pid)
-    assert q['kind']=='confirm' and 'Confirmed' in q['question']
-    questions.answer(paths,q['id'],'Confirmed',by='web')
-    system.dispatch('fill',pid)
-    assert not reader.command('eval','alerts.checked')
-    assert next(b for b in system.review(pid)['boxes'] if b['type']=='checkbox')['value']=='No'
 
 
 def test_csp_native_submit_and_approval_guard_still_work(reader,system,tmp_path,monkeypatch):

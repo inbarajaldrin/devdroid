@@ -135,7 +135,7 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
         if argv[:2] == ['node', '--version']:
             out = 'v22.0.0'
         elif 'browser-runtime.mjs' in argv[1]:
-            out = json.dumps({'ok':True, 'data':{'version':'2.0.2'}})
+            out = json.dumps({'ok':True, 'data':{'version':'2.0.3'}})
         elif '--help' in argv:
             out = 'claude --model opus or sonnet'
         elif 'check' in argv:

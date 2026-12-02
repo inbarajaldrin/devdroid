@@ -53,13 +53,13 @@ def test_release_and_fresh_tab_do_not_clear_an_uncertain_next(system):
 
 LEGAL_CODE_LABELS=[
  'Confirmation code','Code from your email','Verification','Do you accept the terms?','Please acknowledge',
- 'I hereby certify','I authorize a background check','Initials','Sign here','Data processing','Terms & Conditions','Username',
+ 'I hereby certify','I authorize a background check','Initials','Sign here','Data processing','Terms & Conditions',
  'Enter the code sent to your phone','Enter verification token','Authentication code','Security code','Email code','SMS code',
  'One-time password','One time code','MFA code','2FA code','Two-factor code','Login code','Access code','Verification token',
  'I certify that the information above is true','By typing your name below you certify','Electronic signature','Digital signature',
  'Candidate declaration','Certification','Consent','Data privacy','Privacy notice','GDPR','I agree','I understand',
  'I consent to data processing','I accept these terms','Acknowledge this disclosure','Please sign below','Type your name to sign',
- 'Consent management experience','Signature project','Describe OTP experience','Agree to the terms','Accept terms','Confirm your acceptance','Password','Choose a username','Captcha','Authenticator code']
+ 'Consent management experience','Signature project','Describe OTP experience','Agree to the terms','Accept terms','Confirm your acceptance','Password','Captcha','Authenticator code']
 
 @pytest.mark.parametrize('label',LEGAL_CODE_LABELS)
 def test_legal_and_authentication_actions_stop_as_actions(label):

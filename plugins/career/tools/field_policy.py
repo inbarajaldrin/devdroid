@@ -18,9 +18,11 @@ def action_text(text, *, context=False, choice=False):
         return True
     if re.search(r'\b(?:create|register|sign up)\b.*\baccount\b', text):
         return True
-    if re.search(r'\b(?:user\s*name|security question|verification token|verification number|authentication token)\b', text):
+    if re.search(r'\b(?:security question|verification token|verification number|authentication token)\b', text):
         return True
-    if re.search(r'\bcode\b', text) and not re.search(r'\b(?:postal|zip|area|country|source|programming)\b', text) and text != 'pin code':
+    if re.search(r'\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign[- ]?in|\d+[- ]digit)\s+code\b', text):
+        return True
+    if re.search(r'\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b', text):
         return True
     if text in ('verification','authentication','pin','code'):
         return True
@@ -33,7 +35,11 @@ def action_text(text, *, context=False, choice=False):
 
 
 def personal_control(field):
-    if field.get('human_only') or field.get('type') in ('password','checkbox'):
+    if field.get('human_only') or field.get('type') == 'password':
+        return True
+    label = ' '.join(str(field.get(key, '')) for key in ('name','visible_name'))
+    context = ' '.join(str(field.get(key, '')) for key in ('section','context'))
+    if re.search(r'\b(?:user\s*name|code)\b', label, re.I) and re.search(r'\b(?:sign[- ]?in|log[- ]?in|authentication|verification)\b', context, re.I):
         return True
     options=field.get('options') or []
     choice=bool(field.get('required') and (options or re.match(r'^(?:do|are|will|would|have|can)\s+you\b', str(field.get('name','')), re.I)))

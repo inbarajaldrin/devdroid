@@ -90,11 +90,11 @@ def test_checker_verifies_both_role_models_and_the_enabled_group(system,monkeypa
     monkeypatch.setattr(doctor.shutil,'which',lambda executable:'/invented/'+executable)
     monkeypatch.setattr(models,'available',lambda agent,**kwargs:[{'model':'opus' if agent == 'claude' else 'synthetic-model'}])
     groups=[]
-    monkeypatch.setattr(integrations.Text,'check_group',lambda self,group:groups.append(group) or {})
+    monkeypatch.setattr(integrations.Text,'check_destination',lambda self,group:groups.append(group) or {})
     def inspect():
         return {row['check']:row for row in doctor.inspect(system.root,run=lambda *a,**k:SimpleNamespace(returncode=0,stdout='{}',stderr=''))['checks']}
     rows=inspect()
-    assert rows['drafter']['ok'] and rows['reviewer']['ok'] and rows['WhatsApp group']['ok']
+    assert rows['drafter']['ok'] and rows['reviewer']['ok'] and rows['WhatsApp destination']['ok']
     assert groups==['synthetic-career@g.us']
     settings['reviewer']['model']='unlisted';write_json(system.root/'settings.json',settings)
     assert not inspect()['reviewer']['ok']
