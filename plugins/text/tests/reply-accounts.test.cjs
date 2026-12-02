@@ -2,15 +2,16 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {promisify}=require('node:util'),{execFile}=require('node:child_process');
 const {Engine}=require('../engine/lib/engine.cjs'),{write}=require('../engine/lib/store.cjs');
-async function fixture(t){
+async function fixture(t,{distinct=false,agent='claude',mode='answer'}={}){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'reply-accounts-')),engines={},prompts=[],sends=[],servers=[];
   t.after(async()=>{await Promise.all(servers.map(s=>new Promise(r=>s.close(r))));fs.rmSync(root,{recursive:true,force:true});});
-  const target={kind:'live',agent:'claude',host:'box',id:'11111111-1111-4111-8111-111111111111'},chat='room@g.us';
+  const chat='room@g.us',targets={};
   for(const account of ['main','second']){
+    const target=targets[account]={kind:'live',agent,host:'box',id:distinct && account==='second'?'22222222-2222-4222-8222-222222222222':'11111111-1111-4111-8111-111111111111'};
     const dir=account==='main'?root:path.join(root,'accounts',account);
     const config={host:'box',homeHost:'box',account,ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',...(account==='main'?{othersAccount:'second'}:{})};
     write(path.join(dir,'config.json'),config);
-    write(path.join(dir,'rules.json'),{version:1,rules:[{chat,label:'Workshop',target,answerMode:'answer',triggers:{every:true}}]});
+    write(path.join(dir,'rules.json'),{version:1,rules:[{chat,label:'Workshop',target,answerMode:mode,triggers:{every:true}}]});
     const engine=engines[account]=new Engine({config,rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),
       ask:{inspect:async()=>({compactedAt:0}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered'};}},
       wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(c,text,opts)=>{sends.push({account,chat:c,text});return {key:{id:opts.id}};}}});
@@ -22,12 +23,14 @@ async function fixture(t){
   }
   let serial=0;
   const receive=account=>engines[account].receive({id:'m'+ ++serial,chat,senders:['owner@lid'],senderLabel:'Aldrin',text:'hello'});
-  const invoke=async(payload,{account,request=false}={})=>{
-    const env={...process.env,TEXT_HOME:root};delete env.TEXT_ACCOUNT;
+  const invoke=async(payload,{account,request=false,caller}={})=>{
+    const env={...process.env,TEXT_HOME:root};
+    for(const key of ['TEXT_ACCOUNT','TEXT_TARGET','CLAUDE_CODE_SESSION_ID','CODEX_THREAD_ID','CODEX_SESSION_ID'])delete env[key];
+    if(caller)env[caller.agent==='codex'?'CODEX_THREAD_ID':'CLAUDE_CODE_SESSION_ID']=caller.id;
     const child=promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),...(request?['request']:['respond','--stdin']),...(account?['--account',account]:[])],{env});
     child.child.stdin.end(JSON.stringify(payload));return JSON.parse((await child).stdout);
   };
-  return {root,engines,prompts,sends,receive,invoke};
+  return {root,engines,prompts,sends,receive,invoke,targets};
 }
 test('alternating accounts always identify their account in compact headers',async t=>{
   const f=await fixture(t);
@@ -69,4 +72,41 @@ test('cross-account routing preserves listen restrictions and refuses duplicate 
   assert.equal(f.sends.filter(s=>s.chat==='room@g.us').length,0);
   await f.engines.main.request({cmd:'respond-none',deliveryId,reason:'Context only, no answer.'});
   assert.equal((await f.engines.main.request({cmd:'respond-none',deliveryId,reason:'Context only, no answer.'})).code,'ALREADY_RESPONDED');
+});
+
+const snapshot=f=>Object.fromEntries(Object.entries(f.engines).map(([account,e])=>[account,{state:JSON.stringify(e.state),disk:fs.readFileSync(e.stateFile,'utf8')} ]));
+const notYours=error=>JSON.parse(error.stdout || error.stderr || '{}').code==='NOT_YOUR_DELIVERY';
+for(const agent of ['claude','codex'])for(const mode of ['answer','listen'])for(const cmd of ['respond','respond-none'])
+test(`${agent} cannot ${cmd} another agent’s ${mode} delivery through either account`,async t=>{
+  const f=await fixture(t,{distinct:true,agent,mode});
+  for(const victim of ['main','second']){
+    const {deliveryId}=await f.receive(victim),other=victim==='main'?'second':'main',before=snapshot(f),sent=f.sends.length;
+    for(const account of ['main','second']){
+      const payload=cmd==='respond'?{deliveryId,message:'Not my assignment.'}:{cmd,deliveryId,reason:'Not my assignment.'};
+      await assert.rejects(f.invoke(payload,{account,request:cmd==='respond-none',caller:f.targets[other]}),notYours);
+      assert.deepEqual(snapshot(f),before);assert.equal(f.sends.length,sent);
+    }
+  }
+});
+test('JSON replies use harness identity even when their receipt claims the assigned agent',async t=>{
+  const f=await fixture(t,{distinct:true}),{deliveryId}=await f.receive('second'),before=snapshot(f);
+  for(const cmd of ['respond','respond-none']){
+    await assert.rejects(f.invoke({cmd,deliveryId,message:'Forged receipt.',reason:'Forged receipt.',receipt:{sessionId:f.targets.second.id}},
+      {request:true,caller:f.targets.main}),notYours);
+    assert.deepEqual(snapshot(f),before);
+  }
+});
+for(const agent of ['claude','codex'])test(`${agent} can answer and close only its own deliveries across accounts`,async t=>{
+  const f=await fixture(t,{distinct:true,agent});
+  for(const account of ['main','second']){
+    const wrongAccount=account==='main'?'second':'main',caller=f.targets[account],first=await f.receive(account),second=await f.receive(account);
+    assert.equal((await f.invoke({deliveryId:first.deliveryId,message:'My answer.'},{account:wrongAccount,caller})).ok,true);
+    assert.equal((await f.invoke({cmd:'respond-none',deliveryId:second.deliveryId,reason:'My delivery needs no answer.'},{request:true,account:wrongAccount,caller})).closed,second.deliveryId);
+  }
+  assert.deepEqual(f.sends.map(s=>s.account),['main','second']);
+});
+test('a same-id receipt from the other harness is refused without changing the assigned delivery',async t=>{
+  const f=await fixture(t),{deliveryId}=await f.receive('main'),before=snapshot(f);
+  await assert.rejects(f.invoke({deliveryId,message:'Different harness.'},{caller:{agent:'codex',id:f.targets.main.id}}),notYours);
+  assert.deepEqual(snapshot(f),before);
 });
