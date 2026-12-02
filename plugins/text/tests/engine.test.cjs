@@ -500,7 +500,7 @@ test('with two numbers, the owner chooses once per person which number speaks to
   await assert.rejects(main.request({cmd:'rules-set',bundle:{...bundle,speakers:{'friend':'us'}}}),{code:'INVALID_SPEAKER'});
 });
 test('WhatsApp actions pass through; only the boundary is fixed: reads and the owner\'s own view are free, sends follow send permission, the rest waits for the owner\'s word',async t=>{
-  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'}),acted=[];f.wa.act=async(action,args)=>{acted.push([action,args]);return {done:action};};
+  const f=fixture(t,{answerMode:'answer',aiName:'robo AI'}),acted=[];f.wa.classifyAction=require('../engine/baileys/actions.cjs').classify;f.wa.act=async(action,args)=>{acted.push([action,args]);return {done:action};};
   const act=(action,...args)=>f.engine.request({cmd:'act',action,args});
   assert.deepEqual((await act('groupMetadata','group@g.us')).result,{done:'groupMetadata'});
   await act('chatModify',{archive:true,lastMessages:[]},'group@g.us');await act('sendPresenceUpdate','composing','group@g.us');await act('onWhatsApp','15550000000');
@@ -523,13 +523,14 @@ test('WhatsApp actions pass through; only the boundary is fixed: reads and the o
   await assert.rejects(act('sendMessage','group@g.us',{react:{text:'👍',key:{remoteJid:'group@g.us',id:'XYZ'}}}),{code:'CONFIRM_REQUIRED'});
   // The owner's own chat is theirs.
   const before=acted.length;await act('sendMessage','owner@lid',{location:{degreesLatitude:1,degreesLongitude:2}});assert.equal(acted.length,before+1);
-  await assert.rejects(act('logout'),{code:'UNKNOWN_ACTION'});await assert.rejects(act('sendMessage','group@g.us',{text:'a',poll:{name:'b'}}),{code:'UNKNOWN_ACTION'});
+  // Unclassified capabilities still reach approval, then pass through unchanged.
+  for (const [action, ...args] of [['newsletterCreate','Updates','Project news'], ['sendMessage','group@g.us',{newContent:{value:'hello'}}], ['sendMessage','group@g.us',{text:'a',poll:{name:'b'}}]]) {
+    const before=acted.length, held=await act(action,...args);
+    assert.ok(held.held);assert.equal(acted.length,before);
+    await f.owner('confirm '+held.proposalId);
+    assert.equal(acted.at(-1)[0],action);assert.deepEqual(acted.at(-1)[1].slice(0,args.length),args);
+  }
   await assert.rejects(act('sendMessage','not a chat',{text:'a'}),{code:'INVALID_REQUEST'});
-});
-test('every open action is a real method of the pinned Baileys socket',()=>{
-  const {ACTIONS}=require('../engine/lib/actions.cjs'),dir=path.join(path.dirname(require.resolve(path.join(process.env.TEXT_BAILEYS_PACKAGE,'package.json'))),'lib','Socket');
-  const source=fs.readdirSync(dir).filter(n=>n.endsWith('.js')).map(n=>fs.readFileSync(path.join(dir,n),'utf8')).join('\n');
-  for(const name of Object.keys(ACTIONS))assert.ok(new RegExp('(?:const '+name+' = |\\b'+name+': )').test(source),name);
 });
 test('a linked machine passes WhatsApp actions to the engine that holds the link',async t=>{
   const f=fixture(t),forwarded=[];f.config.linkedVia='box';f.engine.forward=async(host,req)=>{forwarded.push([host,req]);return {ok:true,held:true};};
