@@ -6,6 +6,28 @@ const {EventEmitter}=require('node:events');
 
 const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
 
+test('inspection logs a non-timeout failure once and keeps the unknown fallback',async()=>{
+  const logs=[],error=Object.assign(new Error('exit 2'),{stderr:'ask.py: error: unrecognized arguments: --inspect --exact'});
+  const ask=new Ask({directory:'/fixture',script:'/fixture/ask.py',log:entry=>logs.push(entry),execute:async()=>{throw error;}});
+  for(let i=0;i<2;i++)assert.deepEqual(await ask.inspect({agent:'claude',id:'fixture'}),{compactedAt:null});
+  assert.equal(logs.length,1);assert.equal(logs[0].code,'ASK_INSPECTION_FAILED');assert.match(logs[0].error,/unrecognized arguments/);
+});
+
+test('inspection timeout stays quiet',async()=>{
+  const logs=[];
+  const ask=new Ask({directory:'/fixture',script:'/fixture/ask.py',log:entry=>logs.push(entry),execute:async()=>{throw Object.assign(new Error('deadline'),{code:'ETIMEDOUT'});}});
+  assert.equal((await ask.inspect({agent:'claude',id:'fixture'})).compactedAt,null);assert.deepEqual(logs,[]);
+});
+
+test('the process launcher preserves the outdated inspector diagnostic',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'inspection-outdated-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const script=path.join(directory,'old ask.py'),logs=[];
+  fs.writeFileSync(script,'import argparse\np=argparse.ArgumentParser()\np.parse_args()\n');
+  const ask=new Ask({directory,script,log:entry=>logs.push(entry)});
+  assert.equal((await ask.inspect({agent:'claude',id:'fixture'})).compactedAt,null);
+  assert.equal(logs.length,1);assert.match(logs[0].error,/unrecognized arguments: --inspect/);
+});
+
 async function waitUntil(check,message){
   const until=performance.now()+10000;
   while(!check()){

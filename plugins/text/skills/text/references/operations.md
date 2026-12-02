@@ -481,6 +481,13 @@ staging are preserved. `INSTALL_BUSY` means another installation owns the lock;
 retry when it finishes. Inspect an interrupted installation before removing a
 leftover lock. Account ambiguity is rechecked under that lock before publication.
 
+Doctor probes the resolved `/ask` with `--help` for the inspection flags used by
+the engine. `ASK_OUTDATED` means: deploy the plugins to this machine. Deploying
+also restarts the engine after plugin updates, since a running engine retains its
+resolved `/ask` path. An inspection failure other than a timeout logs
+`ASK_INSPECTION_FAILED` once per engine process; unknown history still includes
+the full quote and answering instructions.
+
 On a linked machine, main's doctor compares every installed account's rules with
 that same account at `homeHost`; an account-specific doctor checks that account.
 `RULES_MISMATCH` names the account and local file. Back up that file, read the home's

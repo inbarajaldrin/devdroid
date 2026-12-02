@@ -8,6 +8,20 @@ const { install, doctor, pairRemote,installRemote,discover } = require('../scrip
 const { write } = require('../engine/lib/store.cjs');
 const config = { host: 'test', homeHost: 'test', ownerChat: 'owner@lid', owners: ['owner@lid'], aiPrefix: 'AI: ' };
 
+for(const missing of ['--inspect','--exact','--context-file','--compaction-only'])test(`doctor reports the resolved ask missing ${missing}`,async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-doctor-inspect-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const dependency=path.join(directory,'old ask.py');
+  fs.writeFileSync(dependency,'# Dependency flags can live in imported modules; probe the actual entrance.');
+  write(path.join(directory,'config.json'),{...config,askScript:dependency});write(path.join(directory,'rules.json'),{version:1,rules:[]});
+  let probed=false;
+  const execute=async(bin,args,options)=>{
+    if(bin==='python3') {assert.deepEqual(args,[dependency,'--help']);assert.ok(options.timeout<=5000);probed=true;return {stdout:['--inspect','--exact','--context-file','--compaction-only'].filter(f=>f!==missing).join(' ')};}
+    return {stdout:''};
+  };
+  const report=await doctor({directory,execute,env:{...process.env,HOME:directory,ASK_SCRIPT:dependency},call:async()=>({ok:true})});
+  assert.ok(probed);const issue=report.issues.find(i=>i.code==='ASK_OUTDATED');assert.ok(issue);assert.match(issue.error,new RegExp(missing));assert.equal(issue.fix,'deploy the plugins to this machine');
+});
+
 for(const account of ['main','second'])test(`${account} install preserves main config choices changed while staging`,async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-install-reread-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
@@ -221,7 +235,7 @@ test('install refuses a missing ask dependency before installing or writing runt
 test('doctor never sends; reports absent round trip instead of claiming success', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'text-doctor-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));
-  const execute=async(cmd,args)=>{if(cmd==='launchctl')return {stdout:'state = running'};if(cmd==='systemctl')return {stdout:'ActiveState=active\nSubState=running\n'};return {};};
+  const execute=async(cmd,args)=>{if(cmd==='python3' && args.at(-1)==='--help')return {stdout:'--inspect --exact --context-file --compaction-only'};if(cmd==='launchctl')return {stdout:'state = running'};if(cmd==='systemctl')return {stdout:'ActiveState=active\nSubState=running\n'};return {};};
   await install({directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute});
   for(const name of ['baileys','pino','qrcode-terminal','sharp','link-preview-js']){const folder=path.join(directory,'runtime/engine/baileys/node_modules',name);fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'index.js'),'module.exports={};');}
   require('./receiver-fixture.cjs').seedReceiver(path.join(directory,'runtime/engine/baileys/node_modules/baileys'));
