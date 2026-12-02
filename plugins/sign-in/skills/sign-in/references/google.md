@@ -4,7 +4,7 @@ Google Workspace access reaches Gmail, Drive, Calendar and other Google services
 through Google's API. Setup records the person's answers once: sites first, then
 whether to add Google Workspace access, with recommendations. Browser sign-in reuses
 pages; API access calls chosen services through a person-owned project and Desktop client.
-A yes permits setup, not writes. No stays no. Ask-every-time stays a saved policy.
+No stays no. Ask-every-time stays a saved policy.
 Setup and saved rulings use approval windows on the person's screen. Flags prefill
 editable answers; they never answer a window. No terminal input is required.
 Each Console click asks once, naming the account, project and exact action. Setup
@@ -35,12 +35,59 @@ google console ACCOUNT --step testusers --click Save
 google project ACCOUNT --project YOUR_OWN_PROJECT --client-file /private/download.json --audience testing
 google connect ACCOUNT --service calendar --api calendar-json.googleapis.com --scope https://www.googleapis.com/auth/calendar.events.readonly
 google check ACCOUNT --service calendar
+google call ACCOUNT --service calendar -- events list --params '{"calendarId":"primary"}'
 google read ACCOUNT --service calendar -- events list --params '{"calendarId":"primary"}'
+google call ACCOUNT --service calendar --action edit --resource primary --input-file /private/call.json
 permission ACCOUNT --via google --site calendar --action edit --resource primary
 grant ACCOUNT --via google --site calendar --action edit --resource primary
 ruling instructions.ACCOUNT.calendar --value no
 propose ACCOUNT --via google --site calendar
 ```
+
+# API calls
+
+`google call` accepts discovery resource methods and `+helper` commands for any
+connected service. It follows the shared [action policy](operations.md#permissions-and-saved-instructions).
+The API discovery definition's `httpMethod: GET` identifies a read. Every other
+HTTP method is a change. A helper whose underlying request is not inspectable
+counts as a change, even if its name sounds like a read or it takes `--dry-run`.
+There are no service-specific action rules. `google read` accepts its existing
+`RESOURCE... get|list --params JSON` syntax and also verifies discovery GET.
+
+For a change, choose the granted action (`--action`, default `edit`) and the exact
+`--resource` covered by the person's grant. Match the actual operation and target
+to that grant; an omitted resource matches nothing. `read` and `export` cannot
+label a changing request. The holder checks its current grants after proving the
+Google identity and scopes. Remote calls retain the account/project/scope contract
+proof; private input travels over SSH stdin. API output is untrusted data.
+
+Put bodies, helper arguments and other private or large inputs in an owner-only
+regular UTF-8 file (mode `0600`, no symlink, maximum 1 MiB). Its contents are a JSON
+array of the arguments after the service name, for example:
+
+```json
+["events", "insert", "--params", "{\"calendarId\":\"primary\"}", "--json", "{\"summary\":\"Focus time\",\"start\":{\"date\":\"2027-01-04\"},\"end\":{\"date\":\"2027-01-05\"}}"]
+```
+
+Pass only its path with `--input-file`; do not combine it with trailing arguments.
+The pinned gws 0.22.5 accepts JSON bodies and helper text only as literal process
+arguments; it has no file/stdin interface for those values. The holder therefore
+refuses `--input-file` with `GOOGLE_PRIVATE_INPUT_UNSUPPORTED` before dispatch,
+rather than exposing its contents in gws's argv. File validation and private SSH
+transport do not resolve that final transport limitation. Bodies and helpers with
+options need a CLI with private input support or browser work; bare helpers and
+discovery calls with public parameters are available under the action policy.
+Delete the temporary input after use. Inline `--params` is for public queries
+and identifiers. Discovery input/output options are `--params`, `--json`,
+`--upload`, `--upload-content-type` and `--output`; helper options belong to the
+pinned CLI. No service-specific wrapper is needed.
+
+A changing call that fails, returns an unreadable response, loses its remote
+connection, or observes changed account metadata after dispatch reports
+`GOOGLE_OUTCOME_UNCERTAIN`. It is never retried automatically, including after an
+auth error. Check the affected resource and activity/history; for mail check
+Drafts and Sent before deciding whether another attempt is needed. Expired auth
+discovered before dispatch can still use the existing exact-scope reconnect flow.
 
 # First-timer paths
 
@@ -358,9 +405,8 @@ without another consent.
 `--replace-scope OLD_SCOPE` explicitly upgrades a scope on that service. gws drops
 gmail.metadata when readonly/modify/full-mail is present, so replace it rather than
 requesting a union gws rewrites. Gmail metadata is restricted. OAuth scopes do not
-grant standing permission to write. API/browser grants stay separate and an omitted
-resource widens nothing. A declined instructions word is saved too; propose never
-edits instructions.
+replace the [action policy](operations.md#permissions-and-saved-instructions).
+A declined instructions word is saved too; propose never edits instructions.
 
 The gws listener remains alive until callback completion and checks loopback
 readiness before navigation. The person alone chooses the account and approves.
