@@ -8,6 +8,7 @@ import {promisify} from 'node:util';
 import {addSite,load,validate} from '../lib/accounts.mjs';
 import {expression} from '../browser/identity.mjs';
 import {check,drive,enroll,judge,recordIdentity,readCommand,signInFile,window as signInWindow,keepSignIn,handoffOwner} from '../lib/sign-in.mjs';
+import {main} from '../scripts/sign-in.mjs';
 import {ROOT,atomicJSON,read,protectSession} from '../lib/core.mjs';
 import {config,fakeCLI} from './support.mjs';
 
@@ -24,7 +25,7 @@ function page(i=generic({marker}),options={}){
     location:{href:url.href,origin:url.origin,hostname:url.hostname,pathname:url.pathname},
     document:{title:options.title||'Music library',readyState:options.readyState||'complete',body:{innerText:options.text||'Your library'},
       querySelector:()=>options.input?{}:null,
-      querySelectorAll:selector=>selector.startsWith('input[')?options.input?[element('',{}, {tag:'INPUT',hidden:options.hiddenInput})]:[]:selector.startsWith('body ')?options.textNodes||[]:controls},
+      querySelectorAll:selector=>selector.startsWith('input')?options.inputs||(options.input?[element('',{type:'password'}, {tag:'INPUT',hidden:options.hiddenInput})]:[]):selector.startsWith('body ')?options.textNodes||[]:controls},
     getComputedStyle:el=>el.style,
   });
 }
@@ -42,7 +43,7 @@ async function fixture(t){
         const url=new URL(pages.get(session)||origin+'/');
         return vm.runInNewContext(args.at(-1),{location:{href:url.href,origin:url.origin,hostname:url.hostname,pathname:url.pathname},
           document:{title:'Music library',readyState:'complete',body:{innerText:'Your library'},querySelector:()=>null,
-            querySelectorAll:selector=>selector.startsWith('input[')?[]:[element('',{'aria-label':marker},{avatar:true})]},getComputedStyle:el=>el.style});
+            querySelectorAll:selector=>selector.startsWith('input')?[]:[element('',{'aria-label':marker},{avatar:true})]},getComputedStyle:el=>el.style});
       }
       if(op==='extract')return 'Top artists: The Example Trio. Recently played: Invented Song.';
       if(op==='state')return {title:'Music library'};
@@ -83,10 +84,10 @@ test('generic classifier refuses signed-out pages, redirects, challenges and pri
     [{url:'https://other.example.invalid/'},'signed-out'],
     // A sign-in address with the page's own signs is signed out; the address alone is not (settings live under /auth too).
     [{url:origin+'/login',controls:[element('Sign in')]},'signed-out'],
-    [{title:'Log in to Music'},'signed-out'],[{input:true},'signed-out'],
+    [{title:'Log in to Music'},'signed-out'],[{input:true},'blocked'],
     [{text:'You have been signed out'},'signed-out'],[{text:'Your session has expired'},'signed-out'],
     [{controls:[element('Log in')]},'signed-out'],[{controls:[element('Sign up')]},'signed-out'],
-    [{title:'Verify you are human'},'blocked'],[{text:'Please enter your verification code'},'blocked'],
+    [{title:'Verify you are human'},'blocked'],[{inputs:[element('',{'aria-label':'Verification code'},{tag:'INPUT'})]},'blocked'],
     [{url:origin+'/challenge'},'blocked'],
     // No site is named: a page on another origin is simply 'left the site', whatever the site.
     [{url:'https://other.example/auth/clients'},'signed-out'],
@@ -94,6 +95,13 @@ test('generic classifier refuses signed-out pages, redirects, challenges and pri
   for(const [options,state]of cases){const result=page(generic({marker}),options);assert.equal(result.state,state,JSON.stringify(options));assert.deepEqual(Object.keys(result.identity),[]);assert.equal(result.page,undefined);}
   assert.equal(page(generic({marker}),{controls:[element('Log in',{}, {hidden:true}),element(marker)]}).state,'ready');
   assert.equal(page(generic({marker}),{input:true,hiddenInput:true}).state,'ready');
+});
+test('authentication mentions in content stay readable while visible challenges block even with sign-out controls',()=>{
+  const mentions='A message about a verification code, access denied, two-factor authentication and security checks';
+  assert.equal(page(generic({marker}),{title:'How to fix access denied',text:mentions,url:origin+'/docs/verify'}).state,'ready');
+  const inputs=[element('',{autocomplete:'one-time-code'},{tag:'INPUT'})];
+  assert.equal(page(generic({marker}),{inputs,controls:[element('Sign out'),element(marker)]}).state,'blocked');
+  assert.equal(page(generic({marker}),{inputs:[element('',{autocomplete:'one-time-code'},{tag:'INPUT',hidden:true})],text:mentions}).state,'ready');
 });
 test('generic judgment requires a completed sign-in and the exact recorded marker, with lower-assurance errors',()=>{
   assert.throws(()=>judge(generic(),page(generic())),e=>e.code==='IDENTITY_ENROLLMENT_REQUIRED'&&e.detail.assurance==='generic-lower');
@@ -244,6 +252,26 @@ test('a change needs the grant for that part of the site; a script without one r
   reply={result:null,error:null,blocked:['a password or code field']};
   await assert.rejects(go(['fill','#password','x']),e=>e.code==='PERSON_ONLY'&&/password or code/.test(e.message));
   const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
+});
+test('ask executes only its approved operation without a standing grant and rejects page drift',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};
+  const saved=load(f.file);saved.accounts.work=f.a;atomicJSON(f.file,saved);
+  const before=(await import('node:fs')).readFileSync(f.file,'utf8');let url=origin+'/submit/1',clicks=0,answer='allow',drift=false;
+  const deps={root:f.dir,check:async()=>({contextId:'verified-context'}),care:async()=>null,execute:async(a,args)=>{
+    if(args.at(-1)==='url')return url;
+    if(args.includes('eval')){const js=String(args.at(-1));if(js.startsWith('JSON'))return '[]';if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{marker},page:{title:'Submit',candidates:[marker]}};}
+    if(args.includes('click'))clicks++;return {};
+  }};
+  const argv=['--accounts',f.file,'ask','work','--site','music','--why','Submit this form once','--','browser','--session','form','click','#submit'];
+  const run=()=>main(argv,{drive:deps,withBridge:async(file,name,a,purpose,work)=>work(),approve:async(title,message)=>{
+    assert.match(message,/Submit this form once/);assert.ok(message.includes('music'));assert.ok(message.includes('#submit'));
+    if(drift)url=origin+'/submit/other';return answer;
+  }});
+  const result=await run();assert.equal(result.allowed,true);assert.equal(result.saved,false);assert.equal(result.result.data.mode,'fill');assert.equal(clicks,1);
+  assert.equal((await import('node:fs')).readFileSync(f.file,'utf8'),before);
+  await assert.rejects(drive(f.file,'work',f.a,'music',argv.slice(argv.indexOf('--')+1),deps),{code:'GRANT_REQUIRED'});assert.equal(clicks,1);
+  answer='no';await assert.rejects(run(),{code:'APPROVAL_DECLINED'});assert.equal(clicks,1);
+  answer='allow';drift=true;await assert.rejects(run(),{code:'PAGE_LOCATION_CHANGED'});assert.equal(clicks,1);
 });
 test('eval runs under the page guards and is logged; network capture and every result are shown without login tokens; a dialog is answered without touching the held page',async t=>{
   const f=await fixture(t),dir=f.dir;f.a.sites.music.identity.expected={marker};const calls=[];let dialogOpen=false;const answers=[];

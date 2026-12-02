@@ -88,6 +88,10 @@ test('with a grant, the page lets every action through except password and code 
   await b.run(`document.getElementById('pw').value='secret'`); assert.equal(await b.run(`document.getElementById('pw').value`), '');
   await b.run(`document.getElementById('pw').focus()`); await b.send('Input.insertText', { text: 'typed' });
   assert.equal(await b.run(`document.getElementById('pw').value`), '', 'typing into a password field is cleared');
+  await b.run(`const code=document.createElement('input');code.id='verify';code.setAttribute('aria-label','Verification code');document.body.appendChild(code)`);
+  await b.run(arm('fill'));
+  await b.run(`document.getElementById('verify').value='123456'`);
+  assert.equal(await b.run(`document.getElementById('verify').value`),'');
   const blocked = JSON.parse(await b.run(report));
   assert.ok(blocked.length && blocked.every(x => x.includes('password or code')), blocked.join(' | '));
 });

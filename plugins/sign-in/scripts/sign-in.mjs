@@ -25,7 +25,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
   run LOGIN [--site SITE] [--session TASK] -- SITE COMMAND args ...
-  site-skill LOGIN [--site SITE] (offer your own thin skill in an approval window; a saved no stays quiet)
+  site-skill LOGIN [--site SITE] [--harness claude|codex] (offer your own thin skill in an approval window; a saved no stays quiet)
   download LOGIN --session TASK --click TARGET --to PATH|HOST:PATH [--pick FROM=TO,...] [--set KEY=VALUE,...]
   download LOGIN --adapter SITE [--click TARGET] --to PATH|HOST:PATH
     (a file the page offers goes straight to an owner-only file (600), never through the agent; only field names come back)
@@ -35,7 +35,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   cookies LOGIN --to PATH|HOST:PATH [--site SITE] (the login's site cookies as a Netscape file only the owner can read, for a tool such as yt-dlp; allowed once per login and place in a window)
   carry LOGIN [--to SSH_ALIAS] (bring a Chrome for Testing login's sign-in into Google Chrome; with --to, copy it to another of the owner's machines: asked in an approval window unless the owner runs it)
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
-  ask LOGIN --why TEXT (before anything final, paid, legal or hard to undo: one Allow in a window on the person's screen, never saved)
+  ask LOGIN [--site SITE] --why TEXT [-- browser --session TASK COMMAND ...] (one Allow; an attached changing command runs once, never saved)
   enroll LOGIN [--site SITE] (re-record observable identity, no questions)
   propose ACCOUNT [--site SITE] [--via ROUTE]
   permission ACCOUNT --site SITE --action ACTION [--resource EXACT_RESOURCE] [--via ROUTE]
@@ -55,13 +55,13 @@ export function parse(argv){
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
-    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
+    'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
+    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     'runtime-stop':[0,[]],'runtime-start':[0,[]],
   };
   const definition=definitions[cmd]||siteCLI.definition(cmd,args);insist(definition,'USAGE',HELP);const [count,allowed]=definition,values=[],options={};let rest=[];
-  while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run'].includes(cmd)||siteCLI.takesRest(cmd),'USAGE','This command does not take trailing arguments');rest=args.splice(0);break;}
+  while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run','ask'].includes(cmd)||siteCLI.takesRest(cmd),'USAGE','This command does not take trailing arguments');rest=args.splice(0);break;}
     if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
@@ -109,7 +109,7 @@ async function dispatch(argv,dependencies={}){
   if(cmd==='overview')return (await import('../browser/ext-bridge.mjs')).command(file,'state');
   if(cmd==='bridge-up-all'){const result=[];for(const [login,a]of Object.entries(data.accounts))if(local(a.machine))result.push(await main(['--accounts',file,'bridge',login]));return result;}
   const a=accountAt(data,name);insist(!onHolder||(local(a.machine)&&machineId()===onHolder),'WRONG_MACHINE','Delegated command reached the wrong stable machine; correct SSH routing');
-  if(cmd==='site-skill')return (await import('../lib/site-skills.mjs')).makeSiteSkill(file,name,a,o.site,dependencies.siteSkill);
+  if(cmd==='site-skill')return (await import('../lib/site-skills.mjs')).makeSiteSkill(file,name,a,o.site,{...dependencies.siteSkill,...(o.harness?{harness:o.harness}:{})});
   if(siteCLI.handles(cmd))return siteCLI.dispatch({cmd,file,name,route,options:o,rest,data,a},human);
   if(cmd==='cookies'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['cookies',name,...(o.site?['--site',o.site]:[]),'--to',o.to]);return (await import('../lib/export-cookies.mjs')).exportCookies(file,name,a,o);}
   if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
@@ -150,6 +150,18 @@ async function dispatch(argv,dependencies={}){
     // One question, one answer, nothing saved: the next final step asks again.
     insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Ask on the machine that holds this sign-in, or ask the person in chat');
     const {approveOnScreen,askMessage}=await import('../lib/approval.mjs');
+    if(rest.length){
+      const [site,s]=siteAt(a,o.site),command=readCommand(rest,s);
+      const approve=async operation=>{
+        const message=askMessage({name,why:o.why})+`\n\nSite: ${operation.site}\nPage: ${operation.url}\nCommand: ${JSON.stringify(operation.command)}${operation.script!==undefined?'\nScript:\n'+operation.script:''}`;
+        const answer=await (dependencies.approve||approveOnScreen)('Sign-in: approve one operation',message);
+        insist(answer==='allow',answer==='no'?'APPROVAL_DECLINED':'APPROVAL_UNANSWERED','This operation was not approved; nothing was changed');
+        return true;
+      };
+      if(!command.change)await approve({site,url:s.identity?.url||s.signInUrl,command:command.slice(5)});
+      const result=await drive(file,name,a,o.site,rest,{...dependencies.drive,...(command.change?{approve}:{})});
+      return {account:name,allowed:true,saved:false,result};
+    }
     const answer=await approveOnScreen('Sign-in: your agent asks first',askMessage({name,why:o.why}));
     return {account:name,allowed:answer==='allow',answer:answer==='allow'?'allowed':answer==='no'?'declined':'unanswered',saved:false};
   }
@@ -167,7 +179,7 @@ async function dispatch(argv,dependencies={}){
 export async function main(argv,dependencies={}){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv,dependencies);
   const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
-  const managed=['check','observe','open','window','finish','enroll','drive','run','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||siteCLI.managed(cmd,route);
+  const managed=cmd==='ask'&&rest.length||['check','observe','open','window','finish','enroll','drive','run','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||siteCLI.managed(cmd,route);
   if(!managed)return dispatch(argv,dependencies);
   if(cmd==='open'||cmd==='window')notificationRequest(process.env,o.notify);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
@@ -183,7 +195,7 @@ export async function main(argv,dependencies={}){
     insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before running an adapter');
     adapters.commandFor(await adapters.discover(),rest,s.identity.url);
   }
-  if(cmd==='drive'){
+  if(cmd==='drive'||cmd==='ask'&&rest.length){
     const s=siteAt(a,o.site)[1];insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');
     const command=readCommand(rest,s);assertReadable(a,command[2]);
     insist(!o.policy||o.policy==='private-pages-v1','PAGE_POLICY_MISMATCH','Unsupported private-page policy');
@@ -193,7 +205,7 @@ export async function main(argv,dependencies={}){
   if(cmd==='open'&&o.device==='phone')return dispatch(argv);
   // Plain sign-in closes the login's own browser and runs Chrome without it, so it never holds that browser open.
   if(cmd==='open'&&o.plain)return dispatch(argv);
-  return (dependencies.withBridge||withBridge)(file,name,a,siteCLI.purpose(cmd,route),()=>dispatch(argv));
+  return (dependencies.withBridge||withBridge)(file,name,a,siteCLI.purpose(cmd,route),()=>dispatch(argv,dependencies));
 }
 // An outdated cached copy hands every command to the installed runtime instead of running its own code.
 const staleTarget=process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)?(await import('../lib/stale-copy.mjs')).staleCopy(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')):null;

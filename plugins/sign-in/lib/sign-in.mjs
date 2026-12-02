@@ -332,10 +332,10 @@ export function readCommand(args,site){
   const command=['browser','--session',session,'--window','background',op,...rest];
   return Object.defineProperty(command,'change',{value:READS.has(op)?null:{op,action:op==='upload'?'upload':'fill',script,...(answer?{answer}:{})}});
 }
-export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare,evidence=signedInEvidence}={}){
+export async function drive(file,name,a,site,args,{root=HOME,check:prove=check,execute=oc,care=tabCare,evidence=signedInEvidence,approve}={}){
   try{
     const command=readCommand(args,siteAt(a,site)[1]),session=command[2];
-    const result=await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence});
+    const result=await driveSite(file,name,a,site,args,{root,prove,execute,care,evidence,approve});
     if(session==='signin'||['open','close','wait','tab','back','scroll','hover','focus'].includes(command[5])||result.data?.scriptError||result.data?.dialog||result.data?.stoppedAt)return result;
     const {offerSiteSkill,taskSession}=await import('./site-skills.mjs');
     return await offerSiteSkill(file,name,a,site,taskSession(null)||session,result,{root});
@@ -358,10 +358,11 @@ async function watching(care,a,session,work){
   return first;
 }
 const signalled=(args,signal)=>Object.defineProperty(args,'signal',{value:signal});
-async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence=signedInEvidence}){
+async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence=signedInEvidence,approve}){
   drivable(a);const [key,s]=siteAt(a,site);insist(s.identity,'IDENTITY_UNCONFIGURED','Configure identity before driving');const command=readCommand(args,s);
   assertReadable(a,command[command.indexOf('--session')+1],root);
   if(!local(a.machine)){
+    insist(!approve,'HUMAN_STEP_ON_HOLDER','Approve this operation on the machine that holds this sign-in');
     const proof=await remote(a,['drive',name,'--site',key,'--policy','private-pages-v1','--',...command]);
     insist(proof?.pagePolicy==='private-pages-v1'&&Object.hasOwn(proof,'result'),'PAGE_POLICY_MISMATCH','The holder does not prove private-page read protection; align plugin versions');
     // The verified holder's offer is runtime metadata, beside the untrusted page payload.
@@ -403,13 +404,14 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
     if(opening){try{await execute(a,command,proof.contextId);}catch{throw new Refusal('PAGE_NAVIGATION_FAILED','Task navigation failed; page payload and upstream error withheld');}location(await execute(a,[...task,'get','url'],proof.contextId));}
     // From here a dialog this tab opens is seen as it opens, so it can be answered.
     if(!answering)await care(a,(send,extension,bridge)=>bridge.watchDialogs(send,extension,session));
-    if(!answering){
+    const observePage=async()=>{
       const page=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
       // A label the page has not drawn yet (or never shows on this page) is not proof of anything; the login's own
       // evidence decides then, and the refusal stands only when there is none.
       if(s.identity.kind==='generic')try{judge(s.identity,page,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
       else genericObservation(page,s.identity);
-    }
+    };
+    if(!answering)await observePage();
     if(opening)return untrusted({opened:true},'browser-navigation');
     // Pointer input needs the task's page to be its window's visible tab; selecting it takes no focus.
     await tabCare(a,(send,extension,bridge)=>bridge.selectTab(send,extension,session));
@@ -418,9 +420,22 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
       // A grant names a part of the site as host and path (arxiv.org/submit/), with or without https://.
       const place=here.host+here.pathname,granted=(load(file).accounts[name]?.permissions||[]).find(p=>!p.via&&p.site===key&&p.action===c.action&&typeof p.resource==='string'&&p.resource.replace(/^https:\/\//,'').length>here.host.length&&place.startsWith(p.resource.replace(/^https:\/\//,'')));
       const request=`grant ${name} --site ${key} --action ${c.action} --resource ${here.host}${here.pathname.replace(/[^/]*$/,'')} --why "what you will do"`;
+      let once=false;
+      if(approve){
+        const before=JSON.stringify(load(file).accounts[name]);
+        insist(before===JSON.stringify(a),'ACCOUNT_CHANGED','The login changed before approval; reload it before asking');
+        once=await approve({site:key,url:here.origin+here.pathname,command:command.slice(5),...(c.script!==undefined?{script:c.script}:{})});
+        insist(once===true,'APPROVAL_DECLINED','This operation was not approved; nothing was changed');
+        const fresh=accountAt(load(file),name);drivable(fresh);
+        insist(JSON.stringify(fresh)===before,'ACCOUNT_CHANGED','The login changed while awaiting approval; nothing was changed');
+        const current=answering?(await care(a,(send,extension,bridge)=>bridge.dialogState(send,extension,session))):null;
+        insist(!answering||current?.open&&current.seen&&JSON.stringify(current)===JSON.stringify(held),'DIALOG_CHANGED','The dialog changed while awaiting approval; nothing was answered');
+        insist(location(answering?current.url:await execute(a,[...task,'get','url'],proof.contextId)).href===here.href,'PAGE_LOCATION_CHANGED','The page changed while awaiting approval; nothing was changed');
+        if(!answering)await observePage();
+      }
       // A script or eval without a grant still runs, read-only: the page blocks every click, submit and change.
-      insist(granted||c.op==='run'||c.op==='eval','GRANT_REQUIRED',`Changing this page needs the person's standing grant. Ask for it with: ${request}. The person approves it in a window on their screen`);
-      const mode=granted?'fill':'read';
+      insist(granted||once||c.op==='run'||c.op==='eval','GRANT_REQUIRED',`Changing this page needs the person's approval. Use ask ${name} --site ${key} --why "what you will do" -- browser --session ${session} COMMAND ... for one operation, or ${request} for a standing grant`);
+      const mode=granted||once?'fill':'read';
       if(c.script!==undefined)privateDir(root);fs.appendFileSync(path.join(root,'drive-scripts.log'),JSON.stringify({at:new Date().toISOString(),login:name,page:here.host+here.pathname,mode,script:c.script})+'\n',{mode:0o600});
       let outcome;
       try{
@@ -440,11 +455,7 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
       if(answering){const next=await care(a,(send,extension,bridge)=>bridge.dialogState(send,extension,session));if(next?.open)return untrusted({done:c.op,mode,page:here.pathname,...(granted?{grant:granted.resource}:{}),result:outcome.result,dialog:next.seen?dialogShown(next):{type:'unknown'}},'browser-action');}
       const after=location(await execute(a,[...task,'get','url'],proof.contextId));
       let blocked=outcome.blocked;if(!blocked){try{blocked=JSON.parse(await execute(a,[...task,'eval',report],proof.contextId));}catch{blocked=[];}}
-      const afterPage=await execute(a,[...task,'eval',expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}})],proof.contextId);
-      // A label the page has not drawn yet (or never shows on this page) is not proof of anything; the login's own
-      // evidence decides then, and the refusal stands only when there is none.
-      if(s.identity.kind==='generic')try{judge(s.identity,afterPage,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
-      else genericObservation(afterPage,s.identity);
+      await observePage();
       if(blocked?.length){
         const what=[...new Set(blocked)].slice(0,5).join('; ');
         if(mode==='read')throw new Refusal('GRANT_REQUIRED',`The script tried to change the page (${what}); nothing it tried to change was changed. To change it, ask for the person's grant with: ${request}`);
