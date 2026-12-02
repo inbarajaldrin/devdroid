@@ -54,9 +54,8 @@ def test_checkbox_groups_cannot_disguise_terms_or_standalone_consent(reader):
 
 
 @pytest.fixture(scope='module')
-def reader(tmp_path_factory):
-    chrome=os.environ.get('CAREER_TEST_CHROME');package=os.environ.get('CAREER_TEST_OPENCLI')
-    if not chrome or not package:pytest.skip('Set owned local Chrome and installed package paths for DOM checks')
+def reader(tmp_path_factory,browser_dependencies):
+    chrome=browser_dependencies['chrome'];package=browser_dependencies['opencli']
     root=tmp_path_factory.mktemp('owned-browser');profile=root/'profile';pages={};posts=[]
     class Page(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -76,10 +75,17 @@ def reader(tmp_path_factory):
     process=subprocess.Popen([chrome,'--headless=new','--window-size=1280,900','--ignore-certificate-errors','--no-first-run','--disable-background-networking','--disable-extensions','--disable-sync','--disable-component-update','--disable-breakpad','--disable-crash-reporter','--metrics-recording-only','--password-store=basic','--use-mock-keychain','--remote-debugging-port=0','--user-data-dir='+str(profile),'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1','about:blank'],env=env,stdout=log,stderr=log)
     try:
         deadline=time.monotonic()+20
-        while not (profile/'DevToolsActivePort').exists():
-            assert process.poll() is None and time.monotonic()<deadline;time.sleep(.05)
-        endpoint='http://127.0.0.1:'+(profile/'DevToolsActivePort').read_text().splitlines()[0]
-        target=next(t['id'] for t in json.load(urllib.request.urlopen(endpoint+'/json/list')) if t['type']=='page')
+        while True:
+            assert process.poll() is None and time.monotonic()<deadline, 'Owned Chrome did not expose its page target'
+            try:
+                ports=(profile/'DevToolsActivePort').read_text().splitlines()
+                if len(ports)>=2 and ports[0].isdigit():
+                    endpoint='http://127.0.0.1:'+ports[0]
+                    tabs=json.load(urllib.request.urlopen(endpoint+'/json/list',timeout=.5))
+                    target=next((t['id'] for t in tabs if t['type']=='page'),None)
+                    if target:break
+            except (OSError,ValueError):pass
+            time.sleep(.05)
         env.update(CAREER_FIXTURE_CDP=endpoint,CAREER_FIXTURE_TARGET=target)
         helper=Path(__file__).resolve().parent/'testing/opencli_local.mjs'
         def command(verb,*args):
@@ -126,7 +132,7 @@ def reader(tmp_path_factory):
         log.close();server.shutdown();server.server_close();thread.join()
 
 
-def test_h4_submit_and_fields_belong_to_application_form(reader):
+def test_submit_and_fields_belong_to_application_form(reader):
     page=reader('''<h1>Application</h1><form id="application"><label>Email<input type="email"></label>
     <button>Send my application</button></form><footer><form><label>Work address<input></label><button>Submit</button></form></footer>''')
     assert page['submit_control']['name']=='Send my application'
@@ -134,7 +140,7 @@ def test_h4_submit_and_fields_belong_to_application_form(reader):
     assert page['submit_control']['form']==page['fields'][0]['form']
 
 
-def test_h4_accessible_name_cannot_hide_visible_code_or_account(reader):
+def test_accessible_name_cannot_hide_visible_code_or_account(reader):
     from integrations import OpenCLIBrowser
     from runtime import Refused
     page=reader('''<h1>Application</h1><form><label>Email verification code<input aria-label="Preferred name"></label>
@@ -145,7 +151,7 @@ def test_h4_accessible_name_cannot_hide_visible_code_or_account(reader):
  '<label>Resume<input type="file" style="display:none"></label>',
  '<div role="combobox" aria-required="true" aria-label="Work authorization" tabindex="0">Choose</div>',
  '<div contenteditable="true" role="textbox" aria-label="Cover letter"></div>'])
-def test_h5_unread_widgets_refuse_instead_of_disappearing(reader,widget):
+def test_unread_widgets_refuse_instead_of_disappearing(reader,widget):
     from integrations import OpenCLIBrowser
     from runtime import Refused
     page=reader('<h1>Application</h1><form><label>Email<input type="email"></label>'+widget+'<button>Submit application</button></form>')
@@ -158,13 +164,13 @@ def test_h5_unread_widgets_refuse_instead_of_disappearing(reader,widget):
         with pytest.raises(Refused):OpenCLIBrowser._safe(page)
 
 
-def test_h5_radio_group_uses_visible_question(reader):
+def test_radio_group_uses_visible_question(reader):
     page=reader('''<h1>Application</h1><form><div role="radiogroup" aria-labelledby="question"><span id="question">Do you require sponsorship?</span>
     <label><input type="radio" name="q_8841" value="y">Yes</label><label><input type="radio" name="q_8841" value="n">No</label></div><button>Submit application</button></form>''')
     assert page['fields'][0]['name']=='Do you require sponsorship?'
 
 
-def test_h13_badges_links_and_confirmation_are_not_challenges(reader):
+def test_badges_links_and_confirmation_are_not_challenges(reader):
     page=reader('''<h1>Application</h1><form><label>Email<input></label><button>Submit application</button></form>
     <small>This site is protected by Fixture-captcha and the Google Privacy Policy and Terms of Service apply.</small><iframe src="about:blank#fixture-captcha" hidden></iframe>
     <footer><a href="/register">Create account</a><button>Accept all cookies</button></footer>''')
@@ -177,12 +183,12 @@ def test_h13_badges_links_and_confirmation_are_not_challenges(reader):
     assert page['confirmation']=='Application received.'
 
 
-def test_h13_submission_agreement_is_visible_in_approval(reader):
+def test_submission_agreement_is_visible_in_approval(reader):
     page=reader('''<h1>Application</h1><form><label>Email<input></label><p>By submitting you agree to the applicant privacy policy.</p><button>Submit application</button></form>''')
     assert 'By submitting you agree' in page['submission_terms']
 
 
-def test_low_boilerplate_is_not_confirmation_and_invisible_traps_are_not_fields(reader):
+def test_boilerplate_is_not_confirmation_and_invisible_traps_are_not_fields(reader):
     page=reader('<h1>Job closed</h1><p>After you finish, application received will appear here.</p>')
     assert not page['confirmation']
     page=reader('''<h1>Application</h1><form><label>Email<input></label><label style="opacity:0">Website<input></label><label style="position:absolute;left:-9999px">Website<input></label><button>Submit application</button></form>''')
@@ -192,13 +198,13 @@ def test_low_boilerplate_is_not_confirmation_and_invisible_traps_are_not_fields(
  '<h1>Fixture role</h1><button onclick="fetch(\'/submit\',{method:\'POST\'})">Apply now</button>',
  '<h1>Fixture role</h1><form><label>Email<input></label><button>Continue</button></form>',
  '<h1>Join Example Careers</h1><h2>Create your candidate profile to continue</h2><form><label>Email<input></label><button>Continue</button></form>'])
-def test_h2_real_reader_never_marks_submit_like_buttons_as_fill_navigation(reader,html):
+def test_real_reader_never_marks_submit_like_buttons_as_fill_navigation(reader,html):
     page=reader(html)
     assert not page['next_control'] and not page['apply_control']
     if 'candidate profile' in html:assert page['account_creation']
 
 
-def test_h13_duplicate_labels_keep_their_section_and_signature_context(reader):
+def test_duplicate_labels_keep_their_section_and_signature_context(reader):
     page=reader('''<h1>Application</h1><form><fieldset><legend>Undergraduate</legend><label>School<input></label></fieldset><fieldset><legend>Graduate</legend><label>School<input></label></fieldset><button>Submit application</button></form>''')
     assert {f['name'] for f in page['fields']}=={'Undergraduate / School','Graduate / School'}
     page=reader('''<h1>Application</h1><form><p>By typing your name you agree to this declaration.</p><label>Full name<input></label><button>Submit application</button></form>''')

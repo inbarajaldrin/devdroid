@@ -164,5 +164,3 @@ def test_phone_country_uses_its_own_fact_and_never_borrows_residence(system):
     assert error.value.code=='MISSING_FACT'
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Phone country')['state']=='pending'
     assert not any(write[0]=='Phone country' for write in system.browser.writes)
-
-

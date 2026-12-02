@@ -2,9 +2,10 @@
 // No daemon, plugin discovery, personal profile or production route is used.
 import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
+import {createRequire} from 'node:module';
 const [root,...argv]=process.argv.slice(2);
 const load=relative=>import(pathToFileURL(join(root,relative)).href);
-const {Command}=await load('node_modules/commander/esm.mjs');
+const {Command}=createRequire(join(root,'package.json'))('commander');
 const {registerBrowserCommands}=await load('dist/src/commands/browser.js');
 const {BrowserBridge}=await load('dist/src/browser/bridge.js');
 const {CDPBridge}=await load('dist/src/browser/cdp.js');

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import {once} from 'node:events';
 import vm from 'node:vm';
 import {HANDOFF} from '../browser/extension-reads.mjs';
 import { ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow, spareTab, selectTab } from '../browser/opencli-bridge.mjs';
@@ -137,14 +138,15 @@ test('a task tab is made the visible tab of its window without focusing the wind
 const FAKE_BROWSER = `const fs=require('fs');let buf='';const s=fs.createReadStream(null,{fd:3});
 s.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\\0'))>=0){const m=JSON.parse(buf.slice(0,i));buf=buf.slice(i+1);
 fs.writeSync(4,JSON.stringify(m.method==='Extensions.loadUnpacked'?{id:m.id,result:{id:'loaded:'+m.params.path}}:{id:m.id,error:{message:'Method not available'}})+'\\0');}});
-s.on('end',()=>process.exit(3));setInterval(()=>{},1000);`;
+s.on('end',()=>process.exit(3));process.on('message',m=>process.send(m));setInterval(()=>{},1000);`;
 test('the DevTools pipe loads the extension and outlives the launcher that opened it', async t => {
-  const pipe = devtoolsPipe(), child = spawn(process.execPath, ['-e', FAKE_BROWSER], { stdio: ['ignore', 'ignore', 'inherit', ...pipe.stdio] });
+  const pipe = devtoolsPipe(), child = spawn(process.execPath, ['-e', FAKE_BROWSER], { stdio: ['ignore', 'ignore', 'inherit', ...pipe.stdio, 'ipc'] });
   let exited = false; child.once('exit', () => { exited = true; }); t.after(() => { if (!exited) child.kill(); });
   assert.deepEqual(await pipe.send('Extensions.loadUnpacked', { path: '/ext' }, { exited: () => exited }), { id: 'loaded:/ext' });
   await assert.rejects(pipe.send('Extensions.uninstall', {}, { exited: () => exited }), /Method not available/);
   pipe.close();
-  await new Promise(r => setTimeout(r, 400));
+  const responsive=once(child,'message');child.send({probe:'after pipe close'});
+  const [reply]=await responsive;assert.deepEqual(reply,{probe:'after pipe close'});
   assert.equal(exited, false, 'the browser keeps both pipe ends open after the launcher lets go');
 });
 test('a load that is never answered refuses and names the Chrome version', async () => {

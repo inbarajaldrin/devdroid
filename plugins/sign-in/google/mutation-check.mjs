@@ -23,7 +23,7 @@ for(const [name,relative,match,replace,pattern]of guards){
  const next=lines.map(line=>{if(!match(line))return line;changed++;return typeof replace==='function'?replace(line):replace;}).join('\n');
  if(changed!==1)throw Error(`Expected one guard for ${name}, found ${changed}`);
  const home=path.join(dir,'home'),tmp=path.join(dir,'tmp');for(const p of [home,tmp])fs.mkdirSync(p,{mode:0o700});
- const tests=baseline?[path.join(copy,'tests/google.test.mjs'),path.join(copy,'tests/google-review-regressions.test.mjs')]:['--test-name-pattern',pattern,path.join(copy,'tests/google-guards.test.mjs'),path.join(copy,'tests/google-popups.test.mjs'),path.join(copy,'tests/google-personal.test.mjs')];
+ const tests=baseline?fs.readdirSync(path.join(copy,'tests')).filter(name=>name.startsWith('google')&&name.endsWith('.test.mjs')).map(name=>path.join(copy,'tests',name)):['--test-name-pattern',pattern,path.join(copy,'tests/google-guards.test.mjs'),path.join(copy,'tests/google-popups.test.mjs'),path.join(copy,'tests/google-personal.test.mjs')];
  const run=()=>spawnSync(process.execPath,['--test',...tests],{encoding:'utf8',env:{PATH:process.env.PATH,LANG:'en_US.UTF-8',HOME:home,TMPDIR:tmp,SIGN_IN_HOME:path.join(home,'browser')}});
  const control=run();if(control.status!==0){console.log(`${name}: INCONCLUSIVE (unmodified control failed)`);console.log(control.stdout,control.stderr);failed=true;continue;}
  fs.writeFileSync(target,next);const result=run();

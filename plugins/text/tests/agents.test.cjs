@@ -383,7 +383,7 @@ test('notices name a retained home agent by its current roster name for either h
   }
 });
 
-test('review 1: exact live UUIDs never resolve through another agent name, including external delivery',async t=>{
+test('exact live UUIDs never resolve through another agent name, including external delivery',async t=>{
   for(const agent of ['claude','codex']){
     const f=fixture(t),original='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
     f.e.agentExecute=async bin=>({stdout:JSON.stringify((bin==='python3')===(agent==='codex')?[{id:other,sessionId:other,name:original,status:'idle'}]:[])});
@@ -397,7 +397,7 @@ test('review 1: exact live UUIDs never resolve through another agent name, inclu
   }
 });
 
-test('review 5: every displayed tag, including underscores and empty normalized names, is callable',async t=>{
+test('every displayed tag, including underscores and empty normalized names, is callable',async t=>{
   for(const agent of ['claude','codex']){
     const f=fixture(t),ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'];
     const rows=[{id:ids[0],sessionId:ids[0],name:'_helper',cwd:'/work/helper',status:'idle'},{id:ids[1],sessionId:ids[1],name:'!!!',cwd:'/work/fallback',status:'idle'}];

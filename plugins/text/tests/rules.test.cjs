@@ -96,7 +96,7 @@ test('an expired rule no longer sends the owner\'s ordinary messages toward its 
   const live=match({version:1,rules:[{...rule,expiresAt:undefined}]},m,config,Date.now());assert.equal(live.host,'local','a live rule still steers to its host');
 });
 
-test('review 6: owner rename help describes either harness as an agent',()=>{
+test('owner rename help describes either harness as an agent',()=>{
   for(const agent of ['claude','codex']){
     const text=help({...rule,target:{...target,agent}},{owner:true});
     assert.match(text,/renames that agent\./);assert.doesNotMatch(text,/renames that Claude session/);

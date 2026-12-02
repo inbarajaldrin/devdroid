@@ -41,11 +41,11 @@ test('doctor inspects a user systemd service or a GUI launchd service through th
   assert.equal((await inspect({directory:'/tmp/runtime',platform:'linux',execute:async()=>({stdout:'ActiveState=inactive\nSubState=dead'})})).ok,false);
   assert.equal((await inspect({directory:'/tmp/runtime',platform:'linux',execute:async()=>{throw new Error('No user bus');}})).ok,false);
 });
-test('M6: a running user service without lingering is not healthy after logout',async()=>{
+test('a running user service without lingering is not healthy after logout',async()=>{
   const result=await inspect({directory:'/fixture',platform:'linux',execute:async(cmd)=>({stdout:cmd==='loginctl'?'Linger=no\n':'ActiveState=active\nSubState=running'})});
   assert.equal(result.ok,false);assert.equal(result.lingering,false);assert.match(result.next,/enable-linger/);
 });
-test('M7: both managers provide activation and log instructions, and doctor checks the executable',async t=>{
+test('both managers provide activation and log instructions, and doctor checks the executable',async t=>{
   for(const platform of ['linux','darwin']){const d=definition({directory:'/fixture',platform});assert.ok(d.activation.length);assert.match(d.logs,/journalctl|service\.log/);}
   const result=await inspect({directory:'/fixture',platform:'darwin',node:'/missing/node',execute:async()=>({stdout:'state = running'})});assert.equal(result.ok,false);assert.equal(result.code,'NODE_MISSING');
 });

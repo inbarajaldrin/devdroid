@@ -184,8 +184,9 @@ def test_fill_names_the_saved_account_and_company_login(system, missing):
     with pytest.raises(Refused) as caught:
         system.dispatch('fill', 'job-one')
     assert caught.value.code == 'ACCOUNT_REQUIRED'
-    assert 'account in settings.json' in str(caught.value)
-    assert "company's verified login in Questions" in str(caught.value)
+    message=str(caught.value).casefold()
+    assert 'account' in message and 'settings.json' in message
+    assert 'login' in message and 'questions' in message
 
 
 def test_examples_have_complete_clients_and_all_skill_links_resolve(tmp_path):

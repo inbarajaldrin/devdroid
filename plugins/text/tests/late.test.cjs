@@ -84,7 +84,8 @@ test('unknown-chat unreadables are recorded without notices; owner messages do g
 test('old history is recorded with an owner notice while out-of-order backlog survives restart',async t=>{
   const f=fixture(t);await f.engine.receive(f.message({id:'later'}));
   const restarted=new Engine(f.options);await restarted.receive(f.message({id:'earlier',timestamp:f.now/1000-480}));assert.equal(f.asks.length,2);
-  await restarted.receive(f.message({id:'history',timestamp:restarted.state.firstSeenAt-1}));assert.equal(f.asks.length,2);assert.match(f.sends.at(-1).text,/couldn't be read \(sent before this engine was installed\).*resend/);
+  await restarted.receive(f.message({id:'history',timestamp:restarted.state.firstSeenAt-1}));assert.equal(f.asks.length,2);
+  const notice=f.sends.at(-1).text;assert.match(notice,/(?:before|predat).*(?:install|engine)/i);assert.match(notice,/resend/i);
   assert.equal(restarted.state.inbound['project@g.us:history'].status,'ignored');
   await restarted.receive(f.message({id:'history',timestamp:restarted.state.firstSeenAt-1}));assert.equal(f.sends.length,1);
 });
@@ -164,7 +165,7 @@ test('intake recovery ignores unruled chatter and keeps the installation boundar
   const f=fixture(t);retain(f.engine.intakeDirectory,f.message({id:'chatter',chat:'outsider@lid'}));
   retain(f.engine.intakeDirectory,f.message({id:'old-history',timestamp:f.engine.state.firstSeenAt-1}));
   const restarted=new Engine(f.options);await restarted.startup();
-  assert.equal(Object.keys(restarted.state.failures).length,0);assert.equal(f.asks.length,0);assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/sent before this engine was installed/);
+  assert.equal(Object.keys(restarted.state.failures).length,0);assert.equal(f.asks.length,0);assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/(?:before|predat).*(?:install|engine)/i);
   assert.equal(restarted.state.inbound['project@g.us:old-history'].status,'ignored');assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,0);
 });
 

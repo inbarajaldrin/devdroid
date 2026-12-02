@@ -58,14 +58,14 @@ test('typed inbound voice/images/video/documents retain extensions and own-send 
   f.handlers['messages.upsert']({messages:[{key:{id:'own-send',remoteJid:'owner@lid',fromMe:true},message:{conversation:'done'}}]});
   assert.equal(f.delivered.length,1);
 });
-test('H1: Baileys backlog bursts have at most four active deliveries across event batches',async t=>{
+test('Baileys backlog bursts have at most four active deliveries across event batches',async t=>{
   const f=await fixture(t);let active=0,maximum=0,completed=0;
   const wa=await f.transport({...f.options,onMessage:async()=>{active++;maximum=Math.max(active,maximum);await new Promise(r=>setImmediate(r));active--;completed++;}});t.after(()=>wa.close());
   const messages=Array.from({length:260},(_,i)=>({key:{id:'backlog-'+i},message:{conversation:'fixture'}}));
   f.handlers['messages.upsert']({messages});f.handlers['messages.upsert']({messages:messages.slice(0,4)});
   while(completed<264)await new Promise(r=>setImmediate(r));assert.ok(maximum<=4);assert.equal(completed,264);
 });
-test('F7: every item in a received backlog is durable before waiting behind active work',async t=>{
+test('every item in a received backlog is durable before waiting behind active work',async t=>{
  const f=await fixture(t);let finish,started=0;const gate=new Promise(r=>finish=r);
  const wa=await f.transport({...f.options,onMessage:async()=>{started++;await gate;}});t.after(()=>wa.close());
  const messages=Array.from({length:40},(_,i)=>({key:{id:'durable-'+i,remoteJid:'project@g.us',participant:'friend@lid'},message:{conversation:'fixture '+i}}));
@@ -170,7 +170,7 @@ test('acknowledged msmsg add-ons and hidden decryption failures stay audit-only'
     assert.ok(r.calls.includes('ack'));const m=f.delivered.find(m=>m.id===id);assert.ok(m);assert.equal(m.auditOnly,true);assert.equal(m.unreadable,true);
   }
 });
-test('H2: a socket write stays pending until server acknowledgement and ERROR 463 refuses it',async t=>{
+test('a socket write stays pending until server acknowledgement and ERROR 463 refuses it',async t=>{
   const f=await fixture(t);f.deps.manualAck=true;let done=false;const sending=f.wa.send('project@g.us','fixture',{id:'server-refusal'}).finally(()=>done=true);
   await new Promise(r=>setImmediate(r));assert.equal(done,false);assert.equal(typeof f.handlers['messages.update'],'function');
   f.handlers['messages.update']([{key:{id:'server-refusal'},update:{status:0,messageStubParameters:['463']}}]);
@@ -178,12 +178,12 @@ test('H2: a socket write stays pending until server acknowledgement and ERROR 46
   const accepted=f.wa.send('project@g.us','fixture',{id:'server-ack'});await new Promise(r=>setImmediate(r));
   f.handlers['messages.update']([{key:{id:'server-ack'},update:{status:2}}]);assert.equal((await accepted).key.id,'server-ack');
 });
-test('H2: native server acks complete group sends without a messages.update receipt',async t=>{
+test('native server acks complete group sends without a messages.update receipt',async t=>{
   const f=await fixture(t);f.deps.manualAck=true;f.options.config.serverAckMs=10;
   const sending=f.wa.send('project@g.us','fixture',{id:'native-server-ack'});await new Promise(r=>setImmediate(r));f.sock.ws.emit('CB:ack,class:message',{tag:'ack',attrs:{class:'message',id:'native-server-ack'}});
   assert.equal((await sending).key.id,'native-server-ack');
 });
-test('M8: linking and credential rewrites tighten an existing readable auth directory',async t=>{
+test('linking and credential rewrites tighten an existing readable auth directory',async t=>{
   const f=await fixture(t),auth=path.join(f.directory,'auth');fs.chmodSync(auth,0o755);const creds=path.join(auth,'creds.json');fs.writeFileSync(creds,'{}',{mode:0o644});
   const wa=await f.transport({...f.options,login:true,phone:'00000000000'});t.after(()=>wa.close());await f.handlers['creds.update']({});
   assert.equal(fs.statSync(auth).mode&0o777,0o700);assert.equal(fs.statSync(creds).mode&0o777,0o600);
@@ -193,7 +193,7 @@ test('a QR link passes every rotated code on, while a phone link asks for one co
   await f.handlers['connection.update']({qr:'first'});await f.handlers['connection.update']({qr:'second'});
   assert.deepEqual(seen,['first','second']);
 });
-test('L2: interrupted downloads leave no trusted final file and equal ids in different chats cannot share a cache',async t=>{
+test('interrupted downloads leave no trusted final file and equal ids in different chats cannot share a cache',async t=>{
   const f=await fixture(t);let calls=0;
   f.deps.download=async()=>{calls++;return Readable.from(['complete']);};
   // A legacy partial must never count as a completed download.
@@ -201,7 +201,7 @@ test('L2: interrupted downloads leave no trusted final file and equal ids in dif
   const message={id:'fixture',chat:'one@g.us',media:{extension:'ogg'},raw:{message:{audioMessage:{}}}};
   const a=await f.wa.download(message);assert.equal(fs.readFileSync(a,'utf8'),'complete');const b=await f.wa.download({...message,chat:'two@g.us'});assert.notEqual(a,b);assert.equal(calls,2);
 });
-test('L8: expired-media replay gives the re-upload path binary media keys',async t=>{
+test('expired-media replay gives the re-upload path binary media keys',async t=>{
   const f=await fixture(t);let uploaded=false;
   f.sock.updateMediaMessage=async raw=>{assert.ok(raw.message.audioMessage.mediaKey instanceof Uint8Array);uploaded=true;};
   f.deps.download=async(raw,_kind,_options,context)=>{await context.reuploadRequest(raw);return Readable.from(['reuploaded']);};

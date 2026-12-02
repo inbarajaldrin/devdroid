@@ -1,4 +1,4 @@
-"""Independent review crash sweep, retained with its original at-most-one-click assertion."""
+"""Submission remains at most once across crashes and tab loss."""
 import copy, json, os, subprocess, sys, hashlib
 from pathlib import Path
 import pytest, yaml

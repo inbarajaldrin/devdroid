@@ -125,6 +125,8 @@ def test_new_step_invalidates_approval_without_re_reviewing_existing_steps(syste
     assert len(reviews)==2 and not system.browser.clicks
     assert [step['id'] for step in reviews[-1]['steps']]==['extra']
     assert [row['name'] for row in reviews[-1]['rows']]==['Extra / Start date']
+    system.dispatch('fill','job-one')
+    assert sum(role=='reviewer' for role,_ in system.agents.tasks)==2
 
 
 def test_reboot_between_steps_resumes_saved_drafts_and_releases_dead_tab(system):

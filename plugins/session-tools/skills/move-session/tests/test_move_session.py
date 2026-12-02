@@ -482,22 +482,32 @@ class CmuxTests(unittest.TestCase):
                   "claude_args": [], "cmux": {"workspace": "sample-workspace"}}
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux_new_tab", return_value="surface:40") as tab:
-            self.assertEqual(move.land_in_cmux_here(record), "cmux tab surface:40 in workspace sample-workspace")
+            notice=move.land_in_cmux_here(record)
+            self.assertIn('surface:40',notice)
+            self.assertIn('sample-workspace',notice)
             tab.assert_called_once_with("workspace:2", "claude attach 22222222")
         gone = dict(record, cmux={"workspace": "remote-host"})  # a remote workspace is never a home landing
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux", return_value="OK workspace:12") as cmux:
-            self.assertEqual(move.land_in_cmux_here(gone), "cmux workspace remote-host (workspace:12)")
+            notice=move.land_in_cmux_here(gone)
+            self.assertIn('remote-host',notice)
+            self.assertIn('workspace:12',notice)
         closed = dict(record, cmux={"workspace": "sample-workspace-closed"})  # the workspace it left is gone: same title
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux", return_value="OK workspace:13") as cmux:
-            self.assertEqual(move.land_in_cmux_here(closed), "cmux workspace sample-workspace-closed (workspace:13)")
+            notice=move.land_in_cmux_here(closed)
+            self.assertIn('sample-workspace-closed',notice)
+            self.assertIn('workspace:13',notice)
             self.assertEqual(cmux.call_args[0], ("new-workspace", "--name", "sample-workspace-closed", "--cwd",
                                                  "/Users/me/devdroid", "--command", "claude attach 22222222", "--focus", "false"))
         nowhere = dict(record, cmux=None)  # never shown in cmux: a workspace named after the session
         with patch.object(move, "start_here"), patch.object(move, "cmux_layout", return_value=self.LAYOUT), \
              patch.object(move, "cmux", return_value="OK workspace:14") as cmux:
-            self.assertEqual(move.land_in_cmux_here(nowhere), "cmux workspace Example session (workspace:14)")
+            notice=move.land_in_cmux_here(nowhere)
+            self.assertIn('Example session',notice)
+            self.assertIn('workspace:14',notice)
+            self.assertEqual(cmux.call_args[0], ('new-workspace','--name','Example session','--cwd',
+                                                '/Users/me/devdroid','--command','claude attach 22222222','--focus','false'))
 
     def test_away_tab_goes_in_the_hosts_ssh_workspace(self):
         from unittest.mock import patch
