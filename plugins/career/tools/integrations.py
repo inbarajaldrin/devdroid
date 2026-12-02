@@ -592,6 +592,10 @@ class OpenCLIBrowser:
                 if selected != checked:
                     self._command('check' if selected else 'uncheck', current['option_selectors'][option])
         elif command in ('fill','type','select','check','uncheck'):
+            if kind == 'checkbox' and not action.get('option'):
+                if value not in ('Yes','No'):
+                    raise Refused('OPTION_MISMATCH', 'Choose Yes or No for this checkbox.')
+                command = 'check' if value == 'Yes' else 'uncheck'
             target = (field.get('option_selectors') or {}).get(value) if action.get('option') else selector
             if not target or (field.get('options') and value not in field['options']):
                 raise Refused('OPTION_MISMATCH', 'Choose an exact visible option.')

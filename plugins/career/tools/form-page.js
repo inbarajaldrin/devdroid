@@ -54,7 +54,7 @@
     if(el.getAttribute('role')==='combobox' && el.tagName!=='SELECT')unread(el,'Unread combobox: '+name(el));
     if(el.tagName==='SELECT' && el.multiple)unread(el,'Unread multiple selection: '+name(el));
     const legend=el.closest('fieldset')?.querySelector('legend');
-    let field={name:name(el),visible_name:Array.from(el.labels || []).map(labelText).join(' '),selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || type==='checkbox' || /password|one-time-code/.test(el.autocomplete || '')};
+    let field={name:name(el),visible_name:Array.from(el.labels || []).map(labelText).join(' '),selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
     if(field.human_only && type!=='checkbox')field.value='';
     if(multi){
       const key=formKey(el)+':'+el.name;if(groups.has(key))continue;groups.add(key);
@@ -71,7 +71,7 @@
     }else if(type==='file'){
       field.upload_native=true;field.value=el.files?.[0]?.name || '';field.write={command:'upload'};
       if(hashFiles && el.files?.length===1)field.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await el.files[0].arrayBuffer()))).map(b=>b.toString(16).padStart(2,'0')).join('');
-    }else if(type==='checkbox')field.value=el.checked?'Yes':'No';
+    }else if(type==='checkbox'){field.value=el.checked?'Yes':'No';field.write={command:'check'};}
     else field.write={command:['date','month','number','time','datetime-local','week','color','range'].includes(type)?'type':'fill'};
     field.compare={mode:type==='tel'?'digits':'exact'};
     field.context+=' '+precedingContext(el);

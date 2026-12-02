@@ -66,6 +66,22 @@ def approve_all(system,pid):
     system.dispatch('approve-submit',pid,by='web',fill_digest=system.review(pid)['fill_digest'])
 
 
+def test_authorized_preferences_public_username_and_referral_code_fill_natively(reader,system,tmp_path,monkeypatch):
+    from testing.workflow_fakes import profile_answer
+    answers={'Send me job updates':'Yes','Public username':'applicant','Referral code':'CAREERS'}
+    for label,value in answers.items():
+        profile_answer(system,label,value)
+    pid=attach(system,reader,tmp_path,monkeypatch,form(
+        '<label><input id="updates" type="checkbox">Send me job updates</label>'
+        '<label>Public username<input id="username"></label>'
+        '<label>Referral code<input id="referral"></label>'))
+    system.dispatch('fill',pid)
+    assert reader.command('eval',"[updates.checked,username.value,referral.value]")==[True,'applicant','CAREERS']
+    assert all(row['verified'] for row in system.fill(pid)['rows'])
+    system.browser.fill('Send me job updates','No','checkbox')
+    assert reader.command('eval','updates.checked') is False
+
+
 def test_preceding_heading_preserves_other_person_and_employer_meaning(reader,system,tmp_path,monkeypatch):
     import yaml
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile.update(name={'full_name':'Synthetic Applicant'},location={'city':'Synthetic City'});profile['contact']['phone']='5550100123'
