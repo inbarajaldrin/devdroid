@@ -8,7 +8,7 @@ const { insist, Refusal } = require('./errors.cjs');
 const run = promisify(execFile);
 // spawn preserves detached process-group ownership; execFile does not forward that option.
 function inspectProcess(command,args,options) {
-  const child=spawn(command,args,{...options,stdio:['ignore','pipe','pipe']});
+  const child=spawn(command,[path.join(__dirname,'inspection-leader.py'),...args],{...options,stdio:['pipe','pipe','pipe','pipe']});
   const output={stdout:[],stderr:[]};let size=0,overflow=false;
   const result=new Promise((resolve,reject)=>{
     for(const name of ['stdout','stderr'])child[name].on('data',chunk=>{
@@ -17,10 +17,13 @@ function inspectProcess(command,args,options) {
       else if(!overflow)output[name].push(chunk);
     });
     child.once('error',reject);
-    child.once('close',(code,signal)=>{
-      if(code!==0 || signal || overflow)reject(new Error('Inspection did not complete'));
+    let status='';child.stdio[3].on('data',chunk=>{status+=chunk;});
+    const ended=stream=>new Promise(done=>stream.once('end',done));
+    Promise.all([ended(child.stdout),ended(child.stderr),ended(child.stdio[3])]).then(()=>{
+      if(status!=='0' || overflow)reject(new Error('Inspection did not complete'));
       else resolve({stdout:Buffer.concat(output.stdout).toString('utf8'),stderr:Buffer.concat(output.stderr).toString('utf8')});
     });
+    child.once('exit',()=>reject(new Error('Inspection leader exited')));
   });
   result.child=child;return result;
 }
@@ -178,9 +181,9 @@ class Ask {
     const ends=Date.now()+750,unknown={compactedAt:null,...(probe?{quoteInContext:null}:{})};
     const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
       ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
-    let temp,softTimer,hardTimer,child,group,reaped=false,signallable=true,leaderDone;
+    let temp,softTimer,hardTimer,child,group,reaped=false,signallable=true,leaderDone,termSent=false;
     const live=()=>group && signallable && !reaped && child.exitCode===null && child.signalCode===null;
-    const kill=signal=>{if(live())try{process.kill(-group,signal);}catch{signallable=false;} };
+    const kill=signal=>{if(live())try{if(signal==='SIGTERM')termSent=true;process.kill(-group,signal);}catch{signallable=false;} };
     try {
       if(probe){
         temp=fs.mkdtempSync(path.join(this.directory,'context-'));
@@ -202,7 +205,17 @@ class Ask {
       if(result===unknown){if(live())await leaderDone;return unknown;}
       return JSON.parse(result.stdout);
     } catch { return unknown; }
-    finally { clearTimeout(softTimer);clearTimeout(hardTimer);child?.stdin?.destroy();child?.stdout?.destroy();child?.stderr?.destroy();if(temp)fs.rmSync(temp,{recursive:true,force:true}); }
+    finally {
+      clearTimeout(softTimer);clearTimeout(hardTimer);
+      // Every outcome cleans the group while its dedicated leader still owns the ID.
+      if(live()){
+        if(!termSent)kill('SIGTERM');
+        await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(200,ends-Date.now()))));
+        kill('SIGKILL');
+        if(live())await leaderDone;
+      }
+      child?.stdin?.destroy();child?.stdout?.destroy();child?.stderr?.destroy();if(temp)fs.rmSync(temp,{recursive:true,force:true});
+    }
   }
 }
 module.exports = { Ask, locateAsk };

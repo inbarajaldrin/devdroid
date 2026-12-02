@@ -6,6 +6,138 @@ const path = require('node:path');
 const { install, doctor, pairRemote,installRemote,discover } = require('../scripts/setup.cjs');
 const { write } = require('../engine/lib/store.cjs');
 const config = { host: 'test', homeHost: 'test', ownerChat: 'owner@lid', owners: ['owner@lid'], aiPrefix: 'AI: ' };
+
+for(const account of ['main','second'])test(`${account} install preserves main config choices changed while staging`,async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-install-reread-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  const initial={...config,linger:true};write(path.join(root,'config.json'),initial);
+  if(account==='main')write(path.join(root,'accounts/second/config.json'),{...config,account:'second'});
+  await install({directory:account==='main'?root:path.join(root,'accounts/second'),config:{...initial,account},upgrade:account==='main',bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async bin=>{
+    if(bin==='npm')write(path.join(root,'config.json'),{...config,othersAccount:'third',linger:false});
+    return {};
+  }});
+  const main=JSON.parse(fs.readFileSync(path.join(root,'config.json')));
+  assert.equal(main.othersAccount,'third');assert.equal(main.linger,false);
+});
+
+test('install publishes under the root lock and leaves a competing lock and runtime intact',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-install-locked-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  write(path.join(root,'config.json'),config);const before=fs.readFileSync(path.join(root,'config.json'),'utf8');
+  const lock=path.join(root,'.install.lock');
+  await assert.rejects(install({directory:path.join(root,'accounts/second'),config:{...config,account:'second'},bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async bin=>{
+    if(bin==='npm')fs.mkdirSync(lock);
+    return {};
+  }}),{code:'INSTALL_BUSY'});
+  assert.equal(fs.readFileSync(path.join(root,'config.json'),'utf8'),before);
+  assert.equal(fs.existsSync(path.join(root,'accounts/second/runtime')),false);
+  assert.equal(fs.existsSync(lock),true);
+});
+
+test('install rechecks account ambiguity at publication and releases its lock on refusal',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-install-new-account-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  write(path.join(root,'config.json'),config);
+  await assert.rejects(install({directory:path.join(root,'accounts/second'),config:{...config,account:'second'},bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async bin=>{
+    if(bin==='npm')write(path.join(root,'accounts/third/config.json'),{...config,account:'third'});
+    return {};
+  }}),{code:'OTHERS_ACCOUNT_AMBIGUOUS'});
+  assert.equal(fs.existsSync(path.join(root,'accounts/second/runtime')),false);
+  assert.equal(fs.existsSync(path.join(root,'.install.lock')),false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'config.json'))).othersAccount,undefined);
+});
+
+test('linked doctor bounds stalled account checks and still performs local diagnostics',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-doctor-deadline-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  for(const account of ['main','second','third','fourth','fifth','sixth']){
+    const folder=account==='main'?directory:path.join(directory,'accounts',account);
+    write(path.join(folder,'config.json'),{...config,host:'linked.invalid',homeHost:'home.invalid',linkedVia:'home.invalid',account});
+    write(path.join(folder,'rules.json'),{version:1,rules:[]});
+  }
+  const calls=[];let active=0,peak=0,local=false,finish;
+  // A wedged adapter deliberately ignores its transport deadline; doctor owns the outer budget.
+  const stalled=new Promise(resolve=>{finish=resolve;});
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  const inspection=doctor({directory,rulesTimeoutMs:40,rulesBudgetMs:55,env:{HOME:directory},execute:async()=>({stdout:''}),call:async()=>{local=true;return {ok:true};},forward:async(host,req,_execute,options)=>{
+    calls.push({host,account:req.account,timeoutMs:options?.timeoutMs});active++;peak=Math.max(peak,active);
+    try{return await stalled;}finally{active--;}
+  }});
+  try{
+    assert.equal(calls.length,2,'independent accounts start together');
+    t.mock.timers.tick(40);await new Promise(setImmediate);
+    assert.equal(calls.length,4);
+    t.mock.timers.tick(15);
+    const report=await inspection;
+    assert.equal(report.issues.filter(i=>i.code==='RULES_CHECK_FAILED').length,6);
+    assert.equal(report.checks.rules,false);assert.equal(local,true);
+    assert.ok(calls.every(c=>c.timeoutMs>0 && c.timeoutMs<=40));
+    assert.equal(calls.length,4,'checks past the shared budget do not start');
+    assert.ok(peak>=2,'independent accounts are checked concurrently');
+    assert.equal(Date.now(),1055);
+  }finally{finish({ok:true,bundle:{version:1,rules:[]}});await inspection;}
+});
+
+for(const order of [['main','second'],['second','main']])test(`install records the second account route with ${order[0]} installed first`,async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-account-install-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  const options={bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async()=>({})};
+  for(const account of order)await install({...options,directory:account==='main'?root:path.join(root,'accounts',account),config:{...config,account}});
+  const main=JSON.parse(fs.readFileSync(path.join(root,'config.json')));
+  assert.equal(main.othersAccount,'second');
+  assert.equal(main.ownerChat,config.ownerChat);
+  await install({...options,directory:root,config,upgrade:true});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'config.json'))).othersAccount,'second','upgrades keep the route');
+});
+
+test('account install preserves an explicit route and never guesses between multiple accounts',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-account-choice-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  const options={directory:root,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async()=>({})};
+  for(const account of ['second','third'])write(path.join(root,'accounts',account,'config.json'),{...config,account});
+  await assert.rejects(install(options),{code:'OTHERS_ACCOUNT_AMBIGUOUS'});
+  assert.equal(fs.existsSync(path.join(root,'runtime')),false);
+  await install({...options,config:{...config,othersAccount:'third'}});
+  await install({...options,directory:path.join(root,'accounts/second'),config:{...config,account:'second'},upgrade:true});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'config.json'))).othersAccount,'third');
+});
+
+test('a failed secondary installation leaves the main config intact',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-account-failed-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dependency=path.join(root,'ask.py');fs.writeFileSync(dependency,'# fixture');
+  write(path.join(root,'config.json'),config);const before=fs.readFileSync(path.join(root,'config.json'),'utf8');
+  await assert.rejects(install({directory:path.join(root,'accounts/second'),config:{...config,account:'second'},bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async()=>{throw new Error('fixture npm failure');}}),/fixture npm failure/);
+  assert.equal(fs.readFileSync(path.join(root,'config.json'),'utf8'),before);
+});
+
+test('linked doctor compares every local account with the same account at home without writing',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-rules-doctor-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const second=path.join(directory,'accounts/second');
+  const local={...config,host:'linked.invalid',homeHost:'home.invalid',linkedVia:'transport.invalid'};
+  write(path.join(directory,'config.json'),local);write(path.join(second,'config.json'),{...local,account:'second'});
+  const empty={version:1,rules:[]},home={...empty,permissions:{'person@lid':{send:'ask'}}};
+  write(path.join(directory,'rules.json'),empty);write(path.join(second,'rules.json'),empty);
+  const before=fs.readFileSync(path.join(second,'rules.json'),'utf8'),calls=[];
+  let mode='mismatch';
+  const forward=async(host,req)=>{
+    calls.push([host,req]);assert.equal(host,'home.invalid');assert.equal(req.cmd,'rules-get');
+    if(mode==='offline')throw new Error('fixture home offline');
+    return {ok:true,bundle:mode==='mismatch'&&req.account==='second'?home:empty};
+  };
+  const options={directory,forward,call:async()=>({ok:true,ready:true,linked:true}),execute:async()=>({stdout:''}),env:{HOME:directory}};
+  const report=await doctor(options);
+  const mismatch=report.issues.find(i=>i.code==='RULES_MISMATCH');assert.ok(mismatch);
+  assert.equal(mismatch.account,'second');assert.equal(mismatch.file,path.join(second,'rules.json'));
+  assert.match(mismatch.error,/home.invalid/);assert.match(mismatch.error,/back.?up|back up/i);assert.match(mismatch.error,/reconcile/i);
+  assert.equal(report.checks.rules,false);
+  assert.deepEqual(calls.map(c=>c[1].account),['main','second']);
+  assert.equal(fs.readFileSync(path.join(second,'rules.json'),'utf8'),before);
+  mode='matching';assert.ok(!(await doctor(options)).issues.some(i=>i.code==='RULES_MISMATCH'||i.code==='RULES_CHECK_FAILED'));
+  mode='offline';const offline=await doctor(options);
+  assert.equal(offline.issues.filter(i=>i.code==='RULES_CHECK_FAILED').length,2);
+  assert.ok(!offline.issues.some(i=>i.code==='RULES_MISMATCH'));
+  calls.length=0;mode='matching';await doctor({...options,directory:second});
+  assert.deepEqual(calls.map(c=>c[1].account),['second']);
+});
 test('M2: remote installation stages the plugin over stdin without needing a remote text entrance',async t=>{
   const staging=fs.mkdtempSync(path.join(os.tmpdir(),'text-remote-stage-'));t.after(()=>fs.rmSync(staging,{recursive:true,force:true}));
   assert.equal(typeof installRemote,'function');let got,bytes=0;const {EventEmitter}=require('node:events'),{PassThrough}=require('node:stream');

@@ -81,7 +81,7 @@ When an agent picks up the owner's message, the owner sees it: read ticks when t
 another number, or a ✅ reaction on their message when they share the agent's account (one number),
 whose own messages never show read ticks.
 
-At dispatch, every delivery receives short answering instructions: the respond command, JSON shape and mode line. This also covers retained and held deliveries and linked-host input. Existing instruction frames are reused or refreshed once, preserving message text and quotes. The longer briefing and saved role remain conditional on first delivery, compaction, elapsed time, a failed delivery, or unknown continuity. Compaction is checked independently of quote visibility with a bounded tail. The entire inspection path, including discovery and roster lookup, shares a 0.75-second deadline. Node starts the inspector in a dedicated process group and reserves the final 0.2 seconds for group-scoped TERM/KILL escalation, only while the leader remains unreaped. Python neither tracks PIDs nor adopts subprocesses. Every message keeps its sender, fence and delivery ID.
+At dispatch, every delivery receives short answering instructions: the respond command, JSON shape and mode line. This also covers retained and held deliveries and linked-host input. Existing instruction frames are reused or refreshed once, preserving message text and quotes. The longer briefing and saved role remain conditional on first delivery, compaction, elapsed time, a failed delivery, or unknown continuity. Compaction is checked independently of quote visibility with a bounded tail. The entire inspection path, including discovery and roster lookup, shares a 0.75-second deadline. Node starts a dedicated process-group leader, which runs the inspector and reports completion separately from exit. Success, failure and timeout all receive group-scoped TERM/KILL cleanup before the leader is reaped; the deadline reserves the final 0.2 seconds for escalation. Only that owned group is signalled; the inspector does not adopt subprocesses. Every message keeps its sender, fence and delivery ID.
 
 A grandchild that deliberately leaves the inspection's process group can outlive the inspection.
 
@@ -372,6 +372,32 @@ and refuses customized source for an in-place merge. Repair preserves customizat
 resolves literal dependencies without executing user code, and stages dependency repair
 separately. Healthy dependency patches and custom service settings are preserved; macOS
 plists without ProcessType gain Interactive, and the matching installed job is reloaded.
+
+Installing the sole secondary account records its name as `othersAccount` in the
+main config on that machine. Installing main after secondary does the same. An
+explicit saved choice is preserved; with several secondary accounts and no choice,
+install refuses with `OTHERS_ACCOUNT_AMBIGUOUS` until the main config names one.
+The route is written only after the runtime has been staged successfully.
+Publication takes the shared runtime root's `.install.lock`, re-reads the current
+configs, and infers a route only while it remains unset. Choices changed during
+staging are preserved. `INSTALL_BUSY` means another installation owns the lock;
+retry when it finishes. Inspect an interrupted installation before removing a
+leftover lock. Account ambiguity is rechecked under that lock before publication.
+
+On a linked machine, main's doctor compares every installed account's rules with
+that same account at `homeHost`; an account-specific doctor checks that account.
+`RULES_MISMATCH` names the account and local file. Back up that file, read the home's
+bundle through `text.cjs request --via HOME --account ACCOUNT` with JSON
+`{"cmd":"rules-get"}`, and reconcile the reviewed rules on every machine before
+running doctor again. Preserve intended customizations when reconciling. A normal
+`rules-set` or `sync-rules` proposal cannot repair different starting bundles:
+replication refuses with `RULE_CONFLICT`. Doctor never writes rules or sends
+messages. `RULES_CHECK_FAILED` means the comparison could not complete; restore
+home access or repair the named account files, then rerun doctor.
+Rule diagnostics check two accounts concurrently, with a two-second deadline per
+home read and a shared five-second budget for all accounts. Unchecked or timed-out
+accounts report `RULES_CHECK_FAILED`; local diagnostics still run. Doctor does not
+use the send transport's longer default wait for these reads.
 
 `setup convert` imports an earlier configuration into this format.
 
