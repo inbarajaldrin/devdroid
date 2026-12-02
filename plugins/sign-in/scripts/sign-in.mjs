@@ -60,7 +60,7 @@ export function parse(argv){
   };
   const definition=definitions[cmd]||siteCLI.definition(cmd,args);insist(definition,'USAGE',HELP);const [count,allowed]=definition,values=[],options={};let rest=[];
   while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run'].includes(cmd)||siteCLI.takesRest(cmd),'USAGE','This command does not take trailing arguments');rest=args.splice(0);break;}
-    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish','read-only'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
+    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
   insist(count===-1?values.length<=1:values.length===count,'USAGE',HELP);
@@ -130,10 +130,11 @@ async function dispatch(argv,dependencies={}){
     return {account:name,site:key,status:dead?'attention-required':current.status,code:dead?'KEEPER_STOPPED':current.code,session:current.session,opener:current.opener||null,notify:current.notify||null,notification:current.notification||null};
   }
   if(cmd==='grant'){
+    insist(!o.via,'USAGE','API access is governed by provider consent; grant applies to browser work');
     insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run grant on the machine that holds this sign-in');
     // For a site that keeps the sign-in only in the person's tab, a fresh check always looks signed out;
     // then the live sign-in tab is checked instead. A different account showing still refuses.
-    const prove=async()=>{if(o.via)return siteCLI.prove(file,name,a,o.site);
+    const prove=async()=>{
       try{return await check(file,name,a,o.site);}catch(e){if(!['SIGNED_OUT','IDENTITY_LOADING','MARKER_NOT_ON_PAGE'].includes(e.code))throw e;
         try{return await drive(file,name,a,o.site,['browser','--session','signin','get','title']);}catch(tab){if(['SIGNIN_TAB_UNKNOWN','SIGNIN_TAB_NOT_READY'].includes(tab.code))throw e;throw tab;}}};
     const {approveOnScreen,grantMessage,canAskOnScreen}=await import('../lib/approval.mjs');canAskOnScreen();

@@ -6,7 +6,7 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { HOME, ROOT, insist, Refusal, read, locked, atomicJSON, writeNew, run, local, remote, oc, ocPrivate, protectSession, untrusted,sessionState,setSessionState,grantKey } from '../lib/core.mjs';
 import {remember,decide} from '../lib/rulings.mjs';
-import { load, accountAt, validate, canonical, drivable, permission } from '../lib/accounts.mjs';
+import { load, accountAt, validate, canonical, drivable } from '../lib/accounts.mjs';
 import { identityScopes, exactScope, email, projectID, googleService,scopeDenied } from './contract.mjs';
 import { download, verifyFiles, fileHashes } from '../lib/setup.mjs';
 import { check, verify, navigate, launch, bridgeOperation, stateLocked } from '../lib/sign-in.mjs';
@@ -22,7 +22,7 @@ export const explanation = {
   browser:'A bridge reuses the pages you signed into; you sign in by hand.',
   api:'Google API control lets agents call explicitly chosen services directly, using your own project and Desktop OAuth client. You choose exact scopes and give consent.',
   recommendation:'Offer this during setup. Choose browser-only unless you want API control now; you can add it later.',
-  permissions:'OAuth scopes give technical access, not permission to change things. Writes still need your OK or your exact standing grant.',
+  permissions:'The exact OAuth scopes you approve authorize API access. Agents follow their own rules about asking before final actions.',
   gates:'Your agent sets up your project after your approval in an on-screen window for each commit. Only you accept Google Terms of Service (a legal agreement in your name) and approve Google OAuth consent in the browser. Workspace admin blocks stop setup.',
 };
 const now = () => new Date().toISOString();
@@ -52,8 +52,8 @@ export function googleContract(name,a) {
   const g=a.google;
   return crypto.createHash('sha256').update(JSON.stringify({protocol:'google-rulings-v1',account:name,holder:a.machine.id,bridge:{name:a.bridge.name,port:a.bridge.port,profileDir:path.resolve(a.bridge.profileDir),driveBlocked:!!a.bridge.driveBlocked},person:g?.person,email:g?.expectedEmail?.toLowerCase(),project:g?.project,production:g?.productionConfirmedAt,audience:g?.audience,optIn:{userWords:g?.optIn?.userWords,at:g?.optIn?.at},services:Object.entries(g?.services||{}).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([name,s])=>({name,api:s.api,scopes:[...s.scopes].sort(),connectedAt:s.connectedAt}))})).digest('hex');
 }
-export async function delegateGoogle(a,name,route,args,delegate=remote,transport) {
-  const expected=googleContract(name,a),proof=await delegate(a,['google',route,name,'--expect',expected,...args],transport);
+export async function delegateGoogle(a,name,route,args,delegate=remote) {
+  const expected=googleContract(name,a),proof=await delegate(a,['google',route,name,'--expect',expected,...args]);
   insist(proof?.googleContract===expected&&Object.hasOwn(proof,'result'),'GOOGLE_REMOTE_CONTRACT','The holder did not prove the expected Google account, project and scopes');
   return proof.result;
 }
@@ -66,7 +66,7 @@ export async function syncGoogle(file,name,a,{delegate=remote}={}){
  insist(!local(a.machine),'GOOGLE_SYNC_LOCAL','Run sync on the controller');
  const report=await delegate(a,['google','metadata',name]);
  insist(report?.protocol==='google-rulings-v1'&&report.account===name&&report.machine===a.machine.id&&JSON.stringify(report.bridge)===JSON.stringify({name:a.bridge.name,port:a.bridge.port,profileDir:a.bridge.profileDir}),'GOOGLE_REMOTE_CONTRACT','Metadata came from another bridge, holder or protocol');
- insist(report.rulings&&typeof report.rulings==='object'&&!Array.isArray(report.rulings)&&Array.isArray(report.permissions),'GOOGLE_REMOTE_CONTRACT','Holder metadata must include a complete ruling and API-grant snapshot');
+ insist(report.rulings&&typeof report.rulings==='object'&&!Array.isArray(report.rulings)&&Array.isArray(report.permissions),'GOOGLE_REMOTE_CONTRACT','Holder metadata must include a complete ruling and account metadata snapshot');
  await mutate(file,name,(fresh,data)=>{if(report.google)fresh.google=report.google;else delete fresh.google;fresh.permissions=[...fresh.permissions.filter(p=>p.via!=='google'),...(report.google?report.permissions||[]:[])];for(const key of Object.keys(data.rulings))if(accountRuling(key,name))delete data.rulings[key];for(const [key,r]of Object.entries(report.rulings||{})){insist(accountRuling(key,name)||key===`project.${fresh.google?.person}`||key===`production.${fresh.google?.person}`||key===`audience.${fresh.google?.person}`||key===`website.${fresh.google?.person}`,'GOOGLE_REMOTE_CONTRACT','Unrelated ruling in remote metadata');data.rulings[key]=r;}});
  return {account:name,synced:true,secretsTransferred:false};
 }
@@ -286,61 +286,14 @@ export function readArgs(service,args) {
   if(split>=0){insist(args.length===split+2,'GOOGLE_READ_ONLY','Only one --params JSON object is allowed');try{params=JSON.parse(args.at(-1));}catch{}insist(params&&typeof params==='object'&&!Array.isArray(params),'GOOGLE_READ_ONLY','Expected a params object');}
   return [service,...words,...(params?['--params',JSON.stringify(params)]:[])];
 }
-const MAX_CALL_INPUT=1024*1024;
-function inputArgs(bytes){
-  insist(bytes.length<=MAX_CALL_INPUT,'GOOGLE_CALL_INPUT','Call input must be at most 1 MiB');
-  const text=bytes.toString('utf8');
-  insist(Buffer.from(text,'utf8').equals(bytes),'GOOGLE_CALL_INPUT','Call input must be UTF-8');
-  let args;try{args=JSON.parse(text);}catch{}
-  insist(Array.isArray(args)&&args.length>0&&args.every(v=>typeof v==='string'&&!v.includes('\0')),'GOOGLE_CALL_INPUT','Call input must be a JSON array of argument strings');
-  return args;
-}
-export function callInput(file){
-  privateStat(file,false);
-  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
-  try{
-    const s=fs.fstatSync(fd);
-    insist(s.isFile()&&s.uid===process.getuid?.()&&(s.mode&0o077)===0,'GOOGLE_PRIVATE_PATH','Call input must be an owner-only regular file');
-    insist(s.size<=MAX_CALL_INPUT,'GOOGLE_CALL_INPUT','Call input must be at most 1 MiB');
-    return inputArgs(fs.readFileSync(fd));
-  }finally{fs.closeSync(fd);}
-}
-export async function callStream(stream=process.stdin){
-  insist(!stream.isTTY,'GOOGLE_CALL_INPUT','Delegated call input must arrive on stdin');
-  const chunks=[];let size=0;
-  for await(const chunk of stream){const bytes=Buffer.from(chunk);size+=bytes.length;insist(size<=MAX_CALL_INPUT,'GOOGLE_CALL_INPUT','Call input must be at most 1 MiB');chunks.push(bytes);}
-  return inputArgs(Buffer.concat(chunks));
-}
-function callWords(args){
-  const split=args.findIndex(v=>v.startsWith('--')),words=split<0?args:args.slice(0,split);
-  insist(words.length>0&&(words.length===1&&/^\+[a-z][a-z0-9-]*$/.test(words[0])||words.length>=2&&words.every(w=>/^[a-zA-Z][a-zA-Z0-9]*$/.test(w))),'GOOGLE_CALL_ARGS','Use discovery resource names and a method, or a +helper');
-  if(!words[0].startsWith('+')){
-    const flags=split<0?[]:args.slice(split),seen=new Set();
-    for(let i=0;i<flags.length;i+=2){
-      insist(['--params','--json','--upload','--upload-content-type','--output'].includes(flags[i])&&!seen.has(flags[i])&&typeof flags[i+1]==='string','GOOGLE_CALL_ARGS','Use one value for each discovery input or output option');seen.add(flags[i]);
-      if(['--params','--json'].includes(flags[i])){let value;try{value=JSON.parse(flags[i+1]);}catch{}insist(value&&typeof value==='object'&&!Array.isArray(value),'GOOGLE_CALL_ARGS','Discovery params and body must be JSON objects');}
-    }
-  }
-  return words;
-}
-function unchangedCall(file,name,a,snapshot){
-  currentGoogle(file,name,a);const fresh=accountAt(load(file),name);drivable(fresh);
-  insist(JSON.stringify(fresh)===snapshot,'GOOGLE_ACCOUNT_CHANGED','The account or standing grants changed during the call');
-}
-const uncertainCall=()=>new Refusal('GOOGLE_OUTCOME_UNCERTAIN','Google did not confirm the changing call. Do not retry automatically. Check the affected resource and its activity/history first; for mail, check Drafts and Sent.');
-export async function callGoogle(file,name,a,service,args,options={},deps={}){
-  enabled(file);googleService(a,service);drivable(a);const words=callWords(args);
+const uncertainCall=()=>new Refusal('GOOGLE_OUTCOME_UNCERTAIN','Google did not confirm the call. Do not retry automatically. Check the affected service’s own history and resource state before deciding whether to retry.');
+export async function callGoogle(file,name,a,service,args,deps={}){
+  enabled(file);googleService(a,service);drivable(a);
+  insist(Array.isArray(args)&&args.length&&args.every(v=>typeof v==='string'&&!v.includes('\0')),'GOOGLE_CALL_ARGS','Provide native gws arguments as strings without null bytes');
   if(!local(a.machine)){
-    // The holder determines GET versus change and enforces its own current grants.
-    // Private input travels over SSH stdin, never in the remote command string.
-    const transport=options.privateInput?{input:JSON.stringify(args)}:undefined;
-    const routed=['--service',service,...['action','resource'].flatMap(k=>options[k]?['--'+k,options[k]]:[]),...(options.readOnly?['--read-only']:[]),...(transport?['--input-file','-']:['--',...args])];
-    try{return untrusted(await delegateGoogle(a,name,'call',routed,deps.delegate,transport),'remote-google-api');}
+    try{return untrusted(await delegateGoogle(a,name,'call',['--service',service,'--',...args],deps.delegate),'remote-google-api');}
     catch(e){if(['COMMAND_FAILED','GOOGLE_REMOTE_CONTRACT','WRONG_MACHINE'].includes(e.code))throw uncertainCall();throw e;}
   }
-  // gws 0.22.5 parses JSON and helper text directly from argv. Until the
-  // transport supports file/stdin values, expanding private input would expose it.
-  insist(!options.privateInput,'GOOGLE_PRIVATE_INPUT_UNSUPPORTED',`Pinned gws ${gwsPin.version} accepts request bodies and helper text only in process arguments. Private input was not forwarded. Use the browser or a CLI option that reads a file until a private transport is available.`);
   const d={root:HOME,guard:privateHolder,install:installGws,execute:run,...deps};await d.guard(a.machine);
   currentGoogle(file,name,a);
   const rules=await servicePolicy(file,name,a,service,d.ask),home=googleHome(file,name,a,d.root);
@@ -349,27 +302,20 @@ export async function callGoogle(file,name,a,service,args,options={},deps={}){
     const bin=await d.install({root:d.root}),env=isolatedEnv(home);
     judgeGoogle(a,service,await gwsJSON(bin,['auth','status'],env,d.execute));
     currentGoogle(file,name,a);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during identity proof');
-    const schema=words[0].startsWith('+')?null:await gwsJSON(bin,['schema',[service,...words].join('.')],env,d.execute);
-    const reading=schema?.httpMethod==='GET';
-    insist(!options.readOnly||reading,'GOOGLE_READ_ONLY','The read alias only permits discovery GET requests');
-    const fresh=accountAt(load(file),name),action=options.action||'edit';
-    if(!reading)insist(!['read','export'].includes(action)&&!permission(fresh,service,action,options.resource,'google').needsUserOK,'GRANT_REQUIRED',`Changing calls need the person's standing grant: grant ${name} --via google --site ${service} --action ${action} --resource EXACT_RESOURCE --why "what you will do"`);
-    currentGoogle(file,name,a);drivable(fresh);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during identity proof');
-    const snapshot=JSON.stringify(fresh);
     try{
-      dispatched=!reading;
+      dispatched=!deps.readOnly;
       const result=await gwsJSON(bin,[service,...args],env,d.execute);
-      unchangedCall(file,name,a,snapshot);insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during the call');
+      currentGoogle(file,name,a);drivable(accountAt(load(file),name));insist(JSON.stringify(load(file).rulings)===rules,'GOOGLE_ACCOUNT_CHANGED','Saved rulings changed during the call');
       return untrusted(result,'google-api');
-    }catch(e){if(!reading)throw uncertainCall();throw e;}
-  });}catch(e){if(dispatched)throw e;return recoverGrant(e,file,name,a,service,deps,()=>callGoogle(file,name,accountAt(load(file),name),service,args,options,{...deps,renewed:true}));}
+    }catch(e){if(!deps.readOnly)throw uncertainCall();throw e;}
+  });}catch(e){if(dispatched)throw e;return recoverGrant(e,file,name,a,service,deps,()=>callGoogle(file,name,accountAt(load(file),name),service,args,{...deps,renewed:true}));}
 }
 export async function readGoogle(file,name,a,service,args,deps={}) {
   enabled(file);googleService(a,service);drivable(a);
   readArgs(service,args);
   // Preserve the read-only alias's remote protocol for older controllers.
   if(!local(a.machine))return untrusted(await delegateGoogle(a,name,'read',['--service',service,'--',...args],deps.delegate),'remote-google-api');
-  return callGoogle(file,name,a,service,args,{readOnly:true},deps);
+  return callGoogle(file,name,a,service,args,{...deps,readOnly:true});
 }
 async function recoverGrant(error,file,name,a,service,deps,retry){
   if(error.code!=='GOOGLE_GRANT_EXPIRED'||deps.renewed)throw error;
@@ -447,7 +393,7 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
   for(const [key,s]of Object.entries(candidate.google.services)){const r=load(file).rulings,sr=r[`scope.${name}.${key}`],serviceRule=r[`service.${name}.${key}`];insist(serviceRule?.value!=='no','GOOGLE_SERVICE_CONSENT','A service in this consent union was declined');insist(!scopeDenied(sr,s.scopes),'GOOGLE_SCOPE_REVOKED','A scope in this consent union was revoked');if(key!==service&&(!serviceRule||serviceRule.value==='ask'))insist(await decide(file,`service.${name}.${key}`,ask,`Allow this consent for existing service ${name}/${key}, ${s.api}, scopes ${s.scopes.join(', ')}?`,{api:s.api,scopes:s.scopes})==='yes','GOOGLE_SERVICE_CONSENT','Existing service request declined or deferred');if(sr?.value==='ask')insist(await decide(file,`scope.${name}.${key}`,ask,`Allow this consent for ${name}/${key}, scopes ${s.scopes.join(', ')}?`,{scopes:s.scopes})==='yes','GOOGLE_SERVICE_CONSENT','Scope request declined or deferred');}
   if(scopeRuling?.value==='yes'&&scopeRuling.scopes?.includes(scope)&&load(file).rulings[`service.${name}.${service}`]?.value!=='ask')await remember(file,`service.${name}.${service}`,'yes',{api,scopes:candidate.google.services[service].scopes});
   insist(!(scopes.includes('https://www.googleapis.com/auth/gmail.metadata')&&['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.modify','https://mail.google.com/'].some(s=>scopes.includes(s))),'GOOGLE_SCOPE_REPLACEMENT','gws removes redundant Gmail metadata access. Review --replace-scope https://www.googleapis.com/auth/gmail.metadata instead of silently changing the chosen scopes.');
-  insist(await decide(file,`service.${name}.${service}`,ask,`${warning}Connect ${name}/${service} for ${a.google.expectedEmail} using ${api}, adding ${scope}${replaceScope?`, replacing ${replaceScope}`:''}? Requested scopes, including identity and existing services: ${scopes.join(', ')}. This is technical access, not permission to write. Only you approve Google’s OAuth consent page in the browser; sign-in never clicks it.`,{api,scopes:candidate.google.services[service].scopes})==='yes','GOOGLE_SERVICE_CONSENT','Service request declined or deferred');
+  insist(await decide(file,`service.${name}.${service}`,ask,`${warning}Connect ${name}/${service} for ${a.google.expectedEmail} using ${api}, adding ${scope}${replaceScope?`, replacing ${replaceScope}`:''}? Requested scopes, including identity and existing services: ${scopes.join(', ')}. Your OAuth consent authorizes API access within these scopes. Agents follow their own rules about final actions. Only you approve Google’s OAuth consent page in the browser; sign-in never clicks it.`,{api,scopes:candidate.google.services[service].scopes})==='yes','GOOGLE_SERVICE_CONSENT','Service request declined or deferred');
   const approvedRules=JSON.stringify(load(file).rulings);
   const home=googleHome(file,name,a,d.root);
   return locked(path.join(home,'operation'),async()=>{
