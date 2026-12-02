@@ -258,14 +258,17 @@ Drive checks the task page before reads and actions, and checks its location
 and identity after page-changing commands. Navigation is checked after opening;
 close reads no page. Google Console and Google sign-in pages refuse.
 
-Reading, moving around, `run` and `eval` need no grant. Every other command changes the page
-and needs the person's standing grant for that part of the site. Ask for it with
+Reading, moving around, `run` and `eval` need no grant. To approve and execute a
+page change once, use `ask LOGIN --site SITE --why TEXT -- browser --session TASK COMMAND …`.
+The window shows the operation and its script, if any. Approval applies only to that
+operation on the checked page; it saves no permission for later calls. For continuing
+permission on that part of the site, use
 `grant LOGIN --site SITE --action fill --resource example.invalid/path/ --why "what you
 will do"` (`--action upload` for `upload`): a window on the person's screen shows the
 request and the reason, and only a click on Allow records it. Don't allow, or no
 answer within ten minutes, changes nothing and is not saved. A machine with no screen
-refuses; use the holder with the person’s screen. Without a grant, a change refuses
-with `GRANT_REQUIRED` and prints the request; a `run` or `eval` script without one runs
+refuses; use the holder with the person’s screen. Without approval, a change refuses
+with `GRANT_REQUIRED` and prints the request; a `run` or `eval` script without approval runs
 read-only, and any click, submit, typing or value change it attempts is blocked in the
 page and reported.
 
@@ -404,9 +407,9 @@ keys, are listed as skipped), how many cookies carried, and whether sign-in's ow
 # Permissions and saved instructions
 
 For browser work, reads and read-only scripts need no grant. Every changing
-operation needs the person's standing grant for that login, site, action and
-resource. Only the person records it through the existing on-screen `grant`
-window. An omitted resource matches no grant. `permission` reports the decision
+operation needs approval for that operation through `ask LOGIN --why TEXT -- browser …`,
+or a standing grant for that login, site, action and resource through `grant`.
+Only the person approves these on-screen windows. An omitted resource matches no grant. `permission` reports the decision
 and identity readiness; it never grants access. Drive blocks override every grant.
 Browser permissions are an agent policy, not a shell security boundary; flags,
 OAuth scopes and agent-authored files do not create browser permission.
@@ -416,7 +419,9 @@ final, paid, legal or hard to undo (submitting, publishing, sending or forwardin
 mail, reaching other people, sharing, changing permissions, deleting, paying,
 signing out, accepting terms or a license), show the person the specific proposed
 call in full: what will happen, to whom, and the exact content or change. Then ask
-through `ask LOGIN --why "what you are about to do"` or in chat. The window
+through `ask LOGIN --why "what you are about to do" -- browser --session TASK COMMAND …`
+to approve and execute one operation, or ask in chat. Without a command, `ask`
+returns the answer without executing anything. The window
 returns `allowed` only after the person's click, saves nothing, and the next such
 action asks again. Do not treat a flag, an OAuth scope, a standing grant or a past
 approval as the person's current decision. Never turn a draft or preview into a
