@@ -161,14 +161,7 @@ def codex_helper_path():
 
 RELAY_MODEL = os.environ.get("ASK_RELAY_MODEL", "haiku")
 REOPEN_SECONDS = 60
-# A process started by a Claude session carries these. A session reopened with them believes it is
-# that session's child and runs without saving its transcript, so a reopen drops them; settings the
-# user applies to every session pass through. move-session keeps the same list (a test holds them equal).
-SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
-                   "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-                   "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
-                   "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CODEX_COMPANION_SESSION_ID", "CMUX_SURFACE_ID",
-                   "TEXT_TARGET")
+from session_reopen import SESSION_MARKERS, carry_record
 STARTED = __import__("time").monotonic()
 
 
@@ -480,14 +473,7 @@ def moved_by_prefix(text):
 
 
 def carry_crons(session_id):
-    """Before a reopen: write the session's scheduled jobs as they are now into its transcript, since
-    Claude restores them from the newest record of them, which can be stale. Uses move-session's reading
-    of the transcript when that skill is installed beside this one; returns how many jobs, or None."""
-    try:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "move-session" / "scripts"))
-        import move_session
-    except Exception:
-        return None
+    """Append current scheduled jobs before Claude restores a reopened session."""
     files = sorted((Path.home() / ".claude/projects").glob("*/" + session_id + ".jsonl"), key=lambda f: f.stat().st_mtime)
     if not files:
         return None
@@ -497,7 +483,7 @@ def carry_crons(session_id):
             records.append(json.loads(line))
         except ValueError:
             continue
-    carry = move_session.carry_record(records, session_id)
+    carry = carry_record(records, session_id)
     if carry is None:
         return None
     with open(files[-1], "a", encoding="utf-8") as stream:
