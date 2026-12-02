@@ -1,8 +1,10 @@
 """Run on the selected host over SSH; JSON requests, argv-based git/Claude calls."""
 import hashlib
+import glob
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import stat
 import subprocess
@@ -10,8 +12,8 @@ import sys
 import tempfile
 
 
-def run(*args, cwd=None, env=None):
-    result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, timeout=600)
+def run(*args, cwd=None, env=None, input=None):
+    result = subprocess.run(args, cwd=cwd, env=env, input=input, text=True, capture_output=True, timeout=600)
     if result.returncode:
         raise ValueError((result.stderr or result.stdout or 'Command failed: ' + ' '.join(args)).strip())
     return result.stdout.strip()
@@ -59,6 +61,114 @@ def publish_provider(script):
         os.replace(temporary, record)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def environment_file(contents):
+    """systemd.exec EnvironmentFile values: quoting/continuations, no shell evaluation."""
+    if any(c in contents for c in ('\0', '\ufeff')):
+        raise ValueError('invalid service environment file encoding')
+    assignments, position = {}, 0
+    while position < len(contents):
+        end = contents.find('\n', position)
+        end = len(contents) if end < 0 else end
+        header = contents[position:end]
+        if header.lstrip().startswith(('#', ';')) and header.endswith('\\'):
+            # systemd changed comment continuation handling in v254; never guess.
+            raise ValueError('unsupported continuation in service environment file comment')
+        if header.lstrip().startswith(('#', ';')) or '=' not in header:
+            position = end + 1
+            continue
+        key, _ = header.split('=', 1)
+        position += header.index('=') + 1
+        value, mode, trim = [], 'start', None
+        while position < len(contents):
+            char = contents[position]
+            position += 1
+            if mode == 'single':
+                if char == "'":
+                    mode = 'start'
+                else:
+                    value.append(char)
+                continue
+            if mode == 'double':
+                if char == '"':
+                    mode = 'start'
+                    continue
+                if char != '\\':
+                    value.append(char)
+                    continue
+            elif char == '\n':
+                break
+            elif mode == 'start':
+                if char in ' \t\r':
+                    continue
+                if char in "'\"":
+                    mode = 'single' if char == "'" else 'double'
+                    continue
+                mode = 'plain'
+            if char == '\\':
+                trim = None
+                if position < len(contents):
+                    escaped = contents[position]
+                    position += 1
+                    if escaped != '\n':
+                        if mode == 'double' and escaped not in '\\"`$':
+                            value.append('\\')
+                        value.append(escaped)
+            else:
+                if char in ' \t\r':
+                    if trim is None:
+                        trim = len(value)
+                else:
+                    trim = None
+                value.append(char)
+        if mode == 'plain' and trim is not None:
+            del value[trim:]
+        if re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', key.strip()):
+            assignments[key.strip()] = ''.join(value)
+    return assignments
+
+
+def service_environment(unit):
+    # User services inherit the manager's environment, rather than this SSH shell's overrides.
+    env = {key:value for key, value in os.environ.items() if key not in ('ASK_SCRIPT', 'CODEX_HOME')}
+    for block in [run('systemctl', '--user', 'show-environment'),
+                  run('systemctl', '--user', 'show', unit, '--property=Environment', '--value')]:
+        for item in shlex.split(block):
+            key, separator, value = item.partition('=')
+            if separator:
+                env[key] = value
+    # Loaded-unit properties have already resolved EnvironmentFile= quoting, the
+    # optional '-' prefix and specifiers. systemctl emits one path/flag pair per line.
+    declarations = run('systemctl', '--user', 'show', unit, '--property=EnvironmentFiles', '--value')
+    for declaration in declarations.splitlines():
+        match = re.fullmatch(r'(.+) \(ignore_errors=(yes|no)\)', declaration)
+        if not match or not Path(match[1]).is_absolute():
+            raise ValueError('unreadable service environment file declaration')
+        pattern, optional = match[1], match[2] == 'yes'
+        files = sorted(glob.glob(pattern))
+        if not files and not optional:
+            raise ValueError('required service environment file is unavailable')
+        for name in files:
+            try:
+                with open(name, 'r', encoding='utf-8', newline='') as stream:
+                    before = os.fstat(stream.fileno())
+                    contents = stream.read(1024 * 1024 + 1)
+                    after = os.fstat(stream.fileno())
+            except OSError:
+                if optional:
+                    continue
+                raise ValueError('required service environment file is unreadable') from None
+            except UnicodeError:
+                raise ValueError('invalid service environment file encoding') from None
+            if len(contents) > 1024 * 1024 or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError('oversized or changing service environment file')
+            env.update(environment_file(contents))
+    for item in shlex.split(run('systemctl', '--user', 'show', unit, '--property=UnsetEnvironment', '--value')):
+        key, separator, value = item.partition('=')
+        if not separator or env.get(key) == value:
+            env.pop(key, None)
+    return env
 
 
 def verify_ask(checkout, commit, reconcile=False):
@@ -111,16 +221,14 @@ def verify_ask(checkout, commit, reconcile=False):
         account = file.parent.name if file and file.parent.parent.name == 'accounts' else 'main'
         if file:
             unit = 'devdroid-text' + ('' if account == 'main' else '-' + account) + '.service'
-            for item in shlex.split(run('systemctl', '--user', 'show', unit, '--property=Environment', '--value')):
-                key, separator, value = item.partition('=')
-                if separator:
-                    env[key] = value
+            env = service_environment(unit)
         # Execute the same provider-selection entrance used by the deployed daemon
         # and doctor. This resolves a path only; ask.py and agents are never invoked.
-        source = "const {resolveAsk}=require(process.argv[1]);console.log(resolveAsk(JSON.parse(process.argv[2])));"
-        script = Path(run('node', '-e', source, str(checkout / 'plugins/text/engine/lib/ask.cjs'), json.dumps(config), env=env)).resolve()
+        source = "const {resolveAsk}=require(process.argv[1]);console.log(resolveAsk(JSON.parse(require('node:fs').readFileSync(0,'utf8'))));"
+        settings = {'askScript':config['askScript']} if 'askScript' in config else {}
+        script = Path(run('node', '-e', source, str(checkout / 'plugins/text/engine/lib/ask.cjs'), input=json.dumps(settings), env=env)).resolve()
         if script not in providers:
-            raise ValueError('resolved ask provider for ' + account + ' is not a deployed install: ' + str(script))
+            raise ValueError('resolved ask provider for ' + account + ' is not a deployed install')
         resolved.append({'account':account, 'script':str(script)})
     return resolved
 

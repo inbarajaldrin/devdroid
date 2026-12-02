@@ -36,8 +36,8 @@ function fixture(t){
   shim('ssh',`import os,sys,subprocess,json\na=sys.argv[1:]\nwhile a and a[0]=='-o': a=a[2:]\nassert a.pop(0)=='fixture.invalid'\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['ssh',a])+ '\\n')\nif os.environ.get('FAIL_CLEANUP') and a[0].startswith('rm -rf -- '):\n subprocess.run(a[0],shell=True,check=True)\n sys.exit('fixture cleanup failed')\ne=dict(os.environ,HOME=os.environ['REMOTE_HOME'])\nsys.exit(subprocess.run(a[0],shell=True,env=e,cwd=e['HOME']).returncode)\n`);
   shim('scp',`import os,sys,shutil,shlex,json\na=[v for v in sys.argv[1:] if v!='-q']\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['scp',a])+'\\n')\ndef remote(p):\n if not p.startswith('fixture.invalid:'):return p\n p=shlex.split(p.split(':',1)[1])[0]\n return p if p.startswith('/') else os.path.join(os.environ['REMOTE_HOME'],p)\nfor s in a[:-1]:shutil.copy(remote(s),remote(a[-1]))\n`);
   shim('claude',fs.readFileSync(path.join(__dirname,'deploy-claude-fixture.py'),'utf8'));
-  shim('systemctl',`import os,sys,json\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['restart' if 'restart' in sys.argv else 'service-inspect',sys.argv[1:]])+'\\n')\nif 'show' in sys.argv:print(os.environ.get('SERVICE_ASK_ENV',''))\n`);
-  return {repo,home,market,before,after,git,env,log,oldAsk,run:(only='text,plugins')=>spawnSync(process.execPath,[path.join(repo,'tools/deploy.mjs'),'--host','fixture.invalid','--only',only],{encoding:'utf8',env,timeout:30000}),events:()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse):[]};
+  shim('systemctl',`import os,sys,json\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['restart' if 'restart' in sys.argv else 'service-inspect',sys.argv[1:]])+'\\n')\nif 'show-environment' in sys.argv:print(os.environ.get('SERVICE_MANAGER_ENV',''))\nif '--property=Environment' in sys.argv:print(os.environ.get('SERVICE_ASK_ENV',''))\nif '--property=EnvironmentFiles' in sys.argv:print(os.environ.get('SERVICE_ENV_FILES',''))\nif '--property=UnsetEnvironment' in sys.argv:print(os.environ.get('SERVICE_UNSET_ENV',''))\n`);
+  return {repo,home,market,before,after,git,env,log,oldAsk,shim,run:(only='text,plugins')=>spawnSync(process.execPath,[path.join(repo,'tools/deploy.mjs'),'--host','fixture.invalid','--only',only],{encoding:'utf8',env,timeout:30000}),events:()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse):[]};
 }
 
 test('remote deployment installs the clean HEAD bundle and plugins before restarting engines',t=>{
@@ -152,4 +152,60 @@ test('cleanup failure preserves the plugin failure and commit receipt',t=>{
   const f=fixture(t);Object.assign(f.env,{FAIL_PLUGIN_NAME:'session-tools@devdroid',FAIL_CLEANUP:'1'});
   const r=f.run();assert.notEqual(r.status,0);assert.match(r.stdout+r.stderr,/fixture plugin update failed/);assert.match(r.stdout+r.stderr,/fixture cleanup failed/);
   assert.match(r.stdout+r.stderr,new RegExp(f.before+' -> '+f.after));assert.match(r.stdout+r.stderr,/completed plugins: text@devdroid/);
+});
+
+for(const quoting of ['single','double','unquoted','continued'])test(`EnvironmentFile ${quoting} override refuses an old provider without logging file contents`,t=>{
+  const f=fixture(t),file=path.join(f.home,'service environment file'),secret='PRIVATE_ENV_CONTENT_314159';
+  const value=quoting==='single'?"'"+f.oldAsk+"'":quoting==='double'?JSON.stringify(f.oldAsk):quoting==='continued'?f.oldAsk.replace('old installed','old \\\ninstalled'):f.oldAsk;
+  fs.writeFileSync(file,'# fixture\nENV_SECRET='+secret+'\nASK_SCRIPT = '+value+'\n');
+  // systemctl exposes the parsed EnvironmentFile= path, with quotes and optional '-' resolved.
+  f.env.SERVICE_ENV_FILES=file+' (ignore_errors='+(quoting==='single'?'yes':'no')+')';
+  const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);assert.match(r.stdout+r.stderr,/resolved ask provider/);
+  assert.doesNotMatch(r.stdout+r.stderr,new RegExp(secret));assert.equal(f.events().some(c=>c[0]==='engine'||c[0]==='restart'),false);
+});
+
+test('later environment files override Environment and earlier files; optional missing files are skipped',t=>{
+  const f=fixture(t),first=path.join(f.home,'first env'),last=path.join(f.home,'last env'),marker=path.join(f.home,'must-not-execute');
+  fs.writeFileSync(first,'ASK_SCRIPT='+JSON.stringify(f.oldAsk)+'\n');
+  fs.writeFileSync(last,'UNRELATED=$(touch '+marker+')\nASK_SCRIPT=""\n');
+  f.env.SERVICE_ASK_ENV='ASK_SCRIPT='+JSON.stringify(f.oldAsk);
+  f.env.SERVICE_ENV_FILES=[path.join(f.home,'missing optional')+' (ignore_errors=yes)',first+' (ignore_errors=no)',last+' (ignore_errors=no)'].join('\n');
+  const r=f.run();assert.equal(r.status,0,r.stdout+r.stderr);assert.equal(fs.existsSync(marker),false);assert.ok(f.events().some(c=>c[0]==='restart'));
+});
+
+test('missing required environment file refuses restart without exposing file values',t=>{
+  const f=fixture(t);f.env.SERVICE_ENV_FILES=path.join(f.home,'missing required')+' (ignore_errors=no)';
+  const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);assert.match(r.stdout+r.stderr,/environment file/i);assert.equal(f.events().some(c=>c[0]==='restart'),false);
+});
+
+test('manager environment is applied and UnsetEnvironment removes file assignments last',t=>{
+  const f=fixture(t),file=path.join(f.home,'manager override env');
+  f.env.SERVICE_MANAGER_ENV='ASK_SCRIPT='+JSON.stringify(f.oldAsk);
+  fs.writeFileSync(file,'ASK_SCRIPT='+JSON.stringify(f.oldAsk)+'\n');f.env.SERVICE_ENV_FILES=file+' (ignore_errors=no)';
+  f.env.SERVICE_UNSET_ENV='ASK_SCRIPT';
+  const r=f.run();assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.ok(f.events().some(c=>c[0]==='service-inspect' && c[1].includes('show-environment')));
+  assert.ok(f.events().some(c=>c[0]==='service-inspect' && c[1].includes('--property=UnsetEnvironment')));
+});
+
+test('an old provider inherited from the service manager refuses restart',t=>{
+  const f=fixture(t);f.env.SERVICE_MANAGER_ENV='ASK_SCRIPT='+JSON.stringify(f.oldAsk);
+  const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);assert.match(r.stdout+r.stderr,/resolved ask provider/);assert.equal(f.events().some(c=>c[0]==='restart'),false);
+});
+
+test('unsupported environment file contents fail closed without disclosing values',t=>{
+  const f=fixture(t),file=path.join(f.home,'invalid env'),secret='PRIVATE_ENV_INVALID_112358';
+  fs.writeFileSync(file,'SECRET='+secret+'\0\n');f.env.SERVICE_ENV_FILES=file+' (ignore_errors=yes)';
+  const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);assert.match(r.stdout+r.stderr,/environment file/);assert.doesNotMatch(r.stdout+r.stderr,new RegExp(secret));
+  assert.equal(f.events().some(c=>c[0]==='restart'),false);
+});
+
+test('remote commands keep owner configuration out of argv and send only resolver settings on stdin',t=>{
+  const f=fixture(t),owner='PRIVATE_OWNER_271828@lid',extra='PRIVATE_UNUSED_CONFIG_161803';f.env.REAL_NODE=process.execPath;
+  fs.writeFileSync(path.join(f.home,'.devdroid/text/config.json'),JSON.stringify({ownerChat:owner,owners:[owner],unneededSecret:extra,askScript:path.join(f.home,'missing ask.py')}));
+  f.shim('node',`import os,sys,json,subprocess\ndata=sys.stdin.read()\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['node',sys.argv[1:]])+'\\n');f.write(json.dumps(['node-stdin-keys',sorted(json.loads(data)) if data else []])+'\\n')\nsys.exit(subprocess.run([os.environ['REAL_NODE'],*sys.argv[1:]],input=data,text=True).returncode)\n`);
+  const r=f.run();assert.equal(r.status,0,r.stdout+r.stderr);
+  const calls=f.events(),argv=JSON.stringify(calls);assert.ok(calls.some(c=>c[0]==='node'));
+  assert.doesNotMatch(argv,new RegExp(owner+'|'+extra));assert.doesNotMatch(r.stdout+r.stderr,new RegExp(owner+'|'+extra));
+  assert.ok(calls.filter(c=>c[0]==='node-stdin-keys').every(c=>JSON.stringify(c[1])==='["askScript"]'));
 });

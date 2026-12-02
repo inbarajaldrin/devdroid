@@ -113,8 +113,13 @@ a plugin failure stops the deployment before runtime changes. Failure reports in
 working-tree status and completed plugin updates; cleanup errors are appended to the primary failure.
 The command verifies the installed session-tools source against the deployed commit, atomically
 reconciles the automatic `~/.devdroid/ask/location.json` record with owner-only permissions, and uses
-the daemon’s provider resolver to verify the resolved `/ask`. It checks saved configuration and
-service overrides, and repeats verification after catch-up immediately before each engine restart.
+the daemon’s provider resolver to verify the resolved `/ask`. It combines the user manager environment,
+unit `Environment=`, declared `EnvironmentFile=` files in order, and final `UnsetEnvironment=`
+removals. Optional missing files are skipped; required unreadable files and unsupported contents
+refuse verification without printing file values. File quoting follows
+[systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
+Only the required `askScript` setting reaches the resolver, over stdin; saved owner identifiers never
+enter process arguments. Verification repeats after catch-up immediately before each engine restart.
 An outdated override or mismatched installed provider refuses the deployment. Remote engine
 restarts require this verification even when `--only text` omits plugin updates.
 Sign-in is upgraded only where it is already installed; its first setup runs with the person at that machine.

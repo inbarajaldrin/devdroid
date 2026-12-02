@@ -393,7 +393,12 @@ report actual HEAD, status and completed updates; cleanup errors do not replace 
 Installed session-tools files must match the deployed commit. The automatic ask location
 record is reconciled atomically with mode 0600 in an owned 0700 directory; unsafe symlinks
 are refused. The daemon and doctor share the provider resolver used to verify each engine’s
-saved config and service environment, including explicit overrides. Verification repeats
+saved config and service environment, including explicit overrides. The user manager and unit
+environment are followed by declared environment files in order, then `UnsetEnvironment` removals.
+Systemd resolves declaration quoting and optional `-` prefixes; file values support literal quotes,
+backslash escapes and continuations without shell expansion. Missing optional files are skipped;
+required unreadable files and unsupported content prevent restart without printing their values.
+The resolver receives only `askScript` through stdin, with no owner configuration in argv. Verification repeats
 after catch-up, immediately before restart; an outdated resolved provider prevents restart.
 Engine restarts follow
 plugin updates so each engine resolves the updated `/ask`. `--only` selects stages.
