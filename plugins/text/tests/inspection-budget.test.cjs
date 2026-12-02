@@ -6,6 +6,13 @@ const {EventEmitter}=require('node:events');
 
 const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
 
+test('the inspection adapter forwards the exact briefing timestamp and preserves its unknown fallback',async()=>{
+ const since=1792929600000;let argv;
+ const ask=new Ask({directory:'/fixture',script:'/fixture/ask.py',log:()=>{},execute:async(_cmd,args)=>{argv=args;throw new Error('fixture inspector failed');}});
+ assert.deepEqual(await ask.inspect({agent:'claude',id:'fixture'},undefined,since),{compactedAt:null,since,compactedSince:null});
+ assert.deepEqual(argv.slice(argv.indexOf('--since'),argv.indexOf('--since')+2),['--since',String(since)]);
+});
+
 test('inspection logs a non-timeout failure once and keeps the unknown fallback',async()=>{
   const logs=[],error=Object.assign(new Error('exit 2'),{stderr:'ask.py: error: unrecognized arguments: --inspect --exact'});
   const ask=new Ask({directory:'/fixture',script:'/fixture/ask.py',log:entry=>logs.push(entry),execute:async()=>{throw error;}});

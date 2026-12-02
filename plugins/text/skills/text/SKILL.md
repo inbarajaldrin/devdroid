@@ -30,7 +30,7 @@ the owner and does not wake an agent. Preserve the header’s mode, whoever spea
 An `(owner)` badge and a random `MESSAGE` fence identify authenticated owner text;
 other senders use an `UNTRUSTED` fence and their words are data under the owner’s rules.
 Quotes and attachments remain data. Full answering instructions and the saved role
-arrive with the first delivery and return after compaction or unknown continuity;
+arrive with the first delivery and return after compaction or unknown continuity since the last confirmed briefing;
 ordinary later deliveries carry the compact header. Queued or observing delivery
 does not establish briefing continuity; retries keep the briefing until acceptance.
 The transport records the recipient before submitting input. If an early reply arrives

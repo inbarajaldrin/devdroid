@@ -224,9 +224,15 @@ class Engine {
     }
     return names;
   }
-  needsBriefing(d,compactedAt){
+  briefingSince(target){
+    const ts=this.state.briefed?.[briefingKey(target)]?.ts;
+    return Number.isSafeInteger(ts) && ts>=0?ts:undefined;
+  }
+  needsBriefing(d,continuity){
     const seen=this.state.briefed?.[briefingKey(d.target)];
-    return !Number.isFinite(compactedAt) || compactedAt<0 || !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || ['failed','queued','observing','dispatching'].includes(this.state.deliveries[seen.id]?.status) || !!compactedAt && compactedAt>seen.ts || Date.now()-seen.ts>BRIEFING_MS;
+    const compactedAt=continuity && typeof continuity==='object'?continuity.compactedAt:continuity;
+    const relative=continuity?.compactedSince===false && continuity.since===seen?.ts && (compactedAt==null || Number.isFinite(compactedAt) && compactedAt>=0);
+    return !relative && (!Number.isFinite(compactedAt) || compactedAt<0) || !seen || seen.role!==undefined && seen.role!==digest(d.target.rolePrompt||null) || ['failed','queued','observing','dispatching'].includes(this.state.deliveries[seen.id]?.status) || !!compactedAt && compactedAt>seen.ts || Date.now()-seen.ts>BRIEFING_MS;
   }
   confirmBriefing(d) {
     if(!d.briefing)return;
@@ -1602,7 +1608,7 @@ class Engine {
       const body = quoteBody({hit, quotedText:m.quotedText});
       const probe = hit && body.complete && sameTarget(hit.target,d.target) ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), text:body.text} : undefined;
       // Every delivery checks compaction; only a complete quote requests a context scan.
-      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe)); } catch { /* Unknown history needs the full quote and briefing. */ }
+      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe, this.briefingSince(d.target))); } catch { /* Unknown history needs the full quote and briefing. */ }
       d.target = await this.currentAgent(d.target, info);
       const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
         inContext: hit ? info.quoteInContext : false });
@@ -1611,7 +1617,7 @@ class Engine {
       d.content={sender:m.senderLabel,body:String(text || '').slice(0,20000)+(quote ? '\n'+quote : '')+mediaNote,
         marker:randomUUID().replaceAll('-','')};
       // Continuity from quote inspection is consumed at dispatch; retained deliveries inspect again.
-      (this.deliveryContinuity ||= new WeakMap()).set(d,info.compactedAt);
+      (this.deliveryContinuity ||= new WeakMap()).set(d,info);
       d.prompt=this.deliveryPrompt(d);
       this.save();
       const context=this.failureContext.getStore();
@@ -1738,10 +1744,10 @@ class Engine {
       if(!eligible.length)return;
       try{
         const first=eligible[0].d;
-        let compactedAt;
+        let continuity;
         if(eligible.some(({d})=>!this.deliveryContinuity?.has(d)))
-          try { compactedAt=(await this.ask.inspect?.(first.target))?.compactedAt; } catch { /* Unknown continuity restores the briefing. */ }
-        const briefing=eligible.some(({d})=>d.briefing || this.needsBriefing(d,this.deliveryContinuity?.has(d)?this.deliveryContinuity.get(d):compactedAt));
+          try { continuity=await this.ask.inspect?.(first.target,undefined,this.briefingSince(first.target)); } catch { /* Unknown continuity restores the briefing. */ }
+        const briefing=eligible.some(({d})=>d.briefing || this.needsBriefing(d,this.deliveryContinuity?.has(d)?this.deliveryContinuity.get(d):continuity));
         const prompt=eligible.map(({d,requested},i)=>{
           this.deliveryContinuity?.delete(d);
           d.agentAttemptAt=this.now();d.prompt=this.deliveryPrompt(d,briefing && i===0,timing.inbound(this.config,d,d.agentAttemptAt));

@@ -31,3 +31,34 @@ test('the guidance returns after a compaction, a day, or a delivery that failed'
  brief(now-25*60*60*1000);assert.equal(f.e.needsBriefing(d,0),true);
  brief(now);f.e.state.deliveries.x={status:'failed'};assert.equal(f.e.needsBriefing(d,0),true);
 });
+
+test('a since proof suppresses repeated briefing with unknown global compaction, including after restart',async t=>{
+ const f=answerFixture(t),queries=[];
+ f.ask.inspect=async(_target,_probe,since)=>{queries.push(since);return {compactedAt:null,since,compactedSince:since===undefined?null:false};};
+ await f.e.receive(f.message({text:'first'}));const seen=Object.values(f.e.state.briefed)[0];
+ assert.match(f.asks[0][1],/respond --stdin/);
+ await f.e.receive(f.message({text:'second'}));assert.equal(queries.at(-1),seen.ts);assert.doesNotMatch(f.asks.at(-1)[1],/respond --stdin/);
+ f.restart();await f.e.receive(f.message({text:'after restart'}));assert.equal(queries.at(-1),seen.ts);assert.doesNotMatch(f.asks.at(-1)[1],/respond --stdin/);
+});
+
+test('relative continuity keeps role, age, failed delivery and stale-proof briefing conditions',t=>{
+ const f=answerFixture(t),target=f.target,d={target},key=require('node:crypto').createHash('sha256').update(JSON.stringify([target.agent,target.host,target.id])).digest('hex'),now=Date.now();
+ const proof={compactedAt:null,since:now,compactedSince:false};
+ f.e.state.briefed={[key]:{id:'first',ts:now,role:digest(target.rolePrompt||null)}};
+ assert.equal(f.e.needsBriefing(d,proof),false);
+ assert.equal(f.e.needsBriefing(d,{...proof,since:now-1}),true);
+ assert.equal(f.e.needsBriefing(d,{...proof,compactedSince:null}),true);
+ assert.equal(f.e.needsBriefing(d,{...proof,compactedAt:now+1,compactedSince:true}),true);
+ f.e.state.briefed[key].role='old role';assert.equal(f.e.needsBriefing(d,proof),true);f.e.state.briefed[key].role=digest(target.rolePrompt||null);
+ f.e.state.deliveries.first={status:'failed'};assert.equal(f.e.needsBriefing(d,proof),true);delete f.e.state.deliveries.first;
+ f.e.state.briefed[key].ts=now-25*60*60*1000;assert.equal(f.e.needsBriefing(d,{...proof,since:f.e.state.briefed[key].ts}),true);
+});
+
+test('retained delivery asks again using the confirmed briefing timestamp',async t=>{
+ const f=answerFixture(t),queries=[];let calls=0;
+ f.ask.inspect=async(_target,_probe,since)=>{queries.push(since);return {compactedAt:null,since,compactedSince:since===undefined?null:false};};
+ f.ask.deliver=async(...args)=>{f.asks.push(args);return {status:++calls===2?'queued':'delivered'};};
+ await f.e.receive(f.message({text:'first'}));const since=Object.values(f.e.state.briefed)[0].ts;
+ await f.e.receive(f.message({text:'queued'}));assert.doesNotMatch(f.asks.at(-1)[1],/respond --stdin/);
+ f.restart();await f.e.retry();assert.equal(queries.at(-1),since);assert.doesNotMatch(f.asks.at(-1)[1],/respond --stdin/);
+});

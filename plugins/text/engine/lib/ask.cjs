@@ -152,11 +152,13 @@ class Ask {
       throw new Refusal('RENAME_FAILED', /ERROR: (.*)/.exec(String(e.stderr || ''))?.[1] || 'the session could not be renamed');
     }
   }
-  async inspect(target, probe) {
+  async inspect(target, probe, since) {
     if (!['claude','codex'].includes(target.agent) || !target.id) return {};
-    const ends=Date.now()+750,unknown={compactedAt:null,...(probe?{quoteInContext:null}:{})};
+    const relative=Number.isSafeInteger(since) && since>=0;
+    const ends=Date.now()+750,unknown={compactedAt:null,...(relative?{since,compactedSince:null}:{}),...(probe?{quoteInContext:null}:{})};
     const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
       ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
+    if(relative)args.push('--since',String(since));
     let temp,softTimer,hardTimer,child,group,reaped=false,signallable=true,leaderDone,termSent=false,timedOut=false;
     const live=()=>group && signallable && !reaped && child.exitCode===null && child.signalCode===null;
     const kill=signal=>{if(live())try{if(signal==='SIGTERM')termSent=true;process.kill(-group,signal);}catch{signallable=false;} };
