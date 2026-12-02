@@ -383,7 +383,13 @@ the transport refuses an unpatched receiver. Dependency repair runs the same hoo
 
 `ping`/`status` expose `catchingUp`, `intakePending` and `decodingPending`.
 Catch-up covers offline handover, the SDK's decode queue and local intake.
-`tools/deploy.mjs` announces its wait and checks each engine before restarting it:
+`tools/deploy.mjs --host HOST` requires a clean local HEAD and deploys the runtime
+and a plugin bundle from that same commit. The plugin stage finds the remote marketplace
+checkout from its registry, refuses local changes or a non-git directory, checks out the
+commit detached and updates the marketplace and installed devdroid plugins. It reports
+before/after commits; plugin failure stops runtime deployment. Engine restarts follow
+plugin updates so each engine resolves the updated `/ask`. `--only` selects stages.
+The command announces its wait and checks each engine before restarting it:
 after two minutes of continued catch-up it skips that engine's restart and reports
 failure. An unreadable ping also prevents a restart. SIGTERM closes the receiver,
 then drains outstanding work for up to 15 seconds; remaining inputs stay journaled

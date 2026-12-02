@@ -98,8 +98,16 @@ Apache-2.0. See [LICENSE](LICENSE).
 ## Deploying to a machine
 
 `node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]` deploys this checkout's sign-in runtime
-and WhatsApp engines to the selected machine. Without `--host`, it also updates local Claude Code devdroid
-plugins from the registered marketplace. With `--host`, the Claude Code plugin stage is skipped.
+and WhatsApp engines to the selected machine. Without `--host`, it updates local Claude Code devdroid
+plugins from the registered marketplace. Remote deployment requires a clean local tree at HEAD. It
+archives that commit for the runtimes and copies a git bundle of the same commit over SSH to the
+devdroid marketplace checkout registered in that host's `~/.claude/plugins/known_marketplaces.json`.
+The checkout must be a git repository with no local changes (including untracked files); refusal
+leaves the remote checkout and runtimes unchanged. Paths containing spaces are supported.
+The plugin stage checks out the deployed commit detached, runs `claude plugin marketplace update devdroid`
+and updates each installed `@devdroid` plugin. It reports the before/after commits for the host.
+Plugins update before engine installation and restart, so the restarted engine resolves the new `/ask`;
+a plugin failure stops the deployment before runtime changes.
 Sign-in is upgraded only where it is already installed; its first setup runs with the person at that machine.
 Use `--only` to select the runtime or plugin stages you need.
 
