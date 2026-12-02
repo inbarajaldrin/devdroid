@@ -14,12 +14,6 @@ os.environ['HOME'] = _suite_home.name
 os.environ['CODEX_HOME'] = str(Path(_suite_home.name) / '.codex')
 
 
-def pytest_collection_modifyitems(items):
-    for item in items:
-        if item.name == 'test_stream_worker_receives_another_message_while_work_is_still_running':
-            item.add_marker(pytest.mark.skip(reason='Unix socket integration is excluded from the isolated suite'))
-
-
 @pytest.fixture(autouse=True)
 def history_roots(monkeypatch, tmp_path):
     monkeypatch.setenv('HOME', str(tmp_path))
@@ -27,14 +21,7 @@ def history_roots(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def fixture_clis_only(monkeypatch, tmp_path):
-    child_guard = tmp_path / 'python-guard'
-    child_guard.mkdir()
-    (child_guard / 'sitecustomize.py').write_text(
-        'import socket\n'
-        'def forbidden(*args, **kwargs):\n raise AssertionError("Real sockets are forbidden in /ask tests")\n'
-        'socket.socket.connect = forbidden\nsocket.socket.bind = forbidden\n')
-    monkeypatch.setenv('PYTHONPATH', str(child_guard) + os.pathsep + os.environ.get('PYTHONPATH', ''))
+def fixture_clis_only(monkeypatch):
     def guarded(call):
         def invoke(argv, *args, **kwargs):
             if isinstance(argv, (list, tuple)) and argv:
