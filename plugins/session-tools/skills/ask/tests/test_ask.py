@@ -256,7 +256,6 @@ class AskTests(unittest.TestCase):
         sid, row, launched = self._closed_session()
         opened = {"name": "paper", "sessionId": sid, "messagingSocketPath": "/sock", "pid": os.getpid()}
         with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
-                patch.object(ask.Path, "home", return_value=Path("/nonexistent")), \
                 patch.object(ask, "native_roster", return_value=[row]), \
                 patch.object(ask, "native_self_identity", return_value=None), \
                 patch.object(ask, "session_continuation", return_value=row), \
@@ -280,7 +279,6 @@ class AskTests(unittest.TestCase):
         sid, _, launched = self._closed_session()
         opened = {"name": "paper", "sessionId": sid, "messagingSocketPath": "/sock", "pid": os.getpid()}
         with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
-                patch.object(ask.Path, "home", return_value=Path("/nonexistent")), \
                 patch.object(ask, "native_roster", return_value=[]), \
                 patch.object(ask, "native_self_identity", return_value=None), \
                 patch.object(ask, "session_continuation", return_value=None), \
@@ -297,7 +295,6 @@ class AskTests(unittest.TestCase):
         sid, row, _ = self._closed_session()
         with patch("sys.argv", ["ask.py", "--session", sid, "--exact", "--ensure", "--raw", "--message", "hi"]), \
                 patch.object(ask, "REOPEN_SECONDS", 0), \
-                patch.object(ask.Path, "home", return_value=Path("/nonexistent")), \
                 patch.object(ask, "native_roster", return_value=[row]), \
                 patch.object(ask, "session_continuation", return_value=row), \
                 patch.object(ask, "session_last_settings", return_value=("/tmp", None, None)), \
@@ -421,17 +418,15 @@ print(json.dumps({"prompt":value,"argv":a}))
             env = {**os.environ, "HOME": directory, "TMPDIR": directory}
             env.pop("ASK_SCRIPT", None); env.pop("CLAUDE_PLUGIN_ROOT", None)
             packet = {"argv": ["--codex", "--session", "exact-thread", "--raw"], "body": "`$HOME` $(literal)\nnext", "metadata": True, "output": True}
-            for location in ["override", "plugin", "user"]:
+            for location in ["override", "publication"]:
                 current = dict(env)
                 if location == "override":
                     current["ASK_SCRIPT"] = str(fake)
                 else:
-                    root = home / location
-                    dependency = root / ("skills/ask/scripts/ask.py" if location == "plugin" else ".claude/skills/ask/scripts/ask.py")
-                    dependency.parent.mkdir(parents=True, exist_ok=True)
-                    dependency.write_text(fake.read_text())
-                    if location == "plugin": current["CLAUDE_PLUGIN_ROOT"] = str(root)
-                    else: current["HOME"] = str(root)
+                    record = home / '.devdroid/ask/location.json'
+                    record.parent.mkdir(parents=True)
+                    record.write_text(json.dumps({'version':1, 'script':str(fake)}))
+                    record.chmod(0o600)
                 result = subprocess.run([sys.executable, "-c", ask.REMOTE_BOOTSTRAP], input=json.dumps(packet), capture_output=True, text=True, env=current)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 receipt = json.loads(result.stdout)

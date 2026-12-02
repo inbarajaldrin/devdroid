@@ -29,6 +29,7 @@ import io
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import re
@@ -790,24 +791,16 @@ def run_codex_backend(args, body):
     raise SystemExit(result.returncode)
 
 
-REMOTE_BOOTSTRAP = '''import json,os,sys,tempfile
+# Remote discovery embeds the same vendored reader; no remote cross-plugin import is needed.
+REMOTE_BOOTSTRAP = "reader = {'__name__':'ask_location'}\nexec(" + repr(
+    (SKILL_DIR / 'scripts/ask_location.py').read_text(encoding='utf-8')
+) + ", reader)\n" + '''import json,os,sys,tempfile
 from pathlib import Path
 import subprocess
 request=json.load(sys.stdin)
-override=os.environ.get("ASK_SCRIPT")
-root=os.environ.get("CLAUDE_PLUGIN_ROOT")
-candidates=[Path(override)] if override else ([Path(root)/"skills/ask/scripts/ask.py"] if root else [])+[Path.home()/".claude/skills/ask/scripts/ask.py"]
-script=next((p for p in candidates if p.is_absolute() and p.is_file()),None)
-registry=Path.home()/".claude/plugins/installed_plugins.json"
-if script is None and not override and registry.is_file():
- for name,entries in json.loads(registry.read_text()).get("plugins",{}).items():
-  if name.split("@")[0]!="session-tools":continue
-  for entry in entries if isinstance(entries,list) else [entries]:
-   if entry.get("installPath"):
-    candidate=Path(entry["installPath"])/"skills/ask/scripts/ask.py"
-    if candidate.is_absolute() and candidate.is_file():script=candidate;break
-if script is None:
- print("ERROR: remote /ask missing; install it or set ASK_SCRIPT on this host",file=sys.stderr);sys.exit(1)
+try: script=reader['locate_ask']()
+except reader['AskMissing'] as error:
+ print("ERROR: remote /ask missing: "+str(error),file=sys.stderr);sys.exit(1)
 with tempfile.TemporaryDirectory(prefix="ask-remote-") as directory:
  argv=request["argv"]
  metadata=Path(directory)/"metadata.json"
@@ -1359,6 +1352,7 @@ def _main():
 
 
 def request_main():
+    publish_location()
     OUTCOME.clear()
     outcome("not-delivered", "REQUEST_REJECTED")
     try:
@@ -1381,6 +1375,29 @@ def request_main():
 
 def main():
     return bounded_inspection(request_main)
+
+
+def publish_location():
+    """Publish this provider, never a caller's override, in an owner-only record."""
+    directory = Path.home() / '.devdroid/ask'
+    temporary = None
+    try:
+        directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise OSError('ask location directory must be owned by this user and not a symlink')
+        directory.chmod(0o700)
+        fd, temporary = tempfile.mkstemp(dir=directory, prefix='.location-')
+        with os.fdopen(fd, 'w') as stream:
+            json.dump({'version': 1, 'script': str(Path(__file__).resolve())}, stream)
+            stream.write('\n')
+        os.replace(temporary, directory / 'location.json')
+    except OSError as error:
+        sys.exit('ERROR: cannot publish /ask location: ' + str(error))
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 if __name__ == "__main__":

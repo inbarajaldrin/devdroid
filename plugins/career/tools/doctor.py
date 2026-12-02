@@ -52,7 +52,7 @@ def inspect(root=HOME, *, offline=False, run=None):
     check("node", node_ok, "Node 22+; npm ci --prefix tools")
     for env, relative, fallback in (
         ("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs"),
-        ("ASK_SCRIPT", "skills/ask/scripts/ask.py", ".claude/skills/ask/scripts/ask.py"),
+        ("ASK_SCRIPT", "skills/ask/scripts/ask.py", ".devdroid/ask/location.json"),
     ):
         try:
             path = script(env, relative, fallback)

@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
+import {verifyAskLocationCopies} from '../../../scripts/vendor-ask-location.mjs';
+
+test('ask discovery vendors match the canonical reader and Node adapter',verifyAskLocationCopies);
 
 test('native alert vendors match the canonical renderer byte for byte',()=>{
   const canonical=fs.readFileSync(new URL('../../../shared/mac-alert.applescript',import.meta.url));

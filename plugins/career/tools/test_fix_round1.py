@@ -400,15 +400,17 @@ def test_m14_plugin_has_its_own_license_and_manifest_license():
     assert manifest['license'] == 'Apache-2.0' and manifest.get('author')
 
 
-def test_m15_ask_finds_sibling_registry_and_enclosing_catalog(tmp_path, monkeypatch):
+def test_m15_ask_finds_publication_and_registry_without_scanning_checkout(tmp_path, monkeypatch):
     import integrations
     monkeypatch.delenv('ASK_SCRIPT', raising=False); monkeypatch.delenv('CLAUDE_PLUGIN_ROOT', raising=False)
     home=tmp_path/'home'; monkeypatch.setattr(Path, 'home', lambda:home)
     code=tmp_path/'market/plugins/career'; (code/'skills/jobs').mkdir(parents=True)
     monkeypatch.setattr(integrations, 'CODE', code, raising=False)
     sibling=code/'skills/ask/scripts/ask.py'; sibling.parent.mkdir(parents=True); sibling.write_text('# fake')
+    publication=home/'.devdroid/ask/location.json'
+    write_json(publication, {'version':1, 'script':str(sibling)})
     assert integrations.script('ASK_SCRIPT','skills/ask/scripts/ask.py','.claude/skills/ask/scripts/ask.py') == str(sibling)
-    sibling.unlink()
+    publication.unlink()
     installed=tmp_path/'installed'; path=installed/'skills/ask/scripts/ask.py'; path.parent.mkdir(parents=True);path.write_text('# fake')
     write_json(home/'.claude/plugins/installed_plugins.json', {'plugins':{'session-tools@devdroid':[{'installPath':str(installed)}]}})
     assert integrations.script('ASK_SCRIPT','skills/ask/scripts/ask.py','.claude/skills/ask/scripts/ask.py') == str(path)
@@ -416,7 +418,9 @@ def test_m15_ask_finds_sibling_registry_and_enclosing_catalog(tmp_path, monkeypa
     catalog=tmp_path/'market/.claude-plugin/marketplace.json'
     write_json(catalog,{'plugins':[{'name':'session-tools','source':'./plugins/session-tools'}]})
     source=tmp_path/'market/plugins/session-tools/skills/ask/scripts/ask.py';source.parent.mkdir(parents=True);source.write_text('# fake')
-    assert integrations.script('ASK_SCRIPT','skills/ask/scripts/ask.py','.claude/skills/ask/scripts/ask.py') == str(source)
+    with pytest.raises(Refused) as missing:
+        integrations.script('ASK_SCRIPT','skills/ask/scripts/ask.py','.claude/skills/ask/scripts/ask.py')
+    assert missing.value.code == 'DEPENDENCY_MISSING'
 
 
 def test_m15_installer_consumes_manifest_and_stops_on_refusal(tmp_path, monkeypatch):
@@ -610,6 +614,7 @@ def test_new_installer_reuses_documented_installed_dependency_fallbacks(tmp_path
     for relative in ('.devdroid/browser/runtime/scripts/sign-in.mjs','.devdroid/text/runtime/scripts/text.cjs',
                      '.claude/skills/ask/scripts/ask.py','.claude/skills/apple-docs/SKILL.md'):
         path=tmp_path/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('# fake entrance')
+    write_json(tmp_path/'.devdroid/ask/location.json',{'version':1,'script':str(tmp_path/'.claude/skills/ask/scripts/ask.py')})
     calls=[]
     result=dependencies.install(marketplace='local-test',runner=lambda argv:calls.append(argv))
     assert len(result)==3 and all(item['state']=='available' for item in result) and not calls

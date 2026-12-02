@@ -332,7 +332,9 @@ async function discover(execute = run,{env=process.env,selected=[]}={}) {
   for (const host of hosts) {
     if(!selected.includes(host)){checked.push({host,checked:false});continue;}
     try {
-      const probe=`import os,json\nfrom pathlib import Path\nh=Path.home();c=[Path(os.environ['ASK_SCRIPT'])] if os.environ.get('ASK_SCRIPT') else []\nc += [h/'.claude/skills/ask/scripts/ask.py']\nif os.environ.get('CLAUDE_PLUGIN_ROOT'):c.append(Path(os.environ['CLAUDE_PLUGIN_ROOT'])/'skills/ask/scripts/ask.py')\nr=h/'.claude/plugins/installed_plugins.json'\nif r.is_file():\n for n,entries in json.loads(r.read_text()).get('plugins',{}).items():\n  if n.split('@')[0]=='session-tools':\n   for e in entries if isinstance(entries,list) else [entries]:\n    if e.get('installPath'):c.append(Path(e['installPath'])/'skills/ask/scripts/ask.py')\nprint(json.dumps({'textInstalled':(h/'.devdroid/text/runtime/bin/text-setup').is_file(),'askInstalled':any(p.is_absolute() and p.is_file() for p in c)}))`;
+      // Probes carry the vendored reader so remote lookup follows the same contract.
+      const reader=JSON.stringify(fs.readFileSync(path.join(__dirname,'../engine/lib/ask_location.py'),'utf8'));
+      const probe=`import json\nfrom pathlib import Path\nreader={'__name__':'ask_location'}\nexec(${reader},reader)\ntry:\n reader['locate_ask']()\n installed=True\nexcept reader['AskMissing']:\n installed=False\nprint(json.dumps({'textInstalled':(Path.home()/'.devdroid/text/runtime/bin/text-setup').is_file(),'askInstalled':installed}))`;
       const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
       const result=await execute('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', host, 'bash -lc '+quote('python3 -c '+quote(probe))]); checked.push({ host, reachable: true,...JSON.parse(result.stdout) }); }
     catch (e) { checked.push({ host, reachable: false, error: e.stderr || e.message }); }

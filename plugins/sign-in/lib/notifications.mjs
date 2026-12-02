@@ -1,8 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {ROOT,read,atomicJSON,stateLocked,processStart,run,insist} from './core.mjs';
 import {worker} from './bridge-lifecycle.mjs';
+import askLocation from './ask-location.cjs';
+export const {locateAsk}=askLocation;
 
 const validId=value=>typeof value==='string'&&value===value.trim()&&value.length>0&&value.length<=200&&!value.startsWith('-')&&!/[\x00-\x1f\x7f]/.test(value);
 const uuid=value=>/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
@@ -25,27 +26,6 @@ export function validateNotificationRequest(value){
   insist(opener===null||record(opener)&&Object.keys(opener).every(k=>['claudeSessionId','codexThreadId'].includes(k)&&validId(opener[k])),'USAGE','Invalid opener');
   insist(recipient===null||record(recipient)&&Object.keys(recipient).length===2&&['claude','codex'].includes(recipient.kind)&&validId(recipient.id),'USAGE','Invalid notification recipient');
   return value;
-}
-export function locateAsk(env=process.env,root=ROOT){
-  const exists=file=>{try{return path.isAbsolute(file)&&fs.statSync(file).isFile();}catch{return false;}};
-  if(env.ASK_SCRIPT){insist(exists(env.ASK_SCRIPT),'ASK_MISSING','ASK_SCRIPT must name an existing absolute ask.py');return env.ASK_SCRIPT;}
-  const home=env.HOME||os.homedir(),candidates=[path.resolve(root,'../session-tools/skills/ask/scripts/ask.py'),env.CLAUDE_PLUGIN_ROOT&&path.join(env.CLAUDE_PLUGIN_ROOT,'skills/ask/scripts/ask.py'),path.join(home,'.claude/skills/ask/scripts/ask.py')].filter(Boolean);
-  const standard=candidates.find(exists);if(standard)return standard;
-  for(const registry of [path.join(home,'.claude/plugins/installed_plugins.json'),path.join(env.CODEX_HOME||path.join(home,'.codex'),'plugins/installed_plugins.json')]){
-    if(!fs.existsSync(registry))continue;
-    for(const [name,entries]of Object.entries(read(registry).plugins||{}))if(name.split('@')[0]==='session-tools')for(const entry of Array.isArray(entries)?entries:[entries]){
-      const file=entry?.installPath&&path.join(entry.installPath,'skills/ask/scripts/ask.py');if(file&&exists(file))return file;
-    }
-  }
-  for(let dir=path.resolve(root);;dir=path.dirname(dir)){
-    for(const name of ['.claude-plugin','.codex-plugin']){
-      const catalog=path.join(dir,name,'marketplace.json');if(!fs.existsSync(catalog))continue;
-      const declared=(read(catalog).plugins||[]).filter(p=>p.name==='session-tools');
-      if(declared.length){const file=declared.filter(p=>typeof p.source==='string'&&p.source.startsWith('.')).map(p=>path.resolve(dir,p.source,'skills/ask/scripts/ask.py')).find(exists);insist(file,'ASK_MISSING','The declared session-tools provider is missing');return file;}
-    }
-    if(dir===path.dirname(dir))break;
-  }
-  insist(false,'ASK_MISSING','Install session-tools or set ASK_SCRIPT');
 }
 const reasons=new Set(['IDENTITY_MISMATCH','IDENTITY_UNKNOWN','IDENTITY_UNSETTLED','SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','KEEPER_STOPPED','KEEPER_START_FAILED','KEEPER_FAILED','BRIDGE_NOT_RUNNING','BRIDGE_UNVERIFIED','ACCOUNT_CHANGED','HANDOFF_OWNER','HANDOFF_CHANGED']);
 export function notificationMessage(state){

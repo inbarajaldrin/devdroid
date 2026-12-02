@@ -15,7 +15,7 @@
       "marketplace": "devdroid",
       "entrance": "skills/ask/scripts/ask.py",
       "env": "ASK_SCRIPT",
-      "fallback": ".claude/skills/ask/scripts/ask.py"
+      "fallback": ".devdroid/ask/location.json"
     },
     {
       "skill": "apple-docs",

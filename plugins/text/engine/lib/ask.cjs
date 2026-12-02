@@ -1,10 +1,10 @@
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { insist, Refusal } = require('./errors.cjs');
+const { locateAsk } = require('./ask-location.cjs');
 const run = promisify(execFile);
 // spawn preserves detached process-group ownership; execFile does not forward that option.
 function inspectProcess(command,args,options) {
@@ -26,38 +26,6 @@ function inspectProcess(command,args,options) {
     child.once('exit',()=>reject(new Error('Inspection leader exited')));
   });
   result.child=child;return result;
-}
-function locateAsk(env = process.env, skill = path.resolve(__dirname, '../..', 'skills/text')) {
-  const home = env.HOME || os.homedir();
-  const candidates = [env.ASK_SCRIPT, path.resolve(skill, '../ask/scripts/ask.py'), env.CLAUDE_PLUGIN_ROOT && path.join(env.CLAUDE_PLUGIN_ROOT, 'skills/ask/scripts/ask.py'), path.join(home, '.claude/skills/ask/scripts/ask.py')].filter(Boolean);
-  const exists = file => { try { return path.isAbsolute(file) && fs.statSync(file).isFile(); } catch (e) { if (['ENOENT', 'ENOTDIR'].includes(e.code)) return false; throw e; } };
-  if (env.ASK_SCRIPT) insist(exists(env.ASK_SCRIPT), 'ASK_MISSING', 'ASK_SCRIPT must point to an existing absolute ask.py');
-  const standard = candidates.find(exists); if (standard) return standard;
-  // Resolve the installed dependency's plugin root from its catalog, not a vendored copy.
-  const installed = path.join(home, '.claude/plugins/installed_plugins.json');
-  if (fs.existsSync(installed)) {
-    const registry = JSON.parse(fs.readFileSync(installed, 'utf8'));
-    for (const [name, entries] of Object.entries(registry.plugins || {})) if (name.split('@')[0] === 'session-tools') {
-      for (const entry of Array.isArray(entries) ? entries : [entries]) if (entry.installPath) candidates.push(path.join(entry.installPath, 'skills/ask/scripts/ask.py'));
-    }
-  }
-  const registered = candidates.find(exists); if (registered) return registered;
-  for (let dir = path.resolve(skill); ; dir = path.dirname(dir)) {
-    const catalog = path.join(dir, '.claude-plugin/marketplace.json');
-    if (fs.existsSync(catalog)) {
-      const manifest = JSON.parse(fs.readFileSync(catalog, 'utf8'));
-      const declarations = (manifest.plugins || []).filter(entry => entry.name === 'session-tools');
-      if (declarations.length) {
-        const file = declarations.filter(entry => typeof entry.source === 'string' && entry.source.startsWith('.'))
-          .map(entry => path.resolve(dir, entry.source, 'skills/ask/scripts/ask.py')).find(exists);
-        insist(file, 'ASK_MISSING', 'The marketplace declares session-tools but its local ask.py is missing; install it or set ASK_SCRIPT');
-        return file;
-      }
-    }
-    if (dir === path.dirname(dir)) break;
-  }
-  const file = candidates.find(exists);
-  insist(file, 'ASK_MISSING', 'Install the session-tools /ask dependency or set ASK_SCRIPT'); return file;
 }
 class Ask {
   constructor({ script = locateAsk(), directory, execute = run }) { Object.assign(this, { script, directory, execute }); }

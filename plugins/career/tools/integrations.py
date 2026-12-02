@@ -14,44 +14,23 @@ from pathlib import Path
 
 from runtime import CODE, HOME, Refused, read_json, write_json, locked
 from field_policy import upload_field
+from ask_location import locate_ask, AskMissing
 
 
 def script(env, relative, fallback):
+    if env == "ASK_SCRIPT":
+        try:
+            return locate_ask()
+        except AskMissing as error:
+            raise Refused("DEPENDENCY_MISSING", str(error)) from error
     explicit = os.environ.get(env)
     if explicit and not Path(explicit).expanduser().is_file():
         raise Refused("DEPENDENCY_MISSING", f"{env} does not point to an installed dependency script.")
     candidates = [Path(explicit).expanduser()] if explicit else []
-    if env == "ASK_SCRIPT":
-        candidates.append(CODE / "skills/ask/scripts/ask.py")
     plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT")
     if plugin_root:
         candidates.append(Path(plugin_root) / relative)
     candidates.append(Path.home() / fallback)
-    for path in candidates:
-        if path.is_file():
-            return str(path.resolve())
-    if env == "ASK_SCRIPT":
-        registry = Path.home() / ".claude/plugins/installed_plugins.json"
-        if registry.is_file():
-            try:
-                for key, entries in json.loads(registry.read_text()).get("plugins", {}).items():
-                    if key.split("@")[0] == "session-tools":
-                        for entry in entries:
-                            if entry.get("installPath"):
-                                candidates.append(Path(entry["installPath"]) / relative)
-            except (ValueError, TypeError, OSError):
-                pass
-        for parent in (CODE, *CODE.parents):
-            catalog = parent / ".claude-plugin/marketplace.json"
-            if not catalog.is_file():
-                continue
-            try:
-                for entry in json.loads(catalog.read_text()).get("plugins", []):
-                    source = entry.get("source")
-                    if entry.get("name") == "session-tools" and isinstance(source, str):
-                        candidates.append(parent / source / relative)
-            except (ValueError, TypeError, OSError):
-                pass
     for path in candidates:
         if path.is_file():
             return str(path.resolve())
@@ -237,7 +216,7 @@ class Agents:
             raise Refused('AGENT_CONFIG','Configure this coordinating agent command in settings.json.')
         values = {'session':owner['session'],'agent':owner['agent']}
         if any('{ask_script}' in arg for arg in template):
-            values['ask_script'] = script('ASK_SCRIPT','skills/ask/scripts/ask.py','.claude/skills/ask/scripts/ask.py')
+            values['ask_script'] = script('ASK_SCRIPT','skills/ask/scripts/ask.py','.devdroid/ask/location.json')
         temporary_root = (Path(self.root) if self.root else HOME) / '.private/agent-messages'
         temporary_root.mkdir(parents=True,exist_ok=True,mode=0o700)
         with tempfile.TemporaryDirectory(dir=temporary_root,prefix='message-') as temporary:

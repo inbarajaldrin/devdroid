@@ -81,10 +81,10 @@ test('a stale peer prepare recovers from its coordinator decision without losing
   await f.receive({text:'held while rules change'});await f.e.retry();await f.e.drainingDeferred;
   assert.equal(f.e.state.prepared,undefined);assert.equal(f.asks.length,1);
 });
-test('catalog and installed-plugin dependency resolution work without ASK_SCRIPT',t=>{
+test('published and installed-plugin dependency resolution work without ASK_SCRIPT',t=>{
   const f=fixture(t),skill=path.join(f.dir,'checkout/plugins/text/skills/text'),provider=path.join(f.dir,'checkout/plugins/session-tools/skills/ask/scripts/ask.py');
   fs.mkdirSync(path.dirname(provider),{recursive:true});fs.writeFileSync(provider,'# provider');
-  write(path.join(f.dir,'checkout/.claude-plugin/marketplace.json'),{plugins:[{name:'session-tools',source:'./plugins/session-tools'}]});
+  write(path.join(f.dir,'empty-home/.devdroid/ask/location.json'),{version:1,script:provider});
   assert.equal(locateAsk({HOME:path.join(f.dir,'empty-home')},skill),provider);
   const cached=path.join(f.dir,'cached-provider/skills/ask/scripts/ask.py');fs.mkdirSync(path.dirname(cached),{recursive:true});fs.writeFileSync(cached,'# cached');
   write(path.join(f.dir,'home/.claude/plugins/installed_plugins.json'),{plugins:{'session-tools@market':[{installPath:path.join(f.dir,'cached-provider')}]}});
