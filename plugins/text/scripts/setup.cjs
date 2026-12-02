@@ -49,6 +49,10 @@ function configOK(c) {
   insist(c.timerNoticeMinutes===undefined || Number.isInteger(c.timerNoticeMinutes)&&c.timerNoticeMinutes>=0,'INVALID_CONFIG','timerNoticeMinutes must be a nonnegative whole number');
   return c;
 }
+function installedAccounts(root){
+  const folder=path.join(root,'accounts');
+  return fs.existsSync(folder)?fs.readdirSync(folder,{withFileTypes:true}).filter(e=>e.isDirectory() && fs.existsSync(path.join(folder,e.name,'config.json'))).map(e=>e.name):[];
+}
 async function install({ directory, config, bundle, execute = run, env = process.env, upgrade = false, migration, platform = process.platform }) {
   services.definition({directory,platform});
   if (migration) {
@@ -63,6 +67,19 @@ async function install({ directory, config, bundle, execute = run, env = process
     insist(baseline,'RUNTIME_BASELINE_MISSING','No source baseline exists; inspect and merge this runtime in place before upgrading');
     const current=sourceHashes(path.join(directory,'runtime')),changed=[...new Set([...Object.keys(baseline),...Object.keys(current)])].filter(n=>baseline[n]!==current[n]);
     insist(!changed.length,'CUSTOMIZED_RUNTIME','Preserve and merge user changes in place before upgrading: '+changed.join(', '));
+  }
+  const account=config.account || 'main',runtimeRoot=account==='main'?directory:path.resolve(directory,'../..');
+  const mainFile=path.join(runtimeRoot,'config.json');
+  const main=account==='main'?{...read(mainFile,{}),...config}:read(mainFile,null);
+  let mainUpdate;
+  // The sole installed secondary account supplies the route; an explicit choice always wins.
+  if(main && !main.othersAccount){
+    const others=[...new Set([...installedAccounts(runtimeRoot),...(account==='main'?[]:[account])])];
+    insist(others.length<=1,'OTHERS_ACCOUNT_AMBIGUOUS','Set othersAccount in the main config to the chosen own-number account before installing with multiple secondary accounts');
+    if(others.length){
+      configOK(main);mainUpdate={...main,othersAccount:others[0]};
+      if(account==='main')config={...config,othersAccount:others[0]};
+    }
   }
   // A path inside an installed plugin copy changes with every plugin update, so it is looked up at start instead of saved.
   const dependency=locateAsk(env),askScript=pinnable(dependency);
@@ -81,9 +98,8 @@ async function install({ directory, config, bundle, execute = run, env = process
     if (backup) fs.renameSync(path.join(directory, 'runtime'), backup);
     fs.renameSync(stage, path.join(directory, 'runtime'));
     entrances(directory);
-    const account = config.account || 'main'; accountDirectory('/unused', account);
-    const runtimeRoot = account === 'main' ? directory : path.resolve(directory, '../..');
     write(path.join(directory, 'config.json'), { ...read(path.join(directory,'config.json'),{}),...config, runtimeRoot, askScript });
+    if(account!=='main' && mainUpdate)write(mainFile,mainUpdate);
     write(path.join(directory,'source-manifest.json'),sourceHashes(path.join(directory,'runtime')));
     if (!fs.existsSync(path.join(directory,'rules.json'))) write(path.join(directory, 'rules.json'), bundle);
     if (!fs.existsSync(path.join(directory,'state.json')) && migration) write(path.join(directory, 'state.json'), { inbound: {}, sent: migration.sent || {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
@@ -92,7 +108,7 @@ async function install({ directory, config, bundle, execute = run, env = process
     return { ok: true, directory, backup, service, serviceInstalled: false, linked: false };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
-async function doctor({ directory, roundTripId, call = request, execute = run, platform = process.platform, env = process.env }) {
+async function doctor({ directory, roundTripId, call = request, forward = remote, execute = run, platform = process.platform, env = process.env }) {
   const issues=[];let config;
   for(const [name,check] of [['config.json',configOK],['rules.json',validate]])try{const value=check(read(path.join(directory,name),null));if(name==='config.json')config=value;}catch(e){issues.push({code:e.code || 'INVALID_INPUT',file:path.join(directory,name),error:e.message});}
   if(config && !issues.length)try{const bundle=read(path.join(directory,'rules.json'),null),canonical=require('../engine/lib/rules.cjs').validateWiring(config,bundle);if(JSON.stringify(bundle)!==JSON.stringify(canonical))issues.push({code:'OWNER_RULE_ALIAS',file:path.join(directory,'rules.json'),error:'Use the canonical ownerChat address for the owner rule; its other address belongs in aliases.'});}catch(e){issues.push({code:e.code || 'INVALID_WIRING',file:path.join(directory,'rules.json'),error:e.message});}
@@ -100,8 +116,22 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
   const creds = read(path.join(directory, 'auth/creds.json'), {});
   // Two numbers on one machine need the main config to name the other account, or its notices and replies have no route.
   if(!config.linkedVia && (config.account || 'main')==='main'){
-    const accounts=path.join(directory,'accounts'),others=fs.existsSync(accounts)?fs.readdirSync(accounts).filter(a=>fs.existsSync(path.join(accounts,a,'config.json'))):[];
+    const others=installedAccounts(directory);
     if(others.length && !others.includes(config.othersAccount))issues.push({code:'OTHERS_ACCOUNT_MISSING',file:path.join(directory,'config.json'),error:'This machine runs the account'+(others.length>1?'s ':' ')+others.join(', ')+' beside the agent number, but config.json names '+(config.othersAccount?'"'+config.othersAccount+'"':'no othersAccount')+'. Set othersAccount to the account that is the person’s own number, then repair.'});
+  }
+  // Every linked account must share the home's exact bundle before replicated changes can prepare.
+  const accountDirectories=[directory,...((config.account || 'main')==='main'?installedAccounts(directory).map(a=>accountDirectory(directory,a)):[])];
+  for(const folder of accountDirectories){
+    const file=path.join(folder,'rules.json');let current;
+    try{
+      current=configOK(read(path.join(folder,'config.json'),null));
+      if(!current.linkedVia || current.host===current.homeHost)continue;
+      const bundle=require('../engine/lib/rules.cjs').canonicalRules(current,validate(read(file,null)));
+      const home=await forward(current.homeHost,{cmd:'rules-get',account:current.account || 'main'});
+      insist(home?.ok,'RULES_CHECK_FAILED',home?.error || 'The home returned no rules');
+      validate(home.bundle);
+      if(JSON.stringify(bundle)!==JSON.stringify(home.bundle))issues.push({code:'RULES_MISMATCH',file,account:current.account || 'main',homeHost:current.homeHost,error:'Account '+(current.account || 'main')+' rules differ from '+current.homeHost+'. Back up '+file+' and inspect both bundles; reconcile this account’s rules.json with the home’s reviewed bundle on every machine, then run doctor before changing rules. A rules-set proposal cannot repair a base mismatch (RULE_CONFLICT).'});
+    }catch(e){issues.push({code:'RULES_CHECK_FAILED',file,account:current?.account || 'main',error:'Could not compare rules with '+(current?.homeHost || 'the home')+': '+e.message+'. Restore access or repair this account’s files, then run doctor again.'});}
   }
   for(const file of require('../engine/lib/auth.cjs').inspect(path.join(directory,'auth')))issues.push({code:'AUTH_PERMISSIONS',file,error:'Credentials must be owner-only (directory 0700, files 0600). Tighten their modes before linking.'});
   let service;
@@ -156,7 +186,7 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
   }
   const failures = Object.values(state.failures || {}).filter(f => ['held','resending','retrying','released-uncertain','attempting'].includes(f.status));
   const receipt = roundTripId ? Object.values(state.deliveries || {}).find(d => d.replyTo === roundTripId && d.receipt && !d.receipt.verifiedBy && d.responseReceipt?.ok && !d.responseReceipt.verifiedBy && state.sent?.[d.responseReceipt.id]?.status === 'sent') : null;
-  const checks = { config: true, rules: true, link: config.linkedVia ? !!service.linked : !!(creds.me?.id && creds.account), service: !!service.ok && !!service.ready,
+  const checks = { config: true, rules: !issues.some(i=>['RULES_MISMATCH','RULES_CHECK_FAILED'].includes(i.code)), link: config.linkedVia ? !!service.linked : !!(creds.me?.id && creds.account), service: !!service.ok && !!service.ready,
     manager: !!manager.ok, runtime: !issues.length, roundTrip: roundTripId ? !!receipt : 'not-verified' };
   return { ok: checks.link && checks.service && checks.manager && checks.runtime && checks.roundTrip === true, checks, manager, engine:service, dependency, issues,
     failures: failures.map(({id,status,message,error,notice,noticeError,acceptance,evidence,file,deliveryId}) => ({id,status,message,error,notice,noticeError,acceptance,evidence,file,deliveryId})),

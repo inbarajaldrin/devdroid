@@ -373,6 +373,23 @@ resolves literal dependencies without executing user code, and stages dependency
 separately. Healthy dependency patches and custom service settings are preserved; macOS
 plists without ProcessType gain Interactive, and the matching installed job is reloaded.
 
+Installing the sole secondary account records its name as `othersAccount` in the
+main config on that machine. Installing main after secondary does the same. An
+explicit saved choice is preserved; with several secondary accounts and no choice,
+install refuses with `OTHERS_ACCOUNT_AMBIGUOUS` until the main config names one.
+The route is written only after the runtime has been staged successfully.
+
+On a linked machine, main's doctor compares every installed account's rules with
+that same account at `homeHost`; an account-specific doctor checks that account.
+`RULES_MISMATCH` names the account and local file. Back up that file, read the home's
+bundle through `text.cjs request --via HOME --account ACCOUNT` with JSON
+`{"cmd":"rules-get"}`, and reconcile the reviewed rules on every machine before
+running doctor again. Preserve intended customizations when reconciling. A normal
+`rules-set` or `sync-rules` proposal cannot repair different starting bundles:
+replication refuses with `RULE_CONFLICT`. Doctor never writes rules or sends
+messages. `RULES_CHECK_FAILED` means the comparison could not complete; restore
+home access or repair the named account files, then rerun doctor.
+
 `setup convert` imports an earlier configuration into this format.
 
 Offer /usage and /list during setup. They are ordinary script commands: the chat’s command settings choose where they run and who may invoke them. For example:
