@@ -5,6 +5,7 @@ Legacy readers are confined here. Consumers never import a transfer implementati
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from contextlib import contextmanager
@@ -19,11 +20,47 @@ def host_ok(host):
     return isinstance(host, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", host) is not None
 
 
-def read_json(path, default=None):
+def private_json(path, default=None):
+    """Authority comes from a regular file owned and accessible only by this user."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return default
+    except OSError as error:
+        raise RegistryError("OWNER_ONLY: cannot securely read " + str(path)) from error
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise RegistryError("OWNER_ONLY: expected a regular file owned by this user with mode 0600: " + str(path))
+        with os.fdopen(fd, encoding="utf-8") as stream:
+            fd = None
+            return json.load(stream)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def read_machines():
+    """Read trusted inventory without enrolling hosts or importing location records."""
+    path = Path.home() / ".devdroid/machines.json"
+    try:
+        saved = private_json(path, {"version": 1, "hosts": []})
+    except RegistryError:
+        raise
+    except (OSError, ValueError) as error:
+        raise RegistryError("INVALID_MACHINES: " + str(path)) from error
+    if not isinstance(saved, dict) or saved.get("version") != 1 or not isinstance(saved.get("hosts"), list) or not all(host_ok(h) for h in saved["hosts"]):
+        raise RegistryError("INVALID_MACHINES: expected version 1 and SSH aliases in hosts")
+    return saved
+
+
+def trusted_destination(host):
+    inventory = read_machines()
+    if host == "":
+        return ""
+    if not host_ok(host) or host not in inventory["hosts"]:
+        raise RegistryError("UNTRUSTED_SESSION_HOST: " + str(host) + " is not in the user's machine registry; message held; register it through setup or an explicit move")
+    return host
 
 
 def atomic_json(path, value):
@@ -62,23 +99,21 @@ def machine_lock(root):
 def legacy_json(path):
     # Incomplete historical files are not authoritative; valid entries still migrate.
     try:
-        value = read_json(path, {})
+        value = private_json(path, {})
         return value if isinstance(value, dict) else {}
+    except RegistryError:
+        raise
     except (OSError, ValueError):
         return {}
 
 
 def machines(add=(), local_host=None):
-    """Merge aliases once from historical stores, then use only the neutral registry."""
+    """Setup and explicit moves enroll hosts and import historical inventory once."""
     root = Path.home() / ".devdroid"
     with machine_lock(root):
         path = root / "machines.json"
-        try:
-            saved = read_json(path, {"version": 1, "hosts": []})
-        except (OSError, ValueError) as error:
-            raise RegistryError("INVALID_MACHINES: " + str(path)) from error
-        if not isinstance(saved, dict) or saved.get("version") != 1 or not isinstance(saved.get("hosts"), list) or not all(host_ok(h) for h in saved["hosts"]):
-            raise RegistryError("INVALID_MACHINES: expected version 1 and SSH aliases in hosts")
+        saved = read_machines()
+        before = dict(saved)
         hosts = set(saved["hosts"])
         if not saved.get("legacyImported"):
             configs = [root / "text/config.json", *sorted((root / "text/accounts").glob("*/config.json"))]
@@ -100,7 +135,7 @@ def machines(add=(), local_host=None):
             saved["localHost"] = local_host
             hosts.add(local_host)
         saved["hosts"] = sorted(hosts)
-        if read_json(path) != saved:
+        if before != saved:
             atomic_json(path, saved)
         return saved
 
@@ -119,17 +154,14 @@ def publish_location(session_id, host, kind="claude", state="ready"):
     return payload
 
 
-# Remote adapter uses only the published file contract; the target needs no installed plugin.
+# Transfer tools send this module on stdin so remote registry writes use the same rules.
 WRITE_LOCATION_PY = r'''
-import json, os, sys, tempfile
-from pathlib import Path
-sid, payload = sys.argv[1], json.loads(sys.argv[2])
-folder = Path.home() / '.devdroid/sessions' / sid
-folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-fd, tmp = tempfile.mkstemp(prefix='.registry-', dir=folder)
-with os.fdopen(fd, 'w') as stream:
-    json.dump(payload, stream)
-os.replace(tmp, folder / 'location.json')
+import json, sys
+scope = {'__name__': 'session_registry_remote'}
+exec(sys.stdin.read(), scope)
+payload = json.loads(sys.argv[2])
+scope['machines'](add=json.loads(sys.argv[3]))
+scope['publish_location'](sys.argv[1], payload['host'], payload['kind'], payload['state'])
 '''
 
 
@@ -152,7 +184,9 @@ def moved_destination(query, kind="claude"):
     root = Path.home() / ".devdroid"
     path = root / "sessions" / sid / "location.json"
     try:
-        payload = read_json(path)
+        payload = private_json(path)
+    except RegistryError:
+        raise
     except (OSError, ValueError) as error:
         raise RegistryError("INVALID_LOCATION: " + str(path)) from error
     if payload is not None or path.exists():
@@ -163,12 +197,14 @@ def moved_destination(query, kind="claude"):
             return None
         if payload.get("state", "ready") != "ready":
             raise RegistryError("Session transfer is unfinished; inspect its move ledger before messaging")
-        return payload["host"]
+        return trusted_destination(payload["host"])
     # Compatibility is read-only and per lookup: upgrading /ask need not run a transfer first.
     folder = root / "move-session" / sid
     try:
-        record = read_json(folder / "record.json", {})
-        note = read_json(folder / "home.json", {})
+        record = private_json(folder / "record.json", {})
+        note = private_json(folder / "home.json", {})
+    except RegistryError:
+        raise
     except (OSError, ValueError) as error:
         raise RegistryError("INVALID_LEGACY_LOCATION: " + str(folder)) from error
     if not isinstance(record, dict) or not isinstance(note, dict):
@@ -178,12 +214,16 @@ def moved_destination(query, kind="claude"):
         if state == "away":
             if not host_ok(record.get("host")):
                 raise RegistryError("INVALID_LEGACY_LOCATION: " + str(folder))
-            return record["host"]
+            return trusted_destination(record["host"])
         if state == "home":
-            return ""
+            # Claude's returned visitor note overrides an older home ledger after repeated trips.
+            if kind == "claude" and note.get("kind", "claude") == kind and note.get("returned"):
+                home = note.get("home_host") or note.get("home", "").rpartition("@")[2]
+                return trusted_destination(home)
+            return trusted_destination("")
         if state not in {None, "away"}:
             raise RegistryError("Session transfer is unfinished; inspect its move ledger before messaging")
     if note.get("kind", "claude") == kind and note.get("returned"):
         home = note.get("home_host") or note.get("home", "").rpartition("@")[2]
-        return home if host_ok(home) else None
+        return trusted_destination(home)
     return None

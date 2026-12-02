@@ -43,7 +43,7 @@ from contextlib import redirect_stdout
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 from context_history import inspect_history
-from session_registry import machines, moved_destination, moved_id, RegistryError
+from session_registry import read_machines, moved_destination, moved_id, RegistryError
 OUTCOME = {}
 INSPECTION_SECONDS = 0.75
 
@@ -346,7 +346,7 @@ def session_inbox(session_id):
 
 def other_machines():
     """Other SSH aliases in the neutral machine registry."""
-    registry = machines()
+    registry = read_machines()
     return [host for host in registry["hosts"] if host != registry.get("localHost")]
 
 

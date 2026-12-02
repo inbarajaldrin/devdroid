@@ -79,8 +79,11 @@ Session locations come from `~/.devdroid/sessions/<id>/location.json`; a publish
 remote location prevents reopening a stale local copy. The bundled reader supports
 old move records when no location is published. `/ask` runs without move-session or
 `/text`; its shared reopen helpers are imported by transfer tools. See the
-[registry contracts](references/registry.md) for schemas, first-read machine-list
-migration and compatibility rules.
+[registry contracts](references/registry.md) for schemas, setup/move machine-list
+migration and compatibility rules. Redirects require a host already enrolled in
+the user's machine registry. Registry and routing files must be owned by this user
+with owner-only access; unknown hosts and unsafe files refuse delivery and hold
+the message. Reading a location cannot enroll its host.
 
 **Codex threads** (Codex's own managed app-server; `ask.py` starts its daemon if needed):
 

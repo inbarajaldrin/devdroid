@@ -71,6 +71,7 @@ for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ask" / "scripts"))
 from session_reopen import SESSION_MARKERS, carry_record, session_crons
 from session_registry import machines, publish_location, location_payload, WRITE_LOCATION_PY
+import session_registry
 
 
 def clean_env(**extra):
@@ -597,6 +598,7 @@ def save_record(record):
     path.parent.chmod(0o700)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, indent=2) + "\n")
+    tmp.chmod(0o600)
     tmp.replace(path)
     publish_location(record["id"], record.get("host", "") if record["state"] == "away" else "",
                      record.get("kind", record.get("provider", "claude")),
@@ -1740,6 +1742,7 @@ except (OSError, ValueError):
 note["returned"] = True
 tmp = path + ".tmp"
 json.dump(note, open(tmp, "w"), indent=2)
+os.chmod(tmp, 0o600)
 os.replace(tmp, path)
 print("marked returned")
 """
@@ -1802,18 +1805,20 @@ def home_note(record):
     note = {"id": record["id"], "kind": kind, "home": here, "home_host": origin,
             "back": "ssh {} {}".format(here, shlex.quote(remote_cmd))}
     path = "{}/{}/{}/home.json".format(record["remote_home"], REMOTE_LEDGER, record["id"])
-    ssh(record["host"], "mkdir -p {} && cat > {}".format(shlex.quote(str(Path(path).parent)), shlex.quote(path)),
+    ssh(record["host"], "umask 077; mkdir -p {} && cat > {} && chmod 600 {}".format(
+        shlex.quote(str(Path(path).parent)), shlex.quote(path), shlex.quote(path)),
         input=json.dumps(note, indent=2) + "\n")
-    publish_remote_location(record, "")
+    publish_remote_location(record, "", origin=origin)
     return note
 
 
-def publish_remote_location(record, host_now):
+def publish_remote_location(record, host_now, origin=None):
     """Publish on the visited machine before a continuation can reopen a stale transcript."""
     payload = location_payload(host_now, record.get("kind", record.get("provider", "claude")))
-    command = "python3 -c {} {} {}".format(shlex.quote(WRITE_LOCATION_PY), shlex.quote(record["id"]),
-                                          shlex.quote(json.dumps(payload)))
-    ssh(record["host"], command)
+    known_hosts = [host for host in (host_now, origin) if host]
+    command = "python3 -c {} {} {} {}".format(shlex.quote(WRITE_LOCATION_PY), shlex.quote(record["id"]),
+                                             shlex.quote(json.dumps(payload)), shlex.quote(json.dumps(known_hosts)))
+    ssh(record["host"], command, input=Path(session_registry.__file__).read_text(encoding="utf-8"))
 
 
 def start_remote(record, records=None):
@@ -2421,7 +2426,6 @@ def codex_main(argv):
 
 
 def main():
-    machines()
     # --claude (the default) and --codex pick the kind of session, anywhere on the line.
     kinds = {"--claude", "--codex"} & set(sys.argv[1:])
     if len(kinds) > 1:

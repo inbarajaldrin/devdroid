@@ -9,7 +9,10 @@ argument-hint: "<session id or 'all open'> [to <host>] | back <id> | status"
 Move-session imports Claude reopen helpers from its `/ask` dependency. Session
 locations and SSH aliases use the neutral [registry contracts](../ask/references/registry.md).
 `~/.devdroid/machines.json` merges existing `/text` machine lists and destination
-hosts from old move records on first read; each saved move adds its destination.
+hosts from old move records during the first explicit move or setup; each saved
+move adds its destination. Publishing on a visitor also enrolls the origin alias.
+Registry and routing files use owner-only permissions, and `/ask` refuses any
+redirect outside the independently enrolled inventory.
 `/text` is optional: when its runtime is absent, moves continue and the chat-route
 result explains that retargeting was skipped.
 

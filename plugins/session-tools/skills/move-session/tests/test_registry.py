@@ -15,6 +15,7 @@ def test_save_publishes_location_and_keeps_shared_machines(tmp_path):
     with patch.object(move, "LEDGER", tmp_path / "ledger"):
         record = {"id": SID, "host": "worker", "state": "sending", "kind": "codex"}
         move.save_record(record)
+        assert (tmp_path / 'ledger' / SID / 'record.json').stat().st_mode & 0o777 == 0o600
         file = tmp_path / ".devdroid/sessions" / SID / "location.json"
         assert json.loads(file.read_text())["state"] == "moving"
         record["state"] = "away"
@@ -32,8 +33,11 @@ def test_save_publishes_location_and_keeps_shared_machines(tmp_path):
 
 def test_remote_contract_writer_needs_no_installed_skills(tmp_path):
     payload = registry.location_payload("origin", "claude")
-    subprocess.run([sys.executable, "-c", registry.WRITE_LOCATION_PY, SID, json.dumps(payload)], check=True)
+    subprocess.run([sys.executable, "-c", registry.WRITE_LOCATION_PY, SID, json.dumps(payload), '["origin"]'],
+                   input=Path(registry.__file__).read_text(), text=True, check=True)
     assert registry.moved_destination(SID) == "origin"
+    assert registry.read_machines()['hosts'] == ['origin']
+    assert (tmp_path / '.devdroid/machines.json').stat().st_mode & 0o777 == 0o600
 
 
 def test_home_note_and_return_publish_the_visited_machine_location(tmp_path):
@@ -45,8 +49,9 @@ def test_home_note_and_return_publish_the_visited_machine_location(tmp_path):
         record["home_note"] = move.home_note(record)
         move.mark_returned(record)
     import shlex
-    publications = [shlex.split(cmd) for host, cmd in calls if cmd.startswith("python3 -c") and "location.json" in cmd]
-    assert [json.loads(args[-1])["host"] for args in publications] == ["", "origin"]
+    publications = [shlex.split(cmd) for host, cmd in calls if cmd.startswith("python3 -c") and "publish_location" in cmd]
+    assert [json.loads(args[-2])["host"] for args in publications] == ["", "origin"]
+    assert [json.loads(args[-1]) for args in publications] == [["origin"], ["origin"]]
 
 
 def test_stale_text_config_without_runtime_is_optional(tmp_path):

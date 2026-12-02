@@ -27,6 +27,11 @@ ask.other_machines = lambda: []
 codex = module("codex_under_test", ROOT / "scripts/codex/send_to_codex_session.py")
 
 
+def register_machine(host):
+    from session_registry import machines
+    machines(add=[host])
+
+
 class AskTests(unittest.TestCase):
     def setUp(self):
         # Run as if outside any agent session, whatever session launched the tests.
@@ -507,8 +512,10 @@ def test_the_relay_counts_as_delivered_only_when_its_send_succeeded():
 
 def test_a_session_moved_to_another_machine_is_never_reopened_here(tmp_path, monkeypatch):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    register_machine('remote-host')
     folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
     (folder / "record.json").write_text(json.dumps({"state": "away", "host": "remote-host"}))
+    (folder / "record.json").chmod(0o600)
     assert ask.moved_away("abc-uuid") == "remote-host"
     try:
         ask.reopen_session(SimpleNamespace(), "abc-uuid", None)
@@ -521,8 +528,10 @@ def test_a_session_moved_to_another_machine_is_never_reopened_here(tmp_path, mon
 
 def test_a_message_to_an_away_session_follows_it_to_its_host(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    register_machine('remote-host')
     folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
     (folder / "record.json").write_text(json.dumps({"state": "away", "host": "remote-host"}))
+    (folder / "record.json").chmod(0o600)
     monkeypatch.setattr(ask, "native_roster", lambda host=None: [])
     monkeypatch.setattr(ask, "session_inbox", lambda sid: None)
     monkeypatch.setattr(ask, "session_compaction", lambda sid: None)
@@ -549,8 +558,10 @@ def test_a_message_to_an_away_session_follows_it_to_its_host(tmp_path, monkeypat
 def test_a_rename_of_an_away_session_follows_it_to_its_host_and_writes_nothing_here(tmp_path, monkeypatch):
     sid = "55555555-5555-4555-8555-555555555555"
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    register_machine('box')
     folder = tmp_path / ".devdroid/move-session" / sid; folder.mkdir(parents=True)
     (folder / "record.json").write_text(json.dumps({"state": "away", "host": "box"}))
+    (folder / "record.json").chmod(0o600)
     transcript = tmp_path / ".claude/projects/p" / (sid + ".jsonl"); transcript.parent.mkdir(parents=True)
     transcript.write_text('{"type":"user"}\n')
     monkeypatch.setattr(ask, "native_roster", lambda host=None: [])
@@ -572,9 +583,11 @@ def test_a_rename_of_an_away_session_follows_it_to_its_host_and_writes_nothing_h
 
 def test_a_session_that_went_home_is_forwarded_home_from_the_machine_it_left(tmp_path, monkeypatch):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
+    register_machine('home-host')
     folder = tmp_path / ".devdroid/move-session/abc-uuid"; folder.mkdir(parents=True)
     note = {"id": "abc-uuid", "home": "user@home-host", "back": "ssh ..."}
     (folder / "home.json").write_text(json.dumps(note))
+    (folder / "home.json").chmod(0o600)
     assert ask.moved_away("abc-uuid") is None              # still here: it was moved here and runs here
     (folder / "home.json").write_text(json.dumps(dict(note, returned=True)))
     assert ask.moved_away("abc-uuid") == "home-host"   # it went home: messages follow it there
@@ -636,12 +649,16 @@ def test_a_name_on_two_other_machines_is_refused_with_both_addresses(monkeypatch
         assert "more than one machine" in str(error) and "worker@compute-host" in str(error) and "worker@remote-host" in str(error)
 
 
-def test_other_machines_come_from_text_and_move_records(tmp_path, monkeypatch):
+def test_other_machines_read_the_inventory_migrated_by_setup(tmp_path, monkeypatch):
     monkeypatch.setattr(ask.Path, "home", lambda: tmp_path)
     (tmp_path / ".devdroid/text").mkdir(parents=True)
     (tmp_path / ".devdroid/text/config.json").write_text(json.dumps({"host": "home-host", "machines": ["home-host", "relay-host", "bad host"]}))
     (tmp_path / ".devdroid/move-session/s").mkdir(parents=True)
     (tmp_path / ".devdroid/move-session/s/record.json").write_text(json.dumps({"host": "remote-host"}))
+    (tmp_path / ".devdroid/text/config.json").chmod(0o600)
+    (tmp_path / ".devdroid/move-session/s/record.json").chmod(0o600)
+    from session_registry import machines
+    machines()
     assert real_other_machines() == ["relay-host", "remote-host"]
 
 

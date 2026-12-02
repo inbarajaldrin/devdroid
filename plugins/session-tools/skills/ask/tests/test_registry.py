@@ -14,10 +14,12 @@ SID = "11111111-1111-4111-8111-111111111111"
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))
+    path.chmod(0o600)
 
 
 @pytest.mark.parametrize("kind", ["claude", "codex"])
 def test_contract_routes_without_move_skill(tmp_path, monkeypatch, kind):
+    registry.machines(add=['worker'])
     registry.publish_location(SID, "worker", kind)
     monkeypatch.setattr(ask, "native_roster", lambda: [])
     monkeypatch.setattr(ask, "session_continuation", lambda *a: None)
@@ -36,6 +38,7 @@ def test_contract_routes_without_move_skill(tmp_path, monkeypatch, kind):
 
 @pytest.mark.parametrize("kind", ["claude", "codex"])
 def test_contract_and_legacy_move_return_and_unfinished(tmp_path, kind):
+    registry.machines(add=['worker','origin'])
     record = tmp_path / ".devdroid/move-session" / SID / "record.json"
     write(record, {"host": "worker", "state": "away", "kind": kind})
     assert registry.moved_destination(SID[:8], kind) == "worker"

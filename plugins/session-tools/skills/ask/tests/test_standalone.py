@@ -27,8 +27,9 @@ def test_standalone_ask_follows_a_published_codex_location(tmp_path):
                     ignore=shutil.ignore_patterns("__pycache__"))
     code = '''
 import ask, sys
-from session_registry import publish_location
+from session_registry import publish_location, machines
 sid = '11111111-1111-4111-8111-111111111111'
+machines(add=['worker'])
 publish_location(sid, 'worker', 'codex')
 def remote(args, body):
     assert args.host == 'worker' and args.session == sid
