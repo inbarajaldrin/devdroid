@@ -203,6 +203,7 @@ The [jobs skill](../plugins/career/skills/jobs/SKILL.md) routes requests to its 
 From `plugins/career/tools`:
 
 ```sh
+npm ci --ignore-scripts --no-audit --no-fund
 uv run -q --with pytest --with-requirements ../requirements.txt python -m pytest -q
 node --test *.test.mjs
 ```

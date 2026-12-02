@@ -73,7 +73,7 @@ class Text:
 
     @staticmethod
     def destination(value):
-        if not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str) or not value.strip() or value.startswith('-'):
             raise Refused('NOTIFICATION_DESTINATION', 'Choose a WhatsApp notification destination explicitly.')
         return value
 
