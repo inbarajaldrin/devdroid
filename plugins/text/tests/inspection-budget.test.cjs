@@ -6,6 +6,14 @@ const {EventEmitter}=require('node:events');
 
 const alive=pid=>{try{process.kill(pid,0);return true;}catch{return false;}};
 
+test('the inspection adapter forwards the exact briefing content anchor and preserves its unknown fallback',async()=>{
+ const anchor={id:'briefing-delivery',marker:'MESSAGE_'+'a'.repeat(32)};let argv;
+ const ask=new Ask({directory:'/fixture',script:'/fixture/ask.py',log:()=>{},execute:async(_cmd,args)=>{argv=args;throw new Error('fixture inspector failed');}});
+ assert.deepEqual(await ask.inspect({agent:'claude',id:'fixture'},undefined,anchor),{compactedAt:null,since:anchor.id,briefingMarker:anchor.marker,compactedSince:null});
+ assert.deepEqual(argv.slice(argv.indexOf('--since'),argv.indexOf('--since')+2),['--since',anchor.id]);
+ assert.equal(argv[argv.indexOf('--briefing-marker')+1],anchor.marker);
+});
+
 test('inspection logs a non-timeout failure once and keeps the unknown fallback',async()=>{
   const logs=[],error=Object.assign(new Error('exit 2'),{stderr:'ask.py: error: unrecognized arguments: --inspect --exact'});
   const ask=new Ask({directory:'/fixture',script:'/fixture/ask.py',log:entry=>logs.push(entry),execute:async()=>{throw error;}});

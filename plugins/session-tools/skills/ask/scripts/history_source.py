@@ -24,6 +24,9 @@ class Reader:
         self.bytes = self.rows = 0
         self.files, self.directories = {}, {}
         self.catalog = None
+        self.partial = False
+        self.tail_prefix = b''
+        self.tail_meta = {}
 
     def check(self):
         if time.monotonic() > self.deadline:
@@ -162,9 +165,7 @@ class Reader:
     def recent(self, file):
         if version(file)[2] <= self.max_bytes - self.bytes:
             return self.read(file)
-        rows, start, _ = self.tail(file)
-        if not start or not self.is_boundary(rows[0]):
-            raise Unknown('bounded context lacks a compaction boundary')
+        rows, start, _ = self.tail(file, allow_partial=True)
         if any('ordinal' in r for r in rows) and (any(type(r.get('ordinal')) is not int for r in rows) or
                 any(a['ordinal'] >= b['ordinal'] for a, b in zip(rows, rows[1:]))):
             raise Unknown('ambiguous rollout ordinals')
@@ -178,7 +179,26 @@ class Reader:
         return not row.get('isSidechain') and (row.get('type') == 'compact_boundary' or
             (row.get('type') == 'system' and row.get('subtype') == 'compact_boundary'))
 
-    def tail(self, file):
+    def decode_tail(self, data):
+        rows = []
+        for line in data.splitlines():
+            self.check()
+            if line.strip():
+                self.rows += 1
+                if self.rows > 50000:
+                    raise Unknown('too many history tail records')
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise Unknown('unreadable history tail')
+                rows.append(row)
+        return rows
+
+    def expand_tail(self, rows):
+        if not hasattr(self, 'expanded_tail'):
+            self.expanded_tail = self.decode_tail(self.tail_prefix) + rows
+        return self.expanded_tail
+
+    def tail(self, file, allow_partial=False):
         """A bounded tail can prove a recent boundary, never the absence of an older one."""
         self.check()
         before = version(file)
@@ -193,6 +213,7 @@ class Reader:
                 row = json.loads(header)
                 meta = row.get('payload', {}) if row.get('type') == 'session_meta' else {}
                 self.identify(meta)
+            self.tail_meta = meta
             limit = self.max_bytes - self.bytes
             if limit <= 0:
                 raise Unknown('history exceeds byte budget')
@@ -207,6 +228,7 @@ class Reader:
             cut = data.find(b'\n') + 1
             start += cut
             data = data[cut:]
+        self.partial = bool(start)
         # Locate candidate rows backwards in bytes; message strings are never decoded
         # as markers. Parse the candidate itself before discarding the earlier prefix.
         token = b'"compact_boundary"' if self.harness == 'claude' else b'"compacted"'
@@ -219,20 +241,15 @@ class Reader:
             begin, endline = data.rfind(b'\n', 0, pos) + 1, data.find(b'\n', pos)
             row = json.loads(data[begin:endline])
             if self.is_boundary(row):
+                self.tail_prefix = data[:begin]
                 start += begin
                 data = data[begin:]
                 break
             end = begin
         else:
-            if start:
+            if start and not allow_partial:
                 raise Unknown('tail cannot exclude an earlier compaction')
-        rows = []
-        for line in data.splitlines():
-            self.check()
-            if line.strip():
-                if len(rows) >= 50000:
-                    raise Unknown('too many history tail records')
-                rows.append(json.loads(line))
-        if not rows or any(not isinstance(row, dict) for row in rows):
+        rows = self.decode_tail(data)
+        if not rows:
             raise Unknown('unreadable history tail')
         return rows, start, meta

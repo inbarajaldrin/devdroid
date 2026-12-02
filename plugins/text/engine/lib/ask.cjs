@@ -152,11 +152,13 @@ class Ask {
       throw new Refusal('RENAME_FAILED', /ERROR: (.*)/.exec(String(e.stderr || ''))?.[1] || 'the session could not be renamed');
     }
   }
-  async inspect(target, probe) {
+  async inspect(target, probe, anchor) {
     if (!['claude','codex'].includes(target.agent) || !target.id) return {};
-    const ends=Date.now()+750,unknown={compactedAt:null,...(probe?{quoteInContext:null}:{})};
+    const relative=typeof anchor?.id==='string' && /^[A-Za-z0-9_-]{1,128}$/.test(anchor.id) && typeof anchor.marker==='string' && /^(MESSAGE|UNTRUSTED)_[a-f0-9]{32}$/.test(anchor.marker);
+    const ends=Date.now()+750,unknown={compactedAt:null,...(relative?{since:anchor.id,briefingMarker:anchor.marker,compactedSince:null}:{}),...(probe?{quoteInContext:null}:{})};
     const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
       ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
+    if(relative)args.push('--since',anchor.id,'--briefing-marker',anchor.marker);
     let temp,softTimer,hardTimer,child,group,reaped=false,signallable=true,leaderDone,termSent=false,timedOut=false;
     const live=()=>group && signallable && !reaped && child.exitCode===null && child.signalCode===null;
     const kill=signal=>{if(live())try{if(signal==='SIGTERM')termSent=true;process.kill(-group,signal);}catch{signallable=false;} };

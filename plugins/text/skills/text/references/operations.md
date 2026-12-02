@@ -127,7 +127,7 @@ whose own messages never show read ticks.
 
 At dispatch, the full answering instructions (script path, respond command, JSON shape,
 literal stdin and respond-none) and saved role are included only for the first
-delivery, after known compaction, when continuity is unknown, or after a day, a role
+delivery, after known compaction, when continuity since the last confirmed briefing is unknown, or after a day, a role
 change or a failed briefing delivery. A batch shares one briefing. Continuity is
 recorded only after confirmed acceptance (including observation or an agent response);
 queued and observing work retains its briefing through retries and restart. Each delivery
@@ -137,9 +137,25 @@ held and linked-host deliveries use the same format at dispatch; saved legacy fr
 are normalized once, preserving message text and complete quotes. An unrecognized
 legacy body stays inside the data fence.
 
-Compaction is checked independently of quote visibility. Both checks read back up to 8 MiB,
-find a validated compaction boundary in bytes and decode only the retained suffix of a large
-transcript. A missing boundary, incomplete chain, changing file or exceeded budget stays unknown. The entire
+Compaction is checked independently of quote visibility. The engine passes the last confirmed
+`state.briefed[key].id` as `/ask --inspect --since DELIVERY_ID --briefing-marker FENCE`, including
+quote checks and retained work. The saved fence includes its `MESSAGE_` or `UNTRUSTED_` prefix.
+The response echoes `since` and `briefingMarker` and reports `compactedSince` as true, false or null.
+Exactly one native user input containing both that reply ID header and its unique BEGIN fence
+on the active chain proves the briefing's position. A following active compaction proves true;
+no following boundary proves false. Missing, duplicated, abandoned or rolled-back input, or
+an unprovable chain, stays unknown. History timestamps never determine coverage or order.
+The engine skips instructions only on a definite false for the matching ID and fence;
+role, age and unsuccessful-delivery conditions remain. Confirmed state preserves the fence
+across restarts and delivery pruning; legacy state without its original fence resends instructions.
+
+Both checks read at most 8 MiB. Exact assistant text or a receipt plus the complete same-call
+input can prove a quote visible inside that suffix without finding an older compaction.
+Claude follows the active parent chain, excluding abandoned branches and sidechains; Codex
+validates its selected rollout and replays only provable turn rollbacks. A parent may leave
+the byte window only at the oldest retained chain row. Missing evidence in a truncated tail
+is unknown, and an unreadable or changing file or exceeded budget also stays unknown.
+`compactedAt: null` can coexist with definite relative continuity or quote visibility. The entire
 inspection path, including discovery and roster lookup, shares a 0.75-second deadline.
 Node starts a dedicated process-group leader, which runs the inspector and reports
 completion separately from exit. Success, failure and timeout all receive group-scoped
@@ -494,7 +510,7 @@ staging are preserved. `INSTALL_BUSY` means another installation owns the lock;
 retry when it finishes. Inspect an interrupted installation before removing a
 leftover lock. Account ambiguity is rechecked under that lock before publication.
 
-Doctor probes the resolved `/ask` with `--help` for the inspection flags used by
+Doctor probes the resolved `/ask` with `--help` for the inspection flags, including `--since` and `--briefing-marker`, used by
 the engine. `ASK_OUTDATED` means: deploy the plugins to this machine. Deploying
 also restarts the engine after plugin updates, since a running engine retains its
 resolved `/ask` path. An inspection failure other than a timeout logs

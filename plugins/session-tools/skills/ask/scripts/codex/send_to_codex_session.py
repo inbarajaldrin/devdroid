@@ -900,6 +900,8 @@ def _main():
     parser.add_argument("--rename", help="Rename the target thread, keeping its id")
     parser.add_argument("--inspect", action="store_true", help="Describe the target thread without delivering")
     parser.add_argument("--context-file", help="With --inspect, JSON message identity and full text to check in current context")
+    parser.add_argument("--since", help="With --inspect, locate the confirmed briefing delivery")
+    parser.add_argument("--briefing-marker", help="Exact fence of that briefing delivery")
     parser.add_argument("--steer", action="store_true", help="Add input to the target's currently active turn")
     parser.add_argument("--auto", action="store_true", help="Select steer/start from the target state; no retries")
     parser.add_argument("--mid-turn", action="store_true", help="Deliver to an exact target mid-turn without interrupting; handle a completed-turn race")
@@ -924,6 +926,8 @@ def _main():
     parser.add_argument("--metadata", help="Write thread/turn identifiers as JSON")
     parser.add_argument("--outcome", help="Write versioned delivery evidence and auth recovery details")
     args = parser.parse_args()
+    if (args.since is not None or args.briefing_marker is not None) and (not args.inspect or not args.since or not args.briefing_marker):
+        parser.error('--since DELIVERY_ID and --briefing-marker FENCE require --inspect and each other')
     if args.name is not None:
         args.name = args.name.strip()
         if not args.start or not args.name or len(args.name) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in args.name):
@@ -984,7 +988,7 @@ def _main():
                 from context_history import inspect_history
                 probe = json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None
                 print(json.dumps({"threadId":target["id"], "name":target.get("name"), "cwd":target.get("cwd"), "status":status_type(target),
-                                  **inspect_history(target["id"], "codex", probe)}))
+                                  **inspect_history(target["id"], "codex", probe, since=args.since, briefing_marker=args.briefing_marker)}))
                 return
             if args.rename is not None:
                 client.request("thread/name/set", {"threadId":target["id"], "name":args.rename})

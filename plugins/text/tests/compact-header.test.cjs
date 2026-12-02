@@ -8,7 +8,7 @@ function fixture(t,configExtra={}){
   const rule={chat:'room@g.us',label:'Example Workshop',target,answerMode:'answer',allow:['friend@lid'],triggers:{every:true}};
   const rulesFile=path.join(dir,'rules.json');write(rulesFile,{version:1,rules:[rule]});
   const config={host:'box',homeHost:'box',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',...configExtra};
-  const prompts=[],ask={inspect:async()=>({compactedAt:0}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered'};}};
+  const prompts=[],ask={inspect:async(_target,_probe,anchor)=>({compactedAt:0,since:anchor?.id,briefingMarker:anchor?.marker,compactedSince:anchor?false:null}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered'};}};
   const options={config,rulesFile,stateFile:path.join(dir,'state.json'),ask,wa:{}};
   const engine=new Engine(options);
   let serial=0;const receive=(extra={})=>engine.receive({id:'m'+ ++serial,chat:rule.chat,senders:['owner@lid'],senderLabel:'Owner',text:'Continue the work.',...extra});

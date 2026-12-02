@@ -9,7 +9,7 @@ for(const agent of ['claude','codex'])for(const linked of [false,true])for(const
   const rule={chat:'room@g.us',target,allow:['friend@lid'],triggers:{every:true},answerMode:'answer'};write(rulesFile,{version:1,rules:[rule]});
   const config={host:'box',homeHost:'box',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',...(linked?{linkedVia:'link',machines:['box','link']}:{})};
   const sender=new Relay({host:'link',peers:['box'],keyFor:async()=>null}),calls=[];
-  const ask={inspect:async()=>({compactedAt:0}),deliver:async()=>{throw Object.assign(new Error('fixture offline'),{notDelivered:true});}};
+  const ask={inspect:async(_target,_probe,anchor)=>({compactedAt:0,since:anchor?.id,briefingMarker:anchor?.marker,compactedSince:anchor?false:null}),deliver:async()=>{throw Object.assign(new Error('fixture offline'),{notDelivered:true});}};
   const wa={messageId:require('./native-id.cjs').nativeId,status:async()=>({ready:true}),resolve:async x=>x,send:async(_c,_t,o)=>({key:{id:o.id}})};
   const forward=async(_host,req)=>req.cmd==='ingress-key'?{ok:true,publicKey:sender.publicKey}:{ok:true};
   const options={config,rulesFile,stateFile,ask,wa,forward};let engine=new Engine(options);

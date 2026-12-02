@@ -14,7 +14,7 @@ async function fixture(t,{distinct=false,agent='claude',mode='answer',linked=fal
     write(path.join(dir,'config.json'),config);
     write(path.join(dir,'rules.json'),{version:1,rules:[{chat,label:'Workshop',target,answerMode:mode,triggers:{every:true}}]});
     options[account]={config,rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),
-      ask:{inspect:async()=>({compactedAt:0}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered',[agent==='claude'?'sessionId':'threadId']:target.id};}},
+      ask:{inspect:async(_target,_probe,anchor)=>({compactedAt:0,since:anchor?.id,briefingMarker:anchor?.marker,compactedSince:anchor?false:null}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered',[agent==='claude'?'sessionId':'threadId']:target.id};}},
       wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(c,text,opts)=>{sends.push({account,chat:c,text});return {key:{id:opts.id}};}}};
     engines[account]=new Engine(options[account]);
     const server=net.createServer(c=>{let buffer='';c.on('error',()=>{});c.on('data',async data=>{
@@ -199,7 +199,7 @@ for(const agent of ['claude','codex'])test(`${agent}: signed inbound and retaine
   const a={kind:'live',agent,host:'link',id:f.targets.main.id};
   const options={config:{host:'link',homeHost:'box',linkedVia:'box',machines:['box','link'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},
     rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),wa:{},
-    ask:{inspect:async()=>({compactedAt:0}),deliver:async()=>({status:'delivered',[agent==='claude'?'sessionId':'threadId']:b.id})},
+    ask:{inspect:async(_target,_probe,anchor)=>({compactedAt:0,since:anchor?.id,briefingMarker:anchor?.marker,compactedSince:anchor?false:null}),deliver:async()=>({status:'delivered',[agent==='claude'?'sessionId':'threadId']:b.id})},
     forward:async(_host,req)=>f.engines.main.request(req)};
   write(options.rulesFile,{version:1,rules:[{chat:'room@g.us',target:a,answerMode:'answer',triggers:{every:true}}]});
   let linked=new Engine(options);f.engines.main.forward=async(_host,req)=>linked.request(req);

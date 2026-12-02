@@ -53,7 +53,8 @@ def test_suffix_limits_deadline_and_changes_are_unknown(tmp_path, monkeypatch, h
     file = large_history(tmp_path, harness)
     with monkeypatch.context() as patch:
         patch.setattr(context_history, 'MAX_HISTORY_BYTES', 256 * 1024)
-        assert context_history.inspect_history(SID, harness, PROBE)['quoteInContext'] is None
+        # The quote itself fits, even though compaction and earlier context do not.
+        assert context_history.inspect_history(SID, harness, PROBE)['quoteInContext'] is True
         assert context_history.inspect_history(SID, harness)['compactedAt'] is None
     with monkeypatch.context() as patch:
         patch.setattr(context_history, 'MAX_SECONDS', -1)

@@ -175,7 +175,7 @@ async function doctor({ directory, roundTripId, call = request, forward = remote
   if(dependency)try {
     const {stdout=''}=await execute('python3',[dependency,'--help'],{env,timeout:5000,maxBuffer:262144});
     const flags=new Set(stdout.match(/--[a-z][a-z-]+\b/g) || []);
-    const missing=['--inspect','--exact','--context-file','--compaction-only'].filter(flag=>!flags.has(flag));
+    const missing=['--inspect','--exact','--context-file','--compaction-only','--since','--briefing-marker'].filter(flag=>!flags.has(flag));
     if(missing.length)issues.push({code:'ASK_OUTDATED',file:dependency,error:'Resolved /ask lacks inspection flags: '+missing.join(', '),fix:'deploy the plugins to this machine'});
   } catch(e) { issues.push({code:'ASK_OUTDATED',file:dependency,error:'Could not probe /ask inspection support: '+String(e.stderr || e.message).trim().slice(0,500),fix:'deploy the plugins to this machine'}); }
   const runtime = path.join(directory,'runtime');
