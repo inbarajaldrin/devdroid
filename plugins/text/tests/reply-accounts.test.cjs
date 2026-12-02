@@ -253,6 +253,7 @@ test(`${agent}: ${cmd} before acknowledgement ${restarted?'survives restart':'is
   assert.equal(inside.ok,true);assert.equal(inside.queued,undefined,'a published assignment permits an immediate answer');
   const current=f.engines.second,d=Object.values(current.state.deliveries)[0];assert.equal(d.responded,true);assert.deepEqual(d.assignment,b);
   assert.ok(Object.values(current.state.failures).every(x=>x.acceptance!=='unknown'));
+  assert.ok(f.sends.every(x=>x.chat==='room@g.us'),'verified early replies need no interruption notice');
 });
 for(const agent of ['claude','codex'])for(const restarted of [false,true])for(const cmd of ['respond','respond-none'])
 test(`${agent}: an unknown outcome retains its concrete recipient ${restarted?'after restart':'before restart'} for ${cmd}`,async t=>{
@@ -270,4 +271,44 @@ test(`${agent}: an unknown outcome retains its concrete recipient ${restarted?'a
   const before=snapshot(f);await assert.rejects(f.invoke({cmd,deliveryId:d.id,message:'Wrong caller.',reason:'Wrong recipient.'},{request:true,caller:{agent,id:f.targets.second.id}}),notYours);assert.deepEqual(snapshot(f),before);
   assert.equal((await f.invoke({cmd,deliveryId:d.id,message:'The actual answer.',reason:'The actual recipient has no answer.'},{request:true,caller:b})).ok,true);
   assert.equal(d.responded,true);assert.equal(failure.acceptance,'accepted');assert.equal(failure.status,'sent');
+});
+for(const agent of ['claude','codex'])for(const restarted of [false,true])test(`${agent}: an early reply waits durably for assignment ${restarted?'across restart':'until transport returns'}`,async t=>{
+  const {Ask}=require('../engine/lib/ask.cjs'),f=await fixture(t),e=f.engines.second,b={agent,id:'99999999-9999-4999-8999-999999999999'},field=agent==='claude'?'sessionId':'threadId';
+  const rule=e.rules().rules[0];rule.target.agent=agent;write(e.rulesFile,{version:1,rules:[rule]});e.agentExecute=async()=>({stdout:'[]'});
+  let ready,assignmentFile;const retained=new Promise(r=>ready=r);
+  e.ask=new Ask({directory:path.dirname(e.stateFile),script:'/fixture/ask.py',execute:async(_bin,args,options)=>{
+    if(args.includes('--inspect'))return {stdout:'{"compactedAt":0}'};
+    assignmentFile=options.env.ASK_ASSIGNMENT_FILE;const d=Object.values(e.state.deliveries)[0];
+    const result=await e.request({cmd:'respond-none',deliveryId:d.id,reason:'The actual recipient has no answer.',receipt:{[field]:b.id}});
+    assert.equal(result.queued,true);assert.ok(!d.responded);ready();
+    if(restarted)return new Promise(()=>{});
+    write(assignmentFile,b);write(args[args.indexOf('--metadata')+1],{[field]:b.id,status:'delivered'});write(args[args.indexOf('--outcome')+1],{version:1,kind:'accepted',code:'ENQUEUED'});return {stdout:''};
+  }});
+  const input=f.receive('second');void input.catch(()=>{});await retained;
+  if(restarted){f.restart('second');write(assignmentFile,b);await f.engines.second.retry();}else await input;
+  await f.engines.second.drainEarlyReplies();const d=Object.values(f.engines.second.state.deliveries)[0];
+  assert.equal(d.responded,true);assert.equal(Object.values(f.engines.second.state.pendingReplies)[0].status,'sent');
+});
+
+for(const agent of ['claude','codex'])test(`${agent}: deferred callers cannot choose the assignment`,async t=>{
+  const {Ask}=require('../engine/lib/ask.cjs'),f=await fixture(t),e=f.engines.second,b={agent,id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'},field=agent==='claude'?'sessionId':'threadId';
+  const rule=e.rules().rules[0];rule.target.agent=agent;write(e.rulesFile,{version:1,rules:[rule]});e.agentExecute=async()=>({stdout:'[]'});
+  e.ask=new Ask({directory:path.dirname(e.stateFile),script:'/fixture/ask.py',execute:async(_bin,args,options)=>{
+    if(args.includes('--inspect'))return {stdout:'{"compactedAt":0}'};const d=Object.values(e.state.deliveries)[0];
+    for(const id of [f.targets.second.id,b.id])assert.equal((await e.request({cmd:'respond-none',deliveryId:d.id,reason:'Waiting for verified assignment.',receipt:{[field]:id}})).queued,true);
+    assert.ok(!d.responded);write(options.env.ASK_ASSIGNMENT_FILE,b);
+    write(args[args.indexOf('--metadata')+1],{[field]:b.id,status:'delivered'});write(args[args.indexOf('--outcome')+1],{version:1,kind:'accepted',code:'ENQUEUED'});return {stdout:''};
+  }});
+  await f.receive('second');await e.drainEarlyReplies();
+  const entries=Object.values(e.state.pendingReplies);assert.equal(entries[0].error.code,'NOT_YOUR_DELIVERY');assert.equal(entries[1].status,'sent');assert.deepEqual(Object.values(e.state.deliveries)[0].assignment,b);assert.equal(f.sends.length,0);
+});
+for(const agent of ['claude','codex'])for(const source of ['metadata','outcome'])test(`${agent}: unknown ${source} alone preserves the concrete identity without acceptance`,async t=>{
+  const {Ask}=require('../engine/lib/ask.cjs'),f=await fixture(t),e=f.engines.second,b={agent,id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'},field=agent==='claude'?'sessionId':'threadId';
+  const rule=e.rules().rules[0];rule.target.agent=agent;write(e.rulesFile,{version:1,rules:[rule]});e.agentExecute=async()=>({stdout:'[]'});
+  e.ask=new Ask({directory:path.dirname(e.stateFile),script:'/fixture/ask.py',execute:async(_bin,args)=>{
+    if(args.includes('--inspect'))return {stdout:'{"compactedAt":0}'};
+    if(source==='metadata')write(args[args.indexOf('--metadata')+1],{[field]:b.id,status:'unknown'});
+    write(args[args.indexOf('--outcome')+1],{version:1,kind:'unknown',code:'ACCEPTANCE_UNKNOWN',...(source==='outcome'?{[field]:b.id}:{})});throw new Error('uncertain fixture');
+  }});
+  await assert.rejects(f.receive('second'),{code:'ASK_ACCEPTANCE_UNKNOWN'});assert.deepEqual(Object.values(e.state.deliveries)[0].assignment,b);assert.equal(Object.values(e.state.failures)[0].acceptance,'unknown');assert.equal(Object.keys(e.state.briefed || {}).length,0);
 });

@@ -98,7 +98,7 @@ class Engine {
     // Installation is the only history boundary; handled times cannot exclude another chat's backlog.
     this.catchupCutoff = this.state.firstSeenAt;
     this.state.seen ||= {};
-    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords','timers','unreadable']) this.state[key] ||= {};
+    for (const key of ['origins','proposals','transactions','aliases','deferred','failures','approvedWords','timers','unreadable','pendingReplies']) this.state[key] ||= {};
     this.recovery = Object.fromEntries(['sent','deliveries','failures'].map(key => [key,new Set(Object.keys(this.state[key]))]));
     this.intakeDirectory=path.join(path.dirname(stateFile),'intake');
     fs.mkdirSync(this.intakeDirectory,{recursive:true,mode:0o700});
@@ -160,7 +160,7 @@ class Engine {
       const keys = Object.keys(this.state[field] || {});
       if (keys.length > 600) for (const key of keys.filter(k=>!this.state.proposals?.[k]?.pending?.length).slice(0, keys.length - 500)) delete this.state[field][key];
     }
-    for (const field of ['inbound','sent','deliveries','proposals','drafts','failures']) {
+    for (const field of ['inbound','sent','deliveries','proposals','drafts','failures','pendingReplies']) {
       const entries = Object.entries(this.state[field]);
       if (entries.length > 600) {
         // A live timer or held approval keeps its reply address on both the owning and posting engines.
@@ -272,13 +272,15 @@ class Engine {
     const result = await this.forward(host, { cmd: 'relay-event', envelope: this.#relay.seal(host, kind, data) });
     if (!result.ok) { const e = new Refusal(result.code || 'SSH_FAILED',result.error || 'Peer engine refused the relay'); e.notDelivered = result.notDelivered === true;e.held=result.held===true;e.failureId=result.failureId; throw e; } return result;
   }
-  async request(req) {
+  async request(req, recover=true) {
     const account=this.checkRequest(req);
     if(['send','respond'].includes(req?.cmd)){
       req.writtenAt ??= this.now();
       insist(Number.isFinite(req.writtenAt) && req.writtenAt>=0,'INVALID_REQUEST','writtenAt must be milliseconds since the epoch');
     }
-    if(!account && !['ingress-key','account-key','account-event','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
+    const early=!account && this.queueEarlyReply(req);if(early)return early;
+    const earlyVerifiedReply=(req.receipt?.sessionId || req.receipt?.threadId) && this.state.deliveries[req.deliveryId]?.assignmentFile;
+    if(recover && !account && !earlyVerifiedReply && !['ingress-key','account-key','account-event','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
     // An attachment given as a one-item list is that attachment; several go out as consecutive messages.
     if(Array.isArray(req?.media)){insist(req.media.length>0&&req.media.length<=10,'INVALID_MEDIA','Attach 1 to 10 files');if(req.media.length===1)req.media=req.media[0];}
     if(['send','respond'].includes(req?.cmd)){
@@ -289,7 +291,7 @@ class Engine {
     catch (e) {
       const finishedAnswer = req?.cmd==='respond' && ['RULE_CHANGED','RULE_EXPIRED'].includes(e.code);
       if(finishedAnswer)e.notDelivered=true;
-      if(req?.cmd==='respond' && !e.held && !['AMBIGUOUS_DELIVERY','NOT_YOUR_DELIVERY'].includes(e.code)){const d=this.state.deliveries[req.deliveryId];if(d && !d.responseReceipt){d.responded=false;if(!requestRefusal(e))e.notDelivered=true;}this.save();}
+      if(req?.cmd==='respond' && !e.held && !['AMBIGUOUS_DELIVERY','NOT_YOUR_DELIVERY','ALREADY_RESPONDED'].includes(e.code)){const d=this.state.deliveries[req.deliveryId];if(d && !d.responseReceipt){d.responded=false;if(!requestRefusal(e))e.notDelivered=true;}this.save();}
       // Nobody reads the refusal of a scheduled job, so it is reported like any failure, once per cause.
       const unattended=req?.cmd==='send' && !req.target && ['CHAT_UNRESOLVED','ALIASES_UNRESOLVED','TARGET_REQUIRED'].includes(e.code);
       if(unattended && Object.values(this.state.failures).some(f=>!terminal(f)&&f.error?.code===e.code&&f.unattendedChat===req.chat))throw e;
@@ -314,6 +316,7 @@ class Engine {
   }
   async executeRequest(req) {
     const account=this.checkRequest(req);
+    const early=!account && this.queueEarlyReply(req);if(early)return early;
     if(account)return this.reachAccount(account,{...req,account});
     switch (req.cmd) {
       case 'account-key': return {ok:true,publicKey:this.accountRelay().publicKey};
@@ -521,6 +524,7 @@ class Engine {
         insist(d, 'UNKNOWN_DELIVERY', 'Delivery is not known');
         insist(!d.responded, 'ALREADY_RESPONDED', 'This delivery already has a response');
         insist(typeof req.reason === 'string' && req.reason.trim().length >= 8, 'REASON_REQUIRED', 'Say why no answer is needed');
+        this.acknowledgeDelivery(d,req);
         this.confirmBriefing(d);
         d.responded = true; d.noResponse = { reason: req.reason.trim(), at: this.now() };
         // Read ticks mean the agent took the message in; queued alone stays delivered (grey).
@@ -537,13 +541,8 @@ class Engine {
           if (media && !media.data) { insist(fs.statSync(media.source).size <= 24 * 1024 * 1024, 'MEDIA_SIZE', 'Send files over 24 MB from the machine that holds the WhatsApp link'); media = { ...media, data: fs.readFileSync(media.source).toString('base64') }; }
           return this.relay(this.config.linkedVia,'reply',media ? { ...req, media } : req);
         }
-        if (d && ['failed','dispatching'].includes(d.status)) {
-          this.recordAssignment(d,d.receipt);
-          if (d.target.kind === 'home') this.ask.remember?.(d.target,req.receipt || {},this.state.homes);
-          d.status = d.mode === 'listen' ? 'context' : 'accepted'; d.receipt = {...req.receipt,status:'accepted',evidence:'agent-response'};
-          for (const f of Object.values(this.state.failures)) if (f.deliveryId === d.id && !terminal(f)) { f.status = 'sent'; f.acceptance = 'accepted'; }
-          this.save();
-        }
+        insist(!d?.responded,'ALREADY_RESPONDED','This delivery already has a response');
+        if(d)this.acknowledgeDelivery(d,req);
         insist(d && ['accepted','context','dispatching'].includes(d.status), 'UNKNOWN_DELIVERY', 'Delivery is not ready');
         insist(!d.responded, 'ALREADY_RESPONDED', 'This delivery already has a response');
         insist(d.mode !== 'tell-me', 'NOTIFY_ONLY', 'This message only notifies the user');
@@ -1237,12 +1236,60 @@ class Engine {
   }
   recordAssignment(d,receipt) {
     const assignment=this.transportAssignment(d,receipt);
-    if(assignment)d.assignment=assignment;
+    if(assignment){d.assignment=assignment;delete d.assignmentPending;}
+  }
+  assignmentOf(d) {
+    if(d.assignmentFile){
+      const assignment=read(d.assignmentFile,null);
+      if(assignment){
+        insist(assignment.agent===d.target.agent && typeof assignment.id==='string' && assignment.id,'INVALID_ASSIGNMENT','Transport assignment is malformed');
+        return assignment;
+      }
+      if(d.assignmentPending)return;
+    }
+    return d.assignment || this.transportAssignment(d);
+  }
+  queueEarlyReply(req) {
+    if(!['respond','respond-none'].includes(req.cmd) || !req.receipt || !(req.receipt.sessionId || req.receipt.threadId))return;
+    const d=this.state.deliveries[req.deliveryId];
+    if(!d?.assignmentPending || d.responded || this.assignmentOf(d))return;
+    const id=digest([req.cmd,req.deliveryId,req.receipt,req.message,req.reason,req.media]);
+    if(!this.state.pendingReplies[id]){
+      insist(Object.values(this.state.pendingReplies).filter(x=>x.status==='queued').length<(this.config.deliveryCapacity || 100),'DELIVERY_BUSY','Early reply queue is full');
+      this.state.pendingReplies[id]={id,request:structuredClone(req),status:'queued',ts:this.now()};this.save();
+    }
+    return {ok:true,queued:true,pendingReplyId:id};
+  }
+  async drainEarlyReplies() {
+    if(this.drainingReplies){this.replyDrainAgain=true;return this.drainingReplies;}
+    this.drainingReplies=(async()=>{
+      do {this.replyDrainAgain=false;
+      for(const item of Object.values(this.state.pendingReplies)){
+        if(!['queued','dispatching'].includes(item.status))continue;
+        const d=this.state.deliveries[item.request.deliveryId];if(!d || !this.assignmentOf(d))continue;
+        item.status='dispatching';this.save();
+        try { const result=await this.request(structuredClone(item.request),false);item.status=result.ok&&!result.queued?'sent':result.queued?'queued':'failed';item.result=result; }
+        catch(e){item.status='failed';item.error={code:e.code || 'REPLY_FAILED',message:e.message};}
+        this.save();
+      }
+      }while(this.replyDrainAgain);
+    })();
+    try { await this.drainingReplies; } finally { this.drainingReplies=null;if(this.replyDrainAgain)await this.drainEarlyReplies(); }
+  }
+  acknowledgeDelivery(d,req) {
+    const assignment=this.assignmentOf(d);if(assignment)this.recordAssignment(d,{assignment});
+    if(['failed','dispatching','queued','observing'].includes(d.status)){
+      if(d.target.kind==='home')this.ask.remember?.(d.target,req.receipt || {},this.state.homes);
+      d.status=d.mode==='listen'?'context':'accepted';
+    }
+    d.receipt={...req.receipt,status:'accepted',evidence:'agent-response'};
+    for(const f of Object.values(this.state.failures))if(f.deliveryId===d.id && !terminal(f)){f.status='sent';f.acceptance='accepted';}
   }
   checkDeliveryCaller(d,receipt) {
     const callers=[['claude',receipt?.sessionId],['codex',receipt?.threadId]].filter(([,id])=>id!==undefined);
     if(!callers.length)return;
-    const [agent,id]=callers[0],assignment=d.assignment || this.transportAssignment(d),assigned=assignment?.id;
+    const [agent,id]=callers[0],assignment=this.assignmentOf(d),assigned=assignment?.id;
+    if(!assignment && d.assignmentPending && !d.responded && callers.length===1 && agent===d.target.agent && typeof id==='string' && id)return;
     const sameId=typeof id==='string' && !!id && (id===assigned || agents.isUUID(id) && agents.isUUID(assigned) && id.toLowerCase()===assigned.toLowerCase());
     insist(callers.length===1 && agent===assignment?.agent && sameId,'NOT_YOUR_DELIVERY','Caller identity does not match this delivery’s recorded assignment');
   }
@@ -1701,11 +1748,21 @@ class Engine {
           if(briefing && i===0)d.briefing={ts:Date.now(),role:digest(d.target.rolePrompt||null)};else delete d.briefing;
           return d.prompt+(requested?'\n[The owner now asks for a private reply.]':'');
         }).join('\n\n');
+        const assignmentFile=path.join(path.dirname(this.stateFile),'assignments',first.id+'-'+randomUUID()+'.json');
+        fs.mkdirSync(path.dirname(assignmentFile),{recursive:true,mode:0o700});
+        for(const {d} of eligible){d.assignmentFile=assignmentFile;d.assignmentPending=true;}
         this.save();
-        const receipt=await this.ask.deliver(first.target,prompt,this.state.homes,{deliveryId:first.id,deliveryIds:eligible.map(({d})=>d.id),account:this.config.account});
-        for(const {d,resolve} of eligible){d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';if(['queued','observing'].includes(receipt.status))d.agentQueuedAt=this.now();else {d.agentDeliveredAt=this.now();this.confirmBriefing(d);}d.receipt=receipt;this.recordAssignment(d,receipt);const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;resolve(receipt);if(d.own&&d.messageKey&&['accepted','context'].includes(d.status))d.readOwed=true;}
-      }catch(e){for(const {d,resolve,reject} of eligible){if(e.assignment)this.recordAssignment(d,{assignment:e.assignment});if(d.responded || d.receipt?.evidence==='agent-response')resolve(d.receipt);else{d.status='failed';reject(Object.assign(new Refusal(e.code || 'ASK_FAILED',e.message),{notDelivered:e.notDelivered,retryable:false}));}}}
-      this.save();
+        const receipt=await this.ask.deliver(first.target,prompt,this.state.homes,{deliveryId:first.id,deliveryIds:eligible.map(({d})=>d.id),account:this.config.account,assignmentFile});
+        for(const {d} of eligible){if(d.responded || d.receipt?.evidence==='agent-response'){this.recordAssignment(d,receipt);continue;}d.status=['queued','observing'].includes(receipt.status)?receipt.status:d.mode==='listen'?'context':'accepted';if(['queued','observing'].includes(receipt.status))d.agentQueuedAt=this.now();else {d.agentDeliveredAt=this.now();this.confirmBriefing(d);}d.receipt=receipt;this.recordAssignment(d,receipt);const id=receipt.threadId || receipt.sessionId;if(id)this.state.origins[d.target.agent+':'+id]=d.target;if(d.own&&d.messageKey&&['accepted','context'].includes(d.status))d.readOwed=true;}
+        this.save();await this.drainEarlyReplies();
+        for(const {d,resolve} of eligible)resolve(d.receipt);
+      }catch(e){
+        for(const {d} of eligible){if(e.assignment)this.recordAssignment(d,{assignment:e.assignment});if(!d.responded && d.receipt?.evidence!=='agent-response')d.status='failed';}
+        this.save();await this.drainEarlyReplies();
+        for(const {d,resolve,reject} of eligible){if(d.responded || d.receipt?.evidence==='agent-response')resolve(d.receipt);else reject(Object.assign(new Refusal(e.code || 'ASK_FAILED',e.message),{notDelivered:e.notDelivered,retryable:false}));}
+      }
+      const files=new Set();for(const {d} of eligible)if(d.assignment && d.assignmentFile){files.add(d.assignmentFile);delete d.assignmentFile;delete d.assignmentPending;}
+      this.save();for(const file of files)fs.rmSync(file,{force:true});
     });});
     this.targets.set(key,work);
     try{await work;}catch(e){for(const item of batch)item.reject(e);}finally{if(this.targets.get(key)===work)this.targets.delete(key);}
@@ -1809,6 +1866,8 @@ class Engine {
     catch (e) { if(proposal.status==='held'){delete timer.renewed;this.save();} throw e; }
   }
   async retryAll() {
+    for(const d of Object.values(this.state.deliveries))if(d.assignmentFile){const assignment=this.assignmentOf(d);if(assignment)this.recordAssignment(d,{assignment});}
+    await this.drainEarlyReplies();
     for (const f of Object.values(this.state.failures)) if (f.notice === 'sent' && f.reported === 'failed' && (f.reportAttempts || 0) < 4) this.sendReport(f);
     // A process dying between I/O and its receipt is never proof of non-delivery.
     for (const f of Object.values(this.state.failures)) {
@@ -1846,6 +1905,7 @@ class Engine {
       }
       fs.rmSync(file,{force:true});
     }
+    await this.drainEarlyReplies();
     await this.unreadableNotices();
     try { await this.recoverRules(); } catch (e) {
       if (this.now() - (this.state.hints.ruleRecovery || 0) > 60000) { this.state.hints.ruleRecovery = this.now(); this.save(); await this.notice({}, 'Rule update recovery is waiting: ' + e.message); }
@@ -1853,8 +1913,9 @@ class Engine {
     for (const f of Object.values(this.state.failures)) if (['held','released-uncertain'].includes(f.status) && (f.notice === 'waiting' || !f.notice)) await this.failureNotice(f);
     for(const d of Object.values(this.state.deliveries))if(d.status==='observing' && this.ask.observe){
       try{const receipt=await this.ask.observe(d.receipt.worker,d.target,this.state.homes);if(receipt.status!=='observing'){d.receipt=receipt;this.recordAssignment(d,receipt);d.status=d.mode==='listen'?'context':'accepted';d.agentDeliveredAt=this.now();this.confirmBriefing(d);this.save();}}
-      catch(e){d.status='failed';await this.fail({kind:'delivery',id:d.id,delivery:d},e,d.prompt);}
+      catch(e){if(e.assignment)this.recordAssignment(d,{assignment:e.assignment});d.status='failed';await this.fail({kind:'delivery',id:d.id,delivery:d},e,d.prompt);}
     }
+    await this.drainEarlyReplies();
     for(const d of Object.values(this.state.deliveries))if(d.status==='queued' && d.receipt?.status==='queued'){
       try{await this.dispatch(d,d.replyRequested);}catch(e){await this.fail({kind:'delivery',id:d.id,delivery:d},e,d.prompt);}
     }
