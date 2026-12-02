@@ -19,3 +19,22 @@ def test_standalone_ask_carries_crons(tmp_path, monkeypatch):
     subprocess.run([sys.executable, "-c", code], cwd=scripts, check=True, capture_output=True)
     assert json.loads(transcript.read_text().splitlines()[-1])["attachment"]["tasks"][0]["id"] == "abcdef"
     assert not (tmp_path / "move-session").exists()
+
+
+def test_standalone_ask_follows_a_published_codex_location(tmp_path):
+    scripts = tmp_path / "ask/scripts"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "scripts", scripts,
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    code = '''
+import ask, sys
+from session_registry import publish_location
+sid = '11111111-1111-4111-8111-111111111111'
+publish_location(sid, 'worker', 'codex')
+def remote(args, body):
+    assert args.host == 'worker' and args.session == sid
+    raise SystemExit(0)
+ask.remote_ask = remote
+sys.argv = ['ask.py', '--codex', '--session', sid, '--exact', '--inspect']
+ask.main()
+'''
+    subprocess.run([sys.executable, "-c", code], cwd=scripts, check=True, capture_output=True)

@@ -43,6 +43,7 @@ from contextlib import redirect_stdout
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 from context_history import inspect_history
+from session_registry import machines, moved_destination, moved_id, RegistryError
 OUTCOME = {}
 INSPECTION_SECONDS = 0.75
 
@@ -344,22 +345,9 @@ def session_inbox(session_id):
 
 
 def other_machines():
-    """The user's other machines: /text's machine list and every host move-session has used."""
-    hosts, me = set(), None
-    try:
-        config = json.loads((Path.home() / ".devdroid/text/config.json").read_text())
-        me = config.get("host")
-        hosts |= set(config.get("machines") or [])
-    except (OSError, ValueError):
-        pass
-    for path in (Path.home() / ".devdroid/move-session").glob("*/record.json"):
-        try:
-            hosts.add(json.loads(path.read_text()).get("host"))
-        except (OSError, ValueError):
-            continue
-    hosts.discard(me)
-    hosts.discard(None)
-    return sorted(h for h in hosts if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", h))
+    """Other SSH aliases in the neutral machine registry."""
+    registry = machines()
+    return [host for host in registry["hosts"] if host != registry.get("localHost")]
 
 
 def find_elsewhere(session_arg):
@@ -444,32 +432,13 @@ def set_job_state_aside(session_id):
 
 
 def moved_away(session_id):
-    """The machine this session runs on when move-session took it from here, otherwise None: on its
-    home machine, the move record says it is away; on a machine it visited, the note it left there
-    says it went home. A stale copy here is never reopened."""
-    folder = Path.home() / ".devdroid/move-session" / session_id
-    try:
-        record = json.loads((folder / "record.json").read_text())
-    except (OSError, ValueError):
-        record = None
-    if record and record.get("state") == "away":
-        return record.get("host")
-    try:
-        note = json.loads((folder / "home.json").read_text())
-    except (OSError, ValueError):
-        return None
-    return note.get("home", "").rpartition("@")[2] or None if note.get("returned") else None
+    """A published remote destination prevents reopening a stale local copy."""
+    return moved_destination(session_id) or None
 
 
 def moved_by_prefix(text):
-    """The full id of the one moved session whose id starts with text (8+ characters), from the notes
-    move-session keeps on this machine; None otherwise. A short id then finds a session that left."""
-    import re
-    if not re.fullmatch(r"[0-9a-f][0-9a-f-]{7,35}", text or ""):
-        return None
-    found = [d.name for d in (Path.home() / ".devdroid/move-session").glob(text + "*")
-             if (d / "record.json").is_file() or (d / "home.json").is_file()]
-    return found[0] if len(found) == 1 else None
+    """Resolve one published session id from an unambiguous prefix of eight or more characters."""
+    return moved_id(text)
 
 
 def carry_crons(session_id):
@@ -1183,21 +1152,14 @@ def _main():
             args.session, args.host = name, host
     if args.rename is not None:
         rename_name(p, args, body)
-    # A Codex thread moved with move-session runs where its ledger says, whatever --host an old quote names
-    # (Claude sessions are followed further down, by moved_away).
+    # Published destinations override an old reply's stamped host.
     if args.codex and args.session:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "move-session" / "scripts"))
         try:
-            from codex_move import moved_destination, Refused as MoveRefused
-        except ImportError:
-            moved_destination = None
-        if moved_destination:
-            try:
-                destination = moved_destination(args.session)
-            except MoveRefused as error:
-                sys.exit("ERROR: " + str(error))
-            if destination is not None:
-                args.host = destination or None
+            destination = moved_destination(args.session, kind="codex")
+        except (RegistryError, OSError) as error:
+            sys.exit("ERROR: " + str(error))
+        if destination is not None:
+            args.host = destination or None
     if args.host:
         if args.self_target or args.whoami:
             sys.exit("ERROR: --self and --whoami refer to this machine; drop --host")
@@ -1401,6 +1363,8 @@ def request_main():
     outcome("not-delivered", "REQUEST_REJECTED")
     try:
         return _main()
+    except RegistryError as error:
+        sys.exit("ERROR: " + str(error))
     finally:
         filename = OUTCOME.pop("file", None)
         if filename:
