@@ -215,7 +215,7 @@ class LiveFetchTests(unittest.TestCase):
         skill = (ROOT / "SKILL.md").read_text()
         for path in [
             "catalog.md", "guides/safari-extensions/_index.md",
-            "guides/mac-app-from-swiftpm.md", "scripts/", "tests/README.md",
+            "guides/mac-app-from-swiftpm.md", "scripts/",
         ]:
             with self.subTest(path=path):
                 self.assertIn(f"]({path})", skill)

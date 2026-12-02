@@ -11,4 +11,4 @@ Versioned pages can redirect to a default `view`, which need not be the user's t
 
 A fetch counts only when the response contains the article's prose, declarations or substantive hub links. A search snippet, successful HEAD, navigation shell or sign-in page is not documentation. If a fetch tool refuses Markdown, use `curl -fLsS -- '<url>'`; Learn's normal HTML also contains readable content, and some pages expose public source links. If no representation can be read, state what could not be verified instead of filling the gap from memory.
 
-Cite the normal Learn page URL with its relevant section and version query, omitting `accept`; search results are discovery, not evidence. [tests/README.md](tests/README.md) explains portable verification. Azure, Microsoft 365 and Graph are outside this skill's scope.
+Cite the normal Learn page URL with its relevant section and version query, omitting `accept`; search results are discovery, not evidence. Azure, Microsoft 365 and Graph are outside this skill's scope.
