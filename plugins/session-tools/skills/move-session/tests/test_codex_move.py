@@ -3,7 +3,9 @@ import base64
 import fcntl
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shlex
 import sqlite3
 import shutil
 import subprocess
@@ -533,6 +535,120 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual(params["model"], "new-model")
         self.assertEqual(params["sandbox"], "read-only")
         self.assertEqual(params["config"]["model_reasoning_effort"], "low")
+
+    def test_return_window_runs_dedicated_codex_with_current_settings(self):
+        record = self.out()
+        rows = rollout(record["remote_cwd"])
+        rows[1]["payload"].update(model="returned-model", effort="low", approvals_reviewer="user")
+        with Path(record["remote_transcript"]).open("ab") as stream:
+            stream.write(codex.encode([rows[1]]))
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        executable = fake_bin / "codex"
+        # The native TUI rejects conflicting explicit features on the shared server.
+        executable.write_text("#!" + sys.executable + "\n" + '''
+import json, os, sys
+if '--no-daemon' not in sys.argv:
+    sys.exit('This session requires computer_use to be enabled')
+assert '--remote' not in sys.argv
+print(json.dumps({'args': sys.argv[1:], 'home': os.environ['HOME']}))
+''')
+        executable.chmod(0o700)
+        prompt = "Continue `literal` $HOME $(false) 'quoted'\nnext line"
+        launches = []
+        def open_window(record, attach):
+            done = subprocess.run(attach, shell=True, capture_output=True, text=True,
+                                  env={**os.environ, "HOME": str(self.root / "home"),
+                                       "PATH": str(fake_bin) + os.pathsep + os.environ["PATH"]})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            launches.append(json.loads(done.stdout))
+            return "opened test Terminal"
+        with patch.object(codex, "app_request") as api, \
+                patch.object(codex.move, "open_home_window", side_effect=open_window):
+            result = codex.move_back(SID, prompt=prompt)
+        api.assert_not_called()
+        args = launches[0]["args"]
+        self.assertEqual(args[:3], ["--no-daemon", "resume", SID])
+        self.assertEqual(args[args.index("--cd") + 1], self.cwd)
+        self.assertEqual(args[-1], prompt)
+        configs = dict(args[i + 1].split("=", 1) for i, value in enumerate(args) if value == "-c")
+        self.assertEqual(json.loads(configs["model"]), "returned-model")
+        self.assertEqual(json.loads(configs["model_reasoning_effort"]), "low")
+        self.assertEqual(json.loads(configs["sandbox_workspace_write.writable_roots"]), [self.cwd + "/extra"])
+        self.assertEqual(json.loads(configs["sandbox_mode"]), "workspace-write")
+        self.assertEqual(json.loads(configs["approval_policy"]), "never")
+        self.assertEqual(json.loads(configs["approvals_reviewer"]), "user")
+        self.assertEqual(json.loads(configs["model_provider"]), "openai")
+        self.assertEqual(launches[0]["home"], str(self.root / "home"))
+        self.assertEqual(result["started"]["status"], "launchRequested")
+        self.assertIn("--no-daemon", result["started"]["attach"])
+        self.assertNotIn(prompt, result["started"]["attach"])
+        self.assertEqual(codex.load(SID)["window"], "opened test Terminal")
+
+    def test_return_cmux_and_reopen_use_the_dedicated_launch(self):
+        self.out()
+        with patch.object(codex.move, "cmux_bin", return_value="fixture-cmux"), \
+                patch.object(codex.move, "land_in_cmux_here", return_value="cmux test tab") as land, \
+                patch.object(codex, "app_request") as api:
+            result = codex.move_back(SID)
+            self.assertEqual(land.call_args.kwargs, {"attach": result["started"]["launch"], "start": False})
+            self.assertEqual(shlex.split(result["started"]["launch"])[3:6], ["codex", "--no-daemon", "resume"])
+            # A closed home TUI reopens through the same CLI entrance.
+            with patch.object(codex, "running", return_value=None):
+                reopened = codex.main(["start", SID])
+            self.assertEqual(reopened["status"], "launchRequested")
+            self.assertEqual(land.call_args.kwargs["attach"], reopened["launch"])
+        api.assert_not_called()
+        codex.move.open_home_window.assert_not_called()
+
+    def test_return_no_start_opens_no_window_or_turn(self):
+        self.out()
+        with patch.object(codex, "app_request") as api:
+            result = codex.move_back(SID, start=False)
+        api.assert_not_called()
+        self.assertNotIn("started", result)
+        codex.move.open_home_window.assert_not_called()
+
+    def test_dedicated_return_restores_name_without_loading_a_daemon_writer(self):
+        self.out()
+        with sqlite3.connect(self.remote_codex / "state_5.sqlite") as db:
+            db.execute("create table threads(id text, name text)")
+            db.execute("insert into threads values (?, ?)", (SID, "Returned thread"))
+        with patch.object(codex, "app_request") as api:
+            result = codex.move_back(SID)
+        self.assertEqual([call.args[1] for call in api.call_args_list], ["thread/read", "thread/name/set"])
+        self.assertEqual(api.call_args.args[2], {"threadId": SID, "name": "Returned thread"})
+        self.assertEqual(result["started"]["name"], "Returned thread")
+
+    def test_failed_home_window_retains_returned_history_and_reopen_command(self):
+        self.out()
+        with patch.object(codex, "app_request") as api, \
+                patch.object(codex.move, "open_home_window", return_value="Terminal failed: fixture error"):
+            result = codex.move_back(SID)
+        api.assert_not_called()
+        self.assertEqual(result["state"], "home")
+        self.assertEqual(codex.load(SID)["window"], "Terminal failed: fixture error")
+        self.assertEqual(result["started"]["status"], "launchRequested")
+        self.assertIn("--no-daemon", result["started"]["attach"])
+        self.assertEqual(self.path.read_bytes(), self.before)
+
+    def test_start_of_an_open_dedicated_thread_does_not_attach_to_the_shared_server(self):
+        self.out()
+        codex.move_back(SID, start=False)
+        with patch.object(codex, "running", return_value={"status": "unknown"}), \
+                patch.object(codex.move, "open_home_window", return_value="opened test window") as window:
+            with self.assertRaisesRegex(codex.Refused, "existing Codex window"):
+                codex.main(["start", SID])
+        window.assert_not_called()
+
+    def test_return_without_window_keeps_observed_headless_continuation(self):
+        self.out()
+        with patch.object(codex, "app_request", return_value={"threadId": SID, "status": "inProgress"}) as api:
+            result = codex.move_back(SID, window=False)
+        self.assertEqual(api.call_args.args[1], "thread/resume")
+        self.assertIsNotNone(api.call_args.kwargs["background_dir"])
+        self.assertEqual(result["started"]["status"], "inProgress")
+        codex.move.open_home_window.assert_not_called()
 
     def test_interactive_policy_changed_on_host_is_not_escalated_on_return(self):
         record = self.out()

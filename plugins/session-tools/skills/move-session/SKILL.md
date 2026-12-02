@@ -311,24 +311,37 @@ $M --codex status                                       # `status` without --cod
   Codex's native `resume_agent` can inherit the parent's cwd. Continuation prompts include each
   carried worktree's actual path so the parent tells the original child to use that directory.
   Worktrees and children created on the host are discovered again before returning.
-- `start`/`out`/`back` continue the thread in the managed app-server there, watched by an observer on
-  that machine until the turn completes (leaving at once would abort the turn). Attach with
-  `codex --remote unix:// resume <id>` on that machine. Unattended starts need approval policy
-  `never`; with another policy use `--no-start` and attach.
+- Away starts and home starts with `--no-window` continue the thread in the managed app-server,
+  watched by an observer on that machine until the turn completes (leaving at once would abort
+  the turn). Attach to those with `codex --remote unix:// resume <id>` on that machine.
+  A home start with a window (`back`, or `start` for an unloaded home thread) runs
+  `codex --no-daemon resume <id>` in a dedicated TUI. The TUI owns the continuation turn;
+  no competing headless turn is started. Closing its tab exits that client; reopen with `start`.
+  If another dedicated client still holds the thread, `start` asks you to use its existing window
+  or exit its clients before reopening; it does not attach that writer through the shared server.
+  Starts need approval policy `never`; with another policy use `--no-start` and resume manually.
 - Before sending it checks ssh, rsync, Codex 0.172.0 or newer, a login and model availability.
   A different ChatGPT account is allowed and reported as a warning: its access and usage limits
   apply. Ownership metadata is retained. Signing out still prevents a move.
 - Plan uses the same command/service analysis as Claude: ssh work, outside writes, proposals,
   host services and subagent worktrees. `--leaving` must settle started services in either direction.
 - The shared helpers carry WhatsApp routes and Codex-addressed notices, write the host's
-  `home.json` return command, and land native attach commands in cmux tabs in either direction.
+  `home.json` return command, and open native Codex commands in cmux tabs in either direction.
   `--no-window` keeps the thread headless. Model, effort and the readable name are explicitly carried.
-  The Codex return command uses a login shell on home so SSH can find Codex. The CLI may require
-  different shared feature settings from an existing daemon: on macOS, Codex 0.172.0 can refuse
-  a server with `computer_use` enabled with “This session requires computer_use to be disabled”.
-  The move does not restart the shared daemon or change its features. Headless continuation and
-  `/ask` remain available; a cmux tab can show that native compatibility prompt until the owner
-  resolves it. Do not approve a shared-server restart on the owner's behalf.
+  The Codex return command uses a login shell on home so SSH can find Codex.
+  Home windows use the latest returned model, effort, approval policy, sandbox and workspace roots.
+  Their dedicated process uses local Codex configuration and invocation feature flags; no config
+  file is imported or rewritten. `--no-daemon` bypasses the shared service's feature compatibility
+  check, which otherwise says “This session requires <feature> to be enabled/disabled” when explicit
+  invocation features differ (including `computer_use` in either direction). See Codex's native
+  [launch policy](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/tui/src/daemon_startup.rs).
+  The shared daemon is never restarted or reconfigured. The user sees the resumed conversation and
+  continuation in the home cmux tab, or Terminal without cmux, without that compatibility prompt.
+  `started.status=launchRequested` means the window launch was requested, not that a model turn
+  was acknowledged; `window` reports the window helper's result. `started.attach` reopens without
+  resending the continuation prompt. A window failure leaves the returned history and this command
+  available; `start` can reopen it. Dedicated TUIs are separate from `/ask`'s managed app-server:
+  close the TUI before resuming the same thread through `/ask` or returning it to another machine.
 - Chat rules (including named targets) move in both directions when `/text` is installed;
   otherwise the result includes a skip note. `/ask` reads the published location at
   `~/.devdroid/sessions/<id>/location.json`, so an old Codex reply follows the session
