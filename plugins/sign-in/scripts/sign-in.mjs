@@ -60,7 +60,7 @@ export function parse(argv){
   };
   const definition=definitions[cmd]||siteCLI.definition(cmd,args);insist(definition,'USAGE',HELP);const [count,allowed]=definition,values=[],options={};let rest=[];
   while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run'].includes(cmd)||siteCLI.takesRest(cmd),'USAGE','This command does not take trailing arguments');rest=args.splice(0);break;}
-    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
+    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish','read-only'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
   insist(count===-1?values.length<=1:values.length===count,'USAGE',HELP);

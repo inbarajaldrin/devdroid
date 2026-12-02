@@ -150,8 +150,8 @@ test('console adapter uses verified named controls with one editable approval an
   await consoleStep(f.file,'work',f.a,{step:'consent'},deps);location=location.replace('sample-owned-project','another-project');await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps),{code:'GOOGLE_CONSOLE_LOCATION'});
 });
 test('API reads go through isolated gws after identity/scope proof and cannot enter auth or helper/write commands',async t=>{
-  const f=fixture(t,{connected:true}),calls=[];const deps={root:f.dir,guard:async()=>{},install:async()=>'/fake/gws',execute:async(bin,args)=>{calls.push(args);return {stdout:JSON.stringify(args[0]==='auth'?report():{items:[]})};}};
-  const payload=await readGoogle(f.file,'work',f.a,'calendar',['events','list','--params','{"calendarId":"primary"}'],deps);assert.equal(payload.trust,'untrusted');assert.deepEqual(payload.data,{items:[]});assert.deepEqual(calls[0],['auth','status']);assert.equal(calls[1][0],'calendar');
+  const f=fixture(t,{connected:true}),calls=[];const deps={root:f.dir,guard:async()=>{},install:async()=>'/fake/gws',execute:async(bin,args)=>{calls.push(args);return {stdout:JSON.stringify(args[0]==='auth'?report():args[0]==='schema'?{httpMethod:'GET'}:{items:[]})};}};
+  const payload=await readGoogle(f.file,'work',f.a,'calendar',['events','list','--params','{"calendarId":"primary"}'],deps);assert.equal(payload.trust,'untrusted');assert.deepEqual(payload.data,{items:[]});assert.deepEqual(calls[0],['auth','status']);assert.deepEqual(calls[1],['schema','calendar.events.list']);assert.equal(calls[2][0],'calendar');
   for(const args of [['auth','export'],['+send'],['events','insert'],['events','list','--upload','/secret'],['events','get','--params','{}','--debug']])assert.throws(()=>readArgs('calendar',args),{code:'GOOGLE_READ_ONLY'});
 });
 test('Google approval routes refuse unavailable windows before touching a client or auth store',async t=>{

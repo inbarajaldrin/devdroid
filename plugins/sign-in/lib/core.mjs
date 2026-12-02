@@ -23,7 +23,10 @@ export function insist(value, code, message, detail) {
 const execute = promisify(execFile);
 export async function run(bin, args, options = {}) {
   try {
-    return await execute(bin, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024, ...options });
+    const {input,...execution}=options;
+    const pending=execute(bin, args, { encoding: 'utf8', timeout: 120000, maxBuffer: 4 * 1024 * 1024, ...execution });
+    if(input!==undefined){pending.child.stdin.on('error',()=>{});pending.child.stdin.end(input);}
+    return await pending;
   } catch (e) {
     for (const stream of [e.stderr, e.stdout]) {
       let result;
@@ -104,11 +107,11 @@ export function machineId() {
   stableId = crypto.createHash('sha256').update(`${process.platform}:${raw}`).digest('hex'); return stableId;
 }
 export function local(machine) { return machine.id === machineId(); }
-export async function remote(account, args) {
+export async function remote(account, args, transport={}) {
   const m = account.machine;
   insist(m.ssh && /^[a-zA-Z0-9_@.:-]+$/.test(m.ssh) && !m.ssh.startsWith('-'), 'SSH_UNCONFIGURED', 'Set the holding machine SSH alias from platform setup');
   const command = ['node', m.cli, ...(m.accounts ? ['--accounts', m.accounts] : []), '--on-holder', m.id, ...args].map(quote).join(' ');
-  const proof=json((await run(process.env.SSH_BIN || 'ssh', ['-T', '-o', 'BatchMode=yes', '--', m.ssh, command])).stdout);
+  const proof=json((await run(process.env.SSH_BIN || 'ssh', ['-T', '-o', 'BatchMode=yes', '--', m.ssh, command],transport)).stdout);
   insist(proof?.holdingMachine===m.id&&Object.hasOwn(proof,'result'),'WRONG_MACHINE','The receiver did not prove the intended platform ID');return proof.result;
 }
 export const opencli = () => process.env.OPENCLI_BIN || path.join(HOME, 'opencli/node_modules/.bin/opencli');
