@@ -1,7 +1,7 @@
-<!-- Source: openai/codex-plugin-cc (Apache-2.0), copied unchanged. -->
-# Codex Prompt Anti-Patterns
+<!-- Adapted from openai/codex-plugin-cc (Apache-2.0). -->
+# Worker Prompt Anti-Patterns
 
-Avoid these when prompting Codex or GPT-5.4.
+Avoid these when briefing either worker.
 
 ## Vague task framing
 
@@ -72,16 +72,14 @@ Before finalizing, verify that the answer matches the observed evidence and task
 
 ## Mixing unrelated jobs into one run
 
-Bad:
+Depends on scope:
 
 ```text
 Review this diff, fix the bug you find, update the docs, and suggest a roadmap.
 ```
 
-Better:
-- Run review first.
-- Run a separate fix prompt if needed.
-- Use a third run for docs or roadmap work.
+Keep related review, fixes and documentation together when the user authorized them.
+Give unrelated work its own brief so each worker has a clear goal.
 
 ## Unsupported certainty
 
