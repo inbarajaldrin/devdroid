@@ -1,3 +1,4 @@
+const {timerNotice}=require('./helpers/notices.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), net = require('node:net');
@@ -64,9 +65,9 @@ for(const command of ['renew','renew 30d']) test(command+' is routed to the time
   const duration=(command==='renew'?7:30)*day;
   assert.equal(f.engines.us.rules().rules[0].expiresAt,new Date(Date.parse(f.rule.expiresAt)+duration).toISOString());
   assert.equal(f.engines.main.rules().rules.length,0);assert.equal(f.sends.us.length,0);
-  assert.equal(f.sends.main.filter(s=>s.text.includes('Renewed the agent timer for “Contact”')).length,1);
+  assert.equal(f.sends.main.filter(s=>timerNotice(s.text,'renewed','Contact')).length,1);
   await f.engines.us.receive({...m,fromMe:true});await f.engines.main.receive({...m});
-  assert.equal(f.sends.main.filter(s=>s.text.includes('Renewed the agent timer for “Contact”')).length,1);
+  assert.equal(f.sends.main.filter(s=>timerNotice(s.text,'renewed','Contact')).length,1);
 });
 
 test('a stranger or a quote in another chat cannot route an owner decision',async t=>{
@@ -133,7 +134,7 @@ test('a reply waits while its owning engine is down, then renews once',async t=>
   assert.equal(f.engines.us.rules().rules[0].expiresAt,f.rule.expiresAt);
   await f.start('us');await f.engines.main.retry();
   assert.equal(f.engines.us.rules().rules[0].timerDurationMs,30*day);
-  assert.equal(f.sends.main.filter(s=>s.text.includes('Renewed the agent timer for “Contact”')).length,1);
+  assert.equal(f.sends.main.filter(s=>timerNotice(s.text,'renewed','Contact')).length,1);
 });
 
 test('local socket requests cannot forge notice publication or authenticated replies',async t=>{
@@ -170,7 +171,7 @@ test('explicitly releasing a held notice preserves the agent sender',async t=>{
   f.expire();await f.engines.us.retry();
   const failure=Object.values(f.engines.us.state.failures).find(v=>v.message.includes('Agent timer ended for'));assert.equal(failure.status,'held');
   rejected=false;await f.engines.us.request({cmd:'failure-retry',id:failure.id});
-  assert.equal(f.sends.us.length,0);assert.equal(f.sends.main.filter(s=>s.text.includes('AI: Agent timer ended for “Contact”')).length,1);
+  assert.equal(f.sends.us.length,0);assert.equal(f.sends.main.filter(s=>s.text.startsWith('AI: ')&&timerNotice(s.text,'ended','Contact')).length,1);
   assert.equal(failure.status,'sent');
 });
 
@@ -219,7 +220,7 @@ test('a lost reply receipt retries the original owner input without renewing twi
   await assert.rejects(f.reply('renew 30d',f.sends.main[0].opts.id),{code:'SOCKET_CLOSED'});
   await f.engines.main.retry();
   assert.equal(f.engines.us.rules().rules[0].timerDurationMs,30*day);
-  assert.equal(f.sends.main.filter(s=>s.text.includes('Renewed the agent timer for “Contact”')).length,1);
+  assert.equal(f.sends.main.filter(s=>timerNotice(s.text,'renewed','Contact')).length,1);
 });
 
 test('a retained notice reply can precede the owning engine restart watermark',async t=>{

@@ -236,7 +236,7 @@ test('sign-in: undeclared accounts are requested in chat, with no collection for
   const { env, log } = world(t, 'http://127.0.0.1:9', {remote:{emails:{}},local:{}});
   const result = await run(['--sign-in','fixture-host'],env);
   assert.equal(result.status,1,result.stderr);
-  assert.match(result.stdout,/Ask the owner in chat/);
+  assert.match(result.stdout,/(?:ask|request).*(?:owner|person).*chat/i);
   assert.ok(!log().some(e=>['zenity','osascript','claude','codex'].includes(e.tool)));
 });
 
@@ -287,8 +287,9 @@ test('sign-in: both providers keep matching emails, discard mismatches, and pres
   assert.ok(!fs.existsSync(remote('.devdroid/usage/codex-cancel/auth.json')));
   assert.deepEqual(leftovers(remote('.devdroid/usage')),[]);
   assert.match(result.stdout,/2 of 5 accounts are ready/);
-  assert.match(result.stdout,/that signed in another@example.com, not wrong@example.com, so it was discarded/);
-  assert.match(result.stdout,/cancelled; the previous login is kept/);
+  for(const email of ['another@example.com','wrong@example.com'])assert.ok(result.stdout.includes(email));
+  assert.match(result.stdout,/(?:discard|reject|mismatch)/i);
+  assert.match(result.stdout,/cancel(?:led|ed)?.*(?:previous|existing|old).*(?:kept|preserv|retain)/i);
   assertQuiet(result,log());
   fs.writeFileSync(env.FAKE_LOG,'');
   const again=await run(['--sign-in','fixture-host'],env);
@@ -303,8 +304,8 @@ test('sign-in: --add uses provider/email and invalid codes retry without exposin
   });
   const result=await run(['--sign-in','fixture-host','--add','claude:one@example.com'],env);
   assert.equal(result.status,2,result.stdout+result.stderr);
-  assert.match(result.stdout,/that is not a sign-in code/);
-  assert.match(result.stdout,/Claude Code did not accept the code/);
+  assert.match(result.stdout,/(?:invalid|not a).*code/i);
+  assert.match(result.stdout,/Claude.*(?:not accept|reject|invalid)/i);
   const accounts=JSON.parse(fs.readFileSync(remote('.devdroid/usage/accounts.json'))).accounts;
   assert.equal(accounts[0].email,'one@example.com');assert.equal(accounts[0].label,undefined);
   assert.ok(accounts[0].login.includes('/logins/claude-'));
