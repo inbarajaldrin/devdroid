@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 import pytest
 from test_ask import ask
 from test_context_history import SID
+import inspection_processes
 
 
 @pytest.mark.parametrize('stage',['native_roster','session_continuation','moved_away'])
@@ -76,18 +77,32 @@ def test_inspection_refuses_work_when_interruptible_timers_are_unavailable(monke
 
 def test_inspection_budget_includes_final_receipt_writes(tmp_path,monkeypatch):
     monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
-    monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.05)
+    monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.2)
     receipt=tmp_path/'inspection.json'
+    writing=[]
     def work():
-        time.sleep(0.035)
         ask.OUTCOME['file']=str(receipt)
         print('{"compactedAt":0}')
-    def slow_replace(*args):time.sleep(0.2)
+    def slow_replace(*args):
+        writing.append(True)
+        time.sleep(0.5)
     monkeypatch.setattr(ask,'_main',work)
     monkeypatch.setattr(ask.os,'replace',slow_replace)
     out=io.StringIO();start=time.monotonic()
     with redirect_stdout(out):ask.main()
-    assert time.monotonic()-start<0.15
+    assert time.monotonic()-start<0.3
+    assert writing
     assert json.loads(out.getvalue())=={'compactedAt':None}
     assert not receipt.exists()
     assert not list(tmp_path.glob('.ask-outcome-*'))
+
+
+def test_embedded_inspection_does_not_take_ownership_of_unrelated_threads(monkeypatch):
+    monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
+    monkeypatch.setattr(inspection_processes.threading,'active_count',lambda:2)
+    monkeypatch.setattr(ask,'_main',lambda:pytest.fail('must not intercept unrelated subprocesses'))
+    original=ask.subprocess.Popen
+    out=io.StringIO()
+    with redirect_stdout(out):ask.main()
+    assert json.loads(out.getvalue())=={'compactedAt':None}
+    assert ask.subprocess.Popen is original

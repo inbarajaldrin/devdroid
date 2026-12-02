@@ -34,6 +34,7 @@ import sys
 import re
 import shlex
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from contextlib import redirect_stdout
@@ -41,6 +42,7 @@ from contextlib import redirect_stdout
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
 from context_history import inspect_history
+from inspection_processes import InspectionProcesses
 OUTCOME = {}
 INSPECTION_SECONDS = 0.75
 
@@ -55,35 +57,63 @@ def bounded_inspection(call):
     unknown = {'compactedAt':None}
     if any(arg.split('=',1)[0] == '--context-file' for arg in sys.argv[1:]):
         unknown['quoteInContext'] = None
+    cancelling, processes = False, None
     def expired(_signal, _frame):
-        raise InspectionExpired()
+        nonlocal cancelling
+        if not cancelling:
+            cancelling = True
+            # Record descendants before subprocess.run can reap their direct parent.
+            if processes is not None:
+                try: processes.capture()
+                except Exception: pass
+            raise InspectionExpired()
     try:
+        deadline = min(time.time()+INSPECTION_SECONDS, float(os.environ.get('ASK_INSPECTION_DEADLINE_MS','inf'))/1000)
+        remaining = deadline-time.time()
+        reserve = min(0.2, INSPECTION_SECONDS/4) if 'ASK_INSPECTION_DEADLINE_MS' not in os.environ else 0.2
+        work = remaining-reserve
+        if work <= 0:
+            print(json.dumps(unknown))
+            return
         previous = signal.getsignal(signal.SIGALRM)
+        previous_term = signal.getsignal(signal.SIGTERM)
         # Do not replace a deadline owned by the embedding process.
         if any(signal.getitimer(signal.ITIMER_REAL)):
             print(json.dumps(unknown))
             return
         signal.signal(signal.SIGALRM, expired)
+        signal.signal(signal.SIGTERM, expired)
         try:
-            signal.setitimer(signal.ITIMER_REAL, INSPECTION_SECONDS)
+            signal.setitimer(signal.ITIMER_REAL, work)
         except (OSError, ValueError):
             signal.signal(signal.SIGALRM, previous)
+            signal.signal(signal.SIGTERM, previous_term)
             raise
     except (AttributeError, OSError, ValueError):
         # Without an interruptible budget, cheap resolution is unproven.
         print(json.dumps(unknown))
         return
     output, error, timed_out, result = io.StringIO(), None, False, None
+    processes = InspectionProcesses(deadline)
     try:
         with redirect_stdout(output):
-            result = call()
+            try:
+                processes.start()
+            except (OSError, subprocess.SubprocessError):
+                timed_out = True
+            else:
+                result = call()
     except InspectionExpired:
         timed_out = True
     except BaseException as caught:
         error = caught
     finally:
+        cancelling = True
         signal.setitimer(signal.ITIMER_REAL, 0)
+        if not processes.close():
+            timed_out = True
         signal.signal(signal.SIGALRM, previous)
+        signal.signal(signal.SIGTERM, previous_term)
     if timed_out:
         print(json.dumps(unknown))
         return
