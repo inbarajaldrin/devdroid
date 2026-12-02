@@ -21,9 +21,9 @@ Details moved out of the plugin READMEs, for people changing these plugins.
 
 Requires Node 22+ and Python 3.10+. The runtime source and its dependency lock are in
 `engine/`; setup installs dependencies and keeps account state in the runtime folder,
-`~/.devdroid/text`. `/ask` is found through `ASK_SCRIPT`, a sibling ask skill,
-`CLAUDE_PLUGIN_ROOT`, user skills, then the session-tools plugin registry or enclosing
-marketplace catalog; setup records the path it finds.
+`~/.devdroid/text`. `/ask` is found through `ASK_SCRIPT`, then the location `/ask` publishes in
+`~/.devdroid/ask/location.json` whenever it runs, then the Claude Code or Codex plugin
+install record; setup records the path it finds.
 
 `setup.cjs doctor` checks the installed source, dependencies, the engine and its macOS
 launchd or Linux systemd user service without changing anything. `setup.cjs repair` keeps
