@@ -13,6 +13,8 @@ hosts from old move records during the first explicit move or setup; each saved
 move adds its destination. Publishing on a visitor also enrolls the origin alias.
 Registry and routing files use owner-only permissions, and `/ask` refuses any
 redirect outside the independently enrolled inventory.
+Owned legacy `0644` records from the old writer are migrated to owner-only mode
+after verifying that they are regular files without group/world write access.
 `/text` is optional: when its runtime is absent, moves continue and the chat-route
 result explains that retargeting was skipped.
 

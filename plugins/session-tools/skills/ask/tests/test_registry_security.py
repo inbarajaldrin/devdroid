@@ -70,7 +70,7 @@ def test_redirect_requires_owner_only_files(tmp_path, file):
     else:
         target = tmp_path / '.devdroid/move-session' / SID / file
         private_json(target, {'state': 'away', 'host': 'trusted-worker'} if file == 'record.json' else {'returned': True, 'home_host': 'trusted-worker'})
-    target.chmod(0o644)
+    target.chmod(0o664 if file in {'record.json','home.json'} else 0o644)
     with pytest.raises(registry.RegistryError, match='OWNER_ONLY'):
         registry.moved_destination(SID)
 

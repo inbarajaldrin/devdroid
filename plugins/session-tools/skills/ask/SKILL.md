@@ -83,7 +83,9 @@ old move records when no location is published. `/ask` runs without move-session
 migration and compatibility rules. Redirects require a host already enrolled in
 the user's machine registry. Registry and routing files must be owned by this user
 with owner-only access; unknown hosts and unsafe files refuse delivery and hold
-the message. Reading a location cannot enroll its host.
+the message. Verified legacy files from the old writer are migrated once from
+readable `0644` permissions to owner-only mode; wrong owners, symlinks and
+group/world-writable files refuse without repair. Reading a location cannot enroll its host.
 
 **Codex threads** (Codex's own managed app-server; `ask.py` starts its daemon if needed):
 

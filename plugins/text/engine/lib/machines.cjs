@@ -5,18 +5,24 @@ const path = require('node:path');
 const {hostOK} = require('./rules.cjs');
 const {insist} = require('./errors.cjs');
 
-function read(file, fallback) {
+function read(file, fallback, migrateLegacy = false) {
   let fd;
   try {
     try { fd = fs.openSync(file,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
     catch(e) { if(e.code==='ENOENT')return fallback;insist(false,'OWNER_ONLY','Cannot securely read '+file); }
     const info = fs.fstatSync(fd);
-    insist(info.isFile() && info.uid===process.getuid() && !(info.mode & 0o077),'OWNER_ONLY','Expected a regular file owned by this user with mode 0600: '+file);
+    insist(info.isFile() && info.uid===process.getuid() && !(info.mode & 0o022),'OWNER_ONLY','Expected a regular file owned by this user without group/world write access: '+file);
+    // Legacy inventory sources used umask 022; repair the verified open file, never a path target.
+    if(migrateLegacy && (info.mode & 0o077)){
+      try { fs.fchmodSync(fd,(info.mode & 0o777) & ~0o077); }
+      catch { insist(false,'OWNER_ONLY','Cannot migrate legacy permissions: '+file); }
+    }
+    else insist(!(info.mode & 0o077),'OWNER_ONLY','Expected owner-only mode 0600: '+file);
     return JSON.parse(fs.readFileSync(fd, 'utf8'));
   } finally { if(fd!==undefined)fs.closeSync(fd); }
 }
 function legacy(file) {
-  try { const value = read(file, {}); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
+  try { const value = read(file, {}, true); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
   catch (e) { if(e.code==='OWNER_ONLY')throw e;if (e instanceof SyntaxError || e.code) return {}; throw e; }
 }
 function children(folder) {

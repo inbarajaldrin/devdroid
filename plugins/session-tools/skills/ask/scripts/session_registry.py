@@ -20,7 +20,7 @@ def host_ok(host):
     return isinstance(host, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", host) is not None
 
 
-def private_json(path, default=None):
+def private_json(path, default=None, migrate_legacy=False):
     """Authority comes from a regular file owned and accessible only by this user."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -30,7 +30,15 @@ def private_json(path, default=None):
         raise RegistryError("OWNER_ONLY: cannot securely read " + str(path)) from error
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise RegistryError("OWNER_ONLY: expected a regular file owned by this user without group/world write access: " + str(path))
+        if info.st_mode & 0o077 and migrate_legacy:
+            # Legacy sources may be readable by others, but only their owner may write them.
+            try:
+                os.fchmod(fd, stat.S_IMODE(info.st_mode) & ~0o077)
+            except OSError as error:
+                raise RegistryError("OWNER_ONLY: cannot migrate legacy permissions: " + str(path)) from error
+        elif info.st_mode & 0o077:
             raise RegistryError("OWNER_ONLY: expected a regular file owned by this user with mode 0600: " + str(path))
         with os.fdopen(fd, encoding="utf-8") as stream:
             fd = None
@@ -99,7 +107,7 @@ def machine_lock(root):
 def legacy_json(path):
     # Incomplete historical files are not authoritative; valid entries still migrate.
     try:
-        value = private_json(path, {})
+        value = private_json(path, {}, migrate_legacy=True)
         return value if isinstance(value, dict) else {}
     except RegistryError:
         raise
@@ -198,11 +206,11 @@ def moved_destination(query, kind="claude"):
         if payload.get("state", "ready") != "ready":
             raise RegistryError("Session transfer is unfinished; inspect its move ledger before messaging")
         return trusted_destination(payload["host"])
-    # Compatibility is read-only and per lookup: upgrading /ask need not run a transfer first.
+    # Legacy lookups preserve contents and never enroll hosts; verified permissions may be normalized.
     folder = root / "move-session" / sid
     try:
-        record = private_json(folder / "record.json", {})
-        note = private_json(folder / "home.json", {})
+        record = private_json(folder / "record.json", {}, migrate_legacy=True)
+        note = private_json(folder / "home.json", {}, migrate_legacy=True)
     except RegistryError:
         raise
     except (OSError, ValueError) as error:
