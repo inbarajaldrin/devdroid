@@ -42,7 +42,15 @@ quote. The `via <account>` field always names the receiving account. Replies nee
 no account selection: `respond` and `respond-none` resolve the ID across accounts
 on the local runtime, before any answer or close operation. Stale defaults or explicit
 account choices cannot change the owning delivery. Unknown IDs retain the linked-host
-forwarding route when configured; ambiguous IDs refuse without sending. `answer` goes to the original chat; `draft` waits for owner approval; `listen`
+forwarding route when configured; ambiguous IDs refuse without sending.
+Account lookup selects a destination and grants no authorization. For `respond` and
+`respond-none`, the CLI carries the harness’s session or thread ID in the receipt,
+including JSON `request` input. A JSON receipt cannot override the harness identity.
+The destination checks that identity and harness against the delivery’s assigned
+target before changing delivery, briefing, home or failure state. A mismatch returns
+`NOT_YOUR_DELIVERY` and changes nothing. A persistent target’s concrete identity
+comes from its recorded transport assignment, not the response’s claimed identity.
+Manual requests without agent identity retain their existing behavior. `answer` goes to the original chat; `draft` waits for owner approval; `listen`
 is context only until the owner asks for a private reply. `tell-me` only notifies
 the owner without delivering to the agent. To close with no answer, feed
 `{"cmd":"respond-none","deliveryId":"<id>","reason":"why"}` to the same script with
