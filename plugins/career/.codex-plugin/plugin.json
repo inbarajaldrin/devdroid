@@ -8,10 +8,12 @@
   },
   "homepage": "https://github.com/inbarajaldrin/devdroid",
   "dependencies": [
+    "devdroid",
     "sign-in",
     "session-tools",
     "docs"
   ],
+  "version": "1.0.0",
   "interface": {
     "displayName": "career",
     "shortDescription": "Find company jobs, fill and review applications with your approval",

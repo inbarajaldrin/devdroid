@@ -9,6 +9,12 @@
   },
   "plugins": [
     {
+      "name": "devdroid",
+      "source": "./plugins/devdroid",
+      "description": "Update devdroid plugins and installed runtimes, with release notes and update notices.",
+      "category": "development"
+    },
+    {
       "name": "session-tools",
       "source": "./plugins/session-tools",
       "description": "Agents working together: message any Claude Code session or Codex thread, delegate work or ask for a review, search past sessions, fork one, and hand work over.",

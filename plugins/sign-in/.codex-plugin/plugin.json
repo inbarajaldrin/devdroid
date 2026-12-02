@@ -5,6 +5,10 @@
     "name": "Aldrin Inbaraj"
   },
   "license": "Apache-2.0",
+  "version": "1.0.0",
+  "dependencies": [
+    "devdroid"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "sign-in",
