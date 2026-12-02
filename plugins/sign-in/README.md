@@ -36,6 +36,15 @@ and [Google Workspace guide](skills/sign-in/references/google.md) explain these 
 
 ## Technical details
 
+The macOS alert renderer is vendored from `shared/mac-alert.applescript` in this
+repository. Edit the canonical source and run `node scripts/vendor-mac-alert.mjs`
+from the repository root; sign-in and text each ship an identical copy and test
+for drift. Neither plugin imports the other at runtime. The renderer supports
+argument or stdin JSON; sign-in keeps keyboard-idle checks and edited-value
+confirmation in its approval caller. After changing shipped sign-in files, run
+`node plugins/sign-in/scripts/runtime-check.mjs --update` and then the same
+command without `--update` to verify the checksum manifest.
+
 Requires Node 22+ and Google Chrome on macOS arm64/x64 or Linux x64. Every
 login runs in the installed Google Chrome with its own profile; setup tells you
 how to install Chrome if it is missing. Keep logins on a private machine;

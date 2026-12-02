@@ -561,7 +561,7 @@ class Screen:
     def _alert(self, title, question, body, fields=(), watching=False):
         buttons = ([{"id": "done", "label": "Done"}] if not watching else []) + [{"id": "cancel", "label": "Cancel"}]
         spec = {"title": title, "question": question, "body": body, "links": [], "fields": list(fields),
-                "buttons": buttons, "seconds": POPUP_WAIT_S, "deliberate": False}
+                "buttons": buttons, "seconds": POPUP_WAIT_S, "deliberate": False, "front": True}
         return self._start(["osascript", str(Path(__file__).with_name("usage-alert.applescript"))], json.dumps(spec))
 
     def device(self, title, account, link, code, hint=""):

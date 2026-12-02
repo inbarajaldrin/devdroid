@@ -1,3 +1,4 @@
+-- Canonical source: shared/mac-alert.applescript; vendor with node scripts/vendor-mac-alert.mjs.
 use AppleScript version "2.4"
 use framework "AppKit"
 use framework "Foundation"
@@ -54,10 +55,20 @@ on run argv
   set theApp to current application's NSApplication's sharedApplication()
   theApp's setActivationPolicy:1
   my addEditMenu(theApp)
-  set inputData to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
+  -- Argument JSON and stdin JSON share the same form and reply schema.
+  if (count of argv) >= 3 then
+    set inputData to (current application's NSString's stringWithString:(item 3 of argv))'s dataUsingEncoding:(current application's NSUTF8StringEncoding)
+  else
+    set inputData to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
+  end if
   set spec to current application's NSJSONSerialization's JSONObjectWithData:inputData options:0 |error|:(missing value)
   set alert to current application's NSAlert's alloc()'s init()
-  alert's setMessageText:(spec's objectForKey:"title")
+  if (count of argv) >= 3 then
+    set alertTitle to item 1 of argv
+  else
+    set alertTitle to spec's objectForKey:"title"
+  end if
+  alert's setMessageText:alertTitle
   alert's setInformativeText:(spec's objectForKey:"question")
   -- An empty image suppresses the process icon if system symbols are unavailable.
   set docIcon to current application's NSImage's alloc()'s initWithSize:(current application's NSMakeSize(48, 48))
@@ -134,12 +145,16 @@ on run argv
     alert's addButtonWithTitle:(buttonSpec's objectForKey:"label")
   end repeat
   alert's layout()
-  alert's |window|()'s setTitle:(spec's objectForKey:"title")
   alert's |window|()'s setLevel:(current application's NSFloatingWindowLevel)
-  alert's |window|()'s setHidesOnDeactivate:false
-  alert's |window|()'s |center|()
-  alert's |window|()'s makeKeyAndOrderFront:(missing value)
   theApp's activateIgnoringOtherApps:true
+  if (spec's objectForKey:"front") is not missing value then
+    if (spec's objectForKey:"front") as boolean then
+      alert's |window|()'s setTitle:alertTitle
+      alert's |window|()'s setHidesOnDeactivate:false
+      alert's |window|()'s |center|()
+      alert's |window|()'s makeKeyAndOrderFront:(missing value)
+    end if
+  end if
   set my didExpire to false
   set openedAt to current application's NSDate's timeIntervalSinceReferenceDate()
   set expiryTimer to current application's NSTimer's timerWithTimeInterval:((spec's objectForKey:"seconds") as real) target:me selector:"alertExpired:" userInfo:(missing value) repeats:false
