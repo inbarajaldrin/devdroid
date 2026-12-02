@@ -12,6 +12,21 @@ import sys
 import tempfile
 
 
+def add_login_path():
+    """Plain ssh skips the login profile, where tools such as claude are usually put on PATH."""
+    try:
+        login = subprocess.run(['bash', '-lc', 'printf %s "$PATH"'], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    current = os.environ.get('PATH', '').split(os.pathsep)
+    extra = [entry for entry in login.split(os.pathsep) if entry and entry not in current]
+    os.environ['PATH'] = os.pathsep.join(current + extra)
+
+
+add_login_path()
+
+
 def run(*args, cwd=None, env=None, input=None):
     result = subprocess.run(args, cwd=cwd, env=env, input=input, text=True, capture_output=True, timeout=600)
     if result.returncode:

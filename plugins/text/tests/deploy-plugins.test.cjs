@@ -51,6 +51,17 @@ test('remote deployment installs the clean HEAD bundle and plugins before restar
   assert.ok(calls.findIndex(c=>c[0]==='restart')>calls.findLastIndex(c=>c[0]==='claude'));
 });
 
+test('remote commands are found on the login shell PATH that plain ssh lacks',t=>{
+  const f=fixture(t),login=path.join(f.home,'login tools'),[bin,...rest]=f.env.PATH.split(path.delimiter);fs.mkdirSync(login);
+  fs.renameSync(path.join(bin,'claude'),path.join(login,'claude'));
+  // No real claude may be reachable, or the test would pass by calling it: keep only folders outside the real home.
+  const real=os.userInfo().homedir+path.sep;
+  f.env.PATH=[bin,...rest.filter(dir=>dir && !(dir+path.sep).startsWith(real))].join(path.delimiter);
+  fs.writeFileSync(path.join(f.home,'.bash_profile'),'export PATH="$HOME/login tools:$PATH"\n');
+  const r=f.run();assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.ok(f.events().some(c=>c[0]==='claude'));
+});
+
 for(const kind of ['tracked','untracked','staged','not-git'])test(`remote ${kind} checkout is refused before changing engines or plugins`,t=>{
   const f=fixture(t);
   if(kind==='not-git')fs.rmSync(path.join(f.market,'.git'),{recursive:true,force:true});
