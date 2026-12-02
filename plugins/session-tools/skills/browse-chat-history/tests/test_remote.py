@@ -16,10 +16,13 @@ REAL_RUN = subprocess.run
 
 
 class RemoteInstallRecordTests(unittest.TestCase):
-    """--host finds cq only through the other machine's installed_plugins.json."""
+    """Run the SSH payloads locally against disposable remote homes."""
 
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp())
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.codex_home = self.home / '.codex'
         (self.home / ".claude" / "plugins").mkdir(parents=True)
 
     def install(self, version, scope="user", updated="2026-01-01T00:00:00Z", marketplace="mkt", project=None):
@@ -41,8 +44,8 @@ class RemoteInstallRecordTests(unittest.TestCase):
 
     def fake_ssh(self, cmd, **kw):
         # Run the command ssh would hand the host, with the host's home as HOME.
-        env = dict(os.environ, HOME=str(self.home))
-        return REAL_RUN(["bash", "-c", cmd[-1]], env=env, **kw)
+        env = dict(os.environ, HOME=str(self.home), CODEX_HOME=str(self.codex_home))
+        return REAL_RUN(["bash", "-c", ' '.join(cmd[6:])], env=env, **kw)
 
     def run_remote(self, argv, **kw):
         with patch.object(cq.subprocess, "run", side_effect=self.fake_ssh):
@@ -94,6 +97,56 @@ class RemoteInstallRecordTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as stop:
                 self.run_remote(argv)
             self.assertIn("box", str(stop.exception))
+
+    def test_codex_registry_without_a_claude_install(self):
+        self.codex_home = self.home / 'custom-codex'
+        _, entry = self.install('codex')
+        entry.pop('scope')
+        registry = self.codex_home / 'plugins/installed_plugins.json'
+        registry.parent.mkdir(parents=True)
+        registry.write_text(json.dumps({'plugins': {'session-tools@fixture': entry}}))
+        self.assertEqual(self.run_remote(['search', 'q'])[1].strip(), 'codex search q')
+
+    def test_newest_user_install_wins_across_harnesses(self):
+        self.write_record(self.install('claude'))
+        name, entry = self.install('codex', updated='2026-12-01T00:00:00Z')
+        registry = self.codex_home / 'plugins/installed_plugins.json'
+        registry.parent.mkdir(parents=True)
+        registry.write_text(json.dumps({'plugins': {name: [entry]}}))
+        self.assertEqual(self.run_remote(['grep', 'q'])[1].strip(), 'codex grep q')
+
+    def test_remote_fetch_preserves_provider_and_resume_interface(self):
+        cases = [
+            ('.claude/projects/repo/claude-id.jsonl', 'claude-id', 'Claude Code', 'claude --resume',
+             {'type': 'user', 'cwd': '/repo', 'message': {'content': 'hello'}}),
+            ('.codex/sessions/2026/12/02/rollout-2026-12-02-codex-id.jsonl', 'codex-id',
+             'Codex CLI', 'codex resume', {'type': 'session_meta', 'payload': {'cwd': '/repo'}}),
+            ('.cursor/projects/repo/agent-transcripts/cursor-id/transcript.jsonl', 'cursor-id',
+             'Cursor', 'cursor-agent --resume', {'role': 'user', 'message': {'content': 'hello'}}),
+        ]
+        with patch.object(cq.subprocess, 'run', side_effect=self.fake_ssh), \
+             patch.object(cq, '_REMOTE_CACHE', self.home / 'cache'):
+            for name, sid, group, command, row in cases:
+                with self.subTest(provider=group):
+                    path = self.home / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    row['audit_file'] = 'widget.py'
+                    path.write_text(json.dumps(row) + '\n')
+                    session = cq._fetch_remote_session('box', sid)
+                    self.assertEqual(session['group'], group)
+                    self.assertEqual(session['path'].read_text(), path.read_text())
+                    info = cq.get_session_info(session)
+                    self.assertIn(command, cq.build_resume_command(info['session_id'], info['cwd'], info['group']))
+            candidates = cq._provenance_remote_candidates('box', '/repo/widget.py')
+            self.assertEqual({runtime for _, _, runtime in candidates}, {'claude-code', 'codex', 'cursor'})
+
+    def test_ambiguous_remote_id_does_not_fetch_an_arbitrary_session(self):
+        for folder in ('.claude/projects/repo', '.codex/sessions/2026/12/02'):
+            path = self.home / folder / 'shared-id.jsonl'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{}\n')
+        with patch.object(cq.subprocess, 'run', side_effect=self.fake_ssh):
+            self.assertIsNone(cq._remote_locate_session('box', 'shared-id'))
 
 
 if __name__ == "__main__":
