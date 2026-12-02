@@ -6,6 +6,13 @@ argument-hint: "<session id or 'all open'> [to <host>] | back <id> | status"
 
 # Move Session
 
+Move-session imports Claude reopen helpers from its `/ask` dependency. Session
+locations and SSH aliases use the neutral [registry contracts](../ask/references/registry.md).
+`~/.devdroid/machines.json` merges existing `/text` machine lists and destination
+hosts from old move records on first read; each saved move adds its destination.
+`/text` is optional: when its runtime is absent, moves continue and the chat-route
+result explains that retargeting was skipped.
+
 Moves a Claude Code session to another machine and back, keeping the same session id on both.
 Everything runs from this machine (home), which needs rsync 3.2.3 or newer (`brew install rsync` on
 a Mac; the script finds it even when `/usr/bin/rsync`, Apple's older openrsync, is first on PATH).
@@ -317,11 +324,13 @@ $M --codex status                                       # `status` without --cod
   The move does not restart the shared daemon or change its features. Headless continuation and
   `/ask` remain available; a cmux tab can show that native compatibility prompt until the owner
   resolves it. Do not approve a shared-server restart on the owner's behalf.
-- Chat rules (including named targets) move in both directions. Before host and Codex dispatch,
-  `/ask` consults `codex_move.moved_destination()` so an old stamped reply follows the move ledger
-  even when its stored target names the previous host. A returned host's home note forwards it
-  home. Install the updated session-tools bundle on each calling machine so `/ask` and its sibling
-  move-session helper are both available. `routes` repairs chat rules and home notes.
+- Chat rules (including named targets) move in both directions when `/text` is installed;
+  otherwise the result includes a skip note. `/ask` reads the published location at
+  `~/.devdroid/sessions/<id>/location.json`, so an old Codex reply follows the session
+  even when its stored target names the previous host. Move-session publishes on both
+  machines on departure and return. The reader also accepts old move records without
+  importing move-session. Only `/ask` is required on calling machines. `routes`
+  repairs chat rules and home notes.
 - Dynamic client tools, attached threads, pending goals and queued input are refused when their
   native runtime cannot be reconstructed from the rollout. Auth/config, shell environment snapshots
   and global databases are not copied.

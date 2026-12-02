@@ -246,7 +246,8 @@ class LeavingTests(unittest.TestCase):
         with patch.object(move, "running", side_effect=lambda sid, host=None: next(states)), \
              patch.object(move, "viewers", side_effect=lambda sid, host=None: next(attached)), \
              patch.object(move.time, "sleep"), patch.object(move.time, "monotonic", side_effect=lambda: next(clock)):
-            result = move.wait_left("abcdefgh-1111", limit, host="remote-host", tell=told.append)
+            with patch.object(move, "running_subagents", return_value=[]):
+                result = move.wait_left("abcdefgh-1111", limit, host="remote-host", tell=told.append)
         return result, told
 
     def test_waits_while_attached_or_busy_and_tells_the_owner_once(self):
@@ -606,6 +607,7 @@ class ChatRouteTests(unittest.TestCase):
             sent.append((payload, account))
             return answers(payload, account)
         with patch.object(move, "text_config", return_value={"host": "home-host", "homeHost": "relay-host"}), \
+             patch.object(move.Path, "is_file", return_value=True), \
              patch.object(move, "text_accounts", return_value=list(accounts)), \
              patch.object(move, "text_request", side_effect=request):
             return move.retarget_chats("22222222-x", "home-host"), sent
@@ -636,7 +638,7 @@ class ChatRouteTests(unittest.TestCase):
     def test_without_text_nothing_is_tried(self):
         from unittest.mock import patch
         with patch.object(move, "text_config", return_value=None), patch.object(move, "text_request") as request:
-            self.assertIsNone(move.retarget_chats("22222222-x", "home-host"))
+            self.assertIn("not installed", move.retarget_chats("22222222-x", "home-host")["skipped"])
             request.assert_not_called()
 
 

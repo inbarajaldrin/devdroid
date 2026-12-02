@@ -70,6 +70,7 @@ for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
 # /ask owns session reopen state; transfer callers depend on that public helper.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ask" / "scripts"))
 from session_reopen import SESSION_MARKERS, carry_record, session_crons
+from session_registry import machines, publish_location, location_payload, WRITE_LOCATION_PY
 
 
 def clean_env(**extra):
@@ -597,6 +598,10 @@ def save_record(record):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, indent=2) + "\n")
     tmp.replace(path)
+    publish_location(record["id"], record.get("host", "") if record["state"] == "away" else "",
+                     record.get("kind", record.get("provider", "claude")),
+                     "ready" if record["state"] in {"away", "home"} else "moving")
+    machines(add=[record["host"]] if record.get("host") else [])
 
 
 def stamp():
@@ -1690,9 +1695,9 @@ def text_accounts():
 
 def retarget_chats(session_id, host_now, kind=None):
     """Point every /text chat answered by this session at the machine it runs on now, on every account.
-    Returns what changed per account; None without /text."""
-    if not text_config():
-        return None
+    Returns what changed per account, or a skip note without /text."""
+    if not text_config() or not (TEXT_HOME / "runtime/scripts/text.cjs").is_file():
+        return {"skipped": "/text is not installed here; chat routes were not changed"}
     results = {}
     for account in text_accounts():
         label = account or "main"
@@ -1742,6 +1747,7 @@ print("marked returned")
 
 def mark_returned(record):
     """On the machine a session left: say it went home, so /ask there forwards instead of reopening a copy."""
+    publish_remote_location(record, (record.get("home_note") or record.get("home") or {}).get("home_host") or text_host())
     path = "~/{}/{}/home.json".format(REMOTE_LEDGER, record["id"])
     return ssh(record["host"], "python3 -c {} {}".format(shlex.quote(RETURNED_PY), shlex.quote(path)),
                check=False).strip() or "no note there"
@@ -1786,17 +1792,28 @@ def home_note(record):
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         me = os.uname().nodename
     here = "{}@{}".format(getpass.getuser(), me)
-    kind = record.get("kind", "claude")
+    kind = record.get("kind", record.get("provider", "claude"))
     argv = ["python3", str(Path(__file__).resolve())] + (["--codex"] if kind == "codex" else [])
     remote_cmd = " ".join(shlex.quote(a) for a in argv + ["back", record["id"], "--stop", "--after-idle", "86400"])
     if kind == "codex":
         remote_cmd = "bash -lc " + shlex.quote(remote_cmd)
-    note = {"id": record["id"], "kind": kind, "home": here, "home_host": text_host(),
+    origin = machines().get("localHost") or me
+    machines(local_host=origin)
+    note = {"id": record["id"], "kind": kind, "home": here, "home_host": origin,
             "back": "ssh {} {}".format(here, shlex.quote(remote_cmd))}
     path = "{}/{}/{}/home.json".format(record["remote_home"], REMOTE_LEDGER, record["id"])
     ssh(record["host"], "mkdir -p {} && cat > {}".format(shlex.quote(str(Path(path).parent)), shlex.quote(path)),
         input=json.dumps(note, indent=2) + "\n")
+    publish_remote_location(record, "")
     return note
+
+
+def publish_remote_location(record, host_now):
+    """Publish on the visited machine before a continuation can reopen a stale transcript."""
+    payload = location_payload(host_now, record.get("kind", record.get("provider", "claude")))
+    command = "python3 -c {} {} {}".format(shlex.quote(WRITE_LOCATION_PY), shlex.quote(record["id"]),
+                                          shlex.quote(json.dumps(payload)))
+    ssh(record["host"], command)
 
 
 def start_remote(record, records=None):
@@ -2404,6 +2421,7 @@ def codex_main(argv):
 
 
 def main():
+    machines()
     # --claude (the default) and --codex pick the kind of session, anywhere on the line.
     kinds = {"--claude", "--codex"} & set(sys.argv[1:])
     if len(kinds) > 1:
