@@ -1,3 +1,4 @@
+import '../../../test-support/home.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {extractPay,normalizePay,payFields} from './pay.mjs';

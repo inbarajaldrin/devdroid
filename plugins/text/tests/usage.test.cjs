@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 // /usage uses only invented accounts and isolated homes; every network answer is local.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

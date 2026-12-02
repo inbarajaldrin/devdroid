@@ -1,4 +1,5 @@
 """Live tests use only windows and displays owned by this test run."""
+import environment
 import json
 import os
 from pathlib import Path

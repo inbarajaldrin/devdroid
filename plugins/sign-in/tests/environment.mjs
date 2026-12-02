@@ -1,4 +1,5 @@
 // Direct `node --test tests/*.test.mjs` is as isolated as scripts/test.mjs.
+import '../../../test-support/home.cjs';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {fileURLToPath} from 'node:url';
 const repo=fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..')),base=path.join(process.env.SIGN_IN_TEST_DIR||os.tmpdir(),'sign-in-tests');
 fs.mkdirSync(base,{recursive:true,mode:0o700});

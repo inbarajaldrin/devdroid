@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {digest}=require('../engine/lib/engine.cjs');

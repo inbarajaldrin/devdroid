@@ -5,19 +5,18 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / 'test-support'))
+import isolated_home
 
 import pytest
-
-# Isolate collection-time imports as well as each test's history lookups.
-_suite_home = tempfile.TemporaryDirectory(prefix='ask-suite-home-')
-os.environ['HOME'] = _suite_home.name
-os.environ['CODEX_HOME'] = str(Path(_suite_home.name) / '.codex')
-
 
 @pytest.fixture(autouse=True)
 def history_roots(monkeypatch, tmp_path):
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / '.claude'))
 
 
 @pytest.fixture(autouse=True)

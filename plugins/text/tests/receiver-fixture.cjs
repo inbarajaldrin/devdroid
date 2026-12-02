@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const fs=require('node:fs'),path=require('node:path');
 const {patch,original}=require('../engine/baileys/durable.cjs');
 // The pinned receiver as published, whether or not the package on this machine already carries the hook.

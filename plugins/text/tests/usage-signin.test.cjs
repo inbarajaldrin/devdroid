@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 // /usage --sign-in: every declared account signed in on the /usage machine, each step a pop-up on the owner's
 // screen. Run against fake ssh, fake zenity, fake claude and fake codex; every email and token is invented.
 const { test } = require('node:test');

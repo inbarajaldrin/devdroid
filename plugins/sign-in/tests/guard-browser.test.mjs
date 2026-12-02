@@ -18,13 +18,20 @@ const PAGE = `<form id=f action="javascript:void(0)" onsubmit="window.sent=(wind
 
 async function browser(t) {
   const binary=chromeDependency(t);if(!binary)return null;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-')), port = 9500 + Math.floor(Math.random() * 300);
-  const chrome = spawn(binary, ['--headless=new', `--user-data-dir=${dir}`, `--remote-debugging-port=${port}`, '--no-first-run', '--use-mock-keychain', '--password-store=basic', 'about:blank'], { stdio: 'ignore', detached: true });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'));
+  const chrome = spawn(binary, ['--headless=new', `--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-first-run', '--use-mock-keychain', '--password-store=basic', 'about:blank'], { stdio: 'ignore', detached: true });
   // Chrome keeps writing to its profile while it shuts down, so remove the folder only after it exits.
   // Its helper processes share its process group and stop with it.
-  t.after(async () => { const exited = new Promise(r => chrome.once('exit', r)); try { process.kill(-chrome.pid); } catch { chrome.kill(); } await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+  t.after(async () => { const exited = new Promise(r => chrome.exitCode !== null ? r() : chrome.once('exit', r)); try { process.kill(-chrome.pid); } catch { chrome.kill(); } await exited; fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
   let page;
-  for (let i = 0; i < 50 && !page; i++) { await new Promise(r => setTimeout(r, 200)); try { page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(p => p.type === 'page'); } catch {} }
+  for (let i = 0; i < 150 && !page; i++) {
+    try {
+      const port = Number(fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
+      page = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(p => p.type === 'page');
+    } catch {}
+    if (!page) await new Promise(r => setTimeout(r, 200));
+  }
+  assert.ok(page, 'Owned Chrome fixture did not expose a page');
   const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
   let id = 0; const waiting = new Map(); ws.onmessage = m => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); };
   const send = (method, params = {}) => new Promise(r => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
