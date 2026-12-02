@@ -159,6 +159,11 @@ class Ask {
       const notDelivered = !e.killed && !e.signal && (['ENOENT','ENOTDIR'].includes(e.code) || typed?.version===1 && typed.kind==='not-delivered');
       const error = new Refusal(notDelivered ? 'ASK_FAILED' : 'ASK_ACCEPTANCE_UNKNOWN', reason);
       error.notDelivered = notDelivered;
+      if(typed?.version===1 && ['accepted','started'].includes(typed.kind)){
+        let meta;try{meta=JSON.parse(fs.readFileSync(metadata,'utf8'));}catch{}
+        const id=meta?.threadId || meta?.sessionId;
+        if(typeof id==='string' && id)error.assignment={agent:target.agent,id};
+      }
       // Agent failures always need repair and the owner's explicit resend.
       // A missing session is not a momentary WhatsApp transport failure.
       error.retryable = false;

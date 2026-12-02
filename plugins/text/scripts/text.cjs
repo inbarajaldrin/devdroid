@@ -87,8 +87,8 @@ async function main(argv = process.argv.slice(2)) {
     }
   }
   // A reply's caller comes from the harness, independently of JSON text or inherited target metadata.
-  // Relays preserve the originating caller instead of substituting the transport process's identity.
-  if(['respond','respond-none'].includes(parsed.payload.cmd) && parsed.callerReceipt && !parsed.relay){
+  // Signed relay-event envelopes preserve their originating caller inside the verified payload.
+  if(['respond','respond-none'].includes(parsed.payload.cmd) && parsed.callerReceipt){
     const {sessionId,threadId,...receipt}=parsed.payload.receipt || {};
     parsed.payload.receipt={...receipt,...parsed.callerReceipt};
   }

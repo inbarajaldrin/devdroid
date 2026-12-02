@@ -13,7 +13,7 @@ async function fixture(t,{distinct=false,agent='claude',mode='answer',linked=fal
     write(path.join(dir,'config.json'),config);
     write(path.join(dir,'rules.json'),{version:1,rules:[{chat,label:'Workshop',target,answerMode:mode,triggers:{every:true}}]});
     options[account]={config,rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),
-      ask:{inspect:async()=>({compactedAt:0}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered'};}},
+      ask:{inspect:async()=>({compactedAt:0}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered',[agent==='claude'?'sessionId':'threadId']:target.id};}},
       wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(c,text,opts)=>{sends.push({account,chat:c,text});return {key:{id:opts.id}};}}};
     engines[account]=new Engine(options[account]);
     const server=net.createServer(c=>{let buffer='';c.on('error',()=>{});c.on('data',async data=>{
@@ -121,7 +121,7 @@ test('a mismatched caller cannot reconcile a failed delivery or confirm its pend
 });
 test('a persistent target uses its recorded transport assignment, never the caller’s proposed id',async t=>{
   const f=await fixture(t,{distinct:true}),{deliveryId}=await f.receive('second'),e=f.engines.second,d=e.state.deliveries[deliveryId];
-  d.target={kind:'home',agent:'claude',host:'box',cwd:'/fixture/workshop',homeKey:'workshop'};
+  delete d.assignment;d.target={kind:'home',agent:'claude',host:'box',cwd:'/fixture/workshop',homeKey:'workshop'};
   d.receipt={status:'delivered',sessionId:f.targets.second.id};e.save();const before=snapshot(f);
   await assert.rejects(f.invoke({cmd:'respond-none',deliveryId,reason:'Not assigned.'},{request:true,caller:f.targets.main}),notYours);
   assert.deepEqual(snapshot(f),before);
@@ -129,7 +129,7 @@ test('a persistent target uses its recorded transport assignment, never the call
 });
 test('an unverified persistent target cannot adopt the reply caller as its assignment',async t=>{
   const f=await fixture(t),{deliveryId}=await f.receive('main'),e=f.engines.main,d=e.state.deliveries[deliveryId];
-  d.target={kind:'home',agent:'claude',host:'box',cwd:'/fixture/workshop',homeKey:'workshop'};d.status='failed';d.receipt={status:'failed'};e.save();
+  delete d.assignment;d.target={kind:'home',agent:'claude',host:'box',cwd:'/fixture/workshop',homeKey:'workshop'};d.status='failed';d.receipt={status:'failed'};e.save();
   const before=snapshot(f);
   await assert.rejects(f.invoke({deliveryId,message:'Assign me from my own receipt.'},{caller:f.targets.main}),notYours);
   assert.deepEqual(snapshot(f),before);
@@ -156,6 +156,7 @@ test(`${agent}: ${retained?'retained legacy':'fresh'} deliveries belong to the c
   f.engines.second.ask.deliver=async()=>({status:'delivered',[field]:b.id});
   for(const cmd of ['respond','respond-none']){
     const {deliveryId}=await f.receive('second');let d=f.engines.second.state.deliveries[deliveryId];
+    assert.deepEqual(d.assignment,b);
     if(retained){delete d.assignment;f.engines.second.save();f.restart('second');d=f.engines.second.state.deliveries[deliveryId];}
     const before=snapshot(f);
     await assert.rejects(f.invoke({cmd,deliveryId,message:'Stale route.',reason:'Stale routing identity.'},{request:true,caller:f.targets.second}),notYours);
@@ -190,4 +191,41 @@ test('engine-signed replies preserve caller identity through the CLI transport a
     const tampered=structuredClone(envelope);tampered.payload.data.receipt.sessionId=f.targets.second.id;
     await assert.rejects(f.engines.main.request({cmd:'relay-event',envelope:tampered}),{code:'UNTRUSTED_RELAY'});
   }
+});
+
+for(const agent of ['claude','codex'])test(`${agent}: signed inbound and retained linked deliveries follow the transport assignment`,async t=>{
+  const f=await fixture(t,{linked:true}),dir=path.join(f.root,'linked-engine'),b={agent,id:'44444444-4444-4444-8444-444444444444'};
+  const a={kind:'live',agent,host:'link',id:f.targets.main.id};
+  const options={config:{host:'link',homeHost:'box',linkedVia:'box',machines:['box','link'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},
+    rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),wa:{},
+    ask:{inspect:async()=>({compactedAt:0}),deliver:async()=>({status:'delivered',[agent==='claude'?'sessionId':'threadId']:b.id})},
+    forward:async(_host,req)=>f.engines.main.request(req)};
+  write(options.rulesFile,{version:1,rules:[{chat:'room@g.us',target:a,answerMode:'answer',triggers:{every:true}}]});
+  let linked=new Engine(options);f.engines.main.forward=async(_host,req)=>linked.request(req);
+  for(const retained of [false,true]){
+    const {deliveryId}=await f.engines.main.relay('link','inbound',{id:'linked-'+retained,chat:'room@g.us',senders:['owner@lid'],text:'hello'});
+    if(retained){delete linked.state.deliveries[deliveryId].assignment;linked.save();linked=new Engine(options);}
+    const before=JSON.stringify(linked.state),cmd='respond-none';
+    await assert.rejects(linked.request({cmd,deliveryId,reason:'The old route cannot close.',receipt:{[agent==='claude'?'sessionId':'threadId']:a.id}}),{code:'NOT_YOUR_DELIVERY'});
+    assert.equal(JSON.stringify(linked.state),before);
+    assert.equal((await linked.request({cmd,deliveryId,reason:'The continuation received this.',receipt:{[agent==='claude'?'sessionId':'threadId']:b.id}})).closed,deliveryId);
+  }
+});
+
+for(const lostAck of [false,true])test(`the real ask adapter records a followed assignment${lostAck?' despite a lost acknowledgement':''}`,async t=>{
+  const {Ask}=require('../engine/lib/ask.cjs'),f=await fixture(t),e=f.engines.second,b={agent:'claude',id:'55555555-5555-4555-8555-555555555555'};
+  e.agentExecute=async()=>({stdout:'[]'});
+  e.ask=new Ask({directory:path.dirname(e.stateFile),script:'/fixture/ask.py',execute:async(_bin,args)=>{
+    if(args.includes('--inspect'))return {stdout:'{"compactedAt":0}'};
+    write(args[args.indexOf('--metadata')+1],{sessionId:b.id,status:'delivered'});
+    write(args[args.indexOf('--outcome')+1],{version:1,kind:'accepted',code:'ENQUEUED'});
+    if(lostAck)throw Object.assign(new Error('fixture acknowledgement lost'),{killed:true});
+    return {stdout:'',stderr:''};
+  }});
+  let deliveryId;
+  if(lostAck){await assert.rejects(f.receive('second'),{code:'ASK_ACCEPTANCE_UNKNOWN'});deliveryId=Object.keys(e.state.deliveries)[0];}
+  else ({deliveryId}=await f.receive('second'));
+  assert.deepEqual(e.state.deliveries[deliveryId].assignment,b);const before=snapshot(f);
+  await assert.rejects(f.invoke({deliveryId,message:'Old routing id.'},{caller:f.targets.second}),notYours);assert.deepEqual(snapshot(f),before);
+  assert.equal((await f.invoke({deliveryId,message:'The transport reached me.'},{caller:b})).ok,true);
 });
