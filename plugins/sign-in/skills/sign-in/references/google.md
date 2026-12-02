@@ -206,23 +206,12 @@ the verification result before resuming Branding. A child hostname cannot prove 
 authorized parent domain; use that parent's hosting/DNS tools after approval. Do not
 remove a verification file still in use. [Google's verification instructions](https://support.google.com/webmasters/answer/9008080).
 
-# What is known about the production website requirement
+# Production website requirement
 
-Homepage/privacy/domain obligations for app verification existed by
-[September 18, 2019](https://developers.googleblog.com/en/get-smart-about-preparing-your-app-for-oauth-verification/).
-Current [Branding help](https://support.google.com/cloud/answer/15549049) requires
-public links for External Production without a scope exemption. That policy and
-the Console's decision to disable Publish are different facts.
-
-Firsthand reports document the disabled Publish tooltip by
-[August 27, 2026](https://discuss.google.dev/t/cannot-publish-due-to-error-message-your-apps-oauth-configuration-is-incomplete-you-must-enter-the-missing-information-to-proceed-please-visit-the-branding-page-to-finish-configuring-your-app-even-though-all-required-fields-are-complete/392229/6).
-[October reports](https://discuss.google.dev/t/google-auth-platform-publish-app-disabled-for-external-testing-personal-use-oauth-app/402925)
-include Calendar readonly and a Desktop client whose button was disabled before
-restricted scopes were declared. These are reports, not an official rollout date.
-The linked sources do not establish an official rollout date for this UI gate. An older production project's blank fields may reflect earlier validation
-or preserved state; that is an inference, not proof of a particular rollout or an
-exemption today. Personal-use verification exceptions do not by themselves prove
-an External project's Publish button should work without URLs.
+External Production apps need public homepage, privacy policy and terms links in
+Branding. If Publish is disabled for missing app information, complete Branding
+with those pages and verify the authorized domain as requested. See
+[Google's Branding requirements](https://support.google.com/cloud/answer/15549049).
 
 # Saved rulings and changes
 

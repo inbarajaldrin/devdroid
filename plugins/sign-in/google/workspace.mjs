@@ -375,9 +375,8 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
   const d={root:HOME,guard:privateHolder,install:installGws,execute:run,login,verify,launch,oc:ocPrivate,navigate,check,ask,...deps};await d.guard(a.machine);
   insist(audienceConfirmed(a.google,load(file).rulings),'GOOGLE_PROJECT_CONFIRMATION','Confirm the current audience before consent');
   insist(!['admin','unknown'].includes(load(file).rulings[`blocked.${name}`]?.value),'GOOGLE_BLOCK_REVIEW_REQUIRED','Review the saved blocked/unresolved outcome with the person; never retry or bypass it');
-  insist(scope!=='https://www.googleapis.com/auth/cloud-platform','GOOGLE_SCOPE_TOO_BROAD','Cloud platform control is not a service-scoped Google connection');
   const scopeService=scope==='https://mail.google.com/'?'gmail':scope.split('/auth/')[1]?.split(/[./]/)[0],apiService=api==='calendar-json.googleapis.com'?'calendar':api.split('.')[0];
-  const warnings=[];if(scopeService!==apiService)warnings.push('a different API from the requested service');if(!scope.endsWith('.readonly'))warnings.push(scope==='https://mail.google.com/'?'all mail and write/delete access':'a scope not named readonly: review its permissions; it may allow writes or broad data access');
+  const warnings=[];if(scope==='https://www.googleapis.com/auth/cloud-platform')warnings.push('viewing and managing data across Google Cloud services within your account permissions');else if(scopeService!==apiService)warnings.push('a different API from the requested service');if(!scope.endsWith('.readonly'))warnings.push(scope==='https://mail.google.com/'?'all mail and write/delete access':'a scope not named readonly: review its permissions; it may allow writes or broad data access');
   const warning=warnings.length?`WARNING: This scope permits ${warnings.join('; ')}. `:'';
   const scopeRuling=load(file).rulings[`scope.${name}.${service}`];
   insist(!scopeDenied(scopeRuling,[scope]),'GOOGLE_SCOPE_REVOKED','This scope was removed by the person; change that saved ruling before requesting it again');
