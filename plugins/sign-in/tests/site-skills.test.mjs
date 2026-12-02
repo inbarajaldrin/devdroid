@@ -12,6 +12,7 @@ import {drive} from '../lib/sign-in.mjs';
 import {discover,packageRoot,runAdapter,commandFor} from '../lib/adapters.mjs';
 import {offerSiteSkill,skillRuling} from '../lib/site-skills.mjs';
 import {main,parse} from '../scripts/sign-in.mjs';
+import {opencliDependency} from './opencli-dependency.mjs';
 
 const command={site:'portal',name:'search',description:'Search documents',access:'read',domain:'portal.example.invalid',browser:true,args:[{name:'query',positional:true,required:true},{name:'limit',type:'int',default:10}]};
 const registry=()=>new Map([['portal/search',command]]);
@@ -113,10 +114,8 @@ test('a ruling changed during approval preserves the newer answer and writes not
   assert.equal(load(f.file).rulings[skillRuling('portal')].value,'no');assert.equal(fs.existsSync(path.join(f.home,'.claude/skills/portal')),false);
 });
 
-const realPackage=path.join(os.userInfo().homedir,'.devdroid/browser/opencli/node_modules/@jackwener/opencli');
-test('effective user and plugin overrides supply the skill and successful run task sessions supply offers',{skip:!fs.existsSync(realPackage)&&'Install pinned OpenCLI to exercise the effective registry'},async t=>{
-  fs.mkdirSync(path.dirname(packageRoot()),{recursive:true});if(!fs.existsSync(packageRoot()))fs.symlinkSync(realPackage,packageRoot());
-  const commander=path.resolve(packageRoot(),'../../commander');if(!fs.existsSync(commander))fs.symlinkSync(path.resolve(realPackage,'../../commander'),commander);
+test('effective user and plugin overrides supply the skill and successful run task sessions supply offers',async t=>{
+  opencliDependency();
   const f=fixture(t),builtin=path.join(f.dir,'built-in/clis'),user=path.join(os.homedir(),'.opencli/clis'),plugin=path.join(f.dir,'plugins');
   fs.mkdirSync(builtin,{recursive:true});const userDir=path.join(user,'site-skill-fixture');fs.mkdirSync(userDir,{recursive:true});t.after(()=>fs.rmSync(userDir,{recursive:true,force:true}));
   const register=cmd=>`cli(${JSON.stringify(cmd)});`;

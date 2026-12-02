@@ -10,6 +10,7 @@ import {ROOT,HOME} from '../lib/core.mjs';
 import {adapterArgs,commandFor,installAdapters,discover,packageRoot,shipped} from '../lib/adapters.mjs';
 import {adapterFor} from '../lib/whoami.mjs';
 import {protectedPage,onOrigin,requestAllowed,grantedAt,withAdapterBrowser} from '../browser/adapter-runner.mjs';
+import {opencliDependency} from './opencli-dependency.mjs';
 
 const command={site:'sample',name:'search',access:'read',domain:'portal.example.invalid',browser:true,args:[]};
 test('the effective command decides origin, availability and browser requirements',()=>{
@@ -49,10 +50,8 @@ test('setup verifies shipped hashes and preserves a user edit without an approva
   assert.throws(()=>installAdapters({root,user:path.join(root,'clis2')}),{code:'ADAPTER_HASH'});
 });
 
-const realPackage=path.join(os.userInfo().homedir,'.devdroid/browser/opencli/node_modules/@jackwener/opencli');
-test('OpenCLI discovery really applies user overrides then plugin overrides', {skip:!fs.existsSync(realPackage)&&'Install the pinned OpenCLI dependency to exercise discovery'},async t=>{
-  fs.mkdirSync(path.dirname(packageRoot()),{recursive:true});
-  if(!fs.existsSync(packageRoot()))fs.symlinkSync(realPackage,packageRoot());
+test('OpenCLI discovery really applies user overrides then plugin overrides',async t=>{
+  opencliDependency();
   const base=temp(t),builtin=path.join(base,'built-in/clis'),user=path.join(os.homedir(),'.opencli/clis'),plugins=path.join(base,'plugins');
   fs.mkdirSync(builtin,{recursive:true});fs.mkdirSync(path.join(user,'override-test'),{recursive:true});fs.mkdirSync(path.join(plugins,'override-test'),{recursive:true});
   t.after(()=>fs.rmSync(path.join(user,'override-test'),{recursive:true,force:true}));

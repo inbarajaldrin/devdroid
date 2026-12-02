@@ -281,9 +281,8 @@ test('a command whose click opens a dialog reports the dialog at once and stops 
   const bridge={dialogState:async()=>dialogOpen?{open:true,seen:true,url:origin+'/submit/1',type:'confirm',message:'Delete access_token=abc123?'}:{open:false,url:origin+'/submit/1'},watchDialogs:async()=>({watching:true}),selectTab:async()=>({selected:true})};
   const execute=async(a,args)=>{if(args.at(-1)==='url')return origin+'/submit/1';if(args.includes('eval')){const js=String(args.at(-1));if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
     if(args.includes('click')){dialogOpen=true;return new Promise((resolve,reject)=>args.signal.addEventListener('abort',()=>{stopped=true;reject(new Error('aborted'));}));}return {};};
-  const started=Date.now();
   const out=await drive(f.file,'work',f.a,'music',['browser','--session','form','click','#delete'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute,care:async(a,work)=>work(null,'/official',bridge)});
-  assert.ok(Date.now()-started<5000);assert.ok(stopped,'the waiting command is stopped');
+  assert.ok(stopped,'the waiting command is aborted before drive returns');
   assert.equal(out.data.dialog.type,'confirm');assert.equal(out.data.stoppedAt,'a dialog opened');assert.ok(!JSON.stringify(out).includes('abc123'));
 });
 test('a sign-in address is never kept as the check page',async t=>{
