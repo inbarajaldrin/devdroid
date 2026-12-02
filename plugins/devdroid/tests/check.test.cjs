@@ -1,12 +1,12 @@
 require('../../../test-support/home.cjs');
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const os=require('node:os');
 const repo='example/market';
-const release=(version,extra={})=>({tag_name:'v'+version,body:'Notes for '+version,draft:false,prerelease:version.includes('-'),...extra});
+const release=(version,extra={})=>({tag_name:'v'+version,body:'Notes for '+version,draft:false,prerelease:version.split('+')[0].includes('-'),...extra});
 function fixture(t){const root=fs.mkdtempSync(path.join(os.tmpdir(),'devdroid-check-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));return root;}
 test('version check: newer, same and older versions; cache suppresses repeat requests',async t=>{
   const {checkUpdate}=await import('../scripts/check.mjs');
-  for(const latest of ['1.1.0','1.0.0','0.9.0']){const cache=fixture(t);let calls=0;const options={installed:'1.0.0',repo,cache,now:1000,settings:{channel:'stable'},fetcher:async(url,options)=>{calls++;assert.equal(url,'https://api.github.com/repos/example/market/releases/latest');assert.ok(options.signal);assert.equal(options.headers.Authorization,undefined);return {ok:true,json:async()=>release(latest)};}};
-    const result=await checkUpdate(options);assert.equal(result.update_available,latest==='1.1.0');assert.equal(result.latest,latest);await checkUpdate(options);assert.equal(calls,1);
+  for(const latest of ['1.1.0','1.0.0','0.9.0','1.1.0+build-one','1.0.0+build-one']){const cache=fixture(t);let calls=0;const options={installed:'1.0.0',repo,cache,now:1000,settings:{channel:'stable'},fetcher:async(url,options)=>{calls++;assert.equal(url,'https://api.github.com/repos/example/market/releases/latest');assert.ok(options.signal);assert.equal(options.headers.Authorization,undefined);return {ok:true,json:async()=>release(latest)};}};
+    const result=await checkUpdate(options);assert.equal(result.update_available,latest.startsWith('1.1.0'));assert.equal(result.latest,latest);await checkUpdate(options);assert.equal(calls,1);
   }
 });
 test('version check: error and offline are silent, cached, and never reuse an old notice',async t=>{
@@ -33,4 +33,20 @@ test('branch/tag channel reads manifest and changelog at the selected ref and is
   assert.equal(result.latest,'1.1.0-test.1');assert.match(urls[0],/ref=release%2Ftest/);assert.equal(urls.length,2);
   let called=0;await checkUpdate({installed:'1.0.0',repo,cache,settings:{channel:'stable'},fetcher:async()=>{called++;return {ok:true,json:async()=>release('1.0.0')};}});assert.equal(called,1);
 });
-test('semver precedence handles prerelease ordering, stable versions and build metadata',async()=>{const {compare}=await import('../scripts/common.mjs');assert.equal(compare('1.0.0+one','1.0.0+two'),0);assert.ok(compare('1.0.0','1.0.0-test.10')>0);assert.ok(compare('1.0.0-test.10','1.0.0-test.2')>0);assert.throws(()=>compare('broken','1.0.0'));});
+test('source override uses a private repository and token in a header only, never cache',async t=>{
+  const {checkUpdate}=await import('../scripts/check.mjs'),{settings}=await import('../scripts/common.mjs');const cache=fixture(t),token='secret-fixture-token';
+  const env={...process.env,GH_TOKEN:token,DEVDROID_UPDATE_SOURCE:'example/private-trial',DEVDROID_UPDATE_CHANNEL:'prerelease'};
+  assert.equal(settings(env).source,'example/private-trial');assert.equal(settings(env).channel,'prerelease');
+  const result=await checkUpdate({installed:'1.0.0',repo,cache,env,settings:settings(env),fetcher:async(url,options)=>{assert.match(url,/repos\/example\/private-trial\/releases/);assert.equal(options.headers.Authorization,'Bearer '+token);assert.ok(!url.includes(token));return {ok:true,json:async()=>[release('1.0.1-test.1')]};}});
+  assert.equal(result.latest,'1.0.1-test.1');assert.ok(!JSON.stringify(result).includes(token));assert.ok(!fs.readFileSync(path.join(cache,'update.json'),'utf8').includes(token));
+});
+test('private repository uses gh login when available; missing authentication is silent',async t=>{
+  const {checkUpdate}=await import('../scripts/check.mjs');
+  for(const authenticated of [true,false]){
+    const root=fixture(t),bin=path.join(root,'bin');fs.mkdirSync(bin);const calls=path.join(root,'argv.json');
+    fs.writeFileSync(path.join(bin,'gh'),`#!${process.execPath}\nconst fs=require('node:fs');fs.writeFileSync(${JSON.stringify(calls)},JSON.stringify(process.argv.slice(2)));${authenticated?`console.log(JSON.stringify([${JSON.stringify(release('1.0.1-test.1'))}]))`:'console.error("not logged in");process.exit(1)'};\n`,{mode:0o700});
+    const env={...process.env,PATH:bin};delete env.GH_TOKEN;delete env.GITHUB_TOKEN;
+    const result=await checkUpdate({installed:'1.0.0',cache:path.join(root,'cache'),env,settings:{source:'example/private-trial',channel:'prerelease'},fetcher:async()=>({ok:false,status:404})});
+    assert.equal(result?.latest||null,authenticated?'1.0.1-test.1':null);assert.ok(JSON.parse(fs.readFileSync(calls)).includes('repos/example/private-trial/releases?per_page=100'));
+  }
+});

@@ -6,7 +6,7 @@ import { ROOT, HOME, insist, Refusal, run, json, read, privateDir, writeNew, loc
 import { load,validate } from './accounts.mjs';
 import {installAdapters} from './adapters.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
-import { daemonStatus, sharedUsers } from './daemon.mjs';
+import { daemonStatus, sharedUsers, compatible } from './daemon.mjs';
 import { patchExtension, readsPatched } from '../browser/extension-reads.mjs';
 import { focusRule, focusRuleQuestion, focusGuard, focusGuardQuestion, kdePlasma, gnome } from '../browser/desktop.mjs';
 // On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus, and on GNOME the
@@ -210,6 +210,30 @@ async function closeLogins(accountsFile, root) {
     for (let i = 0; i < 60 && await profilePid(a.bridge.profileDir); i++) await new Promise(r => setTimeout(r, 250));
     insist(!await profilePid(a.bridge.profileDir), 'BRIDGE_RUNNING', `The ${name} login browser is busy; finish its work and run setup again`);
   }
+}
+// Used by an explicit runtime update: busy or unowned browsers retain their leases.
+// Only this installation's stock daemon may be stopped; login profiles stay in place.
+export async function controlRuntime(action,accountsFile,dependencies={}) {
+  const d={root:HOME,execute:run,status:daemonStatus,closeLogins,compatible,...dependencies};
+  insist(fs.existsSync(path.join(d.root,'install.json')),'NOT_INSTALLED','Browser runtime is not installed; nothing was started');
+  if(action==='runtime-start'){
+    const daemon=await d.compatible({start:true,execute:d.execute,status:d.status});
+    return {ready:true,daemonVersion:daemon.daemonVersion};
+  }
+  insist(action==='runtime-stop','USAGE','Use runtime-start or runtime-stop');
+  await d.closeLogins(accountsFile,d.root);
+  const current=await d.status();
+  if(!current)return {stopped:true};
+  insist(Number.isSafeInteger(current.pid)&&current.pid>1,'DAEMON_NOT_OWNED','Daemon has no verifiable process id; no process was stopped');
+  const command=(await d.execute('ps',['-ww','-o','command=','-p',String(current.pid)])).stdout.trim();
+  insist(command.includes(ownDaemon(d.root)),'DAEMON_NOT_OWNED','Another OpenCLI owns the daemon. Stop its work and daemon before updating sign-in.');
+  await d.execute('kill',['-TERM',String(current.pid)]);
+  const end=Date.now()+10000;
+  while(await d.status()){
+    insist(Date.now()<end,'DAEMON_RUNNING','The browser daemon did not stop; inspect its process before retrying');
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  return {stopped:true};
 }
 async function movePins(d, receiptFile, accountsFile) {
   const recorded = currentReceipt(read(receiptFile));

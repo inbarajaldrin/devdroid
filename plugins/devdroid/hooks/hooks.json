@@ -4,7 +4,7 @@
       "hooks": [{
         "type": "command",
         "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/session-start.mjs\"",
-        "timeout": 2,
+        "timeout": 30,
         "async": true
       }]
     }]

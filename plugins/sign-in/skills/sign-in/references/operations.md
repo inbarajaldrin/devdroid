@@ -63,6 +63,11 @@ files and says whether the shell has loaded it. Doctor checks
 integrity before executing installed binaries, then reports daemon and bridge
 status. It does not repair or restart them.
 
+`/devdroid:update` upgrades an installed browser runtime with a backup and health
+check. Its `runtime-stop` step closes idle owned login browsers and this install's
+daemon; busy or unowned processes refuse the update. `runtime-start` starts the
+installed daemon without opening logins. Login browsers open on their next use.
+
 # Create and open a login
 
 Add the site's HTTPS origin with no path, query, fragment or credentials.

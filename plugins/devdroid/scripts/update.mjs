@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {ROOT,read,write,version,compare,locations,settings,installedVersion,marketplaceSource,githubRepo,latestRelease,contents,notesBetween,redact} from './common.mjs';
+
+const execute=promisify(execFile);
+const hasCommand=(name,env)=>(env.PATH||'').split(path.delimiter).some(dir=>{try{fs.accessSync(path.join(dir,name),fs.constants.X_OK);return true;}catch{return false;}});
+async function run(bin,args,{env=process.env,cwd,timeout=120000,json=false}={}) {
+  let result;
+  try{result=await execute(bin,args,{env,cwd,encoding:'utf8',timeout,maxBuffer:8*1024*1024});}
+  catch(error){
+    let report;for(const stream of [error.stdout,error.stderr])try{report=JSON.parse(stream);break;}catch{/* the CLI may return plain diagnostics */}
+    throw Object.assign(Error(redact(`${bin} ${args.join(' ')} failed: ${(error.stderr||error.stdout||error.message).trim()}`,env)),{report});
+  }
+  if(!json)return result.stdout;
+  let data;
+  try{data=JSON.parse(result.stdout);}catch{throw Error(`${bin} returned invalid JSON. Update ${bin} and retry.`);}
+  if(data.ok===false||data.data?.healthy===false)throw Object.assign(Error(redact(JSON.stringify(data),env)),{report:data});
+  return JSON.parse(redact(JSON.stringify(data),env));
+}
+const manifestVersion=(root,host)=>version(read(path.join(root,`.${host}-plugin/plugin.json`)).version);
+function claudePlugins(rows){
+  if(!Array.isArray(rows))throw Error('Unrecognized claude plugin list JSON; update Claude Code.');
+  return rows.filter(p=>p.id?.endsWith('@devdroid')).map(p=>{
+    if(!['user','project','local','managed'].includes(p.scope)||!path.isAbsolute(p.readFromFolder||p.installPath||''))throw Error('Unrecognized devdroid installation: '+p.id);
+    return {name:p.id.split('@')[0],id:p.id,scope:p.scope,path:p.readFromFolder||p.installPath,version:p.version,...(p.projectPath?{projectPath:p.projectPath}:{})};
+  });
+}
+function codexPlugins(rows,env){
+  if(!Array.isArray(rows.installed))throw Error('Unrecognized codex plugin list JSON; update Codex.');
+  return rows.installed.filter(p=>p.marketplaceName==='devdroid').map(p=>{
+    const root=path.join(locations(env).codex,'plugins/cache/devdroid',p.name,p.version||'local');
+    return {name:p.name,id:p.pluginId,path:root,version:read(path.join(root,'.codex-plugin/plugin.json')).version||p.version||'unnumbered',enabled:p.enabled};
+  });
+}
+async function discover(env){
+  const providers=[];
+  if(hasCommand('claude',env)){
+    const plugins=claudePlugins(await run('claude',['plugin','list','--json'],{env,json:true}));
+    if(plugins.length){const known=read(path.join(locations(env).claude,'plugins/known_marketplaces.json')).devdroid;providers.push({host:'claude',plugins,repo:githubRepo(known?.source),root:known.installLocation});}
+  }
+  if(hasCommand('codex',env)){
+    const plugins=codexPlugins(await run('codex',['plugin','list','--json'],{env,json:true}),env);
+    if(plugins.length){const data=await run('codex',['plugin','marketplace','list','--json'],{env,json:true}),market=data.marketplaces?.find(m=>m.name==='devdroid');providers.push({host:'codex',plugins,repo:githubRepo(market?.marketplaceSource),root:market?.root});}
+  }
+  if(!providers.length)throw Error('No installed devdroid plugins found with an available Claude Code or Codex CLI.');
+  return providers;
+}
+export async function planUpdate({env=process.env,fetcher=fetch}={}){
+  const config=settings(env),providers=await discover(env),repo=config.source||providers[0].repo;
+  if(!config.source&&providers.some(p=>p.repo!==repo))throw Error('Claude Code and Codex use different devdroid sources. Choose DEVDROID_UPDATE_SOURCE explicitly.');
+  const installed=installedVersion(),release=await latestRelease({repo,settings:config,fetcher,env});
+  if(!release)throw Error('No eligible devdroid release found for this channel.');
+  const changelog=release.changelog?release.notes:await contents(repo,'CHANGELOG.md',release.ref,fetcher,env);
+  const notes=notesBetween(changelog,installed,release.latest);
+  if(compare(release.latest,installed)>0&&!notes)throw Error('CHANGELOG.md has no release notes between the installed and selected versions.');
+  return {format:1,installed,latest:release.latest,repo,ref:release.ref,channel:config.channel,notes:redact(notes||'Already on this version; verify plugins and runtimes.',env),providers,createdAt:Date.now()};
+}
+function runtimes(env){
+  const dirs=locations(env),result=[];
+  if(fs.existsSync(path.join(dirs.browser,'install.json')))result.push({kind:'sign-in',root:dirs.browser,files:['runtime','opencli','opencli-extension','install.json']});
+  const accounts=[['main',dirs.text]];
+  const secondary=path.join(dirs.text,'accounts');
+  if(fs.existsSync(secondary))for(const entry of fs.readdirSync(secondary,{withFileTypes:true}))if(entry.isDirectory())accounts.push([entry.name,path.join(secondary,entry.name)]);
+  for(const [account,root]of accounts)if(fs.existsSync(path.join(root,'runtime'))){
+    if(!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(account)||!fs.existsSync(path.join(root,'config.json'))||!fs.existsSync(path.join(root,'rules.json')))throw Error('Incomplete text account '+account+'; run its setup doctor and repair before updating.');
+    result.push({kind:'text',account,root,base:dirs.text,files:['runtime','config.json','source-manifest.json','service']});
+  }
+  return result;
+}
+function backupRuntime(runtime,folder,env,platform){
+  const entries=runtime.files.map(name=>({from:path.join(runtime.root,name),to:path.join(folder,name)}));
+  if(runtime.kind==='text'){
+    const suffix=runtime.account==='main'?'':runtime.account;
+    const registered=platform==='darwin'?path.join(locations(env).home,'Library/LaunchAgents',`com.devdroid.text${suffix?'.'+suffix:''}.plist`):path.join(env.XDG_CONFIG_HOME||path.join(locations(env).home,'.config'),'systemd/user',`devdroid-text${suffix?'-'+suffix:''}.service`);
+    entries.push({from:registered,to:path.join(folder,'registered-service')});
+  }
+  fs.mkdirSync(folder,{recursive:true,mode:0o700});
+  for(const entry of entries){entry.present=fs.existsSync(entry.from);if(entry.present)fs.cpSync(entry.from,entry.to,{recursive:true,preserveTimestamps:true});}
+  return {...runtime,entries,folder};
+}
+function restoreRuntime(backup){
+  for(const entry of backup.entries){fs.rmSync(entry.from,{recursive:true,force:true});if(entry.present)fs.cpSync(entry.to,entry.from,{recursive:true,preserveTimestamps:true});}
+}
+async function textService(runtime,action,{env,platform}){
+  const suffix=runtime.account==='main'?'':runtime.account;
+  if(platform==='darwin'){
+    const target=`gui/${process.getuid()}/com.devdroid.text${suffix?'.'+suffix:''}`;
+    if(action==='stop'&&!/state = running/.test(await run('launchctl',['print',target],{env,timeout:5000})))return;
+    await run('launchctl',action==='stop'?['kill','SIGTERM',target]:['kickstart','-k',target],{env,timeout:20000});
+    if(action==='stop'){
+      const deadline=Date.now()+20000;
+      while(/state = running/.test(await run('launchctl',['print',target],{env,timeout:5000}))){
+        if(Date.now()>=deadline)throw Error('text '+runtime.account+' did not stop; inspect its service before updating');
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+    }
+  }
+  else if(platform==='linux')await run('systemctl',['--user',action==='stop'?'stop':'restart',`devdroid-text${suffix?'-'+suffix:''}.service`],{env,timeout:20000});
+  else throw Error('Runtime updates support macOS and Linux.');
+}
+const sourceFor=(providers,name)=>providers.flatMap(p=>p.plugins).find(p=>p.name===name)?.path;
+function keepCodexDisabled(plugin,env){
+  if(plugin.enabled!==false)return;
+  const file=path.join(locations(env).codex,'config.toml'),text=fs.readFileSync(file,'utf8');
+  const headers=[...text.matchAll(/^\s*\[([^\]\n]+)\][^\n]*(?:\n|$)/gm)];
+  const target=headers.findIndex(m=>['plugins.'+JSON.stringify(plugin.id),"plugins.'"+plugin.id+"'"].includes(m[1].trim()));
+  if(target<0)throw Error('Codex did not write a plugin settings table for '+plugin.id+'; its previous config was restored.');
+  const begin=headers[target].index+headers[target][0].length,end=headers[target+1]?.index??text.length;
+  const section=text.slice(begin,end);
+  if(!/^[ \t]*enabled[ \t]*=[ \t]*(true|false)[ \t]*(?:#.*)?$/m.test(section))throw Error('Cannot preserve the disabled setting for '+plugin.id+'; its previous config was restored. Use a [plugins.'+JSON.stringify(plugin.id)+'] table with enabled = false, then retry.');
+  const changed=text.slice(0,begin)+section.replace(/^([ \t]*enabled[ \t]*=[ \t]*)true([ \t]*(?:#.*)?)$/m,'$1false$2')+text.slice(end);
+  const temporary=file+'.devdroid-'+process.pid;
+  try{fs.writeFileSync(temporary,changed,{mode:0o600,flag:'wx'});fs.renameSync(temporary,file);}finally{fs.rmSync(temporary,{force:true});}
+}
+async function runtimeCommand(runtime,command,providers,env){
+  const root=sourceFor(providers,runtime.kind);
+  if(!root)throw Error(`Installed ${runtime.kind} runtime has no installed plugin; install that plugin before updating.`);
+  if(runtime.kind==='text'){
+    const args=[path.join(root,'scripts/setup.cjs'),command,'--directory',runtime.base,'--account',runtime.account];
+    if(command==='install')args.push('--upgrade','--config',path.join(runtime.root,'config.json'),'--rules',path.join(runtime.root,'rules.json'));
+    return run('node',args,{env,json:true,timeout:command==='install'?600000:30000});
+  }
+  return run('node',[path.join(root,'scripts/sign-in.mjs'),command],{env,json:true,timeout:command==='setup'?600000:30000});
+}
+async function stop(runtime,providers,options){if(runtime.kind==='text')await textService(runtime,'stop',options);else await runtimeCommand(runtime,'runtime-stop',providers,options.env);}
+async function start(runtime,providers,options){if(runtime.kind==='text')await textService(runtime,'start',options);else await runtimeCommand(runtime,'runtime-start',providers,options.env);}
+async function health(runtime,providers,env){
+  const deadline=Date.now()+20000;
+  while(true)try{return await runtimeCommand(runtime,'doctor',providers,env);}catch(error){
+    if(runtime.kind!=='text'||error.report?.checks?.runtime!==true||error.report?.checks?.service!==false||Date.now()>=deadline)throw error;
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+}
+function recovery(plan){
+  const ref='v'+plan.installed;
+  return `To return plugins to v${plan.installed}, use the previous repository and tag for each host: `+plan.providers.map(p=>p.host==='claude'?`claude plugin marketplace add ${p.repo}#${ref}; claude plugin marketplace update devdroid; `+p.plugins.map(x=>`claude plugin update ${x.id} --scope ${x.scope}${x.projectPath?' (from '+x.projectPath+')':''}`).join('; '):`codex plugin marketplace add ${p.repo} --ref ${ref}; codex plugin marketplace upgrade devdroid; `+p.plugins.map(x=>'codex plugin add '+x.id).join('; ')).join(' | ')+'. Keep the runtime backup until verified.';
+}
+export async function applyUpdate(plan,{env=process.env,confirmed=false,platform=process.platform}={}){
+  if(!confirmed)throw Error('Review the release notes and confirm before applying (apply --plan FILE --yes).');
+  if(plan.format!==1||!Array.isArray(plan.providers)||!plan.providers.length||!/^[\w.-]+\/[\w.-]+$/.test(plan.repo)||typeof plan.ref!=='string'||plan.ref.startsWith('-')||/[\r\n\0]/.test(plan.ref))throw Error('Invalid update plan.');
+  version(plan.installed);version(plan.latest);
+  if(compare(plan.latest,plan.installed)<0)throw Error('The selected version is older. Choose the previous tag explicitly using the recovery commands.');
+  if(Date.now()-plan.createdAt>3600000)throw Error('Update plan is over an hour old. Run plan again and review its release notes.');
+  const dirs=locations(env);fs.mkdirSync(dirs.cache,{recursive:true,mode:0o700});
+  const lock=path.join(dirs.cache,'update.lock');
+  try{fs.mkdirSync(lock);}catch{throw Error('Another devdroid update is running. If interrupted, inspect '+lock+' and backups before removing the lock.');}
+  const options={env,platform},backups=[],stopped=[],completed=[],doctors=[],skipped=[];
+  let backup,providers;
+  const reload='Claude Code: run /reload-plugins. Codex: restart the session and review changed hooks in /hooks.';
+  try{
+    providers=await discover(env);
+    const identity=ps=>JSON.stringify(ps.map(p=>({host:p.host,plugins:p.plugins.map(x=>({id:x.id,scope:x.scope,path:x.path,version:x.version,projectPath:x.projectPath,enabled:x.enabled})),repo:p.repo})));
+    if(identity(providers)!==identity(plan.providers))throw Error('Installed plugins changed since the preview. Run plan again.');
+    const installedRuntimes=runtimes(env);
+    for(const runtime of installedRuntimes)if(!sourceFor(providers,runtime.kind))throw Error('No installed '+runtime.kind+' plugin for its existing runtime.');
+    for(const kind of ['sign-in','text'])if(!installedRuntimes.some(r=>r.kind===kind))skipped.push(kind+' runtime not installed');
+    // Pin the reviewed ref so a newer commit cannot silently replace the approved release.
+    for(const provider of providers){
+      const host=provider.host;
+      if(host==='claude'){
+        await run(host,['plugin','marketplace','add',`${plan.repo}#${plan.ref}`],{env});
+        await run(host,['plugin','marketplace','update','devdroid'],{env});
+      }else{
+        await run(host,['plugin','marketplace','add',plan.repo,'--ref',plan.ref],{env});
+        await run(host,['plugin','marketplace','upgrade','devdroid'],{env});
+      }
+      for(const plugin of provider.plugins){
+        if(host==='claude')await run(host,['plugin','update',plugin.id,'--scope',plugin.scope],{env,cwd:plugin.projectPath});
+        else {
+          const configFile=path.join(dirs.codex,'config.toml'),before=fs.existsSync(configFile)?fs.readFileSync(configFile):null;
+          let added;
+          try{added=await run(host,['plugin','add',plugin.id,'--json'],{env,json:true});}
+          finally{if(plugin.enabled===false)try{keepCodexDisabled(plugin,env);}catch(error){if(before)fs.writeFileSync(configFile,before,{mode:0o600});else fs.rmSync(configFile,{force:true});throw error;}}
+          if(!path.isAbsolute(added.installed_path||''))throw Error('Codex returned no installed_path');plugin.path=added.installed_path;
+        }
+        completed.push(host+':'+plugin.id);
+      }
+    }
+    // Re-read Claude's paths after updates; the versioned cache path changes at a release.
+    const claude=providers.find(p=>p.host==='claude');
+    if(claude)claude.plugins=claudePlugins(await run('claude',['plugin','list','--json'],{env,json:true}));
+    for(const provider of providers)for(const plugin of provider.plugins)if(manifestVersion(plugin.path,provider.host)!==plan.latest)throw Error(`${provider.host} ${plugin.id} did not install v${plan.latest}; runtimes were not changed.`);
+    backup=path.join(dirs.cache,'backups',new Date().toISOString().replaceAll(':','-')+'-'+process.pid);
+    // Stop every affected runtime before copying source or changing installed code.
+    for(const runtime of installedRuntimes){await stop(runtime,providers,options);stopped.push(runtime);}
+    for(const runtime of installedRuntimes)backups.push(backupRuntime(runtime,path.join(backup,runtime.kind+(runtime.account?'-'+runtime.account:'')),env,platform));
+    if(backups.length)write(path.join(backup,'receipt.json'),{installed:plan.installed,latest:plan.latest,backups});
+    for(const runtime of installedRuntimes){
+      await runtimeCommand(runtime,runtime.kind==='text'?'install':'setup',providers,env);
+      await start(runtime,providers,options);doctors.push({plugin:runtime.kind,account:runtime.account,result:await health(runtime,providers,env)});
+    }
+    const career=sourceFor(providers,'career');
+    if(career)doctors.push({plugin:'career',result:await run('python3',[path.join(career,'tools/doctor.py')],{env,json:true,timeout:120000})});
+    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped});
+    fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
+    return {ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload};
+  }catch(error){
+    const rollbackErrors=[];
+    for(const saved of [...backups].reverse()){
+      try{await stop(saved,providers,options);restoreRuntime(saved);}catch(e){rollbackErrors.push(saved.kind+': '+e.message);}
+    }
+    for(const runtime of stopped){
+      try{await start(runtime,providers,options);const previous=providers.map(p=>({...p,plugins:p.plugins.map(x=>({...x,path:x.name===runtime.kind?path.join(runtime.root,'runtime'):x.path}))}));await health(runtime,previous,env);}
+      catch(e){rollbackErrors.push(runtime.kind+(runtime.account?' '+runtime.account:'')+': '+e.message);}
+    }
+    const result={ok:false,error:redact(error.message,env),rolledBack:backups.length>0&&rollbackErrors.length===0,rollbackErrors:rollbackErrors.map(e=>redact(e,env)),backup,completed,doctors,skipped,recovery:recovery(plan),reload};
+    write(path.join(dirs.cache,'last-update.json'),result);return result;
+  }finally{fs.rmdirSync(lock);}
+}
+
+async function main(){
+  const [command,...args]=process.argv.slice(2);
+  if(command==='plan'&&args.length===0){const plan=await planUpdate();const file=path.join(locations().cache,'update-plan.json');write(file,plan);console.log(JSON.stringify({...plan,planFile:file},null,2));return;}
+  if(command==='apply'&&args.length===3&&args[0]==='--plan'&&args[2]==='--yes'){
+    const result=await applyUpdate(read(args[1]),{confirmed:true});console.log(JSON.stringify(result,null,2));if(!result.ok)process.exitCode=1;return;
+  }
+  throw Error('Usage: node scripts/update.mjs plan | apply --plan FILE --yes');
+}
+if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1]))main().catch(error=>{console.error(redact(error.message));process.exitCode=1;});

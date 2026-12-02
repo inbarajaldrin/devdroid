@@ -35,15 +35,17 @@ export function write(file,data) {
 }
 export function locations(env=process.env) {
   const home=env.HOME||os.homedir();
-  return {home,cache:path.join(env.XDG_CACHE_HOME||path.join(home,'.cache'),'devdroid'),settings:path.join(home,'.config/devdroid/settings.json'),claude:env.CLAUDE_CONFIG_DIR||path.join(home,'.claude'),codex:env.CODEX_HOME||path.join(home,'.codex'),text:env.TEXT_HOME||path.join(home,'.devdroid/text'),browser:env.SIGN_IN_HOME||path.join(home,'.devdroid/browser'),career:env.CAREER_HOME||path.join(home,'.devdroid/career')};
+  return {home,cache:path.join(env.XDG_CACHE_HOME||path.join(home,'.cache'),'devdroid'),settings:path.join(env.XDG_CONFIG_HOME||path.join(home,'.config'),'devdroid/settings.json'),claude:env.CLAUDE_CONFIG_DIR||path.join(home,'.claude'),codex:env.CODEX_HOME||path.join(home,'.codex'),text:env.TEXT_HOME||path.join(home,'.devdroid/text'),browser:env.SIGN_IN_HOME||path.join(home,'.devdroid/browser'),career:env.CAREER_HOME||path.join(home,'.devdroid/career')};
 }
 export function settings(env=process.env) {
   const saved=read(locations(env).settings,{});
   const result={checkUpdates:true,channel:'stable',...saved};
   if(env.DEVDROID_UPDATE_CHANNEL)result.channel=env.DEVDROID_UPDATE_CHANNEL;
   if(env.DEVDROID_UPDATE_REF)result.ref=env.DEVDROID_UPDATE_REF;
+  if(env.DEVDROID_UPDATE_SOURCE)result.source=env.DEVDROID_UPDATE_SOURCE;
   if(!['stable','prerelease'].includes(result.channel))throw Error('DEVDROID_UPDATE_CHANNEL must be stable or prerelease');
   if(result.ref&&(typeof result.ref!=='string'||/[\r\n\0]/.test(result.ref)||result.ref.startsWith('-')))throw Error('Invalid devdroid update ref');
+  if(result.source&&!/^[\w.-]+\/[\w.-]+$/.test(result.source))throw Error('DEVDROID_UPDATE_SOURCE must be a GitHub owner/repo');
   return result;
 }
 export const installedVersion=()=>version(read(path.join(ROOT,'.claude-plugin/plugin.json')).version);
@@ -66,28 +68,42 @@ export function marketplaceSource(env=process.env) {
   }
   throw Error('No registered devdroid marketplace source. Add its GitHub marketplace first.');
 }
-export async function github(repo,endpoint,fetcher=fetch) {
-  const response=await fetcher(`https://api.github.com/repos/${repo}/${endpoint}`,{headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(5000),redirect:'error'});
-  if(!response.ok)throw Error('GitHub request failed ('+response.status+')');
+export function redact(text,env=process.env) {
+  for(const token of [env.GH_TOKEN,env.GITHUB_TOKEN])if(token)text=String(text).replaceAll(token,'[redacted]');
+  return text;
+}
+export async function github(repo,endpoint,fetcher=fetch,env=process.env) {
+  const token=env.GH_TOKEN||env.GITHUB_TOKEN;
+  const response=await fetcher(`https://api.github.com/repos/${repo}/${endpoint}`,{headers:{Accept:'application/vnd.github+json',...(token?{Authorization:`Bearer ${token}`}:{})},signal:AbortSignal.timeout(5000),redirect:'error'});
+  if(!response.ok){
+    if([401,403,404].includes(response.status)){
+      try{
+        // Let gh use its saved login. Secrets are never passed as command arguments.
+        const ghEnv={...env,GH_PROMPT_DISABLED:'1'};delete ghEnv.GH_TOKEN;delete ghEnv.GITHUB_TOKEN;
+        return JSON.parse(execFileSync('gh',['api','--hostname','github.com',`repos/${repo}/${endpoint}`],{env:ghEnv,encoding:'utf8',timeout:7000,stdio:['ignore','pipe','pipe'],maxBuffer:4*1024*1024}));
+      }catch{throw Error(`Cannot read GitHub repository ${repo}. For a private repository, run gh auth login or set GH_TOKEN (or GITHUB_TOKEN) with repository read access; check that the repository and release exist.`);}
+    }
+    throw Error('GitHub request failed ('+response.status+')');
+  }
   return response.json();
 }
-export async function contents(repo,file,ref,fetcher) {
-  const data=await github(repo,`contents/${file}?ref=${encodeURIComponent(ref)}`,fetcher);
+export async function contents(repo,file,ref,fetcher,env) {
+  const data=await github(repo,`contents/${file}?ref=${encodeURIComponent(ref)}`,fetcher,env);
   if(data.encoding&&data.encoding!=='base64'||typeof data.content!=='string')throw Error('GitHub returned no file: '+file);
   return Buffer.from(data.content,'base64').toString('utf8');
 }
 export function notesBetween(changelog,installed,latest) {
-  const sections=changelog.split(/(?=^## \[?v?\d+\.\d+\.\d+)/m).slice(1);
+  const sections=changelog.split(/(?=^## \[?v?\d+\.\d+\.\d+)/m).filter(section=>/^## \[?v?\d/.test(section));
   return sections.filter(section=>{const v=section.match(/^## \[?v?([^\]\s]+)/)?.[1];return v&&compare(v,installed)>0&&compare(v,latest)<=0;}).join('\n').trim();
 }
-export async function latestRelease({repo,settings:config,fetcher=fetch}) {
+export async function latestRelease({repo,settings:config,fetcher=fetch,env=process.env}) {
   if(config.ref){
-    const manifest=JSON.parse(await contents(repo,'plugins/devdroid/.claude-plugin/plugin.json',config.ref,fetcher));
+    const manifest=JSON.parse(await contents(repo,'plugins/devdroid/.claude-plugin/plugin.json',config.ref,fetcher,env));
     const latest=version(manifest.version);
-    if(config.channel==='stable'&&latest.includes('-'))return null;
-    return {latest,ref:config.ref,notes:await contents(repo,'CHANGELOG.md',config.ref,fetcher),changelog:true};
+    if(config.channel==='stable'&&latest.match(semver)[4])return null;
+    return {latest,ref:config.ref,notes:await contents(repo,'CHANGELOG.md',config.ref,fetcher,env),changelog:true};
   }
-  const releases=config.channel==='prerelease'?await github(repo,'releases?per_page=100',fetcher):[await github(repo,'releases/latest',fetcher)];
-  const eligible=releases.filter(r=>!r.draft&&(config.channel==='prerelease'||!r.prerelease)&&semver.test(r.tag_name?.replace(/^v/,''))&&(config.channel==='prerelease'||!r.tag_name.includes('-'))).sort((a,b)=>compare(b.tag_name.replace(/^v/,''),a.tag_name.replace(/^v/,'')));
+  const releases=config.channel==='prerelease'?await github(repo,'releases?per_page=100',fetcher,env):[await github(repo,'releases/latest',fetcher,env)];
+  const eligible=releases.filter(r=>!r.draft&&(config.channel==='prerelease'||!r.prerelease)&&semver.test(r.tag_name?.replace(/^v/,''))&&(config.channel==='prerelease'||!r.tag_name.replace(/^v/,'').match(semver)[4])).sort((a,b)=>compare(b.tag_name.replace(/^v/,''),a.tag_name.replace(/^v/,'')));
   const release=eligible[0];return release?{latest:release.tag_name.replace(/^v/,''),ref:release.tag_name,notes:release.body||'',url:release.html_url}:null;
 }
