@@ -69,6 +69,19 @@ test('yes writes a valid thin skill and references into a temporary home through
   const again=await make(f,{approve:async()=>assert.fail('existing skills are preserved')});assert.equal(again.existing,true);
 });
 
+test('Codex sessions install into Codex skills and the CLI can choose either harness',async t=>{
+  const prior=process.env.CODEX_THREAD_ID;process.env.CODEX_THREAD_ID='fixture-thread';
+  t.after(()=>{if(prior===undefined)delete process.env.CODEX_THREAD_ID;else process.env.CODEX_THREAD_ID=prior;});
+  const f=fixture(t),claude=path.join(f.home,'.claude/skills/portal');
+  fs.mkdirSync(claude,{recursive:true});fs.writeFileSync(path.join(claude,'SKILL.md'),'Claude skill');
+  const result=await make(f);assert.equal(fs.readFileSync(path.join(claude,'SKILL.md'),'utf8'),'Claude skill');
+  assert.equal(result.directory,path.join(f.home,'.codex/skills/portal'));
+  assert.equal(fs.existsSync(path.join(result.directory,'SKILL.md')),true);
+  const other=fixture(t);
+  const chosen=await main(['--accounts',other.file,'site-skill','work','--harness','claude'],{siteSkill:{home:other.home,registry:registry(),approve:async()=>'allow'}});
+  assert.equal(chosen.directory,path.join(other.home,'.claude/skills/portal'));
+});
+
 test('generated run and download commands retain a non-primary login site',async t=>{
   const f=fixture(t),cmd={...command,site:'archive',domain:'archive.example.invalid'},effective=new Map([['archive/search',cmd]]);
   f.a.sites.archive={signInUrl:'https://archive.example.invalid/login',identity:{kind:'generic',url:'https://archive.example.invalid/library',expected:{}}};
@@ -99,9 +112,9 @@ test('a missing adapter saves yes and resumes creation after the adapter is avai
 
 test('existing personal skills and unfinished folders are preserved',async t=>{
   for(const location of ['.claude/skills','.codex/skills','.agents/skills']){
-    const f=fixture(t),dir=path.join(f.home,location,'portal');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'SKILL.md'),'user skill');
+    const f=fixture(t),dir=path.join(f.home,location,'portal');f.harness=location.startsWith('.codex')?'codex':'claude';fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'SKILL.md'),'user skill');
     for(const id of ['one','two','three'])assert.equal((await offer(f,id)).siteSkillOffer,undefined);
-    assert.equal((await make(f,{approve:async()=>assert.fail('already exists')})).existing,true);
+    assert.equal((await make(f,{harness:f.harness,approve:async()=>assert.fail('already exists')})).existing,true);
     assert.equal(fs.readFileSync(path.join(dir,'SKILL.md'),'utf8'),'user skill');
   }
   const f=fixture(t),dir=path.join(f.home,'.claude/skills/portal');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'notes.md'),'user draft');

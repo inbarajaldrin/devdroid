@@ -16,12 +16,13 @@ export function taskSession(explicit,env=process.env){
   const id=env.CODEX_THREAD_ID||env.CLAUDE_CODE_SESSION_ID;
   return id?'agent-'+hash(id).slice(0,56):null;
 }
-function existingSkill(site,home){
-  return ['.claude/skills','.codex/skills','.agents/skills'].some(dir=>fs.existsSync(path.join(home,dir,site,'SKILL.md')));
+const callingHarness=()=>process.env.CODEX_THREAD_ID?'codex':'claude';
+function existingSkill(site,home,harness){
+  return [`.${harness}/skills`,'.agents/skills'].some(dir=>fs.existsSync(path.join(home,dir,site,'SKILL.md')));
 }
-export async function offerSiteSkill(file,name,a,site,session,result,{root=HOME,home=os.homedir()}={}){
+export async function offerSiteSkill(file,name,a,site,session,result,{root=HOME,home=os.homedir(),harness=callingHarness()}={}){
   const [key,s]=siteAt(a,site);
-  if(!local(a.machine)||!session||existingSkill(key,home)||['yes','no'].includes(load(file).rulings[skillRuling(key)]?.value))return result;
+  if(!local(a.machine)||!session||existingSkill(key,home,harness)||['yes','no'].includes(load(file).rulings[skillRuling(key)]?.value))return result;
   const stateFile=path.join(root,'site-work',hash(JSON.stringify([path.resolve(file),name,key,s.signInUrl]))+'.json');
   return stateLocked(stateFile,()=>{
     const state=fs.existsSync(stateFile)?read(stateFile):{sessions:[]};
@@ -53,10 +54,11 @@ function commandReference(commands,runtime,name,site){
     return `## ${cmd.site} ${cmd.name}\n\n${plain(cmd.description)}\n\nAccess: ${plain(cmd.access)}.\n\n\`\`\`sh\n${runtime} run ${name} --site ${site} -- ${cmd.site} ${cmd.name}${args?' '+args:''}\n\`\`\`\n`;
   }).join('\n');
 }
-export async function makeSiteSkill(file,name,a,site,{home=os.homedir(),approve=approveOnScreen,registry}={}){
-  const [key,s]=siteAt(a,site),ruling=skillRuling(key),directory=path.join(home,'.claude/skills',key);
+export async function makeSiteSkill(file,name,a,site,{home=os.homedir(),approve=approveOnScreen,registry,harness=callingHarness()}={}){
+  insist(['claude','codex'].includes(harness),'USAGE','Choose --harness claude or codex');
+  const [key,s]=siteAt(a,site),ruling=skillRuling(key),directory=path.join(home,`.${harness}/skills`,key);
   insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Make the skill on the machine that holds this sign-in');
-  if(existingSkill(key,home))return {login:name,site:key,written:false,existing:true};
+  if(existingSkill(key,home,harness))return {login:name,site:key,written:false,existing:true};
   const prior=load(file).rulings[ruling];
   if(prior?.value==='no')return {login:name,site:key,written:false,declined:true,ruling};
   if(prior?.value!=='yes'){
