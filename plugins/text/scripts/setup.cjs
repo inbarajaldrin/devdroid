@@ -170,7 +170,7 @@ async function doctor({ directory, roundTripId, call = request, forward = remote
   const activated=services.registered({directory,account:config.account,platform,env});
   if(manager.staleAskOverride || fs.existsSync(activated) && fs.readFileSync(activated,'utf8').includes('ASK_SCRIPT') && !fs.readFileSync(activated,'utf8').includes(config.askScript || 'NO_CONFIGURED_ASK'))issues.push({code:'SERVICE_ENV_STALE',file:activated,error:'Activated service overrides /ask with an old path. Update that override or re-register the staged service with the user present; no reload was performed.'});
   let dependency;
-  try { dependency = locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || (fs.existsSync(config.askScript || '') ? config.askScript : undefined) }); } catch (e) { issues.push({ code: e.code, error: e.message }); }
+  try { dependency = require('../engine/lib/ask.cjs').resolveAsk(config,env); } catch (e) { issues.push({ code: e.code, error: e.message }); }
   if(dependency){const flags=new Set([...fs.readFileSync(dependency,'utf8').matchAll(/^\s*\w+\.add_argument\(["'](--[^"']+)["']/gm)].map(m=>m[1]));const missing=['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].filter(f=>!flags.has(f));if(missing.length)issues.push({code:'ASK_CAPABILITY',error:'Update the separate /ask dependency; missing '+missing.join(', ')});}
   if(dependency)try {
     const {stdout=''}=await execute('python3',[dependency,'--help'],{env,timeout:5000,maxBuffer:262144});

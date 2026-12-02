@@ -387,7 +387,15 @@ Catch-up covers offline handover, the SDK's decode queue and local intake.
 and a plugin bundle from that same commit. The plugin stage finds the remote marketplace
 checkout from its registry, refuses local changes or a non-git directory, checks out the
 commit detached and updates the marketplace and installed devdroid plugins. It reports
-before/after commits; plugin failure stops runtime deployment. Engine restarts follow
+before/after commits; plugin failure stops runtime deployment. Checkout refuses ignored-file
+conflicts, and cleanliness is checked before each plugin copy and before success. Failures
+report actual HEAD, status and completed updates; cleanup errors do not replace that evidence.
+Installed session-tools files must match the deployed commit. The automatic ask location
+record is reconciled atomically with mode 0600 in an owned 0700 directory; unsafe symlinks
+are refused. The daemon and doctor share the provider resolver used to verify each engine’s
+saved config and service environment, including explicit overrides. Verification repeats
+after catch-up, immediately before restart; an outdated resolved provider prevents restart.
+Engine restarts follow
 plugin updates so each engine resolves the updated `/ask`. `--only` selects stages.
 The command announces its wait and checks each engine before restarting it:
 after two minutes of continued catch-up it skips that engine's restart and reports

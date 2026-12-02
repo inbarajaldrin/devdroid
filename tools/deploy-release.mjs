@@ -25,14 +25,20 @@ export function releaseSnapshot(root, run) {
   } catch(error) { fs.rmSync(directory,{recursive:true,force:true}); throw error; }
 }
 
-export function remotePlugins({host,release,run}) {
-  const ssh = (command,options={}) => run('ssh',['-o','BatchMode=yes',host,command],options);
-  const invoke = request => {
-    const r = ssh('python3 -c '+quote(helper),{input:JSON.stringify(request)});
+function invokeRemote(host,run,request) {
+    const r = run('ssh',['-o','BatchMode=yes',host,'python3 -c '+quote(helper)],{input:JSON.stringify(request)});
     let info;try{info=JSON.parse(r.out.trim());}catch{throw new Error(r.out.trim() || 'No plugin deployment receipt');}
     if(!r.ok || !info.ok)throw Object.assign(new Error(`${host}: ${info.before || 'unknown'} -> ${info.after || 'unknown'}; ${info.error || r.out}; completed plugins: ${info.completed?.join(', ') || 'none'}; working tree: ${info.status === '' ? 'clean' : info.status ?? 'unknown'}${info.stateError?'; state inspection failed: '+info.stateError:''}`),{receipt:info});
     return info;
-  };
+}
+
+export function verifyRemoteAsk({host,release,run}) {
+  return invokeRemote(host,run,{action:'verify',commit:release.commit});
+}
+
+export function remotePlugins({host,release,run}) {
+  const ssh = (command,options={}) => run('ssh',['-o','BatchMode=yes',host,command],options);
+  const invoke = request => invokeRemote(host,run,request);
   const before = invoke({action:'inspect'});
   const stage = checked(ssh('mktemp -d /tmp/devdroid-deploy.XXXXXXXX'));
   // SCP's destination is also interpreted by the remote shell.
@@ -41,7 +47,7 @@ export function remotePlugins({host,release,run}) {
   try {
     checked(run('scp',['-q',release.bundle,`${host}:${stage}/deploy.bundle`]));
     const after = invoke({action:'update',commit:release.commit,bundle:stage+'/deploy.bundle'});
-    result={ok:true,out:'',detail:`${host}: ${before.before} -> ${after.after}; ${after.plugins.length} plugins updated`};
+    result={ok:true,out:'',detail:`${host}: ${before.before} -> ${after.after}; ${after.plugins.length} plugins updated; verified ask: ${after.ask.map(a=>a.script).join(', ') || 'no engine or provider installed'}`};
   } catch(error) { failure=error; }
   try { checked(ssh('rm -rf -- '+quote(stage))); }
   catch(error) {

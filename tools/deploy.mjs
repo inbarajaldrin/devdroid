@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { waitForCatchup } from './text-catchup.mjs';
 import { verifyMacAlertCopies } from '../scripts/vendor-mac-alert.mjs';
-import { releaseSnapshot, remotePlugins } from './deploy-release.mjs';
+import { releaseSnapshot, remotePlugins, verifyRemoteAsk } from './deploy-release.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
@@ -96,6 +96,7 @@ if (only.has('text')) {
         return r.ok ? okJSON(r.out) : null;
       });
       const service=acct==='main'?'devdroid-text':`devdroid-text-${acct}`;
+      if(host)verifyRemoteAsk({host,release,run});
       if (host) step(`text ${acct} restarted`,ssh(`systemctl --user restart ${service}.service`));
       else if (process.platform==='darwin') step(`text ${acct} restarted`,run('bash',['-c',`launchctl kickstart -k gui/$(id -u)/com.devdroid.text${acct==='main'?'':'.'+acct}`]));
       else step(`text ${acct} restarted`,run('systemctl',['--user','restart',service+'.service']));

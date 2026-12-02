@@ -103,11 +103,20 @@ plugins from the registered marketplace. Remote deployment requires a clean loca
 archives that commit for the runtimes and copies a git bundle of the same commit over SSH to the
 devdroid marketplace checkout registered in that host's `~/.claude/plugins/known_marketplaces.json`.
 The checkout must be a git repository with no local changes (including untracked files); refusal
-leaves the remote checkout and runtimes unchanged. Paths containing spaces are supported.
+leaves the remote checkout and runtimes unchanged. Checkout refuses conflicts with ignored local
+files instead of overwriting them. Cleanliness is checked after marketplace refresh, before each
+installed-plugin update and before success. Paths containing spaces are supported.
 The plugin stage checks out the deployed commit detached, runs `claude plugin marketplace update devdroid`
 and updates each installed `@devdroid` plugin. It reports the before/after commits for the host.
 Plugins update before engine installation and restart, so the restarted engine resolves the new `/ask`;
-a plugin failure stops the deployment before runtime changes.
+a plugin failure stops the deployment before runtime changes. Failure reports include actual HEAD,
+working-tree status and completed plugin updates; cleanup errors are appended to the primary failure.
+The command verifies the installed session-tools source against the deployed commit, atomically
+reconciles the automatic `~/.devdroid/ask/location.json` record with owner-only permissions, and uses
+the daemon’s provider resolver to verify the resolved `/ask`. It checks saved configuration and
+service overrides, and repeats verification after catch-up immediately before each engine restart.
+An outdated override or mismatched installed provider refuses the deployment. Remote engine
+restarts require this verification even when `--only text` omits plugin updates.
 Sign-in is upgraded only where it is already installed; its first setup runs with the person at that machine.
 Use `--only` to select the runtime or plugin stages you need.
 

@@ -6,6 +6,9 @@ const { promisify } = require('node:util');
 const { insist, Refusal } = require('./errors.cjs');
 const { locateAsk } = require('./ask-location.cjs');
 const run = promisify(execFile);
+function resolveAsk(config={},env=process.env) {
+  return locateAsk({...env,ASK_SCRIPT:env.ASK_SCRIPT || (fs.existsSync(config.askScript || '')?config.askScript:undefined)});
+}
 // spawn preserves detached process-group ownership; execFile does not forward that option.
 function inspectProcess(command,args,options) {
   const child=spawn(command,[path.join(__dirname,'inspection-leader.py'),...args],{...options,stdio:['pipe','pipe','pipe','pipe']});
@@ -197,4 +200,4 @@ class Ask {
     }
   }
 }
-module.exports = { Ask, locateAsk, inspectProcess };
+module.exports = { Ask, locateAsk, resolveAsk, inspectProcess };
