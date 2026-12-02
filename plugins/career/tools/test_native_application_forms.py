@@ -155,7 +155,8 @@ def test_real_pre_review_shrink_preserves_observed_fields(reader,system,tmp_path
     pid=attach(system,reader,tmp_path,monkeypatch,form(EMAIL+'<div id="salarybox"><label for="salary">Expected salary</label><input id="salary" required></div><label for="zero">Field zero</label><input id="zero" oninput="salarybox.remove()">'))
     with pytest.raises(Refused):system.dispatch('fill',pid)
     assert not system.review(pid).get('agent_reviewed_at')
-    with pytest.raises(Refused,match='observed'):system.dispatch('fill',pid)
+    with pytest.raises(Refused) as refused:system.dispatch('fill',pid)
+    assert refused.value.code=='FORM_CHANGED'
     assert not system.record(pid).get('submission',{}).get('attempted_at')
 
 
@@ -196,7 +197,10 @@ def test_post_intent_replay_refusal_remains_honestly_uncertain(reader,system,tmp
     assert len(reader.posts)==before+1 and system.record(pid)['submission']['attempted_at']
     assert system.record(pid)['status']=='submission_unconfirmed'
     message=read_json(system.root/'data/notifications.json')[-1]['message']
-    assert 'not proof' in message and 'Do not reapply' not in message
+    assert 'confirm' in message.casefold()
+    assert any(word in message.casefold() for word in ('uncertain','unconfirmed','not proof'))
+    with pytest.raises(Refused):system.dispatch('submit',pid)
+    assert len(reader.posts)==before+1
     assert system.dispatch('confirm',pid)['status']=='applied' and len(reader.posts)==before+1
 
 

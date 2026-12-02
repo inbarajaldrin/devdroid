@@ -18,7 +18,8 @@ def test_shrinking_unreviewed_plan_never_silently_drops_a_box(system):
     assert not system.review('job-one').get('agent_reviewed_at')
     system.browser.fields=system.browser.fields[1:]
     system.browser.fill=original
-    with pytest.raises(Refused,match='observed'):system.dispatch('fill','job-one')
+    with pytest.raises(Refused) as refused:system.dispatch('fill','job-one')
+    assert refused.value.code=='FORM_CHANGED'
     assert not system.browser.clicks
 
 

@@ -56,7 +56,7 @@ def test_checkbox_groups_cannot_disguise_terms_or_standalone_consent(reader):
 @pytest.fixture(scope='module')
 def reader(tmp_path_factory):
     chrome=os.environ.get('CAREER_TEST_CHROME');package=os.environ.get('CAREER_TEST_OPENCLI')
-    if not chrome or not package:pytest.skip('Set owned local Chrome and installed package paths for DOM checks')
+    if not chrome or not package:pytest.fail('Set CAREER_TEST_CHROME and CAREER_TEST_OPENCLI to owned browser dependencies')
     root=tmp_path_factory.mktemp('owned-browser');profile=root/'profile';pages={};posts=[]
     class Page(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
@@ -76,10 +76,17 @@ def reader(tmp_path_factory):
     process=subprocess.Popen([chrome,'--headless=new','--window-size=1280,900','--ignore-certificate-errors','--no-first-run','--disable-background-networking','--disable-extensions','--disable-sync','--disable-component-update','--disable-breakpad','--disable-crash-reporter','--metrics-recording-only','--password-store=basic','--use-mock-keychain','--remote-debugging-port=0','--user-data-dir='+str(profile),'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1','about:blank'],env=env,stdout=log,stderr=log)
     try:
         deadline=time.monotonic()+20
-        while not (profile/'DevToolsActivePort').exists():
-            assert process.poll() is None and time.monotonic()<deadline;time.sleep(.05)
-        endpoint='http://127.0.0.1:'+(profile/'DevToolsActivePort').read_text().splitlines()[0]
-        target=next(t['id'] for t in json.load(urllib.request.urlopen(endpoint+'/json/list')) if t['type']=='page')
+        while True:
+            assert process.poll() is None and time.monotonic()<deadline, 'Owned Chrome did not expose its page target'
+            try:
+                ports=(profile/'DevToolsActivePort').read_text().splitlines()
+                if len(ports)>=2 and ports[0].isdigit():
+                    endpoint='http://127.0.0.1:'+ports[0]
+                    tabs=json.load(urllib.request.urlopen(endpoint+'/json/list',timeout=.5))
+                    target=next((t['id'] for t in tabs if t['type']=='page'),None)
+                    if target:break
+            except (OSError,ValueError):pass
+            time.sleep(.05)
         env.update(CAREER_FIXTURE_CDP=endpoint,CAREER_FIXTURE_TARGET=target)
         helper=Path(__file__).resolve().parent/'testing/opencli_local.mjs'
         def command(verb,*args):
