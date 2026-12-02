@@ -8,13 +8,13 @@ const {install,doctor,repair}=require('../scripts/setup.cjs');
 const {write}=require('../engine/lib/store.cjs');
 function fixture(t){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-service-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
-  const ask=path.join(directory,'ask.py');fs.writeFileSync(ask,['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));const calls=[],requests=[];
+  const ask=path.join(directory,'ask.py');fs.writeFileSync(ask,'import argparse\np=argparse.ArgumentParser()\n'+['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input','--inspect','--context-file','--compaction-only'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n')+'\np.parse_args()\n');const calls=[],requests=[];
   const config={host:'test',homeHost:'test',owners:['owner@lid'],ownerChat:'owner@lid',aiPrefix:'AI: '};
   const execute=async(cmd,args,opts)=>{
     calls.push([cmd,args,opts]);
     if(cmd==='npm'&&args[0]==='ci')for(const name of ['baileys','pino','qrcode-terminal','sharp','link-preview-js']){const folder=path.join(opts.cwd,'node_modules',name);fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'index.js'),'module.exports={};');}
     if(cmd==='npm'&&args[0]==='ci')require('./receiver-fixture.cjs').seedReceiver(path.join(opts.cwd,'node_modules/baileys'));
-    if(cmd===process.execPath||cmd==='/bin/sh')return promisify(execFile)(cmd,args,opts);
+    if(cmd===process.execPath||cmd==='/bin/sh'||cmd==='python3')return promisify(execFile)(cmd,args,opts);
     return {stdout:cmd==='loginctl'?'Linger=yes\n':cmd==='systemctl'?'ActiveState=active\nSubState=running\nExecMainStatus=0\nRestart=on-failure\nRestartUSec=30s\n':'state = running'};
   };
   const call=async(_socket,req)=>{assert.ok(['ping','failure-notices'].includes(req.cmd));requests.push(req);return {ok:true,ready:true,linked:true};};
