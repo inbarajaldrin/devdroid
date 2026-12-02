@@ -27,6 +27,7 @@ test('inbound timestamps survive normalization, intake, records and delivery; on
   const result=await f.engine.receive(m),d=f.engine.state.deliveries[result.deliveryId],inbound=f.engine.state.inbound['project@g.us:question'];
   assert.equal(inbound.message.timestamp,sent);assert.equal(inbound.message.receivedAt,f.now);
   assert.equal(d.timestamp,sent);assert.equal(d.receivedAt,f.now);assert.equal(d.agentDeliveredAt,f.now);
+  assert.match(f.asks[0],/^\[WhatsApp[^\n]+\]\n\[sent /);
   assert.match(f.asks[0],/sent Nov 30, 5:30 PM UTC, reached engine .*5:38 PM UTC, delivered .*5:38 PM UTC \(8 min late; WhatsApp was down\)/);
   await f.engine.receive(f.message({id:'ontime'}));assert.doesNotMatch(f.asks[1],/min late|reached engine/);
 });
@@ -165,4 +166,11 @@ test('intake recovery ignores unruled chatter and keeps the installation boundar
   const restarted=new Engine(f.options);await restarted.startup();
   assert.equal(Object.keys(restarted.state.failures).length,0);assert.equal(f.asks.length,0);assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/sent before this engine was installed/);
   assert.equal(restarted.state.inbound['project@g.us:old-history'].status,'ignored');assert.equal(fs.readdirSync(f.engine.intakeDirectory).length,0);
+});
+
+test('late timing follows each compact header in a batch and retained dispatch',async t=>{
+  const f=fixture(t);await f.engine.receiveBatch([f.message({id:'late-a',timestamp:f.now/1000-480}),f.message({id:'late-b',timestamp:f.now/1000-481})]);
+  assert.equal(f.asks.length,1);assert.equal((f.asks[0].match(/^\[WhatsApp[^\n]+\]\n\[sent /gm)||[]).length,2);
+  const d=Object.values(f.engine.state.deliveries)[0];await f.engine.dispatch(d);
+  assert.match(f.asks.at(-1),/^\[WhatsApp[^\n]+\]\n\[sent /);assert.equal((f.asks.at(-1).match(/\[sent /g)||[]).length,1);
 });

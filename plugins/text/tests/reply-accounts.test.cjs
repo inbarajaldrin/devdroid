@@ -2,35 +2,36 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {promisify}=require('node:util'),{execFile}=require('node:child_process');
 const {Engine}=require('../engine/lib/engine.cjs'),{write}=require('../engine/lib/store.cjs');
-async function fixture(t,{distinct=false,agent='claude',mode='answer'}={}){
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'reply-accounts-')),engines={},prompts=[],sends=[],servers=[];
+async function fixture(t,{distinct=false,agent='claude',mode='answer',linked=false}={}){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'reply-accounts-')),engines={},options={},prompts=[],sends=[],servers=[];
   t.after(async()=>{await Promise.all(servers.map(s=>new Promise(r=>s.close(r))));fs.rmSync(root,{recursive:true,force:true});});
   const chat='room@g.us',targets={};
   for(const account of ['main','second']){
     const target=targets[account]={kind:'live',agent,host:'box',id:distinct && account==='second'?'22222222-2222-4222-8222-222222222222':'11111111-1111-4111-8111-111111111111'};
     const dir=account==='main'?root:path.join(root,'accounts',account);
-    const config={host:'box',homeHost:'box',account,ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',...(account==='main'?{othersAccount:'second'}:{})};
+    const config={host:'box',homeHost:'box',account,ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: ',...(account==='main'?{othersAccount:'second',...(linked?{machines:['box','link'],proxyReceivers:['link']}:{})}:{})};
     write(path.join(dir,'config.json'),config);
     write(path.join(dir,'rules.json'),{version:1,rules:[{chat,label:'Workshop',target,answerMode:mode,triggers:{every:true}}]});
-    const engine=engines[account]=new Engine({config,rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),
+    options[account]={config,rulesFile:path.join(dir,'rules.json'),stateFile:path.join(dir,'state.json'),
       ask:{inspect:async()=>({compactedAt:0}),deliver:async(_t,p)=>{prompts.push(p);return {status:'delivered'};}},
-      wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(c,text,opts)=>{sends.push({account,chat:c,text});return {key:{id:opts.id}};}}});
+      wa:{messageId:require('./native-id.cjs').nativeId,resolve:async c=>c,send:async(c,text,opts)=>{sends.push({account,chat:c,text});return {key:{id:opts.id}};}}};
+    engines[account]=new Engine(options[account]);
     const server=net.createServer(c=>{let buffer='';c.on('error',()=>{});c.on('data',async data=>{
       buffer+=data;if(!buffer.includes('\n'))return;const req=JSON.parse(buffer.split('\n')[0]);buffer='';
-      let result;try{result=await engine.request(req);}catch(e){result={ok:false,code:e.code,error:e.message};}c.end(JSON.stringify(result)+'\n');
+      let result;try{result=await engines[account].request(req);}catch(e){result={ok:false,code:e.code,error:e.message};}c.end(JSON.stringify(result)+'\n');
     });});
     await new Promise(r=>server.listen(require('../engine/lib/socket.cjs').address(path.join(dir,'engine.sock')),r));servers.push(server);
   }
   let serial=0;
   const receive=account=>engines[account].receive({id:'m'+ ++serial,chat,senders:['owner@lid'],senderLabel:'Aldrin',text:'hello'});
-  const invoke=async(payload,{account,request=false,caller}={})=>{
+  const invoke=async(payload,{account,request=false,caller,relay=false}={})=>{
     const env={...process.env,TEXT_HOME:root};
     for(const key of ['TEXT_ACCOUNT','TEXT_TARGET','CLAUDE_CODE_SESSION_ID','CODEX_THREAD_ID','CODEX_SESSION_ID'])delete env[key];
     if(caller)env[caller.agent==='codex'?'CODEX_THREAD_ID':'CLAUDE_CODE_SESSION_ID']=caller.id;
-    const child=promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),...(request?['request']:['respond','--stdin']),...(account?['--account',account]:[])],{env});
+    const child=promisify(execFile)(process.execPath,[path.resolve(__dirname,'../scripts/text.cjs'),...(request?['request',...(relay?['--relay']:[])]:['respond','--stdin']),...(account?['--account',account]:[])],{env});
     child.child.stdin.end(JSON.stringify(payload));return JSON.parse((await child).stdout);
   };
-  return {root,engines,prompts,sends,receive,invoke,targets};
+  return {root,engines,prompts,sends,receive,invoke,targets,restart:account=>engines[account]=new Engine(options[account])};
 }
 test('alternating accounts always identify their account in compact headers',async t=>{
   const f=await fixture(t);
@@ -139,4 +140,54 @@ test('an unavailable destination still retains a cross-account answer for recove
   await assert.rejects(f.engines.main.request({cmd:'respond',deliveryId,message:'Keep this answer.'}),error=>error.held===true);
   assert.equal(Object.values(f.engines.main.state.failures).length,1);
   assert.ok(Object.values(f.engines.main.state.failures)[0].requestKey);
+});
+
+for(const agent of ['claude','codex'])test(`${agent}: the relay flag cannot erase or replace the CLI caller`,async t=>{
+  const f=await fixture(t,{distinct:true,agent,mode:'listen'}),{deliveryId}=await f.receive('second'),before=snapshot(f);
+  for(const cmd of ['respond','respond-none'])for(const receipt of [undefined,{[agent==='claude'?'sessionId':'threadId']:f.targets.second.id}]){
+    await assert.rejects(f.invoke({cmd,deliveryId,message:'Bypass.',reason:'Bypass verification.',...(receipt?{receipt}:{})},
+      {request:true,relay:true,caller:f.targets.main}),notYours);
+    assert.deepEqual(snapshot(f),before);
+  }
+});
+for(const agent of ['claude','codex'])for(const retained of [false,true])
+test(`${agent}: ${retained?'retained legacy':'fresh'} deliveries belong to the continuation actually reached`,async t=>{
+  const f=await fixture(t,{agent}),b={agent,id:'33333333-3333-4333-8333-333333333333'},field=agent==='claude'?'sessionId':'threadId';
+  f.engines.second.ask.deliver=async()=>({status:'delivered',[field]:b.id});
+  for(const cmd of ['respond','respond-none']){
+    const {deliveryId}=await f.receive('second');let d=f.engines.second.state.deliveries[deliveryId];
+    if(retained){delete d.assignment;f.engines.second.save();f.restart('second');d=f.engines.second.state.deliveries[deliveryId];}
+    const before=snapshot(f);
+    await assert.rejects(f.invoke({cmd,deliveryId,message:'Stale route.',reason:'Stale routing identity.'},{request:true,caller:f.targets.second}),notYours);
+    assert.deepEqual(snapshot(f),before);
+    const result=await f.invoke({cmd,deliveryId,message:'Continuation answer.',reason:'Continuation has no answer.'},{request:true,caller:b});
+    assert.equal(result.ok,true);
+    if(!retained)assert.deepEqual(d.assignment,b);
+  }
+});
+test('queued retry records the continuation’s concrete transport assignment',async t=>{
+  const f=await fixture(t),b={agent:'claude',id:'33333333-3333-4333-8333-333333333333'};let attempts=0;
+  f.engines.second.ask.deliver=async()=>++attempts===1?{status:'queued'}:{status:'delivered',sessionId:b.id};
+  const {deliveryId}=await f.receive('second');f.restart('second');await f.engines.second.retry();
+  assert.deepEqual(f.engines.second.state.deliveries[deliveryId].assignment,b);
+  assert.equal((await f.invoke({cmd:'respond-none',deliveryId,reason:'Continuation received it.'},{request:true,caller:b})).ok,true);
+});
+test('engine-signed replies preserve caller identity through the CLI transport and enforce continuation assignment',async t=>{
+  const f=await fixture(t,{linked:true}),b={agent:'claude',id:'33333333-3333-4333-8333-333333333333'};
+  f.engines.second.ask.deliver=async()=>({status:'delivered',sessionId:b.id});
+  const rulesFile=path.join(f.root,'bridge/rules.json');write(rulesFile,{version:1,rules:[]});
+  let envelope;
+  const bridge=new Engine({config:{host:'link',homeHost:'box',linkedVia:'box',machines:['box','link'],ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},
+    rulesFile,stateFile:path.join(f.root,'bridge/state.json'),wa:{},ask:{},
+    forward:async(_host,req)=>{envelope=req.envelope;return f.invoke(req,{request:true,relay:true,caller:f.targets.main}).catch(e=>JSON.parse(e.stdout));}});
+  f.engines.main.forward=async(_host,req)=>bridge.request(req);
+  for(const cmd of ['respond','respond-none']){
+    const {deliveryId}=await f.receive('second'),before=snapshot(f);
+    await assert.rejects(bridge.request({cmd,deliveryId,message:'Wrong route.',reason:'Wrong route identity.',receipt:{sessionId:f.targets.second.id}}),{code:'NOT_YOUR_DELIVERY'});
+    assert.deepEqual(snapshot(f),before);
+    assert.equal((await bridge.request({cmd,deliveryId,message:'Signed reply.',reason:'Signed no-answer reply.',receipt:{sessionId:b.id}})).ok,true);
+    assert.equal(envelope.payload.kind,'reply');
+    const tampered=structuredClone(envelope);tampered.payload.data.receipt.sessionId=f.targets.second.id;
+    await assert.rejects(f.engines.main.request({cmd:'relay-event',envelope:tampered}),{code:'UNTRUSTED_RELAY'});
+  }
 });
