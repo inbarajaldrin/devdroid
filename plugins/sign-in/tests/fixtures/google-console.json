@@ -1,0 +1,14 @@
+{
+  "source": "Google Cloud Console setup controls and transitions",
+  "agreementLinkFixture": "The agreement checkbox models the Console control; its page-provided reading URL is synthetic.",
+  "wizard": [
+    {"id":"overview","path":"/auth/overview","controls":[{"ref":10,"role":"link","tag":"a","text":"Get started","visible":true,"to":"/auth/overview/create"}]},
+    {"id":"app","path":"/auth/overview/create","controls":[{"ref":20,"role":"textbox","tag":"input","text":"App name","visible":true},{"ref":21,"role":"label","tag":"label","text":"User support email","visible":true},{"ref":22,"role":"option","text":"owner@example.invalid","visible":true},{"ref":23,"role":"button","text":"Next","visible":true},{"ref":24,"role":"button","text":"Create","visible":true},{"ref":25,"role":"button","text":"Cancel","visible":true}]},
+    {"id":"audience","path":"/auth/overview/create","controls":[{"ref":30,"role":"label","tag":"label","text":"Internal","visible":true},{"ref":31,"role":"label","tag":"label","text":"External","visible":true},{"ref":32,"role":"button","text":"Next","visible":true}]},
+    {"id":"contact","path":"/auth/overview/create","controls":[{"ref":40,"role":"textbox","tag":"input","text":"Text field for emails","visible":true,"commitKey":"Enter"},{"ref":41,"role":"button","text":"Next","visible":true}]},
+    {"id":"finish","path":"/auth/overview/create","personOnly":true,"controls":[{"ref":50,"role":"checkbox","tag":"input","text":"I agree to the Google API Services: User Data Policy.","visible":true,"links":[{"label":"Google API Services: User Data Policy","href":"https://policy.example.invalid/read-user-data-policy"}]},{"ref":51,"role":"button","text":"Continue","visible":true},{"ref":52,"role":"button","text":"Create","visible":true}]}
+  ],
+  "project": {"path":"/projectcreate","controls":[{"role":"textbox","name":"Project name","id":"p6ntest-name-input"},{"role":"button","name":"Create"}],"afterCreate":{"path":"/home/dashboard","project":"previous-project"},"lookupPath":"/cloud-resource-manager"},
+  "client": {"path":"/auth/clients/create","picker":{"role":"combobox","name":"Application type"},"options":["Web application","Android","Chrome Extension","iOS","TVs and Limited Input devices","Desktop app"],"fields":["Name"],"create":{"role":"button","name":"Create"}},
+  "production": {"path":"/auth/audience","publish":{"role":"button","name":"Publish app"},"dialog":{"title":"Push to production?","buttons":["Cancel","Confirm"]}}
+}

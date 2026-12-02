@@ -7,57 +7,54 @@ your agent continue. The plugin records the identity the page exposes without
 asking you to confirm it again. A second identity on the same website gets a
 second login and profile.
 
-From this plugin's folder, replace the example origin with your website:
-
-```sh
-node scripts/sign-in.mjs setup
-node scripts/sign-in.mjs add-site --site example --origin https://www.example.org --private-machine
-node scripts/sign-in.mjs open example
-# Sign in by hand in the window that opens.
-node scripts/sign-in.mjs drive example -- browser --session example-read open https://www.example.org/
-node scripts/sign-in.mjs drive example -- browser --session example-read extract
-```
+Ask your agent to sign you in to a website. It opens the window, you sign in by hand, and it carries on from there.
 
 Your agent gets a short notice when you finish signing in, or when sign-in fails
 or is cancelled, so it can carry on. Browsers start when needed and close after
 two idle minutes; `overview` shows which logins are running and why.
 
-Any website works by its address. Your agent checks that it is still signed in as
-the same account before it reads a page, and stops at a sign-in page, a challenge
-or a different account. Your agent reads pages in the background and asks you
-before changing anything on a website.
+Any website works by its address. To change pages on a site, your agent asks for your
+permission for that part of the site in a window on your screen. Before anything
+final, paid, legal or hard to undo, it asks you first, in chat or with one click in a
+window. Passwords and codes stay with you.
+
+After your agent has worked on a site in three separate task sessions, it can offer
+to turn that recurring work into your own skill. You choose in a sign-in approval
+window. A no is remembered and stays quiet until you change it. On yes, your agent
+uses the site's available commands, writing an adapter first if needed. The
+adapter lives in your `~/.opencli/clis/`; the thin skill and its references live in
+your `~/.claude/skills/`. Sign-in ships no site adapters or site skills. The
+[site skill guide](skills/sign-in/references/site-skills.md) explains the commands.
 
 Google Workspace access (Gmail, Drive, Calendar through Google's API) is another
 feature, with its own consent and scope choices. Setup asks what you want and
-remembers approvals, refusals and ask-every-time preferences.
+remembers approvals, refusals and ask-every-time preferences. Your agent drives
+Cloud setup with an editable approval window before each click. Only you accept
+Google Terms of Service and approve Google’s OAuth consent page in the browser.
 The [skill](skills/sign-in/SKILL.md), [command reference](skills/sign-in/references/operations.md)
 and [Google Workspace guide](skills/sign-in/references/google.md) explain these choices.
 
 ## Technical details
 
-Requires Node 22+ on macOS arm64/x64 or Linux x64. Keep logins on a private
-machine; remote access uses SSH. Some native sign-in dialogs require a laptop.
-The browser profile and account data default to `~/.devdroid/browser`.
+The macOS alert renderer is vendored from `shared/mac-alert.applescript` in this
+repository. Edit the canonical source and run `node scripts/vendor-mac-alert.mjs`
+from the repository root; sign-in and text each ship an identical copy and test
+for drift. Neither plugin imports the other at runtime. The renderer supports
+argument or stdin JSON; sign-in keeps keyboard-idle checks and edited-value
+confirmation in its approval caller. After changing shipped sign-in files, run
+`node plugins/sign-in/scripts/runtime-check.mjs --update` and then the same
+command without `--update` to verify the checksum manifest.
 
-The verified installation pins OpenCLI 2.0.2, Chrome for Testing 149.0.7827.22
-and the official extension 1.0.26. gws 0.22.5 installs the first time
-you use Google Workspace access.
-Setup verifies downloads and runtime checksums, preserves account data, and
-does not start a browser or daemon. License information is in [LICENSE](LICENSE)
-and [NOTICE](NOTICE).
+Requires Node 22+ and Google Chrome on macOS arm64/x64 or Linux x64. Every
+login runs in the installed Google Chrome with its own profile; setup tells you
+how to install Chrome if it is missing. Keep logins on a private machine;
+remote access uses SSH, and `carry LOGIN --to SSH_ALIAS` copies a login to another
+of your machines. Some native sign-in dialogs require a laptop. The
+browser profiles and account data default to `~/.devdroid/browser`.
 
-```sh
-node scripts/sign-in.mjs --help
-node scripts/test.mjs
-node scripts/mutation-check.mjs
-node scripts/runtime-check.mjs
-```
-
-Sign-in notices go through the installed session-tools `/ask` script (`ASK_SCRIPT`
-sets its path); `open LOGIN --notify NAME_OR_ID` picks another recipient, and
-`sign-in-status LOGIN` shows whether the notice was delivered. A generic login's
-identity check uses the site's origin, visible account labels and recognizable
-sign-in states, and is labelled lower assurance; named identity checks read more
-specific account facts. `doctor` checks the installation without opening a browser.
-
-Tests use isolated files and fixtures; no signed-in browser is required.
+The verified installation pins OpenCLI 2.0.3 and the official extension
+1.0.27, which is loaded into Chrome each time a login's browser starts. Chrome
+updates itself; if an update stops the extension from loading, sign-in says so
+instead of opening the site. gws 0.22.5 installs the first time you use Google
+Workspace access.
+License information is in [LICENSE](LICENSE) and [NOTICE](NOTICE).

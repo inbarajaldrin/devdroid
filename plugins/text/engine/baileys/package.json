@@ -4,6 +4,7 @@
   "private": true,
   "description": "WhatsApp transport dependencies for the text engine.",
   "type": "module",
+  "scripts": { "postinstall": "node durable.cjs" },
   "dependencies": {
     "baileys": "7.0.0-rc14",
     "link-preview-js": "^3.2.0",

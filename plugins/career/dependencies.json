@@ -15,7 +15,7 @@
       "marketplace": "devdroid",
       "entrance": "skills/ask/scripts/ask.py",
       "env": "ASK_SCRIPT",
-      "fallback": ".claude/skills/ask/scripts/ask.py"
+      "fallback": ".devdroid/ask/location.json"
     },
     {
       "skill": "apple-docs",
@@ -35,7 +35,7 @@
     "opencliPackage": "@jackwener/opencli",
     "opencliProvider": "sign-in pinned runtime; use its binary and non-mutating compatibility guard"
   },
-  "installPolicy": "Setup installs required dependencies through the stock plugin installer. WhatsApp is optional and uses /text only after the person enables it; setup never installs /text automatically.",
+  "installPolicy": "Setup installs required dependencies through the stock plugin installer. WhatsApp uses /text only after the person enables it; setup never installs /text automatically.",
   "installCommand": "python3 tools/dependencies.py --marketplace <registered-catalog>",
   "optional": [
     {

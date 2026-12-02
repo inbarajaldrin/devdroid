@@ -1,0 +1,464 @@
+{
+  "project": {
+    "path": "/projectcreate",
+    "paths": [
+      "/projectcreate"
+    ],
+    "afterCreate": "/home/dashboard",
+    "fields": [
+      "Project name"
+    ],
+    "clicks": [
+      "Create"
+    ],
+    "controls": {
+      "Create": {
+        "role": "button"
+      }
+    },
+    "lookupPath": "/cloud-resource-manager"
+  },
+  "api": {
+    "path": "/apis/library/",
+    "paths": [],
+    "fields": [],
+    "clicks": [
+      "Enable"
+    ],
+    "controls": {
+      "Enable": {
+        "role": "button"
+      }
+    }
+  },
+  "consent": {
+    "path": "/auth/overview",
+    "paths": [
+      "/auth/overview",
+      "/auth/overview/create"
+    ],
+    "fields": [
+      "App name",
+      "User support email",
+      "Text field for emails"
+    ],
+    "fieldControls": {
+      "User support email": {
+        "role": "label"
+      },
+      "Text field for emails": {
+        "commitKey": "Enter",
+        "typed": true
+      }
+    },
+    "clicks": [
+      "Get started",
+      "External",
+      "Internal",
+      "Next",
+      "Continue",
+      "Create"
+    ],
+    "controls": {
+      "Get started": {
+        "role": "link",
+        "to": "/auth/overview/create",
+        "nextStage": "app"
+      },
+      "External": {
+        "role": "label"
+      },
+      "Internal": {
+        "role": "label"
+      },
+      "Next": {
+        "role": "button"
+      },
+      "Continue": {
+        "role": "button"
+      },
+      "Create": {
+        "role": "button"
+      }
+    },
+    "stages": [
+      {
+        "id": "overview",
+        "fields": [],
+        "clicks": [
+          "Get started"
+        ]
+      },
+      {
+        "id": "app",
+        "title": "App Information",
+        "fields": [
+          "App name",
+          "User support email"
+        ],
+        "clicks": [
+          "Next"
+        ],
+        "next": "audience"
+      },
+      {
+        "id": "audience",
+        "title": "Audience",
+        "fields": [],
+        "clicks": [
+          "External",
+          "Internal",
+          "Next"
+        ],
+        "next": "contact"
+      },
+      {
+        "id": "contact",
+        "title": "Contact Information",
+        "fields": [
+          "Text field for emails"
+        ],
+        "clicks": [
+          "Next"
+        ],
+        "next": "finish"
+      },
+      {
+        "id": "finish",
+        "title": "Finish",
+        "fields": [],
+        "clicks": [
+          "Continue",
+          "Create"
+        ],
+        "agreement": "Google API Services: User Data Policy",
+        "personOnly": true
+      }
+    ],
+    "oauthBlockedPattern": "(?:access blocked[\\s\\S]{0,500}has not completed[\\s\\S]{0,120}verification process)|(?:only[\\s\\S]{0,80}developer.approved testers)"
+  },
+  "desktop": {
+    "path": "/auth/clients/create",
+    "paths": [
+      "/auth/clients",
+      "/auth/clients/create"
+    ],
+    "fields": [
+      "Application type",
+      "Name"
+    ],
+    "clicks": [
+      "Application type",
+      "Desktop app",
+      "Create",
+      "Download JSON"
+    ],
+    "controls": {
+      "Application type": {
+        "role": "combobox"
+      },
+      "Desktop app": {
+        "role": "option"
+      },
+      "Create": {
+        "role": "button"
+      },
+      "Download JSON": {
+        "role": "button",
+        "download": "client"
+      }
+    },
+    "fieldControls": {
+      "Application type": {
+        "role": "combobox"
+      }
+    },
+    "observed": "Application type is an Angular combobox with Desktop app option, then Name textbox and Create button. Create reveals an OAuth client created dialog with Download JSON; the private capture succeeds from that dialog."
+  },
+  "production": {
+    "path": "/auth/audience",
+    "paths": [
+      "/auth/audience"
+    ],
+    "fields": [],
+    "clicks": [
+      "Publish app",
+      "Confirm",
+      "Inspect"
+    ],
+    "controls": {
+      "Publish app": {
+        "role": "button"
+      },
+      "Confirm": {
+        "role": "button",
+        "dialog": "Push to production?"
+      },
+      "Inspect": {
+        "readOnly": true,
+        "status": "audience"
+      }
+    },
+    "outcomes": [
+      {
+        "id": "domain-required",
+        "pattern": "domain.{0,80}(?:not verified|verify ownership)|verify.{0,40}domain ownership",
+        "code": "GOOGLE_DOMAIN_VERIFICATION_REQUIRED",
+        "message": "Verify the public website domain with the same Google account before publishing."
+      },
+      {
+        "id": "branding-incomplete",
+        "pattern": "Valid app name, support email, homepage url, and privacy policy url are required|invalid (?:home ?page|privacy policy)|not a valid (?:domain|URL)",
+        "code": "GOOGLE_BRANDING_INCOMPLETE",
+        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page\u2019s field errors."
+      }
+    ],
+    "observed": "/auth/audience shows User type Personal and says the app is available only to its original creator and does not require verification."
+  },
+  "iam": {
+    "path": "/iam-admin/iam",
+    "paths": [
+      "/iam-admin/iam"
+    ],
+    "fields": [
+      "New principals",
+      "Role"
+    ],
+    "clicks": [
+      "Grant access",
+      "Save"
+    ],
+    "controls": {
+      "Grant access": {
+        "role": "button"
+      },
+      "Save": {
+        "role": "button"
+      }
+    }
+  },
+  "testusers": {
+    "path": "/auth/audience",
+    "paths": [
+      "/auth/audience"
+    ],
+    "fields": [
+      "Text field for emails"
+    ],
+    "fieldControls": {
+      "Text field for emails": {
+        "commitKey": "Enter",
+        "typed": true
+      }
+    },
+    "clicks": [
+      "Add users",
+      "Save"
+    ],
+    "controls": {
+      "Add users": {
+        "role": "button"
+      },
+      "Save": {
+        "role": "button"
+      }
+    },
+    "observed": "Audience page Test users section, Add users opens a panel with 'Text field for emails' and Save; the email field makes a chip only from real keystrokes plus Enter (counter shows 1 / 100); a set value is ignored by Save; Google may refuse an account with an 'Ineligible accounts not added' dialog (not eligible as a test user): Save reports success but nothing is added",
+    "outcomes": [
+      {
+        "id": "test-user-ineligible",
+        "pattern": "Ineligible accounts not added|not eligible for designation as a test user",
+        "code": "GOOGLE_TEST_USER_INELIGIBLE",
+        "message": "Google refused the proven account as a test user. No consent retry was started.",
+        "remedies": [
+          "Use the proven primary Google account address, trimmed and lowercase; do not substitute an alias, group or Brand Account.",
+          "Enter the address as real keystrokes and press Enter; verify its chip and saved Test users row, not just the Save acknowledgement.",
+          "Confirm the intended project and default Google account, then reload the page and inspect the saved list.",
+          "Workspace restrictions, Advanced Protection or account/service eligibility may block authorization; ask the administrator or Google support rather than bypassing policy.",
+          "Trimming and lowercasing the primary account address does not establish tester eligibility. If the normalized, committed account is still refused, stop and review Google\u2019s response."
+        ]
+      }
+    ]
+  },
+  "branding": {
+    "path": "/auth/branding",
+    "paths": [
+      "/auth/branding"
+    ],
+    "fields": [
+      "App name",
+      "User support email",
+      "Application home page",
+      "Application privacy policy link",
+      "Application terms of service link",
+      "Authorized domain 1",
+      "Email addresses"
+    ],
+    "fieldControls": {
+      "User support email": {
+        "role": "label"
+      },
+      "Email addresses": {
+        "name": "Text field for emails",
+        "typed": true,
+        "commitKey": "Enter"
+      }
+    },
+    "clicks": [
+      "Add domain",
+      "Save"
+    ],
+    "controls": {
+      "Add domain": {
+        "role": "button"
+      },
+      "Save": {
+        "role": "button"
+      }
+    },
+    "outcomes": [
+      {
+        "id": "domain-required",
+        "pattern": "domain.{0,80}(?:not verified|verify ownership)|verify.{0,40}domain ownership",
+        "code": "GOOGLE_DOMAIN_VERIFICATION_REQUIRED",
+        "message": "Verify the public website domain with the same Google account before publishing."
+      },
+      {
+        "id": "branding-incomplete",
+        "pattern": "Valid app name, support email, homepage url, and privacy policy url are required|invalid (?:home ?page|privacy policy)|not a valid (?:domain|URL)",
+        "code": "GOOGLE_BRANDING_INCOMPLETE",
+        "message": "Branding needs the real public app homepage, privacy policy and authorized domain. Check the page\u2019s field errors."
+      }
+    ],
+    "observed": "Branding uses the declared named fields; email entries are committed with typing followed by Enter."
+  },
+  "domain": {
+    "origin": "https://search.google.com",
+    "path": "/search-console/ownership",
+    "paths": [
+      "/search-console/ownership",
+      "/search-console/ownership/",
+      "/search-console",
+      "/search-console/"
+    ],
+    "projectParam": false,
+    "resourceParam": "resource_id",
+    "fields": [],
+    "clicks": [
+      "HTML file",
+      "Verify"
+    ],
+    "controls": {
+      "HTML file": {
+        "role": "button"
+      },
+      "Verify": {
+        "role": "button"
+      }
+    },
+    "patterns": [
+      {
+        "pattern": "^google[a-zA-Z0-9_-]+\\.html$",
+        "role": "link",
+        "download": "verification"
+      }
+    ],
+    "outcomes": [
+      {
+        "id": "domain-failed",
+        "pattern": "Verification failed|Ownership could not be verified|could not find.{0,80}verification file",
+        "code": "GOOGLE_DOMAIN_VERIFICATION_FAILED",
+        "message": "Google did not verify this domain. Publish the unchanged verification file at the exact property root, make it publicly readable, and inspect the verification error."
+      }
+    ],
+    "source": "https://support.google.com/webmasters/answer/9008080 (HTML URL-prefix verification); controls and paths require live verification"
+  },
+  "personal": {
+    "path": "/auth/overview/personal",
+    "paths": [
+      "/auth/overview/personal"
+    ],
+    "private": true,
+    "fields": [
+      "Application type",
+      "Name"
+    ],
+    "fieldControls": {
+      "Application type": {
+        "role": "combobox"
+      }
+    },
+    "clicks": [
+      "Inspect",
+      "Configure",
+      "Continue",
+      "Download JSON"
+    ],
+    "controls": {
+      "Inspect": {
+        "readOnly": true
+      },
+      "Configure": {
+        "prepareOnly": true,
+        "role": "button"
+      },
+      "Continue": {
+        "role": "button",
+        "personOnly": true
+      },
+      "Download JSON": {
+        "role": "button",
+        "download": "client"
+      }
+    },
+    "observed": "Personal mode onboarding: Select Project defaults to Create a new project; only new-project option is present, named personal-mode-app. Application type offers Web application, Android, iOS and Desktop app; Name appears after Desktop app. AI-powered agent and User Data Policy are distinct checkboxes; Continue submits the agreement and remains the person\u2019s step.",
+    "defaultName": "personal-mode-app",
+    "agreement": "Google API Services: User Data Policy",
+    "newProjectPattern": "A project named ([a-z][a-z0-9-]+) will be created automatically",
+    "applicationTypes": [
+      "Web application",
+      "Android",
+      "iOS",
+      "Desktop app"
+    ]
+  },
+  "projects": {
+    "path": "/cloud-resource-manager",
+    "paths": [
+      "/cloud-resource-manager"
+    ],
+    "projectParam": false,
+    "fields": [],
+    "clicks": [
+      "Inspect"
+    ],
+    "controls": {
+      "Inspect": {
+        "readOnly": true,
+        "status": "projects"
+      }
+    },
+    "observed": "Personal onboarding can create a project different from the initially recorded project. Resource Manager exposes its name and derived project ID in a visible table row; recovery inspects only rows matching the onboarding project name."
+  },
+  "clients": {
+    "path": "/auth/clients",
+    "paths": [
+      "/auth/clients"
+    ],
+    "private": true,
+    "status": "clients",
+    "fields": [
+      "Client name"
+    ],
+    "clicks": [
+      "Inspect"
+    ],
+    "controls": {
+      "Inspect": {
+        "readOnly": true
+      }
+    },
+    "detailPathPattern": "^/auth/clients/[a-zA-Z0-9._-]+$",
+    "observed": "Clients are named links under /auth/clients/<public-client-id>. Inspect the selected client for a download control; if none is offered, create a separately approved Desktop client in the same project and capture its private download."
+  }
+}

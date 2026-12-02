@@ -17,7 +17,9 @@ function request(socket, payload) {
     conn.on('end', () => { if (!buffer.includes('\n')) reject(new Refusal('SOCKET_CLOSED', 'Engine closed without a receipt')); });
   });
 }
-function remote(host, payload, execute = spawn, {timeoutMs=30000}={}) {
+// The far engine allows its own WhatsApp send 30 s and SSH may take 15 s to connect, so waiting less than both
+// together reports a send as uncertain that the far side is still finishing.
+function remote(host, payload, execute = spawn, {timeoutMs=75000}={}) {
   insist(hostOK(host), 'INVALID_HOST', 'SSH host must be a configured alias');
   const account = payload.account || 'main'; accountDirectory('/unused', account);
   const runtime = account === 'main' ? '$HOME/.devdroid/text/runtime' : '$HOME/.devdroid/text/accounts/' + account + '/runtime';
@@ -38,6 +40,8 @@ function remote(host, payload, execute = spawn, {timeoutMs=30000}={}) {
     child.on('close', code => {
       const result=receipt();
       if(result)finish(null,result);
+      // ssh exits 255 when it never reached the other machine; nothing ran there, so the send is retried when the link returns.
+      else if(code===255&&!out&&/connect to host|Could not resolve hostname|No route to host|Network is unreachable|Connection (timed out|refused)|Operation timed out/i.test(err)){const e=new Refusal('SSH_UNREACHABLE',err.trim().slice(-300));e.notDelivered=true;finish(e);}
       else finish(new Refusal(code!==0?'SSH_FAILED':'SSH_PROTOCOL',err || `SSH exited ${code} without an acceptance receipt; no automatic retry`));
     });
     child.stdin.end(JSON.stringify(payload));

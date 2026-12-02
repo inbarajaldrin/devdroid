@@ -7,7 +7,12 @@ function read(file, initial) {
 function write(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+  const fd = fs.openSync(temp, 'w', 0o600);
+  try { fs.writeFileSync(fd, JSON.stringify(value, null, 2) + '\n'); fs.fsyncSync(fd); }
+  finally { fs.closeSync(fd); }
   fs.renameSync(temp, file);
+  // A receipt may follow this return: persist the rename as well as the contents.
+  const dir = fs.openSync(path.dirname(file), 'r');
+  try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
 }
 module.exports = { read, write };

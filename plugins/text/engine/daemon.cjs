@@ -5,7 +5,7 @@ const net = require('node:net');
 const { promisify } = require('node:util');
 const { execFile } = require('node:child_process');
 const { Engine } = require('./lib/engine.cjs');
-const { Ask } = require('./lib/ask.cjs');
+const { Ask, resolveAsk } = require('./lib/ask.cjs');
 const { read } = require('./lib/store.cjs');
 const { normalize } = require('./lib/normalize.cjs');
 const { ensureSocketFree } = require('./lib/socket.cjs');
@@ -22,9 +22,10 @@ async function main() {
   await ensureSocketFree(socket);
   const fatal = e => { console.error(JSON.stringify({ code: e.code || 'ENGINE_FAILED', error: e.message })); };
   const forward=require('./lib/client.cjs').forAccount(config.account || process.env.TEXT_ACCOUNT || 'main');
-  const engine = new Engine({ config, directory, rulesFile: path.join(directory, 'rules.json'), stateFile: path.join(directory, 'state.json'), wa: null,
+  const engine = new Engine({ config, directory, screen: require('./lib/screen.cjs').screen(), rulesFile: path.join(directory, 'rules.json'), stateFile: path.join(directory, 'state.json'), wa: null,
     forward,
-    ask: new Ask({ directory, ...(config.askScript ? { script: require('./lib/ask.cjs').locateAsk({ ...process.env, ASK_SCRIPT: process.env.ASK_SCRIPT || config.askScript }) } : {}) }), runScript: async (argv, args, { timeoutSeconds = 60 } = {}) => {
+    // A saved path that an update removed is looked up again rather than failing every delivery.
+    ask: new Ask({ directory, script:resolveAsk(config) }), runScript: async (argv, args, { timeoutSeconds = 60 } = {}) => {
       try {
         const result = await promisify(execFile)(argv[0], [...argv.slice(1), ...(args ? [args] : [])], { timeout: timeoutSeconds * 1000, maxBuffer: 1024 * 1024 });
         return result.stdout || result.stderr || '(no output)';
@@ -41,6 +42,8 @@ async function main() {
     },onBatch:async(raws,linked)=>{await listening;const results=await engine.receiveBatch(raws.map(raw=>normalize(raw,linked)));for(const result of results)if(result.status==='rejected')fatal(result.reason);return results;} });
   engine.wa = wa;
   const retryTimer = setInterval(() => engine.retry().catch(fatal), 30000); retryTimer.unref();
+  // Read ticks and stuck-question notices follow the agent sessions on this machine.
+  const watchTimer = setInterval(() => engine.watchSessions().catch(() => {}), 15000); watchTimer.unref();
   const server = net.createServer(conn => {
     let buffer = '', handled = false;
     conn.on('data', async data => {
@@ -61,7 +64,19 @@ async function main() {
     try{await engine.startup();accepting();console.log(JSON.stringify({listening:socket,host:config.host}));}
     catch(e){fatal(e);wa.close();server.close();process.exitCode=1;}
   });
-  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { clearInterval(retryTimer); wa.close(); server.close(); fs.rmSync(socket, { force: true }); process.exit(0); });
+  // Stop the receiver before draining. Every queued input is already durable, including work beyond the stop budget.
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return; stopping = true; clearInterval(retryTimer); clearInterval(watchTimer); server.close();
+    await stopWork(engine,wa);
+    fs.rmSync(socket, { force: true }); process.exit(0);
+  };
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop);
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'STARTUP_FAILED', error: e.message })); process.exitCode = e.exitCode ?? 1; });
-module.exports = { main };
+async function stopWork(engine,wa,budgetMs=15000) {
+  wa.close();let timer;
+  try { await Promise.race([Promise.allSettled([wa.drain?.(),...engine.pendingPosts.values()]), new Promise(done => {timer=setTimeout(done,budgetMs);})]); }
+  finally { clearTimeout(timer); }
+}
+module.exports = { main,stopWork };

@@ -16,7 +16,7 @@ posting.deadline_note. Output: the top-level `urgency` block. Nothing else in th
 days_left or reason differ from what is stored, so two runs on the same day write nothing the second
 time. Files keep their exact formatting (2-space JSON, UTF-8, trailing newline as found).
 
-Levels (SCHEMA.md), with the two cases the table leaves open made explicit:
+Default levels (thresholds and note patterns can be overridden under urgency in settings.json):
   now      deadline 0-7 days away, or a stated date has passed while deadline_note says the req is
            still live ("at least until", "req still live", "stated minimum")
   week     deadline 8-21 days away
@@ -41,9 +41,7 @@ import tempfile
 from pathlib import Path
 
 LEVELS = ("now", "week", "soon", "rolling", "none")
-SOFT = re.compile(r"at least until|req still live|stated minimum", re.I)
-STALE = re.compile(r"likely stale", re.I)
-from runtime import HOME
+from runtime import HOME, CODE, read_json
 
 DEFAULT_DIR = HOME / "data" / "postings"
 
@@ -57,31 +55,34 @@ def iso(s: str | None) -> dt.date | None:
         return None
 
 
-def compute(posting: dict, today: dt.date) -> dict:
+def compute(posting: dict, today: dt.date, settings=None) -> dict:
+    policy = {**read_json(CODE / 'tools/defaults.json')['urgency'], **(settings or {}).get('urgency', {})}
+    soft = re.compile(policy['soft_pattern'], re.I)
+    stale = re.compile(policy['stale_pattern'], re.I)
     posted, deadline = iso(posting.get("posted_on")), iso(posting.get("deadline"))
     note = posting.get("deadline_note") or ""
     by = days_left = None
     far = ""
-    if STALE.search(note):
+    if stale.search(note):
         if deadline:
             by, days_left = deadline.isoformat(), (deadline - today).days
         return dict(level="none", by=by, days_left=days_left, reason="likely stale; the person decides")
     if deadline:
         by, days_left = deadline.isoformat(), (deadline - today).days
         if days_left < 0:
-            if SOFT.search(note):
+            if soft.search(note):
                 return dict(level="now", by=by, days_left=days_left, reason="stated date passed, req still live")
             return dict(level="none", by=by, days_left=days_left, reason=f"deadline {by} passed")
-        if days_left <= 7:
+        if days_left <= policy['now_days']:
             return dict(level="now", by=by, days_left=days_left, reason=f"deadline {by}")
-        if days_left <= 21:
+        if days_left <= policy['week_days']:
             return dict(level="week", by=by, days_left=days_left, reason=f"deadline {by}")
-        if days_left <= 45:
+        if days_left <= policy['soon_days']:
             return dict(level="soon", by=by, days_left=days_left, reason=f"deadline {by}")
         far = f"; deadline {by} ({days_left} days)"
     if posted:
         age = (today - posted).days
-        level = "soon" if age >= 30 else "rolling"
+        level = "soon" if age >= policy['aging_days'] else "rolling"
         return dict(level=level, by=by, days_left=days_left, reason=f"rolling since {posted.isoformat()} ({age} day{'' if age == 1 else 's'}){far}")
     if deadline:
         return dict(level="rolling", by=by, days_left=days_left, reason=f"posted date unknown{far}")
@@ -126,7 +127,7 @@ def main() -> int:
     for path in sorted(a.dir.glob("*.json")):
         raw = path.read_text(encoding="utf-8")
         rec = json.loads(raw)
-        new = compute(rec.get("posting") or {}, a.today)
+        new = compute(rec.get("posting") or {}, a.today, read_json(HOME / "settings.json", {}))
         old = rec.get("urgency") or {}
         changed = any(old.get(k) != new[k] for k in ("level", "by", "days_left", "reason"))
         rows.append((LEVELS.index(new["level"]), new["by"] or "9999", rec.get("company", ""), rec.get("title", ""),

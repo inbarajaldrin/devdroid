@@ -97,9 +97,18 @@ Limits: only agent changes recorded in transcripts are visible; your manual edit
 “Abandoned” means rewound in the conversation, not reverted on disk. First/Last authored exclude abandoned edits.
 Matching is by path fragment after resolving shell cwd/assignments; a bare filename is a broad match across directories (labelled in the header).
 
+## Recover a file that is gone
+
+A file an agent wrote (a draft, a patch, a script) can usually be rebuilt from the transcripts after `/tmp` is wiped or a machine reboots. Don't call it lost before trying:
+
+1. `cq grep "<path or filename>" --include-self` finds the sessions that touched it (add `--host` if it lived on another machine).
+2. If the hit is in a subagent, `cq subagents <session>` lists them, and `cq tools <agent> --jsonl` drills in.
+3. Look at how it was written. Written with a file tool: the full content is in that tool call's input, so recover it verbatim. Built by a shell heredoc: the content is in the command. Produced by a script: rerun that script if it still exists. Edited in place: replay the edits in order on the last full version.
+4. Write it back, then compare it with what the transcript says it should contain.
+
 ## Cross-machine + ad-hoc transcripts
 
-- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** (its own index, Claude + Codex), falling back to a grep/fetch walk if the host has no cq install. A host typed where the command goes (`cq workstation search foo`) is understood.
+- `--host <ssh-target>` on `search`, `grep`, and `provenance` **runs cq on that host** (its own index, Claude + Codex), found through that host's session-tools plugin install record; all three stop with an error naming the host if its install record or cq script is missing. A host typed where the command goes (`cq workstation search foo`) is understood.
 - `--host` on session commands (`turns`, `context`, `raw`, …) fetches that session's JSONL into a local cache and inspects it here.
 - `--jsonl <path>` (every session-scoped command) inspects an arbitrary JSONL file — transcripts received via Slack/Syncthing/email.
 

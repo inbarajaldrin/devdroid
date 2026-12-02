@@ -1,20 +1,12 @@
 {
   "opencli": {
     "package": "@jackwener/opencli",
-    "version": "2.0.2",
-    "integrity": "sha512-+O+S+FQikiVunP/alMG//ww9D1lpgA24+C6ifyyzI4rZVT6GEJVqaiGZWbyI2i/Hcocs4l1K6gnNt+3Yaf2wtw=="
-  },
-  "chrome": {
-    "version": "149.0.7827.22",
-    "md5": {
-      "mac-arm64": "tocRI3YSND+YCcVw+n7osw==",
-      "mac-x64": "uUPv1+5HVyg6Wo4L+lQwbQ==",
-      "linux64": "NYGmdsZaEt52DDSQnZckRg=="
-    }
+    "version": "2.0.3",
+    "integrity": "sha512-CkmardXwEYYh80sIMXNL0I8LtdLJNGMhSA+E9v2eFn16AhariIjtJjOsMZZuM7j/i5Kt60rIPKa/cHPFMmVxeA=="
   },
   "extension": {
-    "version": "1.0.26",
-    "url": "https://github.com/jackwener/OpenCLI/releases/download/v2.0.2/opencli-extension-v1.0.26.zip",
-    "sha256": "2b2eff46fe4a21a0b02516e743005066e6317b48f15455c1c7b07f69ad7af211"
+    "version": "1.0.27",
+    "url": "https://github.com/jackwener/OpenCLI/releases/download/v2.0.3/opencli-extension-v1.0.27.zip",
+    "sha256": "8636d42a0fe44d7ba3b0603dbcd9581e8269ccbca950136d0dfc0ffc39a8a213"
   }
 }

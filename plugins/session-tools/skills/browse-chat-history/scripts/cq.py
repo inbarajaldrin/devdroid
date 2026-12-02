@@ -1833,18 +1833,16 @@ def _try_build_index(conn, force=False, project_filter=None, quiet=False):
 
 
 def cmd_search_remote(args):
-    """Remote search: SSH to <host> and grep across ~/.claude/projects/.
+    """Run the host's installed cq against its own index, preserving the search flags.
 
-    Returns the matching JSONL paths and derived session IDs. This is a
-    coarser tool than the local FTS5 path (no tokenization, no ranking, no
-    tier filters), but it works against any host with SSH + grep — no
-    remote cq install or index required. Use it to locate a session on a
-    remote machine, then drill in with `cq turns --host <host> <session>`.
+    Resolve session-tools through the host's Claude Code install record and refuse
+    when that record or its cq script is missing. Use `cq turns --host <host>
+    <session>` to inspect a matching session.
     """
-    # Prefer the remote's own cq: ranked FTS hits, same flags as local. The
-    # grep chain below is the fallback for hosts without a cq install — it
-    # returned no hits for 59% of remote searches.
-    rc = _run_remote_cq(args.host, args._argv, fallback_ok=True)
+    # Run the remote installation's ranked search with the caller's flags.
+    # A missing install record or cq script is an error.
+    # A host is searched only through its own cq and index; without an install record it is an error.
+    rc = _run_remote_cq(args.host, args._argv)
     if rc is not None:
         sys.exit(rc)
     if not args.query:
@@ -2220,25 +2218,80 @@ def cmd_search(args):
             print(line)
 
 
-REMOTE_CQ = "~/.claude/skills/browse-chat-history/scripts/cq.py"
+REMOTE_PATH = "skills/browse-chat-history/scripts/cq.py"
+INSTALL_RECORD = "~/.claude/plugins/installed_plugins.json"
+NO_RECORD, NO_CQ = 86, 87
+
+
+def _session_tools_install(record):
+    """The installPath of the session-tools plugin that Claude Code loads
+    outside any project, from a parsed installed_plugins.json: a user-scope
+    install first, then a managed one; between marketplaces, the most recently
+    updated. Project and local installs belong to one folder, so they do not
+    count. None when there is no such install."""
+    best = None
+    for plugin_id, entries in (record.get("plugins") or {}).items():
+        if plugin_id.rpartition("@")[0] != "session-tools" or not isinstance(entries, list):
+            continue
+        for e in entries:
+            if not isinstance(e, dict) or not e.get("installPath"):
+                continue
+            rank = {"user": 2, "managed": 1}.get(e.get("scope"))
+            if rank is None:
+                continue
+            key = (rank, e.get("lastUpdated") or "")
+            if best is None or key > best[0]:
+                best = (key, e["installPath"])
+    return best and best[1]
+
+
+# Runs on the other machine as `python3 -c`: finds cq through Claude Code's
+# install record, then replaces itself with it. The function above is sent
+# along so both machines choose the install the same way.
+_REMOTE_LAUNCH = """
+import json, os, sys
+try:
+    record = json.load(open(os.path.expanduser(%r)))
+except (OSError, ValueError):
+    sys.exit(%d)
+%s
+path = _session_tools_install(record)
+if not path:
+    sys.exit(%d)
+cq = os.path.join(path, %r)
+if not os.path.isfile(cq):
+    sys.stderr.write(cq + "\\n")
+    sys.exit(%d)
+os.execvp("python3", ["python3", cq] + sys.argv[1:])
+"""
+
+
+def _remote_launch_script():
+    import inspect
+    return _REMOTE_LAUNCH % (INSTALL_RECORD, NO_RECORD, inspect.getsource(_session_tools_install),
+                             NO_RECORD, REMOTE_PATH, NO_CQ)
 
 
 def _run_remote_cq(host, argv, timeout=240, fallback_ok=False, capture=False):
     """Run cq itself on `host` (its own index, its own non-blocking refresh)
-    and stream the output. Returns the exit code, or None when the remote has
-    no cq install and `fallback_ok` lets the caller fall back. With capture=True
-    returns (exit code, stdout) instead of printing."""
-    remote = (f"f={REMOTE_CQ}; [ -f $f ] || exit 86; "
-              f"exec python3 $f {' '.join(shlex.quote(a) for a in argv)}")
+    and stream the output. cq is found only through the session-tools entry
+    in the host's Claude Code install record. Returns the exit code, or None
+    when the host has no such install and `fallback_ok` lets the caller fall
+    back. With capture=True returns (exit code, stdout) instead of printing."""
+    remote = ("exec python3 -c " + shlex.quote(_remote_launch_script()) + " "
+              + " ".join(shlex.quote(a) for a in argv))
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, "bash -lc " + shlex.quote(remote)]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         sys.exit(f"error: cq on {host} timed out (>{timeout}s)")
-    if r.returncode == 86:
+    if r.returncode in (NO_RECORD, NO_CQ):
+        why = (f"no session-tools plugin in {host}'s {INSTALL_RECORD}" if r.returncode == NO_RECORD else
+               f"{host}'s session-tools install has no cq at {r.stderr.strip()[-300:]}")
         if fallback_ok:
+            print(f"# {why}; searching {host} without cq", file=sys.stderr)
             return None
-        sys.exit(f"error: no cq install on {host} ({REMOTE_CQ} missing)")
+        sys.exit(f"error: cannot run cq on {host}: {why}. Install the session-tools plugin there.")
     if r.returncode == 255:
         if fallback_ok:
             print(f"# ssh {host} failed: {r.stderr.strip()[-200:]}", file=sys.stderr)
@@ -3759,7 +3812,7 @@ def cmd_provenance(args):
     for h in hosts:
         # Prefer the remote's own cq (walks its Claude AND Codex transcripts
         # in place); fall back to fetching its Claude JSONLs here.
-        got = _run_remote_cq(h, ["provenance", path_query, "--json"], fallback_ok=True, capture=True)
+        got = _run_remote_cq(h, ["provenance", path_query, "--json"], capture=True)
         if got is not None and got[0] == 0:
             try:
                 doc = json.loads(got[1])

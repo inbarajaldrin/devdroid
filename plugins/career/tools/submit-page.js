@@ -15,6 +15,11 @@
   const hashed=await readForm(true);
   const page=await readForm(false);
   if (page.url!==careerApproved.url || page.unreadable.length || page.challenge || page.signed_out || page.blocked || page.account_creation || page.confirmation) return refuse();
+  for (const raw of page.safety_fields || []) {
+    if (raw.human_only && !(raw.type==='checkbox' && page.fields.some(f=>f.selector===raw.selector && f.human_completed && f.type==='checkbox')))return refuse();
+  }
+  const personalAction=/\b(?:create|register|sign\s*up|enroll|consent|terms|agree|accept|acknowledge|certify|signature|password|verification|captcha)\b/i;
+  if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && personalAction.test(c.name+' '+c.visible_name)))return refuse();
   const invalid=Array.from(initialControl.form?.querySelectorAll('input:invalid,select:invalid,textarea:invalid') || []).filter(el=>!
     page.fields.some(f=>f.type==='multiselect' && f.value && Object.values(f.option_selectors).some(s=>document.querySelector(s)===el)));
   if (page.errors.length || invalid.length) return refuse('FORM_ERRORS');
@@ -29,18 +34,14 @@
     if (field.human_only && !(row.human_completed && field.type==='checkbox' && (!field.required || field.value==='Yes'))) return refuse();
     const el=document.querySelector(field.selector);
     if (!el || el.disabled) return refuse();
-    let value=el.value || '';
-    if (field.type==='combobox') value=field.value;
-    if (field.type==='select') value=el.value ? (el.selectedOptions[0]?.textContent || '').replace(/\s+/g,' ').trim() : '';
-    if (field.type==='radio') value=Object.entries(field.option_selectors).find(([,selector])=>document.querySelector(selector)?.checked)?.[0] || '';
-    if (field.type==='multiselect') value=Object.entries(field.option_selectors).filter(([,selector])=>document.querySelector(selector)?.checked).map(([option])=>option).join('; ');
-    if (field.type==='checkbox') value=el.checked ? 'Yes' : 'No';
-    if (field.type==='file') {
+    if (!same(row.write,field.write) || !same(row.compare,field.compare)) return refuse();
+    let value=field.value;
+    if (field.write?.command==='upload') {
       value=field.value;
       if (field.upload_pending || (field.upload_native!==false && el.files?.[0]!==files.get(el)) ||
           uploadIds.get(field.name)!==field.upload_id || hashes.get(field.name)!==row.upload_sha256) return refuse();
     }
-    if (value!==(field.type==='file' ? row.upload_name || '' : row.value)) return refuse();
+    if (value!==(field.write?.command==='upload' ? row.upload_name || '' : row.value)) return refuse();
   }
   const el=document.querySelector(page.submit_control.selector);
   if (el!==initialControl || !page.submit_control.enabled || el.matches(':disabled')) return refuse();

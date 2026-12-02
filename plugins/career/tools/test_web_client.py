@@ -7,6 +7,52 @@ from test_form_reader import reader
 from test_workflow import api, system, ready, seed
 
 
+def test_pay_uses_normalized_currency_and_workspace_conversion_labels(reader):
+    web = CODE / 'skills/jobs/examples/web'
+    postings = []
+    cases = [('EUR', 'hour', [40, 55], [40000, 55000], 'EUR 40-55/hr · ≈EUR 40K-55K/yr'),
+             ('CAD', 'year', [40, 55], [40000, 55000], '≈CAD 40-55/hr · CAD 40K-55K/yr'),
+             ('€', 'week', [40, 40], [40000, 40000], '≈€ 40/hr · ≈€ 40K/yr'),
+             ('USD', 'hour', [40, 55], [40000, 55000], '$40-55/hr · ≈$40K-55K/yr'),
+             (None, 'hour', [40, 40], [40000, 40000], '$40/hr · ≈$40K/yr')]
+    for i, (currency, unit, hourly, yearly, _) in enumerate(cases):
+        normalized = {'hourly':hourly, 'yearly':yearly, 'unit':unit}
+        if currency is not None:
+            normalized['currency'] = currency
+        postings.append({'id':f'pay-{i}', 'company':'Example Company', 'title':f'Pay test {i}',
+                         'status':'new', 'url':'https://careers.example.org/role',
+                         'posting':{'pay':'Posted pay', 'pay_normalized':normalized}})
+    boot = """
+    localStorage.setItem('careerapp.token', 'synthetic-token');
+    location.hash='#/inbox';
+    window.fetch = async path => new Response(JSON.stringify(path.endsWith('/postings') ? POSTINGS : []),
+      {status:200, headers:{'Content-Type':'application/json'}});
+    """.replace('POSTINGS', json.dumps(postings))
+    html = (web / 'index.html').read_text().replace('<script src="app.js" defer></script>', '')
+    reader(html.replace('</body>', '<script>' + boot + (web / 'app.js').read_text() + '</script></body>'))
+    def wait(expression):
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            result = reader.command('eval', expression)
+            if result:
+                return result
+            time.sleep(.05)
+        raise AssertionError(reader.command('eval', 'document.body.innerText'))
+    wait("!!document.querySelector('button.company')")
+    reader.command('eval', "document.querySelector('button.company').click(); true")
+    wait("document.querySelectorAll('.chip.pay').length === 5")
+    for i, (currency, unit, _, _, expected) in enumerate(cases):
+        chip = f"document.querySelector('[data-id=pay-{i}] .chip.pay')"
+        assert reader.command('eval', chip + '.textContent') == expected
+        label = reader.command('eval', chip + '.getAttribute("aria-label")')
+        assert (currency or 'USD') in label and "workspace's pay settings" in label
+        assert 'dollars' not in label and '40 h/week' not in label
+        assert reader.command('eval', chip + '.querySelector(".approx").title') == "converted using the workspace's pay settings"
+    reader.command('eval', "location.hash='#/posting/pay-0'; true")
+    wait("!!document.querySelector('.pane-detail .num.strong[aria-label]')")
+    assert reader.command('eval', "document.querySelector('.pane-detail .num.strong[aria-label]').textContent") == cases[0][-1]
+
+
 def test_job_inbox_detail_and_questions_render_without_feature_dependencies(reader):
     web = CODE / 'skills/jobs/examples/web'
     posting = {'id':'synthetic-role', 'company':'Example Company', 'title':'Test engineer',

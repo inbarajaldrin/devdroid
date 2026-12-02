@@ -5,7 +5,7 @@ description: Show the person a change as a GitHub-style diff in their browser an
 
 A person judges a change better on a rendered diff than in a terminal, and their approval is the reason to open one. Show them exactly what is about to be committed, wait for them, and act on what they said.
 
-difit needs Node 21 or newer. From inside the repository run `scripts/difit.sh up`, which shows everything uncommitted and includes new files. Name another target to narrow it: `up staged`, `up working`, `up HEAD~2`, `up feature main`, or `up -- --pr <url>`. Never run bare `difit`: it shows the last commit rather than the work in progress. `up` prints the files in the diff and the address. Check that the list matches what you meant to show before you give the address to the person.
+difit needs Node 21 or newer. From inside the repository run `scripts/difit.sh up`, which shows everything uncommitted and includes new files. Name another target to narrow it: `up staged`, `up working`, `up HEAD~2`, `up feature main`, or `up -- --pr <url>`. Never run bare `difit`: it shows the last commit rather than the work in progress. `up` prints the files in the diff and the address. Check that the list matches what you meant to show before you give the address to the person. A very large diff is slow to move around in, so show it in pieces, such as one plugin or folder per view.
 
 There is no signal when a review is finished, so wait until the person says so. Then `scripts/difit.sh comments` prints what they wrote; nothing printed means they had nothing to change. After you edit, tell them to refresh the tab; a change of target needs another `up`.
 

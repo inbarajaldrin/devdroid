@@ -1,0 +1,20 @@
+{
+  "branding": {
+    "source": "Google Cloud Console Branding fields",
+    "path": "/auth/branding",
+    "fields": ["App name", "User support email", "Application home page", "Application privacy policy link", "Application terms of service link", "Authorized domain 1", "Email addresses"]
+  },
+  "publishDisabled": {
+    "source": "Google Cloud Console response fixture",
+    "text": "Valid app name, support email, homepage url, and privacy policy url are required for switching the app to external production mode."
+  },
+  "testerRefused": {
+    "source": "Google Cloud Console response fixture",
+    "text": "Ineligible accounts not added. The following email addresses are either not associated with a Google Account or the account is not eligible for designation as a test user."
+  },
+  "domain": {
+    "source": "https://support.google.com/webmasters/answer/9008080; synthetic URL-prefix property and challenge, not a live Console observation",
+    "filename": "googleabcdef.html",
+    "content": "google-site-verification: googleabcdef.html\n"
+  }
+}

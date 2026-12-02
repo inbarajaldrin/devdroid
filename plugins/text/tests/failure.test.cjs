@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
@@ -7,16 +8,17 @@ const {write} = require('../engine/lib/store.cjs');
 const notDelivered=message=>Object.assign(new Error(message),{notDelivered:true});
 function fixture(t, mode='answer') {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'text-failure-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const target={kind:'live',agent:'claude',host:'mac',id:'11111111-1111-4111-8111-111111111111',name:'worker'};
+  const target={kind:'live',agent:'claude',host:'local',id:'11111111-1111-4111-8111-111111111111',name:'worker'};
   const rulesFile=path.join(dir,'rules.json'),stateFile=path.join(dir,'state.json'),sends=[],asks=[];
   write(rulesFile,{version:1,permissions:{'jobs@g.us':{send:'allow'}},rules:[{chat:'jobs@g.us',label:'Jobs',target,answerMode:mode,allow:['friend@lid'],triggers:{every:true}}]});
   const wa={messageId:require('./native-id.cjs').nativeId,resolve:async c=>c==='me'?'owner@lid':c,send:async(chat,text,options)=>sends.push({chat,text,options})};
   const ask={deliver:async(...a)=>{asks.push(a);return {status:'delivered'};}};
-  const options={config:{host:'mac',homeHost:'mac',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile,wa,ask};
-  let engine=new Engine(options), serial=0;
+  const options={config:{host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},rulesFile,stateFile,wa,ask};
+  const makeEngine=()=>{const e=new Engine(options);e.agentExecute=async()=>({stdout:'[]'});return e;};
+  let engine=makeEngine(), serial=0;
   const receive=(m={})=>engine.receive({id:'phone'+(++serial),chat:'jobs@g.us',senders:['friend@lid'],text:'original question',...m});
   const owner=(text,m={})=>receive({chat:'owner@lid',senders:['owner@lid'],text,...m});
-  return {options,dir,wa,ask,sends,asks,target,receive,owner,get e(){return engine;},restart(){engine=new Engine(options);return engine;}};
+  return {options,dir,wa,ask,sends,asks,target,receive,owner,get e(){return engine;},restart(){engine=makeEngine();return engine;}};
 }
 test('agent unreachable, login, quota, broken customization and uncertain acceptance are held with the message and cause',async t=>{
   for(const why of ['agent unreachable','login expired','quota 429','customization TypeError','uncertain acceptance']) {
@@ -93,12 +95,12 @@ test('failed draft release keeps approval and media; resend cannot widen the rul
   assert.ok(f.e.state.deliveries[incoming.deliveryId].responseReceipt.ok);
 });
 test('script customization failures retain exact argv, arguments and message until owner resend',async t=>{
-  const f=fixture(t),r=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...r,commands:{'/usage':{type:'script',host:'mac',argv:['/custom','literal']}}}]});
+  const f=fixture(t),r=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...r,commands:{'/usage':{type:'script',host:'local',argv:['/custom','literal']}}}]});
   f.e.runScript=async()=>{throw notDelivered('customization broken');};await assert.rejects(f.receive({text:'/usage $(literal)',senders:['owner@lid']}));
   const held=Object.values(f.e.state.failures)[0];f.e.runScript=async(argv,args)=>{assert.deepEqual(argv,['/custom','literal']);assert.equal(args,'$(literal)');return 'fixed';};
   await f.owner('resend '+held.id);assert.match(f.sends.at(-1).text,/fixed/);assert.equal(f.asks.length,0);
 });
-test('legacy pending agent retries become held without delivering under the new policy',async t=>{
+test('legacy pending agent retries become held without automatic delivery',async t=>{
   const f=fixture(t);f.e.state.deliveries.old={id:'old',status:'pending',prompt:'old message',target:f.target,chat:'jobs@g.us',rule:f.e.rules().rules[0]};f.e.save();
   write(path.join(f.dir,'retry.json'),[{id:'old',route:{id:'old'},message:'',kind:'text',attempts:0}]);f.restart();await f.e.retry();
   assert.equal(f.asks.length,0);assert.equal(f.e.retryQueue.count(),0);assert.equal(Object.values(f.e.state.failures)[0].status,'held');
@@ -185,9 +187,9 @@ test('a killed ask handshake is unknown even with quota prose and cannot be repl
   await assert.rejects(ask.deliver(f.target,'message',{}),e=>e.code==='ASK_ACCEPTANCE_UNKNOWN'&&e.notDelivered===false);
 });
 test('a home start with missing metadata stays held until an inspected session ID avoids a second start',async t=>{
-  const f=fixture(t),home={kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'mac',cwd:'/project'},r=f.e.rules().rules[0],calls=[];
+  const f=fixture(t),home={kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'local',cwd:'/project'},r=f.e.rules().rules[0],calls=[];
   write(f.options.rulesFile,{version:1,rules:[{...r,target:home}]});
-  f.e.ask=new Ask({directory:f.dir,script:'/fake/ask.py',execute:async(_bin,args)=>{calls.push(args);fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted',code:'ENQUEUED'}));if(calls.length>1)fs.writeFileSync(args[args.indexOf('--metadata')+1],JSON.stringify({sessionId:f.target.id,status:'delivered'}));return {stdout:'',stderr:''};}});
+  f.e.ask=new Ask({directory:f.dir,script:'/fake/ask.py',execute:async(_bin,args)=>{if(args.includes('--inspect')){assert.ok(args.includes('--compaction-only'));return {stdout:'{"compactedAt":0}',stderr:''};}calls.push(args);fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted',code:'ENQUEUED'}));if(calls.length>1)fs.writeFileSync(args[args.indexOf('--metadata')+1],JSON.stringify({sessionId:f.target.id,status:'delivered'}));return {stdout:'',stderr:''};}});
   await assert.rejects(f.receive(),{code:'ASK_ACCEPTANCE_UNKNOWN'});const held=Object.values(f.e.state.failures)[0];
   await assert.rejects(f.owner('resend '+held.id),{code:'ACCEPTANCE_UNKNOWN'});assert.equal(calls.length,1);
   await assert.rejects(f.e.request({cmd:'failure-resolve',id:held.id,outcome:'accepted',evidence:'Inspected the started home session'}),{code:'ASK_METADATA'});
@@ -195,28 +197,37 @@ test('a home start with missing metadata stays held until an inspected session I
   await f.receive();assert.equal(calls.length,2);assert.equal(calls[1].includes('--start'),false);assert.equal(calls[1][calls[1].indexOf('--session')+1],f.target.id);
 });
 test('an accepted agent reply reconciles a lost ask acknowledgement instead of rejecting its answer',async t=>{
-  const f=fixture(t);f.ask.deliver=async()=>{throw new Error('acknowledgement lost after acceptance');};await assert.rejects(f.receive());
+  const f=fixture(t);f.ask.deliver=async()=>{throw Object.assign(new Error('acknowledgement lost after acceptance'),{assignment:{agent:f.target.agent,id:f.target.id}});};await assert.rejects(f.receive());
   const d=Object.values(f.e.state.deliveries)[0],held=Object.values(f.e.state.failures)[0];
   await f.e.request({cmd:'respond',deliveryId:d.id,message:'the answer',receipt:{sessionId:f.target.id}});
   assert.equal(f.e.state.deliveries[d.id].receipt.evidence,'agent-response');assert.equal(f.e.state.failures[held.id].status,'sent');
   assert.equal(f.sends.filter(s=>s.chat==='jobs@g.us').length,1);await assert.rejects(f.owner('resend '+held.id),{code:'RESEND_ALREADY_RELEASED'});
 });
-test('crash before prompt creation retains the genuine intake and releases it only once',async t=>{
-  const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});
+test('a message the engine stopped on before dispatch retries by itself, once, with no hold or notice',async t=>{
+  const f=fixture(t);f.e.currentAgent=()=>new Promise(()=>{});
   void f.receive({id:'before-prompt'}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.restart();await f.e.retry();const held=Object.values(f.e.state.failures);assert.equal(held.length,1);assert.equal(held[0].error.code,'INTAKE_INTERRUPTED');assert.equal(held[0].acceptance,'not-delivered');
-  f.ask.inspect=async()=>({});await f.owner('resend '+held[0].id);assert.equal(f.asks.length,1);assert.match(f.asks[0][1],/original question/);
-  await assert.rejects(f.owner('resend '+held[0].id),{code:'RESEND_ALREADY_RELEASED'});assert.equal(fs.readdirSync(f.e.intakeDirectory).length,0);
+  f.restart();await f.e.retry();
+  const failures=Object.values(f.e.state.failures);assert.equal(failures.length,1);assert.equal(failures[0].error.code,'INTAKE_INTERRUPTED');assert.equal(failures[0].status,'sent');
+  assert.equal(f.asks.length,1);assert.match(f.asks[0][1],/original question/);assert.equal(f.sends.length,0);
+  await assert.rejects(f.owner('resend '+failures[0].id),{code:'RESEND_ALREADY_RELEASED'});assert.equal(fs.readdirSync(f.e.intakeDirectory).length,0);
+  f.restart();await f.e.retry();assert.equal(f.asks.length,1);
+});
+test('an interrupted message whose retry fails for another reason is held and reported',async t=>{
+  const f=fixture(t);f.e.currentAgent=()=>new Promise(()=>{});
+  void f.receive({id:'before-prompt'}).catch(()=>{});await new Promise(r=>setImmediate(r));
+  f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};f.restart();await f.e.retry();
+  const held=Object.values(f.e.state.failures).find(x=>x.status==='held');assert.ok(held);assert.match(f.sends.at(-1).text,/original question/);
+  f.ask.deliver=async(...a)=>{f.asks.push(a);return {status:'delivered'};};await f.owner('resend '+held.id);assert.equal(f.asks.length,1);
 });
 test('WhatsApp redelivery before the first retry tick cannot erase interrupted intake',async t=>{
-  const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});void f.receive({id:'redelivered'}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.restart();const duplicate=await f.receive({id:'redelivered'});assert.equal(duplicate.duplicate,true);assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(f.asks.length,0);
-  f.ask.inspect=async()=>({});await f.owner('resend '+Object.values(f.e.state.failures)[0].id);assert.equal(f.asks.length,1);
+  const f=fixture(t);f.e.currentAgent=()=>new Promise(()=>{});void f.receive({id:'redelivered'}).catch(()=>{});await new Promise(r=>setImmediate(r));
+  f.restart();const duplicate=await f.receive({id:'redelivered'});assert.equal(duplicate.duplicate,true);
+  assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(f.asks.length,1);
 });
 test('interrupted DM intake replays through its canonical phone/LID address',async t=>{
   const f=fixture(t),rule=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...rule,chat:'friend@s.whatsapp.net',aliases:['friend@lid']}]});
-  f.ask.inspect=()=>new Promise(()=>{});void f.receive({id:'aliased',chat:'friend@lid',chatAliases:['friend@lid','friend@s.whatsapp.net']}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.restart();await f.e.retry();const held=Object.values(f.e.state.failures)[0];f.ask.inspect=async()=>({});await f.owner('resend '+held.id);assert.equal(f.asks.length,1);
+  f.e.currentAgent=()=>new Promise(()=>{});void f.receive({id:'aliased',chat:'friend@lid',chatAliases:['friend@lid','friend@s.whatsapp.net']}).catch(()=>{});await new Promise(r=>setImmediate(r));
+  f.restart();await f.e.retry();assert.equal(f.asks.length,1);
 });
 test('attachment intake failures hold text and raw metadata until one genuine resend recovers all content',async t=>{
   const f=fixture(t);f.wa.download=async()=>{throw new Error('attachment fetch refused');};
@@ -240,7 +251,7 @@ test('broken rules retain genuine input and explain the exact file in the owner 
   fs.writeFileSync(f.options.rulesFile,original);await f.owner('resend '+held.id);assert.equal(f.asks.length,1);
 });
 test('a completed script keeps its output through a formatter failure without executing twice',async t=>{
-  const f=fixture(t),rule=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...rule,commands:{'/usage':{type:'script',host:'mac',argv:['/custom']}}}]});
+  const f=fixture(t),rule=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...rule,commands:{'/usage':{type:'script',host:'local',argv:['/custom']}}}]});
   let runs=0;f.e.runScript=async()=>{runs++;return 'retained result';};const format=f.e.format;f.e.format=()=>{throw new Error('broken formatter');};
   await assert.rejects(f.receive({text:'/usage',senders:['owner@lid']}));const held=Object.values(f.e.state.failures)[0];f.e.format=format;
   await f.owner('resend '+held.id);assert.equal(runs,1);assert.match(f.sends.at(-1).text,/retained result/);
@@ -286,4 +297,72 @@ test('hung transport attempts release bounded retry workers and leave ordinary s
   for(let i=0;i<4;i++)await assert.rejects(f.e.request({cmd:'send',chat:'jobs@g.us',message:'pending '+i,confirmed:true,target:f.target}));
   hang=true;await f.e.retry();assert.equal(f.e.retryQueue.count(),0);assert.equal(Object.values(f.e.state.failures).filter(x=>x.status==='held').length,4);
   assert.ok((await f.e.request({cmd:'send',chat:'me',message:'still usable',style:'plain'})).ok);
+});
+
+const noticeFixture=t=>{
+  const f=fixture(t),fixer={kind:'live',agent:'claude',host:'local',id:'22222222-2222-4222-8222-222222222222',name:'fixer'};
+  const bundle=JSON.parse(fs.readFileSync(f.options.rulesFile,'utf8'));
+  bundle.rules.push({chat:'notice@g.us',label:'Notices',target:fixer,answerMode:'answer',private:true,allow:[],triggers:{every:true}});
+  bundle.permissions['notice@g.us']={send:'allow'};
+  write(f.options.rulesFile,bundle);f.options.config.noticeChat='notice@g.us';f.restart();
+  return {...f,fixer,get e(){return f.e;}};
+};
+function reportCompletion(f){
+  const report=f.e.reportFailure.bind(f.e);let pending;
+  f.e.reportFailure=(...args)=>(pending=report(...args));
+  return async()=>{assert.ok(pending,'failure reporting started');await pending.catch(()=>{});};
+}
+test('the notice chat agent hears of a held message without its text',async t=>{
+  const f=noticeFixture(t),reported=reportCompletion(f);let calls=[];
+  f.ask.deliver=async(target,prompt)=>{calls.push({target,prompt});if(target.id===f.target.id)throw notDelivered('agent unreachable');return {status:'delivered'};};
+  await assert.rejects(f.receive(),/agent unreachable/);await reported();
+  const held=Object.values(f.e.state.failures)[0],report=calls.find(c=>c.target.id===f.fixer.id);
+  assert.ok(report.prompt.includes(held.id));assert.match(report.prompt,/agent unreachable/);
+  assert.doesNotMatch(report.prompt,/original question/);assert.equal(held.reported,'sent');
+});
+test('a report that cannot reach the agent stays quiet and never becomes another failure',async t=>{
+  const f=noticeFixture(t),reported=reportCompletion(f);f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};
+  await assert.rejects(f.receive(),/agent unreachable/);await reported();
+  assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(Object.values(f.e.state.failures)[0].reported,'failed');
+});
+test('a scheduled job posts plainly in a private group, where agents are stamped',async t=>{
+  const f=noticeFixture(t);
+  await f.e.request({cmd:'send',chat:'notice@g.us',message:'reminder',name:'daily-agenda',confirmed:false});
+  assert.equal(f.sends.at(-1).chat,'notice@g.us');assert.equal(f.sends.at(-1).text,'AI: reminder');
+});
+test('a send caught by a reconnect before its name resolved finishes on the transport retry',async t=>{
+  const f=fixture(t);const resolve=f.wa.resolve;let down=true;
+  f.wa.resolve=async c=>{if(down)throw Object.assign(new Error('reconnecting'),{code:'WA_RECONNECTING',notDelivered:true,retryable:true});return c==='Jobs'?'jobs@g.us':resolve(c);};
+  await assert.rejects(f.e.request({cmd:'send',chat:'Jobs',message:'reminder'}));
+  const held=Object.values(f.e.state.failures)[0];assert.equal(held.status,'retrying');
+  down=false;await f.e.retry();
+  assert.equal(held.status,'sent');assert.equal(f.sends.at(-1).chat,'jobs@g.us');
+});
+test('a held named send is not re-resolved by a later release',async t=>{
+  const f=fixture(t);
+  const file=path.join(f.dir,'held.json');write(file,{kind:'request',request:{cmd:'send',chat:'Jobs',message:'x'}});
+  await assert.rejects(f.e.performFailure({id:'x',file,status:'resending'}),/exact address/);
+});
+test('a scheduled job refused for its chat is reported once, not on every run',async t=>{
+  const f=fixture(t);f.wa.resolve=async()=>{throw Object.assign(new (require('../engine/lib/errors.cjs').Refusal)('CHAT_UNRESOLVED','two names match'));};
+  await assert.rejects(f.e.request({cmd:'send',chat:'Group',message:'in 60 min'}),/two names/);
+  await assert.rejects(f.e.request({cmd:'send',chat:'Group',message:'in 55 min'}),/two names/);
+  assert.equal(Object.values(f.e.state.failures).filter(x=>x.status==='held').length,1);
+});
+test('an attachment on its own is held as a draft and posted with no caption',async t=>{
+  const f=fixture(t);const bundle=JSON.parse(fs.readFileSync(f.options.rulesFile,'utf8'));bundle.permissions['jobs@g.us']={send:'ask'};write(f.options.rulesFile,bundle);f.restart();
+  const held=await f.e.request({cmd:'send',chat:'jobs@g.us',message:'',media:{kind:'file',name:'model.zip',data:'YWJj'}});
+  assert.ok(held.draftId);assert.match(f.sends.at(-1).text,/attachment only/);
+  await f.owner('send '+held.draftId);
+  const posted=f.sends.find(s=>s.chat==='jobs@g.us');assert.equal(posted.text,'');assert.equal(posted.options.media.name,'model.zip');
+  await assert.rejects(f.e.request({cmd:'send',chat:'jobs@g.us',message:'  '}),{code:'MESSAGE_REQUIRED'});
+});
+test('a report that does not get through is tried again while the message is held',async t=>{
+  const f=noticeFixture(t),reported=reportCompletion(f);let reports=0;
+  f.ask.deliver=async target=>{if(target.id===f.fixer.id){reports++;if(reports===1)throw Object.assign(new Error('stuck'),{code:'ASK_ACCEPTANCE_UNKNOWN'});return {status:'delivered'};}throw notDelivered('agent unreachable');};
+  const timers=[];const real=global.setTimeout;global.setTimeout=(fn,ms)=>{timers.push({fn,ms});return {unref(){}};};t.after(()=>{global.setTimeout=real;});
+  await assert.rejects(f.receive(),/agent unreachable/);await reported();
+  const held=Object.values(f.e.state.failures)[0];assert.equal(held.reported,'failed');assert.equal(timers.at(-1).ms,60000);
+  timers.at(-1).fn();await reported();
+  assert.equal(held.reported,'sent');assert.equal(reports,2);
 });

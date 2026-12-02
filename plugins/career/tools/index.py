@@ -36,9 +36,11 @@ URL_RE = re.compile(r"https?://[^\s|)>\]]+")
 
 
 def norm_url(u: str) -> str:
-    u = (u or "").strip().rstrip("/").lower()
-    u = re.sub(r"[?#].*$", "", u) if "greenhouse" not in u and "gh_jid" not in u else u
-    return u
+    from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+    value = urlsplit((u or '').strip())
+    query = [(k,v) for k,v in parse_qsl(value.query, keep_blank_values=True) if not k.lower().startswith('utm_') and k.lower() not in ('ref','source')]
+    path = value.path.rstrip('/')
+    return urlunsplit((value.scheme.lower(),value.netloc.lower(),path,urlencode(sorted(query)),''))
 
 
 def load_records() -> list[dict]:

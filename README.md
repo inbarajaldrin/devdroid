@@ -8,7 +8,7 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 
 ```text
 /plugin marketplace add inbarajaldrin/devdroid
-/plugin install session-tools@devdroid    # /ask /browse-chat-history /fork-session /handoff /continue-from-handoff
+/plugin install session-tools@devdroid    # /ask /browse-chat-history /fork-session /move-session /handoff /continue-from-handoff
 /plugin install text@devdroid             # /text
 /plugin install sign-in@devdroid          # /sign-in
 /plugin install career@devdroid           # /jobs
@@ -16,6 +16,8 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 /plugin install dev-tools@devdroid        # /difit /gitpass /timetravel /building-rules /live-fetch-skill-builder
 /plugin install utils@devdroid            # /airdrop /capture-window
 ```
+
+In Claude Code, installing a plugin also installs the plugins it needs: text brings session-tools, and career brings sign-in, session-tools and docs. Codex installs only the plugin you name, so add those alongside.
 
 In Codex, the same plugins install the same way:
 
@@ -39,6 +41,7 @@ codex plugin add utils@devdroid
 | `ask` | Message any Claude Code or Codex agent, across providers and your connected machines: dispatch work, review changes, get a second opinion |
 | `browse-chat-history` | Search past sessions, and trace who wrote a file and why |
 | `fork-session` | Branch a Claude Code or Codex session at any turn, leaving the original alone |
+| `move-session` | Move an agent's session (Claude Code or Codex), and its workspace when it needs one, to another machine over ssh, and bring it back with the new turns |
 | `handoff` | Write a note so a fresh agent can pick up the work |
 | `continue-from-handoff` | Resume from the latest handoff note |
 
@@ -91,3 +94,42 @@ See [NOTICES.md](NOTICES.md).
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+## Deploying to a machine
+
+`node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]` deploys this checkout's sign-in runtime
+and WhatsApp engines to the selected machine. Without `--host`, it updates local Claude Code devdroid
+plugins from the registered marketplace. Remote deployment requires a clean local tree at HEAD. It
+archives that commit for the runtimes and copies a git bundle of the same commit over SSH to the
+devdroid marketplace checkout registered in that host's `~/.claude/plugins/known_marketplaces.json`.
+The checkout must be a git repository with no local changes (including untracked files); refusal
+leaves the remote checkout and runtimes unchanged. Checkout refuses conflicts with ignored local
+files instead of overwriting them. Cleanliness is checked after marketplace refresh, before each
+installed-plugin update and before success. Paths containing spaces are supported.
+The plugin stage checks out the deployed commit detached, runs `claude plugin marketplace update devdroid`
+and updates each installed `@devdroid` plugin. It reports the before/after commits for the host.
+Plugins update before engine installation and restart, so the restarted engine resolves the new `/ask`;
+a plugin failure stops the deployment before runtime changes. Failure reports include actual HEAD,
+working-tree status and completed plugin updates; cleanup errors are appended to the primary failure.
+The command verifies the installed session-tools source against the deployed commit, atomically
+reconciles the automatic `~/.devdroid/ask/location.json` record with owner-only permissions, and uses
+the daemon’s provider resolver to verify the resolved `/ask`. It combines the user manager environment,
+unit `Environment=`, declared `EnvironmentFile=` files in order, and final `UnsetEnvironment=`
+removals. Optional missing files are skipped; required unreadable files and unsupported contents
+refuse verification without printing file values. File quoting follows
+[systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
+Only the required `askScript` setting reaches the resolver, over stdin; saved owner identifiers never
+enter process arguments. Verification repeats after catch-up immediately before each engine restart.
+An outdated override or mismatched installed provider refuses the deployment. Remote engine
+restarts require this verification even when `--only text` omits plugin updates.
+Sign-in is upgraded only where it is already installed; its first setup runs with the person at that machine.
+Use `--only` to select the runtime or plugin stages you need.
+
+Before any local or remote deployment stage, the command verifies that both
+vendored macOS alert renderers match `shared/mac-alert.applescript` and that
+sign-in's runtime checksum manifest covers its current files. A failed preflight
+exits before SSH, copying, installation, service or plugin changes. Prepare and
+commit changes with `node scripts/vendor-mac-alert.mjs` followed by
+`node plugins/sign-in/scripts/runtime-check.mjs --update`. Check without deploying
+with `node scripts/vendor-mac-alert.mjs --check` and
+`node plugins/sign-in/scripts/runtime-check.mjs`.

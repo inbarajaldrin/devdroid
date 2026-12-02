@@ -14,17 +14,16 @@
         "name": "example",
         "profileDir": "/ABSOLUTE/PATH/TO/NEW/PROFILE",
         "port": 19300,
-        "offscreen": true,
         "driveBlocked": false,
         "contextIds": []
       },
       "primary": "example",
       "sites": {
         "example": {
-          "signInUrl": "https://www.example.org/",
+          "signInUrl": "https://example.invalid/",
           "identity": {
             "kind": "generic",
-            "url": "https://www.example.org/",
+            "url": "https://example.invalid/",
             "expected": {}
           }
         }

@@ -7,7 +7,7 @@ struct DetailView: View {
 
     @State private var sheet: RulingSheet?
     @State private var confirmApplied = false
-    @State private var showPostingText = true    // the job description is open by default (user, 2026-11-01)
+    @State private var showPostingText = true    // the job description is open by default
     @State private var showMoreCompany = false
     @State private var pager: PagerSelection?
     @State private var preview: PreviewItem?
@@ -30,7 +30,7 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header(p)
                 if let a = p.application { ApplicationTimelineCard(application: a, postingId: p.id) }
-                // The Application preview replaced the per-box review cards (user, 2026-11-01): one card points at it.
+                // A card opens the Application preview.
                 if Self.showsReview(p) { ApplicationLinkCard(posting: p) }
                 if !p.images.isEmpty {
                     ImageStrip(images: p.images) { pager = PagerSelection(images: p.images, start: $0) }
@@ -88,7 +88,7 @@ struct DetailView: View {
                 .font(.title3.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
             CopyRefButton(text: p.ref, stacked: false)
-            // The full homepage URL under the title (user, 2026-11-01); the rows keep the short domain label.
+            // The full homepage URL under the title; the rows keep the short domain label.
             if let u = p.website {
                 Link(destination: u) {
                     Label(p.companyInfo?.website ?? u.absoluteString, systemImage: "globe")
@@ -508,7 +508,7 @@ struct RulingReasonSheet: View {
             Form {
                 Section {
                     TextField(isSkip ? "Why skip? (one line)"
-                                     : "Note for the tailoring step (optional)",
+                                     : "Note for the tailoring step (additional)",
                               text: $text, axis: .vertical)
                         .lineLimit(1...3)
                         .focused($focused)

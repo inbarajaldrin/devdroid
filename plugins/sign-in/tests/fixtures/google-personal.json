@@ -1,0 +1,56 @@
+{
+  "source": "Personal-audience onboarding and Calendar read fixture.",
+  "onboarding": {
+    "heading": "Personal mode onboarding",
+    "projectChoice": "Create a new project",
+    "projectName": "personal-mode-app",
+    "applicationType": {
+      "role": "combobox",
+      "name": "Application type",
+      "option": "Desktop app"
+    },
+    "name": {
+      "role": "textbox",
+      "name": "Name",
+      "value": "personal-mode-app"
+    },
+    "agreement": {
+      "label": "Google API Services: User Data Policy",
+      "href": "https://developers.google.com/terms/api-services-user-data-policy"
+    },
+    "continue": {
+      "role": "button",
+      "name": "Continue",
+      "personOnly": true
+    }
+  },
+  "projectRows": [
+    "personal-mode-app actual-personal-project November 29, 2026 \u2014 \u2014 \u2014",
+    "unrelated production-project"
+  ],
+  "audience": "User type Personal This app is created by owner@example.invalid for their personal use. A personal mode app is only available to the original creator and does not require verification.",
+  "certification": {
+    "projectChangedByOnboarding": true,
+    "originalClientLeftUntouched": true,
+    "recoveryClientCreatedAfterApproval": true,
+    "sourceClientMode": "600",
+    "installedClientMode": "600",
+    "oauthConsent": "person",
+    "verifiedScopes": [
+      "https://www.googleapis.com/auth/calendar.events.readonly",
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+      "openid"
+    ],
+    "apiEnabledAfterApproval": "calendar-json.googleapis.com",
+    "read": {
+      "resource": "calendar events list",
+      "maxResults": 1,
+      "output": {
+        "eventsReturned": 1
+      },
+      "eventContentsShown": false
+    },
+    "tokenLongevityTested": false
+  }
+}

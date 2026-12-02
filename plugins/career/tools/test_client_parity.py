@@ -83,7 +83,7 @@ def test_mixed_flat_motivation_evidence_is_repaired_by_source_and_old_missing_pl
     rec.update(posting={'description':role_text},company_info={'what_they_do':company},summary_ai={'text':summary})
     system.save(rec)
     task=system.agents.task
-    system.agents.task=lambda role,context:task(role,context) if role=='reviewer' else {'value':None,'evidence':[]}
+    system.agents.task=lambda role,context:task(role,context) if role!='drafter' else {'value':None,'evidence':[]}
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     plan=read_json(system.adir('job-one')/'plan.json')
@@ -95,7 +95,7 @@ def test_mixed_flat_motivation_evidence_is_repaired_by_source_and_old_missing_pl
     flat={'value':value,'evidence':[company,role_text,*personal,summary]}
     calls=[]
     def draft(role,context):
-        if role=='reviewer':return task(role,context)
+        if role!='drafter':return task(role,context)
         calls.append(copy.deepcopy(context))
         if len(calls)==1:return flat
         assert context['revision']['draft']==flat
@@ -118,15 +118,15 @@ def test_mixed_evidence_repair_is_bounded_and_never_accepts_role_quotes_for_pers
     rec=system.record('job-one');rec['company_info']={'text':'Example Company builds reliable laboratory instruments.'};system.save(rec)
     calls=[];task=system.agents.task
     def draft(role,context):
-        if role=='reviewer':return task(role,context)
+        if role!='drafter':return task(role,context)
         calls.append(context)
         return {'value':'I have a doctoral degree.','evidence':[MATERIAL.strip(),rec['company_info']['text']]}
     system.agents.task=draft
     system.dispatch('pick','job-one',decision='approved')
-    system.dispatch('fill','job-one')
+    with pytest.raises(Refused):system.dispatch('fill','job-one')
     box=system.review('job-one')['boxes'][0]
-    # One repair at most; a person claim backed only by a role quote stays a proposal the person must check.
-    assert len(calls)==2 and not box.get('missing') and box['state']=='pending'
+    assert len(calls)==2 and box.get('missing') and box['state']=='pending'
+    assert not any(write[0]==name for write in system.browser.writes)
     assert next(row for row in system.fill('job-one')['rows'] if row['name']==name).get('draft_note')
 
 
@@ -165,6 +165,17 @@ let stamp = try decode("stamp",DataStamp.self)
 assert(questions[0].kindValue == .multiselect)
 assert(chat.messages.count == 1)
 assert(!stamp.stamp.isEmpty)
+let eur = try JSONDecoder.career.decode(PayNormalized.self, from: Data(#"{"hourly":[40,55],"yearly":[40000,55000],"unit":"hour","currency":"EUR","basis":"stated"}"#.utf8))
+assert(eur.hourlyText == "EUR 40-55/hr" && eur.yearlyText == "EUR 40K-55K/yr")
+assert(!eur.hourlyConverted && eur.yearlyConverted)
+assert(eur.spoken == "Pay: 40 to 55 EUR an hour, about 40 to 55 thousand EUR a year. Conversions use the workspace's pay settings.")
+for currency in [nil, "USD", "CAD", "€"] as [String?] {
+    let pay = PayNormalized(hourly:[40, 40], yearly:[40000, 40000], unit:"year", currency:currency)
+    let prefix = currency == nil || currency == "USD" ? "$" : currency! + " "
+    assert(pay.hourlyText == prefix + "40/hr" && pay.yearlyText == prefix + "40K/yr")
+    assert(pay.hourlyConverted && !pay.yearlyConverted)
+    assert(pay.spoken.contains(currency ?? "USD") && !pay.spoken.contains("dollars"))
+}
 print("Native client responses decoded")
 ''')
     binary=tmp_path/'client-model-tests'

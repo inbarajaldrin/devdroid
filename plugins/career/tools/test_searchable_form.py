@@ -5,6 +5,7 @@ import yaml
 from integrations import OpenCLIBrowser
 from runtime import CODE, Refused, read_json, write_json
 from test_form_reader import reader
+from fixtures.reader import SOURCE, install
 from test_workflow import api, system
 
 HTML=(CODE/'tools/fixtures/searchable-application.html').read_text()
@@ -38,7 +39,7 @@ def test_dropdown_inspection_stops_all_keys_at_a_human_action_or_changed_origin(
 
 
 def test_reader_accounts_for_required_uploads_helpers_and_captcha_metadata(reader):
-    page=reader(HTML)
+    page=reader(HTML,extension=SOURCE)
     assert page['unreadable']==[],page['unreadable']
     fields={field['name']:field for field in page['fields']}
     assert fields['First Name']['required'] and fields['Email']['required']
@@ -47,18 +48,18 @@ def test_reader_accounts_for_required_uploads_helpers_and_captcha_metadata(reade
     assert not fields['Optional supporting document']['required']
     assert fields['Phone country']['type']=='combobox'
     assert {'Education 1 / School*','Education 1 / Degree*','Education 1 / Discipline*'} <= fields.keys()
-    assert not any('Search' in f['name'] or 'recaptcha' in f['name'] or f['name']=='Attach' for f in fields.values())
+    assert not any('Search' in f['name'] or 'fixture-captcha' in f['name'] or f['name']=='Attach' for f in fields.values())
     assert not page['challenge']
-    reader.command('eval',"document.querySelector('[name=g-recaptcha-response]').value='opaque-response';true")
-    after=reader.command('eval',(CODE/'tools/form-page.js').read_text())
+    reader.command('eval',"document.querySelector('[name=g-fixture-captcha-response]').value='opaque-response';true")
+    after=reader.command('eval',reader.source)
     assert not after['unreadable'] and after['fields']==page['fields']
     # An unrelated invisible answer is still an unreadable field, even beside a known widget.
     reader.command('eval',"document.querySelector('form').insertAdjacentHTML('beforeend','<input aria-label=\"Unaccounted fact\" style=\"opacity:0\">');true")
-    assert 'Unread native field: Unaccounted fact' in reader.command('eval',(CODE/'tools/form-page.js').read_text())['unreadable']
+    assert 'Unread native field: Unaccounted fact' in reader.command('eval',reader.source)['unreadable']
 
 
 def open_fixture(reader,system,monkeypatch):
-    reader(HTML)
+    reader(HTML,extension=SOURCE)
     entry=system.root/'sign-in.mjs';entry.write_text('// fixture public entrance')
     monkeypatch.setenv('SIGN_IN_SCRIPT',str(entry))
     settings=read_json(system.root/'settings.json');settings['live_browser_writes']='Enabled';write_json(system.root/'settings.json',settings)
@@ -66,6 +67,10 @@ def open_fixture(reader,system,monkeypatch):
     def runner(argv):
         calls.append(argv)
         return reader.runner(argv)
+    (system.root/'recipes').mkdir(exist_ok=True)
+    (system.root/'recipes/fixture.js').write_text((CODE/'tools/fixtures/page-reader.js').read_text())
+    rec=system.record('job-one');rec['page_script']='recipes/fixture.js';system.save(rec)
+    write_json(system.root/'data/active.json',{'posting_id':'job-one'})
     browser=OpenCLIBrowser(settings,root=system.root,runner=runner)
     browser.open(reader.url,settings['account'],'example-company','owned-searchable')
     return browser,calls
@@ -93,6 +98,7 @@ def test_searchable_controls_use_exact_options_and_survive_review_and_approval(r
         'standard_answers':{'Which offices are you willing to work in? *':['Northport, ZZ']},
     }
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
+    write_json(system.root/'data/active.json',{})
     system.dispatch('pick','job-one',decision='approved')
     review=system.dispatch('fill','job-one')
     expected={'Phone country':'Fictionland +999','Education 1 / School*':'Example College',
@@ -136,13 +142,14 @@ def test_searchable_controls_use_exact_options_and_survive_review_and_approval(r
 
 
 def test_visible_challenges_and_unsupported_comboboxes_still_stop(reader):
-    page=reader(HTML+'<iframe title="Verification" src="https://captcha.example.org/recaptcha/challenge"></iframe>')
+    def read_fixture(html):return reader(html,extension=SOURCE)
+    page=read_fixture(HTML+'<iframe title="Verification" src="https://captcha.example.org/fixture-captcha/challenge"></iframe>')
     with pytest.raises(Refused) as error:OpenCLIBrowser._safe(page)
     assert error.value.code=='HUMAN_SIGN_IN'
-    page=reader(HTML+'<input role="combobox" aria-label="Unsupported choice">')
+    page=read_fixture(HTML+'<input role="combobox" aria-label="Unsupported choice">')
     with pytest.raises(Refused) as error:OpenCLIBrowser._safe(page)
     assert error.value.code=='FORM_UNREADABLE' and 'Unsupported choice' in str(error.value)
-    page=reader(HTML.replace('class="select__value-container"','class="select__value-container select__value-container--is-multi"'))
+    page=read_fixture(HTML.replace('class="select__value-container"','class="select__value-container select__value-container--is-multi"'))
     with pytest.raises(Refused,match='Multiple-selection dropdown'):OpenCLIBrowser._safe(page)
 
 
@@ -157,5 +164,3 @@ def test_phone_country_uses_its_own_fact_and_never_borrows_residence(system):
     assert error.value.code=='MISSING_FACT'
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Phone country')['state']=='pending'
     assert not any(write[0]=='Phone country' for write in system.browser.writes)
-
-

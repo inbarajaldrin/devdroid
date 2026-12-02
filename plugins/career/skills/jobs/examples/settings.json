@@ -9,7 +9,6 @@
   "recipes": "Enabled",
   "remote_access": "Local only",
   "account": null,
-  "bridge_site": null,
   "resume": null,
   "resume_pdf": null,
   "apple_team_id": null,
@@ -17,5 +16,45 @@
   "phone_device": null,
   "ota_base": null,
   "drafter": null,
-  "reviewer": null
+  "reviewer": null,
+  "agent_commands": {
+    "claude": {
+      "argv": [
+        "claude",
+        "-p",
+        "--tools",
+        "",
+        "--output-format",
+        "text",
+        "--model",
+        "{model}"
+      ],
+      "result": "stdout"
+    },
+    "codex": {
+      "argv": [
+        "codex",
+        "exec",
+        "--skip-git-repo-check",
+        "-s",
+        "read-only",
+        "-o",
+        "{output}",
+        "--model",
+        "{model}",
+        "-"
+      ],
+      "result": "file"
+    }
+  },
+  "prompts": {
+    "setup": "prompts/setup.md",
+    "drafter": "prompts/drafter.md",
+    "reviewer": "prompts/reviewer.md",
+    "classifier": "prompts/classifier.md"
+  },
+  "timing": {},
+  "scan": {},
+  "pay": {},
+  "urgency": {}
 }

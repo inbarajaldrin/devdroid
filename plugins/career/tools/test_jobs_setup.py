@@ -35,6 +35,29 @@ def test_chat_setup_saves_rulings_without_a_question_or_source_receipt(tmp_path)
     assert yaml.safe_load((tmp_path / 'profile.yml').read_text()) == profile
 
 
+@pytest.mark.parametrize('resume_setting', [None, '', 'missing', 'saved'])
+def test_setup_registers_resume_from_example_settings_and_retains_saved_path(tmp_path, resume_setting):
+    prepare(tmp_path, platform='linux')
+    settings = read_json(tmp_path / 'settings.json')
+    assert settings['resume'] is None
+    resume = tmp_path / 'resume.txt'
+    resume.write_text(MATERIAL)
+    saved = tmp_path / 'saved-resume.txt'
+    saved.write_text('Previously selected resume text.')
+    if resume_setting == 'missing':
+        del settings['resume']
+    else:
+        settings['resume'] = str(saved) if resume_setting == 'saved' else resume_setting
+    write_json(tmp_path / 'settings.json', settings)
+    workflow = Workflow(tmp_path, browser=Browser(), agents=Agents(), text=Text())
+    proposal = workflow.dispatch('setup', resume=str(resume))
+    workflow.dispatch('save', target={'setup_object': 'profile'}, value=json.dumps(proposal['profile']))
+    expected = str(saved if resume_setting == 'saved' else resume)
+    assert read_json(tmp_path / 'settings.json')['resume'] == expected
+    assert workflow.settings['resume'] == expected
+    assert workflow.material_digest()
+
+
 def test_cli_save_round_trip_and_questions_share_validation(tmp_path):
     prepare(tmp_path, platform='linux')
     value = tmp_path / 'decision.txt'
@@ -84,13 +107,22 @@ def test_writing_rules_reach_workers_and_changes_invalidate_fill(system):
     assert system.gate('job-one')
 
 
-def test_check_exercises_capabilities_without_question_receipts(system, monkeypatch):
+@pytest.mark.parametrize('problem', [None, 'account', 'login', 'proof', 'error'])
+def test_check_exercises_capabilities_without_question_receipts(system, monkeypatch, problem):
     settings = read_json(system.root / 'settings.json')
-    settings.update(drafter={'agent':'claude','model':'opus'},reviewer={'agent':'claude','model':'sonnet'},notifications='Disabled', bridge_site='general', coordinator={'agent':'codex', 'session':'synthetic-thread'},
+    settings.update(drafter={'agent':'claude','model':'opus'},reviewer={'agent':'claude','model':'sonnet'},notifications='Disabled', coordinator={'agent':'codex', 'session':'synthetic-thread'},
                     apple_team_id='SYNTHETIC', bundle_id_prefix='org.example', phone_device='synthetic-device',
                     ota_base='https://deploy.example.org')
+    if problem == 'account':
+        settings['account'] = None
     write_json(system.root / 'settings.json', settings)
-    (system.root / 'companies.yml').write_text('companies: [{name: Example, ats: greenhouse, board: example}]')
+    companies = [{'name':'Example', 'login':'example-login'},
+                 {'name':'Shared', 'login':'example-login'},
+                 {'name':'Other', 'login':'other-login'},
+                 {'name':'Disabled', 'login':'disabled-login', 'enabled':False}]
+    if problem == 'login':
+        del companies[2]['login']
+    (system.root / 'companies.yml').write_text(yaml.safe_dump({'companies':companies}))
     import ota
     ipa = system.root / 'sample.ipa'
     ipa.write_bytes(b'PK synthetic IPA')
@@ -107,7 +139,12 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
         elif '--help' in argv:
             out = 'claude --model opus or sonnet'
         elif 'check' in argv:
-            out = json.dumps({'ok':True, 'data':{'account':settings['account'], 'site':'general', 'status':'signed-in', 'contextId':'synthetic-context'}})
+            site = argv[-1]
+            if problem == 'error' and site == 'example-login':
+                raise subprocess.TimeoutExpired(argv, 30)
+            out = json.dumps({'ok':True, 'data':{'account':settings['account'], 'site':site,
+                             'status':'signed-out' if problem == 'proof' and site == 'example-login' else 'signed-in',
+                             'contextId':'synthetic-context'}})
         elif argv[0] == 'xcodebuild':
             out = 'Xcode 26'
         elif argv[0] == 'security':
@@ -117,14 +154,39 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
             out = 'Scan completed'
         return subprocess.CompletedProcess(argv, 0, stdout=out, stderr='')
     result = doctor.inspect(system.root, run=run)
-    assert result['ok'], result
+    assert result['ok'] == (problem is None), [row for row in result['checks'] if not row['ok']]
+    assert result['live_verified'] == (problem is None), result
     assert not list((system.root / 'data/questions').glob('*.json'))
-    assert any('check' in call for call in calls) and any('--dry-run' in call for call in calls)
+    assert [call[-1] for call in calls if 'check' in call] == (
+        [] if problem == 'account' else ['example-login'] if problem == 'login' else ['example-login', 'other-login'])
+    assert any('--dry-run' in call for call in calls)
+    if problem:
+        failures = [row['detail'] for row in result['checks'] if row['check'] == 'sign-in context' and not row['ok']]
+        assert failures and all('settings.json' in detail or 'companies.yml' in detail for detail in failures)
+        if problem == 'login':
+            assert 'Other' in failures[0] and 'Questions' in failures[0]
     calls.clear()
     offline = doctor.inspect(system.root, offline=True, run=run)
     assert not offline['ok'] and not offline['live_verified']
     assert not any('check' in call or '--dry-run' in call for call in calls)
     assert {row['check'] for row in offline['checks'] if row.get('unverified')} == {'stock OpenCLI','sign-in context','scanner runs'}
+
+
+@pytest.mark.parametrize('missing', ['account', 'login'])
+def test_fill_names_the_saved_account_and_company_login(system, missing):
+    if missing == 'account':
+        settings = read_json(system.root / 'settings.json')
+        settings['account'] = None
+        write_json(system.root / 'settings.json', settings)
+    else:
+        (system.root / 'companies.yml').write_text(yaml.safe_dump({'companies':[{'name':'Example Company'}]}))
+    system.dispatch('pick', 'job-one', decision='approved')
+    with pytest.raises(Refused) as caught:
+        system.dispatch('fill', 'job-one')
+    assert caught.value.code == 'ACCOUNT_REQUIRED'
+    message=str(caught.value).casefold()
+    assert 'account' in message and 'settings.json' in message
+    assert 'login' in message and 'questions' in message
 
 
 def test_examples_have_complete_clients_and_all_skill_links_resolve(tmp_path):

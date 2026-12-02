@@ -16,23 +16,27 @@ class ObservedWorkerTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def test_real_cli_observes_slow_success_and_failure_without_accepting_spawn(self):
+    def test_real_cli_reports_started_until_worker_finishes_success_or_failure(self):
         script = Path(__file__).resolve().parents[1] / "scripts/ask.py"
         for exit_code in (0, 1):
             with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 cli = root / "claude"
-                cli.write_text("#!/usr/bin/env python3\nimport sys,time,json\nsys.stdin.read()\ntime.sleep(.5)\nprint(json.dumps({'type':'result','session_id':'actual-fixture-id'}))\nsys.exit(" + str(exit_code) + ")\n")
+                cli.write_text("#!/usr/bin/env python3\nimport sys,time,json,os\nfrom pathlib import Path\nsys.stdin.read()\nwhile not (Path(os.environ['HOME'])/'release').exists():time.sleep(.01)\nprint(json.dumps({'type':'result','session_id':'actual-fixture-id'}))\nsys.exit(" + str(exit_code) + ")\n")
                 cli.chmod(0o700)
                 env = dict(os.environ, HOME=directory, PATH=directory + os.pathsep + os.environ["PATH"])
                 receipt, typed, metadata = [root / name for name in ("receipt.json", "outcome.json", "meta.json")]
-                result = subprocess.run(["python3", str(script), "--start", "--raw", "--no-wait",
+                result = subprocess.run(["python3", str(script), "--start", "--one-shot", "--raw", "--no-wait",
                                          "--message", "fixture", "--output", str(root / "output"),
                                          "--worker-receipt", str(receipt), "--metadata", str(metadata),
                                          "--outcome", str(typed)], env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(typed.read_text())["kind"], "started")
-                self.assertEqual(json.loads(metadata.read_text())["workerReceipt"], str(receipt))
+                try:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(typed.read_text())["kind"], "started")
+                    self.assertEqual(json.loads(receipt.read_text())["kind"], "started")
+                    self.assertEqual(json.loads(metadata.read_text())["workerReceipt"], str(receipt))
+                finally:
+                    (root / 'release').write_text('finish')
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline and json.loads(receipt.read_text())["kind"] == "started":
                     time.sleep(.02)
@@ -65,7 +69,7 @@ for line in sys.stdin:
             def deliver(body, first=False):
                 typed = root / (body + ".outcome")
                 meta = root / (body + ".meta")
-                args = (["--start", "--worker-stream", "--worker-receipt", str(receipt), "--output", str(root / "output")] if first
+                args = (["--start", "--one-shot", "--worker-stream", "--worker-receipt", str(receipt), "--output", str(root / "output")] if first
                         else ["--worker-input", str(receipt), "--worker-receipt", str(root / (body + ".receipt"))])
                 done = subprocess.run(["python3", str(script), "--raw", "--no-wait", "--message", body,
                                        "--outcome", str(typed), "--metadata", str(meta), *args],
@@ -86,3 +90,11 @@ for line in sys.stdin:
             finally:
                 if receipt.exists() and json.loads(receipt.read_text()).get("socket"):
                     deliver("close")
+                    deadline = time.monotonic() + 10
+                    while True:
+                        closed = json.loads(receipt.read_text())
+                        if closed.get("closed") and not Path(closed["socket"]).exists():
+                            break
+                        self.assertLess(time.monotonic(), deadline, "fixture worker did not finish closing")
+                        time.sleep(.02)
+                    self.assertEqual(closed["exitCode"], 0)

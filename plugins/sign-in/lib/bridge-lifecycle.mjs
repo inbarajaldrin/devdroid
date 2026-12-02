@@ -1,3 +1,4 @@
+import extension from '../extensions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -25,6 +26,7 @@ function alive(lease){
   const start=processStart(lease.pid);return !start||!lease.start||start===lease.start;
 }
 function active(lease,isAlive=alive){
+  if(lease.until)return Date.now()<lease.until;
   if(lease.handoff){
     try{const state=read(lease.handoff);return state.generation===lease.generation&&!['completed','cancelled'].includes(state.status);}catch{return true;}
   }
@@ -65,16 +67,19 @@ export async function withBridge(file,name,a,purpose,work,dependencies={}){
       const {signInFile}=await import('./sign-in.mjs');
       await pinHandoff(a,signInFile(file,name,a,result.site,d.root),result.generation,'human sign-in',d);
     }
-    if(purpose==='google-console'){
-      const {sessionState}=await import('./core.mjs'),page=sessionState(a,`google-console-${name}`,d.root);
-      if(page.handoffFile&&fs.existsSync(page.handoffFile)){const handoff=read(page.handoffFile);await pinHandoff(a,page.handoffFile,handoff.generation,'human Google setup',d);}
-    }
+    await extension.afterBridge({file,name,a,purpose,result,dependencies:d,pinHandoff});
     return result;
   }finally{await serial(stateFile,()=>{
     const state=prune(read(stateFile),d.isAlive);delete state.leases[token];
     if(!Object.keys(state.leases).length)state.idleUntil=d.now()+d.grace;
     atomicJSON(stateFile,state);
   });}
+}
+// Keeps the browser open for a while without a running command, e.g. while an agent works in the tab where
+// the person signed in: some sites keep the sign-in only in that page, and closing the browser would end it.
+export async function holdFor(a,ms,purpose,{root=HOME,now=Date.now}={}){
+  const file=lifecycleFile(a,root);if(!fs.existsSync(file))return;
+  await serial(file,()=>{const state=read(file);state.leases['hold-'+purpose]={until:now()+ms,purpose};state.idleUntil=null;atomicJSON(file,state);});
 }
 export async function pinHandoff(a,handoff,generation,purpose,{root=HOME}={}){
   const file=lifecycleFile(a,root);if(!fs.existsSync(file))return;

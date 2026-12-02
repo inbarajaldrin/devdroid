@@ -19,6 +19,9 @@ from datetime import datetime
 from pathlib import Path
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from assignment import record as record_assignment
+
 DEFAULT_SOCKET = Path.home() / ".codex/app-server-control/app-server-control.sock"
 CLIENT = {"name": "send_to_codex_session", "title": "Send to Codex Session", "version": "1.0.0"}
 MANAGED_CODEX = Path.home() / ".codex/packages/standalone/current/bin/codex"
@@ -42,6 +45,7 @@ class TurnError(ProtocolError):
         super().__init__(f"target turn ended with status {status}: {error.get('message', 'no error detail returned')}")
         self.error, self.safe_to_retry = error, safe_to_retry
 
+STEER_SETTLE_SECONDS = 3  # a turn this new is given time to settle before input is added
 
 def failure_kind(error):
     """Structured classifications win, including unknown future classifications."""
@@ -249,9 +253,19 @@ def thread_label(thread):
     return thread.get("name") or thread.get("preview") or "(untitled)"
 
 
-def list_threads(client, limit):
-    result = client.request("thread/list", {"limit": limit, "archived": False})
-    return result.get("data") or []
+def list_threads(client, limit, all_pages=False):
+    threads, cursors = [], set()
+    params = {"limit": limit, "archived": False}
+    while True:
+        result = client.request("thread/list", params)
+        threads.extend(result.get("data") or [])
+        cursor = result.get("nextCursor")
+        if not all_pages or not cursor:
+            return threads
+        if cursor in cursors:
+            raise ProtocolError("thread/list repeated its pagination cursor")
+        cursors.add(cursor)
+        params = {**params, "cursor": cursor}
 
 
 def print_threads(threads):
@@ -281,7 +295,8 @@ def resolve_thread(threads, query):
     exact_name = [thread for thread in threads if (thread.get("name") or "").casefold() == query.casefold()]
     if len(exact_name) == 1:
         return exact_name[0]
-    candidates = [thread for thread in threads if matches(thread, query)]
+    # A partial name matches thread names only; preview text does not identify a recipient.
+    candidates = [thread for thread in threads if query.casefold() in (thread.get("name") or "").casefold()]
     if len(candidates) == 1:
         return candidates[0]
     if not candidates:
@@ -447,7 +462,7 @@ def start_turn(client, thread_id, message, timeout, no_wait, raw, overrides=None
         )
         if not safe:
             record_outcome(OUTCOME.get("kind", "unknown"), "AUTH_RETRY_UNSAFE")
-            raise ProtocolError("auth failure after work may have started; refusing to resend") from error
+            raise ProtocolError("auth failure after work may have started; refusing to resend" + login_refresh_note()) from error
         recovered = recover_auth(client, timeout, params, resume_params)
         try:
             # Deliberately outside the catch above: a second failure never recovers.
@@ -463,6 +478,7 @@ def submit_turn(client, params):
         daemon_identity(client)
     except (OSError, ProtocolError):
         pass
+    record_assignment("codex", params["threadId"])
     record_outcome("unknown", "ACCEPTANCE_UNKNOWN", threadId=params["threadId"], turnId=None, status="unknown")
     try:
         result = client.request("turn/start", params)
@@ -521,6 +537,9 @@ def create_thread(client, args, message):
     # turn wait — dispatchers that plan to --steer need the handle immediately,
     # and the completion-time write below never arrives for a killed turn.
     write_json(args.metadata, {"threadId": thread_id, "turnId": None, "status": "started"})
+    # Only a chosen name is saved; an unnamed thread is called by its folder.
+    if getattr(args, "name", None):
+        client.request("thread/name/set", {"threadId": thread_id, "name": args.name})
     overrides = turn_overrides(args)
     turn_id, reply = start_turn(
         client, thread_id, message, args.timeout, args.no_wait, args.raw, overrides, args.from_session,
@@ -532,7 +551,8 @@ def create_thread(client, args, message):
 def send_message(client, thread, args, message, timeout, no_wait, raw, sender=None):
     current_status = status_type(thread)
     if current_status not in {"notLoaded", "idle", "active"}:
-        raise ProtocolError(f"target status is {current_status}; expected notLoaded, idle, or active")
+        record_outcome("not-delivered", "TARGET_UNAVAILABLE", threadId=thread["id"])
+        raise ProtocolError(f"Codex thread {thread['id']} cannot receive a message: status is {current_status}")
     if current_status == "active":
         raise ProtocolError("target has an active turn; use --steer to add input to it")
 
@@ -540,10 +560,7 @@ def send_message(client, thread, args, message, timeout, no_wait, raw, sender=No
     # Same synchronous-at-launch id persistence as create_thread — a resumed
     # dispatch must be steerable before its turn completes.
     write_json(args.metadata, {"threadId": thread_id, "turnId": None, "status": "started"})
-    # A notLoaded thread is a saved transcript that is not currently attached to
-    # the daemon. Loading it headlessly is exactly what this transport is for;
-    # refusing it forces callers onto codex exec and permanently strands the
-    # thread outside the managed path.
+    # Saved threads resume through the same transport before accepting a new turn.
     resume_params = {"threadId": thread_id, "excludeTurns": True}
     for key, value in (
         ("approvalPolicy", args.approval_policy),
@@ -557,7 +574,10 @@ def send_message(client, thread, args, message, timeout, no_wait, raw, sender=No
         resume_params["config"] = {
             "sandbox_workspace_write": {"writable_roots": writable_roots(args)}
         }
-    client.request("thread/resume", resume_params)
+    record_outcome("not-delivered", "RESUME_FAILED", threadId=thread_id)
+    resumed = client.request("thread/resume", resume_params).get("thread") or {}
+    if resumed.get("id") != thread_id or status_type(resumed) != "idle":
+        raise ProtocolError(f"Codex thread {thread_id} could not resume ready for a new turn: status is {status_type(resumed)}")
     return (thread_id,) + start_turn(
         client,
         thread_id,
@@ -595,9 +615,16 @@ def steer_thread(client, thread, message, raw, sender=None):
         record_outcome("not-delivered", "TURN_ENDED", threadId=thread_id)
         raise TurnEnded("the selected turn ended before input submission")
     turn_id = active_turn["id"]
+    # Allow a recently started turn to settle before steering it.
+    started = active_turn.get("startedAt") or active_turn.get("createdAt")
+    if isinstance(started, (int, float)):
+        age = time.time() - (started / 1000 if started > 1e11 else started)
+        if 0 <= age < STEER_SETTLE_SECONDS:
+            time.sleep(STEER_SETTLE_SECONDS - age)
     with daemon_lock(client.socket_path):
         record_outcome("unknown", "ACCEPTANCE_UNKNOWN", threadId=thread_id)
         try:
+            record_assignment("codex", thread_id)
             client.request("turn/steer", {
                 "threadId": thread_id,
                 "expectedTurnId": turn_id,
@@ -865,9 +892,16 @@ def doctor(socket_path, timeout):
 def _main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="List saved and live Codex threads")
+    parser.add_argument("--json", action="store_true", help="With --list, print the threads as JSON")
     parser.add_argument("--find", help="List threads matching an ID, name, preview, or cwd substring")
     parser.add_argument("--doctor", action="store_true", help="Repair and verify the managed app-server transport")
     parser.add_argument("--start", action="store_true", help="Create a headless app-server thread and start its first turn")
+    parser.add_argument("--name", help="Name the new thread before its first turn (with --start)")
+    parser.add_argument("--rename", help="Rename the target thread, keeping its id")
+    parser.add_argument("--inspect", action="store_true", help="Describe the target thread without delivering")
+    parser.add_argument("--context-file", help="With --inspect, JSON message identity and full text to check in current context")
+    parser.add_argument("--since", help="With --inspect, locate the confirmed briefing delivery")
+    parser.add_argument("--briefing-marker", help="Exact fence of that briefing delivery")
     parser.add_argument("--steer", action="store_true", help="Add input to the target's currently active turn")
     parser.add_argument("--auto", action="store_true", help="Select steer/start from the target state; no retries")
     parser.add_argument("--mid-turn", action="store_true", help="Deliver to an exact target mid-turn without interrupting; handle a completed-turn race")
@@ -880,7 +914,7 @@ def _main():
     parser.add_argument("--raw", action="store_true", help="Do not add the inter-session envelope")
     parser.add_argument("--from-session", help="Sender thread/session id for the inter-session envelope")
     parser.add_argument("--timeout", type=float, default=180, help="Reply timeout in seconds")
-    parser.add_argument("--limit", type=int, default=200, help="Maximum threads to inspect")
+    parser.add_argument("--limit", type=int, default=200, help="Maximum threads to inspect (page size for --list --json)")
     parser.add_argument("--socket", default=str(DEFAULT_SOCKET), help="Managed app-server Unix socket")
     parser.add_argument("--cwd", default=None, help="Working directory override for a new or resumed thread")
     parser.add_argument("--model", help="Model override for a new or resumed thread")
@@ -892,6 +926,16 @@ def _main():
     parser.add_argument("--metadata", help="Write thread/turn identifiers as JSON")
     parser.add_argument("--outcome", help="Write versioned delivery evidence and auth recovery details")
     args = parser.parse_args()
+    if (args.since is not None or args.briefing_marker is not None) and (not args.inspect or not args.since or not args.briefing_marker):
+        parser.error('--since DELIVERY_ID and --briefing-marker FENCE require --inspect and each other')
+    if args.name is not None:
+        args.name = args.name.strip()
+        if not args.start or not args.name or len(args.name) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in args.name):
+            parser.error("--name needs --start and a name of 1 to 100 characters on one line")
+    if args.rename is not None:
+        args.rename = args.rename.strip()
+        if not args.session or args.start or args.message is not None or args.prompt_file or not args.rename or len(args.rename) > 100 or any(ord(c) < 32 or ord(c) == 127 for c in args.rename):
+            parser.error("--rename needs --session and a name of 1 to 100 characters on one line, and no message")
     if args.mid_turn and not args.exact:
         parser.error("--mid-turn requires --exact")
     if args.mid_turn and (args.queue or args.steer or args.auto):
@@ -915,7 +959,7 @@ def _main():
         parser.error("--add-dir requires --sandbox workspace-write")
     if args.steer and (args.sandbox or args.add_dir or args.cwd or args.approval_policy):
         parser.error("execution settings cannot be changed during --steer; start a new turn")
-    if not (args.doctor or args.list or args.find or args.start or (args.session and message is not None)):
+    if not (args.doctor or args.list or args.find or args.start or (args.session and (message is not None or args.inspect or args.rename is not None))):
         parser.error("use --doctor, --list, --find QUERY, --start with input, or --session TARGET with input")
 
     if args.doctor:
@@ -924,9 +968,12 @@ def _main():
 
     client = connect_app_server(args.socket, args.timeout)
     try:
-        threads = list_threads(client, args.limit)
+        # Machine rosters include every saved page so old named threads remain addressable.
+        threads = list_threads(client, args.limit, all_pages=(args.list and args.json) or bool(args.session))
         if args.find:
             print_threads([thread for thread in threads if matches(thread, args.find)])
+        elif args.list and args.json:
+            print(json.dumps([{key: thread.get(key) for key in ("id", "name", "cwd", "updatedAt")} | {"status": status_type(thread)} for thread in threads]))
         elif args.list:
             print_threads(threads)
         elif args.start:
@@ -936,6 +983,17 @@ def _main():
                 emit_reply(reply, args.output)
         else:
             target = resolve_thread_exact(client, threads, args.session) if args.exact else resolve_thread_live(client, threads, args.session)
+            if args.inspect:
+                sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+                from context_history import inspect_history
+                probe = json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None
+                print(json.dumps({"threadId":target["id"], "name":target.get("name"), "cwd":target.get("cwd"), "status":status_type(target),
+                                  **inspect_history(target["id"], "codex", probe, since=args.since, briefing_marker=args.briefing_marker)}))
+                return
+            if args.rename is not None:
+                client.request("thread/name/set", {"threadId":target["id"], "name":args.rename})
+                print(json.dumps({"threadId":target["id"], "name":args.rename, "previous":target.get("name")}))
+                return
             if args.mid_turn:
                 thread_id, turn_id, reply = deliver_midturn(client, target, args, message)
                 write_json(args.metadata, {"threadId":thread_id,"turnId":turn_id,"status":"accepted" if args.no_wait else "completed"})
@@ -946,7 +1004,9 @@ def _main():
                 record_outcome("not-delivered", "TARGET_BUSY", threadId=target["id"])
                 write_json(args.metadata, {"threadId": target["id"], "status": "queued", "code": "TARGET_BUSY"})
                 raise SystemExit(75)
-            if args.steer or (args.auto and status_type(target) == "active"):
+            if args.steer and status_type(target) != "active":
+                print(f"[ask codex] {target['id']} has no running turn, so this goes as a new message instead of a steer", file=sys.stderr)
+            if (args.steer or args.auto) and status_type(target) == "active":
                 thread_id, turn_id = steer_thread(client, target, message, args.raw, args.from_session)
                 write_json(args.metadata, {"threadId": thread_id, "turnId": turn_id, "status": "steered"})
             else:
@@ -954,8 +1014,36 @@ def _main():
                 write_json(args.metadata, {"threadId": thread_id, "turnId": turn_id, "status": "accepted" if args.no_wait else "completed"})
                 if reply is not None:
                     emit_reply(reply, args.output)
+    except (RequestError, TurnError) as error:
+        # Quota is per login, and machines can be signed in to different accounts: name which one ran out.
+        if failure_kind(error.error) == "quota":
+            raise ProtocolError(f"{error}{account_note(client)}") from error
+        raise
     finally:
         client.close()
+
+
+def login_refresh_note():
+    """If Codex refreshed its login just now, say so: the failure is then usually transient, not a stale daemon."""
+    auth = Path.home() / ".codex" / "auth.json"
+    try:
+        age = time.time() - auth.stat().st_mtime  # only the file's time is read, never its contents
+    except OSError:
+        return ""
+    if age > 600:
+        return ""
+    return (f". Codex refreshed its login {int(age // 60)} min ago, as this turn ran; that is usually transient. "
+            "Check the thread with --list: if it is idle, resend once with --exact; if it shows systemError, start a fresh thread with a short handoff")
+
+
+def account_note(client):
+    """Which account ran out: the machine, plus that login's plan and usage (no identifiers or tokens)."""
+    try:
+        limits = (client.request("account/rateLimits/read", {}) or {}).get("rateLimits") or {}
+    except Exception:
+        return f" (on {socket.gethostname()})"
+    used = (limits.get("primary") or {}).get("usedPercent")
+    return f" (on {socket.gethostname()}: plan {limits.get('planType') or 'unknown'}, {used if used is not None else '?'}% of its window used)"
 
 
 def main():

@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
@@ -7,12 +8,13 @@ const {install,doctor,repair}=require('../scripts/setup.cjs');
 const {write}=require('../engine/lib/store.cjs');
 function fixture(t){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-service-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
-  const ask=path.join(directory,'ask.py');fs.writeFileSync(ask,['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n'));const calls=[],requests=[];
+  const ask=path.join(directory,'ask.py');fs.writeFileSync(ask,'import argparse\np=argparse.ArgumentParser()\n'+['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input','--inspect','--context-file','--compaction-only','--since','--briefing-marker'].map(flag=>'p.add_argument('+JSON.stringify(flag)+')').join('\n')+'\np.parse_args()\n');const calls=[],requests=[];
   const config={host:'test',homeHost:'test',owners:['owner@lid'],ownerChat:'owner@lid',aiPrefix:'AI: '};
   const execute=async(cmd,args,opts)=>{
     calls.push([cmd,args,opts]);
     if(cmd==='npm'&&args[0]==='ci')for(const name of ['baileys','pino','qrcode-terminal','sharp','link-preview-js']){const folder=path.join(opts.cwd,'node_modules',name);fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'index.js'),'module.exports={};');}
-    if(cmd===process.execPath||cmd==='/bin/sh')return promisify(execFile)(cmd,args,opts);
+    if(cmd==='npm'&&args[0]==='ci')require('./receiver-fixture.cjs').seedReceiver(path.join(opts.cwd,'node_modules/baileys'));
+    if(cmd===process.execPath||cmd==='/bin/sh'||cmd==='python3')return promisify(execFile)(cmd,args,opts);
     return {stdout:cmd==='loginctl'?'Linger=yes\n':cmd==='systemctl'?'ActiveState=active\nSubState=running\nExecMainStatus=0\nRestart=on-failure\nRestartUSec=30s\n':'state = running'};
   };
   const call=async(_socket,req)=>{assert.ok(['ping','failure-notices'].includes(req.cmd));requests.push(req);return {ok:true,ready:true,linked:true};};
@@ -40,11 +42,11 @@ test('doctor inspects a user systemd service or a GUI launchd service through th
   assert.equal((await inspect({directory:'/tmp/runtime',platform:'linux',execute:async()=>({stdout:'ActiveState=inactive\nSubState=dead'})})).ok,false);
   assert.equal((await inspect({directory:'/tmp/runtime',platform:'linux',execute:async()=>{throw new Error('No user bus');}})).ok,false);
 });
-test('M6: a running user service without lingering is not healthy after logout',async()=>{
+test('a running user service without lingering is not healthy after logout',async()=>{
   const result=await inspect({directory:'/fixture',platform:'linux',execute:async(cmd)=>({stdout:cmd==='loginctl'?'Linger=no\n':'ActiveState=active\nSubState=running'})});
   assert.equal(result.ok,false);assert.equal(result.lingering,false);assert.match(result.next,/enable-linger/);
 });
-test('M7: both managers provide activation and log instructions, and doctor checks the executable',async t=>{
+test('both managers provide activation and log instructions, and doctor checks the executable',async t=>{
   for(const platform of ['linux','darwin']){const d=definition({directory:'/fixture',platform});assert.ok(d.activation.length);assert.match(d.logs,/journalctl|service\.log/);}
   const result=await inspect({directory:'/fixture',platform:'darwin',node:'/missing/node',execute:async()=>({stdout:'state = running'})});assert.equal(result.ok,false);assert.equal(result.code,'NODE_MISSING');
 });
@@ -80,6 +82,21 @@ test('healthy repair leaves patched dependencies and customized service definiti
   const result=await repair(options);assert.equal(result.ok,true,JSON.stringify(result.after?.issues));
   assert.equal(f.calls.filter(([cmd,args])=>cmd==='npm'&&args[0]==='ci').length,before);assert.equal(fs.readFileSync(patch,'utf8'),'keep this patch');assert.equal(fs.readFileSync(installed.service.template,'utf8'),customized);
 });
+test('doctor detects an unpatched receiver and dependency repair installs the checked hook',async t=>{
+  const f=fixture(t),options={...f,platform:'linux',bundle:{version:1,rules:[]}};await install(options);
+  const file=path.join(f.directory,'runtime/engine/baileys/node_modules/baileys/lib/Socket/messages-recv.js');
+  fs.writeFileSync(file,require('./receiver-fixture.cjs').pristineReceiver());
+  assert.ok((await doctor(options)).issues.some(i=>i.code==='DEPENDENCIES_MISSING'&&i.file===file));
+  const result=await repair(options);assert.equal(result.ok,true,JSON.stringify(result.after?.issues));assert.match(fs.readFileSync(file,'utf8'),/textDurableIntake: true/);
+});
+test('install and repair verify the hook before replacing any runtime or dependencies',async t=>{
+  const f=fixture(t),options={...f,platform:'linux',bundle:{version:1,rules:[]}};await install(options);
+  const config=fs.readFileSync(path.join(f.directory,'config.json'),'utf8'),root=path.join(f.directory,'runtime/engine/baileys/node_modules'),kept=path.join(root,'baileys/user-patch.txt');fs.writeFileSync(kept,'preserve');
+  const execute=async(cmd,args,opts)=>{const result=await f.execute(cmd,args,opts);if(cmd==='npm'&&args[0]==='ci')fs.writeFileSync(path.join(opts.cwd,'node_modules/baileys/lib/Socket/messages-recv.js'),require('./receiver-fixture.cjs').pristineReceiver());return result;};
+  await assert.rejects(install({...options,upgrade:true,execute}),/BAILEYS_INTAKE_HOOK/);
+  assert.equal(fs.readFileSync(path.join(f.directory,'config.json'),'utf8'),config);assert.equal(fs.readFileSync(kept,'utf8'),'preserve');
+  fs.rmSync(path.join(root,'pino/index.js'));await assert.rejects(repair({...options,execute}),/BAILEYS_INTAKE_HOOK/);assert.equal(fs.readFileSync(kept,'utf8'),'preserve');
+});
 test('failed dependency repair stages npm separately and preserves every installed patch',async t=>{
   const f=fixture(t),options={...f,platform:'linux',bundle:{version:1,rules:[]}};await install(options);
   const modules=path.join(f.directory,'runtime/engine/baileys/node_modules'),patch=path.join(modules,'baileys/user-patch.txt');fs.writeFileSync(patch,'keep patch');fs.rmSync(path.join(modules,'pino/index.js'));
@@ -110,4 +127,22 @@ test('doctor detects a stale activated ASK_SCRIPT and repair requests user-prese
 test('a service saves no per-session temporary folder in PATH',()=>{
   const {lastingPath}=require('../engine/lib/service.cjs');
   assert.equal(lastingPath('/var/folders/x/T/shims:/opt/homebrew/bin:/tmp/a:/usr/bin'),'/opt/homebrew/bin:/usr/bin');
+});
+test('macOS engines run as interactive launchd jobs, and an installed background job is upgraded in place and reloaded',async t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),services=require('../engine/lib/service.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'svc-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const d=services.definition({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir}});
+  assert.match(d.templates[d.filename],/<key>ProcessType<\/key><string>Interactive<\/string>/);
+  const agents=path.join(dir,'Library/LaunchAgents');fs.mkdirSync(agents,{recursive:true});
+  const old=d.templates[d.filename].replace('<key>ProcessType</key><string>Interactive</string>','').replace('<key>ThrottleInterval</key>','<key>Custom</key><string>kept</string><key>ThrottleInterval</key>');
+  fs.writeFileSync(path.join(agents,d.filename),old);
+  const calls=[];let loads=0;const r=await services.makeInteractive({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,retryDelay:1,execute:async(...a)=>{calls.push(a[0]+' '+a[1][0]);if(a[1][0]==='bootstrap'&&++loads<3)throw new Error('Bootstrap failed: 5: Input/output error');if(a[1][0]==='print'&&loads<3)throw new Error('not loaded');return {stdout:''};}});
+  assert.equal(r.changed,true);const now=fs.readFileSync(path.join(agents,d.filename),'utf8');
+  assert.match(now,/<key>ProcessType<\/key><string>Interactive<\/string>/);assert.match(now,/<key>Custom<\/key><string>kept<\/string>/,'other settings are kept');
+  assert.equal(calls[0],'launchctl bootout');assert.equal(calls.filter(c=>c==='launchctl bootstrap').length,3,'loading again is retried while launchd is still unloading');assert.equal(calls.at(-1),'launchctl print');
+  assert.equal((await services.makeInteractive({directory:dir,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,execute:async()=>{throw new Error('not called');}})).changed,false,'an interactive job is left alone');
+  const other=fs.mkdtempSync(path.join(os.tmpdir(),'svc-other-'));t.after(()=>fs.rmSync(other,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(agents,d.filename),old);
+  assert.equal((await services.makeInteractive({directory:other,account:'main',platform:'darwin',env:{PATH:'/usr/bin',HOME:dir},uid:501,execute:async()=>{throw new Error('not called');}})).changed,false,'a launchd file that runs another engine directory is never touched');
+  assert.equal((await services.makeInteractive({directory:dir,account:'main',platform:'linux',env:{PATH:'/usr/bin',HOME:dir},execute:async()=>{throw new Error('not called');}})).changed,false);
 });

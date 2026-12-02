@@ -1,4 +1,5 @@
 const { insist } = require('./errors.cjs');
+const { tagOK } = require('./agents.cjs');
 const MODES = ['answer', 'draft', 'listen', 'tell-me'];
 const bare = jid => String(jid || '').replace(/:\d+(?=@)/, '').toLowerCase();
 const hostOK = host => typeof host === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host);
@@ -6,15 +7,23 @@ function targetOK(t) {
   return t && hostOK(t.host) && ['claude', 'codex'].includes(t.agent) &&
     ['live', 'standing', 'home'].includes(t.kind) &&
     (t.kind === 'home' ? typeof t.cwd === 'string' && t.cwd.startsWith('/') : typeof t.id === 'string' && !!t.id.trim()) &&
-    (t.kind === 'home' || t.kind !== 'live' && t.agent!=='codex' || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(t.id));
+    (t.kind !== 'live' || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(t.id));
 }
+// A message's header: the chat's label (the default), owner-chosen text, or none at all.
+const headerOK = h => h === undefined || h === 'label' || h === 'none' || !!h && typeof h === 'object' && Object.keys(h).join() === 'text' && typeof h.text === 'string' && /^[^\n`]{1,60}$/.test(h.text.trim());
 function validate(bundle) {
   insist(bundle?.version === 1 && Array.isArray(bundle.rules), 'INVALID_RULES', 'Expected version: 1 and rules array');
   const chats = new Set();
+  insist(bundle.projects === undefined || bundle.projects && typeof bundle.projects === 'object' && !Array.isArray(bundle.projects), 'INVALID_PROJECT', 'projects maps stable project keys to saved chat choices');
+  for (const [key,choice] of Object.entries(bundle.projects || {})) {
+    insist(key.trim() === key && /^[^\r\n`\0]{1,512}$/.test(key) && choice && ['direct','group'].includes(choice.mode) && (choice.mode==='direct' || /@g\.us$/.test(choice.chat || '') && typeof choice.subject==='string' && /^[^\r\n`]{1,100}$/.test(choice.subject)), 'INVALID_PROJECT', 'A project key is one line; its choice is direct, or group with an exact group chat and subject');
+  }
   for(const [chat,permissions] of Object.entries(bundle.permissions || {})){
     insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && permissions && typeof permissions==='object','INVALID_PERMISSION','Permission needs an exact chat');
     for(const [kind,choice] of Object.entries(permissions))insist(['help','send'].includes(kind)&&['allow','ask','deny'].includes(choice),'INVALID_PERMISSION','Save allow, ask or deny for help/send');
   }
+  // With two numbers, the number the owner chose to speak to each person, by exact chat.
+  for(const [chat,account] of Object.entries(bundle.speakers || {}))insist(/@(g\.us|s\.whatsapp\.net|lid)$/.test(chat) && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(account),'INVALID_SPEAKER','speakers maps an exact chat to an account name');
   for (const r of bundle.rules) {
     insist(typeof r.chat === 'string' && /@(g\.us|s\.whatsapp\.net|lid)$/.test(r.chat) && !chats.has(r.chat), 'INVALID_RULE', 'Each chat must have one rule with an exact JID');
     chats.add(r.chat);
@@ -26,6 +35,9 @@ function validate(bundle) {
     }
     insist(!r.controlHost || hostOK(r.controlHost), 'INVALID_HOST', 'Invalid control host');
     insist(r.expiresAt === undefined || typeof r.expiresAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(r.expiresAt) && Number.isFinite(Date.parse(r.expiresAt)), 'INVALID_EXPIRY', 'Expiry must be an ISO timestamp');
+    insist(r.timerDurationMs === undefined || Number.isSafeInteger(r.timerDurationMs) && r.timerDurationMs > 0, 'INVALID_EXPIRY', 'timerDurationMs must be a positive whole number of milliseconds');
+    insist(r.aiName === undefined || typeof r.aiName === 'string' && /^[^\n`]{1,40}$/.test(r.aiName.trim()), 'INVALID_AI_NAME', 'aiName is a short label, up to 40 characters, on one line');
+    insist(r.helpIntro === undefined || typeof r.helpIntro === 'string' && /^[^\r\n`]{1,120}$/.test(r.helpIntro.trim()), 'INVALID_HELP_INTRO', 'helpIntro is an introduction up to 120 characters on one line');
     insist(r.answerMode === undefined || MODES.includes(r.answerMode), 'INVALID_MODE', 'Unknown answer mode');
     const otherPeople = (r.allow || []).length || Object.values(r.commands || {}).some(c => c.allow?.length);
     insist(r.private === true && !otherPeople || MODES.includes(r.answerMode), 'MODE_REQUIRED', 'Choose an answer mode for every chat with other people');
@@ -37,7 +49,7 @@ function validate(bundle) {
       (t.keywords === undefined || Array.isArray(t.keywords) && t.keywords.every(k => typeof k === 'string' && !!k.trim())) &&
       ['mention', 'every', 'ownerEvery', 'ownerContext'].every(k => t[k] === undefined || typeof t[k] === 'boolean'), 'INVALID_TRIGGER', 'Unknown or malformed trigger');
     for (const [name, target] of Object.entries(r.named || {})) {
-      insist(/^[a-zA-Z][\w-]*$/.test(name) && targetOK(target), 'INVALID_TARGET', 'Named agent must have a valid name and target');
+      insist(tagOK(name) && targetOK(target), 'INVALID_TARGET', 'Named agent must have a valid name and target');
     }
     for (const [name, c] of Object.entries(r.commands || {})) {
       insist(/^\/[a-zA-Z][\w-]*$/.test(name) && name !== '/help', 'INVALID_COMMAND', 'Command must be /name; /help is reserved');
@@ -48,6 +60,7 @@ function validate(bundle) {
       insist(c.timeoutSeconds === undefined || c.type === 'script' && Number.isInteger(c.timeoutSeconds) && c.timeoutSeconds >= 1 && c.timeoutSeconds <= 600,
         'INVALID_COMMAND', 'A script timeout is 1 to 600 seconds');
       insist(c.image === undefined || c.type === 'script' && c.image === 'first-line', 'INVALID_COMMAND', 'A script image is "first-line": its first output line names the image');
+      insist(headerOK(c.header), 'INVALID_HEADER', 'A header is "label", "none" or {"text": up to 60 characters on one line}');
     }
   }
   return bundle;
@@ -65,17 +78,20 @@ function validateWiring(config,bundle){
   for(const rule of bundle.rules)for(const host of [rule.target.host,...Object.values(rule.named || {}).map(t=>t.host),...Object.values(rule.commands || {}).map(c=>c.host),rule.controlHost].filter(Boolean))insist(hosts.has(host),'UNKNOWN_RULE_HOST','A rule targets an unconfigured machine: '+host);
   return canonicalRules(config,bundle);
 }
+// A chat where only the owner reads what devdroid says: their own chat, their notice chat, or a private rule with nobody else allowed.
+function ownerOnly(rule, m, config) {
+  return m.chat === config.ownerChat || m.chat === config.noticeChat || !!rule?.private && !(rule.allow || []).length && !Object.values(rule.commands || {}).some(c => c.allow?.length);
+}
 function allowed(list, m) { return [...(m.senders || []), m.sender].some(j => (list || []).map(bare).includes(bare(j)) && !!bare(j)); }
 function answerMode(rule) { return rule?.answerMode || (rule?.private ? 'answer' : null); }
 function stamp(target, name, body, config = {}, about) {
   const label = String(name || target.name || (target.kind === 'standing' ? target.id : target.agent)).replace(/[`\n]/g, '');
   const id = /^[0-9a-f-]{36}$/i.test(target.id || '') ? target.id : '';
   const marker = config.mode === 'single' ? (config.agentTag || '[agent]') + '\n' : '';
-  // An agent the owner gave to someone else (a home agent) is shown as just Claude or Codex with its id.
-  // The owner's own sessions keep the name the owner gave them.
+  // Every stamped agent uses the same name as its roster entry. The exact id carries the return address.
   const kind = target.agent === 'codex' ? 'Codex' : 'Claude';
-  const named = label && label.toLowerCase() !== String(target.agent || '').toLowerCase() && label !== target.id;
-  const head = target.kind === 'home' || !named
+  const named = label && label !== target.id && (target.name || label.toLowerCase() !== String(target.agent || '').toLowerCase());
+  const head = !named
     ? (id ? kind + (about ? ' · ' + String(about).replace(/[`\n]/g, '') : '') : kind + ' · ' + label + '@' + target.host)
     : kind + ' · ' + label + (id ? '' : '@' + target.host);
   return marker + '`' + head + '`\n\n' + body + (id ? '\n\n_' + id + '_' : '');
@@ -107,12 +123,16 @@ function indexedRoute(item,config){
   const target={kind:/^[a-f0-9-]{36}$/i.test(id)?'live':'standing',agent:item.agent || (item.threadId?'codex':'claude'),host:item.host || config.legacyHost,id};
   return targetOK(target)?target:null;
 }
-// Precedence is global: an exact swipe address wins over this chat's default or @name.
+// A swipe calls only its exact agent. Otherwise the chat trigger and each named target call independently.
 function match(bundle, m, config, now = Date.now()) {
   validate(bundle);
   const rule = bundle.rules.find(r => r.chat === m.chat);
   const own = isOwner(m, config);
-  const controlHost = rule?.controlHost || rule?.target.host || config.homeHost || config.host;
+  // An expired rule does not select the control host; unmatched owner input and /help
+  // use homeHost, falling back to this host.
+  // The owner can still use the rule’s wake words, named targets and commands.
+  const live = rule && !(rule.expiresAt && Date.parse(rule.expiresAt) <= now) ? rule : null;
+  const controlHost = live?.controlHost || live?.target.host || config.homeHost || config.host;
   if (!own && !rule) return { kind: 'none', reason: 'not-allowed' };
   if (!own && rule?.expiresAt && Date.parse(rule.expiresAt) <= now) return { kind: 'none', reason: 'expired' };
   const text = String(m.text || '').trim();
@@ -129,27 +149,52 @@ function match(bundle, m, config, now = Date.now()) {
   }
   if (!own && !allowed(rule?.allow, m)) return { kind: 'none', reason: 'not-allowed' };
   let trigger = target ? 'swipe-reply' : null;
+  let namedTargets = [];
   if (!target && rule) {
-    for (const [name, t] of Object.entries(rule.named || {})) {
-      if (new RegExp(`(?:^|\\s)@${name}(?=$|\\s|[,:!?])`, 'i').test(text)) { target = t; trigger = `@${name}`; break; }
-    }
+    namedTargets = Object.entries(rule.named || {}).filter(([name]) => new RegExp(`(?:^|\\s)@${name}(?=$|\\s|[,.:;!?])`, 'i').test(text));
     const t = rule.triggers || {};
-    if (!target && (t.keywords || []).some(k => text.toLowerCase().startsWith(k.toLowerCase()) && (text.length === k.length || /\s|[,:!?]/.test(text[k.length])))) trigger = 'keyword';
+    // A wake word counts anywhere in the message, as a whole word ("fix this @ai", "@ai: fix this").
+    const word = k => new RegExp(`(?:^|\\s)${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s|[,.:;!?])`, 'i');
+    if (!target && (t.keywords || []).some(k => word(k).test(text))) trigger = 'keyword';
     if (!target && !trigger && t.mention && (m.mentionsOwn || (m.mentions || []).some(j => (config.linkedJids || []).map(bare).includes(bare(j))))) trigger = 'mention';
     const ordinaryOwnDM=own && m.fromMe && !m.chat.endsWith('@g.us') && m.chat!==config.ownerChat;
     if (!target && !trigger && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
     if (trigger && !target) target = rule.target;
+    if (!target && namedTargets.length) { target = namedTargets[0][1]; trigger = '@' + namedTargets[0][0]; }
     // The owner chose to let this chat's agent read their own messages here, as context it does not answer.
-    if (!target && own && t.ownerContext) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
+    if (!target && own && t.ownerContext && !(ownerOnly(rule, m, config) && /^\/rename(?:\s|$)/i.test(text))) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
   }
-  return target ? { kind: 'deliver', target, rule, host: target.host, trigger, own, mode: answerMode(rule) || (m.chat===config.ownerChat?'answer':'draft'), style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'no-match', own, host: controlHost };
+  // The owner renames the session they addressed, as /rename does in its terminal. Nobody else may.
+  const nameTrigger = namedTargets.length ? '@' + namedTargets[0][0] : null;
+  const addressed = trigger === 'swipe-reply' ? text : nameTrigger ? text.replace(new RegExp(`(?:^|\\s)${nameTrigger}(?=$|\\s|[,.:;!?])`, 'i'), ' ').trim() : null;
+  // A bare /rename in a chat that belongs to one agent (only the owner reads it, or it is marked private) renames that agent.
+  const renaming = /^\/rename(?:[ \t]+(.*))?$/i.exec(addressed ?? (own && (ownerOnly(rule, m, config) || rule?.private) ? text : ''));
+  const named = nameTrigger ? namedTargets[0][1] : addressed === null ? rule?.target || null : target;
+  if (renaming) return own ? { kind: 'rename', target: named, name: (renaming[1] || '').trim(), rule, host: named?.host || controlHost, own, style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'rename-not-allowed' };
+  return target ? { kind: 'deliver', target, targets: [target, ...namedTargets.map(([, t]) => t)], rule, host: target.host, trigger, own, mode: answerMode(rule) || (m.chat===config.ownerChat?'answer':'draft'), style: rule?.style || (rule?.private || m.chat===config.ownerChat?'stamped':'plain') } : { kind: 'none', reason: 'no-match', own, host: controlHost };
 }
-function help(rule, { shared = false } = {}) {
+// What the owner can do in a chat only they read, generated from that chat's rule.
+function ownerHelp(rule, { approvals = false, names = {} } = {}) {
+  const agent = t => (names[t.id] || t.name || t.homeKey || String(t.id || t.cwd).slice(0, 8)) + ' (' + (t.agent === 'codex' ? 'Codex' : 'Claude') + ' on ' + t.host + ')';
+  const t = rule?.triggers || {};
+  const wake = [...(t.keywords || []), ...(t.mention ? ['mentioning this account'] : []), ...(t.every || t.ownerEvery ? ['any message'] : [])];
+  const lines = ['Only you are in this chat, so this lists everything you can do here.'];
+  if (rule) lines.push('Default agent: ' + agent(rule.target) + (wake.length ? '. Reach it with ' + wake.join(', ') : '. Nothing here wakes it on its own') + (t.ownerContext ? '; your other messages reach it as context only.' : '.'));
+  for (const [name, target] of Object.entries(rule?.named || {})) lines.push('@' + name + ' reaches ' + agent(target) + '.');
+  lines.push('Swipe-reply to an agent’s message to answer that exact session.');
+  lines.push('/rename new name, in a swipe-reply or after @name, renames that agent.');
+  lines.push('Commands: ' + ['/help', ...Object.keys(rule?.commands || {})].join(', ') + '.');
+  if (approvals) lines.push('Approvals: swipe-reply send, confirm or discard to a draft or proposal; allow, ask or deny to a permission question; resend to a held message.');
+  return lines.join('\n');
+}
+function help(rule, { shared = false, owner = false, approvals = false, names } = {}) {
+  if (owner && !shared) return ownerHelp(rule, { approvals, names });
   if (!rule) return 'Swipe-reply to an agent’s message to reach that agent. Only the user may wake it. /help shows how this chat works.';
   const wake = ['swipe-reply', ...(rule.triggers?.keywords || []), ...(rule.triggers?.mention ? ['mention this account'] : []), ...(rule.triggers?.every ? ['every message'] : []), ...Object.keys(rule.named || {}).map(n => '@' + n)];
   const commands = ['/help', ...Object.keys(rule.commands || {})].join(', ');
   const label = shared && /@(?:g\.us|s\.whatsapp\.net|lid)|\d{8,}/i.test(rule.label || '') ? 'This chat' : rule.label || 'This chat';
   let result = label + ': an AI acting for the user.\nWake: ' + wake.join(', ') + '.\nReplies in this chat: ' + (answerMode(rule) || 'ask the user to choose') + ', whoever speaks.\nCommands: ' + commands + '.' + (shared ? '' : '\nAgent: ' + (rule.target.name || rule.target.id || rule.target.cwd) + ' on ' + rule.target.host);
+  if (shared && rule.helpIntro) result = rule.helpIntro.trim() + '\n\n' + result;
   if (shared) {
     const targets = [rule.target, ...Object.values(rule.named || {})];
     const hidden = [...targets.flatMap(t => [t.host, t.id, t.cwd]), ...Object.values(rule.commands || {}).map(c => c.host), rule.controlHost].filter(Boolean);
@@ -158,4 +203,4 @@ function help(rule, { shared = false } = {}) {
   }
   return result;
 }
-module.exports = { validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK };
+module.exports = { headerOK, validate,validateWiring,canonicalRules, match, help, stamp, parseStamp, legacyRoute, indexedRoute,targetOK, answerMode, isOwner, bare, hostOK, ownerOnly };

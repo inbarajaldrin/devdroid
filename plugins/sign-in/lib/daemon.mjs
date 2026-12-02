@@ -17,7 +17,11 @@ export async function compatible({ start = false, execute = run, status = daemon
   insist(version === pins.opencli.version, 'CLI_CONFLICT', 'Select OpenCLI ' + pins.opencli.version + '; no daemon was changed');
   // The extension uses one fixed daemon port. Never let a different CLI replace it.
   const current = await status();
-  insist(!current || current.daemonVersion === version, 'DAEMON_CONFLICT', 'A different OpenCLI daemon owns port 19825; align callers before continuing');
+  if (current && current.daemonVersion !== version) {
+    // Name the OpenCLI that runs it and the fix, so nobody has to hunt for the other install.
+    let command = ''; try { command = (await execute('ps', ['-ww', '-o', 'command=', '-p', String(current.pid)])).stdout.trim(); } catch { /* gone */ }
+    insist(false, 'DAEMON_CONFLICT', `An OpenCLI ${current.daemonVersion} daemon${command ? ' (' + command.slice(0, 160) + ')' : ''} owns port 19825, but sign-in uses ${version}. Update that OpenCLI (npm install -g ${pins.opencli.package}@${version}) and stop its daemon, or run sign-in setup to align them`);
+  }
   if (current || !start) { insist(current || start, 'DAEMON_STOPPED', 'Daemon is stopped; run bridge ACCOUNT'); return current; }
   return locked(path.join(os.tmpdir(), `devdroid-opencli-${process.getuid?.() || 0}`), async () => {
     const again = await status();

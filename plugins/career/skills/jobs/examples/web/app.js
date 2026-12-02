@@ -384,21 +384,29 @@
       icon(levelIcon(level)), text);
   }
 
-  // ---------- pay (data/postings/SCHEMA.md "Pay": posting.pay_normalized, parsed by tools/pay.py) ----------
+  // ---------- pay (data/postings/SCHEMA.md "Pay": posting.pay_normalized, parsed by tools/pay.mjs) ----------
   // "$40-50/hr · ≈$83K-104K/yr": both forms, the side the posting did not state marked with a faint "≈".
   function payOf(p) {
     const n = p.posting && p.posting.pay_normalized;
     return n && Array.isArray(n.hourly) && Array.isArray(n.yearly) ? n : null;
   }
-  function paySpan([a, b], fmt) { return a === b ? fmt(a) : `${fmt(a)}-${fmt(b).slice(1)}`; }
+  function paySpan([a, b], fmt, separator = '-') { return a === b ? fmt(a) : `${fmt(a)}${separator}${fmt(b)}`; }
+  const payCurrency = (n) => str(n.currency) || 'USD';
+  function payLabel(n) {
+    const currency = payCurrency(n);
+    return `Pay: ${n.unit !== 'hour' ? 'about ' : ''}${paySpan(n.hourly, String, ' to ')} ${currency} an hour, `
+      + `${n.unit !== 'year' ? 'about ' : ''}${paySpan(n.yearly, (v) => Math.round(v / 1000), ' to ')} thousand ${currency} a year. `
+      + "Conversions use the workspace's pay settings.";
+  }
   function payParts(n) {
-    const approx = (on) => (on ? h('span', { class: 'approx', title: 'converted at 40 h/week' }, '≈') : null);
-    return [approx(n.unit !== 'hour'), paySpan(n.hourly, (v) => `$${v}`) + '/hr', ' · ',
-      approx(n.unit !== 'year'), paySpan(n.yearly, (v) => `$${Math.round(v / 1000)}K`) + '/yr'];
+    const currency = payCurrency(n), prefix = currency === 'USD' ? '$' : currency + ' ';
+    const approx = (on) => (on ? h('span', { class: 'approx', title: "converted using the workspace's pay settings" }, '≈') : null);
+    return [approx(n.unit !== 'hour'), prefix + paySpan(n.hourly, String) + '/hr', ' · ',
+      approx(n.unit !== 'year'), prefix + paySpan(n.yearly, (v) => `${Math.round(v / 1000)}K`) + '/yr'];
   }
   function payChip(p) {
     const n = payOf(p);
-    return n ? h('span', { class: 'chip num pay', title: str(p.posting.pay) }, h('span', null, payParts(n))) : null;
+    return n ? h('span', { class: 'chip num pay', title: str(p.posting.pay), 'aria-label': payLabel(n) }, h('span', null, payParts(n))) : null;
   }
 
   // ---------- small views ----------
@@ -536,7 +544,7 @@
     try {
       const u = new URL(url);
       const host = u.hostname.replace(/^www\./, '');
-      return host === 'sites.google.com' ? host + u.pathname.replace(/\/$/, '') : host;
+      return host;
     } catch { return url; }
   }
   function siteLabel(p) {
@@ -825,7 +833,7 @@
     const abadge = $('#abadge');
     abadge.hidden = !active;
     abadge.textContent = String(active);
-    // Listings carries no badge: badges are for things that wait on him (user, 2026-11-01).
+    // Listings carries no badge: badges are for things that wait on him.
     $('#btn-pair').toggleAttribute('aria-current', tab === 'pair');
     chatChrome();
     document.title = open ? `(${open}) Career` : 'Career';
@@ -1066,7 +1074,7 @@
         h('span', { class: 'title' }, p.title),
         h('span', { class: 'sub' }, [p.company, r.why].filter(Boolean).join(' · ')))));
   }
-  // Questions first (user, 2026-11-02): Needs your answer sits with the open questions, the rest goes below them.
+  // Questions first: Needs your answer sits with the open questions, the rest goes below them.
   function answerSection(rows) {
     const answer = rows.filter((p) => ACTION_OF(p) === 'answer');
     return answer.length ? [h('div', { class: 'sec-head ready-head' }, icon('question'), `Needs your answer · ${answer.length}`),
@@ -1640,7 +1648,7 @@
     if (!raw) return null;
     const n = payOf(p);
     return h('div', { class: 'payline' },
-      h('div', { class: 'line' }, icon('cash'), n ? h('span', { class: 'num strong' }, payParts(n)) : raw),
+      h('div', { class: 'line' }, icon('cash'), n ? h('span', { class: 'num strong', 'aria-label': payLabel(n) }, payParts(n)) : raw),
       n ? h('div', { class: 'note' }, `Posting says: ${raw}`) : null);
   }
 
@@ -1820,10 +1828,10 @@
       // The per-box review (tools/review.py); 404 until the session runs `review.py build`.
       try { r.boxes = await api(`/postings/${encodeURIComponent(p.id)}/review`); } catch (e) { if (e.status !== 404) r.boxesError = e.message; }
       try { r.gate = await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`); } catch { r.gate = localGate(p, r.fill); }
-      if (str(m.form_questions_md)) { try { r.questions = parseFormQuestions(await fileText(m.form_questions_md)); } catch { /* optional */ } }
-      if (str(m.review_txt)) { try { r.reviewText = (await fileText(m.review_txt)).trim(); } catch { /* optional */ } }
+      if (str(m.form_questions_md)) { try { r.questions = parseFormQuestions(await fileText(m.form_questions_md)); } catch { /* additional */ } }
+      if (str(m.review_txt)) { try { r.reviewText = (await fileText(m.review_txt)).trim(); } catch { /* additional */ } }
     }
-    if (str(m.confirmation_txt)) { try { r.confirmationText = (await fileText(m.confirmation_txt)).trim(); } catch { /* optional */ } }
+    if (str(m.confirmation_txt)) { try { r.confirmationText = (await fileText(m.confirmation_txt)).trim(); } catch { /* additional */ } }
     return r;
   }
 
@@ -1904,15 +1912,15 @@
           remoteImg(shotRel, '', '', true), h('span', { class: 'badge' }, 'Full size')),
         h('div', { class: 'small muted' }, 'Filled form: Submit not pressed'));
       }
-      // Workday: every wizard step as filled (the last is the Review page), so the whole application can be seen.
-      const steps = (Array.isArray(m.workday_steps) ? m.workday_steps : []).map(str).filter(Boolean);
+      // Multi-step forms: every step as filled (the last is the review page), so the whole application can be seen.
+      const steps = (Array.isArray(m.application_steps) ? m.application_steps : []).map(str).filter(Boolean);
       if (steps.length) {
         const names = ((review && review.fill && review.fill.steps) || []).map((s) => str(s && s.name));
         const items = steps.map((rel, i) => ({ rel, caption: `Step ${i + 1} of ${steps.length}` + (names[i] ? `: ${names[i]}` : '') }));
         card.append(h('div', { class: 'hstack', style: 'margin:6px 0 10px' },
           h('button', { type: 'button', class: 'btn', onclick: () => openViewer(items, 0, { tall: true, fresh: true, title: 'Application steps' }) },
             `View every step (${steps.length})`),
-          h('span', { class: 'small muted' }, 'each page of the application as filled; the last is Workday\'s Review page')));
+          h('span', { class: 'small muted' }, 'each page of the application as filled; the last is the site\'s review page')));
       }
       if (review && review.reviewText) {
         card.append(h('details', null, h('summary', null, 'Review page text (what will be sent)', icon('chevron', 'chev')),
@@ -2077,8 +2085,8 @@
     const skip = decision === 'skipped';
     const res = await ask({
       title: skip ? 'Skip posting' : 'Approve posting',
-      message: skip ? 'The reason is stored in the record so your agent stops surfacing similar postings.' : 'Optional note. It goes into ruling.reason; the tailoring step reads it.',
-      field: { placeholder: skip ? 'Why skip? One line.' : 'Note for the tailoring step (optional)', required: skip },
+      message: skip ? 'The reason is stored in the record so your agent stops surfacing similar postings.' : 'additional note. It goes into ruling.reason; the tailoring step reads it.',
+      field: { placeholder: skip ? 'Why skip? One line.' : 'Note for the tailoring step (additional)', required: skip },
       confirm: skip ? 'Skip' : 'Approve', danger: skip,
     });
     if (!res.ok) return;
@@ -2111,7 +2119,7 @@
     } catch (e) { toast(e.message, 'error'); }
   }
 
-  // Only the Application preview calls this, from its button at the end of the form (user, 2026-11-01).
+  // Only the Application preview calls this, from its button at the end of the form.
   async function approveSubmit(p, doc) {
     const res = await ask({ title: `Submit ${p.title} at ${p.company}?`, message: "I'll submit it and tell you.", confirm: 'Approve submit' });
     if (!res.ok) return;
@@ -2133,7 +2141,7 @@
   }
 
   // ---------- questions ----------
-  // A question is one thread (user ruling, 2026-10-20). Records with `thread` carry the conversation; older records
+  // A question is one thread. Records with `thread` carry the conversation; older records
   // are read as a chain (`follow_up_of` / `superseded_by`) plus their `events`, so both shapes render the same way.
   const TOPICS = [
     ['application', 'Applications', 'plane'], ['profile', 'Profile', 'person'], ['site', 'Website', 'globe'],
@@ -2263,10 +2271,12 @@
         const rows=await api('/answers');
         answers.replaceChildren(...rows.map(row=>{
           const input=h('input',{value:row.value,'aria-label':row.name || 'Saved answer'});
+          const scope=h('select',{'aria-label':'Answer scope'},['person','country','employer','application'].map(value=>h('option',{value,selected:value===(row.scope || 'application')},value)));
+          const meaning=h('input',{value:row.meaning || row.name || '', 'aria-label':'Answer meaning'});
           const error=h('p',{class:'warn'});
-          return h('section',null,h('h3',null,row.name || 'Saved answer'),h('p',null,row.scope || 'Earlier saved answer'),input,
+          return h('section',null,h('h3',null,row.name || 'Saved answer'),h('label',null,'Scope',scope),h('label',null,'Meaning',meaning),input,
             h('button',{type:'button',class:'btn',onclick:async()=>{
-              try {await api('/answers/'+row.id,{method:'POST',body:{value:input.value,by:BY}});error.textContent='Saved. Resume an active application to use the change.';}catch(e){error.textContent=e.message;}
+              try {const saved=await api('/answers/'+row.id,{method:'POST',body:{value:input.value,scope:scope.value,meaning:meaning.value,by:BY}});Object.assign(row,saved);scope.value=saved.scope;meaning.value=saved.meaning;error.textContent='Saved. Resume an active application to use the change.';}catch(e){error.textContent=e.message;}
             }},'Save answer'),h('button',{type:'button',class:'btn',onclick:()=>{input.value='Ask me every time';}},'Ask me every time'),error);
         }));
       }catch(e){answers.textContent=e.message;}
@@ -2503,7 +2513,7 @@
     const open = t.status === 'open' || d.changing;
     const textAnswer = open && kind === 'text';
     const label = textAnswer ? 'Send answer' : t.status === 'answered' && !d.changing ? 'Add comment' : open ? 'Answer with comment' : 'Send comment';
-    const placeholder = textAnswer ? 'Type your answer' : open ? 'Comment (optional). Sent with your answer, or alone.' : 'Add a comment to this thread';
+    const placeholder = textAnswer ? 'Type your answer' : open ? 'Comment (additional). Sent with your answer, or alone.' : 'Add a comment to this thread';
     const ta = h('textarea', { class: 'comment-field', rows: 2, placeholder, 'aria-label': textAnswer ? 'Your answer' : 'Comment' });
     ta.value = d.comment;
     const send = () => (textAnswer ? sendAnswer(t, d.comment) : sendComment(t));
@@ -2647,8 +2657,7 @@
       h('div', { class: 'card' },
         h('h2', null, paired ? 'Pair again' : 'Paste the pairing link'),
         h('ol', { class: 'steps' },
-          h('li', null, 'On the server, in ', h('code', null, 'your career workspace'), ', run ', h('code', null, '.venv/bin/python tools/serve.py --pair-tailnet'), '.'),
-          h('li', null, 'Copy the ', h('code', null, 'careerapp://pair?…'), ' link with its one-time code.'),
+          h('li', null, 'Ask your agent for a pairing link.'),
           h('li', null, 'Paste it here and press Pair.')),
         ta, status,
         h('div', { class: 'btn-row' }, pairBtn, S.token && !paired ? forget : null),
@@ -2739,7 +2748,7 @@
 
   // ---------- chat: the round button at the bottom right ----------
   // One ongoing thread with the coordinating agent session (tools/career.py chat, GET/POST /chat). A message is stored on
-  // the server, posted to the session and optionally copied to the dedicated career WhatsApp group; replies come back here on the next poll.
+  // the server, posted to the session and copied to the dedicated career WhatsApp group when notifications are enabled; replies come back here on the next poll.
   // Unread = agent messages newer than the highest one this browser has shown with the panel open.
   const CHAT_SEEN_KEY = 'careerapp.chat.seen';
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
@@ -2761,7 +2770,7 @@
     const panel = h('section', { class: 'chat-panel', id: 'chat-panel', role: 'dialog', 'aria-label': 'Ask your agent', hidden: true },
       h('header', { class: 'chat-head' },
         h('div', { class: 'chat-title' }, h('div', { class: 't' }, 'Ask your agent'),
-          h('div', { class: 's' }, 'Goes to your agent. Optional WhatsApp copies go only to your career group.')),
+          h('div', { class: 's' }, 'Goes to your agent. WhatsApp copies, when on, go only to your career group.')),
         h('button', { type: 'button', class: 'icon-btn', id: 'chat-close', 'aria-label': 'Close chat', title: 'Close (Esc)' }, icon('x'))),
       h('div', { class: 'chat-body', id: 'chat-body', 'aria-live': 'polite' }),
       h('div', { class: 'chat-attach', id: 'chat-attach', hidden: true }),
@@ -2871,7 +2880,7 @@
       const added = chatMerge(Array.isArray(r) ? r : r && r.messages);
       C.loaded = true;
       C.error = null;
-      try { C.notifications = await api('/notifications'); } catch { /* Optional notification diagnostics. */ }
+      try { C.notifications = await api('/notifications'); } catch { /* additional notification diagnostics. */ }
       if (added || C.open) chatRender(added);
     } catch (e) {
       C.error = e.message;

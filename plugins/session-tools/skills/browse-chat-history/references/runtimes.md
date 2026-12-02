@@ -58,9 +58,8 @@ Session-scoped commands (`turns`, `tools`, `thinking`, `files`, `context`, `user
 ### Scope notes
 
 - `--host` covers session-scoped commands, `search`, `grep` and `provenance`
-- `--host` for `search`, `grep` and `provenance` runs **cq on the remote** when `~/.claude/skills/browse-chat-history/scripts/cq.py` exists there (ranked FTS, Claude + Codex); otherwise `search` falls back to a remote grep chain and `provenance` to fetching Claude JSONLs
+- `--host` for `search`, `grep` and `provenance` runs **cq on the remote** (ranked FTS, Claude + Codex), found only through the `session-tools` entry in that host's `~/.claude/plugins/installed_plugins.json` (its user-scope install, or a managed install when no user-scope entry exists). With no such entry, all three stop with an error naming the host: install devdroid there, which also gives it its own index
 - `list` and `recent` do not support `--host`
-- Without cq on the remote host, only Claude Code transcripts (and their subagents) are walked; Codex and Cursor transcripts there need the host's own cq
 
 ## NO_COLOR
 

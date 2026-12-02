@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Filled postings in the Questions tab, sorted by what the user has to do (serve.py `review_summary.action`):
 /// Needs your answer (opens the question) sits with the open questions; Ready to submit (opens the Application preview)
-/// and On hold (the agent is fixing something, or his comment is open) go below them (user, 2026-11-02). Rows open the
-/// application; commenting lives in its preview (user, 2026-11-01). Use inside a List.
+/// and On hold (the agent is fixing something, or his comment is open) go below them. Rows open the
+/// application; commenting lives in its preview. Use inside a List.
 struct ReadySections: View {
     enum Part { case answers, submitAndHold }
 
@@ -239,7 +239,7 @@ struct FormQuestion: Equatable, Identifiable {
                 body = []
             } else if current != nil {
                 let t = line.trimmingCharacters(in: .whitespaces)
-                if t.hasPrefix("<!--") && t.hasSuffix("-->") { continue }   // "optional · textarea" hints
+                if t.hasPrefix("<!--") && t.hasSuffix("-->") { continue }   // "additional · textarea" hints
                 body.append(line)
             }
         }
@@ -289,7 +289,7 @@ struct ApplicationReviewCard: View {
             }
             .accessibilityIdentifier("review.screenshot")
         }
-        workdayStepList
+        applicationStepList
         if let text = review?.reviewText, !text.isEmpty {
             ConfirmationText(text: text, title: "Review page text (what will be sent)")
                 .accessibilityIdentifier("review.reviewText")
@@ -321,10 +321,10 @@ struct ApplicationReviewCard: View {
         }
     }
 
-    /// Workday: every wizard step as filled, so the whole application can be seen; the last is the Review page.
+    /// Multi-step forms: every step as filled, so the whole application can be seen; the last is the review page.
     @ViewBuilder
-    private var workdayStepList: some View {
-        let steps = materials.workdaySteps ?? []
+    private var applicationStepList: some View {
+        let steps = materials.applicationSteps ?? []
         if !steps.isEmpty {
             let names = (review?.fill?.steps ?? []).map { $0.name }
             DisclosureGroup {

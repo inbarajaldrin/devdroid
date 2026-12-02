@@ -153,7 +153,7 @@ def print_pairing(host: str, port: int | None, token: str) -> None:
     print("One-time phone pairing URL (expires in five minutes):")
     print("  " + url)
     try:
-        import qrcode  # optional: `uv run --with qrcode python3 serve.py --pair`
+        import qrcode  # For pairing: `uv run --with qrcode python3 serve.py --pair`
     except ImportError:
         print("(install-free QR: run `uv run --with qrcode python3 serve.py --pair`)")
         return
@@ -564,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200,{key:settings.get(key) for key in ('drafter','reviewer')})
             if parts == ["models"]:
                 from models import catalog
-                return self._json(200,catalog())
+                return self._json(200,catalog(read_json(self.files_root / "settings.json",{})))
             if parts == ["answers"]:
                 return self._json(200, self.store.workflow().answers())
             if parts == ["questions"]:
@@ -727,7 +727,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 2 and parts[0] == "answers":
             try:
                 body = self._read_body()
-                result = self.store.workflow().change_answer(parts[1], body.get("value"), by=body.get("by", "web"))
+                result = self.store.workflow().change_answer(parts[1], body.get("value"), by=body.get("by", "web"), scope=body.get("scope"), meaning=body.get("meaning"))
                 return self._json(200, result)
             except Refused as error:
                 return self._json(409, {"code":error.code, "error":str(error)})

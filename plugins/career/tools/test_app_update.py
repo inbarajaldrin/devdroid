@@ -1,4 +1,6 @@
 """Published update metadata and the native banner's build-selection logic, without a device or signing."""
+import plistlib
+import re
 import subprocess
 import sys
 from urllib.parse import parse_qs, urlsplit
@@ -37,10 +39,14 @@ def test_stamp_offers_only_an_existing_published_install_with_a_scoped_token(sys
 
 @pytest.mark.skipif(sys.platform!='darwin',reason='Native Foundation build requires macOS')
 def test_native_update_notice_tracks_the_running_and_dismissed_build(tmp_path):
+    store = (CODE/'skills/jobs/examples/app/Sources/AppStore.swift').read_text()
+    own_build = re.search(r'private static let ownBuild = (.+)', store).group(1)
     main=tmp_path/'main.swift'
     main.write_text('''import Foundation
+let runningBuild = OWN_BUILD
+assert(runningBuild == 10)
 let link = "itms-services://?action=download-manifest&url=https://deploy.example.org/app/install/example/manifest.plist"
-func offer(_ build: String?, _ own: Int = 10, _ dismissed: Int = 0, _ install: String? = nil) -> AppUpdate? {
+func offer(_ build: String?, _ own: Int = runningBuild, _ dismissed: Int = 0, _ install: String? = nil) -> AppUpdate? {
     AppUpdate.available(build:build,install:install ?? link,ownBuild:own,dismissedBuild:dismissed)
 }
 assert(offer("11")?.build == 11)
@@ -52,8 +58,13 @@ assert(offer(nil) == nil && offer("unknown") == nil)
 assert(offer("11", 10, 0, "https://deploy.example.org/") == nil)
 assert(offer("11", 10, 0, link.replacingOccurrences(of:"https:",with:"http:")) == nil)
 print("Update selection passed")
-''')
-    binary=tmp_path/'update-tests'
+'''.replace('OWN_BUILD', own_build))
+    contents = tmp_path/'UpdateTests.app/Contents'
+    binary = contents/'MacOS/update-tests'
+    binary.parent.mkdir(parents=True)
+    (contents/'Info.plist').write_bytes(plistlib.dumps({
+        'CFBundleIdentifier':'org.example.update-tests', 'CFBundleExecutable':binary.name,
+        'CFBundlePackageType':'APPL', 'CFBundleVersion':'10'}))
     result=subprocess.run(['xcrun','swiftc','-module-cache-path',str(tmp_path/'modules'),
                            str(CODE/'skills/jobs/examples/app/Sources/AppUpdate.swift'),str(main),'-o',str(binary)],
                           text=True,capture_output=True)

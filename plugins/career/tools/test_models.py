@@ -12,6 +12,9 @@ from test_workflow import api, system
 
 
 def test_role_routing_is_independent_of_coordinator_and_passes_exact_models(monkeypatch,tmp_path):
+    import shutil
+    shutil.copytree(CODE/'skills/jobs/examples/prompts',tmp_path/'prompts')
+    commands=read_json(CODE/'skills/jobs/examples/settings.json')['agent_commands']
     calls=[]
     def run(argv,**kwargs):
         calls.append(argv)
@@ -22,11 +25,11 @@ def test_role_routing_is_independent_of_coordinator_and_passes_exact_models(monk
         return '{"value":"invented response","evidence":[]}'
     monkeypatch.setattr(integrations,'run',run)
     worker=integrations.Agents({'coordinator':{'agent':'codex','session':'invented-thread'},
-        'drafter':{'agent':'claude','model':'opus'},'reviewer':{'agent':'codex','model':'synthetic-model'}})
+        'drafter':{'agent':'claude','model':'opus'},'reviewer':{'agent':'codex','model':'synthetic-model'},'agent_commands':commands},root=tmp_path)
     worker.task('drafter',{});worker.task('reviewer',{})
     assert calls[0][0]=='claude' and calls[0][-2:]==['--model','opus']
     assert calls[1][0]=='codex' and calls[1][calls[1].index('--model')+1]=='synthetic-model'
-    worker=integrations.Agents({'drafter':{'agent':'codex','model':'synthetic-model'},'reviewer':{'agent':'claude','model':'sonnet'}})
+    worker=integrations.Agents({'drafter':{'agent':'codex','model':'synthetic-model'},'reviewer':{'agent':'claude','model':'sonnet'},'agent_commands':commands},root=tmp_path)
     worker.task('drafter',{});worker.task('reviewer',{})
     assert calls[-1][0]=='claude' and calls[-1][-1]=='sonnet'
 
@@ -64,7 +67,7 @@ for line in sys.stdin:
     monkeypatch.setattr(models.shutil,'which',lambda agent:str(executable) if agent=='codex' else None)
     assert models.available('codex')==[{'agent':'codex','model':'synthetic-model','label':'Invented model'}]
     import career
-    monkeypatch.setattr(models,'catalog',lambda:{'models':[],'errors':[]})
+    monkeypatch.setattr(models,'catalog',lambda *args:{'models':[],'errors':[]})
     assert career.main(['--home',str(tmp_path),'models'])==0
 
 

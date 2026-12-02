@@ -28,6 +28,11 @@ REASK_REJECT_MSG = (
 )
 
 
+def project_key(cwd):
+    """Claude's project storage directory name for an absolute cwd."""
+    return re.sub(r"[^a-zA-Z0-9-]", "-", cwd)
+
+
 def read_records(path):
     with path.open(encoding="utf-8") as stream:
         return [json.loads(line) for line in stream]
@@ -129,16 +134,42 @@ def select_chain(records, cut_uuid=None, line=None):
             raise ValueError("broken parentUuid chain at " + current)
         keep.add(current)
         current = by_id[current].get("parentUuid")
+    side = parallel_results(prefix, keep)
+    keep |= side
     selected = [record for record in prefix if record.get("uuid") in keep
                 or (not record.get("uuid") and
                     (not record.get("parentUuid") or record.get("parentUuid") in keep))]
     return selected, leaf, {"collision_fixes": collision_fixes, "parent_fixes": parent_fixes,
-                            "chain_steps": len(keep), "chain_reached_root": True}
+                            "chain_steps": len(keep) - len(side), "parallel_result_records": len(side),
+                            "chain_reached_root": True}
+
+
+def parallel_results(prefix, keep):
+    """Records on side branches that the chain needs: when one reply makes several tool calls (parallel
+    subagents, say), Claude writes the calls one after another and hangs each result off its own call,
+    so every result but the last sits beside the chain. Returns those results' uuids plus the hook and
+    other non-message records that follow from them."""
+    used = {block["id"] for record in prefix if record.get("uuid") in keep and record.get("type") == "assistant"
+            for block in content(record) if block.get("type") == "tool_use"}
+    added = set()
+    for record in prefix:  # file order: a parent always comes before its children
+        uid, parent = record.get("uuid"), record.get("parentUuid")
+        if not uid or uid in keep or (parent not in keep and parent not in added):
+            continue
+        results = [b.get("tool_use_id") for b in content(record) if b.get("type") == "tool_result"]
+        if record.get("type") == "user" and results and all(r in used for r in results) and parent in keep:
+            added.add(uid)
+        elif parent in added and record.get("type") not in ("user", "assistant"):
+            added.add(uid)
+    return added
 
 
 def pending_tools(records):
     pending = {}
     for record in records:
+        # Only conversation turns; records such as api-request-blob hold copies of earlier messages.
+        if record.get("type") not in ("user", "assistant"):
+            continue
         for block in content(record):
             if block.get("type") == "tool_use":
                 pending[block["id"]] = block
@@ -193,8 +224,7 @@ def fork_session(path, cut_uuid=None, line=None, reask_form=None, target_cwd=Non
         # Claude keys new projects by physical cwd (e.g. /var -> /private/var on
         # macOS). Keep source transcript cwd verbatim when no override is given.
         cwd = str(Path(target_cwd).resolve())
-    project = (CLAUDE_DIR / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", cwd)
-               if target_cwd else path.parent)
+    project = CLAUDE_DIR / "projects" / project_key(cwd) if target_cwd else path.parent
     new_id = str(uuid.uuid4())
     target = project / (new_id + ".jsonl")
     for record in selected:

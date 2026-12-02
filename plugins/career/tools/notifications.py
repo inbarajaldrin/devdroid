@@ -1,4 +1,4 @@
-"""An optional owner-only WhatsApp group; the local app always retains the outcome."""
+"""Your requested career WhatsApp group; the local app always retains the outcome."""
 from integrations import Text, script
 from runtime import Refused, now, read_json, write_json
 

@@ -6,13 +6,14 @@ import pytest
 from integrations import OpenCLIBrowser
 from runtime import CODE, Refused, read_json, write_json
 from test_form_reader import reader
+from fixtures.reader import SOURCE, install
 from test_workflow import api, system
 
 HTML=(CODE/'tools/fixtures/searchable-application.html').read_text()
 
 
 def upload_page(reader):
-    reader(HTML)
+    reader(HTML,extension=SOURCE)
     groups=reader.command('eval',"[...document.querySelectorAll('.file-upload')].map(e=>e.outerHTML).join('')")
     transitions=reader.command('eval',"document.getElementById('upload-widget-fixture').textContent")
     return '<h1>Application</h1><form id="application">'+groups+'''<button type="submit">Submit application</button></form>
@@ -26,12 +27,12 @@ document.querySelector('button[type=submit]').onclick=e=>{e.preventDefault();win
 def test_upload_metadata_is_one_file_field_without_masking_other_controls(reader):
     html=upload_page(reader)
     # Required-state metadata can be exposed on the referenced label as well as the group.
-    page=reader(html.replace('class="label upload-label"','class="label upload-label" aria-required="true"'))
+    page=reader(html.replace('class="label upload-label"','class="label upload-label" aria-required="true"'),extension=SOURCE)
     assert not page['unreadable'],page['unreadable']
     assert [(f['name'],f['type'],f['required']) for f in page['fields']]==[
         ('Resume/CV*','file',True),('Cover letter','file',False),('Optional supporting document','file',False)]
     OpenCLIBrowser._safe(page)
-    page=reader(html.replace('Accepted file types:','<div role="combobox" aria-required="true" aria-label="Unaccounted question">Choose</div>Accepted file types:'))
+    page=reader(html.replace('Accepted file types:','<div role="combobox" aria-required="true" aria-label="Unaccounted question">Choose</div>Accepted file types:'),extension=SOURCE)
     assert 'Unaccounted question' in page['unreadable']
     with pytest.raises(Refused):OpenCLIBrowser._safe(page)
     page=reader(html.replace('id="resume" class="visually-hidden" type="file"','id="resume" class="visually-hidden" type="file" disabled'))
@@ -39,11 +40,11 @@ def test_upload_metadata_is_one_file_field_without_masking_other_controls(reader
 
 
 def test_processing_and_filename_views_keep_only_observed_file_evidence(reader,tmp_path):
-    reader(upload_page(reader))
+    reader(upload_page(reader),extension=SOURCE)
     pdf=tmp_path/'example.pdf';pdf.write_bytes(b'%PDF-1.4\nInvented upload\n%%EOF\n')
     reader.command('eval','window.holdUpload=true;true')
     reader.command('upload','#resume',str(pdf))
-    source=(CODE/'tools/form-page.js').read_text()
+    source=reader.source
     pending=reader.command('eval',source)
     OpenCLIBrowser._safe(pending)
     field=next(f for f in pending['fields'] if f['name']=='Resume/CV*')
@@ -61,13 +62,14 @@ def test_processing_and_filename_views_keep_only_observed_file_evidence(reader,t
 @pytest.mark.parametrize('supplied',[False,True])
 def test_grouped_resume_and_optional_cover_upload_readback_review_and_digest(reader,system,api,monkeypatch,supplied):
     html=upload_page(reader).replace('class="label upload-label"','class="label upload-label" aria-required="true"')
-    reader(html)
+    reader(html,extension=SOURCE)
     entry=system.root/'sign-in.mjs';entry.write_text('// owned fixture entrance')
     monkeypatch.setenv('SIGN_IN_SCRIPT',str(entry))
     settings=read_json(system.root/'settings.json');settings['live_browser_writes']='Enabled';write_json(system.root/'settings.json',settings)
     if supplied:
         cover=system.root/'letter.pdf';cover.write_bytes(b'%PDF-1.4\nInvented cover letter bytes\n%%EOF\n')
         system.dispatch('save',target={'profile_key':'standard_answers.Cover letter'},value=str(cover))
+    install(system)
     system.browser=OpenCLIBrowser(settings,root=system.root,runner=reader.runner)
     rec=system.record('job-one');rec.update(url=reader.url);system.save(rec)
     system.dispatch('pick','job-one',decision='approved')

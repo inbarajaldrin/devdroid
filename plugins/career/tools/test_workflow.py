@@ -32,6 +32,13 @@ def png():
             chunk(b'IDAT', zlib.compress(b'\x00\xff\xff\xff')) + chunk(b'IEND', b''))
 
 
+def field_contract(field):
+    command = {'file':'upload','select':'select','radio':'check','multiselect':'toggle-options','combobox':'inspect-choice','date':'type','month':'type','number':'type','time':'type','week':'type','datetime-local':'type','color':'type','range':'type'}.get(field.get('type'),'fill')
+    field.setdefault('write', {'command':command, **({'option':True} if command=='check' else {})})
+    field.setdefault('compare', {'mode':'digits' if field.get('type')=='tel' else 'exact'})
+    return field
+
+
 class Browser:
     def __init__(self, storage=None):
         self.storage = storage
@@ -69,6 +76,10 @@ class Browser:
         return self.read()
 
     def read(self):
+        for field in self.fields:
+            command = {'file':'upload','select':'select','radio':'check','multiselect':'toggle-options','combobox':'inspect-choice','date':'type','month':'type','number':'type','time':'type','week':'type','datetime-local':'type','color':'type','range':'type'}.get(field.get('type'),'fill')
+            field.setdefault('write', {'command':command, **({'option':True} if command=='check' else {})})
+            field.setdefault('compare', {'mode':'digits' if field.get('type')=='tel' else 'exact'})
         if self.confirmation and self.show_confirmation:
             return {"url": self.url + "/confirmation", "identity_verified": True,
                     "confirmation": "Application received. Reference DEMO-1."}
@@ -107,6 +118,49 @@ class Agents:
 
     def task(self, role, context):
         self.tasks.append((role, copy.deepcopy(context)))
+        if role == 'classifier':
+            field=context['field'];name=field.get('field_name',field['name']).lower().strip(' *')
+            keys={'email':'contact.email','email address':'contact.email','first name':'name.first_name','last name':'name.last_name','full name':'name.full_name','name':'name.full_name','phone':'contact.phone','phone number':'contact.phone','city':'location.city','country':'location.country'}
+            profile_key=keys.get(name)
+            if any(word in (field['name']+' '+field.get('section','')).lower() for word in ('reference','referee','emergency contact','previous employer')):profile_key=None
+            known=context['profile'].get('standard_answers',{})
+            if field.get('field_name',field['name']) in known:profile_key='standard_answers.'+field.get('field_name',field['name'])
+            personal=name in ('race','race / ethnicity') or any(word in name for word in ('gender','ethnic','disability','veteran','pronoun','nationality','permanent resident','18 ','over 18','hispanic','latino','convict','clearance','criminal','sexual orientation','date of birth','own a vehicle')) or bool(keys.get(name))
+            auth=any(word in name for word in ('sponsor','authorized','authorised','citizen','right to work','eligible to work','work permit','permitted','authorization to work','legally able','work eligibility','employment authorization','immigration','green card'))
+            role_fact=any(word in name for word in ('this role','this company','this position','our team','salary','compensation'))
+            if role_fact and (not isinstance(known.get(field.get('field_name',field['name'])),dict) or known[field.get('field_name',field['name'])].get('role_url') != (context['posting'].get('posting') or {}).get('apply_url',context['posting'].get('url'))):profile_key=None
+            if any(word in name for word in ('why','interests','your fit')):role_fact=False
+            scope='application' if role_fact else 'country' if auth else 'person' if personal else 'application'
+            meaning='requires sponsorship' if 'sponsor' in name and not role_fact and 'not' not in name else 'authorized to work' if auth and 'sponsor' not in name and not role_fact else name
+            disposition='profile' if profile_key or name in ('resume','résumé','cv') else 'ask' if auth or personal or role_fact and 'why' not in name else 'draft' if field.get('type')=='textarea' or any(word in name for word in ('why','interests','interest in','your fit','motivation','describe','explain','essay','cover letter','additional information')) else 'ask'
+            if not field.get('required') and (field.get('options') or field.get('type') in ('color','range')):disposition='profile'
+            if field.get('choice',{}).get('phone_country'):disposition='ask'
+            if name=='which offices are you willing to work in?':scope='person';meaning='office location preferences'
+            values={}
+            if field.get('education'):
+                from fixtures.meanings import degree_answer
+                education=field['education'];profile_key=f"education.{education['index']}.{education['key']}"
+                disposition='profile'
+                if education['key']=='degree':
+                    from answer_fields import profile_value
+                    matched,matched_key=degree_answer(context['profile'],education['index'],field.get('options',[]))
+                    if matched is not None:
+                        profile_key=matched_key;values[str(profile_value(context['profile'],profile_key))]=matched
+            if field.get('choice',{}).get('phone_country'):
+                from fixtures.meanings import phone_country
+                from answer_fields import profile_value
+                matched=phone_country(context['profile'],field.get('options',[]))
+                if matched:
+                    profile_key='contact.phone_country' if profile_value(context['profile'],'contact.phone_country') else 'contact.phone'
+                    values[str(profile_value(context['profile'],profile_key))]=matched;disposition='profile'
+            if name in ('directory profile','personal website or portfolio'):
+                profile_key='contact.directory' if name.startswith('directory') else 'contact.website';disposition='profile'
+            if name in ('phone','phone number') and context['profile'].get('contact',{}).get('phone_national'):
+                profile_key='contact.phone_national'
+            resume=bool(field.get('resume') or name in ('resume','résumé','cv'))
+            if resume:disposition='profile'
+            return {'disposition':disposition,'profile_key':profile_key,'scope':scope,'meaning':meaning,'resume':resume,'value_map':values}
+
         if role == "reviewer":
             return {"flags": self.flags}
         if role == "setup":
@@ -268,18 +322,18 @@ def test_exact_custom_answer_threshold(system, words, pending):
 
 
 @pytest.mark.parametrize('evidence',[[],['Invented evidence absent from the supplied material.'],['short'],[42]])
-def test_an_untraced_draft_is_proposed_for_review_never_asked_or_cached(system,evidence):
+def test_an_untraced_draft_stays_unwritten_until_the_person_supplies_an_answer(system,evidence):
     original=system.agents.task
     proposal='An untraced custom answer.'
     system.agents.task=lambda role,context:({'value':proposal,'evidence':evidence} if role=='drafter' else original(role,context))
     system.dispatch('pick','job-one',decision='approved')
-    review=system.dispatch('fill','job-one')
+    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+    assert error.value.code=='MISSING_FACT'
     row=next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?')
-    assert row['value']==proposal and row['source']=='draft' and not row.get('missing') and row.get('draft_note')
-    assert any(write[0]=='Why this role?' for write in system.browser.writes)
+    assert row['value']=='' and row['missing'] and row.get('draft_note')
+    assert not any(write[0]=='Why this role?' for write in system.browser.writes)
     assert not any(row.get('value')==proposal for row in read_json(system.root/'data/answers.json',{}).values())
-    assert not any(read_json(path).get('question')=='Why this role?' for path in (system.root/'data/questions').glob('*.json'))
-    box=next(box for box in review['boxes'] if box['name']=='Why this role?')
+    box=next(box for box in system.review('job-one')['boxes'] if box['name']=='Why this role?')
     assert box['state']=='pending'
     system.dispatch('box','job-one',name='Why this role?',decision='edit',value='The person supplied this exact answer.')
     system.dispatch('apply-edits','job-one')
@@ -438,7 +492,7 @@ def test_linux_and_mac_setup_only_stage_services_and_catch_up(tmp_path):
     assert len(calls) == 2
 
 
-def test_recipe_is_an_unloaded_adapter_in_persons_folder(system):
+def test_recipe_saves_a_workspace_reader_and_structure(system):
     ready(system)
     system.dispatch("submit", "job-one")
     result = system.dispatch("recipe", "job-one", system="example-system", learning={"steps": ["Application"],
@@ -446,14 +500,10 @@ def test_recipe_is_an_unloaded_adapter_in_persons_folder(system):
     source = Path(result["path"]).read_text()
     assert result["loaded"] is False and result["syntax_verified"]
     assert "person@example.org" not in source and MATERIAL.strip() not in source
-    # A fake OpenCLI registry loads the real generated adapter and executes only its local metadata function.
-    package = Path(result["path"]).parent / "node_modules/@jackwener/opencli"
-    package.mkdir(parents=True)
-    write_json(package / "package.json", {"type": "module", "exports": {"./registry": "./registry.js"}})
-    (package / "registry.js").write_text("export const Strategy={LOCAL:'local'}; export function cli(c){globalThis.command=c;}\n")
-    runner = "await import(process.argv[1]); console.log(JSON.stringify(await globalThis.command.func()));"
-    loaded = subprocess.run(["node", "--input-type=module", "-e", runner, result["path"]], text=True, capture_output=True, check=True)
-    assert json.loads(loaded.stdout)["fields"][0] == {"name": "Email", "type": "email"}
+    runner = "import fs from 'node:fs'; const reader=eval(fs.readFileSync(process.argv[1],'utf8')); console.log(JSON.stringify(await reader(true,{}, {fields:[{name:'Example field'}]})));"
+    loaded = subprocess.run(['node','--input-type=module','-e',runner,result['path']],text=True,capture_output=True,check=True)
+    assert json.loads(loaded.stdout)['fields']==[{'name':'Example field'}]
+    assert read_json(Path(result['path']).parent/'learning.json')['steps']==['Application']
     with pytest.raises(Refused): system.dispatch("recipe", "job-one", system="example-system")
 
 

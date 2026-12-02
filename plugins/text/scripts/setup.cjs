@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const fs = require('node:fs');
+const pinnable = file => file && /[\\/]\.(?:claude|codex)[\\/]plugins[\\/]cache[\\/]/.test(file) ? undefined : file;
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
@@ -32,10 +33,11 @@ function entrances(directory, missingOnly = false) {
   }
 }
 function configOK(c) {
+  require('../engine/lib/timing.cjs').validate(c || {}, insist);
   // Messages are labelled with the platform's name unless the owner chose another label.
   if (c && c.aiPrefix === undefined) c.aiPrefix = 'devdroid — ';
-  insist(c && hostOK(c.host) && hostOK(c.homeHost) && /@(s\.whatsapp\.net|lid)$/.test(c.ownerChat || '') && (!c.noticeChat || /@g\.us$/.test(c.noticeChat)) && Array.isArray(c.owners) && c.owners.length && c.aiPrefix,
-    'INVALID_CONFIG', 'Config needs host, homeHost, ownerChat JID and owners JIDs; a noticeChat must be a group');
+  insist(c && hostOK(c.host) && hostOK(c.homeHost) && /@(s\.whatsapp\.net|lid)$/.test(c.ownerChat || '') && (!c.noticeChat || /@g\.us$/.test(c.noticeChat)) && (!c.othersAccount || /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(c.othersAccount)) && Array.isArray(c.owners) && c.owners.length && c.aiPrefix,
+    'INVALID_CONFIG', 'Config needs host, homeHost, ownerChat JID and owners JIDs; a noticeChat must be a group; othersAccount names an account');
   insist(c.owners.every(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)) && typeof c.aiPrefix === 'string' && !!c.aiPrefix.trim(), 'INVALID_CONFIG', 'Owner identities need JIDs and AI prefix must be visible text');
   insist(!c.machines || Array.isArray(c.machines) && c.machines.length > 0 && c.machines.every(hostOK) && c.machines.includes(c.host), 'INVALID_CONFIG', 'machines must include this host');
   insist(!c.linkedVia || hostOK(c.linkedVia) && c.linkedVia !== c.host, 'INVALID_CONFIG', 'linkedVia must be a different SSH alias');
@@ -44,7 +46,23 @@ function configOK(c) {
   if(c.account!==undefined)accountDirectory('/unused',c.account);
   insist(c.linger===undefined || typeof c.linger==='boolean','INVALID_CONFIG','linger must save the user’s yes/no choice');
   insist(c.sendTimeoutMs===undefined || Number.isInteger(c.sendTimeoutMs)&&c.sendTimeoutMs>0&&c.sendTimeoutMs<=60000,'INVALID_CONFIG','sendTimeoutMs must be 1–60000 milliseconds');
+  insist(c.timerNoticeMinutes===undefined || Number.isInteger(c.timerNoticeMinutes)&&c.timerNoticeMinutes>=0,'INVALID_CONFIG','timerNoticeMinutes must be a nonnegative whole number');
   return c;
+}
+function installedAccounts(root){
+  const folder=path.join(root,'accounts');
+  return fs.existsSync(folder)?fs.readdirSync(folder,{withFileTypes:true}).filter(e=>e.isDirectory() && fs.existsSync(path.join(folder,e.name,'config.json'))).map(e=>e.name):[];
+}
+function inferAccountRoute(main,root,account){
+  if(!main || main.othersAccount)return main;
+  const others=[...new Set([...installedAccounts(root),...(account==='main'?[]:[account])])];
+  insist(others.length<=1,'OTHERS_ACCOUNT_AMBIGUOUS','Set othersAccount in the main config to the chosen own-number account before installing with multiple secondary accounts');
+  return others.length?{...configOK(main),othersAccount:others[0]}:main;
+}
+function publishInstallation(root,work){
+  const lock=path.join(root,'.install.lock');
+  try{fs.mkdirSync(lock,{mode:0o700});}catch(e){insist(e.code!=='EEXIST','INSTALL_BUSY','Another installation owns '+lock+'; retry after it finishes, or inspect an interrupted installation before removing its lock');throw e;}
+  try{return work();}finally{fs.rmdirSync(lock);}
 }
 async function install({ directory, config, bundle, execute = run, env = process.env, upgrade = false, migration, platform = process.platform }) {
   services.definition({directory,platform});
@@ -61,33 +79,87 @@ async function install({ directory, config, bundle, execute = run, env = process
     const current=sourceHashes(path.join(directory,'runtime')),changed=[...new Set([...Object.keys(baseline),...Object.keys(current)])].filter(n=>baseline[n]!==current[n]);
     insist(!changed.length,'CUSTOMIZED_RUNTIME','Preserve and merge user changes in place before upgrading: '+changed.join(', '));
   }
-  const askScript = locateAsk(env);
+  const account=config.account || 'main',runtimeRoot=account==='main'?directory:path.resolve(directory,'../..');
+  const mainFile=path.join(runtimeRoot,'config.json');
+  const configFile=path.join(directory,'config.json'),before=read(configFile,{});
+  inferAccountRoute(account==='main'?{...before,...config}:read(mainFile,null),runtimeRoot,account);
+  // A path inside an installed plugin copy changes with every plugin update, so it is looked up at start instead of saved.
+  const dependency=locateAsk(env),askScript=pinnable(dependency);
+  require('../engine/lib/machines.cjs').machines({
+    home: env.HOME || os.homedir(), localHost: config.host,
+    add: [config.host, config.homeHost, ...(config.machines || [])], legacyConfig: config
+  });
+  if(!fs.existsSync(path.join(directory,'rules.json'))){
+    const agents=require('../engine/lib/agents.cjs');
+    bundle=await agents.pinSavedRules(bundle,{rules:[]},()=>agents.roster(require('../engine/lib/machines.cjs').textHosts(config),config.host,execute,dependency,{agentAsleepHours:config.agentAsleepHours}));
+  }
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   fs.chmodSync(directory,0o700);
   const stage = fs.mkdtempSync(path.join(directory, 'install-'));
   try {
     for (const name of ['engine', 'skills', 'scripts', '.claude-plugin','LICENSE']) if(fs.existsSync(path.join(plugin,name)))fs.cpSync(path.join(plugin, name), path.join(stage, name), { recursive: true, filter: p => !p.split(path.sep).includes('node_modules') && !p.split(path.sep).includes('__pycache__') });
     await execute('npm', ['ci', '--no-audit', '--no-fund'], { cwd: path.join(stage, 'engine/baileys'), maxBuffer: 1024 * 1024 });
-    const backup = existing ? path.join(directory, 'runtime-backup-' + Date.now()) : null;
-    if (backup) fs.renameSync(path.join(directory, 'runtime'), backup);
-    fs.renameSync(stage, path.join(directory, 'runtime'));
-    entrances(directory);
-    const account = config.account || 'main'; accountDirectory('/unused', account);
-    const runtimeRoot = account === 'main' ? directory : path.resolve(directory, '../..');
-    write(path.join(directory, 'config.json'), { ...read(path.join(directory,'config.json'),{}),...config, runtimeRoot, askScript });
-    write(path.join(directory,'source-manifest.json'),sourceHashes(path.join(directory,'runtime')));
-    if (!fs.existsSync(path.join(directory,'rules.json'))) write(path.join(directory, 'rules.json'), bundle);
-    if (!fs.existsSync(path.join(directory,'state.json')) && migration) write(path.join(directory, 'state.json'), { inbound: {}, sent: migration.sent || {}, deliveries: {}, drafts: {}, homes: {}, hints: {} });
-    const service = services.stage({ directory, account, platform,linger:config.linger, env: {...env,ASK_SCRIPT:askScript} });
+    await execute(process.execPath,[path.join(stage,'engine/baileys/durable.cjs'),'--verify',path.join(stage,'engine/baileys/node_modules/baileys')]);
+    const {backup,service}=publishInstallation(runtimeRoot,()=>{
+      // Re-read under the root lock: staging cannot overwrite choices made while npm ran.
+      const current=read(configFile,{}),merged={...current};
+      for(const [key,value] of Object.entries(config))if(JSON.stringify(current[key])===JSON.stringify(before[key]))merged[key]=value;
+      const main=account==='main'?merged:read(mainFile,null),mainUpdate=inferAccountRoute(main,runtimeRoot,account);
+      config=configOK(account==='main'?mainUpdate:merged);
+      const backup=existing?path.join(directory,'runtime-backup-'+Date.now()):null;
+      if(backup)fs.renameSync(path.join(directory,'runtime'),backup);
+      fs.renameSync(stage,path.join(directory,'runtime'));
+      entrances(directory);
+      write(configFile,{...config,runtimeRoot,askScript});
+      if(account!=='main' && mainUpdate!==main)write(mainFile,mainUpdate);
+      write(path.join(directory,'source-manifest.json'),sourceHashes(path.join(directory,'runtime')));
+      if(!fs.existsSync(path.join(directory,'rules.json')))write(path.join(directory,'rules.json'),bundle);
+      if(!fs.existsSync(path.join(directory,'state.json')) && migration)write(path.join(directory,'state.json'),{inbound:{},sent:migration.sent || {},deliveries:{},drafts:{},homes:{},hints:{}});
+      return {backup,service:services.stage({directory,account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript}})};
+    });
+    if(upgrade){try{service.interactive=await services.makeInteractive({directory,account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript},execute});}catch(e){service.interactive={changed:false,error:e.message};}}
     return { ok: true, directory, backup, service, serviceInstalled: false, linked: false };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
-async function doctor({ directory, roundTripId, call = request, execute = run, platform = process.platform, env = process.env }) {
+async function doctor({ directory, roundTripId, call = request, forward = remote, execute = run, platform = process.platform, env = process.env, rulesTimeoutMs = 2000, rulesBudgetMs = 5000 }) {
   const issues=[];let config;
   for(const [name,check] of [['config.json',configOK],['rules.json',validate]])try{const value=check(read(path.join(directory,name),null));if(name==='config.json')config=value;}catch(e){issues.push({code:e.code || 'INVALID_INPUT',file:path.join(directory,name),error:e.message});}
   if(config && !issues.length)try{const bundle=read(path.join(directory,'rules.json'),null),canonical=require('../engine/lib/rules.cjs').validateWiring(config,bundle);if(JSON.stringify(bundle)!==JSON.stringify(canonical))issues.push({code:'OWNER_RULE_ALIAS',file:path.join(directory,'rules.json'),error:'Use the canonical ownerChat address for the owner rule; its other address belongs in aliases.'});}catch(e){issues.push({code:e.code || 'INVALID_WIRING',file:path.join(directory,'rules.json'),error:e.message});}
   if(issues.length)return {ok:false,checks:{config:!!config,rules:!issues.some(i=>i.file.endsWith('rules.json')),runtime:false},issues,failures:[],next:'Repair the reported files in place, preserving user changes, then run doctor again.'};
   const creds = read(path.join(directory, 'auth/creds.json'), {});
+  // Two numbers on one machine need the main config to name the other account, or its notices and replies have no route.
+  if(!config.linkedVia && (config.account || 'main')==='main'){
+    const others=installedAccounts(directory);
+    if(others.length && !others.includes(config.othersAccount))issues.push({code:'OTHERS_ACCOUNT_MISSING',file:path.join(directory,'config.json'),error:'This machine runs the account'+(others.length>1?'s ':' ')+others.join(', ')+' beside the agent number, but config.json names '+(config.othersAccount?'"'+config.othersAccount+'"':'no othersAccount')+'. Set othersAccount to the account that is the person’s own number, then repair.'});
+  }
+  // Every linked account must share the home's exact bundle before replicated changes can prepare.
+  const accountDirectories=[directory,...((config.account || 'main')==='main'?installedAccounts(directory).map(a=>accountDirectory(directory,a)):[])];
+  const rulesDeadline=Date.now()+rulesBudgetMs;
+  const compareRules=async folder=>{
+    const file=path.join(folder,'rules.json');let current;
+    try{
+      current=configOK(read(path.join(folder,'config.json'),null));
+      if(!current.linkedVia || current.host===current.homeHost)return;
+      const bundle=require('../engine/lib/rules.cjs').canonicalRules(current,validate(read(file,null)));
+      const timeoutMs=Math.min(rulesTimeoutMs,rulesDeadline-Date.now());
+      insist(timeoutMs>0,'RULES_CHECK_FAILED','The shared rule diagnostic budget was exhausted');
+      let timer,home;
+      try{
+        home=await Promise.race([
+          forward(current.homeHost,{cmd:'rules-get',account:current.account || 'main'},undefined,{timeoutMs}),
+          new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('The home rule diagnostic timed out')),timeoutMs);})
+        ]);
+      }finally{clearTimeout(timer);}
+      insist(home?.ok,'RULES_CHECK_FAILED',home?.error || 'The home returned no rules');
+      validate(home.bundle);
+      if(JSON.stringify(bundle)!==JSON.stringify(home.bundle))issues.push({code:'RULES_MISMATCH',file,account:current.account || 'main',homeHost:current.homeHost,error:'Account '+(current.account || 'main')+' rules differ from '+current.homeHost+'. Back up '+file+' and inspect both bundles; reconcile this account’s rules.json with the home’s reviewed bundle on every machine, then run doctor before changing rules. A rules-set proposal cannot repair a base mismatch (RULE_CONFLICT).'});
+    }catch(e){issues.push({code:'RULES_CHECK_FAILED',file,account:current?.account || 'main',error:'Could not compare rules with '+(current?.homeHost || 'the home')+': '+e.message+'. Restore access or repair this account’s files, then run doctor again.'});}
+  };
+  // Two independent reads at a time share one budget; local diagnostics cannot queue behind SSH defaults.
+  let nextAccount=0;
+  await Promise.all(Array.from({length:Math.min(2,accountDirectories.length)},async()=>{
+    while(nextAccount<accountDirectories.length)await compareRules(accountDirectories[nextAccount++]);
+  }));
   for(const file of require('../engine/lib/auth.cjs').inspect(path.join(directory,'auth')))issues.push({code:'AUTH_PERMISSIONS',file,error:'Credentials must be owner-only (directory 0700, files 0600). Tighten their modes before linking.'});
   let service;
   try { service = await call(path.join(directory, 'engine.sock'), { cmd: 'ping' }); } catch (e) { service = { ok: false, error: e.message }; }
@@ -98,8 +170,14 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
   const activated=services.registered({directory,account:config.account,platform,env});
   if(manager.staleAskOverride || fs.existsSync(activated) && fs.readFileSync(activated,'utf8').includes('ASK_SCRIPT') && !fs.readFileSync(activated,'utf8').includes(config.askScript || 'NO_CONFIGURED_ASK'))issues.push({code:'SERVICE_ENV_STALE',file:activated,error:'Activated service overrides /ask with an old path. Update that override or re-register the staged service with the user present; no reload was performed.'});
   let dependency;
-  try { dependency = locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || config.askScript }); } catch (e) { issues.push({ code: e.code, error: e.message }); }
-  if(dependency){const flags=new Set([...fs.readFileSync(dependency,'utf8').matchAll(/^\s*\w+\.add_argument\(["'](--[^"']+)["']/gm)].map(m=>m[1]));const missing=['--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].filter(f=>!flags.has(f));if(missing.length)issues.push({code:'ASK_CAPABILITY',error:'Update the separate /ask dependency; missing '+missing.join(', ')});}
+  try { dependency = require('../engine/lib/ask.cjs').resolveAsk(config,env); } catch (e) { issues.push({ code: e.code, error: e.message }); }
+  if(dependency){const flags=new Set([...fs.readFileSync(dependency,'utf8').matchAll(/^\s*\w+\.add_argument\(["'](--[^"']+)["']/gm)].map(m=>m[1]));const missing=['--name','--start','--outcome','--exact','--mid-turn','--worker-receipt','--worker-stream','--worker-input'].filter(f=>!flags.has(f));if(missing.length)issues.push({code:'ASK_CAPABILITY',error:'Update the separate /ask dependency; missing '+missing.join(', ')});}
+  if(dependency)try {
+    const {stdout=''}=await execute('python3',[dependency,'--help'],{env,timeout:5000,maxBuffer:262144});
+    const flags=new Set(stdout.match(/--[a-z][a-z-]+\b/g) || []);
+    const missing=['--inspect','--exact','--context-file','--compaction-only','--since','--briefing-marker'].filter(flag=>!flags.has(flag));
+    if(missing.length)issues.push({code:'ASK_OUTDATED',file:dependency,error:'Resolved /ask lacks inspection flags: '+missing.join(', '),fix:'deploy the plugins to this machine'});
+  } catch(e) { issues.push({code:'ASK_OUTDATED',file:dependency,error:'Could not probe /ask inspection support: '+String(e.stderr || e.message).trim().slice(0,500),fix:'deploy the plugins to this machine'}); }
   const runtime = path.join(directory,'runtime');
   if (!fs.existsSync(runtime)) issues.push({code:'RUNTIME_MISSING', file:runtime});
   else {
@@ -128,6 +206,10 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
     catch (e) { issues.push({code:'DEPENDENCY_MANIFEST',file:path.join(runtime,'engine/baileys',name),error:e.message}); }
     if (!fs.existsSync(path.join(runtime,'engine/baileys/node_modules/baileys'))) issues.push({code:'DEPENDENCIES_MISSING',error:'Run setup repair to install the runtime dependencies'});
     else try{await execute('npm',['ls','--omit=dev','--json'],{cwd:path.join(runtime,'engine/baileys'),timeout:10000,maxBuffer:262144});}catch(e){issues.push({code:e.code===1?'DEPENDENCIES_MISSING':'DEPENDENCY_CHECK_FAILED',error:e.stderr || e.message});}
+    if(fs.existsSync(path.join(runtime,'engine/baileys/durable.cjs'))) {
+      const receiver=path.join(runtime,'engine/baileys/node_modules/baileys/lib/Socket/messages-recv.js');
+      if(!fs.existsSync(receiver) || !fs.readFileSync(receiver,'utf8').includes('textDurableIntake: true'))issues.push({code:'DEPENDENCIES_MISSING',file:receiver,error:'The durable intake hook is missing; setup repair reinstalls dependencies with the checked hook'});
+    }
   }
   for(const [name,source] of Object.entries(services.definition({directory,account:config.account,platform,env}).templates)){
     const file=path.join(directory,'service',name);if(!fs.existsSync(file))continue;
@@ -137,7 +219,7 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
   }
   const failures = Object.values(state.failures || {}).filter(f => ['held','resending','retrying','released-uncertain','attempting'].includes(f.status));
   const receipt = roundTripId ? Object.values(state.deliveries || {}).find(d => d.replyTo === roundTripId && d.receipt && !d.receipt.verifiedBy && d.responseReceipt?.ok && !d.responseReceipt.verifiedBy && state.sent?.[d.responseReceipt.id]?.status === 'sent') : null;
-  const checks = { config: true, rules: true, link: config.linkedVia ? !!service.linked : !!(creds.me?.id && creds.account), service: !!service.ok && !!service.ready,
+  const checks = { config: true, rules: !issues.some(i=>['RULES_MISMATCH','RULES_CHECK_FAILED'].includes(i.code)), link: config.linkedVia ? !!service.linked : !!(creds.me?.id && creds.account), service: !!service.ok && !!service.ready,
     manager: !!manager.ok, runtime: !issues.length, roundTrip: roundTripId ? !!receipt : 'not-verified' };
   return { ok: checks.link && checks.service && checks.manager && checks.runtime && checks.roundTrip === true, checks, manager, engine:service, dependency, issues,
     failures: failures.map(({id,status,message,error,notice,noticeError,acceptance,evidence,file,deliveryId}) => ({id,status,message,error,notice,noticeError,acceptance,evidence,file,deliveryId})),
@@ -146,14 +228,15 @@ async function doctor({ directory, roundTripId, call = request, execute = run, p
 async function resumePoint({directory,now=Date.now}){
   await ensureSocketFree(path.join(directory,'engine.sock'));
   const file=path.join(directory,'state.json'),state=read(file,{inbound:{},sent:{},deliveries:{},drafts:{},homes:{},hints:{}});
-  state.lastHandledTs=Math.max(state.lastHandledTs || 0,now()/1000);write(file,state);
-  return {ok:true,resumePoint:state.lastHandledTs,serviceChanged:false};
+  // Reactivation records an observation, never a new boundary that could discard unhandled input.
+  state.reactivatedAt=now();write(file,state);
+  return {ok:true,resumePoint:state.reactivatedAt/1000,serviceChanged:false};
 }
 async function repair(options) {
   const { directory, execute = run, env = process.env, platform = process.platform } = options;
   const before = await doctor(options);
   const config = configOK(read(path.join(directory,'config.json'),null));
-  const askScript = locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || (fs.existsSync(config.askScript || '') ? config.askScript : undefined) });
+  const askScript = pinnable(locateAsk({ ...env, ASK_SCRIPT: env.ASK_SCRIPT || (fs.existsSync(config.askScript || '') ? config.askScript : undefined) }));
   // Repair plumbing around the installed source, preserving every customization.
   const runtime = path.join(directory,'runtime');
   insist(fs.existsSync(path.join(runtime,'engine/baileys/package-lock.json')), 'RUNTIME_MISSING', 'Install a runtime before repairing it');
@@ -163,8 +246,9 @@ async function repair(options) {
   if(before.issues.some(i=>i.code==='DEPENDENCIES_MISSING')){
     const engine=path.join(runtime,'engine/baileys'),stage=fs.mkdtempSync(path.join(directory,'repair-dependencies-'));
     try{
-      for(const name of ['package.json','package-lock.json'])fs.copyFileSync(path.join(engine,name),path.join(stage,name));
+      for(const name of ['package.json','package-lock.json','durable.cjs'])if(fs.existsSync(path.join(engine,name)))fs.copyFileSync(path.join(engine,name),path.join(stage,name));
       await execute('npm',['ci','--no-audit','--no-fund'],{cwd:stage,maxBuffer:1024*1024});
+      if(fs.existsSync(path.join(stage,'durable.cjs')))await execute(process.execPath,[path.join(stage,'durable.cjs'),'--verify',path.join(stage,'node_modules/baileys')]);
       insist(fs.existsSync(path.join(stage,'node_modules')),'DEPENDENCY_INSTALL_FAILED','npm did not create dependencies; original runtime remains intact');
       if(fs.existsSync(path.join(engine,'node_modules'))){dependencyBackup=path.join(directory,'dependencies-backup-'+Date.now());fs.renameSync(path.join(engine,'node_modules'),dependencyBackup);}
       fs.renameSync(path.join(stage,'node_modules'),path.join(engine,'node_modules'));
@@ -173,13 +257,15 @@ async function repair(options) {
   write(path.join(directory,'config.json'),{...config,askScript});
   entrances(directory,true);
   const service = services.stage({directory,account:config.account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript}});
+  // An engine running as a background job is made interactive and reloaded, so agents it starts can ask on screen.
+  try{service.interactive=await services.makeInteractive({directory,account:config.account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript},execute});}catch(e){service.interactive={changed:false,error:e.message};}
   const after = await doctor({...options,execute,env,platform});
   let notices;
   if (after.checks.runtime && after.checks.service && after.failures.some(f=>f.notice !== 'sent')) {
     try { notices=await (options.call || request)(path.join(directory,'engine.sock'),{cmd:'failure-notices'}); }
     catch(e) { notices={ok:false,error:e.message}; }
   }
-  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Source and service files are preserved/staged. Repair reports held failures privately but never releases their work. Service activation and linking need the user-present live round. Inspect unknown acceptance before the owner’s WhatsApp resend.'};
+  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Repair preserves source and custom service settings. It reports held failures privately without releasing their work. Linking needs the user present. On macOS, repair can reload this runtime’s installed service to apply ProcessType Interactive. Inspect unknown acceptance before the owner’s WhatsApp resend.'};
 }
 // An interrupted link leaves credentials WhatsApp never accepted, which would end every later attempt.
 function setAsideUnfinishedLink(directory) {
@@ -204,6 +290,26 @@ function pairRemote(host, phone, execute = spawn, account = 'main') {
   const child=execute('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', host,
     '"' + runtime + '/bin/text-setup" link --phone-stdin' + (account === 'main' ? '' : ' --account ' + account)], { stdio: ['pipe','inherit','inherit'] });
   child.stdin.end(phone+'\n');return child;
+}
+// A machine that relays through the home keeps the WhatsApp device it was once linked with, unused. Logging it out
+// removes it from the phone's Linked devices; it is done only when this engine relays, its device is the same
+// number's but not the device the home uses, and the person has confirmed, since it cannot be undone.
+async function unlinkStale({directory,confirmed=false,execute=run}){
+  const config=read(path.join(directory,'config.json'),null);
+  insist(config?.linkedVia,'NOT_A_RELAY','This engine holds the WhatsApp link itself; nothing here is stale');
+  const mine=read(path.join(directory,'auth','creds.json'),null)?.me?.id;
+  if(!mine)return {ok:true,status:'nothing-linked'};
+  const account=config.account||'main',rel=account==='main'?'.devdroid/text/auth/creds.json':`.devdroid/text/accounts/${account}/auth/creds.json`;
+  const home=(await execute('ssh',['-o','BatchMode=yes',config.linkedVia,`python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/${rel}'))).get('me',{}).get('id',''))"`],{timeout:30000})).stdout.trim();
+  insist(home,'HOME_UNKNOWN','Could not read the home engine’s device; nothing was changed');
+  const number=x=>x.split('@')[0].split(':')[0],device=x=>x.split('@')[0];
+  insist(number(home)===number(mine),'ACCOUNT_MISMATCH','This folder belongs to a different number than its home account; nothing was changed');
+  insist(device(home)!==device(mine),'SAME_DEVICE','This is the device the home uses; it is not stale');
+  insist(confirmed,'CONFIRMATION_REQUIRED',`Logging out device ${device(mine).split(':')[1]} of the number ending ${number(mine).slice(-4)} removes it from the phone’s Linked devices for good; run again with --confirmed`);
+  const out=JSON.parse((await execute(process.execPath,[path.join(__dirname,'../engine/baileys/unlink.mjs'),path.join(directory,'auth')],{timeout:120000})).stdout.trim().split('\n').pop());
+  insist(['logged-out','already-gone','not-linked'].includes(out.status),'UNLINK_FAILED','WhatsApp did not confirm the logout ('+out.status+'); the credentials were left in place');
+  const moved=path.join(directory,'auth.retired-'+Date.now());fs.renameSync(path.join(directory,'auth'),moved);
+  return {ok:true,status:out.status,device:device(mine).split(':')[1],numberEnding:number(mine).slice(-4),credentialsMovedTo:moved};
 }
 async function installRemote({host,config,bundle,migration,upgrade=false,execute=spawn,env=process.env}){
   insist(hostOK(host),'INVALID_HOST','Choose one SSH host before installing');configOK(config);if(bundle)validate(bundle);
@@ -232,7 +338,9 @@ async function discover(execute = run,{env=process.env,selected=[]}={}) {
   for (const host of hosts) {
     if(!selected.includes(host)){checked.push({host,checked:false});continue;}
     try {
-      const probe=`import os,json\nfrom pathlib import Path\nh=Path.home();c=[Path(os.environ['ASK_SCRIPT'])] if os.environ.get('ASK_SCRIPT') else []\nc += [h/'.claude/skills/ask/scripts/ask.py']\nif os.environ.get('CLAUDE_PLUGIN_ROOT'):c.append(Path(os.environ['CLAUDE_PLUGIN_ROOT'])/'skills/ask/scripts/ask.py')\nr=h/'.claude/plugins/installed_plugins.json'\nif r.is_file():\n for n,entries in json.loads(r.read_text()).get('plugins',{}).items():\n  if n.split('@')[0]=='session-tools':\n   for e in entries if isinstance(entries,list) else [entries]:\n    if e.get('installPath'):c.append(Path(e['installPath'])/'skills/ask/scripts/ask.py')\nprint(json.dumps({'textInstalled':(h/'.devdroid/text/runtime/bin/text-setup').is_file(),'askInstalled':any(p.is_absolute() and p.is_file() for p in c)}))`;
+      // Probes carry the vendored reader so remote lookup follows the same contract.
+      const reader=JSON.stringify(fs.readFileSync(path.join(__dirname,'../engine/lib/ask_location.py'),'utf8'));
+      const probe=`import json\nfrom pathlib import Path\nreader={'__name__':'ask_location'}\nexec(${reader},reader)\ntry:\n reader['locate_ask']()\n installed=True\nexcept reader['AskMissing']:\n installed=False\nprint(json.dumps({'textInstalled':(Path.home()/'.devdroid/text/runtime/bin/text-setup').is_file(),'askInstalled':installed}))`;
       const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
       const result=await execute('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=3', host, 'bash -lc '+quote('python3 -c '+quote(probe))]); checked.push({ host, reachable: true,...JSON.parse(result.stdout) }); }
     catch (e) { checked.push({ host, reachable: false, error: e.stderr || e.message }); }
@@ -240,15 +348,15 @@ async function discover(execute = run,{env=process.env,selected=[]}={}) {
   return { hosts: checked };
 }
 async function main() {
-  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: validate --config FILE --rules FILE\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
+  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: validate --config FILE --rules FILE\nunlink-stale [--directory DIR] [--account NAME] [--confirmed] (log out this relaying machine\'s old, unused WhatsApp device)\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
   const [cmd, ...args] = process.argv.slice(2), flags = {};
   for (let i = 0; i < args.length; i++) {
-    if (['--upgrade','--phone-stdin','--window'].includes(args[i])) {insist(!flags[args[i]],'SETUP_OPTION','Repeated option'); flags[args[i]] = true; continue; }
+    if (['--upgrade','--phone-stdin','--window','--confirmed'].includes(args[i])) {insist(!flags[args[i]],'SETUP_OPTION','Repeated option'); flags[args[i]] = true; continue; }
     insist(args[i]!=='--phone','PHONE_STDIN_REQUIRED','Use --phone-stdin so phone digits never appear in process listings');
     insist(['--directory', '--account', '--config', '--rules', '--source', '--output', '--host', '--round-trip', '--env', '--plist', '--sent-index', '--migration'].includes(args[i]) && args[i + 1] && !flags[args[i]], 'SETUP_OPTION', 'Unknown, repeated or missing setup option'); flags[args[i]] = args[++i];
   }
-  const options = { validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
-  insist(options[cmd], 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules or link');
+  const options = { 'unlink-stale':['--directory','--confirmed'], validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
+  insist(options[cmd], 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules, link or unlink-stale');
   for (const flag of Object.keys(flags)) insist(flag === '--account' || options[cmd].includes(flag), 'OPTION_NOT_APPLICABLE', `${flag} does not apply to ${cmd}`);
   insist(!(['link','install'].includes(cmd) && flags['--host'] && flags['--directory']), 'REMOTE_DIRECTORY_UNSUPPORTED', 'Remote setup uses the host’s installed default runtime');
   const installedDirectory = path.resolve(__dirname, '../..');
@@ -257,6 +365,7 @@ async function main() {
   let result;
   if (cmd === 'install') result = await (flags['--host']?installRemote:install)({ directory,host:flags['--host'], config: { ...read(flags['--config'], null), account: flags['--account'] || process.env.TEXT_ACCOUNT || 'main' }, bundle: flags['--rules'] ? read(flags['--rules'], null) : undefined, upgrade: flags['--upgrade'], migration: flags['--migration'] ? read(flags['--migration'], null) : undefined });
   else if(cmd==='validate'){insist(flags['--config']&&flags['--rules'],'VALIDATE_ARGUMENT','validate needs --config and --rules');const config=configOK(read(flags['--config'],null));result={ok:true,bundle:require('../engine/lib/rules.cjs').validateWiring(config,validate(read(flags['--rules'],null)))};}
+  else if (cmd === 'unlink-stale') result=await unlinkStale({directory,confirmed:!!flags['--confirmed']});
   else if (cmd === 'resume-point') result=await resumePoint({directory});
   else if (cmd === 'doctor') result = await doctor({ directory, roundTripId: flags['--round-trip'] });
   else if (cmd === 'repair') result = await repair({ directory, roundTripId: flags['--round-trip'] });
@@ -313,4 +422,4 @@ async function main() {
   console.log(JSON.stringify(result)); if (result.ok === false) process.exitCode = 1;
 }
 if (require.main === module) main().catch(e => { console.error(JSON.stringify({ ok: false, code: e.code || 'SETUP_FAILED', error: e.message })); process.exitCode = 1; });
-module.exports = { install, installRemote,doctor, resumePoint,repair, configOK, pairRemote, discover };
+module.exports = { install, installRemote,doctor, resumePoint,repair, configOK, pairRemote, discover, unlinkStale };

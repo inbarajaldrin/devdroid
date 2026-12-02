@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Application preview (serve.py `GET /postings/<id>/preview`, tools/presentation.py): every field as the employer
 /// receives it, by the form's own sections, essays in full, files that open, your agent's screenshots at the end.
-/// It is the one place a submit is approved from: the button sits after every field (user, 2026-11-01). For an
+/// It is the one place a submit is approved from: the button sits after every field. For an
 /// application already sent it is the read-only "What was sent".
 struct ApplicationPreviewView: View {
     @Environment(AppStore.self) private var store

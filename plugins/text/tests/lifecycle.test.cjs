@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,22 +10,20 @@ const { promisify } = require('node:util');
 const { ensureSocketFree } = require('../engine/lib/socket.cjs');
 const { write } = require('../engine/lib/store.cjs');
 function temp(t) { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'text-life-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; }
-test('ask dependency lookup uses override, sibling, plugin root, then user skills in that order', t => {
+test('ask dependency lookup uses override, publication, then registry', t => {
   const directory = temp(t);
   const { locateAsk } = require('../engine/lib/ask.cjs');
-  const skill = path.join(directory, 'consumer/skills/text');
-  const paths = [path.join(directory, 'override/ask.py'), path.resolve(skill, '../ask/scripts/ask.py'), path.join(directory, 'provider/skills/ask/scripts/ask.py'), path.join(directory, 'home/.claude/skills/ask/scripts/ask.py'), path.join(directory, 'dependency/skills/ask/scripts/ask.py')];
+  const paths = ['override/ask.py','published/ask.py','dependency/skills/ask/scripts/ask.py'].map(p=>path.join(directory,p));
   for (const file of paths) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '# fake ask\n'); }
-  write(path.join(directory, '.claude-plugin/marketplace.json'), { plugins: [{ name: 'session-tools', source: './dependency' }] });
-  const env = { ASK_SCRIPT: paths[0], CLAUDE_PLUGIN_ROOT: path.join(directory, 'provider'), HOME: path.join(directory, 'home') };
-  assert.equal(locateAsk(env, skill), paths[0]); delete env.ASK_SCRIPT;
-  assert.equal(locateAsk(env, skill), paths[1]); fs.unlinkSync(paths[1]);
-  assert.equal(locateAsk(env, skill), paths[2]); fs.unlinkSync(paths[2]);
-  assert.equal(locateAsk(env, skill), paths[3]); fs.unlinkSync(paths[3]);
-  assert.equal(locateAsk(env, skill), paths[4]); fs.unlinkSync(paths[4]);
-  assert.throws(() => locateAsk(env, skill), { code: 'ASK_MISSING' });
-  assert.throws(() => locateAsk({ ...env, ASK_SCRIPT: 'relative.py' }, skill), { code: 'ASK_MISSING' });
-  assert.throws(() => locateAsk({ ...env, ASK_SCRIPT: directory }, skill), { code: 'ASK_MISSING' });
+  const env = { ASK_SCRIPT: paths[0], HOME: path.join(directory, 'home') };
+  write(path.join(env.HOME,'.devdroid/ask/location.json'),{version:1,script:paths[1]});
+  write(path.join(env.HOME,'.claude/plugins/installed_plugins.json'),{plugins:{'session-tools@fixture':[{installPath:path.join(directory,'dependency')}]}});
+  assert.equal(locateAsk(env), paths[0]); delete env.ASK_SCRIPT;
+  assert.equal(locateAsk(env), paths[1]); fs.unlinkSync(paths[1]);
+  assert.equal(locateAsk(env), paths[2]); fs.unlinkSync(paths[2]);
+  assert.throws(() => locateAsk(env), { code: 'ASK_MISSING' });
+  assert.throws(() => locateAsk({ ...env, ASK_SCRIPT: 'relative.py' }), { code: 'ASK_MISSING' });
+  assert.throws(() => locateAsk({ ...env, ASK_SCRIPT: directory }), { code: 'ASK_MISSING' });
   assert.equal(fs.existsSync(path.resolve(__dirname, '../skills/ask')), false);
 });
 test('a normal installed runtime resolves its registered dependency before reading ancestor catalogs', t => {
@@ -39,21 +38,16 @@ test('a normal installed runtime resolves its registered dependency before readi
     assert.equal(locateAsk({ HOME: home }, skill), script);
   }
 });
-test('a declared missing dependency refuses instead of borrowing one from an outer marketplace', t => {
+test('unregistered sibling, plugin root, user skills and marketplace providers are not searched', t => {
   const directory = temp(t), outer = path.join(directory, 'outer'), inner = path.join(outer, 'inner');
   const { locateAsk } = require('../engine/lib/ask.cjs');
   write(path.join(outer, '.claude-plugin/marketplace.json'), { plugins: [{ name: 'session-tools', source: './dependency' }] });
   write(path.join(outer, 'dependency/skills/ask/scripts/ask.py'), {});
   write(path.join(inner, '.claude-plugin/marketplace.json'), { plugins: [{ name: 'session-tools', source: './missing' }] });
-  assert.throws(() => locateAsk({ HOME: path.join(directory, 'empty-home') }, path.join(inner, 'plugins/text/skills/text')), { code: 'ASK_MISSING' });
-});
-test('a resolved marketplace dependency is not invalidated by a higher ancestor catalog', t => {
-  const directory = temp(t), inner = path.join(directory, 'inner');
-  const { locateAsk } = require('../engine/lib/ask.cjs');
-  fs.mkdirSync(path.join(directory, '.claude-plugin')); fs.writeFileSync(path.join(directory, '.claude-plugin/marketplace.json'), '{broken unrelated catalog');
-  write(path.join(inner, '.claude-plugin/marketplace.json'), { plugins: [{ name: 'session-tools', source: './dependency' }] });
-  const script = path.join(inner, 'dependency/skills/ask/scripts/ask.py'); write(script, {});
-  assert.equal(locateAsk({ HOME: path.join(directory, 'empty-home') }, path.join(inner, 'plugins/text/skills/text')), script);
+  const home=path.join(directory,'empty-home'),root=path.join(inner,'plugins/text'),skill=path.join(root,'skills/text');
+  write(path.join(root,'skills/ask/scripts/ask.py'),{});
+  write(path.join(home,'.claude/skills/ask/scripts/ask.py'),{});
+  assert.throws(() => locateAsk({ HOME:home,CLAUDE_PLUGIN_ROOT:root },skill), { code: 'ASK_MISSING' });
 });
 test('stale socket from a killed fake server recovers; live and non-socket paths refuse', async t => {
   const dir = temp(t), socket = path.join(dir, 'fake.sock');

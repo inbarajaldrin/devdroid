@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME, machineId, insist, slug, webURL, read, locked, atomicJSON, writeNew, run, json, opencli,grantKey,local } from './core.mjs';
 import { identityFields, kinds, validMarker, identityAssurance } from '../browser/identity.mjs';
-import { validateGoogle, googleService, validateRulings } from './google-contract.mjs';
+import { validCookies } from './cookies.mjs';
+import extension,{retiredKinds} from '../extensions.mjs';
 import {upgradeRulings} from './rulings.mjs';
 export const ACTIONS = ['read', 'export', 'edit', 'fill', 'post', 'submit', 'send', 'delete', 'follow', 'buy', 'upload'];
+export const genericIdentity = i=>({kind:'generic',url:i.url,expected:{}});
 export function canonical(file,seen=new Set()) {
   const full=path.resolve(file);insist(!seen.has(full),'PROFILE_PATH','Profile symlink cycle');seen.add(full);
   try{return fs.realpathSync(full);}catch(e){if(!['ENOENT','ENOTDIR'].includes(e.code))throw e;}
@@ -13,28 +15,33 @@ export function canonical(file,seen=new Set()) {
 }
 export function validate(file) {
   insist(file?.version === 1 && Object.keys(file).every(k=>['version','accounts','rulings'].includes(k)) && file.accounts && typeof file.accounts === 'object' && !Array.isArray(file.accounts), 'ACCOUNTS_FORMAT', 'Expected version:1, accounts and optional rulings; unknown fields are refused');
-  validateRulings(file.rulings);
-  const names=new Set(), ports=new Set(), profiles=new Set(), projects=new Map(), people=new Map(), googleEmails=new Set();
+  extension.validateRulings(file.rulings);
+  const names=new Set(), ports=new Set(), profiles=new Set();
   for(const [name,a] of Object.entries(file.accounts)) {
     const keys=(o,allowed)=>insist(o&&Object.keys(o).every(k=>allowed.includes(k)),'ACCOUNTS_FORMAT','Unknown account field; credentials and arbitrary readers are not supported');
-    keys(a,['label','machine','bridge','primary','sites','permissions','google']);
+    keys(a,['label','machine','bridge','primary','sites','permissions',...extension.accountFields]);
     insist(slug(name)&&a&&a.machine&&/^[a-f0-9]{64}$/.test(a.machine.id||'')&&path.isAbsolute(a.machine.cli||''), 'ACCOUNTS_FORMAT','Account needs a stable machine id and absolute CLI path');
     const b=a.bridge;
-    keys(a.machine,['id','exclusive','ssh','cli','accounts','label']);keys(b,['name','profileDir','port','offscreen','headless','driveBlocked','contextIds','migrated']);
+    keys(a.machine,['id','exclusive','ssh','cli','accounts','label']);
+    // Older records carry offscreen; it is accepted and ignored, since windows always open on screen.
+    keys(b,['name','profileDir','port','offscreen','headless','driveBlocked','contextIds','migrated']);
     insist(b&&b.name===name&&path.isAbsolute(b.profileDir||'')&&Number.isInteger(b.port)&&b.port>=1024&&b.port<=65535,'ACCOUNTS_FORMAT','Bridge name must match account; absolute profile and valid port required');
     for(const [set,value]of [[names,name],[ports,b.port],[profiles,canonical(b.profileDir)]]){const key=a.machine.id+':'+value;insist(!set.has(key),'ACCOUNTS_CONFLICT','Account name, port or profile collides');set.add(key);}
     insist(a.sites&&Object.hasOwn(a.sites,a.primary),'ACCOUNTS_FORMAT','Choose a primary site');
     for(const [site,s]of Object.entries(a.sites)){
       keys(s,['signInUrl','identity','phone']);
       insist(slug(site)&&webURL(s.signInUrl),'ACCOUNTS_FORMAT','HTTPS sign-in URL required');
-      if(s.identity!==null){const i=s.identity;keys(i,['kind','url','expected','recordedAt']);insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose a named probe or the restricted generic marker check');
+      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt','signInCookies']);insist(i.signInCookies===undefined||validCookies(i.signInCookies),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');
+        // Only explicitly retired identity kinds may migrate; an unavailable kind must refuse.
+        if(retiredKinds.has(i?.kind))i=s.identity=genericIdentity(i);
+        insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose generic page evidence or an installed identity kind');
         insist(!i.recordedAt||Number.isFinite(Date.parse(i.recordedAt)),'ACCOUNTS_FORMAT','Identity recording needs a valid date');
         for(const [key,v]of Object.entries(i.expected||{}))insist(identityFields.has(key)&&['string','boolean'].includes(typeof v)&&v!=='','ACCOUNTS_FORMAT','Only identity facts may be expected');
         if(i.kind==='generic'){
           insist(new URL(i.url).origin===new URL(s.signInUrl).origin,'ACCOUNTS_FORMAT','Generic sign-in and observation must share an origin');
           insist(i.expected===undefined||i.expected&&typeof i.expected==='object'&&!Array.isArray(i.expected),'ACCOUNTS_FORMAT','Generic expected facts must be a marker object');
           insist(Object.keys(i.expected||{}).every(k=>k==='marker')&&(!Object.hasOwn(i.expected||{},'marker')||validMarker(i.expected.marker)),'ACCOUNTS_FORMAT','Generic lower-assurance sites expect only a person-confirmed visible marker');
-        }else insist(!Object.hasOwn(i.expected||{},'marker'),'ACCOUNTS_FORMAT','Named probes cannot use a generic marker');}
+        }else insist(!Object.hasOwn(i.expected||{},'marker'),'ACCOUNTS_FORMAT','This identity kind cannot use a generic marker');}
       for(const url of [s.signInUrl,s.identity?.url,s.identity?.expected?.profile].filter(Boolean)){
         insist(webURL(url),'ACCOUNTS_FORMAT','Identity links must be HTTPS without credentials');const u=new URL(url);
         insist(![...u.searchParams.keys()].some(k=>/token|password|passcode|secret|session|authorization|^code$/i.test(k)),'ACCOUNTS_FORMAT','Ephemeral authentication values cannot be stored in account URLs');
@@ -42,14 +49,10 @@ export function validate(file) {
       }
       insist(!s.phone||s.phone.kind==='approve','ACCOUNTS_FORMAT','Only approve-on-phone is supported');
     }
-    if(a.google){
-      const g=a.google;validateGoogle(g);
-      const emailKey=g.expectedEmail.toLowerCase();insist(!googleEmails.has(emailKey),'GOOGLE_CONFLICT','This email has multiple registered holders; the person must choose one before use');googleEmails.add(emailKey);
-      if(g.project){insist(!people.has(g.person)||people.get(g.person)===g.project,'GOOGLE_CONFLICT','One project per person');insist(!projects.has(g.project)||projects.get(g.project)===g.person,'GOOGLE_CONFLICT','Project belongs to another person');people.set(g.person,g.project);projects.set(g.project,g.person);}
-    }
     insist(Array.isArray(a.permissions),'ACCOUNTS_FORMAT','Explicit permissions array required');
-    for(const p of a.permissions)insist(p&&Object.keys(p).every(k=>['via','site','action','resource','userWords','grantedAt'].includes(k))&&(p.via==='google'?Object.hasOwn(a.google?.services||{},p.site):!p.via&&Object.hasOwn(a.sites,p.site))&&ACTIONS.includes(p.action)&&!['read','export'].includes(p.action)&&typeof p.resource==='string'&&p.resource.trim()&&typeof p.userWords==='string'&&p.userWords.trim()&&p.userWords.length<=500&&!p.grantedBy&&Number.isFinite(Date.parse(p.grantedAt)),'ACCOUNTS_FORMAT','Standing grants require user-entered words and exact resource');
+    for(const p of a.permissions)insist(p&&Object.keys(p).every(k=>['via','site','action','resource','userWords','grantedAt'].includes(k))&&(p.via?extension.hasService(a,p.via,p.site):Object.hasOwn(a.sites,p.site))&&ACTIONS.includes(p.action)&&!['read','export'].includes(p.action)&&typeof p.resource==='string'&&p.resource.trim()&&typeof p.userWords==='string'&&p.userWords.trim()&&p.userWords.length<=500&&!p.grantedBy&&Number.isFinite(Date.parse(p.grantedAt)),'ACCOUNTS_FORMAT','Standing grants require user-entered words and exact resource');
   }
+  extension.validateAccounts(file.accounts);
   return file;
 }
 export const accountsPath = supplied=>path.resolve(supplied||path.join(HOME,'accounts.json'));
@@ -72,7 +75,7 @@ export async function addSite(file,name,site,origin,{exclusive=false}={}){
     let port=19340;while(locals.some(a=>a.bridge.port===port))port++;
     insist(port<=65535,'ACCOUNTS_CONFLICT','No configured bridge port remains');
     const identity={kind:'generic',url:url.origin+'/',expected:{}};
-    data.accounts[name]={label:name,machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(HOME,'runtime/scripts/sign-in.mjs'),accounts:path.resolve(file)},bridge:{name,profileDir,port,offscreen:true,driveBlocked:false,contextIds:[]},primary:site,sites:{[site]:{signInUrl:identity.url,identity}},permissions:[]};
+    data.accounts[name]={label:name,machine:{id:machineId(),exclusive:true,ssh:null,cli:path.join(HOME,'runtime/scripts/sign-in.mjs'),accounts:path.resolve(file)},bridge:{name,profileDir,port,driveBlocked:false,contextIds:[]},primary:site,sites:{[site]:{signInUrl:identity.url,identity}},permissions:[]};
     validate(data);if(fs.existsSync(file))atomicJSON(file,data);else writeNew(file,data);
     return {login:name,account:name,site,origin:url.origin,...identityAssurance(identity),signInRequired:true};
   });
@@ -83,7 +86,7 @@ export async function splitAccount(file,name,{keep,names={}}={}){
     insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Split on the holding machine');
     if(sites.length===1)return {account:name,unchanged:true,profilePreserved:true};
     insist(keep&&Object.hasOwn(a.sites,keep),'SPLIT_CHOICE_REQUIRED','Choose --keep SITE for the existing profile; other sites get empty profiles and need sign-in');
-    insist(!a.google||a.sites[keep].identity?.kind==='google','GOOGLE_SPLIT_KEEP','Keep the Google site on this profile to preserve its optional API configuration');
+    extension.beforeSplit(a,keep);
     insist(names&&typeof names==='object'&&!Array.isArray(names)&&Object.entries(names).every(([site,name])=>site!==keep&&sites.includes(site)&&slug(name)),'USAGE','Split names map other sites to login names');
     insist(!(await import('./bridge-lifecycle.mjs')).bridgeWork(a).reasons.length,'BRIDGE_LEASED','Finish active work before splitting this profile');
     const others=sites.filter(site=>site!==keep),created=[];
@@ -92,21 +95,21 @@ export async function splitAccount(file,name,{keep,names={}}={}){
       const profileDir=path.join(path.dirname(file),'profiles',login);insist(!fs.existsSync(profileDir),'MIGRATION_REQUIRED','A split profile already exists; nothing was changed');
       let port=19340;while(Object.values(data.accounts).some(b=>b.machine.id===a.machine.id&&b.bridge.port===port))port++;
       const s=structuredClone(a.sites[site]);if(s.identity){s.identity.expected={};delete s.identity.recordedAt;}
-      data.accounts[login]={label:login,machine:structuredClone(a.machine),bridge:{name:login,profileDir,port,offscreen:a.bridge.offscreen,driveBlocked:a.bridge.driveBlocked,contextIds:[]},primary:site,sites:{[site]:s},permissions:[]};
+      data.accounts[login]={label:login,machine:structuredClone(a.machine),bridge:{name:login,profileDir,port,driveBlocked:a.bridge.driveBlocked,contextIds:[]},primary:site,sites:{[site]:s},permissions:[]};
       created.push({login,site,signInRequired:true});
     }
-    a.sites={[keep]:a.sites[keep]};a.primary=keep;a.permissions=a.permissions.filter(p=>p.via==='google'||p.site===keep);
+    a.sites={[keep]:a.sites[keep]};a.primary=keep;a.permissions=a.permissions.filter(p=>p.via||p.site===keep);
     validate(data);atomicJSON(file,data);return {account:name,kept:keep,profilePreserved:true,created,credentialsCopied:false};
   });
 }
 export function permission(a,site,action,resource,via){
-  const s=via==='google'?googleService(a,site):siteAt(a,site)[1];insist(!via||via==='google','USAGE','Unknown access route');insist(ACTIONS.includes(action),'ACTION_UNKNOWN','Unknown action');
+  const s=via?extension.service(a,via,site):siteAt(a,site)[1];insist(ACTIONS.includes(action),'ACTION_UNKNOWN','Unknown action');
   const standing=resource&&a.permissions.find(p=>p.site===site&&p.action===action&&p.resource===resource&&p.via===via);
   const needsUserOK=!['read','export'].includes(action)&&!standing;
-  return {site,action,resource:resource||null,...(via?{via}:{}),...identityAssurance(s.identity),needsUserOK,reason:standing?'standing-permission':needsUserOK?'ask-at-this-moment':'read-only',advisory:true,identityReady:via==='google'?!!s.connectedAt:!!s.identity&&(!!s.identity.recordedAt||Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k))),driveBlocked:!!a.bridge.driveBlocked};
+  return {site,action,resource:resource||null,...(via?{via}:{}),...identityAssurance(s.identity),needsUserOK,reason:standing?'standing-permission':needsUserOK?'ask-at-this-moment':'read-only',advisory:true,identityReady:via?extension.serviceReady(s):!!s.identity&&(!!s.identity.recordedAt||Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k))),driveBlocked:!!a.bridge.driveBlocked};
 }
 export async function create(file,name,a,{execute=run}={}){
-  insist(slug(name)&&!a.permissions?.length&&!a.google,'USER_GRANT_REQUIRED','Create accepts no standing grants or Google opt-in; use the human steps');
+  insist(slug(name)&&!a.permissions?.length&&!extension.hasAuthorization(a),'USER_GRANT_REQUIRED','Create accepts no standing grants or API authorization; use the human steps');
   validate({version:1,accounts:{[name]:a}});
   insist(Object.keys(a.sites).length===1,'ONE_SITE_PER_LOGIN','Create one login per website; migrate legacy profiles explicitly');
   insist(!a.bridge.migrated&&!a.bridge.contextIds?.length,'MIGRATION_REQUIRED','New accounts cannot import alias lineage; use migrate');
@@ -115,6 +118,8 @@ export async function create(file,name,a,{execute=run}={}){
   insist(!aliases.some(p=>p.alias===name||p.contextId===name||p.alias===a.bridge?.name),'ALIAS_COLLISION','Name is already an OpenCLI profile selector; migrate it instead');
   return locked(file,async()=>{const data=fs.existsSync(file)?load(file):{version:1,accounts:{}};insist(!Object.hasOwn(data.accounts,name),'ACCOUNT_EXISTS','Account exists');data.accounts[name]=a;validate(data);if(fs.existsSync(file))atomicJSON(file,data);else writeNew(file,data);return {account:name,file,bridgeCreatedOnOpen:true};});
 }
+// A login's learned sign-in cookies (names and hosts only) are recorded once, at a completed sign-in.
+export async function recordCookies(file,name,site,list){insist(validCookies(list),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');return locked(file,async()=>{const data=load(file),a=accountAt(data,name);insist(a.sites[site]?.identity,'SITE_UNKNOWN','Unknown site');a.sites[site].identity.signInCookies=list;validate(data);atomicJSON(file,data);return list;});}
 export async function recordContext(file,name,contextId){return locked(file,async()=>{const data=load(file),a=accountAt(data,name);a.bridge.contextIds=[...new Set([...(a.bridge.contextIds||[]),contextId])];atomicJSON(file,data);});}
 export async function grant(file,name,{site,action,resource,via,ask,prove}){
   const data=load(file),a=accountAt(data,name);permission(a,site,action,resource,via);drivable(a);

@@ -460,8 +460,9 @@ func record(_ window: SCWindow, path: String, seconds: Double, fps: Int32, resul
                 result["record"] = "Complete moving frames required; static/idle-only streams fail with a step alternative."
                 result["setup"] = "Xcode command line tools; arrange Screen Recording permission before capture. No permission prompt is requested."
             case "list":
+                // Owned alerts and utility panels remain capturable above the normal window level.
                 result["windows"] = try await content().windows.filter {
-                    $0.windowLayer == 0 && $0.owningApplication != nil && $0.frame.width > 1 && $0.frame.height > 1
+                    $0.windowLayer >= 0 && $0.owningApplication != nil && $0.frame.width > 1 && $0.frame.height > 1
                 }.map(metadata)
             case "record":
                 guard args.count == 5, let id = UInt32(args[1]), let seconds = Double(args[3]), seconds > 0,

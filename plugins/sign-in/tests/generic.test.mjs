@@ -7,7 +7,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {addSite,load,validate} from '../lib/accounts.mjs';
 import {expression} from '../browser/identity.mjs';
-import {check,drive,enroll,judge,window as signInWindow,keepSignIn,handoffOwner} from '../lib/sign-in.mjs';
+import {check,drive,enroll,judge,recordIdentity,readCommand,signInFile,window as signInWindow,keepSignIn,handoffOwner} from '../lib/sign-in.mjs';
 import {ROOT,atomicJSON,read,protectSession} from '../lib/core.mjs';
 import {config,fakeCLI} from './support.mjs';
 
@@ -53,10 +53,10 @@ async function fixture(t){
   return {...f,calls,pages,deps,observe:(file,name,a,site,extra)=>check(file,name,a,site,{...deps,...extra})};
 }
 
-test('an arbitrary HTTPS origin creates its own login without replacing named probes',async t=>{
-  const f=config(t),before=structuredClone(f.a.sites.handshake),result=await addSite(f.file,undefined,'music',origin);
+test('an arbitrary HTTPS origin creates its own login without replacing existing logins',async t=>{
+  const f=config(t),before=structuredClone(f.a.sites.portal),result=await addSite(f.file,undefined,'music',origin);
   assert.equal(result.assurance,'generic-lower');assert.equal(result.personalIdentityVerified,false);
-  const data=load(f.file);assert.deepEqual(data.accounts.work.sites.handshake,before);
+  const data=load(f.file);assert.deepEqual(data.accounts.work.sites.portal,before);
   assert.deepEqual(data.accounts.music.sites.music,{signInUrl:origin+'/',identity:generic()});
   await assert.rejects(addSite(f.file,'music','music',origin),{code:'ACCOUNT_EXISTS'});
   for(const url of ['http://music.example.invalid','https://music.example.invalid/path','https://music.example.invalid/?a=b','https://music.example.invalid/#a'])await assert.rejects(addSite(f.file,'work','other',url),{code:'USAGE'});
@@ -81,13 +81,15 @@ test('generic observation returns a bounded title and visible avatar/name candid
 test('generic classifier refuses signed-out pages, redirects, challenges and private Google pages',()=>{
   const cases=[
     [{url:'https://other.example.invalid/'},'signed-out'],
-    [{url:origin+'/login'},'signed-out'],[{url:origin+'/oauth/authorize'},'signed-out'],
+    // A sign-in address with the page's own signs is signed out; the address alone is not (settings live under /auth too).
+    [{url:origin+'/login',controls:[element('Sign in')]},'signed-out'],
     [{title:'Log in to Music'},'signed-out'],[{input:true},'signed-out'],
     [{text:'You have been signed out'},'signed-out'],[{text:'Your session has expired'},'signed-out'],
     [{controls:[element('Log in')]},'signed-out'],[{controls:[element('Sign up')]},'signed-out'],
     [{title:'Verify you are human'},'blocked'],[{text:'Please enter your verification code'},'blocked'],
-    [{url:origin+'/challenge'},'blocked'],[{url:'https://console.cloud.google.com/auth/clients'},'private'],
-    [{url:'https://accounts.google.com/'},'private'],
+    [{url:origin+'/challenge'},'blocked'],
+    // No site is named: a page on another origin is simply 'left the site', whatever the site.
+    [{url:'https://other.example/auth/clients'},'signed-out'],
   ];
   for(const [options,state]of cases){const result=page(generic({marker}),options);assert.equal(result.state,state,JSON.stringify(options));assert.deepEqual(Object.keys(result.identity),[]);assert.equal(result.page,undefined);}
   assert.equal(page(generic({marker}),{controls:[element('Log in',{}, {hidden:true}),element(marker)]}).state,'ready');
@@ -95,9 +97,18 @@ test('generic classifier refuses signed-out pages, redirects, challenges and pri
 });
 test('generic judgment requires a completed sign-in and the exact recorded marker, with lower-assurance errors',()=>{
   assert.throws(()=>judge(generic(),page(generic())),e=>e.code==='IDENTITY_ENROLLMENT_REQUIRED'&&e.detail.assurance==='generic-lower');
-  assert.throws(()=>judge(generic({marker}),page(generic({marker}),{controls:[]})),{code:'IDENTITY_LOADING'});
+  assert.throws(()=>judge(generic({marker}),page(generic({marker}),{controls:[]})),{code:'MARKER_NOT_ON_PAGE'});
   assert.throws(()=>judge(generic({marker}),{state:'ready',identity:{marker:'Morgan Example'}}),{code:'IDENTITY_MISMATCH'});
   const result=judge(generic({marker}),page());assert.equal(result.personalIdentityVerified,false);assert.equal(result.assurance,'generic-lower');
+});
+test('a banner that mentions an account is never taken as the account label; an email comes first',()=>{
+  const banner='Your free trial is over, but you can keep using the free products with a full account. Learn more';
+  const observed=page(generic(),{controls:[element(banner,{role:'button'}),element('',{'aria-label':'Account: person@example.org'},{avatar:true}),element('Your account',{'aria-label':'Your account'})]});
+  assert.ok(![...observed.page.candidates].includes(banner),'the banner is not a candidate');
+  assert.equal(observed.page.candidates[0],'Account: person@example.org');
+  // A task page that shows only a banner, no account label, is still a signed-in page.
+  const task=judge(generic({marker:'Account: person@example.org'}),page(generic({marker:'Account: person@example.org'}),{controls:[element(banner,{role:'button'})]}),{taskPage:true});
+  assert.equal(task.status,'signed-in');
 });
 test('an avatar/account-control label is session evidence without claiming a personal name',()=>{
   const i=generic({marker:'Open user menu'}),observation=page(i,{controls:[element('',{'aria-label':'Open user menu'},{avatar:true})]});
@@ -108,7 +119,7 @@ test('an avatar/account-control label is session evidence without claiming a per
 test('generic site records observable identity without questions and supports every read verb',async t=>{
   const f=await fixture(t);
   const opened=await signInWindow(f.file,'work',f.a,'music',{...f.deps,root:f.dir,worker:async()=>({pid:process.pid})});
-  assert.ok(opened.session.startsWith('login-'));assert.ok(f.calls[0].includes('foreground'));assert.equal(f.calls[0].at(-1),origin+'/');
+  assert.ok(opened.session.startsWith('login-'));assert.equal(f.calls[0][f.calls[0].indexOf('--window')+1],'background','the sign-in tab opens without focus; showing it gives it its own window');assert.equal(f.calls[0].at(-1),origin+'/');
   const observation=await f.observe(f.file,'work',f.a,'music',{observe:true});assert.equal(observation.assurance,'generic-lower');assert.equal(observation.page.title,'Music library');
   await assert.rejects(f.observe(f.file,'work',f.a,'music'),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
   const enrolled=await enroll(f.file,'work','music',{check:f.observe,ask:async()=>assert.fail('no identity confirmation')});
@@ -135,15 +146,15 @@ test('generic checks close their background tab on refusal and label unsettled o
     assert.equal(calls.at(-1).at(-1),'close');assert.ok(calls.slice(0,-1).every(args=>args.includes('background')));
   }
 });
-test('generic drive refuses login, challenge, marker loss, foreign and Console tasks before any content read',async t=>{
+test('generic drive refuses login, challenge, marker loss and pages off the verified site before any content read',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};let lease=0;
-  for(const [url,state,identity,code]of [
+  for(const [url,state,identity,code,others]of [
     [origin+'/login','signed-out',{},'SIGNED_OUT'],[origin+'/','blocked',{},'BLOCKED'],
-    [origin+'/','ready',{},'IDENTITY_LOADING'],['https://other.example.invalid/','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
-    ['https://console.cloud.google.com/auth/clients','ready',{marker},'SENSITIVE_SESSION'],
-    ['https://accounts.google.com/','ready',{marker},'SENSITIVE_SESSION'],
+    [origin+'/','ready',{},'IDENTITY_MISMATCH',['Morgan Example']],['https://other.example.invalid/','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
+    ['https://console.cloud.google.com/auth/clients','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
+    ['https://accounts.google.com/','ready',{marker},'PAGE_LOCATION_UNKNOWN'],
   ])for(const tail of [['extract'],['state'],['find','name'],['get','title'],['open',origin+'/library']]){
-    const calls=[],execute=async(a,args)=>{calls.push(args);if(args.includes('open'))return {};if(args.at(-1)==='url')return url;if(args.includes('eval'))return {state,identity};assert.fail('content must not be read');};
+    const calls=[],execute=async(a,args)=>{calls.push(args);if(args.includes('open'))return {};if(args.at(-1)==='url')return url;if(args.includes('eval'))return {state,identity,page:{title:'Music',candidates:others||[]}};assert.fail('content must not be read');};
     await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','refusal-'+lease++,...tail],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute}),e=>e.code===code&&e.detail.assurance==='generic-lower');
   }
 });
@@ -156,8 +167,8 @@ test('generic drive preserves same-origin, read-only and private-lease refusals 
 test('generic keeper reads the human tab without navigating and completes only on an enrolled marker',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};atomicJSON(f.file,{version:1,accounts:{work:f.a}});
   const stateFile=path.join(f.dir,'keeper.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'music'),generation:'generic-test',file:f.file,account:'work',site:'music',session:'login-human',contextId:'verified-context',status:'waiting-for-user'});
-  let reads=0,parks=0;await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{},park:async()=>{parks++;}});
-  assert.equal(reads,3);assert.equal(parks,1);assert.equal(read(stateFile).status,'completed');
+  let reads=0;await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{}});
+  assert.equal(reads,3);assert.equal(read(stateFile).status,'completed');
 });
 test('CLI creates a separate login, labels list and re-records identity without a terminal',async t=>{
   const f=fakeCLI(t),exec=promisify(execFile),invoke=async args=>{try{return JSON.parse((await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:f.env})).stdout);}catch(e){return JSON.parse(e.stderr);}};
@@ -165,4 +176,179 @@ test('CLI creates a separate login, labels list and re-records identity without 
   const site=(await invoke(['list'])).data.find(a=>a.account==='music').sites[0];assert.equal(site.personalIdentityVerified,false);assert.equal(site.identityEnrolled,false);assert.equal(site.markerEnrolled,false);
   assert.equal((await invoke(['enroll','music'])).data.enrolled,true);
   const opened=await invoke(['open','music']);assert.equal(opened.ok,true);assert.ok(f.calls().some(c=>c.args.includes('open')&&c.args.at(-1)===origin+'/'));
+});
+test('a generic task page that never shows the recorded label is read when it is signed in and shows no other account',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};
+  const execute=async(a,args)=>{if(args.includes('open'))return {};if(args.at(-1)==='url')return origin+'/project/1';if(args.includes('eval'))return {state:'ready',identity:{},page:{title:'Editor',candidates:[]}};return 'editor text';};
+  const result=await drive(f.file,'work',f.a,'music',['browser','--session','editor','extract'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute});
+  assert.ok(JSON.stringify(result).includes('editor text'));
+  assert.throws(()=>judge(generic({marker}),{state:'ready',identity:{},page:{title:'Editor',candidates:[]}}),{code:'MARKER_NOT_ON_PAGE'});
+});
+test('drive explains what comes before the command when given an unknown option',async t=>{
+  const f=await fixture(t);
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--help'],{root:f.dir,check:async()=>assert.fail('must refuse first')}),e=>e.code==='DRIVE_ARGS'&&/--session TASK/.test(e.message));
+});
+test('a visible sign-out control outweighs a cached "Log in" link, and a site menu is never taken for an account label',()=>{
+  const menu=element('Home Search My account Logout',{'aria-label':'Main navigation'},{tag:'NAV'});
+  const out=page(generic(),{controls:[element('Log in',{},{tag:'A'}),menu,element('Logout',{},{tag:'A'}),element('My account',{},{tag:'A'})]});
+  assert.equal(out.state,'ready');assert.ok(!out.page.candidates.includes('Main navigation'));assert.ok(out.page.candidates.includes('My account'));
+  assert.equal(page(generic(),{controls:[element('Log in',{},{tag:'A'}),menu]}).state,'signed-out');
+  assert.match(page(generic(),{controls:[element('Log in',{},{tag:'A'})]}).reason,/sign-in control "Log in"/);
+  assert.equal(page(generic(),{url:origin+'/user/'}).page.path,'/user/');
+});
+test('the hand-off remembers the page where sign-in finished, never a sign-out or off-site page',async t=>{
+  const f=await fixture(t),i=load(f.file).accounts.work.sites.music.identity;
+  const next=await recordIdentity(f.file,'work','music',i,{marker:'My account'},undefined,'/user/');
+  assert.equal(next.url,origin+'/user/');validate(load(f.file));
+  const g=await fixture(t),j=load(g.file).accounts.work.sites.music.identity;
+  assert.equal((await recordIdentity(g.file,'work','music',j,{marker:'My account'},undefined,'/logout')).url,origin+'/');
+});
+test('drive passes any browser command through, holds back the ones that reach the person\'s own Chrome, and marks changes',()=>{
+  const site={identity:generic()};
+  assert.equal(readCommand(['browser','--session','t','scroll','down'],site).change,null);
+  assert.deepEqual(readCommand(['browser','--session','t','select','#select_arch','Computer Science'],site).change,{op:'select',action:'fill',script:undefined});
+  assert.equal(readCommand(['browser','--session','t','upload','input[type=file]','/tmp/x'],site).change.action,'upload');
+  for(const op of ['chrome','bind','unbind'])assert.throws(()=>readCommand(['browser','--session','t',op,'x'],site),{code:'OFF_LIMITS'});
+  // Dialogs and one-line eval are changes under the grant; network capture is a read.
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','accept'],site).change,{op:'dialog',action:'fill',script:undefined,answer:{accept:true}});
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','accept','--text','Avery'],site).change.answer,{accept:true,text:'Avery'});
+  assert.deepEqual(readCommand(['browser','--session','t','dialog','dismiss'],site).change.answer,{accept:false});
+  for(const bad of [['dialog'],['dialog','yes'],['dialog','dismiss','--text','x'],['dialog','accept','--text']])assert.throws(()=>readCommand(['browser','--session','t',...bad],site),{code:'DRIVE_ARGS'});
+  assert.equal(readCommand(['browser','--session','t','network','--all'],site).change,null);
+  assert.throws(()=>readCommand(['browser','--session','t','network','--follow'],site),{code:'DRIVE_ARGS'});
+  assert.deepEqual(readCommand(['browser','--session','t','eval','document.title'],site).change,{op:'eval',action:'fill',script:'return (document.title\n);'});
+  assert.equal(readCommand(['browser','--session','t','eval','const n=document.links.length; return n'],site).change.script,'const n=document.links.length; return n');
+  for(const bad of [['eval','a\nb'],['eval','x','--frame','1'],['eval','(((']])assert.throws(()=>readCommand(['browser','--session','t',...bad],site),{code:'DRIVE_ARGS'});
+  // Agents decide when to ask; no address is refused for its wording.
+  assert.equal(readCommand(['browser','--session','t','open',origin+'/account/logout'],site).change,null);
+  assert.throws(()=>readCommand(['browser','--session','t','click','x','--prof=other'],site),{code:'DRIVE_ARGS'});
+});
+test('a change needs the grant for that part of the site; a script without one runs read-only; a stop inside the page is reported',async t=>{
+  const f=await fixture(t),dir=f.dir,script=path.join(dir,'task.js');(await import('node:fs')).writeFileSync(script,'return document.title');
+  f.a.sites.music.identity.expected={marker};let reply={result:'Submit',error:null,blocked:[]};const calls=[];
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/submit/1';
+    if(args.includes('eval')){const js=String(args.at(-1));if(js.includes('async()=>'))return JSON.stringify(reply);if(js.includes('__signInGuard')&&js.startsWith('JSON'))return JSON.stringify(reply.blocked);if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+    if(args.includes('select'))return {selected:true};return {};};
+  const go=args=>drive(f.file,'work',f.a,'music',['browser','--session','form',...args],{root:dir,check:async()=>({contextId:'verified-context'}),execute});
+  await assert.rejects(go(['select','#select_arch','Computer Science']),e=>e.code==='GRANT_REQUIRED'&&/--resource music\.example\.invalid\/submit\//.test(e.message));
+  assert.ok(!calls.some(c=>c.includes('select')));
+  const read=await go(['run',script]);assert.ok(JSON.stringify(read).includes('"mode":"read"'));
+  assert.ok(calls.some(c=>String(c.at(-1)).includes('g.mode=\"read\"')||String(c.at(-1)).includes('"read"')));
+  reply={result:null,error:null,blocked:['clicking (needs the person\'s grant for this part of the site)']};
+  await assert.rejects(go(['run',script]),{code:'GRANT_REQUIRED'});
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow filling the form',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  reply={result:null,error:null,blocked:[]};
+  const done=await go(['select','#select_arch','Computer Science']);assert.ok(JSON.stringify(done).includes('"mode":"fill"'));
+  reply={result:null,error:null,blocked:[]};
+  assert.ok(JSON.stringify(await go(['click','#submit'])).includes('"done":"click"'),'a final-looking click is the agent\'s call, asked first');
+  reply={result:null,error:null,blocked:['a password or code field']};
+  await assert.rejects(go(['fill','#password','x']),e=>e.code==='PERSON_ONLY'&&/password or code/.test(e.message));
+  const log=(await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8');assert.match(log,/return document.title/);
+});
+test('eval runs under the page guards and is logged; network capture and every result are shown without login tokens; a dialog is answered without touching the held page',async t=>{
+  const f=await fixture(t),dir=f.dir;f.a.sites.music.identity.expected={marker};const calls=[];let dialogOpen=false;const answers=[];
+  // The extension's worker sees the dialog and answers it; the page itself is never asked anything meanwhile.
+  const bridge={dialogState:async()=>dialogOpen?{open:true,seen:true,url:origin+'/submit/1',type:'confirm',message:'Send it?'}:{open:false,url:origin+'/submit/1'},watchDialogs:async()=>({watching:true}),selectTab:async()=>({selected:true}),answerDialog:async(send,ext,session,accept,text)=>{answers.push({session,accept,text});dialogOpen=false;return {answered:true};}};
+  const care=async(a,work)=>work(null,'/official',bridge);
+  const execute=async(a,args)=>{calls.push(args);assert.ok(!dialogOpen,'nothing reaches the page while a dialog holds it');if(args.at(-1)==='url')return origin+'/submit/1';
+    if(args.includes('eval')){const js=String(args.at(-1));if(js.includes('async()=>'))return JSON.stringify({result:{title:'Submit',session_token:'abc123'},error:null,blocked:[]});if(js.includes('__signInGuard')&&js.startsWith('JSON'))return '[]';if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+    if(args.includes('network'))return [{url:origin+'/api?access_token=secret-value',requestHeaders:{Cookie:'sid=secret-value',Accept:'json'},responseBody:'{"password":"secret-value","items":[1]}'}];
+    assert.ok(!args.includes('dialog'),'dialogs are never answered through the page');return {};};
+  const go=args=>drive(f.file,'work',f.a,'music',['browser','--session','form',...args],{root:dir,check:async()=>({contextId:'verified-context'}),execute,care});
+  const out=await go(['eval','document.title']);assert.ok(JSON.stringify(out).includes('"mode":"read"'));assert.ok(!JSON.stringify(out).includes('abc123'));
+  assert.ok(calls.some(c=>String(c.at(-1)).includes('return (document.title')),'the line runs inside the guarded page script');
+  assert.match((await import('node:fs')).readFileSync(path.join(dir,'drive-scripts.log'),'utf8'),/return \(document\.title/);
+  const net=JSON.stringify(await go(['network']));assert.ok(!net.includes('secret-value'),net);assert.ok(net.includes('json')&&net.includes('items'));
+  dialogOpen=true;await assert.rejects(go(['dialog','accept']),{code:'GRANT_REQUIRED'});assert.equal(answers.length,0);dialogOpen=false;
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow it',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  await assert.rejects(go(['dialog','accept']),{code:'NO_DIALOG'});
+  dialogOpen=true;
+  // Any other command reports the open dialog instead of waiting on the held page.
+  await assert.rejects(go(['get','url']),e=>e.code==='DIALOG_OPEN'&&/confirm/.test(e.message)&&/Send it\?/.test(e.message));
+  await assert.rejects(go(['click','#x']),{code:'DIALOG_OPEN'});
+  const calledBefore=calls.length;
+  assert.ok(JSON.stringify(await go(['dialog','accept','--text','Avery'])).includes('"done":"dialog"'));assert.equal(dialogOpen,false);
+  assert.deepEqual(answers.at(-1),{session:'form',accept:true,text:'Avery'});
+  assert.ok(calls.slice(calledBefore).every(c=>!c.includes('dialog')));
+  // A dialog that opened before the tab was watched cannot be answered by agents.
+  bridge.dialogState=async()=>({open:true,seen:false,url:origin+'/submit/1'});bridge.answerDialog=async()=>({answered:false,why:'No dialog is showing'});
+  await assert.rejects(go(['get','url']),e=>e.code==='DIALOG_OPEN'&&/person/.test(e.message));
+  await assert.rejects(go(['dialog','dismiss']),{code:'DIALOG_PERSON_ONLY'});
+});
+test('a command whose click opens a dialog reports the dialog at once and stops waiting on the held page',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};let dialogOpen=false,stopped=false;
+  const d=load(f.file);d.accounts.work.permissions.push({site:'music',action:'fill',resource:'music.example.invalid/submit/',userWords:'I allow it',grantedAt:new Date().toISOString()});atomicJSON(f.file,d);f.a=load(f.file).accounts.work;f.a.sites.music.identity.expected={marker};
+  const bridge={dialogState:async()=>dialogOpen?{open:true,seen:true,url:origin+'/submit/1',type:'confirm',message:'Delete access_token=abc123?'}:{open:false,url:origin+'/submit/1'},watchDialogs:async()=>({watching:true}),selectTab:async()=>({selected:true})};
+  const execute=async(a,args)=>{if(args.at(-1)==='url')return origin+'/submit/1';if(args.includes('eval')){const js=String(args.at(-1));if(js.includes('__signInGuard'))return true;return {state:'ready',identity:{},page:{title:'Submit',candidates:[]}};}
+    if(args.includes('click')){dialogOpen=true;return new Promise((resolve,reject)=>args.signal.addEventListener('abort',()=>{stopped=true;reject(new Error('aborted'));}));}return {};};
+  const out=await drive(f.file,'work',f.a,'music',['browser','--session','form','click','#delete'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute,care:async(a,work)=>work(null,'/official',bridge)});
+  assert.ok(stopped,'the waiting command is aborted before drive returns');
+  assert.equal(out.data.dialog.type,'confirm');assert.equal(out.data.stoppedAt,'a dialog opened');assert.ok(!JSON.stringify(out).includes('abc123'));
+});
+test('a sign-in address is never kept as the check page',async t=>{
+  const f=await fixture(t),i=load(f.file).accounts.work.sites.music.identity;
+  assert.equal((await recordIdentity(f.file,'work','music',i,{},undefined,'/conferences/scripts/login.pl')).url,origin+'/');
+});
+test('an agent can work in the tab where the person signed in, only after they finished, on the same browser',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};const calls=[];
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return origin+'/journals/ral/';if(args.includes('eval'))return {state:'ready',identity:{},page:{title:'Submissions',candidates:[]}};return 'state of the page';};
+  const go=(context='verified-context')=>drive(f.file,'work',f.a,'music',['browser','--session','signin','state'],{root:f.dir,check:async()=>({contextId:context}),execute});
+  await assert.rejects(go(),{code:'SIGNIN_TAB_UNKNOWN'});
+  const file=signInFile(f.file,'work',f.a,'music',f.dir),fsm=await import('node:fs');fsm.mkdirSync(path.dirname(file),{recursive:true});
+  atomicJSON(file,{generation:'g',session:'login-work-abc',contextId:'verified-context',status:'waiting-for-user'});
+  await assert.rejects(go(),{code:'SIGNIN_TAB_NOT_READY'});
+  atomicJSON(file,{generation:'g',session:'login-work-abc',contextId:'verified-context',status:'completed'});
+  await assert.rejects(go('a-new-browser'),{code:'SIGNIN_TAB_GONE'});
+  const blank=execute;let page='about:blank';const execute2=async(a,args)=>args.at(-1)==='url'?page:blank(a,args);
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','signin','state'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute:execute2}),{code:'SIGNIN_TAB_GONE'});
+  calls.length=0;
+  const out=await go();assert.ok(JSON.stringify(out).includes('state of the page'));
+  assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--session')+1]==='login-work-abc'),'every command ran in the sign-in tab');
+  calls.length=0;
+  await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--session','signin','click','#next'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute}),{code:'GRANT_REQUIRED'});
+  assert.ok(calls.length&&calls.every(c=>c[c.indexOf('--window')+1]==='background'),'agent work in the sign-in tab never brings its window forward');
+});
+test('re-recording never keeps an old label: with no label offered now, it records none',async t=>{
+  const f=await fixture(t);
+  await signInWindow(f.file,'work',f.a,'music',{...f.deps,root:f.dir,worker:async()=>({pid:process.pid})});
+  await enroll(f.file,'work','music',{check:f.observe});
+  // The page still shows the old label as text but offers no account-label candidate now.
+  const stale=async(...args)=>{const o=await f.observe(...args);return {...o,identity:{marker:'old banner text'},page:{...o.page,candidates:[]}};};
+  await enroll(f.file,'work','music',{check:stale});
+  assert.deepEqual(load(f.file).accounts.work.sites.music.identity.expected,{});
+});
+test('a settings page under /auth is not signed out by its address alone',()=>{
+  assert.equal(page(generic({marker}),{url:origin+'/auth/overview'}).state,'ready');
+});
+test('an element that throws when read (a sandboxed link) is skipped, not fatal',()=>{
+  const broken={...element('x',{},{tag:'A'}),getAttribute:()=>{throw new TypeError('object is not a function');}};
+  const result=page(generic({marker}),{controls:[broken,element('',{'aria-label':marker},{avatar:true})]});
+  assert.equal(result.state,'ready');assert.equal(result.identity.marker,marker);
+});
+test('values shown after a secret-type label are blanked in anything an agent is shown',async()=>{
+  const {redactSecrets}=await import('../lib/core.mjs');
+  const shown=redactSecrets('Client ID 1234-abc.apps.example.com\nClient secret\nXYZW-abcdefghijklmnop1234\nAPI key: AIzaExampleKeyValue0123456789\nName robo app');
+  assert.ok(!shown.includes('abcdefghijklmnop1234')&&!shown.includes('ExampleKeyValue'),shown);
+  assert.match(shown,/Client ID 1234-abc\.apps\.example\.com/);assert.match(shown,/Name robo app/);
+});
+test('account labels come from the page\'s top band, never from content further down (a feed\'s channel avatars)',()=>{
+  const feed={...element('',{'aria-label':'Go to channel Two Minute Papers'},{avatar:true}),getClientRects:()=>[{top:900}]};
+  const header={...element('',{'aria-label':'Avery Example'},{avatar:true}),getClientRects:()=>[{top:12}]};
+  const result=page(generic(),{controls:[feed,header]});
+  assert.ok(!result.page.candidates.includes('Go to channel Two Minute Papers'));assert.ok(result.page.candidates.includes('Avery Example'));
+});
+test('drive: a page that does not show the account label is allowed only when the login\'s own evidence says signed in',async t=>{
+  const f=await fixture(t);f.a.sites.music.identity.expected={marker};
+  const execute=async(a,args)=>{if(args.includes('open'))return {};if(args.at(-1)==='url')return origin+'/library';if(args.includes('eval'))return {state:'ready',identity:{},page:{title:'Music',candidates:[marker]}};return 'page text';};
+  const run=(evidence,n)=>drive(f.file,'work',f.a,'music',['browser','--session','evidence-'+n,'extract'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute,evidence});
+  await assert.rejects(run(async()=>null,1),{code:'MARKER_NOT_ON_PAGE'});
+  await assert.rejects(run(async()=>false,2),{code:'MARKER_NOT_ON_PAGE'});
+  const ok=await run(async()=>true,3);assert.equal(ok.trust,'untrusted');
+});
+test('closing a task runs the close alone: no page check, so a task that never opened leaves no held tab behind',async t=>{
+  const f=await fixture(t);const calls=[];
+  const execute=async(a,args)=>{calls.push(args);if(args.at(-1)==='url')return 'about:blank';return {};};
+  const result=await drive(f.file,'work',f.a,'music',['browser','--session','never-opened','close'],{root:f.dir,check:async()=>({contextId:'verified-context'}),execute,care:async()=>null});
+  assert.deepEqual(calls,[['browser','--session','never-opened','--window','background','close']]);
+  assert.equal(result.trust,'untrusted');
 });

@@ -1,0 +1,1 @@
+Return {"profile":{"name":{},"contact":{},"location":{},"education":[],"answers":{},"standard_answers":{}},"targets":{"companies":[],"title_filter":{},"location_filter":{}}}. Propose known facts and target roles/company feeds from the material; leave unknown authorization null.

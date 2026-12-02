@@ -9,7 +9,9 @@ function mediaInfo(c) {
 }
 function unwrap(m) {
   for (let i = 0; i < 6; i++) {
-    const next = m?.ephemeralMessage?.message || m?.viewOnceMessage?.message || m?.viewOnceMessageV2?.message || m?.documentWithCaptionMessage?.message;
+    // An edited message carries its new text inside the edit; read that, so an edit can add a wake word.
+    const next = m?.ephemeralMessage?.message || m?.viewOnceMessage?.message || m?.viewOnceMessageV2?.message || m?.documentWithCaptionMessage?.message ||
+      m?.editedMessage?.message || m?.protocolMessage?.editedMessage;
     if (!next) break; m = next;
   }
   return m || {};
@@ -26,6 +28,7 @@ function normalize(raw, linkedJids) {
   const key = raw.key || {};
   const senders = [key.participant, key.participantAlt, key.participantPn, ...(!key.remoteJid?.endsWith('@g.us') ? [key.remoteJid, key.remoteJidAlt] : [])].filter(Boolean);
   return { id: key.id, chat: key.remoteJid, chatAliases: [key.remoteJid, key.remoteJidAlt].filter(Boolean), key, fromMe: !!key.fromMe, senders, senderLabel: String(raw.pushName || '').replace(/\s+/g, ' ').slice(0,64), timestamp: Number(raw.messageTimestamp) || undefined,
+    receivedAt: raw.receivedAt, delayReason: raw.delayReason, unreadable: !!raw.unreadable || !raw.message && raw.messageStubType === 2, auditOnly:!!raw.auditOnly,
     text: textOf(c), mentions: ctx.mentionedJid || [], mentionsOwn: (ctx.mentionedJid || []).some(j => (linkedJids || []).map(bare).includes(bare(j))), quotedId: ctx.stanzaId, quotedText: textOf(ctx.quotedMessage),
     quotedOwn: (linkedJids || []).map(bare).includes(bare(ctx.participant)),
     quotedType: Object.keys(unwrap(ctx.quotedMessage))[0], media: mediaInfo(c), raw };

@@ -13,8 +13,9 @@ import { read, atomicJSON, run, machineId } from '../lib/core.mjs';
 import { validate, permission, grant } from '../lib/accounts.mjs';
 import { main, parse } from '../scripts/sign-in.mjs';
 import { instructionProposal } from '../lib/sign-in.mjs';
-import { setupInterview, identityScopes } from '../lib/google-contract.mjs';
-import { optIn, configureProject, googleHome, isolatedEnv, installGws, doctorGoogle, gwsPin, judgeGoogle, oauthURL, login, connect, checkGoogle, consoleStep, readGoogle, readArgs } from '../lib/google.mjs';
+import { setupInterview, identityScopes } from '../google/contract.mjs';
+import {consoleWizardStage} from '../google/identity.mjs';
+import { optIn, configureProject, googleHome, isolatedEnv, installGws, doctorGoogle, gwsPin, judgeGoogle, oauthURL, login, connect, checkGoogle, consoleStep, readGoogle, readArgs } from '../google/workspace.mjs';
 const exec=promisify(execFile), scope='https://www.googleapis.com/auth/calendar.events.readonly', extra='https://www.googleapis.com/auth/tasks.readonly';
 const metadata=()=>({person:'sample-person',expectedEmail:'sample@example.invalid',optIn:{userWords:'I want direct API control with chosen scopes',at:'2026-11-01T00:00:00Z'},project:'sample-owned-project',productionConfirmedAt:'2026-11-01T00:01:00Z',services:{}});
 function fixture(t,{connected=false}={}){
@@ -26,9 +27,9 @@ const report=(scopes=[...identityScopes,scope])=>({auth_method:'oauth2',token_va
 const yes=async()=> 'yes';
 async function server(t,handler){const s=http.createServer(handler);await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{s.closeAllConnections();s.close(r);}));return `http://127.0.0.1:${s.address().port}`;}
 test('setup interview offers sites and API up front, one question at a time, without installing or granting',async()=>{
-  assert.equal((await main(['setup'])).question.key,'sites');
-  const second=await main(['setup','--sites','youtube,handshake']);assert.equal(second.question.key,'google');assert.ok(second.question.recommendation);assert.equal(second.google,undefined);
-  assert.equal(setupInterview({sites:'none',google:'no'}).google,false);assert.equal(setupInterview({sites:'youtube',google:'yes'}).permissionGranted,false);
+  assert.equal(setupInterview().question.key,'sites');await assert.rejects(main(['setup']),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
+  const second=setupInterview({sites:'media,portal'});assert.equal(second.question.key,'google');assert.ok(second.question.recommendation);assert.equal(second.google,undefined);
+  assert.equal(setupInterview({sites:'none',google:'no'}).google,false);assert.equal(setupInterview({sites:'media',google:'yes'}).permissionGranted,false);
   assert.throws(()=>setupInterview({sites:'bad/value'}),{code:'SETUP_CHOICE'});
   assert.equal((await main(['google','explain'])).optIn,true);
   assert.equal(parse(['google','connect','work','--service','calendar','--scope',scope,'--api','calendar-json.googleapis.com']).route,'connect');
@@ -36,7 +37,7 @@ test('setup interview offers sites and API up front, one question at a time, wit
   assert.throws(()=>parse(['google','explain','--project','other']),{code:'USAGE'});
 });
 test('only the human opt-in records their words; the account format rejects secrets, invalid scope syntax and project conflicts',async t=>{
-  const {file,a,dir}=config(t),answers=['yes','sample-person','sample@example.invalid'];
+  const {file,a,dir}=config(t),answers=['yes','sample@example.invalid'];
   await optIn(file,'work',{ask:async()=>answers.shift(),guard:async()=>{}});assert.equal(read(file).accounts.work.google.optIn.userWords,'yes');
   const data=read(file);data.accounts.work.google.token='secret';assert.throws(()=>validate(data),{code:'GOOGLE_FORMAT'});delete data.accounts.work.google.token;
   const g=metadata();g.services.calendar={api:'calendar-json.googleapis.com',scopes:['--full']};data.accounts.work.google=g;assert.throws(()=>validate(data),{code:'GOOGLE_FORMAT'});
@@ -127,7 +128,7 @@ test('connect preserves the human tab until callback, resets only owned stale ca
   const f=fixture(t),{deps,calls,configDir}=connectionDeps(f);fs.writeFileSync(path.join(configDir,'token_cache.json'),'old scopes and fake token',{mode:0o600});
   deps.execute=async()=>{assert.equal(fs.existsSync(path.join(configDir,'token_cache.json')),false);assert.equal(calls.some(c=>c.callback),true);return {stdout:JSON.stringify(report())};};
   const result=await connect(f.file,'work',f.a,{service:'calendar',api:'calendar-json.googleapis.com',scope},deps);assert.equal(result.status,'signed-in');assert.equal(read(f.file).accounts.work.google.services.calendar.scopes[0],scope);
-  assert.equal(calls.filter(c=>Array.isArray(c)&&c.at(-1)==='close').length,1);assert.deepEqual(calls.filter(c=>c.window).map(c=>c.window),['show','park']);assert.equal(fs.readdirSync(configDir).filter(v=>v.startsWith('token_cache.json.before-')).length,1);
+  assert.equal(calls.filter(c=>Array.isArray(c)&&c.at(-1)==='close').length,1);assert.deepEqual(calls.filter(c=>c.window).map(c=>c.window),['show']);assert.equal(fs.readdirSync(configDir).filter(v=>v.startsWith('token_cache.json.before-')).length,1);
   assert.equal(JSON.stringify(result).includes('private OAuth'),false);
 });
 test('adding one service requests the union once, never defaults; failed identity leaves service unrecorded and human tab alive',async t=>{
@@ -135,24 +136,30 @@ test('adding one service requests the union once, never defaults; failed identit
   await connect(f.file,'work',f.a,{service:'tasks',api:'tasks.googleapis.com',scope:extra},deps);assert.deepEqual(calls[0].loginScopes,[...identityScopes,scope,extra]);assert.ok(read(f.file).accounts.work.google.services.tasks.connectedAt);
   const bad=fixture(t),b=connectionDeps(bad,{execute:async()=>({stdout:JSON.stringify({...report(),user:'wrong@example.invalid'})})});await assert.rejects(connect(bad.file,'work',bad.a,{service:'calendar',api:'calendar-json.googleapis.com',scope},b.deps),{code:'GOOGLE_IDENTITY_MISMATCH'});assert.equal(read(bad.file).accounts.work.google.services.calendar,undefined);assert.equal(b.calls.some(c=>Array.isArray(c)&&c.at(-1)==='close'),false);
 });
-test('console adapter uses the verified account, named elements, and stops at human publishing/secret/IAM gates',async t=>{
-  const f=fixture(t),calls=[];let location;const deps={root:f.dir,launch:async()=>{},handoff:async()=>{},guard:async()=>{},check:async()=>({contextId:'proved-context'}),navigate:async(a,args,url,ctx)=>{location=url;calls.push({url,ctx});},oc:async(a,args,ctx)=>{calls.push({args,ctx});return args.includes('get')?location:{url:location,snapshot:'fake console state'};}};
-  const state=await consoleStep(f.file,'work',f.a,{step:'api',api:'calendar-json.googleapis.com'},deps);assert.equal(state.content.trust,'untrusted');assert.equal(state.content.data.snapshot,'fake console state');assert.equal(calls[0].ctx,'proved-context');
-  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});
-  await consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps);assert.ok(calls.some(c=>c.args?.includes('--name')&&c.args?.includes('App name')));
-  for(const step of ['production','iam','desktop'])await assert.rejects(consoleStep(f.file,'work',f.a,{step,click:step==='desktop'?'Download JSON':'Confirm'},deps),{code:'GOOGLE_HUMAN_GATE'});
+test('console adapter uses verified named controls with one editable approval and keeps Desktop pages opaque',async t=>{
+  const f=fixture(t),calls=[];let location,stage='app';const deps={root:f.dir,guard:async()=>{},check:async()=>({contextId:'proved-context'}),prompt:async(t,m,o)=>{calls.push({approval:m});return {allowed:true,value:o.value};},navigate:async(a,args,url,ctx)=>{location=url;calls.push({url,ctx});},oc:async(a,args,ctx)=>{calls.push({args,ctx});if(args.includes('click')&&args.at(-1)==='Next')stage='audience';return args.includes('get')?location:args.includes('eval')?args.at(-1)===consoleWizardStage?stage:'ready':{url:location,snapshot:'fake console state'};}};
+  const state=await consoleStep(f.file,'work',f.a,{step:'api',api:'calendar-json.googleapis.com'},deps);assert.equal(state.content.trust,'untrusted');assert.equal(calls[0].ctx,'proved-context');
+  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);location=location.replace('/auth/overview','/auth/overview/create');
+  await consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps);
+  assert.ok(!calls.some(c=>c.args?.includes('fill')));
+  await consoleStep(f.file,'work',f.a,{step:'consent',click:'Next'},deps);
+  assert.ok(calls.some(c=>c.args?.includes('App name')));assert.equal(calls.filter(c=>c.approval).length,1);
+  await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',click:'Accept terms'},deps),{code:'GOOGLE_CONSOLE_CONTROL'});
   await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'Password',value:'never'},deps),{code:'GOOGLE_CONSOLE_FIELD'});
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});
-  const desktop=await consoleStep(f.file,'work',f.a,{step:'desktop'},deps);assert.equal(desktop.state,undefined);
-  await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});
-  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);await (await import('../lib/human-lease.mjs')).finishHuman(f.file,'work',f.a,f.dir,{park:async()=>{}});location=location.replace('sample-owned-project','another-project');await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps),{code:'GOOGLE_CONSOLE_LOCATION'});
+  const desktop=await consoleStep(f.file,'work',f.a,{step:'desktop'},deps);assert.equal(desktop.content,undefined);assert.equal(desktop.private,true);
+  await consoleStep(f.file,'work',f.a,{step:'consent'},deps);location=location.replace('sample-owned-project','another-project');await assert.rejects(consoleStep(f.file,'work',f.a,{step:'consent',field:'App name',value:'my-access'},deps),{code:'GOOGLE_CONSOLE_LOCATION'});
 });
 test('API reads go through isolated gws after identity/scope proof and cannot enter auth or helper/write commands',async t=>{
   const f=fixture(t,{connected:true}),calls=[];const deps={root:f.dir,guard:async()=>{},install:async()=>'/fake/gws',execute:async(bin,args)=>{calls.push(args);return {stdout:JSON.stringify(args[0]==='auth'?report():{items:[]})};}};
   const payload=await readGoogle(f.file,'work',f.a,'calendar',['events','list','--params','{"calendarId":"primary"}'],deps);assert.equal(payload.trust,'untrusted');assert.deepEqual(payload.data,{items:[]});assert.deepEqual(calls[0],['auth','status']);assert.equal(calls[1][0],'calendar');
   for(const args of [['auth','export'],['+send'],['events','insert'],['events','list','--upload','/secret'],['events','get','--params','{}','--debug']])assert.throws(()=>readArgs('calendar',args),{code:'GOOGLE_READ_ONLY'});
 });
-test('Google human routes refuse noninteractive CLI before touching a client or auth store',async t=>{
-  const {file}=fixture(t);for(const args of [['google','opt-in','work'],['google','project','work','--project','sample-owned-project','--client-file','/no-read'],['google','connect','work','--service','calendar','--api','calendar-json.googleapis.com','--scope',scope]])await assert.rejects(main(['--accounts',file,...args]),{code:'HUMAN_TERMINAL_REQUIRED'});
+test('Google approval routes refuse unavailable windows before touching a client or auth store',async t=>{
+  const previous=process.env.SIGN_IN_NO_WINDOW;process.env.SIGN_IN_NO_WINDOW='1';t.after(()=>{if(previous===undefined)delete process.env.SIGN_IN_NO_WINDOW;else process.env.SIGN_IN_NO_WINDOW=previous;});
+  const {file}=fixture(t);for(const args of [['google','opt-in','work'],['google','project','work','--project','sample-owned-project','--client-file','/no-read'],['google','connect','work','--service','calendar','--api','calendar-json.googleapis.com','--scope',scope]])await assert.rejects(main(['--accounts',file,...args]),{code:'APPROVAL_WINDOW_UNAVAILABLE'});
+});
+test('opt-in takes the email from the recorded sign-in and names the person by the part before the @: no questions beyond yes',async t=>{
+  const {file}=config(t),d=read(file);d.accounts.work.sites[d.accounts.work.primary].identity={kind:'google',url:'https://myaccount.google.com/',expected:{name:'First.Last@Example.invalid'}};atomicJSON(file,d);
+  const asked=[];await optIn(file,'work',{ask:async q=>{asked.push(q);return 'yes';},guard:async()=>{}});
+  const g=read(file).accounts.work.google;assert.equal(g.expectedEmail,'first.last@example.invalid');assert.equal(g.person,'first-last');assert.equal(asked.length,1,'only the yes to Google API control is asked');
 });

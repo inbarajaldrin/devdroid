@@ -44,8 +44,8 @@ label { display:block; margin-top:12px; }
         <button type="button" class="btn btn--pill">Attach</button><label class="visually-hidden" for="resume">Attach</label>
         <input id="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
       </div></div>
-      <div class="secondary-button"><button type="button" class="btn btn--pill" data-testid="resume-dropbox">Dropbox</button></div>
-      <div class="secondary-button"><button type="button" class="btn btn--pill">Google Drive</button></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill" data-testid="resume-dropbox">cloud storage</button></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill">cloud storage</button></div>
       <div class="secondary-button"><div>
         <button type="button" class="btn btn--pill" data-testid="resume-text">Enter manually</button><label class="visually-hidden" for="resume_text">Enter manually</label>
         <textarea id="resume_text" style="display:none"></textarea>
@@ -60,8 +60,8 @@ label { display:block; margin-top:12px; }
         <button type="button" class="btn btn--pill">Attach</button><label class="visually-hidden" for="cover">Attach</label>
         <input id="cover" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
       </div></div>
-      <div class="secondary-button"><button type="button" class="btn btn--pill">Dropbox</button></div>
-      <div class="secondary-button"><button type="button" class="btn btn--pill">Google Drive</button></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill">cloud storage</button></div>
+      <div class="secondary-button"><button type="button" class="btn btn--pill">cloud storage</button></div>
       <div class="secondary-button"><div>
         <button type="button" class="btn btn--pill" data-testid="cover-text">Enter manually</button><label class="visually-hidden" for="cover_text">Enter manually</label>
         <textarea id="cover_text" style="display:none"></textarea>
@@ -76,7 +76,7 @@ label { display:block; margin-top:12px; }
     <button type="button">Add another</button>
   </div>
   <label for="portfolio">Personal Website or Portfolio</label><input id="portfolio" aria-label="Personal Website or Portfolio">
-  <label for="linkedin">LinkedIn Profile</label><input id="linkedin" aria-label="LinkedIn Profile">
+  <label for="directory">Directory Profile</label><input id="directory" aria-label="Directory Profile">
   <fieldset><legend>Which offices are you willing to work in? *</legend>
     <label><input type="checkbox" name="question_1000[]" id="office-north" value="1001" required>Northport, ZZ</label>
     <label><input type="checkbox" name="question_1000[]" id="office-east" value="1002" required>Eastfield, ZZ</label>
@@ -88,7 +88,7 @@ label { display:block; margin-top:12px; }
   </div>
   <label for="motivation">Why this role?<span aria-hidden="true">*</span></label>
   <textarea id="motivation" aria-label="Why this role?" aria-required="true"></textarea>
-  <textarea id="g-recaptcha-response-100" name="g-recaptcha-response" style="display:none"></textarea>
+  <textarea id="g-fixture-captcha-response-100" name="g-fixture-captcha-response" style="display:none"></textarea>
   <button type="submit">Submit application</button>
 </form>
 <script>
@@ -126,8 +126,8 @@ for (const holder of document.querySelectorAll('[data-choice]')) {
   const id=holder.dataset.choice, data=choiceData[id];
   holder.innerHTML=`<label id="${id}-label" for="${id}" class="select__label">${data.label}${data.required?'<span aria-hidden="true">*</span>':''}</label>
     <div class="select-shell"><div class="select__control"><div class="select__value-container">
-      <div class="select__placeholder" id="react-select-${id}-placeholder">Select...</div>
-      <div class="select__input-container"><input id="${id}" class="select__input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-labelledby="${id}-label" aria-required="${data.required}" aria-describedby="react-select-${id}-placeholder" autocomplete="off"></div>
+      <div class="select__placeholder" id="fixture-select-${id}-placeholder">Select...</div>
+      <div class="select__input-container"><input id="${id}" class="select__input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-labelledby="${id}-label" aria-required="${data.required}" aria-describedby="fixture-select-${id}-placeholder" autocomplete="off"></div>
     </div></div>${data.required?'<input class="validity-proxy" required tabindex="-1" aria-hidden="true">':''}</div>`;
   const input=document.getElementById(id), shell=holder.querySelector('.select-shell'), control=shell.querySelector('.select__control');
   let loaded=2;
@@ -136,7 +136,7 @@ for (const holder of document.querySelectorAll('[data-choice]')) {
     const list=shell.querySelector('[role=listbox]');if(!list)return;
     list.replaceChildren();
     for (const [index,item] of data.items.slice(0,data.paginated?loaded:undefined).entries()) {
-      const option=document.createElement('div');option.id=`react-select-${id}-option-${index}`;option.setAttribute('role','option');
+      const option=document.createElement('div');option.id=`fixture-select-${id}-option-${index}`;option.setAttribute('role','option');
       option.innerHTML=(item[1]?`<div class="iti__flag iti__${item[1]}"></div>`:'')+item[0];
       option.onclick=e=>{
         e.stopPropagation();window.choiceClicks.push([id,item[0]]);
@@ -152,8 +152,8 @@ for (const holder of document.querySelectorAll('[data-choice]')) {
   };
   control.onclick=e=>{
     if(input.getAttribute('aria-expanded')==='true'){close();return;}
-    input.focus();input.setAttribute('aria-expanded','true');input.setAttribute('aria-controls',`react-select-${id}-listbox`);
-    const menu=document.createElement('div');menu.className='select__menu';menu.innerHTML=`<div role="listbox" id="react-select-${id}-listbox"><div class="select__menu-notice--loading">Loading...</div></div>`;
+    input.focus();input.setAttribute('aria-expanded','true');input.setAttribute('aria-controls',`fixture-select-${id}-listbox`);
+    const menu=document.createElement('div');menu.className='select__menu';menu.innerHTML=`<div role="listbox" id="fixture-select-${id}-listbox"><div class="select__menu-notice--loading">Loading...</div></div>`;
     shell.append(menu);setTimeout(paint,80);
   };
   input.addEventListener('input',()=>{window.freeEntryAttempts++;});

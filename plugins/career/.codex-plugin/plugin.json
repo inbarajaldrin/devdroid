@@ -7,6 +7,11 @@
     "name": "Aldrin Inbaraj"
   },
   "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "dependencies": [
+    "sign-in",
+    "session-tools",
+    "docs"
+  ],
   "interface": {
     "displayName": "career",
     "shortDescription": "Find company jobs, fill and review applications with your approval",

@@ -6,5 +6,10 @@
   "author": {
     "name": "Aldrin Inbaraj"
   },
-  "homepage": "https://github.com/inbarajaldrin/devdroid"
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "dependencies": [
+    "sign-in",
+    "session-tools",
+    "docs"
+  ]
 }

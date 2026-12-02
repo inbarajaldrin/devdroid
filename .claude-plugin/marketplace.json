@@ -5,8 +5,7 @@
     "name": "Aldrin Inbaraj"
   },
   "metadata": {
-    "description": "Everyday skills for Claude Code and Codex.",
-    "version": "0.1.0"
+    "description": "Everyday skills for Claude Code and Codex."
   },
   "plugins": [
     {

@@ -11,15 +11,15 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import urlsplit, parse_qsl
 
 import yaml
 from PIL import Image
 
 from integrations import Agents, OpenCLIBrowser, Text
-from field_policy import personal_control
-from answer_fields import profile_node, profile_value, phone_country, degree_answer, draft_supported, office_question, motivation_question, mixed_evidence, DRAFT_CONTRACT, free_text, instruction_only
-from runtime import company_url, HOME, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
+from field_policy import personal_control, compare_value, upload_field
+from answer_fields import profile_node, profile_value, draft_supported, motivation_question, mixed_evidence, DRAFT_CONTRACT, free_text, instruction_only
+from runtime import company_url, HOME, CODE, PERSON_BY, Refused, locked, now, read_json, slug, write_json, write_text
 
 
 def confirmed_material(value):
@@ -48,43 +48,10 @@ def normalize(value):
 
 
 
-# Explicit label names only. Ambiguous or custom questions go to the drafter.
-STANDARD = {
-    "first name": "name.first_name", "last name": "name.last_name",
-    "full name": "name.full_name", "name": "name.full_name",
-    "email": "contact.email", "email address": "contact.email", "phone": "contact.phone",
-    "phone number": "contact.phone", "city": "location.city", "country": "location.country",
-    "phone country": "contact.phone_country",
-    "website": "contact.website", "linkedin": "contact.linkedin", "github": "contact.github",
-    "linkedin profile":"contact.linkedin", "linkedin profile url":"contact.linkedin",
-    "personal website or portfolio":"contact.website", "portfolio":"contact.website",
-}
 ACCOUNT_CONTROL = re.compile(r"\b(?:create|register|sign\s*up|enroll)\b|\b(?:consent|terms|agree|accept|acknowledge|certify)\b", re.I)
 AUTH_FACT = re.compile(
     r"\b(?:authori[sz]ed|eligible|permitted|legally able)\s+to\s+work\b|\bright\s+to\s+work\b|"
     r"\b(?:authorization to work|work eligibility|employment authorization|immigration status|green card)\b|\bwork\s+(?:authorization|authorisation|permit)\b|\bsponsor(?:ship|ed)?\b|\bvisa\b|\bcitizen(?:ship)?\b|\bnationality\b|\bpermanent\s+resident\b|\b(?:us|u\.s\.)\s+citizen\b", re.I)
-PERSON_FACT = re.compile(
-    AUTH_FACT.pattern + r"|\bethnic(?:ity)?\b|\bhispanic\b|\blatino\b|\bgender\b|\bpronouns\b|"
-    r"\b(?:security clearance|criminal record|sexual orientation|date of birth|over 18|18 years of age)\b|\bdisabilit(?:y|ies)\b|\bveteran\b|\bsalary\b|\bcompensation\b|\bconvict(?:ed|ion)\b|"
-    r"\bat\s+least\s+18\b|\b18\s+(?:years\s+)?(?:or\s+)?older\b|\b(?:your|identify\s+your)\s+race\b(?!\s+condition)|"
-    r"^\s*race(?:\s*[/&]\s*ethnicity)?\s*[*?]?$", re.I)
-
-
-# Complete labels with the same polarity; unknown wording keeps its own meaning key.
-ROLE_FACT = re.compile(r"\b(?:salary|compensation)\b|\b(?:this|the|our)\s+(?:role|position|company|team|job|organization)\b", re.I)
-FACT_MEANINGS = {
-    "do you need sponsorship?":"requires sponsorship",
-    "do you require sponsorship?":"requires sponsorship",
-    "require sponsorship?":"requires sponsorship",
-    "will you now or in the future require sponsorship for employment visa status?":"requires sponsorship",
-    "will you now or in the future require visa sponsorship?":"requires sponsorship",
-    "do you now or will you in the future require sponsorship?":"requires sponsorship",
-    "do you need visa sponsorship?":"requires sponsorship",
-    "are you legally authorized to work in this country?":"authorized to work",
-    "do you have the right to work?":"authorized to work",
-    "are you eligible to work?":"authorized to work",
-    "are you permitted to work here?":"authorized to work",
-}
 
 
 class Workflow:
@@ -93,7 +60,10 @@ class Workflow:
         self.settings = read_json(self.root / "settings.json", {})
         self.browser = browser or OpenCLIBrowser(self.settings, root=self.root)
         self.agents = agents or Agents(self.settings,root=self.root)
-        self.text = text or Text()
+        self.text = text or Text(settings=self.settings)
+
+    def timing(self, key):
+        return self.settings.get('timing',{}).get(key,read_json(CODE / 'tools/defaults.json')['timing'][key])
 
     def record(self, pid):
         rec = read_json(self.root / "data/postings" / (slug(pid) + ".json"))
@@ -315,7 +285,7 @@ class Workflow:
                 try:
                     result = handlers[action](rec, **body)
                 except Refused as error:
-                    if error.code in ("HUMAN_SIGN_IN", "IDENTITY_OR_PAGE", "SENSITIVE_FIELD", "HUMAN_ACCOUNT", "FIELD_CONTRACT", "UPLOAD_REQUIRED", "UNTRUSTED_POSTING", "FORM_CHANGED", "READBACK_MISMATCH", "AMBIGUOUS_FIELDS", "WRONG_APPLICATION", "STEP_CONTRACT", "STEP_CONTROL", "SUBMIT_CONTROL", "SUBMISSION_UNCONFIRMED", "NAVIGATION_UNCERTAIN", "FORM_UNREADABLE", "DAEMON_CONFLICT", "BROWSER_RUNTIME", "OPENCLI_VERSION", "TAB_MISSING", "DEPENDENCY_MISSING", "DEPENDENCY_REFUSED", "DEPENDENCY_UNAVAILABLE", "DAEMON_STOPPED", "CLI_CONFLICT", "OPTION_MISMATCH", "UNSUPPORTED_DRAFT", "UPLOAD_RECEIPT", "ACCOUNT_REQUIRED", "FORM_ERRORS", "SUBMIT_OBSCURED", "SUBMIT_STORAGE", "SUBMIT_PREFLIGHT", "ALREADY_ATTEMPTED"):
+                    if error.code in ("HUMAN_SIGN_IN", "IDENTITY_OR_PAGE", "SENSITIVE_FIELD", "HUMAN_ACCOUNT", "FIELD_CONTRACT", "UPLOAD_REQUIRED", "UNTRUSTED_POSTING", "FORM_CHANGED", "READBACK_MISMATCH", "AMBIGUOUS_FIELDS", "WRONG_APPLICATION", "STEP_CONTRACT", "STEP_CONTROL", "SUBMIT_CONTROL", "SUBMISSION_UNCONFIRMED", "NAVIGATION_UNCERTAIN", "FORM_UNREADABLE", "DAEMON_CONFLICT", "BROWSER_RUNTIME", "OPENCLI_VERSION", "TAB_MISSING", "DEPENDENCY_MISSING", "DEPENDENCY_REFUSED", "DEPENDENCY_UNAVAILABLE", "DAEMON_STOPPED", "CLI_CONFLICT", "OPTION_MISMATCH", "UNSUPPORTED_DRAFT", "UPLOAD_RECEIPT", "ACCOUNT_REQUIRED", "MATERIAL_CHANGED", "FIELD_MEANING", "PAGE_SCRIPT", "FORM_ERRORS", "SUBMIT_OBSCURED", "SUBMIT_STORAGE", "SUBMIT_PREFLIGHT", "ALREADY_ATTEMPTED"):
                         self.stop_question(rec, error)
                     raise
         if action in ("pick", "box", "approve-submit"):
@@ -379,11 +349,6 @@ class Workflow:
         writing = self.root / "WRITING.md"
         if writing.is_file():
             material["writing_rules"] = writing.read_text()
-        system = rec.get("ats") or (rec.get("posting") or {}).get("ats")
-        if self.settings.get("recipes") == "Enabled" and isinstance(system, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", system):
-            learned = read_json(self.root / "recipes" / system / "learning.json")
-            if learned:
-                material["recipe"] = learned  # Structural data only; never import or execute an adapter here.
         return material
 
     def active(self, pid):
@@ -418,54 +383,76 @@ class Workflow:
         for field in fields:
             if personal_control(field) and not field.get("human_completed"):
                 raise Refused("SENSITIVE_FIELD", "The person must handle passwords and checkbox consent directly.")
-            if (field.get("type", "text") not in ("text", "email", "tel", "url", "number", "textarea", "date", "month",
-                    "file", "select", "radio", "multiselect", "checkbox", "combobox", "search", "time", "datetime-local", "week", "color", "range") or
-                    not isinstance(field.get("options", []), list) or
-                    any(not isinstance(option, str) for option in field.get("options", []))):
-                raise Refused("FIELD_CONTRACT", "Unsupported widget or ambiguous options; grow the named-field adapter first.")
+            if (not isinstance(field.get('write'), dict) and not field.get('human_completed') or
+                    not isinstance(field.get('compare'), dict) or
+                    not isinstance(field.get('options', []), list) or
+                    any(not isinstance(option, str) for option in field.get('options', []))):
+                raise Refused('FIELD_CONTRACT', 'Each field states its write action, comparison and visible options.')
+            compare_value('', '', field.get('compare'))
         if prefix:
             return {prefix + " / " + field["name"]: dict(field, field_name=field["name"], name=prefix + " / " + field["name"]) for field in fields}
         return {field["name"]: field for field in fields}
 
-    def cache_key(self, field, rec, *, personal=False):
-        raw = field.get("field_name", field["name"])
-        if re.search(r"\b(?:reference|referee|emergency contact|previous employer)\b", field["name"] + " " + field.get("section", ""), re.I):
-            raw = field["name"]
-        profile = confirmed_material(self.profile())
-        if office_question(field) and not ROLE_FACT.search(raw):
-            return digest(['office location preferences',sorted(field.get('options',[])), 'personal answer' if personal else self.material_digest(rec)])
-        name = raw if (normalize(raw) in STANDARD or PERSON_FACT.search(raw) or
-                       raw in (profile.get("standard_answers") or {})) else field["name"]
-        standard = (profile.get("standard_answers") or {}).get(name)
-        person_fact = bool(PERSON_FACT.search(name)) and not bool(re.search(r"\b(?:salary|compensation)\b", name, re.I))
-        portable = (normalize(name) in STANDARD or standard is not None or person_fact) and not ROLE_FACT.search(name)
-        if AUTH_FACT.search(name) and not ROLE_FACT.search(name):
-            scope = ["authorization", self.country(rec) or rec["id"]]
-        else:
-            role_url = (rec.get("posting") or {}).get("apply_url") or rec.get("url")
-            role = sorted(self.application_keys({"url":role_url})) if role_url else [rec["id"]]
-            scope = "profile" if portable else ["role", role, self.country(rec)] if AUTH_FACT.search(name) else ["role", role]
-        # Facts depend only on their own confirmed value; essays retain whole-material invalidation.
-        if AUTH_FACT.search(name):
-            version = "country fact"
-        elif person_fact:
-            version = "personal fact"
-        elif portable:
-            key = STANDARD.get(normalize(name))
-            version = profile_value(profile, key) if key else standard
-            if normalize(name)=='phone country':
-                version=[profile_value(profile,'contact.phone'),version,profile_node(profile,'location.country')]
-        else:
-            version = "personal answer" if personal else self.material_digest(rec)
-        meaning = FACT_MEANINGS.get(normalize(name), normalize(name))
-        return digest([meaning, scope, version])
+    def field_rule(self, field):
+        label = field['name']
+        stored = read_json(self.root / 'field-rules.json', {}).get(label, {})
+        return {**stored, **{k:field[k] for k in ('scope','meaning','profile_key','disposition','resume','subject','human_only','value_map') if k in field}}
 
-    def earlier_answers(self, limit=15):
+    def classify(self, field, material):
+        rule = self.field_rule(field)
+        if not rule.get('disposition'):
+            rule = self.agents.task('classifier', dict(material, field={k:v for k,v in field.items() if k!='value'}))
+            if not isinstance(rule, dict) or rule.get('disposition') not in ('draft','ask','profile'):
+                raise Refused('FIELD_MEANING', 'Classify this field as draft, ask, or profile in field-rules.json.')
+            rule.setdefault('scope', 'application')
+            rule.setdefault('meaning', field.get('field_name', field['name']))
+            with locked(self.root / '.field-rules'):
+                path = self.root / 'field-rules.json'
+                rules = read_json(path, {})
+                rules[field['name']] = rule
+                write_json(path, rules)
+        with locked(self.root / '.human-stops'):
+            stop_path = self.root / '.private/human-stops.json'
+            stops = read_json(stop_path, [])
+            label = field.get('field_name',field['name'])
+            if field.get('human_only') or rule.get('human_only'):
+                if label not in stops:
+                    stops.append(label)
+                    write_json(stop_path,stops)
+            rule['human_only'] = label in stops
+        if rule.get('profile_key') is not None and (not isinstance(rule['profile_key'],str) or not rule['profile_key'].strip()):
+            raise Refused('FIELD_MEANING','A profile mapping names a confirmed profile key.')
+        if rule.get('value_map') is not None and not isinstance(rule['value_map'],dict):
+            raise Refused('FIELD_MEANING','An option mapping must be a value-to-label object.')
+        rule.setdefault('scope','application')
+        rule.setdefault('meaning',field['name'])
+        if rule.get('disposition') not in ('draft','ask','profile') or not isinstance(rule.get('meaning'),str) or not rule['meaning'].strip():
+            raise Refused('FIELD_MEANING','State this field’s meaning and disposition.')
+        if rule.get('scope', 'application') not in ('person','country','employer','application'):
+            raise Refused('FIELD_MEANING', 'Choose person, country, employer or application answer scope.')
+        return {**field, **rule, 'human_only':bool(field.get('human_only') or rule.get('human_only'))}
+
+    def cache_key(self, field, rec, *, personal=False):
+        rule = self.field_rule(field)
+        scope = rule.get('scope', 'application')
+        # Authorization can only become more restricted than the agent's chosen scope.
+        if AUTH_FACT.search(field['name']):
+            scope = 'country' if scope in ('person','country') else scope
+        identity = {'person':None, 'country':self.country(rec) or rec['id'],
+                    'employer':rec.get('company'), 'application':rec.get('job_key') or rec.get('url') or rec['id']}[scope]
+        if AUTH_FACT.search(field['name']) and scope not in ('person','country'):
+            identity = [identity,self.country(rec) or rec['id']]
+        meaning = rule.get('meaning') or field.get('field_name', field['name'])
+        key = rule.get('profile_key')
+        version = 'personal answer' if personal else profile_node(confirmed_material(self.profile()),key) if key else self.material_digest(rec)
+        return digest([meaning, scope, identity, version])
+
+    def earlier_answers(self, limit=None):
         """The person's submitted and approved custom answers, newest first, for the drafter to reuse."""
         entries = read_json(self.root / "data/earlier_answers.json", {}).get("entries", [])
         keep = [e for e in entries if isinstance(e, dict) and e.get("status") in ("submitted", "approved") and e.get("answer")]
         keep.sort(key=lambda e: str(e.get("date") or ""), reverse=True)
-        return [{k: e.get(k) for k in ("type", "status", "company", "role", "question", "answer")} for e in keep[:limit]]
+        return [{k: e.get(k) for k in ("type", "status", "company", "role", "question", "answer")} for e in keep[:limit if limit is not None else self.settings.get("earlier_answer_limit",15)]]
 
     def add_earlier_answer(self, pid, name, value, by):
         """A custom answer the person approved joins the earlier answers the drafter reuses."""
@@ -487,16 +474,19 @@ class Workflow:
         if AUTH_FACT.search(name) and not self.country(rec):
             return  # An unknown country never becomes a portable authorization answer.
         field = field or next((row for row in (self.fill(pid) or {}).get("rows", []) if row["name"] == name), {"name":name})
+        field = self.classify(field, self.material(rec))
         with locked(self.root / ".answers"):
             path = self.root / "data/answers.json"
             cache = read_json(path, {})
             key = self.cache_key(field, rec, personal=personal)
             if cache.get(key, {}).get("value") == "Ask me every time" and value != "Ask me every time":
                 return
-            scope = ("role: " + rec.get("url", pid)) if ROLE_FACT.search(name) else "country: " + str(self.country(rec)) if AUTH_FACT.search(name) else "profile" if normalize(field.get("field_name", name)) in STANDARD or PERSON_FACT.search(name) or office_question(field) else "role: " + rec.get("url", pid)
+            rule = self.field_rule(field)
+            scope = rule.get('scope', 'application')
+            if AUTH_FACT.search(name) and scope == 'person': scope = 'country'
             previous = cache.get(key, {})
             keep_edit = previous.get("value") == value and previous.get("edited_at")
-            cache[key] = {"value":value, "name":name, "field_name":field.get("field_name", name), "scope":scope, "approved_at":now(),
+            cache[key] = {"value":value, "name":name, "field_name":field.get("field_name", name), "scope":scope, "meaning":rule.get("meaning") or name, "approved_at":now(),
                 "posting_id":pid, "answer_source":by, "country":self.country(rec), "personal":personal or bool(keep_edit)}
             if keep_edit:
                 cache[key]["edited_at"] = previous["edited_at"]
@@ -505,35 +495,45 @@ class Workflow:
     def answers(self):
         return [dict(row, id=key) for key, row in read_json(self.root / "data/answers.json", {}).items()]
 
-    def change_answer(self, key, value, by="web"):
+    def change_answer(self, key, value, by='web', scope=None, meaning=None):
         if not isinstance(value, str) or not value.strip():
-            raise Refused("BAD_VALUE", "Supply an answer or Ask me every time.")
-        with locked(self.root / ".answers"):
-            path = self.root / "data/answers.json"
+            raise Refused('BAD_VALUE', 'Supply an answer or Ask me every time.')
+        if scope is not None and scope not in ('person','country','employer','application'):
+            raise Refused('FIELD_MEANING', 'Choose person, country, employer or application scope.')
+        if meaning is not None and (not isinstance(meaning,str) or not meaning.strip()):
+            raise Refused('FIELD_MEANING', 'Give this answer a meaning.')
+        with locked(self.root / '.answers'):
+            path = self.root / 'data/answers.json'
             cache = read_json(path, {})
             if key not in cache:
-                raise Refused("NOT_FOUND", "No such saved answer.")
-            cache[key].update(value=value.strip(), answer_source=by, approved_at=now(), edited_at=now(), personal=True)
-            row = cache[key]
-            if row.get("posting_id") and row.get("name"):
-                rec = self.record(row["posting_id"])
-                rec["country"] = row.get("country")
-                if row.get("scope", "").startswith("role: "):
-                    rec["url"] = row["scope"].removeprefix("role: ")
-                    rec["posting"] = {"apply_url":rec["url"]}
-                field = next((f for f in (self.fill(rec["id"]) or {}).get("rows", []) if f["name"] == row["name"]), {"name":row["name"], "field_name":row.get("field_name", row["name"].rsplit(" / ",1)[-1] if row.get("scope")=="profile" else row["name"])})
-                personal_key = self.cache_key(field, rec, personal=True)
-                if personal_key != key:
-                    cache[personal_key] = cache.pop(key)
-                    key = personal_key
+                raise Refused('NOT_FOUND', 'No such saved answer.')
+            row = cache.pop(key)
+            rec = read_json(self.root / 'data/postings' / (slug(row.get('posting_id') or key)+'.json'),{}) or {'id':row.get('posting_id') or key,'country':row.get('country'),'company':row.get('company')}
+            previous_scope = row.get('scope','application')
+            previous_scope = 'person' if previous_scope == 'profile' else 'country' if previous_scope.startswith('country: ') else 'application' if previous_scope.startswith('role: ') else previous_scope
+            field = {'name':row['name'], 'field_name':row.get('field_name',row['name']),
+                     'scope':scope or previous_scope, 'meaning':meaning or row.get('meaning') or row['name']}
+            if AUTH_FACT.search(field['name']) and field['scope']=='person':field['scope']='country'
+            row.update(value=value.strip(), scope=field['scope'], meaning=field['meaning'], answer_source=by, approved_at=now(), edited_at=now(), personal=True)
+            rules = read_json(self.root / 'field-rules.json', {})
+            rules.setdefault(field['name'], {}).update(scope=field['scope'], meaning=field['meaning'])
+            write_json(self.root / 'field-rules.json',rules)
+            key = self.cache_key(field, rec, personal=True)
+            cache[key] = row
             write_json(path, cache)
-            return dict(cache[key], id=key)
+        # Any changed saved meaning or scope revokes existing application approvals.
+        for record_path in (self.root / 'data/postings').glob('*.json'):
+            record = read_json(record_path)
+            if (record.get('ruling') or {}).get('submit_digest'):
+                self.invalidate(record)
+                self.save(record)
+        return dict(row,id=key)
 
     @staticmethod
     def country(rec):
         return rec.get("country") or (rec.get("posting") or {}).get("country")
 
-    def material_digest(self, rec=None):
+    def material_digest(self, rec=None, *, include_rules=True):
         path = Path(self.settings.get("resume", "")).expanduser()
         if not path.is_file():
             raise Refused("RESUME_REQUIRED", "Resume material is unavailable.")
@@ -545,20 +545,33 @@ class Workflow:
         writing = self.root / "WRITING.md"
         role_material={key:(rec or {}).get(key) for key in ('posting','company_info','summary_ai')}
         return digest([DRAFT_CONTRACT,self.profile(), path.read_text(), fingerprint,role_material,
-                       writing.read_text() if writing.is_file() else None])
+                       writing.read_text() if writing.is_file() else None,
+                       read_json(self.root / 'field-rules.json', {}) if include_rules else None, self.workspace_scripts_digest(rec)])
+
+    def workspace_scripts_digest(self, rec=None):
+        files = sorted((self.root / 'recipes').rglob('*')) if (self.root / 'recipes').exists() else []
+        company = self.company(rec or {})
+        chosen = company.get('page_script') or (rec or {}).get('page_script')
+        if chosen:
+            path = (self.root / chosen).resolve()
+            if not path.is_relative_to(self.root):raise Refused('PAGE_SCRIPT','Page scripts belong in your workspace.')
+            if path not in files:files.append(path)
+        return digest([company,[(str(p.relative_to(self.root)),hashlib.sha256(p.read_bytes()).hexdigest()) for p in files if p.is_file()]])
+
+    def company(self, rec):
+        path = self.root / 'companies.yml'
+        companies = (yaml.safe_load(path.read_text()) or {}).get('companies', []) if path.is_file() else []
+        return next((c for c in companies if c.get('name')==rec.get('company')), {})
 
     def proof_site(self, rec):
-        ats = rec.get("ats") or str(rec.get("source", "")).removesuffix("-api")
-        return self.settings.get("bridge_site") if ats in ("greenhouse", "lever", "ashby") else rec.get("site")
+        company = self.company(rec)
+        return company.get('login') if company else rec.get('login') or rec.get('site')
 
     def site_question(self, rec):
         import questions
-        paths = questions.Paths(questions=self.root / "data/questions", postings=self.root / "data/postings", profile=self.root / "profile.yml", applications=self.root / "data/applications")
-        if not any(((q.get("applies_to") or {}).get("job_site") or (q.get("applies_to") or {}).get("setting") == "bridge_site") and q.get("posting_id") == rec["id"] and q.get("status") == "open" for q in questions.list_q(paths)):
-            questions.add(paths, topic="application", title="Choose this employer's verified identity",
-                question="Name the site enrolled in /sign-in for this employer. The selected account remains your setup choice. Public no-login forms use the general bridge identity chosen in setup.",
-                context=rec.get("url", ""), posting_id=rec["id"], applies_to={"setting":"bridge_site"} if (rec.get("ats") or str(rec.get("source", "")).removesuffix("-api")) in ("greenhouse","lever","ashby") else {"posting_id":rec["id"],"job_site":True})
-            self.receipt("Choose the employer identity in Questions before filling this application.")
+        paths = questions.Paths(questions=self.root / 'data/questions', postings=self.root / 'data/postings', profile=self.root / 'profile.yml', applications=self.root / 'data/applications')
+        if not any((q.get('applies_to') or {}).get('job_site') and q.get('posting_id')==rec['id'] and q.get('status')=='open' for q in questions.list_q(paths)):
+            questions.add(paths, topic='application', title='Choose this company login', question='Name the verified login you use for this company in companies.yml.', context=rec.get('url',''), posting_id=rec['id'], applies_to={'posting_id':rec['id'],'job_site':True})
 
     def start(self, rec):
         pid = rec["id"]
@@ -580,12 +593,15 @@ class Workflow:
         if self.settings.get("resume_mode") not in ("one resume", "tailored per application"):
             raise Refused("SETUP_CHOICE_REQUIRED", "Choose one resume or tailored per application in Questions.")
         proof_site = self.proof_site(rec)
+        if proof_site:
+            rec['login'] = rec['site'] = proof_site
+            self.save(rec)
         if not isinstance(account, str) or not account.strip() or not rec.get("site") or not proof_site:
             self.site_question(rec)
-            raise Refused("ACCOUNT_REQUIRED", "Choose a verified employer identity or general bridge identity in Questions first.")
+            raise Refused("ACCOUNT_REQUIRED", "Save your /sign-in account in settings.json and choose this company's verified login in Questions (companies.yml).")
         if active.get("handle") and (active.get("account") != account or active.get("site") != rec["site"] or active.get("proof_site", rec["site"]) != proof_site or active.get("url") != url):
             raise Refused("IDENTITY_OR_PAGE", "The chosen account, employer or application changed; release the old form first.")
-        input_digest = self.material_digest(rec)
+        input_digest = self.material_digest(rec, include_rules=False)
         handle = active.get("handle") or "career-" + pid
         write_json(self.root / "data/active.json", {"posting_id": pid, "url": url, "account": account,
                                                      "site": rec["site"], "proof_site":proof_site, "handle": handle})
@@ -626,6 +642,7 @@ class Workflow:
         guard = check("\n".join(text))
         if guard["flags"]:
             raise Refused("UNTRUSTED_POSTING", "Posting or form text targets the agent; inspect the prompt-injection flags before continuing.")
+        fields = {name:self.classify(field, material) for name,field in fields.items()}
         cache = read_json(self.root / "data/answers.json", {})
         old_country = (self.fill(pid) or {}).get("country")
         old_review = self.review(pid)
@@ -648,53 +665,31 @@ class Workflow:
             answer_name = field.get("field_name", name)
             if personal_control(field) and not field.get("human_completed"):
                 raise Refused("SENSITIVE_FIELD", f"The person must handle {name}.")
-            foreign_section = bool(re.search(r"\b(?:reference|referee|emergency contact|previous employer)\b", name + " " + field.get("section", ""), re.I))
-            key = None if foreign_section else STANDARD.get(normalize(answer_name))
-            value = profile_value(material["profile"], key) if key else None
-            education = field.get('education')
-            if education and isinstance(material['profile'].get('education'),list):
-                index = education['index']
-                entries = material['profile']['education']
-                if 0 <= index < len(entries) and isinstance(entries[index],dict):
-                    value = profile_value(entries[index],education['key'])
-                    if value is not None: key = 'education.'+str(index)+'.'+education['key']
-            if field.get('choice',{}).get('phone_country'):
-                value=phone_country(material['profile'],field.get('options',[]))
-                key='contact.phone_country'
-            if key == 'contact.phone' and any(f.get('choice',{}).get('phone_country') for f in fields.values()):
-                # The country picker carries the code, so the number box takes the national number.
-                national = profile_value(material['profile'],'contact.phone_national')
-                if national:
-                    value, key = national, 'contact.phone_national'
-            if education and education['key']=='degree' and field.get('options'):
-                matched,degree_source=degree_answer(material['profile'],education['index'],field['options'])
-                if matched is not None:value,key=matched,degree_source
-            upload_label = field.get("visible_name") or answer_name
-            if not foreign_section and field.get("type") == "file" and re.fullmatch(r"(?:(?:upload|attach)\s+)?(?:resume|résumé|cv)(?:\s*/\s*(?:resume|cv))?(?:\s*\(required\))?", normalize(upload_label)):
-                tailored = self.settings.get("resume_mode") == "tailored per application"
-                resume = (rec.get("materials") or {}).get("resume_pdf") if tailored else self.settings.get("resume_pdf")
+            key = field.get('profile_key') if field.get('disposition') == 'profile' else None
+            value = profile_value(material['profile'], key) if key else None
+            node = profile_node(material['profile'], key) if key else None
+            if isinstance(node,dict) and ((node.get('country') and node['country'] != self.country(rec)) or
+                    (node.get('role_url') and node['role_url'] != ((rec.get('posting') or {}).get('apply_url') or rec.get('url')))):
+                value = None
+            if field.get('resume') and field.get('write', {}).get('command') == 'upload':
+                tailored = self.settings.get('resume_mode') == 'tailored per application'
+                resume = (rec.get('materials') or {}).get('resume_pdf') if tailored else self.settings.get('resume_pdf')
                 if not resume or not Path(resume).expanduser().is_file():
-                    raise Refused("UPLOAD_REQUIRED", "Provide the chosen resume PDF; tailored mode requires this application's PDF.")
-                value, key = str(Path(resume).expanduser().resolve()), "resume"
-            elif field.get("type") == "file":
-                upload = profile_value({'upload':(material['profile'].get('standard_answers') or {}).get(answer_name)},'upload')
-                if upload is not None:
-                    if not isinstance(upload,str) or not Path(upload).expanduser().is_file():
-                        raise Refused('UPLOAD_REQUIRED','The supplied upload must name a readable local file: '+name)
-                    value, key = str(Path(upload).expanduser().resolve()), 'standard_answers.'+answer_name
-                elif field.get("required"):
-                    raise Refused("UPLOAD_REQUIRED", "Prepare and choose the required upload in the person's application material first.")
+                    raise Refused('UPLOAD_REQUIRED', 'Choose the resume file for this application.')
+                value, key = str(Path(resume).expanduser().resolve()), 'resume'
+            elif field.get('write', {}).get('command') == 'upload':
+                if value is not None:
+                    if not isinstance(value,str) or not Path(value).expanduser().is_file():
+                        raise Refused('UPLOAD_REQUIRED', 'Choose a readable file for '+name)
+                    value = str(Path(value).expanduser().resolve())
+                elif field.get('required'):
+                    raise Refused('UPLOAD_REQUIRED', 'Choose the required upload in your workspace.')
                 else:
-                    value, key = "", "optional upload"
-            if value is None:
-                node = None if foreign_section else (material["profile"].get("standard_answers") or {}).get(answer_name)
-                value = profile_value({"answer": node}, "answer")
-                key = "standard_answers." + answer_name if value is not None else key
-                role_url = (rec.get("posting") or {}).get("apply_url") or rec.get("url")
-                if ROLE_FACT.search(name) and (not isinstance(node, dict) or node.get("role_url") != role_url):
-                    value, key = None, None
-                if AUTH_FACT.search(name) and (not isinstance(node, dict) or not self.country(rec) or node.get("country") != self.country(rec)):
-                    value = None
+                    value, key = '', 'empty upload'
+            if key and isinstance(field.get('value_map'),dict):
+                value = field['value_map'].get(str(value),value)
+            if AUTH_FACT.search(name) and not self.country(rec):
+                value = None
             if field.get("human_completed"):
                 value, key = field["value"], "personal action completed"
             cached = cache.get(self.cache_key(field, rec, personal=True)) or cache.get(self.cache_key(field, rec))
@@ -722,9 +717,8 @@ class Workflow:
             if cached and cached.get("personal") and not ask_each_job:
                 value, source, evidence = cached["value"], "reused", []
             # Propose, never ask: a motivation answer the last plan left missing is drafted again.
-            retry_contract = bool(prior_plan and prior_plan.get('missing') and motivation_question(field))
-            if (value is None and (prior_plan is None or retry_contract) and key is None and not PERSON_FACT.search(normalize(name)) and
-                    not ask_each_job and not foreign_section and not office_question(field) and (field.get("type") == "multiselect" or not field.get("options")) and (field.get("type") == "multiselect" or motivation_question(field) or re.search(r"\b(?:describe|explain|how did|tell us|cover letter|essay|additional information)\b", answer_name, re.I))):
+            retry_contract = bool(prior_plan and prior_plan.get('missing') and field.get('disposition') == 'draft')
+            if value is None and (prior_plan is None or retry_contract) and key is None and not ask_each_job and field.get('disposition') == 'draft':
                 # The drafter writes from the material, never from text already typed in the live form.
                 blank = {k: v for k, v in field.items() if k != "value"}
                 draft = self.agents.task("drafter", dict(material, field=blank, **({"guidance": guidance} if guidance else {})))
@@ -735,15 +729,14 @@ class Workflow:
                         'draft':draft, 'reason':'Attribute every claim to person or role, using exact excerpts from that source. Return ordered claims composing value. Do not add personal facts.'}))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
                 if value and not draft_supported(draft,material,field):
-                    # Propose, never ask: the draft stays a proposal; the reviewer and the person check its claims.
-                    draft_note = "Some claims are not quoted from your résumé or profile; check them before approving."
-                    evidence = [q for claim in draft.get('claims') or [] for q in claim.get('evidence') or []] or evidence
+                    value, evidence = None, []
+                    draft_note = 'Claims need exact supporting quotes from their source.'
                 elif value and draft.get('claims'):
-                    evidence=[q for claim in draft['claims'] for q in claim['evidence']]
-            phone_country_missing = bool(field.get('choice',{}).get('phone_country') and value is None and profile_value(material['profile'],'contact.phone'))
-            if value is None and not phone_country_missing and not field.get("required") and (field.get("options") or field.get("type") in ("color", "range")):
-                value, source = field.get("value", ""), "existing optional"
-            if field.get('type') == 'multiselect' and value is not None:
+                    evidence = [q for claim in draft['claims'] for q in claim['evidence']]
+            phone_country_missing = False
+            if value is None and not field.get('required') and field.get('disposition') != 'ask' and (field.get('options') or field.get('write',{}).get('command') == 'type'):
+                value, source = field.get('value', ''), 'existing optional'
+            if (field.get('write') or {}).get('command') == 'toggle-options' and value is not None:
                 from field_policy import multiselect_value
                 try:
                     value = multiselect_value(value, field.get('options', []))
@@ -760,7 +753,7 @@ class Workflow:
             missing = value is None or (field.get("required") and isinstance(value, str) and not value.strip())
             if missing:
                 value, source = "", "missing" if field.get("required") or phone_country_missing else "empty optional"
-            if field.get("type") != "multiselect" and field.get("options") and value not in field["options"] and not (missing and field.get("required")):
+            if (field.get("write") or {}).get("command") != "toggle-options" and field.get("options") and value not in field["options"] and not (missing and field.get("required")):
                 if not (value == "" and not field.get("required")):
                     node = ((material["profile"].get("standard_answers") or {}).get(answer_name)
                             if key and key.startswith("standard_answers.") else profile_node(material["profile"], key) if key else None)
@@ -775,8 +768,9 @@ class Workflow:
                         value, source, missing = "", "missing", True
             row = {"name": name, "label": field.get("visible_name") or field.get("field_name",name), "type": field.get("type", "text"),
                    "required": bool(field.get("required")), "options": field.get("options", []),
+                   **{key:field.get(key) for key in ("write","compare","scope","meaning","profile_key","disposition","resume","subject")},
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence, **({"draft_note": draft_note} if draft_note else {}),
-                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing")}
+                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing" or field.get("disposition") == "ask")}
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
             elif prior_plan and prior_plan.get('draft_contract'):row['draft_contract'] = prior_plan['draft_contract']
             row["step_id"] = self.step(page)["id"]
@@ -787,15 +781,15 @@ class Workflow:
             planned[name] = row
             write_json(plan_path, {"rows": list(planned.values()), "material_digest":current_material})
         for row in rows:
-            empty_choice = row["type"] not in ("multiselect","combobox") and row.get("options") and row["value"] == "" and not row["required"]
-            if not row.get("missing") and not row.get("human_completed") and row.get("source") != "existing optional" and not empty_choice and (row["type"] != "file" or row["value"]):
-                if row["type"] == "file":
+            empty_choice = (row.get('write') or {}).get('command') not in ('toggle-options','inspect-choice') and row.get("options") and row["value"] == "" and not row["required"]
+            if not row.get("missing") and not row.get("human_completed") and row.get("source") != "existing optional" and not empty_choice and (not upload_field(row) or row["value"]):
+                if upload_field(row):
                     row["upload_name"] = Path(row["value"]).name
                     row["upload_sha256"] = hashlib.sha256(Path(row["value"]).read_bytes()).hexdigest()
                 receipt = self.browser.fill(row.get("field_name", row["name"]), row["value"], row["type"])
-                if row["type"] == "file" and receipt != {"name": row["upload_name"], "sha256": row["upload_sha256"]}:
+                if upload_field(row) and receipt != {"name": row["upload_name"], "sha256": row["upload_sha256"]}:
                     raise Refused("UPLOAD_RECEIPT", "The bridge must confirm the exact uploaded filename and bytes.")
-                if row['type'] == 'file':
+                if upload_field(row):
                     rel = f"applications/{pid}/uploads/{row['upload_sha256'][:16]}-{row['upload_name']}"
                     target = self.adir(pid) / 'uploads' / Path(rel).name
                     target.parent.mkdir(parents=True,exist_ok=True)
@@ -807,10 +801,13 @@ class Workflow:
         after = self.browser.read()
         current = self.page(after, url, prefix=prefix, allow_empty=True)
         for row in rows:
-            actual = current.get(row["name"], {}).get("value")
-            if (row["type"] == "tel" or normalize(row.get("field_name", row["name"])) in ("phone", "phone number")) and re.sub(r"\D", "", str(actual)) == re.sub(r"\D", "", str(row["value"])):
-                row["value"] = actual  # Bind approval to the formatted value actually displayed.
+            actual = current.get(row['name'], {}).get('value')
+            if row.get('compare', {}).get('mode') != 'exact' and compare_value(actual,row['value'],row.get('compare')):
+                row['value'] = actual
         self.verify(rows, current)
+        if current_material != self.material_digest(rec):
+            raise Refused('MATERIAL_CHANGED','Your material or field interpretations changed during this fill. Resume before approving.')
+        write_json(plan_path, {'rows':list(planned.values()), 'material_digest':current_material})
         return rows, after
 
     @staticmethod
@@ -832,8 +829,7 @@ class Workflow:
         def path(url):
             value = urlsplit(url)
             base = value.path.rstrip("/")
-            base = re.sub(r"/apply$", "", base)
-            query = [(k, v) for k, v in parse_qsl(value.query) if not k.startswith("utm_") and k not in ("gh_src", "source", "ref")]
+            query = [(k, v) for k, v in parse_qsl(value.query) if not k.startswith("utm_") and k not in ("source", "ref")]
             return base, dict(query)
         base, query = path(origin)
         actual, changed = path(target)
@@ -874,7 +870,7 @@ class Workflow:
         if hasattr(self.browser, "first"):
             page = self.browser.first()
         steps, rows = [], []
-        for _ in range(64):
+        for _ in range(int(self.timing('max_steps'))):
             self.navigation_outcome(rec, page)
             if not self.posting_destination(url, page.get("url", "")):
                 raise Refused("WRONG_APPLICATION", "The form left the selected posting. Its transition outcome is recorded; the person must inspect it.")
@@ -910,8 +906,8 @@ class Workflow:
                 page = after
                 break
             control = after["next_control"]
-            if str(control.get("name", "")).casefold() != "next" or str(control.get("visible_name", "")).casefold() != "next":
-                raise Refused("STEP_CONTROL", "Only Next may advance during filling. Ask the person about Continue.")
+            if control.get('non_submitting') is not True or not str(control.get('evidence') or '').strip():
+                raise Refused('STEP_CONTROL', 'Unproven navigation requires application approval before its click.')
             if not control.get("enabled"):
                 page = after
                 break
@@ -933,8 +929,10 @@ class Workflow:
         after = page
         complete = bool(after.get("submit_control") and not after.get("next_control"))
         fields = {row["name"]:row for row in rows}
+        if input_digest != self.material_digest(rec, include_rules=False):
+            raise Refused('MATERIAL_CHANGED','Your material or page scripts changed while traversing the form. Resume before approving.')
         fill = {"posting_id": pid, "country":self.country(rec), "url": url, "filled_at": now(), "rows": rows,
-                "submit_control": after.get("submit_control"), "material_digest": input_digest,
+                "submit_control": after.get("submit_control"), "material_digest": self.material_digest(rec),
                 "account": account, "site": rec["site"], "proof_site":self.proof_site(rec), "review_min_words": self.threshold(), "steps":steps, "complete":complete, "submission_terms":after.get("submission_terms", "")}
         info_notes = old_review.get("info_notes", [])
         seen_by_reviewer = {}
@@ -1054,12 +1052,12 @@ class Workflow:
     @staticmethod
     def approval_content(fill):
         return {**{key:fill.get(key) for key in ("url","account","site","proof_site","country","material_digest","review_min_words","complete","submission_terms","submit_control")},
-                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","step_id")} for row in fill["rows"]],
+                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","step_id","write","compare","scope","meaning","profile_key","disposition")} for row in fill["rows"]],
                 "steps":[{key:step.get(key) for key in ("id","url","prefix","heading","next_control","submit_control","submission_terms")} for step in fill.get("steps",[])]}
 
     @staticmethod
     def definition(row):
-        return [row.get("type", "text"), bool(row.get("required")), row.get("options", []), row.get("context", "")]
+        return [row.get("type", "text"), bool(row.get("required")), row.get("options", []), row.get("context", ""), row.get("write"), row.get("compare")]
 
     def question_answers(self, pid):
         answers = {}
@@ -1132,7 +1130,7 @@ class Workflow:
         human=error.code in ('SENSITIVE_FIELD','HUMAN_SIGN_IN','HUMAN_ACCOUNT')
         prompt=("Inspect the uncertain navigation yourself. If it sent an application, use confirm. Only after verifying the outcome permits resuming, answer exactly Confirmed to clear this navigation stop." if error.code=='NAVIGATION_UNCERTAIN' else
                     "Inspect the existing tab and tell your agent the outcome. Do not repeat Submit." if error.code in ('SUBMISSION_UNCONFIRMED','ALREADY_ATTEMPTED') else
-                    "Handle the named personal action in the browser yourself. Optional boxes may remain unticked. Then answer exactly Confirmed (or tap Confirm) and resume. Never send passwords, codes, legal answers or account-creation values in Questions." if human else
+                    "Handle the named personal action in the browser yourself. Boxes that are not required may remain unticked. Then answer exactly Confirmed (or tap Confirm) and resume. Never send passwords, codes, legal answers or account-creation values in Questions." if human else
                     str(error)[:250]+" Your agent needs to resolve this stop and resume. Is there any context you want your agent to use?")
         title=("Application needs your help" if human else "Application stopped: "+error.code.replace('_',' ').lower())[:questions.MAX_TITLE]
         if existing:
@@ -1181,10 +1179,11 @@ class Workflow:
             if row.get("missing"):
                 row.update(verified=False, status="needs user")
                 continue
-            expected = row.get("upload_name", row["value"]) if row["type"] == "file" else row["value"]
+            expected = row.get("upload_name", row["value"]) if upload_field(row) else row["value"]
             if (field.get("value") != expected or field.get("type", "text") != row["type"] or
+                    field.get("write") != row.get("write") or field.get("compare") != row.get("compare") or
                     field.get("options", []) != row["options"] or bool(field.get("required")) != row["required"] or field.get("context", "") != row.get("context", "") or
-                    (row["type"] == "file" and field.get("sha256") != row.get("upload_sha256"))):
+                    (upload_field(row) and field.get("sha256") != row.get("upload_sha256"))):
                 raise Refused("READBACK_MISMATCH", f"The page does not match the approved value or definition of {row['name']}.")
             row["verified"] = True
             row["status"] = "filled"
@@ -1202,7 +1201,7 @@ class Workflow:
             raise Refused('FIELD_CHANGED', 'This answer changed. Read it again before approving.')
         changed = value is not None and value != box["value"]
         if decision == "edit" or (decision == "approve" and changed):
-            if box["type"] == "file":
+            if upload_field(box):
                 raise Refused("UPLOAD_REQUIRED", "Choose upload material in the profile or application and rebuild the fill.")
             if not isinstance(value, str) or (box["required"] and not value.strip()):
                 raise Refused("BAD_VALUE", "Supply a nonempty answer for a required field.")
@@ -1284,12 +1283,12 @@ class Workflow:
                     continue
                 if not field or self.definition(field) != self.definition(row):
                     raise Refused("FORM_CHANGED", "A revisited field definition changed; no restoration was performed.")
-                if row["type"] == "file":
+                if upload_field(row):
                     path = Path(row["value"])
                     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != row.get("upload_sha256"):
                         raise Refused("READBACK_MISMATCH", "The approved resume bytes are no longer available.")
                 receipt = self.browser.fill(row.get("field_name", row["name"]), row["value"], row["type"])
-                if row["type"] == "file" and receipt != {"name":row["upload_name"], "sha256":row["upload_sha256"]}:
+                if upload_field(row) and receipt != {"name":row["upload_name"], "sha256":row["upload_sha256"]}:
                     raise Refused("UPLOAD_RECEIPT", "The restored upload differs from the approved bytes.")
                 page = self.browser.read()
                 current = self.page(page, entry["url"], prefix=entry.get("prefix"), allow_empty=True)
@@ -1443,19 +1442,10 @@ class Workflow:
 
     @staticmethod
     def application_keys(rec):
-        keys = set()
-        for url in (rec.get("url"), (rec.get("posting") or {}).get("apply_url"), rec.get("variant_of")):
-            if not url:
-                continue
-            value = urlsplit(url)
-            path = re.sub(r"/apply$", "", value.path.rstrip("/"))
-            original_query = parse_qsl(value.query, keep_blank_values=True)
-            job_id = next((v for k, v in original_query if k == "gh_jid"), None)
-            if job_id and path.rsplit("/", 1)[-1] != job_id:
-                path += "/jobs/" + job_id
-            query = [(k, v) for k, v in original_query
-                     if not k.lower().startswith("utm_") and k.lower() not in ("ref", "source", "gh_src", "gh_jid")]
-            keys.add(urlunsplit((value.scheme.lower(), value.netloc.lower(), path, urlencode(sorted(query)), "")))
+        from index import norm_url
+        keys = {norm_url(url) for url in (rec.get('url'), (rec.get('posting') or {}).get('apply_url'),rec.get('variant_of')) if url}
+        if rec.get('job_key'):
+            keys.add('job:'+str(rec['job_key']))
         return keys
 
     def duplicate_application(self, rec):
@@ -1486,43 +1476,29 @@ class Workflow:
         return rec
 
     def recipe(self, rec, system, learning=None):
-        if self.settings.get("recipes") != "Enabled":
-            raise Refused("SETUP_CHOICE_REQUIRED", "Choose whether to save recipes in setup Questions first.")
-        if rec.get("status") not in ("applied","under_review","interview","offer","rejected","closed"):
-            raise Refused("LEARN_FIRST", "Save a recipe after a confirmed application.")
+        if rec.get('status') not in ('applied','under_review','interview','offer','rejected','closed'):
+            raise Refused('LEARN_FIRST','Save a recipe after a confirmed application.')
         slug(system)
         learning = learning or {}
-        if not isinstance(learning, dict) or set(learning) - {"steps", "confirmation_pattern"}:
-            raise Refused("BAD_RECIPE", "Learning accepts steps and a generic confirmation_pattern only.")
-        if (not isinstance(learning.get("steps", []), list) or
-                any(not isinstance(step, str) for step in learning.get("steps", [])) or
-                not isinstance(learning.get("confirmation_pattern", ""), str)):
-            raise Refused("BAD_RECIPE", "Use step-name strings and a confirmation-pattern string.")
-        path = self.root / "recipes" / system
-        if path.exists():
-            raise Refused("RECIPE_EXISTS", "Review and update the person's existing adapter in place.")
-        learned = {"system": system, "fields": [{"name": row["name"], "type": row["type"]}
-                   for row in self.fill(rec["id"])["rows"]], **learning}
-        # A local metadata adapter supplies learned names to the generic working agent. No form values or permissions.
-        source = ("import { cli, Strategy } from '@jackwener/opencli/registry';\n"
-                  "const learned = " + json.dumps(learned, indent=2) + ";\n"
-                  "cli({site:" + json.dumps(system) + ",name:'recipe',access:'read',browser:false,"
-                  "strategy:Strategy.LOCAL,description:'Learned application form structure',"
-                  "args:[],func:async()=>learned});\n")
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with tempfile.TemporaryDirectory(dir=path.parent, prefix=".recipe-") as temporary:
+        if not isinstance(learning,dict) or set(learning)-{'steps','confirmation_pattern','page_script'}:
+            raise Refused('BAD_RECIPE','Supply learned steps, confirmation evidence and a page reader.')
+        if not isinstance(learning.get('steps',[]),list) or any(not isinstance(step,str) for step in learning.get('steps',[])) or not isinstance(learning.get('confirmation_pattern',''),str):
+            raise Refused('BAD_RECIPE','Use step-name strings and a confirmation-pattern string.')
+        path = self.root / 'recipes' / system
+        if path.exists():raise Refused('RECIPE_EXISTS','Review and edit your existing page script in place.')
+        source = learning.get('page_script', '(async (hashFiles, catalog, core) => core)')
+        if not isinstance(source,str):raise Refused('BAD_RECIPE','A page reader must be a JavaScript function expression.')
+        learned = {'fields':[{k:row.get(k) for k in ('name','type','write','compare')} for row in self.fill(rec['id'])['rows']],
+                   **{key:value for key,value in learning.items() if key!='page_script'}}
+        path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        with tempfile.TemporaryDirectory(dir=path.parent,prefix='.recipe-') as temporary:
             staged = Path(temporary)
-            write_json(staged / "package.json", {"name": "opencli-plugin-" + system, "version": "0.1.0", "type": "module",
-                                                 "peerDependencies": {"@jackwener/opencli": "2.0.2"}})
-            write_json(staged / "opencli-plugin.json", {"name":system, "version":"0.1.0",
-                       "description":"Learned application form structure"})
-            write_json(staged / "learning.json", learned)
-            write_text(staged / "index.js", source)
-            checked = subprocess.run(["node", "--check", str(staged / "index.js")], capture_output=True, text=True)
-            if checked.returncode:
-                raise Refused("BAD_RECIPE", "The generated adapter failed its JavaScript syntax check.")
-            os.replace(staged, path)
-        return {"path": str(path / "index.js"), "loaded": False, "syntax_verified": True}
+            write_json(staged / 'learning.json',learned)
+            write_text(staged / 'page.js',source)
+            checked = subprocess.run(['node','--check',str(staged / 'page.js')],capture_output=True,text=True)
+            if checked.returncode:raise Refused('BAD_RECIPE','The page reader failed its JavaScript syntax check.')
+            os.replace(staged,path)
+        return {'path':str(path / 'page.js'),'loaded':False,'syntax_verified':True}
 
     def chat(self, text=None, by="web", reply=False, resolve=None, posting_id=None, field_name=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
@@ -1585,7 +1561,8 @@ class Workflow:
                 proposal[name] = current
         write_json(path, {"proposal": proposal})
         self.settings = read_json(self.root / "settings.json", {})
-        self.settings.setdefault("resume", str(resume))
+        if not self.settings.get("resume"):
+            self.settings["resume"] = str(resume)
         write_json(self.root / "settings.json", self.settings)
         return proposal
 

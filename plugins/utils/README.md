@@ -9,4 +9,11 @@ Everyday utilities: AirDrop and window capture.
 /plugin install utils@devdroid
 ```
 
+In Codex:
+
+```bash
+codex plugin marketplace add inbarajaldrin/devdroid
+codex plugin add utils@devdroid
+```
+
 See the [main README](../../README.md) for what each skill does.
