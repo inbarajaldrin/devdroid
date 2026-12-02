@@ -1,4 +1,4 @@
-"""Review 3 regressions on owned loopback pages, using the installed stock parser."""
+"""Owned loopback forms exercised through the stock browser parser."""
 import copy
 import hashlib
 import json
@@ -17,7 +17,7 @@ def form(body, extra=''):
     return '<h1>Fixture role</h1><form id="application">'+body+'<button id="submit" type="submit">Submit application</button></form>'+extra
 
 
-def test_r5_h1_tall_document_keeps_fields_above_and_below_viewport(reader):
+def test_tall_document_keeps_fields_above_and_below_viewport(reader):
     html=form('<style>.field{height:180px}</style>'+''.join(f'<div class="field"><label for="f{i}">Field {i}</label><input id="f{i}" name="f{i}"></div>' for i in range(20)))
     page=reader(html)
     assert reader.command('eval','document.documentElement.scrollHeight > innerHeight*3')
@@ -27,7 +27,7 @@ def test_r5_h1_tall_document_keeps_fields_above_and_below_viewport(reader):
     assert [f['name'] for f in after['fields']]==[f['name'] for f in page['fields']]
 
 @pytest.mark.parametrize('button',['<button aria-label="Next">Submit application</button>','<button name="Next">Send it</button>'])
-def test_r5_h2_hidden_names_never_make_submit_safe_navigation(reader,button):
+def test_hidden_names_never_make_submit_safe_navigation(reader,button):
     page=reader('<h1>Fixture role</h1><form>'+EMAIL+button+'</form>')
     assert page['next_control'] is None
 
@@ -39,7 +39,7 @@ def test_r5_h2_hidden_names_never_make_submit_safe_navigation(reader,button):
  '<div>Cover letter</div><div contenteditable style="height:80px;border:1px solid"></div>',
  '<x-question></x-question><script>customElements.define("x-question",class extends HTMLElement{connectedCallback(){this.attachShadow({mode:"open"}).innerHTML="<label>Salary<input required></label>"}})</script>',
  '<details><summary>Additional questions</summary><label>Willing to relocate?<input required></label></details>'])
-def test_r5_h3_unread_native_and_custom_questions_refuse(reader,widget):
+def test_unread_native_and_custom_questions_refuse(reader,widget):
     page=reader(form(EMAIL+widget))
     assert page['unreadable']
     with pytest.raises(Refused):integrations.OpenCLIBrowser._safe(page)
@@ -66,7 +66,7 @@ def approve_all(system,pid):
     system.dispatch('approve-submit',pid,by='web',fill_digest=system.review(pid)['fill_digest'])
 
 
-def test_r5_h4_preceding_heading_preserves_other_person_and_employer_meaning(reader,system,tmp_path,monkeypatch):
+def test_preceding_heading_preserves_other_person_and_employer_meaning(reader,system,tmp_path,monkeypatch):
     import yaml
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile.update(name={'full_name':'Synthetic Applicant'},location={'city':'Synthetic City'});profile['contact']['phone']='5550100123'
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
@@ -77,13 +77,13 @@ def test_r5_h4_preceding_heading_preserves_other_person_and_employer_meaning(rea
     assert any('Emergency contact' in b['name'] and b['missing'] for b in boxes)
 
 
-def test_r5_h5_certification_context_reaches_wrapped_name_field(reader):
+def test_certification_context_reaches_wrapped_name_field(reader):
     from workflow import personal_control
     page=reader(form(EMAIL+'<h3>Certification</h3><p>I certify that the information above is true.</p><div class="field"><label for="full">Full name</label><input id="full" required></div>'),extension=NATIVE)
     assert personal_control(next(f for f in page['fields'] if f['selector']=='#full'))
 
 @pytest.mark.parametrize('case',['notice','banner','storage','hash'])
-def test_r5_h6_refusals_are_checked_before_intent(reader,system,tmp_path,monkeypatch,case):
+def test_refusals_are_checked_before_intent(reader,system,tmp_path,monkeypatch,case):
     extra={'notice':'<div role="alert">Applications close on Friday.</div>',
            'banner':'<div style="position:fixed;inset:auto 0 0;height:300px;background:#ddd">Cookies <button>Accept all cookies</button></div>',
            'storage':'<script>Object.defineProperty(window,"sessionStorage",{get(){throw new DOMException("Denied")}})</script>',
@@ -103,14 +103,14 @@ def test_r5_h6_refusals_are_checked_before_intent(reader,system,tmp_path,monkeyp
         assert not (system.adir(pid)/'submit-intent.json').exists()
 
 @pytest.mark.parametrize('source,height',[('/fixture-captcha/api2/anchor?size=normal',78),('/cdn-cgi/challenge-platform/fixture-challenge',65),('/fixture-check/widget?size=normal',50)])
-def test_r5_m7_small_visible_captcha_frames_stop(reader,source,height):
+def test_small_visible_captcha_frames_stop(reader,source,height):
     page=reader(form(EMAIL+f'<iframe title="Human verification" src="{source}" width="304" height="{height}"></iframe>'))
     assert page['challenge']
 
 @pytest.mark.parametrize('control,expected',[
  ('<input type="submit" name="submit" value="Save and continue">','Save and continue'),
  ('<input type="submit" name="commit" value="Submit Application">','Submit Application')])
-def test_r5_m8_visible_submit_value_owns_control_meaning(reader,control,expected):
+def test_visible_submit_value_owns_control_meaning(reader,control,expected):
     page=reader('<h1>Fixture</h1><form>'+EMAIL+control+'</form>')
     assert (page['submit_control'] or {}).get('name')==expected
     assert not page['unreadable']
@@ -118,17 +118,17 @@ def test_r5_m8_visible_submit_value_owns_control_meaning(reader,control,expected
 @pytest.mark.parametrize('agreement',[
  '<p>By applying, you consent to data processing and binding arbitration.</p>',
  '<div>By submitting this application, you agree to our arbitration policy.</div>'])
-def test_r5_m9_agreement_variants_inside_or_beside_form_are_in_approval(reader,agreement):
+def test_agreement_variants_inside_or_beside_form_are_in_approval(reader,agreement):
     page=reader(form(EMAIL,agreement))
     assert 'arbitration' in page['submission_terms']
 
 @pytest.mark.parametrize('heading',['Sign up','Register to apply','Sign up / Register to apply'])
-def test_r5_m10_email_only_account_heading_is_a_stop(reader,heading):
+def test_email_only_account_heading_is_a_stop(reader,heading):
     page=reader(f'<h1>{heading}</h1><form>'+EMAIL+'<button>Next</button></form>')
     assert page['account_creation']
 
 @pytest.mark.parametrize('style',['display:none','opacity:0;position:absolute;width:1px;height:1px','visibility:hidden'])
-def test_r5_hidden_native_resume_upload_is_supported_with_verified_bytes(reader,system,tmp_path,monkeypatch,style):
+def test_hidden_native_resume_upload_is_supported_with_verified_bytes(reader,system,tmp_path,monkeypatch,style):
     html=form(EMAIL+f'<label for="cv">Resume</label><input id="cv" name="resume" type="file" style="{style}" required>').replace('<form id="application">','<form id="application" method="post" enctype="multipart/form-data" action="/confirmation">')
     pid=attach(system,reader,tmp_path,monkeypatch,html)
     system.dispatch('fill',pid)
@@ -139,7 +139,7 @@ def test_r5_hidden_native_resume_upload_is_supported_with_verified_bytes(reader,
     assert len(reader.posts)==before+1 and Path(system.settings['resume_pdf']).read_bytes() in reader.posts[-1][1]
 
 
-def test_r5_leading_dash_is_a_value_through_the_stock_parser(reader,system,tmp_path,monkeypatch):
+def test_leading_dash_is_a_value_through_the_stock_parser(reader,system,tmp_path,monkeypatch):
     import yaml
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['standard_answers']['Summary']='- Led a synthetic robotics project'
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
@@ -148,7 +148,7 @@ def test_r5_leading_dash_is_a_value_through_the_stock_parser(reader,system,tmp_p
     assert reader.command('eval','summary.value')=='- Led a synthetic robotics project'
 
 
-def test_r5_h1_real_pre_review_shrink_preserves_observed_fields(reader,system,tmp_path,monkeypatch):
+def test_real_pre_review_shrink_preserves_observed_fields(reader,system,tmp_path,monkeypatch):
     import yaml
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['standard_answers']['Field zero']='synthetic'
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
@@ -159,7 +159,7 @@ def test_r5_h1_real_pre_review_shrink_preserves_observed_fields(reader,system,tm
     assert not system.record(pid).get('submission',{}).get('attempted_at')
 
 
-def test_r5_h1_three_screen_form_first_pass_and_submit_cover_every_field(reader,system,tmp_path,monkeypatch):
+def test_three_screen_form_first_pass_and_submit_cover_every_field(reader,system,tmp_path,monkeypatch):
     import questions,yaml
     profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['standard_answers'].update({f'Field {i}':f'v{i}' for i in range(18)})
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
@@ -181,7 +181,7 @@ def test_r5_h1_three_screen_form_first_pass_and_submit_cover_every_field(reader,
     assert b'salary=90000' in body and all(f'f{i}=v{i}'.encode() in body for i in range(18))
 
 
-def test_r5_h6_post_intent_replay_refusal_remains_honestly_uncertain(reader,system,tmp_path,monkeypatch):
+def test_post_intent_replay_refusal_remains_honestly_uncertain(reader,system,tmp_path,monkeypatch):
     html=form(EMAIL).replace('<form id="application">','<form id="application" method="post" action="/confirmation">')
     pid=attach(system,reader,tmp_path,monkeypatch,html);system.dispatch('fill',pid);approve_all(system,pid)
     original=system.browser.runner
@@ -200,7 +200,7 @@ def test_r5_h6_post_intent_replay_refusal_remains_honestly_uncertain(reader,syst
     assert system.dispatch('confirm',pid)['status']=='applied' and len(reader.posts)==before+1
 
 
-def test_r5_optional_checkbox_may_stay_unticked_after_person_confirmation(reader,system,tmp_path,monkeypatch):
+def test_optional_checkbox_may_stay_unticked_after_person_confirmation(reader,system,tmp_path,monkeypatch):
     import questions
     pid=attach(system,reader,tmp_path,monkeypatch,form(EMAIL+'<label for="alerts">Send me job alerts</label><input id="alerts" type="checkbox">'))
     with pytest.raises(Refused):system.dispatch('fill',pid)
@@ -213,22 +213,22 @@ def test_r5_optional_checkbox_may_stay_unticked_after_person_confirmation(reader
     assert next(b for b in system.review(pid)['boxes'] if b['type']=='checkbox')['value']=='No'
 
 
-def test_r5_csp_native_submit_and_approval_guard_still_work(reader,system,tmp_path,monkeypatch):
+def test_csp_native_submit_and_approval_guard_still_work(reader,system,tmp_path,monkeypatch):
     html='<meta http-equiv="Content-Security-Policy" content="script-src &apos;none&apos;; require-trusted-types-for &apos;script&apos;">'+form(EMAIL).replace('<form id="application">','<form id="application" method="post" action="/confirmation">')
     pid=attach(system,reader,tmp_path,monkeypatch,html);system.dispatch('fill',pid);approve_all(system,pid)
     assert system.dispatch('submit',pid)['status']=='applied'
 
 @pytest.mark.parametrize('heading',['Thanks for applying!','Your application was successfully submitted.'])
-def test_r5_success_heading_variants_are_recognized(reader,heading):
+def test_success_heading_variants_are_recognized(reader,heading):
     assert reader(f'<h1>{heading}</h1>',extension=NATIVE)['confirmation']==heading
 
 
-def test_r5_uppercase_next_and_invisible_badge_and_footer_signup(reader):
+def test_uppercase_next_and_invisible_badge_and_footer_signup(reader):
     page=reader('<h1>Fixture role</h1><form>'+EMAIL+'<button style="text-transform:uppercase">Next</button></form><iframe hidden src="/fixture-captcha/api2/anchor?size=invisible" width="304" height="78"></iframe><footer><h2>Sign up for our newsletter</h2></footer>')
     assert page['next_control'] is None and page['submit_control']['name']=='NEXT' and not page['challenge'] and not page['account_creation']
 
 @pytest.mark.parametrize('confirmed',[True,False])
-def test_r5_next_submitting_outside_posting_is_never_replayed_after_release(reader,system,tmp_path,monkeypatch,confirmed):
+def test_next_submitting_outside_posting_is_never_replayed_after_release(reader,system,tmp_path,monkeypatch,confirmed):
     reader.pages['/done']='<h1>Application submitted.</h1>' if confirmed else '<h1>Receipt pending</h1>'
     html='''<h1>Fixture role</h1><h2 id="heading">Contact</h2><form id="application"><div id="one">'''+EMAIL+'''</div>
     <div id="two" hidden><label for="start">Start date</label><input id="start" name="start"></div><button id="b" type="button">Next</button><button id="back" type="button" hidden>Back</button></form>
@@ -251,7 +251,7 @@ def test_r5_next_submitting_outside_posting_is_never_replayed_after_release(read
     assert len(reader.posts)==before+1
 
 
-def test_r5_small_embedded_question_cannot_disappear(reader):
+def test_small_embedded_question_cannot_disappear(reader):
     page=reader(form(EMAIL+'<iframe title="Additional questions" src="/embedded" height="80"></iframe>'))
     assert page['unreadable']
 
@@ -259,7 +259,7 @@ def test_r5_small_embedded_question_cannot_disappear(reader):
  ('Resume/CV','display:none'),
  ('Upload resume','position:absolute;opacity:0;width:1px;height:1px'),
  ('Attach resume (required)','visibility:hidden')])
-def test_r5_resume_section_native_uploads_have_real_received_bytes(reader,system,tmp_path,monkeypatch,label,style):
+def test_resume_section_native_uploads_have_real_received_bytes(reader,system,tmp_path,monkeypatch,label,style):
     html=form(EMAIL+f'<h2>Resume</h2><div class="upload-control"><label for="file">{label}</label><input id="file" name="resume" type="file" required accept=".pdf" style="{style}"><button type="button" onclick="file.click()">Attach file</button></div>').replace('<form id="application">','<form id="application" method="post" enctype="multipart/form-data" action="/confirmation">')
     pid=attach(system,reader,tmp_path,monkeypatch,html)
     system.dispatch('fill',pid);approve_all(system,pid)

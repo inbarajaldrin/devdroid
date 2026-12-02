@@ -418,7 +418,7 @@ def test_later_blocked_steps_get_their_one_review_before_person(system):
 from integrations import run as production_run
 
 @pytest.mark.parametrize('payload',[{'ok':False,'error':{'code':'TAB_NOT_FOUND','message':'Tab could not be validated in this session'}}, {'ok':False,'error':'private diagnostic'}, None])
-def test_low_production_subprocess_error_parser_with_fake_process(monkeypatch,payload):
+def test_production_subprocess_error_parser_with_fake_process(monkeypatch,payload):
     from subprocess import CompletedProcess
     monkeypatch.setattr(integrations.subprocess,'run',lambda *a,**k:CompletedProcess(a[0],1,stdout=json.dumps(payload),stderr='synthetic private diagnostic'))
     with pytest.raises(Refused) as caught:production_run(['/fixture/opencli','browser'],structured_errors=True)
@@ -468,7 +468,7 @@ def test_back_cleared_upload_is_reattached_with_only_approved_bytes(system):
     assert sum(role=='reviewer' for role,_ in system.agents.tasks)==1
 
 
-def test_low_removed_box_stays_visible_pending_until_person_acknowledges(system):
+def test_removed_box_stays_visible_pending_until_person_acknowledges(system):
     picked(system);approve(system)
     system.browser.pages[2]['fields']=[f for f in system.browser.pages[2]['fields'] if f['name']!='Start date']
     with pytest.raises(Refused):system.dispatch('submit','job-one')
