@@ -147,6 +147,12 @@ explicit read-only input; tests patch disposable copies. See
 
 Details moved out of the plugin READMEs, for people changing these plugins.
 
+## docs
+
+Live-fetch checks and agent verification instructions are in the
+[Apple docs test guide](../plugins/docs/skills/apple-docs/tests/README.md) and
+[Windows docs test guide](../plugins/docs/skills/windows-docs/tests/README.md).
+
 ## text
 
 Requires Node 22+ and Python 3.10+. The runtime source and its dependency lock are in

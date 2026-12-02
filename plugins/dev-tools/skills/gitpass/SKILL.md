@@ -11,6 +11,6 @@ Review for three things, in order. By default look only at the diff between the 
 
 3. Audience. Each place has its own reader. Code, comments, docs and test data serve the project's users: they carry no internal identifiers (job or ticket ids, hostnames, private addresses, reviewer or session labels, other projects' names), and test data uses neutral names and documentation-reserved addresses. The working branch's history may keep the internal record. A release branch gets one curated commit per release, its message written for users. Never rewrite a branch whose commits other records cite; curate on the release branch instead.
 
-Release media: an image or video in a README renders inline only from a GitHub `user-attachments` URL, never from a committed file. `scripts/upload_readme_media.py OWNER/REPO <file>` uploads one the way `gh --attach` does and prints that URL; it is idempotent (a receipt beside the file), since an upload cannot be undone.
+Release media: choose a media location supported by the README's renderer. If it requires a GitHub attachment, `scripts/upload_readme_media.py OWNER/REPO <file>` uploads one and prints its URL; a receipt beside the file makes reruns idempotent.
 
 Report findings one at a time, each with its fix; apply on confirmation.

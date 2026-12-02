@@ -5,7 +5,7 @@ description: Build a skill that teaches agents to fetch a documentation site, AP
 
 Documentation goes stale in a model's memory and in any copy you make of it. A docs skill caches nothing: it teaches the agent the fastest correct way to fetch the current page, and where to start looking.
 
-Build only for what is not already covered. Check for an installed skill on the source, and for a live-docs service the agent already has, such as Context7 for popular libraries. Then confirm with the user before probing: the site, how much of it the skill covers, whether it follows the latest version or pins one, and where the new skill will live.
+Build only for what is not already covered. Check for an installed skill on the source, and for a live-docs service the agent already has, such as Context7 for popular libraries. Use the source and scope the user supplied; ask only for missing information needed for the next step, and continue discovery where it does not depend on the answer.
 
 Measure how the site serves its pages before writing anything, because a skill written for the wrong shape fails silently. Run `scripts/probe.sh <page-url>` on a few representative pages. Prefer, in order: an `llms.txt` index (a ready-made catalog), a markdown version of each page, a JSON feed the page loads (some documentation renderers keep it at a separate path, such as DocC's `/tutorials/data/<path>.json`; the page's scripts or a browser's network panel show it when the probe cannot guess the path), plain HTML, and last, JSON embedded in the HTML, which breaks whenever the site's framework updates. A 403 can mean "not at this path" rather than "forbidden", and a tiny markdown file behind a large page is a stub pointing elsewhere.
 
