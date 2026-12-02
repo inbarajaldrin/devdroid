@@ -8,7 +8,10 @@ from contextlib import redirect_stdout
 import pytest
 from test_ask import ask
 from test_context_history import SID
-import inspection_processes
+import ctypes
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 
 @pytest.mark.parametrize('stage',['native_roster','session_continuation','moved_away'])
@@ -99,10 +102,42 @@ def test_inspection_budget_includes_final_receipt_writes(tmp_path,monkeypatch):
 
 def test_embedded_inspection_does_not_take_ownership_of_unrelated_threads(monkeypatch):
     monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
-    monkeypatch.setattr(inspection_processes.threading,'active_count',lambda:2)
+    monkeypatch.setattr(ask.threading,'active_count',lambda:2)
     monkeypatch.setattr(ask,'_main',lambda:pytest.fail('must not intercept unrelated subprocesses'))
     original=ask.subprocess.Popen
     out=io.StringIO()
     with redirect_stdout(out):ask.main()
     assert json.loads(out.getvalue())=={'compactedAt':None}
     assert ask.subprocess.Popen is original
+
+
+def test_python_inspection_does_not_intercept_processes_or_signal_unrelated_adoptees(monkeypatch):
+    monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
+    fake=Mock(return_value=SimpleNamespace(pid=9000,returncode=0,communicate=lambda **kw:('',None)))
+    monkeypatch.setattr(subprocess,'Popen',fake)
+    kill=Mock();monkeypatch.setattr(ask.os,'kill',kill)
+    prctl=Mock(return_value=0);monkeypatch.setattr(ctypes,'CDLL',lambda *a,**kw:SimpleNamespace(prctl=prctl))
+    def work():
+        assert subprocess.Popen is fake
+        print('{"compactedAt":0}')
+    monkeypatch.setattr(ask,'_main',work)
+    out=io.StringIO()
+    with redirect_stdout(out):ask.main()
+    assert json.loads(out.getvalue())=={'compactedAt':0}
+    assert not kill.called and not prctl.called and not fake.called
+
+
+def test_cleanup_error_always_restores_both_signal_handlers(monkeypatch):
+    monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
+    old_alarm,old_term=object(),object();handlers={signal.SIGALRM:old_alarm,signal.SIGTERM:old_term}
+    monkeypatch.setattr(signal,'getsignal',lambda sig:handlers[sig])
+    def install(sig,handler):handlers[sig]=handler
+    monkeypatch.setattr(signal,'signal',install)
+    monkeypatch.setattr(signal,'getitimer',lambda _which:(0,0))
+    def timer(_which,seconds):
+        if seconds==0:raise PermissionError('fixture cleanup error')
+    monkeypatch.setattr(signal,'setitimer',timer)
+    monkeypatch.setattr(ask,'_main',lambda:None)
+    with pytest.raises(PermissionError):ask.main()
+    assert handlers[signal.SIGALRM] is old_alarm
+    assert handlers[signal.SIGTERM] is old_term

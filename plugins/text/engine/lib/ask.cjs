@@ -2,10 +2,28 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { insist, Refusal } = require('./errors.cjs');
 const run = promisify(execFile);
+// spawn preserves detached process-group ownership; execFile does not forward that option.
+function inspectProcess(command,args,options) {
+  const child=spawn(command,args,{...options,stdio:['ignore','pipe','pipe']});
+  const output={stdout:[],stderr:[]};let size=0,overflow=false;
+  const result=new Promise((resolve,reject)=>{
+    for(const name of ['stdout','stderr'])child[name].on('data',chunk=>{
+      size+=chunk.length;
+      if(size>options.maxBuffer){overflow=true;output.stdout=[];output.stderr=[];}
+      else if(!overflow)output[name].push(chunk);
+    });
+    child.once('error',reject);
+    child.once('close',(code,signal)=>{
+      if(code!==0 || signal || overflow)reject(new Error('Inspection did not complete'));
+      else resolve({stdout:Buffer.concat(output.stdout).toString('utf8'),stderr:Buffer.concat(output.stderr).toString('utf8')});
+    });
+  });
+  result.child=child;return result;
+}
 function locateAsk(env = process.env, skill = path.resolve(__dirname, '../..', 'skills/text')) {
   const home = env.HOME || os.homedir();
   const candidates = [env.ASK_SCRIPT, path.resolve(skill, '../ask/scripts/ask.py'), env.CLAUDE_PLUGIN_ROOT && path.join(env.CLAUDE_PLUGIN_ROOT, 'skills/ask/scripts/ask.py'), path.join(home, '.claude/skills/ask/scripts/ask.py')].filter(Boolean);
@@ -160,8 +178,9 @@ class Ask {
     const ends=Date.now()+750,unknown={compactedAt:null,...(probe?{quoteInContext:null}:{})};
     const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
       ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
-    let temp,softTimer,hardTimer,child;
-    const kill=signal=>{if(child?.pid)try{process.kill(signal==='SIGKILL'?-child.pid:child.pid,signal);}catch(e){if(e.code!=='ESRCH')throw e;}};
+    let temp,softTimer,hardTimer,child,group,reaped=false,signallable=true,leaderDone;
+    const live=()=>group && signallable && !reaped && child.exitCode===null && child.signalCode===null;
+    const kill=signal=>{if(live())try{process.kill(-group,signal);}catch{signallable=false;} };
     try {
       if(probe){
         temp=fs.mkdtempSync(path.join(this.directory,'context-'));
@@ -169,16 +188,21 @@ class Ask {
         args.push('--context-file',file);
       } else args.push('--compaction-only');
       if(process.platform==='win32' || ends-Date.now()<=200)return unknown;
-      const running=this.execute('python3',args,{maxBuffer:1024*1024,detached:true,
+      const running=(this.execute===run?inspectProcess:this.execute)('python3',args,{maxBuffer:1024*1024,detached:true,
         env:{...process.env,ASK_INSPECTION_DEADLINE_MS:String(ends),ASK_INSPECTION_OWN_GROUP:'1'}});
       child=running.child;
+      group=child?.pid;
+      if(child)leaderDone=new Promise(resolve=>{
+        if(!live()){reaped=true;resolve();}
+        else child.once('exit',()=>{reaped=true;resolve();});
+      });
       softTimer=setTimeout(()=>kill('SIGTERM'),Math.max(1,ends-Date.now()-200));
       const deadline=new Promise(resolve=>{hardTimer=setTimeout(()=>{kill('SIGKILL');resolve(unknown);},Math.max(1,ends-Date.now()));});
       const result=await Promise.race([deadline,running]);
-      if(result===unknown){if(child)await running.catch(()=>{});return unknown;}
+      if(result===unknown){if(live())await leaderDone;return unknown;}
       return JSON.parse(result.stdout);
     } catch { return unknown; }
-    finally { clearTimeout(softTimer);clearTimeout(hardTimer);if(child)kill('SIGKILL');if(temp)fs.rmSync(temp,{recursive:true,force:true}); }
+    finally { clearTimeout(softTimer);clearTimeout(hardTimer);child?.stdin?.destroy();child?.stdout?.destroy();child?.stderr?.destroy();if(temp)fs.rmSync(temp,{recursive:true,force:true}); }
   }
 }
 module.exports = { Ask, locateAsk };
