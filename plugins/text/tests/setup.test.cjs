@@ -138,7 +138,7 @@ test('linked doctor compares every local account with the same account at home w
   calls.length=0;mode='matching';await doctor({...options,directory:second});
   assert.deepEqual(calls.map(c=>c[1].account),['second']);
 });
-test('M2: remote installation stages the plugin over stdin without needing a remote text entrance',async t=>{
+test('remote installation stages the plugin over stdin without needing a remote text entrance',async t=>{
   const staging=fs.mkdtempSync(path.join(os.tmpdir(),'text-remote-stage-'));t.after(()=>fs.rmSync(staging,{recursive:true,force:true}));
   assert.equal(typeof installRemote,'function');let got,bytes=0;const {EventEmitter}=require('node:events'),{PassThrough}=require('node:stream');
   const result=await installRemote({host:'peer.invalid',env:{TMPDIR:staging},config:{...config,host:'peer.invalid'},bundle:{version:1,rules:[]},execute:(cmd,args)=>{
@@ -146,7 +146,7 @@ test('M2: remote installation stages the plugin over stdin without needing a rem
     got={cmd,args};const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();child.stdin=new PassThrough();child.stdin.on('data',data=>bytes+=data.length);child.stdin.on('finish',()=>{child.stdout.end('{"ok":true}');child.emit('close',0);});return child;
   }});assert.equal(result.ok,true);assert.equal(got.cmd,'ssh');assert.ok(!got.args.at(-1).includes('/bin/text-setup'));assert.ok(bytes>1000);
 });
-test('M2/discovery: inventory opens no SSH until a host is chosen, then reports both dependencies',async t=>{
+test('inventory opens no SSH until a host is chosen, then reports both dependencies',async t=>{
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'text-discover-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));const calls=[];
   const execute=async(cmd,args)=>{calls.push([cmd,args]);return {stdout:cmd==='tailscale'?JSON.stringify({Peer:{fixture:{HostName:'peer.invalid'}}}):JSON.stringify({textInstalled:false,askInstalled:true})};};
   await discover(execute,{env:{HOME:home}});assert.equal(calls.filter(c=>c[0]==='ssh').length,0);
@@ -167,12 +167,12 @@ test('remote dependency probe reads the published location without launching SSH
   const result=await discover(execute,{env:{HOME:home},selected:['fixture.invalid']});
   assert.equal(result.hosts[0].askInstalled,true);
 });
-test('M1: upgrade applies an explicit replacement configuration',async t=>{
+test('upgrade applies an explicit replacement configuration',async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-upgrade-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,'# fixture');
   const options={directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async()=>({})};await install(options);await install({...options,upgrade:true,config:{...config,aiPrefix:'Assistant: '}});
   assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'config.json'))).aiPrefix,'Assistant: ');
 });
-test('M9: missing runtime cannot make install overwrite state; customized source blocks an upgrade',async t=>{
+test('missing runtime cannot make install overwrite state; customized source blocks an upgrade',async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-preserve-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));const dependency=path.join(directory,'ask.py');fs.writeFileSync(dependency,'# fixture');
   const options={directory,config,bundle:{version:1,rules:[]},env:{ASK_SCRIPT:dependency},execute:async()=>({})};await install(options);
   const custom=path.join(directory,'runtime/engine/custom.cjs');fs.writeFileSync(custom,'module.exports="user change";');
@@ -239,7 +239,7 @@ test('remote pairing starts only the named runtime link mode and streams code; n
   assert.deepEqual(got[2].stdio, ['pipe','inherit','inherit']);
   assert.throws(() => pairRemote('box;bad', '0'.repeat(11)), { code: 'PAIR_ARGUMENT' });
 });
-test('L5: pairing phone digits travel over stdin and never appear in SSH argv',()=>{
+test('pairing phone digits travel over stdin and never appear in SSH argv',()=>{
   let args,input;const phone='0'.repeat(11);pairRemote('peer.invalid',phone,(_cmd,argv,options)=>{args=argv;assert.deepEqual(options.stdio,['pipe','inherit','inherit']);return {stdin:{end:value=>input=value}};},'us');
   assert.ok(!args.join(' ').includes(phone));assert.match(args.at(-1),/--phone-stdin --account us/);assert.equal(input,phone+'\n');
 });

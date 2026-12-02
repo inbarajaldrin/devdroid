@@ -338,7 +338,7 @@ test('persistent home permissions survive adapter restart and changed choices re
   }
 });
 
-test('review 4: native standing names resolve uniquely before exact delivery for either harness',async t=>{
+test('native standing names resolve uniquely before exact delivery for either harness',async t=>{
   for(const agent of ['claude','codex'])for(const count of [0,1,2]){
     const directory=temp(t),ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'],calls=[];
     const rows=ids.slice(0,count).map(id=>({id,sessionId:id,name:'Review Helper',status:'idle'}));
