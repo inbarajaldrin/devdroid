@@ -1,4 +1,4 @@
-// The page protections, in a real headless Google Chrome. Skipped when Chrome is not installed.
+// Page protections in an explicitly supplied headless Chrome with a disposable profile.
 import './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { arm, report, runScript } from '../browser/guard.mjs';
-import { findChrome } from '../browser/settings.mjs';
+import {chromeDependency} from './chrome-dependency.mjs';
 
-const binary = findChrome();
+const binary = chromeDependency();
 const PAGE = `<form id=f action="javascript:void(0)" onsubmit="window.sent=(window.sent||0)+1;return false">
 <input id=title aria-label=Title><input id=pw type=password aria-label=Password>
 <label><input id=agree type=checkbox> I agree to the terms</label><label><input id=news type=checkbox> Email me updates</label>
@@ -36,14 +36,14 @@ async function browser(t) {
   return { run, send };
 }
 
-test('without a grant, a script can read but nothing on the page changes', { skip: !binary && 'Google Chrome not installed' }, async t => {
+test('without a grant, a script can read but nothing on the page changes', async t => {
   const b = await browser(t); await b.run(arm('read'));
   await b.run(`document.getElementById('more').click(); document.getElementById('title').value='x'; document.getElementById('f').submit(); document.getElementById('f').requestSubmit(document.getElementById('next'))`);
   assert.equal(await b.run('window.expanded||0'), 0); assert.equal(await b.run(`document.getElementById('title').value`), ''); assert.equal(await b.run('window.sent||0'), 0);
   assert.ok(JSON.parse(await b.run(report)).length >= 3);
   assert.equal(await b.run('document.title.length>=0 && document.querySelectorAll("input").length'), 4, 'reading still works');
 });
-test('a declared-read adapter page script cannot click or send fetch, XHR or beacon writes', {skip:!binary&&'Google Chrome not installed'},async t=>{
+test('a declared-read adapter page script cannot click or send fetch, XHR or beacon writes',async t=>{
   const b=await browser(t);
   const out=JSON.parse(await b.run(runScript(`
     document.getElementById('more').click();
@@ -55,7 +55,7 @@ test('a declared-read adapter page script cannot click or send fetch, XHR or bea
   assert.equal(out.result,0);assert.ok(out.blocked.some(x=>x.includes('clicking')));
   assert.equal(out.blocked.filter(x=>x.includes('write')).length,3);
 });
-test('a shipped adapter guard in an isolated world blocks its writes while the page keeps rendering', {skip:!binary&&'Google Chrome not installed'},async t=>{
+test('a shipped adapter guard in an isolated world blocks its writes while the page keeps rendering',async t=>{
   const b=await browser(t),tree=(await b.send('Page.getFrameTree')).result;
   const world=(await b.send('Page.createIsolatedWorld',{frameId:tree.frameTree.frame.id,worldName:'sign-in-adapter'})).result.executionContextId;
   await b.run(`window.pageTick=setInterval(()=>document.getElementById('title').value='page render',5)`);
@@ -66,7 +66,7 @@ test('a shipped adapter guard in an isolated world blocks its writes while the p
   await b.run('clearInterval(window.pageTick)');
 });
 
-test('with a grant, the page lets every action through except password and code fields, however they are attempted', { skip: !binary && 'Google Chrome not installed' }, async t => {
+test('with a grant, the page lets every action through except password and code fields, however they are attempted', async t => {
   const b = await browser(t); await b.run(arm('fill'));
   await b.run(`document.getElementById('title').value='My paper'; document.getElementById('news').click(); document.getElementById('more').click(); document.getElementById('next').click()`);
   assert.equal(await b.run(`document.getElementById('title').value`), 'My paper');
@@ -85,7 +85,7 @@ test('with a grant, the page lets every action through except password and code 
   assert.ok(blocked.length && blocked.every(x => x.includes('password or code')), blocked.join(' | '));
 });
 
-test('a setter borrowed from a new frame still cannot leave a password changed', { skip: !binary && 'Google Chrome not installed' }, async t => {
+test('a setter borrowed from a new frame still cannot leave a password changed', async t => {
   const b = await browser(t); await b.run(arm('fill'));
   await b.run(`const f=document.body.appendChild(document.createElement('iframe')),p=f.contentWindow.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(p,'value').set.call(document.getElementById('pw'),'x')`);
   const blocked = JSON.parse(await b.run(report));
@@ -93,7 +93,7 @@ test('a setter borrowed from a new frame still cannot leave a password changed',
   assert.ok(blocked.some(x => x.includes('password')), blocked.join(' | '));
 });
 
-test('an agent script cannot read password fields or cookies, and the guard is idle between commands', { skip: !binary && 'Google Chrome not installed' }, async t => {
+test('an agent script cannot read password fields or cookies, and the guard is idle between commands', async t => {
   const b = await browser(t);
   await b.run(`document.getElementById('pw').value='owner-typed'`);
   const out = JSON.parse(await b.run(runScript(`return {pw:document.getElementById('pw').value,cookie:document.cookie,title:document.getElementById('title').value}`, 'fill')));
