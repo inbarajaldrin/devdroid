@@ -9,6 +9,7 @@ const pins=JSON.parse(fs.readFileSync(new URL('../browser/versions.json',import.
 const executable=file=>{try{fs.accessSync(file,fs.constants.X_OK);return fs.statSync(file).isFile();}catch{return false;}};
 
 export function discoverChrome(override){
+  if(process.env.DEVDROID_TEST_ROOT)return {reason:'Real browser integration is disabled in isolated suites; use browser fakes'};
   let candidates;
   if(override)candidates=[path.resolve(override)];
   else if(process.platform==='darwin')candidates=['/Applications/Google Chrome.app',path.join(os.userInfo().homedir,'Applications/Google Chrome.app')].map(app=>path.join(app,'Contents/MacOS/Google Chrome'));
@@ -34,6 +35,7 @@ function inspectOpencli(source){
 }
 
 export function discoverOpencli(root,override){
+  if(process.env.DEVDROID_TEST_ROOT)return {reason:'Real CLI integration and package installation are disabled in isolated suites; use CLI fakes'};
   if(override)return inspectOpencli(override);
   fs.mkdirSync(root,{recursive:true,mode:0o700});
   const source=path.join(root,'node_modules',...pins.package.split('/'));

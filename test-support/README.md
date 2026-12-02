@@ -5,6 +5,10 @@ Node test files load `home.cjs` before application imports. Pytest suites load
 modules load it through `tests/environment.py`. Plain suite commands need no
 isolation environment variables.
 
+Isolated suites do not discover installed Chrome or install OpenCLI packages,
+including through browser/CLI override variables. Optional real-browser and
+real-CLI integration cases skip; permission and workflow tests use fakes.
+
 Each test process gets a temporary HOME, CODEX_HOME, CLAUDE_CONFIG_DIR, XDG roots
 and plugin state directories. Node and Python children inherit their fixture
 homes and filesystem guards through NODE_OPTIONS and PYTHONPATH. Access to the
