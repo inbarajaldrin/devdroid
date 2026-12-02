@@ -1,4 +1,16 @@
-"""Read the conversation the agent can see, without contacting either harness."""
+"""Read the conversation the agent can see, without contacting either harness.
+
+Visibility uses the retained active chain, not timestamps: Claude parent links
+exclude rewinds and sidechains; Codex's authoritative rollout and inherited
+cutoffs are replayed with compactions and turn-ID rollbacks. Missing ancestry
+cannot prove absence. Quote evidence is either a unique whole assistant body or
+a unique successful receipt correlated to native input containing the whole body.
+Decode harness JSON only, never shell syntax or JSON embedded in commands.
+
+The revision cache stores hashes and probe outcomes, never message text or tool
+input. Session identity, history root and file revisions bind each proof; a new
+body for a correlated receipt must be compared with the native input again.
+"""
 import datetime
 import hashlib
 import json

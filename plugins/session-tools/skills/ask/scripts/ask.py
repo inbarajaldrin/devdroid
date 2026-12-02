@@ -54,6 +54,11 @@ class InspectionExpired(BaseException):
 
 
 def bounded_inspection(call):
+    # The deadline includes discovery, routing and child waits. Node supplies an
+    # absolute deadline including startup and reserves time to reap the dedicated
+    # inspector process group; Python restores handlers even on cancellation.
+    # If interruption is unavailable, return unknown. Normal sends are unbounded
+    # by this inspection-only budget.
     if '--inspect' not in sys.argv[1:]:
         return call()
     unknown = {'compactedAt':None}

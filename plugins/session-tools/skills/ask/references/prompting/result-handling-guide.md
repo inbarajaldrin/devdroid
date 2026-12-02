@@ -10,8 +10,8 @@ When presenting another agent's output (a Claude or Codex worker) to the user:
 - Preserve output sections when the prompt asked for them, such as observed facts, inferences, open questions, touched files, or next steps.
 - If there are no findings, say that explicitly and keep the residual-risk note brief.
 - If the worker made edits, say so explicitly and list the touched files.
-- For task delegation, do not turn a failed or incomplete worker run into your own implementation attempt. Report the failure and stop.
-- If the worker was never successfully invoked (`claude -p` or `codex exec` failed), do not generate a substitute answer.
-- CRITICAL: After presenting review findings, STOP. Do not make any code changes. Do not fix any issues. You MUST explicitly ask the user which issues, if any, they want fixed before touching a single file. Auto-applying fixes from a review is strictly forbidden, even if the fix is obvious.
-- If the output is malformed or the run failed, include the most actionable stderr lines and stop there instead of guessing.
+- When a worker fails or returns incomplete or malformed output, report what failed and preserve uncertainty. Continue the user's authorized task yourself or through a worker when possible; stop when completion needs input or permission the user has not provided.
+- A failed invocation supplies no worker verdict. If you continue independently within the user's scope, identify your own findings and evidence.
+- A review-only request authorizes reporting findings. Fix findings when the user's task already authorizes those fixes; ask before expanding that scope. Actions affecting other people still need the owner's approval.
+- Include actionable error details without exposing secrets; do not invent missing results.
 - If setup or authentication is required, tell the user to run `claude auth login` (Claude) or `codex login` (Codex) and do not improvise alternate auth flows.

@@ -35,8 +35,8 @@ modified to write a PKCS#12 file macOS can import under OpenSSL 3.
 **Source:** https://github.com/openai/codex-plugin-cc
 **Copyright:** Copyright OpenAI
 **License:** Apache-2.0
-**Scope:** Copied and adapted. The prompt blocks and anti-patterns and the review output schema are copied
-unchanged. The prompting guide, prompt recipes, result-handling guide and adversarial-review prompt are adapted from
+**Scope:** Copied and adapted. The review output schema is copied unchanged.
+The prompting guides, prompt blocks, anti-patterns, prompt recipes, result-handling guide and adversarial-review prompt are adapted from
 its `gpt-5-4-prompting` and `codex-result-handling` skills and `prompts/adversarial-review.md`; each adapted file says
 so in its first line.
 **Used in:**
