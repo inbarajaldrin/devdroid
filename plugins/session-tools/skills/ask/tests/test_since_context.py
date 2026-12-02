@@ -120,7 +120,7 @@ def test_codex_rollback_beyond_known_turns_is_unknown(tmp_path):
     assert result['compactedSince'] is None and result['quoteInContext'] is None
 
 
-@pytest.mark.parametrize('damage', ['missing-time', 'naive-time', 'duplicate-id', 'missing-uuid', 'sidechain-only'])
+@pytest.mark.parametrize('damage', ['missing-time', 'naive-time', 'duplicate-id', 'missing-uuid', 'missing-parent-field', 'sidechain-only'])
 def test_unprovable_claude_suffix_cases(tmp_path, damage):
     file = long_suffix(tmp_path, 'claude')
     if damage in ('missing-time', 'naive-time'):
@@ -129,7 +129,10 @@ def test_unprovable_claude_suffix_cases(tmp_path, damage):
     else:
         row = (claude('user', 'duplicate', uid='answer', parent='result') if damage == 'duplicate-id'
                else claude('user', 'missing uuid', uid=None, parent='result') if damage == 'missing-uuid'
+               else claude('assistant', BODY, uid='unlinked') if damage == 'missing-parent-field'
                else claude('user', 'rewind', uid='rewind', parent='large3'))
+        if damage == 'missing-parent-field':
+            row.pop('parentUuid')
         with file.open('a') as stream:
             if damage == 'sidechain-only':
                 side = dict(claude('assistant', BODY, uid='side', parent='result'), isSidechain=True)
@@ -196,3 +199,17 @@ def test_since_timeout_returns_unknown_for_the_same_cutoff(monkeypatch):
     with redirect_stdout(output):
         ask.main()
     assert json.loads(output.getvalue()) == {'compactedAt':None,'since':SINCE,'compactedSince':None}
+
+
+def test_named_codex_inspection_forwards_since_as_a_cli_string():
+    from test_ask import ask
+    from types import SimpleNamespace
+    def backend(argv, **kwargs):
+        assert all(isinstance(arg, str) for arg in argv)
+        assert argv[argv.index('--since') + 1] == str(SINCE)
+        return SimpleNamespace(returncode=0, stdout='{"compactedAt":null,"compactedSince":false}', stderr='')
+    with patch('sys.argv', ['ask.py','--codex','--inspect','--session','fixture','--since',str(SINCE)]), \
+         patch.object(ask,'ensure_codex_daemon'), patch.object(ask,'native_self_identity',return_value=None), \
+         patch.object(ask.subprocess,'run',side_effect=backend), redirect_stdout(io.StringIO()), pytest.raises(SystemExit) as stopped:
+        ask.main()
+    assert stopped.value.code == 0

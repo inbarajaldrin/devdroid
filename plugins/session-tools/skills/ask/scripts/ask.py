@@ -763,7 +763,7 @@ def run_codex_backend(args, body):
                         ("--effort", args.effort), ("--output", args.output),
                         ("--metadata", args.metadata), ("--outcome", args.outcome), ("--context-file", args.context_file), ("--since", args.since)):
         if value is not None:
-            cmd.extend((flag, value))
+            cmd.extend((flag, str(value)))
     if args.prompt_file:
         cmd.extend(("--prompt-file", args.prompt_file))
     elif body is not None:

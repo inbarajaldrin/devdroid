@@ -22,7 +22,8 @@ def claude_context(rows, partial=False):
     if any(boundary(r) and not r.get('uuid') and not r.get('isSidechain') for r in rows):
         raise Unknown('compaction marker cannot be placed in the conversation')
     rows = [r for r in rows if not r.get('isSidechain')]
-    if partial and any(r.get('type') in ('user', 'assistant') and not r.get('isMeta') and not r.get('uuid') for r in rows):
+    if partial and any(r.get('type') in ('user', 'assistant') and not r.get('isMeta')
+                       and (not isinstance(r.get('uuid'), str) or not r['uuid']) for r in rows):
         raise Unknown('unplaceable conversation row in bounded context')
     complete = True
     # Rewinds leave abandoned branches in the file. Follow the latest main chain.
@@ -43,6 +44,9 @@ def claude_context(rows, partial=False):
             chain.append(row)
             if boundary(row):
                 break
+            if partial and ('parentUuid' not in row or row['parentUuid'] is not None and
+                            (not isinstance(row['parentUuid'], str) or not row['parentUuid'])):
+                raise Unknown('unplaceable parent in bounded context')
             parent = row.get("parentUuid")
             if parent and parent not in by_id:
                 if partial and row is next(r for r in rows if r.get('uuid')):
