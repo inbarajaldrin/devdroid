@@ -879,8 +879,9 @@ def persistent_claude_worker(args, body):
     folder = Path(args.cwd or os.getcwd()).resolve()
     if not folder.is_dir():
         sys.exit("ERROR: working folder does not exist")
-    name = args.name or (args.session if args.ensure else None) or folder.name
-    cmd = ["claude", "--bg", "--session-id", sid, "--name", name]
+    # Only a chosen name is saved; an unnamed agent is called by its folder.
+    name = args.name or (args.session if args.ensure else None)
+    cmd = ["claude", "--bg", "--session-id", sid] + (["--name", name] if name else [])
     if args.permission_mode:
         cmd += ["--permission-mode", args.permission_mode]
     if args.model:

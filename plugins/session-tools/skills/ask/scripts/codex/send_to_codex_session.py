@@ -537,8 +537,9 @@ def create_thread(client, args, message):
     # turn wait — dispatchers that plan to --steer need the handle immediately,
     # and the completion-time write below never arrives for a killed turn.
     write_json(args.metadata, {"threadId": thread_id, "turnId": None, "status": "started"})
-    name = getattr(args, "name", None) or Path(args.cwd or os.getcwd()).name
-    client.request("thread/name/set", {"threadId": thread_id, "name": name})
+    # Only a chosen name is saved; an unnamed thread is called by its folder.
+    if getattr(args, "name", None):
+        client.request("thread/name/set", {"threadId": thread_id, "name": args.name})
     overrides = turn_overrides(args)
     turn_id, reply = start_turn(
         client, thread_id, message, args.timeout, args.no_wait, args.raw, overrides, args.from_session,

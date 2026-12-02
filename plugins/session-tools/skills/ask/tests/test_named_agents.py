@@ -78,6 +78,20 @@ class Server:
         pass
 
 
+def test_claude_start_without_a_name_saves_no_name(tmp_path):
+    row = {'sessionId': SID, 'messagingSocketPath': '/fake/inbox'}
+    with patch('sys.argv', ['ask.py', '--start', '--cwd', str(tmp_path), '--raw', '--message', 'input',
+                            '--metadata', str(tmp_path/'metadata')]), \
+         patch.object(ask.uuid, 'uuid4', return_value=SID), \
+         patch.object(ask.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='backgrounded · 11111111 (idle)', stderr='')) as launch, \
+         patch.object(ask, 'session_inbox', return_value=row), \
+         patch.object(ask, 'native_self_identity', return_value=None), \
+         patch.object(ask, 'direct_socket_send', return_value=(True, 'accepted')), redirect_stdout(io.StringIO()):
+        ask.main()
+    assert '--name' not in launch.call_args.args[0]
+    assert json.loads((tmp_path/'metadata').read_text())['name'] is None
+
+
 def invoke_codex(tmp_path, flags, fail_name=False):
     server = Server(tmp_path, fail_name)
     output = io.StringIO()
@@ -110,6 +124,7 @@ def test_codex_start_names_the_thread_before_any_work_and_preserves_receipts(tmp
     assert server.calls[1][1]['sandbox'] == 'read-only'
     assert server.calls[3][1]['input'] == [{'type':'text','text':'literal `$HOME`'}]
     assert json.loads(metadata.read_text())['threadId'] == SID
+
     assert json.loads(typed.read_text())['kind'] == 'accepted'
 
 
@@ -199,3 +214,9 @@ def test_missing_exact_uuid_never_reopens_a_session_named_with_that_uuid():
             ask.main()
     assert reopen.call_args.args[1] == SID
     send.assert_not_called()
+
+
+def test_codex_start_without_a_name_saves_no_name(tmp_path):
+    server, _ = invoke_codex(tmp_path, ['--start', '--message', 'input', '--no-wait',
+                                       '--metadata', str(tmp_path/'metadata')])
+    assert 'thread/name/set' not in [m for m, _ in server.calls]

@@ -108,7 +108,8 @@ not recall it. `codex queue` also queues a message for an existing Codex session
 ## Start a fresh worker
 
 Either agent can start either kind of worker. `--start --name NAME` creates a persistent,
-callable agent for either harness; without `--name`, the folder names it. Claude uses
+callable agent for either harness; without `--name` it stays unnamed, and `/text` calls it by its
+folder. Claude uses
 a background session and Codex saves its thread name before submitting work. Both
 remain addressable after the first task. One-shot workers answer once.
 
