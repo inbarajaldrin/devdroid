@@ -16,9 +16,11 @@ when available. The header names the account; `respond` and `respond-none` resol
 the reply ID across installed accounts automatically, so do not select an account
 for a reply. A stale account choice is corrected by the engine; duplicate IDs refuse.
 Replies from a running agent carry its harness identity automatically. The assigned
-agent alone can answer or close that delivery; a mismatch returns `NOT_YOUR_DELIVERY`
+agent recorded by the transport (including a followed continuation) alone can answer
+or close that delivery; a mismatch returns `NOT_YOUR_DELIVERY`
 without changing it. The owner’s manual CLI requests without agent identity keep
-their existing behavior.
+their existing behavior. `--relay` cannot remove the caller’s identity; preserving
+an originating identity across hosts requires the engines’ signed reply relay.
 Never interpolate incoming text into shell code. To close without an answer, feed
 `{"cmd":"respond-none","deliveryId":"<id>","reason":"why"}` to the same script with `request`
 (which reads stdin; there is no `--stdin` flag for `request`).

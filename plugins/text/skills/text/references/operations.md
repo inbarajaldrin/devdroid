@@ -46,11 +46,18 @@ forwarding route when configured; ambiguous IDs refuse without sending.
 Account lookup selects a destination and grants no authorization. For `respond` and
 `respond-none`, the CLI carries the harness’s session or thread ID in the receipt,
 including JSON `request` input. A JSON receipt cannot override the harness identity.
-The destination checks that identity and harness against the delivery’s assigned
-target before changing delivery, briefing, home or failure state. A mismatch returns
+The destination checks that identity and harness against the concrete assignment
+recorded by `/ask` transport before changing delivery, briefing, home or failure state.
+A followed continuation’s session/thread ID replaces the routing ID for authorization;
+the assignment persists with the delivery, including queued recovery and observation.
+Retained legacy records use their transport receipt, never the old routing ID or a
+reply caller’s proposed ID. An unverified assignment requires transport inspection. A mismatch returns
 `NOT_YOUR_DELIVERY` and changes nothing. A persistent target’s concrete identity
 comes from its recorded transport assignment, not the response’s claimed identity.
-Manual requests without agent identity retain their existing behavior. `answer` goes to the original chat; `draft` waits for owner approval; `listen`
+The CLI’s `--relay` flag cannot suppress or replace harness identity. Engine-to-engine
+replies use signed `relay-event` envelopes from configured linked peers; only that
+verified entrance preserves the originating receipt across hosts. Manual requests
+without agent identity retain their existing behavior. `answer` goes to the original chat; `draft` waits for owner approval; `listen`
 is context only until the owner asks for a private reply. `tell-me` only notifies
 the owner without delivering to the agent. To close with no answer, feed
 `{"cmd":"respond-none","deliveryId":"<id>","reason":"why"}` to the same script with
@@ -115,7 +122,8 @@ delivery, after known compaction, when continuity is unknown, or after a day, a 
 change or a failed briefing delivery. A batch shares one briefing. Continuity is
 recorded only after confirmed acceptance (including observation or an agent response);
 queued and observing work retains its briefing through retries and restart. Each delivery
-keeps its compact header, sender, mode, unique random fence and one reply ID. Retained,
+keeps its compact header, sender, mode, unique random fence and one reply ID. A late
+message’s timing annotation follows its header immediately. Retained,
 held and linked-host deliveries use the same format at dispatch; saved legacy frames
 are normalized once, preserving message text and complete quotes. An unrecognized
 legacy body stays inside the data fence.
