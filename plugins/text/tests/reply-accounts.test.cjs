@@ -229,3 +229,45 @@ for(const lostAck of [false,true])test(`the real ask adapter records a followed 
   await assert.rejects(f.invoke({deliveryId,message:'Old routing id.'},{caller:f.targets.second}),notYours);assert.deepEqual(snapshot(f),before);
   assert.equal((await f.invoke({deliveryId,message:'The transport reached me.'},{caller:b})).ok,true);
 });
+
+for(const agent of ['claude','codex'])for(const restarted of [false,true])for(const cmd of ['respond','respond-none'])
+test(`${agent}: ${cmd} before acknowledgement ${restarted?'survives restart':'is accepted'} from the concrete recipient`,async t=>{
+  const {Ask}=require('../engine/lib/ask.cjs'),f=await fixture(t),e=f.engines.second,b={agent,id:'66666666-6666-4666-8666-666666666666'},field=agent==='claude'?'sessionId':'threadId';
+  const rule=e.rules().rules[0];rule.target.agent=agent;write(e.rulesFile,{version:1,rules:[rule]});e.agentExecute=async()=>({stdout:'[]'});
+  let ready;const submitted=new Promise(r=>ready=r);let inside;
+  e.ask=new Ask({directory:path.dirname(e.stateFile),script:'/fixture/ask.py',execute:async(_bin,args,options)=>{
+    if(args.includes('--inspect'))return {stdout:'{"compactedAt":0}'};
+    if(options.env.ASK_ASSIGNMENT_FILE)write(options.env.ASK_ASSIGNMENT_FILE,b);
+    ready();
+    if(restarted)return new Promise(()=>{}); // The old engine is gone; its transport remains in flight.
+    const d=Object.values(e.state.deliveries)[0];
+    inside=await e.request({cmd,deliveryId:d.id,message:'An early answer.',reason:'An early no-answer reply.',receipt:{[field]:b.id}});
+    write(args[args.indexOf('--metadata')+1],{[field]:b.id,status:'delivered'});write(args[args.indexOf('--outcome')+1],{version:1,kind:'accepted',code:'ENQUEUED'});
+    return {stdout:'',stderr:''};
+  }});
+  const incoming=f.receive('second');void incoming.catch(()=>{});await submitted;
+  if(restarted){
+    f.restart('second');const current=f.engines.second,d=Object.values(current.state.deliveries)[0];
+    inside=await current.request({cmd,deliveryId:d.id,message:'An early answer.',reason:'An early no-answer reply.',receipt:{[field]:b.id}});
+  }else await incoming;
+  assert.equal(inside.ok,true);assert.equal(inside.queued,undefined,'a published assignment permits an immediate answer');
+  const current=f.engines.second,d=Object.values(current.state.deliveries)[0];assert.equal(d.responded,true);assert.deepEqual(d.assignment,b);
+  assert.ok(Object.values(current.state.failures).every(x=>x.acceptance!=='unknown'));
+});
+for(const agent of ['claude','codex'])for(const restarted of [false,true])for(const cmd of ['respond','respond-none'])
+test(`${agent}: an unknown outcome retains its concrete recipient ${restarted?'after restart':'before restart'} for ${cmd}`,async t=>{
+  const {Ask}=require('../engine/lib/ask.cjs'),f=await fixture(t),e=f.engines.second,b={agent,id:'77777777-7777-4777-8777-777777777777'},field=agent==='claude'?'sessionId':'threadId';
+  const rule=e.rules().rules[0];rule.target.agent=agent;write(e.rulesFile,{version:1,rules:[rule]});e.agentExecute=async()=>({stdout:'[]'});
+  e.ask=new Ask({directory:path.dirname(e.stateFile),script:'/fixture/ask.py',execute:async(_bin,args)=>{
+    if(args.includes('--inspect'))return {stdout:'{"compactedAt":0}'};
+    write(args[args.indexOf('--metadata')+1],{[field]:b.id,status:'unknown'});write(args[args.indexOf('--outcome')+1],{version:1,kind:'unknown',code:'ACCEPTANCE_UNKNOWN',[field]:b.id});
+    throw new Error('fixture unknown acknowledgement');
+  }});
+  await assert.rejects(f.receive('second'),{code:'ASK_ACCEPTANCE_UNKNOWN'});
+  if(restarted)f.restart('second');const current=f.engines.second,d=Object.values(current.state.deliveries)[0],failure=Object.values(current.state.failures)[0];
+  assert.deepEqual(d.assignment,b);assert.equal(d.status,'failed');assert.equal(failure.acceptance,'unknown');
+  assert.equal(Object.keys(current.state.briefed || {}).length,0);
+  const before=snapshot(f);await assert.rejects(f.invoke({cmd,deliveryId:d.id,message:'Wrong caller.',reason:'Wrong recipient.'},{request:true,caller:{agent,id:f.targets.second.id}}),notYours);assert.deepEqual(snapshot(f),before);
+  assert.equal((await f.invoke({cmd,deliveryId:d.id,message:'The actual answer.',reason:'The actual recipient has no answer.'},{request:true,caller:b})).ok,true);
+  assert.equal(d.responded,true);assert.equal(failure.acceptance,'accepted');assert.equal(failure.status,'sent');
+});
