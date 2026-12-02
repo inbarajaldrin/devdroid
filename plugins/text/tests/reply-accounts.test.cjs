@@ -110,3 +110,33 @@ test('a same-id receipt from the other harness is refused without changing the a
   await assert.rejects(f.invoke({deliveryId,message:'Different harness.'},{caller:{agent:'codex',id:f.targets.main.id}}),notYours);
   assert.deepEqual(snapshot(f),before);
 });
+
+test('a mismatched caller cannot reconcile a failed delivery or confirm its pending briefing',async t=>{
+  const f=await fixture(t,{distinct:true}),{deliveryId}=await f.receive('main'),d=f.engines.main.state.deliveries[deliveryId];
+  d.status='failed';d.briefing={ts:Date.now(),role:'pending'};f.engines.main.state.failures.fixture={id:'fixture',status:'held',deliveryId};f.engines.main.save();
+  const before=snapshot(f);
+  await assert.rejects(f.invoke({deliveryId,message:'Not assigned.'},{account:'second',caller:f.targets.second}),notYours);
+  assert.deepEqual(snapshot(f),before);
+});
+test('a persistent target uses its recorded transport assignment, never the caller’s proposed id',async t=>{
+  const f=await fixture(t,{distinct:true}),{deliveryId}=await f.receive('second'),e=f.engines.second,d=e.state.deliveries[deliveryId];
+  d.target={kind:'home',agent:'claude',host:'box',cwd:'/fixture/workshop',homeKey:'workshop'};
+  d.receipt={status:'delivered',sessionId:f.targets.second.id};e.save();const before=snapshot(f);
+  await assert.rejects(f.invoke({cmd:'respond-none',deliveryId,reason:'Not assigned.'},{request:true,caller:f.targets.main}),notYours);
+  assert.deepEqual(snapshot(f),before);
+  assert.equal((await f.invoke({cmd:'respond-none',deliveryId,reason:'Nothing to answer.'},{request:true,caller:f.targets.second})).closed,deliveryId);
+});
+test('an unverified persistent target cannot adopt the reply caller as its assignment',async t=>{
+  const f=await fixture(t),{deliveryId}=await f.receive('main'),e=f.engines.main,d=e.state.deliveries[deliveryId];
+  d.target={kind:'home',agent:'claude',host:'box',cwd:'/fixture/workshop',homeKey:'workshop'};d.status='failed';d.receipt={status:'failed'};e.save();
+  const before=snapshot(f);
+  await assert.rejects(f.invoke({deliveryId,message:'Assign me from my own receipt.'},{caller:f.targets.main}),notYours);
+  assert.deepEqual(snapshot(f),before);
+});
+test('an unavailable destination still retains a cross-account answer for recovery',async t=>{
+  const f=await fixture(t),{deliveryId}=await f.receive('second');
+  f.engines.main.reachAccount=async()=>{throw Object.assign(new Error('fixture socket unavailable'),{code:'ECONNREFUSED'});};
+  await assert.rejects(f.engines.main.request({cmd:'respond',deliveryId,message:'Keep this answer.'}),error=>error.held===true);
+  assert.equal(Object.values(f.engines.main.state.failures).length,1);
+  assert.ok(Object.values(f.engines.main.state.failures)[0].requestKey);
+});

@@ -71,7 +71,7 @@ function scriptReply(command, output) {
   return [rest.join('\n').trim(), { kind: 'image', name: path.basename(file), data: fs.readFileSync(file).toString('base64') }];
 }
 const terminal = value => !value.pending?.length && ['sent','accepted','discarded','failed','ignored','context','foreign','forwarded'].includes(value.status);
-const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.code) || ['CONFIRM_REQUIRED','CONTEXT_ONLY','EXTERNAL_MEDIA_DISABLED','ALREADY_RESPONDED','DRAFT_REQUIRED','RESEND_ALREADY_RELEASED','RESEND_REQUIRED','ACCEPTANCE_UNKNOWN','RULE_CHANGED','RULE_EXPIRED','ALIASES_UNRESOLVED','CHAT_UNRESOLVED','MESSAGE_REQUIRED','TARGET_REQUIRED','HOME_CAPACITY','INSPECTION_REQUIRED','HELD_MESSAGE_EXISTS','ACCOUNT_CONFLICT','AMBIGUOUS_DELIVERY'].includes(e.code));
+const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.code) || ['CONFIRM_REQUIRED','CONTEXT_ONLY','EXTERNAL_MEDIA_DISABLED','ALREADY_RESPONDED','DRAFT_REQUIRED','RESEND_ALREADY_RELEASED','RESEND_REQUIRED','ACCEPTANCE_UNKNOWN','RULE_CHANGED','RULE_EXPIRED','ALIASES_UNRESOLVED','CHAT_UNRESOLVED','MESSAGE_REQUIRED','TARGET_REQUIRED','HOME_CAPACITY','INSPECTION_REQUIRED','HELD_MESSAGE_EXISTS','ACCOUNT_CONFLICT','AMBIGUOUS_DELIVERY','NOT_YOUR_DELIVERY'].includes(e.code));
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
 // What wakes which agent does not change where an answer may go, so editing it keeps work in flight.
 const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined}):digest(rule);
@@ -273,22 +273,23 @@ class Engine {
     if (!result.ok) { const e = new Refusal(result.code || 'SSH_FAILED',result.error || 'Peer engine refused the relay'); e.notDelivered = result.notDelivered === true;e.held=result.held===true;e.failureId=result.failureId; throw e; } return result;
   }
   async request(req) {
+    const account=this.checkRequest(req);
     if(['send','respond'].includes(req?.cmd)){
       req.writtenAt ??= this.now();
       insist(Number.isFinite(req.writtenAt) && req.writtenAt>=0,'INVALID_REQUEST','writtenAt must be milliseconds since the epoch');
     }
-    if(!['ingress-key','account-key','account-event','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
+    if(!account && !['ingress-key','account-key','account-event','rules-status','publication-status','relay-event'].includes(req?.cmd))await this.startup();
     // An attachment given as a one-item list is that attachment; several go out as consecutive messages.
     if(Array.isArray(req?.media)){insist(req.media.length>0&&req.media.length<=10,'INVALID_MEDIA','Attach 1 to 10 files');if(req.media.length===1)req.media=req.media[0];}
     if(['send','respond'].includes(req?.cmd)){
       const f=Object.values(this.state.failures).find(f=>!terminal(f)&&f.requestKey===requestKey(req));
       if(f){const e=new Refusal('HELD_MESSAGE_EXISTS','This exact request is held until the owner releases it');e.held=true;e.failureId=f.id;throw e;}
     }
-    try { return await this.requestContext.run(req,()=>this.executeRequest(req)); }
+    try { return await this.requestContext.run(req,()=>account?this.reachAccount(account,{...req,account}):this.executeRequest(req)); }
     catch (e) {
       const finishedAnswer = req?.cmd==='respond' && ['RULE_CHANGED','RULE_EXPIRED'].includes(e.code);
       if(finishedAnswer)e.notDelivered=true;
-      if(req?.cmd==='respond' && !e.held && e.code!=='AMBIGUOUS_DELIVERY'){const d=this.state.deliveries[req.deliveryId];if(d && !d.responseReceipt){d.responded=false;if(!requestRefusal(e))e.notDelivered=true;}this.save();}
+      if(req?.cmd==='respond' && !e.held && !['AMBIGUOUS_DELIVERY','NOT_YOUR_DELIVERY'].includes(e.code)){const d=this.state.deliveries[req.deliveryId];if(d && !d.responseReceipt){d.responded=false;if(!requestRefusal(e))e.notDelivered=true;}this.save();}
       // Nobody reads the refusal of a scheduled job, so it is reported like any failure, once per cause.
       const unattended=req?.cmd==='send' && !req.target && ['CHAT_UNRESOLVED','ALIASES_UNRESOLVED','TARGET_REQUIRED'].includes(e.code);
       if(unattended && Object.values(this.state.failures).some(f=>!terminal(f)&&f.error?.code===e.code&&f.unattendedChat===req.chat))throw e;
@@ -299,15 +300,21 @@ class Engine {
       throw e;
     }
   }
-  async executeRequest(req) {
+  checkRequest(req) {
     insist(req && typeof req.cmd === 'string' && req.cmd.trim(), 'INVALID_REQUEST', 'Expected a nonempty engine command');
     insist(req.account===undefined || req.account===(this.config.account || 'main'),'ACCOUNT_CONFLICT','Request account does not match this engine');
     insist(!['inbound','publish','approve','request-reply','resend'].includes(req.cmd), 'TRANSPORT_ONLY', 'WhatsApp input and owner approval are not local commands');
     insist(!req.relayed && !req.preformatted, 'UNTRUSTED_RELAY', 'Flags cannot grant transport authority');
     if(['respond','respond-none'].includes(req.cmd)){
       const account=this.replyAccount(req.deliveryId);
-      if(account && account!==(this.config.account || 'main'))return this.reachAccount(account,{...req,account});
+      if(account && account!==(this.config.account || 'main'))return account;
+      const d=this.state.deliveries[req.deliveryId];
+      if(d)this.checkDeliveryCaller(d,req.receipt);
     }
+  }
+  async executeRequest(req) {
+    const account=this.checkRequest(req);
+    if(account)return this.reachAccount(account,{...req,account});
     switch (req.cmd) {
       case 'account-key': return {ok:true,publicKey:this.accountRelay().publicKey};
       case 'account-event': return this.accountEvent(req.envelope);
@@ -1215,6 +1222,17 @@ class Engine {
   accountDirectory(account) {
     const own = path.dirname(this.stateFile), base = /\/accounts\/[^/]+$/.test(own) ? path.dirname(path.dirname(own)) : own;
     return require('./account.cjs').accountDirectory(base, account);
+  }
+  checkDeliveryCaller(d,receipt) {
+    const callers=[['claude',receipt?.sessionId],['codex',receipt?.threadId]].filter(([,id])=>id!==undefined);
+    if(!callers.length)return;
+    const [agent,id]=callers[0],target=d.target;
+    const home=this.state.homes[homeStoreKey(target)];
+    // A new persistent target gets its concrete id from the transport, never from this caller's claim.
+    const assigned=(target.kind==='standing' && !agents.isUUID(target.id)?undefined:target.id) || d.receipt?.threadId || d.receipt?.sessionId || d.receipt?.worker?.sessionId ||
+      (typeof home==='string'?home:home?.threadId || home?.sessionId);
+    const sameId=typeof id==='string' && !!id && (id===assigned || agents.isUUID(id) && agents.isUUID(assigned) && id.toLowerCase()===assigned.toLowerCase());
+    insist(callers.length===1 && agent===target.agent && sameId,'NOT_YOUR_DELIVERY','Caller identity does not match this delivery’s recorded assignment');
   }
   // A reply id, rather than the caller's last account selection, owns its return address.
   replyAccount(id) {

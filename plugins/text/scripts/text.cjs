@@ -45,11 +45,13 @@ function parse(argv, env = process.env) {
   const header = flags['--header-text'] !== undefined ? { text: flags['--header-text'] } : flags['--header'];
   const id = flags['--uuid'] || env.CODEX_THREAD_ID || env.CODEX_SESSION_ID || env.CLAUDE_CODE_SESSION_ID;
   const agent = flags['--agent'] || (env.CODEX_THREAD_ID || env.CODEX_SESSION_ID ? 'codex' : 'claude');
+  const callerReceipt=env.CODEX_THREAD_ID || env.CODEX_SESSION_ID ? {threadId:env.CODEX_THREAD_ID || env.CODEX_SESSION_ID}
+    : env.CLAUDE_CODE_SESSION_ID ? {sessionId:env.CLAUDE_CODE_SESSION_ID} : undefined;
   let inherited;
   if (env.TEXT_TARGET) { try { inherited = JSON.parse(env.TEXT_TARGET); } catch { insist(false, 'INVALID_TARGET', 'TEXT_TARGET must contain JSON'); } }
   const target = inherited || (id ? { kind: 'live', agent, host: flags['--target-host'] || env.TEXT_HOST || os.hostname(), id } : undefined);
   const payload = cmd === 'send' ? { cmd, chat: positional[0], message: positional[1] || '', style: flags['--plain'] ? 'plain' : undefined, confirmed: !!flags['--confirmed'], replyTo: flags['--reply-to'], target, name: flags['--as'], media, ...(header ? { header } : {}) }
-    : cmd === 'respond' ? { cmd, deliveryId: flags['--delivery-id'], message: positional[0] || '', media, ...(id ? {receipt:agent === 'codex' ? {threadId:id} : {sessionId:id}} : {}) }
+    : cmd === 'respond' ? { cmd, deliveryId: flags['--delivery-id'], message: positional[0] || '', media, ...(callerReceipt ? {receipt:callerReceipt} : {}) }
     : cmd === 'unsend' ? { cmd, chat: positional[0], id: positional[1], confirmed: !!flags['--confirmed'] }
     : cmd === 'agents' ? {cmd, filter: [...positional,...(flags['--all']?['--all']:[]),...(flags['--help']?['--help']:[])].join(' ')}
     : cmd === 'find' ? { cmd, query: positional[0] || '' }
@@ -58,7 +60,7 @@ function parse(argv, env = process.env) {
   insist(cmd === 'agents' || positional.length <= (['send', 'unsend'].includes(cmd) ? 2 : ['find', 'members', 'resolve', 'respond'].includes(cmd) ? 1 : 0), 'EXTRA_ARGUMENT', 'Too many positional arguments');
   const account = flags['--account'] || env.TEXT_ACCOUNT || 'main'; accountDirectory('/unused', account);
   insist(!flags['--stdin'] || positional.length===0,'EXTRA_ARGUMENT','--stdin reads the entire response from standard input');
-  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], caller: target && { target, name: identity(target, env) } };
+  return { payload, via: flags['--via'], relay: flags['--relay'], account,stdin:!!flags['--stdin'], callerReceipt, caller: target && { target, name: identity(target, env) } };
 }
 async function main(argv = process.argv.slice(2)) {
   if (argv.length === 1 && argv[0] === '--help') { console.log('text send <chat> <message> | respond --stdin --delivery-id ID < answer.txt | find <name> | resolve <name> | members <chat> | ping | status | index | roster | rules-get | request < JSON\nPlace options after the command: --account NAME --via HOST --plain --confirmed --reply-to ID --as NAME --uuid ID --agent claude|codex --target-host HOST --header label|none --header-text TEXT\nMedia: --image PATH --video PATH --gif PATH --sticker PATH --file PATH --audio PATH [--ptt]\nrequest reads {"cmd":"operation",...}; operation-specific options are documented in references/operations.md.'); return; }
@@ -83,6 +85,12 @@ async function main(argv = process.argv.slice(2)) {
       insist(!argv.includes('--account') || parsed.payload.account===parsed.account,'ACCOUNT_CONFLICT','JSON account and --account must match');
       parsed.account=parsed.payload.account;directory = runtimeDirectory(base, parsed.account, installedDirectory);
     }
+  }
+  // A reply's caller comes from the harness, independently of JSON text or inherited target metadata.
+  // Relays preserve the originating caller instead of substituting the transport process's identity.
+  if(['respond','respond-none'].includes(parsed.payload.cmd) && parsed.callerReceipt && !parsed.relay){
+    const {sessionId,threadId,...receipt}=parsed.payload.receipt || {};
+    parsed.payload.receipt={...receipt,...parsed.callerReceipt};
   }
   if (!argv.includes('--account') && !process.env.TEXT_ACCOUNT && argv[0] !== 'request') twoNumbers(parsed.payload, config, directory, base, installedDirectory);
   if (parsed.account !== 'main') parsed.payload.account = parsed.account;
