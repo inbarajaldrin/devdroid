@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { screen } = require('../engine/lib/screen.cjs');

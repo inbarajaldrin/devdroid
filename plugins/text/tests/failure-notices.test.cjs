@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 
 const {deliveryFixture}=require('./helpers/engine-fixtures.cjs');

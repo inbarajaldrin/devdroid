@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
 // What ships: Python's compiled caches (__pycache__, ignored by git) are made by running the scripts, never distributed.

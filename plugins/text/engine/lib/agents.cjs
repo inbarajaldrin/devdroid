@@ -37,26 +37,27 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
     } catch (e) { codexError = e.code || e.message; }
     return { host, rows, threads, error: claudeError && (!askScript || codexError) ? claudeError : null };
   }));
-  const agents = [];
+  const sessions = new Map();
   for (const { host, rows, threads } of lists) {
     const candidates = [
       ...rows.filter(r => r.sessionId).map(r => ({ ...r, agent: 'claude', running: running(r), updatedAt: r.updatedAt || r.lastActiveAt || r.lastActivity || r.startedAt })),
       ...threads.filter(t => t.id && t.status).map(t => ({ ...t, agent: 'codex', sessionId: t.id, running: t.status !== 'notLoaded' })),
     ];
-    // One conversation may have more than one process record; its newest record represents it.
-    const latest = new Map();
+    // Identity spans the entire roster; duplicate process or host records cannot take extra names.
     for (const row of candidates) {
       const key = agentKey({ ...row, host });
-      const kept = latest.get(key);
-      if (!kept || activity(row.startedAt || row.updatedAt) >= activity(kept.startedAt || kept.updatedAt)) latest.set(key, row);
+      const kept = sessions.get(key);
+      if (!kept || activity(row.updatedAt || row.startedAt) >= activity(kept.updatedAt || kept.startedAt)) sessions.set(key, { ...row, host });
     }
-    for (const row of latest.values()) {
-      const updatedAt = Math.max(activity(row.updatedAt), recent[agentKey({ ...row, host })] || 0);
-      // Any agent, Claude or Codex, named or not, stays listed and callable while running or used within the window.
-      if (!row.running && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
-      const name = handleOf(row.name) || handleOf(folderOf(row.cwd)) || handleOf(row.sessionId) || 'agent';
-      agents.push({ handle: name, name, baseName: name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name });
-    }
+  }
+  const agents = [];
+  for (const row of sessions.values()) {
+    const {host} = row;
+    const updatedAt = Math.max(activity(row.updatedAt), recent[agentKey(row)] || 0);
+    // Any agent, Claude or Codex, named or not, stays listed and callable while running or used within the window.
+    if (!row.running && !(updatedAt > 0 && now - updatedAt <= hours * 3600000)) continue;
+    const name = handleOf(row.name) || handleOf(folderOf(row.cwd)) || handleOf(row.sessionId) || 'agent';
+    agents.push({ handle: name, name, baseName: name, nativeName: row.name || null, host, sessionId: row.sessionId, status: row.running ? row.status || row.state || 'idle' : 'asleep', updatedAt, agent: row.agent, unnamed: !row.name });
   }
   const groups=new Map();
   for(const a of agents){if(!groups.has(a.baseName))groups.set(a.baseName,[]);groups.get(a.baseName).push(a);}
@@ -73,7 +74,7 @@ async function roster(hosts, here, execute = run, askScript, options = {}) {
   // An agent's own name outranks a name taken from its folder: when exactly one member chose the shared name,
   // it keeps it bare, and only the folder-named members take UUID endings.
   for(const [base,members] of groups)if(members.length>1){
-    const own=members.filter(a=>a.nativeName && handleOf(a.nativeName)===base),rest=own.length===1?members.filter(a=>a!==own[0]):members;
+    const own=new Set(members.filter(a=>a.nativeName && handleOf(a.nativeName)===base).map(agentKey)),rest=own.size===1?members.filter(a=>!own.has(agentKey(a))):members;
     const group={base,members:rest};choose(group);collisions.push(group);
   }
   // Extending either conflicting generated group must extend every member of that group.

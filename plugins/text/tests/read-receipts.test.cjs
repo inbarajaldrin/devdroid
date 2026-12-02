@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {write}=require('../engine/lib/store.cjs');
 const {read}=require('../engine/lib/store.cjs');

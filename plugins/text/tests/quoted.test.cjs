@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { stripFrame, quoteText, quoteBody, quotedBlock, quotedStub } = require('../engine/lib/quoted.cjs');

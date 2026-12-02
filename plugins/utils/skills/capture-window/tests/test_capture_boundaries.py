@@ -1,4 +1,5 @@
 """Capture policies and failure boundaries using fake tools and settings."""
+import environment
 import contextlib
 import io
 import json

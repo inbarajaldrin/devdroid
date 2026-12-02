@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
@@ -8,6 +9,21 @@ const rows={local:[{name:'example-worker-87',sessionId:'11111111-1111-4111-8111-
   box:[{name:'Job hunt (2)',sessionId:'55555555-5555-4555-8555-555555555555',pid:9,status:'busy'}]};
 const threads={local:[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-folder',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-folder',status:'active'},{id:'01a1cccc-0000-7000-8000-000000000001',name:'old',cwd:'/w/x',status:'notLoaded',updatedAt:Date.now()}],box:[]};
 const execute=async(bin,args)=>bin==='python3'?{stdout:JSON.stringify(threads[args.includes('--host')?args[args.indexOf('--host')+1]:'local'])}:{stdout:JSON.stringify(bin==='claude'?rows.local:rows[args[args.length-2]])};
+test('duplicate process records keep one current session and its own bare name before folder naming',async()=>{
+  const sessionId='11111111-1111-4111-8111-111111111111',startedAt='2026-12-01T08:00:00Z';
+  const busy={name:'example-agent',sessionId,startedAt,updatedAt:'2026-12-01T12:00:00Z',pid:2,status:'busy'};
+  const blocked={...busy,updatedAt:'2026-12-01T09:00:00Z',pid:1,status:'blocked'};
+  const folders=[{id:'01a1aaaa-0000-7000-8000-00000000c0de',cwd:'/w/example-agent',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',cwd:'/w/example-agent',status:'idle'}];
+  for(const records of [[blocked,busy],[busy,blocked]])for(const hosts of [['local'],['local','local']]){
+    const run=async bin=>({stdout:JSON.stringify(bin==='python3'?folders:records)});
+    const {agents}=await roster(hosts,'local',run,'/ask.py');
+    assert.equal(agents.length,3,'one row per host/harness/session before naming');
+    const own=agents.filter(a=>a.agent==='claude');assert.equal(own.length,1);
+    assert.equal(own[0].status,'busy','newer activity wins even when process start times match');
+    assert.equal(own[0].handle,'example-agent');assert.equal(resolve(agents,'example-agent'),own[0]);
+    assert.deepEqual(agents.filter(a=>a.agent==='codex').map(a=>a.handle).sort(),['example-agent-e','example-agent-f']);
+  }
+});
 test('an agent whose own name is shared keeps it bare; folder-named agents take endings',async()=>{
   const claude=[{name:'example-agent',sessionId:'11111111-1111-4111-8111-111111111111',pid:1,status:'busy',cwd:'/w/x'}];
   const codex=[{id:'01a1aaaa-0000-7000-8000-00000000c0de',name:null,cwd:'/w/example-agent',status:'idle'},{id:'01a1bbbb-0000-7000-8000-00000000beef',name:null,cwd:'/w/example-agent',status:'idle'}];

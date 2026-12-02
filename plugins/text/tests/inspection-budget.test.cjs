@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {Ask,inspectProcess}=require('../engine/lib/ask.cjs');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');

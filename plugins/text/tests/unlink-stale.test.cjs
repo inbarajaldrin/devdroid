@@ -1,3 +1,4 @@
+require('../../../test-support/home.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {unlinkStale}=require('../scripts/setup.cjs');
 function relay(t,{linkedVia='home-box',me='15550003601:75@s.whatsapp.net'}={}){
