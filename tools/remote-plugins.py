@@ -38,6 +38,11 @@ try:
         run('git', 'checkout', '--detach', commit, cwd=checkout)
         result['after'] = commit
         run('claude', 'plugin', 'marketplace', 'update', 'devdroid')
+        result['after'] = run('git', 'rev-parse', 'HEAD', cwd=checkout)
+        if result['after'] != commit:
+            raise ValueError('marketplace update changed the deployed commit')
+        if run('git', 'rev-parse', '--abbrev-ref', 'HEAD', cwd=checkout) != 'HEAD':
+            raise ValueError('marketplace update did not preserve the detached checkout')
         for plugin in plugins:
             run('claude', 'plugin', 'update', plugin)
         result['after'] = run('git', 'rev-parse', 'HEAD', cwd=checkout)

@@ -32,7 +32,7 @@ function fixture(t){
   const shim=(name,body)=>{fs.writeFileSync(path.join(bin,name),'#!/usr/bin/env python3\n'+body,{mode:0o755});};
   shim('ssh',`import os,sys,subprocess,json\na=sys.argv[1:]\nwhile a and a[0]=='-o': a=a[2:]\nassert a.pop(0)=='fixture.invalid'\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['ssh',a])+ '\\n')\ne=dict(os.environ,HOME=os.environ['REMOTE_HOME'])\nsys.exit(subprocess.run(a[0],shell=True,env=e,cwd=e['HOME']).returncode)\n`);
   shim('scp',`import os,sys,shutil,shlex,json\na=[v for v in sys.argv[1:] if v!='-q']\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['scp',a])+'\\n')\ndef remote(p):\n if not p.startswith('fixture.invalid:'):return p\n p=shlex.split(p.split(':',1)[1])[0]\n return p if p.startswith('/') else os.path.join(os.environ['REMOTE_HOME'],p)\nfor s in a[:-1]:shutil.copy(remote(s),remote(a[-1]))\n`);
-  shim('claude',`import os,sys,json\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['claude',sys.argv[1:]])+'\\n')\nif os.environ.get('FAIL_PLUGIN') and sys.argv[1:3]==['plugin','update']:sys.exit(1)\nprint('updated')\n`);
+  shim('claude',`import os,sys,json,subprocess\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['claude',sys.argv[1:]])+'\\n')\nif os.environ.get('FAIL_PLUGIN') and sys.argv[1:3]==['plugin','update']:sys.exit(1)\nif os.environ.get('DRIFT_MARKET') and sys.argv[1:3]==['plugin','marketplace']:subprocess.run(['git','checkout','--detach',os.environ['DRIFT_COMMIT']],cwd=os.environ['DRIFT_MARKET'],check=True,capture_output=True)\nprint('updated')\n`);
   shim('systemctl',`import os,sys,json\nwith open(os.environ['ACTION_LOG'],'a') as f:f.write(json.dumps(['restart',sys.argv[1:]])+'\\n')\n`);
   return {repo,home,market,before,after,git,env,log,run:(only='text,plugins')=>spawnSync(process.execPath,[path.join(repo,'tools/deploy.mjs'),'--host','fixture.invalid','--only',only],{encoding:'utf8',env,timeout:20000}),events:()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse):[]};
 }
@@ -66,4 +66,11 @@ for(const kind of ['tracked','untracked','staged'])test(`local ${kind} changes r
 test('plugin update failure prevents engine installation and restart',t=>{
   const f=fixture(t);f.env.FAIL_PLUGIN='1';const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);
   assert.equal(f.events().some(c=>['engine','restart'].includes(c[0])),false);
+});
+
+test('marketplace refresh must preserve the deployed commit before updating installed plugins',t=>{
+  const f=fixture(t);f.env.DRIFT_MARKET=f.market;f.env.DRIFT_COMMIT=f.before;
+  const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);
+  assert.match(r.stdout+r.stderr,/marketplace update changed the deployed commit/);
+  assert.equal(f.events().some(c=>['engine','restart'].includes(c[0]) || c[0]==='claude' && c[1][1]==='update'),false);
 });
