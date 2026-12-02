@@ -77,8 +77,8 @@ function machines({add = [], localHost, home = process.env.HOME || os.homedir(),
     fs.rmdirSync(lock);
   }
 }
-function withMachines(config) {
-  // Discovery inventory never enrolls an engine for rule replication or relay trust.
-  return {...config, agentMachines: [...new Set([config.host,...(config.machines || []),...readMachines().hosts])].filter(Boolean)};
+function textHosts(config) {
+  // WhatsApp calls only configured engines; shared registry membership supplies no delivery route.
+  return [...new Set([config.host,...(config.machines || []),...(config.proxyReceivers || [])].filter(Boolean))];
 }
-module.exports = {machines, readMachines, withMachines};
+module.exports = {machines, readMachines, textHosts};

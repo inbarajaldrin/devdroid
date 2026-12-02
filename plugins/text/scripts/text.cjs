@@ -67,8 +67,7 @@ async function main(argv = process.argv.slice(2)) {
   const installed = read(path.join(installedDirectory, 'config.json'), {});
   const argAccount = argv.includes('--account') ? argv[argv.indexOf('--account') + 1] : process.env.TEXT_ACCOUNT || installed.account || 'main';
   let directory = runtimeDirectory(base, argAccount, installedDirectory);
-  const savedConfig = read(path.join(directory, 'config.json'), {});
-  const config = savedConfig.host ? require('../engine/lib/machines.cjs').withMachines(savedConfig) : savedConfig;
+  const config = read(path.join(directory, 'config.json'), {});
   const parsed = parse(argv, { ...process.env, TEXT_HOST: process.env.TEXT_HOST || config.host, TEXT_ACCOUNT: argAccount });
   if(parsed.stdin){const chunks=[];for await(const chunk of process.stdin)chunks.push(chunk);responseFromStdin(parsed.payload,Buffer.concat(chunks).toString('utf8'));}
   if (argv[0] === 'request') {

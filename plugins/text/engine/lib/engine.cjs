@@ -1127,7 +1127,7 @@ class Engine {
       only=people.length>0&&people.every(p=>[p.id,p.lid,p.phoneNumber].filter(Boolean).some(j=>mine.has(bare(j))));}catch{}
     this.ownerGroups.set(chat,{at:this.now(),only});return only;
   }
-  agentHosts(){return [...new Set([this.config.host,...(this.config.agentMachines || this.config.machines || [])].filter(Boolean))];}
+  agentHosts(){return require('./machines.cjs').textHosts(this.config);}
   async agentList(fresh=false){
     if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
     const recent = {};
@@ -1423,9 +1423,9 @@ class Engine {
     const sent = this.state.sent[m.quotedId];
     try {
       if (decision.host && decision.host !== this.config.host) {
-        const proxy=(this.config.proxyReceivers || []).includes(decision.host);
-        this.state.inbound[key].status = proxy?'forwarding':'foreign';this.state.inbound[key].forwardHost=decision.host; this.save();
-        if ((this.config.proxyReceivers || []).includes(decision.host)) {
+        const canForward=this.peers().includes(decision.host);
+        this.state.inbound[key].status = canForward?'forwarding':'foreign';this.state.inbound[key].forwardHost=decision.host; this.save();
+        if (canForward) {
           const forwarded = { ...m, raw: undefined };
           if (m.media) try { forwarded.attachmentFile = await this.pool.run(()=>this.wa.download(m)); } catch (e) {const error=new Refusal('MEDIA_INTAKE_FAILED',m.media.kind+' could not be downloaded: '+e.message);error.notDelivered=true;throw error;}
           try {

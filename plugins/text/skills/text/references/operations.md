@@ -253,12 +253,15 @@ A minimal valid `config.json` for one machine is:
 Replace the invented aliases and JIDs with resolved choices. `host` is this machine's
 SSH alias; `homeHost` owns unmatched owner controls; setup's `machines` input adds
 chosen SSH aliases, including this host, to `~/.devdroid/machines.json`. That shared
-registry supplies agent discovery for `/ask`, move-session and `/text`. Its first
+registry supplies the full machine inventory for `/ask` and move-session. Its first
 setup or explicit move merges existing neutral hosts, main and secondary-account
 config lists, and hosts in old move records without removing valid aliases. Reads
-never enroll hosts or trigger migration; the daemon takes up inventory changes on
-restart. Registry and routing files must be owned by the current user with
-owner-only access (normally `0600`); unsafe permissions or symlinks refuse. A moved
+never enroll hosts or trigger inventory migration. Registry and routing files must
+be owned by the current user with owner-only access (normally `0600`). Legacy
+inventory sources and routing records from the old writer may have `0644` mode;
+after verifying ownership, regular-file type and no group/world write access, the
+reader tightens that open file to owner-only mode without changing its contents.
+Wrong owners, symlinks and writable legacy files refuse before repair. A moved
 session can redirect only to an enrolled host, otherwise its message stays held.
 The registry has `version:1`, a `hosts` array,
 optional `localHost`, and `legacyImported:true` after migration. Writers serialize
@@ -266,8 +269,10 @@ read/merge/atomic replacement with the `~/.devdroid/machines.lock` directory.
 An invalid neutral file refuses rather than being overwritten. A writer waits at
 most five seconds for the lock; inspect a crashed writer before removing its
 abandoned empty lock directory. Separately, config `machines` names only the chosen
-`/text` replication peers. Adding a host to shared agent discovery never adds it
-to rule replication or relay trust. `ownerChat` is the owner's DM, and `owners` lists the
+`/text` engine peers. WhatsApp discovery uses only this host, those peers and
+`proxyReceivers`; all foreign calls use their inbound engine relay. Adding a host
+to the shared inventory never adds it to WhatsApp discovery, rule replication or
+relay trust. `ownerChat` is the owner's DM, and `owners` lists the
 owner's resolved identities. `noticeChat`, a private group, receives the engine's notices, drafts and approvals instead of `ownerChat`. The agent that answers `noticeChat` also hears of every held message, with its id and reason, and fixes it without being asked. A notice about one of the owner's own private chats (`private:true`) stays in that chat; going to the owner separately is for chats with other people. Linked machines take the same `noticeChat`; approvals typed there count like the owner chat. `{"cmd":"group-create","subject":NAME}` makes a group that already contains the account the owner reads (`ownerChat`); the sending account is the creator, so with two accounts the agent's number sends and the owner's own number receives. `{"cmd":"group-add","chat":GROUP,"participant":OWNER_ID}` adds another of the owner's own accounts, so two accounts can share one notice group; it refuses anyone else. `aiPrefix` labels plain messages, `devdroid — ` unless the owner chooses other visible text. Optional `userChat` is
 the notification destination; `mode:"single"` and `agentTag` select one-number marking.
 `account` defaults to main. `linkedVia` and `proxyReceivers` select SSH delegation;
@@ -410,6 +415,9 @@ Routing still takes the full @name. /list MACHINE, /list claude,
 /list codex and /list STATE filter the roster, and filters can be combined.
 /list --help explains the options. Unreachable machines remain named. The same
 options work with `text.cjs agents`, or JSON `{"cmd":"agents","filter":"peer.invalid codex --all"}`.
+Only configured `/text` engines appear in callable discovery. Hosts present solely
+in the shared `/ask`/move-session registry are omitted; a tag that matches no
+reachable agent gets the existing unknown-agent note.
 Both harnesses use their session/thread name as @name, or their folder when unnamed.
 Spaces and punctuation become hyphens and letters lowercase; endings are kept. A leading underscore is valid. Empty normalized names fall back to the folder, then the id.
 Names shared across machines or harnesses use the shortest common UUID-ending length that distinguishes the whole group and avoids all canonical names. Generated-group conflicts extend whole groups. An agent's own name outranks a folder-derived one: when exactly one agent chose a shared name, it keeps that name bare and only the folder-named agents take endings. Every appended part belongs to that agent's UUID; identical UUIDs or exhausted endings refuse group tags. Generated-name lookup checks the ending's unique UUID owner across the whole group before applying machine or harness scope. Old endings may still reach their matching UUID if unique, but absent or ambiguous endings are refused with a reason. Typed tags follow current-roster ownership. Rule saves, group listener proposals, queued sends and initial installation resolve generated references before saving and store their full UUID; missing or ambiguous references refuse the save. Saved generated references remain exact when their short ending is reused. Native names stay named references, and existing unchanged routes are preserved. Binding happens before approval and replication, so replicas receive the same UUID. Reply headers and notices use this same name. Every agent, named or not,
