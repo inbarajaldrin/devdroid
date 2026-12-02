@@ -90,3 +90,11 @@ for line in sys.stdin:
             finally:
                 if receipt.exists() and json.loads(receipt.read_text()).get("socket"):
                     deliver("close")
+                    deadline = time.monotonic() + 10
+                    while True:
+                        closed = json.loads(receipt.read_text())
+                        if closed.get("closed") and not Path(closed["socket"]).exists():
+                            break
+                        self.assertLess(time.monotonic(), deadline, "fixture worker did not finish closing")
+                        time.sleep(.02)
+                    self.assertEqual(closed["exitCode"], 0)
