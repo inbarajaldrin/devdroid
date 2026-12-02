@@ -121,7 +121,7 @@ def test_codex_name_failure_retains_id_and_never_submits_work(tmp_path):
 
 
 @pytest.mark.parametrize('flags, expected', [
-    (['--inspect'], {'threadId':SID,'name':'previous','cwd':'/work/folder','status':'idle'}),
+    (['--inspect'], {'threadId':SID,'name':'previous','cwd':'/work/folder','status':'idle','compactedAt':None}),
     (['--rename','worker'], {'threadId':SID,'name':'worker','previous':'previous'}),
 ])
 def test_codex_inspect_and_rename_use_the_same_target_without_a_turn(tmp_path, flags, expected):

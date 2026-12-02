@@ -893,6 +893,7 @@ def _main():
     parser.add_argument("--name", help="Name the new thread before its first turn (with --start)")
     parser.add_argument("--rename", help="Rename the target thread, keeping its id")
     parser.add_argument("--inspect", action="store_true", help="Describe the target thread without delivering")
+    parser.add_argument("--context-file", help="With --inspect, JSON message identity and full text to check in current context")
     parser.add_argument("--steer", action="store_true", help="Add input to the target's currently active turn")
     parser.add_argument("--auto", action="store_true", help="Select steer/start from the target state; no retries")
     parser.add_argument("--mid-turn", action="store_true", help="Deliver to an exact target mid-turn without interrupting; handle a completed-turn race")
@@ -973,7 +974,11 @@ def _main():
         else:
             target = resolve_thread_exact(client, threads, args.session) if args.exact else resolve_thread_live(client, threads, args.session)
             if args.inspect:
-                print(json.dumps({"threadId":target["id"], "name":target.get("name"), "cwd":target.get("cwd"), "status":status_type(target)}))
+                sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+                from context_history import inspect_history
+                probe = json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None
+                print(json.dumps({"threadId":target["id"], "name":target.get("name"), "cwd":target.get("cwd"), "status":status_type(target),
+                                  **inspect_history(target["id"], "codex", probe)}))
                 return
             if args.rename is not None:
                 client.request("thread/name/set", {"threadId":target["id"], "name":args.rename})

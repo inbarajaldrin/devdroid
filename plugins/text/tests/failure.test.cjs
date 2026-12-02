@@ -188,7 +188,7 @@ test('a killed ask handshake is unknown even with quota prose and cannot be repl
 test('a home start with missing metadata stays held until an inspected session ID avoids a second start',async t=>{
   const f=fixture(t),home={kind:'home',agent:'claude', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{allowedTools:[],permissionMode:'default'},host:'local',cwd:'/project'},r=f.e.rules().rules[0],calls=[];
   write(f.options.rulesFile,{version:1,rules:[{...r,target:home}]});
-  f.e.ask=new Ask({directory:f.dir,script:'/fake/ask.py',execute:async(_bin,args)=>{calls.push(args);fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted',code:'ENQUEUED'}));if(calls.length>1)fs.writeFileSync(args[args.indexOf('--metadata')+1],JSON.stringify({sessionId:f.target.id,status:'delivered'}));return {stdout:'',stderr:''};}});
+  f.e.ask=new Ask({directory:f.dir,script:'/fake/ask.py',execute:async(_bin,args)=>{if(args.includes('--inspect')){assert.ok(args.includes('--compaction-only'));return {stdout:'{"compactedAt":0}',stderr:''};}calls.push(args);fs.writeFileSync(args[args.indexOf('--outcome')+1],JSON.stringify({version:1,kind:'accepted',code:'ENQUEUED'}));if(calls.length>1)fs.writeFileSync(args[args.indexOf('--metadata')+1],JSON.stringify({sessionId:f.target.id,status:'delivered'}));return {stdout:'',stderr:''};}});
   await assert.rejects(f.receive(),{code:'ASK_ACCEPTANCE_UNKNOWN'});const held=Object.values(f.e.state.failures)[0];
   await assert.rejects(f.owner('resend '+held.id),{code:'ACCEPTANCE_UNKNOWN'});assert.equal(calls.length,1);
   await assert.rejects(f.e.request({cmd:'failure-resolve',id:held.id,outcome:'accepted',evidence:'Inspected the started home session'}),{code:'ASK_METADATA'});
@@ -203,30 +203,30 @@ test('an accepted agent reply reconciles a lost ask acknowledgement instead of r
   assert.equal(f.sends.filter(s=>s.chat==='jobs@g.us').length,1);await assert.rejects(f.owner('resend '+held.id),{code:'RESEND_ALREADY_RELEASED'});
 });
 test('a message the engine stopped on before dispatch retries by itself, once, with no hold or notice',async t=>{
-  const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});
+  const f=fixture(t);f.e.currentAgent=()=>new Promise(()=>{});
   void f.receive({id:'before-prompt'}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.ask.inspect=async()=>({});f.restart();await f.e.retry();
+  f.restart();await f.e.retry();
   const failures=Object.values(f.e.state.failures);assert.equal(failures.length,1);assert.equal(failures[0].error.code,'INTAKE_INTERRUPTED');assert.equal(failures[0].status,'sent');
   assert.equal(f.asks.length,1);assert.match(f.asks[0][1],/original question/);assert.equal(f.sends.length,0);
   await assert.rejects(f.owner('resend '+failures[0].id),{code:'RESEND_ALREADY_RELEASED'});assert.equal(fs.readdirSync(f.e.intakeDirectory).length,0);
   f.restart();await f.e.retry();assert.equal(f.asks.length,1);
 });
 test('an interrupted message whose retry fails for another reason is held and reported',async t=>{
-  const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});
+  const f=fixture(t);f.e.currentAgent=()=>new Promise(()=>{});
   void f.receive({id:'before-prompt'}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.ask.inspect=async()=>({});f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};f.restart();await f.e.retry();
+  f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};f.restart();await f.e.retry();
   const held=Object.values(f.e.state.failures).find(x=>x.status==='held');assert.ok(held);assert.match(f.sends.at(-1).text,/original question/);
   f.ask.deliver=async(...a)=>{f.asks.push(a);return {status:'delivered'};};await f.owner('resend '+held.id);assert.equal(f.asks.length,1);
 });
 test('WhatsApp redelivery before the first retry tick cannot erase interrupted intake',async t=>{
-  const f=fixture(t);f.ask.inspect=()=>new Promise(()=>{});void f.receive({id:'redelivered'}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.ask.inspect=async()=>({});f.restart();const duplicate=await f.receive({id:'redelivered'});assert.equal(duplicate.duplicate,true);
+  const f=fixture(t);f.e.currentAgent=()=>new Promise(()=>{});void f.receive({id:'redelivered'}).catch(()=>{});await new Promise(r=>setImmediate(r));
+  f.restart();const duplicate=await f.receive({id:'redelivered'});assert.equal(duplicate.duplicate,true);
   assert.equal(Object.keys(f.e.state.failures).length,1);assert.equal(f.asks.length,1);
 });
 test('interrupted DM intake replays through its canonical phone/LID address',async t=>{
   const f=fixture(t),rule=f.e.rules().rules[0];write(f.options.rulesFile,{version:1,rules:[{...rule,chat:'friend@s.whatsapp.net',aliases:['friend@lid']}]});
-  f.ask.inspect=()=>new Promise(()=>{});void f.receive({id:'aliased',chat:'friend@lid',chatAliases:['friend@lid','friend@s.whatsapp.net']}).catch(()=>{});await new Promise(r=>setImmediate(r));
-  f.ask.inspect=async()=>({});f.restart();await f.e.retry();assert.equal(f.asks.length,1);
+  f.e.currentAgent=()=>new Promise(()=>{});void f.receive({id:'aliased',chat:'friend@lid',chatAliases:['friend@lid','friend@s.whatsapp.net']}).catch(()=>{});await new Promise(r=>setImmediate(r));
+  f.restart();await f.e.retry();assert.equal(f.asks.length,1);
 });
 test('attachment intake failures hold text and raw metadata until one genuine resend recovers all content',async t=>{
   const f=fixture(t);f.wa.download=async()=>{throw new Error('attachment fetch refused');};

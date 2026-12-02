@@ -110,14 +110,15 @@ class AskTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             transcript = Path(directory)/'.claude/projects/project/new-id.jsonl'
             transcript.parent.mkdir(parents=True)
-            transcript.write_text('{"type":"compact_boundary","timestamp":"2026-01-01T00:00:00Z"}\n')
+            transcript.write_text('{"type":"system","subtype":"compact_boundary","uuid":"boundary","parentUuid":null,"timestamp":"2026-01-01T00:00:00Z"}\n')
+            probe=Path(directory)/'probe.json';probe.write_text(json.dumps({'text':'a fixture quote'}))
             old={'name':'old','sessionId':'old-id','parkedJobId':'job'}
             new={'name':'new','sessionId':'new-id','jobId':'job'}
             from contextlib import redirect_stdout
             import io
             output=io.StringIO()
             with patch.dict(os.environ,{'HOME':directory}), \
-                 patch('sys.argv',['ask.py','--exact','--inspect','--session','old-id']), \
+                 patch('sys.argv',['ask.py','--exact','--inspect','--session','old-id','--context-file',str(probe)]), \
                  patch.object(ask,'native_roster',return_value=[old,new]), \
                  patch.object(ask,'_local_session_files',return_value=[]), \
                  patch.object(ask,'direct_socket_send') as send, redirect_stdout(output):

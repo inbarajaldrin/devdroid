@@ -7,7 +7,7 @@ function fixture(t,overrides={}){
  const config={host:'local.invalid',homeHost:'local.invalid',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},sends=[],asks=[];
  const rulesFile=path.join(directory,'rules.json'),stateFile=path.join(directory,'state.json');write(rulesFile,{version:1,rules:[rule]});
  const wa={messageId:nativeId,status:async()=>({ready:true,linked:true}),resolve:async c=>c==='me'?config.ownerChat:c,send:async(chat,text,options)=>{sends.push({chat,text,options});return {key:{id:options.id}};}};
- const ask={deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}};const options={config,rulesFile,stateFile,wa,ask};let engine=new Engine(options),serial=0;
+ const ask={inspect:async()=>({compactedAt:0}),deliver:async(...args)=>{asks.push(args);return {status:'delivered'};}};const options={config,rulesFile,stateFile,wa,ask};let engine=new Engine(options),serial=0;
  return {directory,target,rule,config,rulesFile,stateFile,wa,ask,asks,sends,options,get e(){return engine;},restart(){engine=new Engine(options);return engine;},message:m=>({id:'input-'+(++serial),chat:rule.chat,senders:['contact@lid'],text:'fixture input',...m})};
 }
 test('F1: the real pinned Baileys ID function supports owner sends, responses and failure notices',async t=>{
@@ -198,18 +198,19 @@ test('a changed persistent worker permission choice refuses aloud before reusing
  const adapter=new Ask({directory:f.directory,script:'/fixture/ask.py',execute:async()=>{throw new Error('must not reuse the old worker');}});await assert.rejects(adapter.deliver(target,'fixture',{}),{code:'ASK_WORKER_PERMISSIONS_CHANGED'});
 });
 
-test('how to answer reaches an agent once, then only what each message needs',async t=>{
- const f=fixture(t);await f.e.receive(f.message({id:'first',text:'one'}));await f.e.receive(f.message({id:'second',text:'two'}));
+test('every message carries response instructions while the long briefing stays conditional',async t=>{
+ const f=fixture(t);f.rule.target.rolePrompt='Fixture role for this chat.';write(f.rulesFile,{version:1,rules:[f.rule]});await f.e.receive(f.message({id:'first',text:'one'}));await f.e.receive(f.message({id:'second',text:'two'}));
  const [first,second]=[f.asks.at(-2)?.[1]??f.asks[0][1],f.asks.at(-1)[1]];
- assert.match(first,/never interpolate WhatsApp content/);assert.doesNotMatch(second,/never interpolate WhatsApp content/);
- assert.match(second,/BEGIN_UNTRUSTED_/);assert.match(second,/mode /);assert.match(second,/delivery /);assert.ok(second.length<first.length/2);
+ for(const prompt of [first,second]){assert.match(prompt,/never interpolate WhatsApp content/);assert.match(prompt,/respond --stdin/);assert.match(prompt,/Feed JSON/);assert.match(prompt,/Mode: answer/);}
+ assert.ok(first.includes(f.rule.target.rolePrompt));assert.ok(!second.includes(f.rule.target.rolePrompt));
+ assert.match(second,/BEGIN_UNTRUSTED_/);assert.match(second,/reply-to handle/);assert.ok(second.length<first.length);
 });
 test('the guidance returns after a compaction, a day, or a delivery that failed',t=>{
  const f=fixture(t),target={agent:'claude',host:'local',id:'a'},d={target};
  assert.equal(f.e.needsBriefing(d),true);
  const key=Object.keys(f.e.state.briefed||{});f.e.state.briefed={};
  const brief=ts=>{f.e.state.briefed={};f.e.state.briefed[require('node:crypto').createHash('sha256').update(JSON.stringify(['claude','local','a'])).digest('hex')]={id:'x',ts};};
- const now=Date.now();brief(now);assert.equal(f.e.needsBriefing(d),false);
+ const now=Date.now();brief(now);assert.equal(f.e.needsBriefing(d,0),false);assert.equal(f.e.needsBriefing(d),true);
  assert.equal(f.e.needsBriefing(d,now+1000),true);
  brief(now-25*60*60*1000);assert.equal(f.e.needsBriefing(d),true);
  brief(now);f.e.state.deliveries.x={status:'failed'};assert.equal(f.e.needsBriefing(d),true);
@@ -238,15 +239,6 @@ test('with one shared account, the owner\'s own message gets a ✅ when an agent
  const calls=[];const {proxy}=require('../engine/lib/proxy.cjs');const p=proxy({host:'h',directory:'/unused',send:async(host,payload)=>{calls.push(payload);return {ok:true};}});
  await p.acknowledge({id:'ABCDEF1234',remoteJid:'room@g.us',fromMe:true});
  assert.equal((await f.e.request(calls[0])).ok,true);assert.deepEqual(reacted.at(-1),['ABCDEF1234','room@g.us',true,'✅']);
-});
-test('the last Codex compaction is read from the rollout, and new ones are noticed',t=>{
- const {codexCompactedAt}=require('../engine/lib/ask.cjs'),home=fs.mkdtempSync(path.join(os.tmpdir(),'codex-home-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
- const day=path.join(home,'sessions/2026/11/02');fs.mkdirSync(day,{recursive:true});const id='44444444-4444-4444-8444-444444444444',file=path.join(day,`rollout-2026-01-01T00-00-00-${id}.jsonl`);
- const line=(ts,type,extra='')=>JSON.stringify({timestamp:ts,ordinal:1,type,payload:{message:extra}})+'\n';
- fs.writeFileSync(file,line('2026-11-02T10:00:00.000Z','response_item','"type":"compacted"')+line('2026-11-02T11:00:00.000Z','compacted'));
- assert.equal(codexCompactedAt(id,home),Date.parse('2026-11-02T11:00:00.000Z'));
- fs.appendFileSync(file,line('2026-11-02T12:00:00.000Z','compacted'));assert.equal(codexCompactedAt(id,home),Date.parse('2026-11-02T12:00:00.000Z'));
- assert.equal(codexCompactedAt('missing-thread',home),null);
 });
 
 test('a rule change reads as plain sentences, names every field, and is confirmed by a swipe',async t=>{
@@ -291,9 +283,9 @@ test('a change to the same agent says what changed and names it by its id or as 
 
 test('a changed role reaches a running agent with its next message',async t=>{
  const f=fixture(t);await f.e.receive(f.message({id:'r1',text:'one'}));await f.e.receive(f.message({id:'r2',text:'two'}));
- assert.doesNotMatch(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+ assert.doesNotMatch(f.asks.at(-1)[1],/Keep the current task/);
  const key=Object.keys(f.e.state.briefed)[0];f.e.state.briefed[key].role='an older role';
- await f.e.receive(f.message({id:'r3',text:'three'}));assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+ await f.e.receive(f.message({id:'r3',text:'three'}));assert.match(f.asks.at(-1)[1],/Keep the current task/);
 });
 
 test('a fresh agent signs its messages with its roster name and thread id',t=>{

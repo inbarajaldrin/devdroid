@@ -145,15 +145,75 @@ test('state retains capped stubs instead of full Baileys thumbnails, and dedupes
   const saved=JSON.parse(fs.readFileSync(f.stateFile));assert.ok(Object.keys(saved.inbound).length<=600);assert.doesNotMatch(JSON.stringify(saved),/thumbnail/);
   const restarted=new Engine(f.options);assert.equal((await restarted.receive(f.message({id:'noise649',text:'ordinary'}))).duplicate,true);
 });
-test('quoted context uses the live compaction tiers and file pointer',async t=>{
-  const f=fixture(t,{answerMode:'answer'});f.ask.inspect=async()=>({compactedAt:0});
+test('quoted context omits visible messages of any age and includes absent messages in full',async t=>{
+  const f=fixture(t,{answerMode:'answer'});const probes=[];
+  f.ask.inspect=async(_target,probe)=>{if(probe)probes.push(probe);return {quoteInContext:true};};
   const first=await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:'first body',media:{kind:'file',name:'report.pdf',data:'YWJj'}});
   const latest=await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:'latest body'});
   await f.receive({quotedId:latest.id,quotedOwn:true,quotedText:f.sends.at(-1).text,text:'@ai newest'});assert.doesNotMatch(f.asks.at(-1)[1],/Replying to/);
   f.engine.state.sent[first.id].ts-=1000;
-  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai older'});assert.match(f.asks.at(-1)[1],/report.pdf/);
-  f.ask.inspect=async()=>({compactedAt:Date.now()+1000});
-  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai compacted'});assert.match(f.asks.at(-1)[1],/first body/);assert.doesNotMatch(f.asks.at(-1)[1],/_11111111/);
+  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai older'});assert.doesNotMatch(f.asks.at(-1)[1],/Replying to|first body|report.pdf/);
+  assert.equal(probes.at(-1).messageId,first.id);assert.equal(probes.at(-1).text,'first body');
+  f.ask.inspect=async()=>({quoteInContext:false});
+  await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai compacted'});assert.match(f.asks.at(-1)[1],/first body/);assert.match(f.asks.at(-1)[1],/report.pdf/);assert.doesNotMatch(f.asks.at(-1)[1],/_11111111/);
+  assert.match(f.asks[0][1],/\[reply-to handle: [0-9a-f-]+\]/);
+});
+
+test('unreadable history includes the complete sent body after restart',async t=>{
+  const f=fixture(t,{answerMode:'answer'}),body='long answer\n'.repeat(2200)+'final line';
+  const sent=await f.engine.request({cmd:'send',chat:f.rule.chat,confirmed:true,target,message:body});
+  assert.ok(f.engine.state.sent[sent.id].text.includes(body));
+  f.ask.inspect=async()=>{throw new Error('history unavailable');};
+  const restarted=new Engine(f.options);
+  await restarted.receive(f.message({quotedId:sent.id,quotedOwn:true,quotedText:'short bubble',text:'follow up'}));
+  assert.ok(f.asks.at(-1)[1].includes(body));assert.doesNotMatch(f.asks.at(-1)[1],/before your context was compacted/);
+});
+
+test('review: header none preserves the exact body in both quote probe and fallback',async t=>{
+  const f=fixture(t,{answerMode:'answer'}),body='*Do not deploy*\n\nUse staging.';let probe;
+  const sent=await f.engine.request({cmd:'send',chat:f.config.ownerChat,confirmed:true,target,header:'none',message:body});
+  f.ask.inspect=async(_target,p)=>{if(p)probe=p;return {quoteInContext:null};};
+  await f.receive({chat:f.config.ownerChat,senders:['owner@lid'],quotedId:sent.id,quotedOwn:true,quotedText:body,text:'follow up'});
+  assert.equal(probe.text,body);
+  assert.ok(f.asks.at(-1)[1].includes(body));
+  assert.equal(f.engine.state.sent[sent.id].body,body);
+});
+
+test('review: ordinary input does not inspect quote history',async t=>{
+  const f=fixture(t,{answerMode:'answer'});const probes=[];
+  f.ask.inspect=async(_target,probe)=>{probes.push(probe);return {compactedAt:0};};
+  await f.receive();assert.deepEqual(probes,[undefined]);
+});
+
+test('recheck: ordinary input restores full briefing and saved role after compaction',async t=>{
+  const role='Fixture role: verify staging before release.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let compactedAt=0;
+  f.ask.inspect=async(_target,probe)=>{assert.equal(probe,undefined);return {compactedAt};};
+  await f.receive();await f.receive();assert.ok(!f.asks.at(-1)[1].includes(role));assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+  compactedAt=Date.now()+1000;await f.receive();
+  const prompt=f.asks.at(-1)[1];assert.match(prompt,/never interpolate WhatsApp content/);assert.ok(prompt.includes(role));assert.match(prompt,/Feed JSON/);
+});
+
+test('recheck: unknown compaction restores essential guidance on ordinary input',async t=>{
+  const f=fixture(t,{answerMode:'answer'});f.ask.inspect=async()=>({compactedAt:null});
+  await f.receive();await f.receive();assert.match(f.asks.at(-1)[1],/never interpolate WhatsApp content/);
+});
+
+test('admission compaction cannot remove essential guidance from the next input',async t=>{
+  const role='Fixture saved role.',f=fixture(t,{answerMode:'answer',target:{...target,rolePrompt:role}});let admissions=0,wiped=false;
+  f.ask.inspect=async()=>({compactedAt:0});
+  f.ask.deliver=async(_target,prompt)=>{
+    if(++admissions===2)wiped=true;
+    if(wiped){
+      assert.ok(prompt.includes('respond --stdin'));
+      assert.ok(prompt.includes(require('node:path').resolve(__dirname,'../scripts/text.cjs')));
+      assert.match(prompt,/Feed JSON.*"deliveryId".*"message"/);
+      assert.match(prompt,/Mode: answer/);
+      assert.doesNotMatch(prompt,/as before/);
+      assert.ok(!prompt.includes(role));
+    }
+    return {status:'delivered'};
+  };
+  await f.receive();await f.receive();assert.equal(admissions,2);
 });
 test('owner aliases and plain-message return targets stay exact',async t=>{
   const f=fixture(t,{chat:'friend@s.whatsapp.net',answerMode:'answer'});

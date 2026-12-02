@@ -29,7 +29,7 @@ test('readable session names and single-number stamps preserve the live return a
   const target={kind:'live',agent:'claude',host:'local',id,name:'example/worker'};
   assert.equal(identity(target,{HOME:root}),'example/worker');
   const framed=stamp(target,identity(target,{HOME:root}),'body',{mode:'single',agentTag:'[helper]'});
-  assert.ok(framed.startsWith('[helper]\n`Claude · example/worker`\n'));assert.equal(stripFrame(framed),'body');assert.doesNotMatch(framed,/_text:/);
+  assert.ok(framed.startsWith('[helper]\n`Claude · example/worker`\n'));assert.equal(stripFrame(framed,target),'body');assert.doesNotMatch(framed,/_text:/);
 });
 test('account selection and voice-note options survive the same CLI used locally and remotely',t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-account-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

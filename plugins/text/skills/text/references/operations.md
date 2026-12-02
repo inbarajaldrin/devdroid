@@ -81,7 +81,11 @@ When an agent picks up the owner's message, the owner sees it: read ticks when t
 another number, or a ✅ reaction on their message when they share the agent's account (one number),
 whose own messages never show read ticks.
 
-An agent gets the full answering guidance on its first message, and again after a compaction, after a day, or after a failed delivery. Every message keeps its sender, fence, delivery ID and mode.
+At dispatch, every delivery receives short answering instructions: the respond command, JSON shape and mode line. This also covers retained and held deliveries and linked-host input. Existing instruction frames are reused or refreshed once, preserving message text and quotes. The longer briefing and saved role remain conditional on first delivery, compaction, elapsed time, a failed delivery, or unknown continuity. Compaction is checked independently of quote visibility with a bounded tail. The entire inspection path, including discovery and roster lookup, shares a 0.75-second deadline. Node starts the inspector in a dedicated process group and reserves the final 0.2 seconds for group-scoped TERM/KILL escalation, only while the leader remains unreaped. Python neither tracks PIDs nor adopts subprocesses. Every message keeps its sender, fence and delivery ID.
+
+A grandchild that deliberately leaves the inspection's process group can outlive the inspection.
+
+Quote visibility is checked before queueing and admission. If compaction occurs after that check but before the agent receives the reply, an omitted quote may no longer be available. This race is accepted; quotes follow the visibility check. Essential answering instructions still arrive with every delivery.
 
 # JSON entrance and approval
 
@@ -188,7 +192,7 @@ must be chosen for that agent rather than inferred from inbound text. Changing a
 refuses until they are applied to that agent or a new homeKey is chosen through a
 confirmed rule change; the old powers are never silently reused. Home IDs are
 saved after readiness/completion or an actual response, not just process creation.
-Claude UUIDs follow moved/forked sessions; quote context uses compaction and sent history.
+Claude UUIDs follow moved/forked sessions. A swipe-reply adds no quoted header or body only when the receiving agent's current conversation proves a unique, complete message match or a parsed send payload correlated by delivery or sent-message receipt. Substrings, ambiguous matches and incomplete bodies are not proof. New sends retain the exact unframed body separately from transport text; only verified transport frames may be stripped. Claude JSONL and Codex rollouts are read where the agent lives through `/ask --inspect`, including its SSH path. Codex follows the state database's selected revision, inherited ordinal cutoffs and actual turn boundaries for rollbacks. Quote history is inspected only for a quote, with an index cached by file revision and bounded by time and size. Missing, unknown or over-budget history adds the full quoted body and saved file path. If a capped legacy record cannot be recovered from a verified complete reply frame, its text is included with an explicit request for the missing full message; it never suppresses a quote. Quotes are never shortened to snippets; reply-to routing is unchanged.
 
 Codex uses `/ask --mid-turn --exact` for full thread UUIDs. Active turns are steered
 without interrupting; idle turns start normally. A typed turn-ended rejection allows

@@ -25,18 +25,105 @@ Usage:
 """
 
 import argparse
+import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import re
 import shlex
 import tempfile
+import threading
+import time
 import uuid
 from pathlib import Path
+from contextlib import redirect_stdout
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SKILL_DIR / "scripts"))
+from context_history import inspect_history
 OUTCOME = {}
+INSPECTION_SECONDS = 0.75
+
+
+class InspectionExpired(BaseException):
+    """Discovery fallbacks must not swallow the inspection deadline."""
+
+
+def bounded_inspection(call):
+    if '--inspect' not in sys.argv[1:]:
+        return call()
+    unknown = {'compactedAt':None}
+    if any(arg.split('=',1)[0] == '--context-file' for arg in sys.argv[1:]):
+        unknown['quoteInContext'] = None
+    if threading.active_count() != 1:
+        print(json.dumps(unknown))
+        return
+    cancelling = False
+    def expired(_signal, _frame):
+        nonlocal cancelling
+        if not cancelling:
+            cancelling = True
+            raise InspectionExpired()
+    try:
+        deadline = min(time.time()+INSPECTION_SECONDS, float(os.environ.get('ASK_INSPECTION_DEADLINE_MS','inf'))/1000)
+        reserve = min(0.2, INSPECTION_SECONDS/4) if 'ASK_INSPECTION_DEADLINE_MS' not in os.environ else 0.2
+        work = deadline-time.time()-reserve
+        if work <= 0:
+            print(json.dumps(unknown))
+            return
+        previous = signal.getsignal(signal.SIGALRM)
+        previous_term = signal.getsignal(signal.SIGTERM)
+        if any(signal.getitimer(signal.ITIMER_REAL)):
+            print(json.dumps(unknown))
+            return
+    except (AttributeError, OSError, ValueError):
+        print(json.dumps(unknown))
+        return
+    managed_group = os.environ.get('ASK_INSPECTION_OWN_GROUP') == '1' and os.getpgrp() == os.getpid()
+    output, error, timed_out, result, armed = io.StringIO(), None, False, None, False
+    alarm_installed = term_installed = False
+    try:
+        signal.signal(signal.SIGALRM, expired)
+        alarm_installed = True
+        signal.signal(signal.SIGTERM, expired)
+        term_installed = True
+        signal.setitimer(signal.ITIMER_REAL, work)
+        armed = True
+        with redirect_stdout(output):
+            result = call()
+    except InspectionExpired:
+        timed_out = True
+        if managed_group:
+            # Keep the group leader alive until Node finishes TERM/KILL escalation.
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            while True:
+                signal.pause()
+    except BaseException as caught:
+        if not armed and isinstance(caught,(AttributeError,OSError,ValueError)):
+            timed_out = True
+        else:
+            error = caught
+    finally:
+        cancelling = True
+        try:
+            if armed:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+        finally:
+            try:
+                if alarm_installed:
+                    signal.signal(signal.SIGALRM, previous)
+            finally:
+                if term_installed:
+                    signal.signal(signal.SIGTERM, previous_term)
+    if timed_out:
+        print(json.dumps(unknown))
+        return
+    print(output.getvalue(), end='')
+    if error is not None:
+        raise error
+    return result
 
 
 def outcome(kind, code, **details):
@@ -477,17 +564,12 @@ def reopen_session(args, session_id, row):
 
 
 def session_compaction(session_id):
-    for file in (Path.home() / ".claude/projects").glob("*/" + session_id + ".jsonl"):
-        import re
-        import datetime
-        latest = 0
-        for line in file.read_text().splitlines():
-            if '"compact_boundary"' not in line: continue
-            match = re.search(r'"timestamp"\s*:\s*"([^"]+)"', line)
-            if match:
-                latest = max(latest, int(datetime.datetime.fromisoformat(match[1].replace("Z", "+00:00")).timestamp() * 1000))
-        return latest
-    return None
+    return inspect_history(session_id)["compactedAt"]
+
+
+def inspected_context(args, session_id):
+    probe = json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None
+    return inspect_history(session_id, "codex" if args.codex else "claude", probe)
 
 
 def _write_json(file, data):
@@ -690,6 +772,9 @@ def ensure_codex_daemon() -> None:
 
 def run_codex_backend(args, body):
     """Delegate Claude-to-Codex traffic to the managed app-server helper."""
+    if args.inspect and (args.context_file or args.compaction_only) and args.exact:
+        print(json.dumps({"threadId": args.session, **inspected_context(args, args.session)}))
+        return
     ensure_codex_daemon()
     helper = codex_helper_path()
     if helper is None:
@@ -712,7 +797,7 @@ def run_codex_backend(args, body):
     for flag, value in (("--session", args.session), ("--name", args.name), ("--rename", args.rename), ("--cwd", args.cwd), ("--model", args.model),
                         ("--sandbox", args.sandbox), ("--approval-policy", args.approval_policy),
                         ("--effort", args.effort), ("--output", args.output),
-                        ("--metadata", args.metadata), ("--outcome", args.outcome)):
+                        ("--metadata", args.metadata), ("--outcome", args.outcome), ("--context-file", args.context_file)):
         if value is not None:
             cmd.extend((flag, value))
     if args.prompt_file:
@@ -730,7 +815,12 @@ def run_codex_backend(args, body):
     if args.outcome:
         # A helper crash must never resurrect a previous call's acceptance.
         Path(args.outcome).write_text(json.dumps({"version": 1, "kind": "unknown", "code": "ACCEPTANCE_UNKNOWN"}))
-    result = subprocess.run(cmd)
+    if args.inspect:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        print(getattr(result,'stdout',''), end='')
+        print(getattr(result,'stderr',''), end='', file=sys.stderr)
+    else:
+        result = subprocess.run(cmd)
     if result.returncode == 75 and args.queue and args.metadata:
         record = json.loads(Path(args.metadata).read_text())
         if record.get("code") == "TARGET_BUSY" and record.get("status") == "queued":
@@ -776,6 +866,9 @@ with tempfile.TemporaryDirectory(prefix="ask-remote-") as directory:
  if request["body"] is not None:
   prompt=Path(directory)/"prompt.txt";prompt.write_text(request["body"],encoding="utf-8")
   argv += ["--prompt-file",str(prompt)]
+ if request.get("context") is not None:
+  context=Path(directory)/"context.json";context.write_text(json.dumps(request["context"]),encoding="utf-8")
+  argv += ["--context-file",str(context)]
  result=subprocess.run([sys.executable,str(script),*argv],capture_output=True,text=True)
  record=json.loads(metadata.read_text()) if metadata.exists() else None
  background="--no-wait" in argv
@@ -797,7 +890,7 @@ def remote_ask(args, body):
     argv = sys.argv[1:]
     i = 0
     while i < len(argv):
-        if argv[i].split("=", 1)[0] in ("--host", "--message", "--prompt-file", "--metadata", "--output", "--outcome"):
+        if argv[i].split("=", 1)[0] in ("--host", "--message", "--prompt-file", "--metadata", "--output", "--outcome", "--context-file"):
             i += 1 if "=" in argv[i] else 2
         else:
             forwarded.append(argv[i]); i += 1
@@ -809,7 +902,8 @@ def remote_ask(args, body):
     submitting()
     result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", args.host,
                              "bash -lc " + shlex.quote(command)],
-                            input=json.dumps({"argv": forwarded, "body": body, "metadata": bool(args.metadata), "output": bool(args.output), "outcome": bool(args.outcome)}),
+                            input=json.dumps({"argv": forwarded, "body": body, "metadata": bool(args.metadata), "output": bool(args.output), "outcome": bool(args.outcome),
+                                              "context": json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None}),
                             text=True, capture_output=True)
     try:
         receipt = json.loads(result.stdout)
@@ -1043,6 +1137,8 @@ def _main():
     p.add_argument("--queue", action="store_true", help="With --codex, leave active turns untouched; caller retains queued input")
     p.add_argument("--exact", action="store_true", help="Require an exact Claude session UUID")
     p.add_argument("--inspect", action="store_true", help="Describe an agent and its current continuation without delivering")
+    p.add_argument("--context-file", help="With --inspect, JSON {messageId, deliveryId, text} to check against current context")
+    p.add_argument("--compaction-only", action="store_true", help="With --inspect, read only a bounded compaction tail without a quote scan")
     p.add_argument("--rename", metavar="NAME", help="Rename an agent (with --session), keeping its id")
     p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
@@ -1084,6 +1180,17 @@ def _main():
                  "or pass the text with --prompt-file)")
 
     # NAME@HOST names a session on another machine, the same as --session NAME --host HOST.
+    if args.context_file and not args.inspect:
+        p.error("--context-file requires --inspect")
+    if args.compaction_only and (not args.inspect or args.context_file):
+        p.error("--compaction-only requires --inspect without --context-file")
+    if args.context_file:
+        try:
+            probe = json.loads(Path(args.context_file).read_text(encoding="utf-8"))
+            if not isinstance(probe, dict) or any(not isinstance(v, str) for v in probe.values()):
+                raise ValueError("expected string fields")
+        except (OSError, ValueError) as error:
+            p.error("invalid --context-file: " + str(error))
     if args.session and not args.host and "@" in args.session:
         name, _, host = args.session.rpartition("@")
         if name and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", host):
@@ -1122,7 +1229,7 @@ def _main():
         print(json.dumps(record))
         return
     if args.codex:
-        run_codex_backend(args, body)
+        return run_codex_backend(args, body)
     if args.start:
         if not body or not body.strip():
             sys.exit("ERROR: --start requires a nonempty prompt")
@@ -1165,7 +1272,10 @@ def _main():
     rows = native_roster()
     trace("session list read")
     if rows is None:
-        sys.exit("ERROR: could not read the session roster; refusing to assume a standing agent is stopped")
+        if args.inspect and (args.context_file or args.compaction_only) and args.exact:
+            rows = []
+        else:
+            sys.exit("ERROR: could not read the session roster; refusing to assume a standing agent is stopped")
     continuation = session_continuation(args.session, rows) if args.exact else None
     trace("moved session followed")
     exact = [continuation] if continuation else [r for r in rows if r.get("sessionId") == args.session]
@@ -1187,7 +1297,7 @@ def _main():
             or moved_by_prefix(args.session)
         away = moved_away(candidate) if candidate else None
         if away and not session_inbox(candidate) and not _pid_alive((known or {}).get("pid")):
-            if args.inspect:
+            if args.inspect and not (args.context_file or args.compaction_only):
                 print(json.dumps({"sessionId": candidate, "name": None, "host": away,
                                   "compactedAt": session_compaction(candidate)}))
                 return
@@ -1216,7 +1326,7 @@ def _main():
         elsewhere = find_elsewhere(args.session)
         if len(elsewhere) == 1:
             host, row = elsewhere[0]
-            if args.inspect:
+            if args.inspect and not (args.context_file or args.compaction_only):
                 print(json.dumps({"sessionId": row.get("sessionId"), "name": row.get("name"), "host": host}))
                 return
             print(f"[ask] {args.session!r} runs on {host}; sending it there", file=sys.stderr)
@@ -1225,6 +1335,9 @@ def _main():
         elif elsewhere:
             sys.exit("ERROR: {!r} runs on more than one machine: {}; use --session NAME@HOST".format(
                 args.session, ", ".join("{}@{}".format(r.get("name") or r.get("sessionId", "")[:8], h) for h, r in elsewhere)))
+    if args.inspect and (args.context_file or args.compaction_only) and args.exact and not exact:
+        print(json.dumps({"sessionId": args.session, **inspected_context(args, args.session)}))
+        return
     if args.exact and len(exact) != 1:
         sys.exit("ERROR: exact session UUID is not running")
     matched_name = None if exact else ((named[0].get("name") if named else None) if args.ensure else native_match(args.session, host=args.host))
@@ -1243,7 +1356,7 @@ def _main():
     target = selected.get("name") or Path(selected.get("cwd") or "").name or selected["sessionId"]
     if args.inspect:
         print(json.dumps({"sessionId": selected["sessionId"], "name": target,
-                          "compactedAt": session_compaction(selected["sessionId"])}))
+                          **inspected_context(args, selected["sessionId"])}))
         return
 
     self_name = native_self_identity()
@@ -1297,7 +1410,7 @@ def _main():
           f"{' on ' + args.host if args.host else ''}", file=sys.stderr)
 
 
-def main():
+def request_main():
     OUTCOME.clear()
     outcome("not-delivered", "REQUEST_REJECTED")
     try:
@@ -1314,6 +1427,10 @@ def main():
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
+
+
+def main():
+    return bounded_inspection(request_main)
 
 
 if __name__ == "__main__":
