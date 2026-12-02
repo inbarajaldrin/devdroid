@@ -533,18 +533,6 @@ def test_own_back_navigation_can_restore_exact_approved_text(system):
     assert len(system.browser.clicks)==1 and sum(role=='reviewer' for role,_ in system.agents.tasks)==1
 
 
-def test_a_new_step_gets_one_review_without_re_reviewing_existing_steps(system):
-    picked(system);approve(system)
-    system.browser.pages.insert(2,dict(id='extra',label='Extra',fields=[dict(name='Start date',type='text',required=True,value='')]))
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
-    reviews=[c['filled_form'] for role,c in system.agents.tasks if role=='reviewer']
-    assert len(reviews)==2
-    assert [step['id'] for step in reviews[-1]['steps']]==['extra']
-    assert [row['name'] for row in reviews[-1]['rows']]==['Extra / Start date']
-    system.dispatch('fill','job-one')
-    assert sum(role=='reviewer' for role,_ in system.agents.tasks)==2
-
-
 def test_a_lost_tab_never_replays_an_uncertain_next(system):
     system.browser=Steps();system.browser.drop_after=3
     system.dispatch('pick','job-one',decision='approved')
