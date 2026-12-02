@@ -55,17 +55,20 @@ def test_inspect_current_full_message_and_notice_new_compactions(tmp_path, harne
 
 @pytest.mark.parametrize('harness', ['claude', 'codex'])
 def test_tool_send_json_and_tool_receipt_are_context(tmp_path, harness):
-    command = 'node text.cjs respond --stdin <<\'JSON\'\n' + json.dumps({'deliveryId': PROBE['deliveryId'], 'message': BODY}) + '\nJSON'
+    payload = {'cmd': 'respond', 'deliveryId': PROBE['deliveryId'], 'message': BODY}
     if harness == 'claude':
-        rows = [claude('assistant', [{'type': 'tool_use', 'id': 'tool1', 'name': 'Bash', 'input': {'command': command}}])]
+        rows = [claude('assistant', [{'type': 'tool_use', 'id': 'tool1', 'name': 'text', 'input': payload}])]
     else:
-        rows = [codex('response_item', {'type': 'function_call', 'call_id': 'tool1', 'name': 'exec_command', 'arguments': json.dumps({'cmd': command})})]
+        rows = [codex('response_item', {'type': 'function_call', 'call_id': 'tool1', 'name': 'text', 'arguments': json.dumps(payload)})]
     file = history(tmp_path, harness, rows)
     # Codex tool arguments are themselves JSON strings, so escaped text may be nested.
-    assert inspect_history(SID, harness, PROBE)['quoteInContext'] is True
+    assert inspect_history(SID, harness, PROBE)['quoteInContext'] is False
     receipt = json.dumps({'ok': True, 'id': PROBE['messageId']})
     rows = ([claude('user', [{'type': 'tool_result', 'tool_use_id': 'tool1', 'content': receipt}])]
             if harness == 'claude' else [codex('response_item', {'type': 'function_call_output', 'call_id': 'tool1', 'output': receipt})])
+    with file.open('a') as stream:
+        stream.write(json.dumps(dict(rows[0], **({'uuid':'result','parentUuid':'a'} if harness == 'claude' else {}))) + '\n')
+    assert inspect_history(SID, harness, PROBE)['quoteInContext'] is True
     file.write_text(json.dumps(rows[0]) + '\n')
     assert inspect_history(SID, harness, PROBE)['quoteInContext'] is False
     assert inspect_history(SID, harness, {'messageId':PROBE['messageId']})['quoteInContext'] is False

@@ -4,14 +4,13 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import sqlite3
 from pathlib import Path
 from history_source import Reader, Unknown, version
 
 MAX_HISTORY_BYTES = 8 * 1024 * 1024
 MAX_SECONDS = 0.75
-CACHE_VERSION = 5
+CACHE_VERSION = 7
 
 
 def boundary(row):
@@ -131,46 +130,16 @@ def objects(value, check, depth=0):
             yield from objects(item, check, depth + 1)
 
 
-def send_payloads(value, check, depth=0):
+def input_strings(value, check, depth=0):
+    """Native input is already decoded by the harness; never interpret shell/JSON inside it."""
     check()
     if depth > 8:
         raise Unknown("excessive nested tool input")
     if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            return
-    if not isinstance(value, dict):
-        return
-    if value.get("cmd") in ("send", "respond") and isinstance(value.get("message"), str):
         yield value
-        return
-    for key in ("cmd", "command"):
-        command = value.get(key)
-        if not isinstance(command, str) or '\n' not in command:
-            continue
-        first, rest = command.split('\n', 1)
-        heredoc = re.search(r"<<(['\"])([A-Za-z_][A-Za-z_0-9]*)\1\s*$", first)
-        if not heredoc:
-            continue
-        argv = shlex.split(first[:heredoc.start()])
-        lines = rest.splitlines()
-        if len(argv) < 4 or Path(argv[0]).name != 'node' or Path(argv[1]).name != 'text.cjs' or argv[2] not in ('respond','send','request') or argv[3] != '--stdin':
-            continue
-        flags = argv[4:]
-        if flags and not (len(flags) == 2 and flags[0] == '--account' and re.fullmatch(r'[A-Za-z0-9_-]+', flags[1])):
-            continue
-        if not lines or lines[-1] != heredoc.group(2):
-            continue
-        try:
-            obj = json.loads('\n'.join(lines[:-1]))
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and isinstance(obj.get('message'), str) and obj.get('cmd', 'respond') in ('send','respond'):
-            yield obj
-    for key in ("input", "arguments"):
-        if key in value:
-            yield from send_payloads(value[key], check, depth + 1)
+    elif isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from input_strings(item, check, depth + 1)
 
 
 def digest(text):
@@ -183,8 +152,13 @@ def identity(value):
     return digest(value)
 
 
-def evidence(messages, harness, check):
-    direct, calls, results = {}, [], {}
+def evidence(messages, harness, check, probe):
+    direct, calls, results = {}, {}, []
+    text = probe.get('text')
+    def call(call_id, value):
+        if isinstance(call_id, str) and call_id:
+            matches = isinstance(text, str) and bool(text) and any(text in s for s in input_strings(value, check))
+            calls.setdefault(call_id, []).append(matches)
     for row in messages:
         check()
         if harness == "claude":
@@ -196,9 +170,9 @@ def evidence(messages, harness, check):
                     direct[hashed] = direct.get(hashed, 0) + 1
             for block in msg.get("content", []) if isinstance(msg.get("content"), list) else []:
                 if block.get("type") == "tool_use":
-                    calls.append((block.get("id"), block.get("input")))
+                    call(block.get("id"), block.get("input"))
                 elif block.get("type") == "tool_result":
-                    results[block.get("tool_use_id")] = block.get("content")
+                    results.append((block.get("tool_use_id"), block.get("content")))
         else:
             if row.get("type") == "message" and row.get("role") == "assistant":
                 body = text_content(row.get("content"))
@@ -206,30 +180,54 @@ def evidence(messages, harness, check):
                     hashed = digest(body)
                     direct[hashed] = direct.get(hashed, 0) + 1
             elif row.get("type") in ("function_call", "custom_tool_call"):
-                calls.append((row.get("call_id"), row.get("arguments", row.get("input"))))
+                value = row.get('input')
+                if row['type'] == 'function_call':
+                    # Codex's function arguments are a JSON string inside the rollout JSON.
+                    # Custom tool input is literal text and has no such extra harness layer.
+                    try:
+                        value = json.loads(row.get('arguments', ''))
+                    except (ValueError, TypeError):
+                        value = None
+                call(row.get('call_id'), value)
             elif row.get("type") in ("function_call_output", "custom_tool_call_output"):
-                results[row.get("call_id")] = row.get("output")
-    sends = []
-    for call_id, value in calls:
-        payloads = list(send_payloads(value, check))
-        receipts = list(objects(results.get(call_id), check)) if call_id else []
-        ids = [hashed for r in receipts if r.get("ok") is True and (hashed := identity(r.get('id'))) is not None]
-        for obj in payloads:
-            sends.append({"body":digest(obj["message"]), "deliveryId":identity(obj.get("deliveryId")),
-                          "messageIds":ids if len(payloads) == 1 else []})
-    return {"messages":direct, "sends":sends}
+                results.append((row.get('call_id'), row.get('output')))
+    receipts = {}
+    for call_id, output in results:
+        check()
+        inputs = calls.get(call_id, []) if isinstance(call_id, str) else []
+        values = output if isinstance(output, list) else [output]
+        ids = set()
+        for value in values:
+            # Claude can wrap tool stdout in text blocks; other nested message text is data.
+            if isinstance(value, dict) and value.get('type') == 'text':
+                value = value.get('text')
+            ids.update(hashed for r in objects(value, check)
+                       if r.get('ok') is True and (hashed := identity(r.get('id'))) is not None)
+        for ident in ids:
+            # Keep every result occurrence, including orphans and conflicting call IDs.
+            receipts.setdefault(ident, []).append(len(inputs) == 1 and inputs[0])
+    return {'messages':direct, 'receipts':receipts, 'toolText':digest(text) if isinstance(text, str) else None}
+
+
+def cache_covers(index, probe):
+    text, ident = probe.get('text'), identity(probe.get('messageId'))
+    # Other bodies can reuse the assistant index or a definite receipt refusal. A
+    # new body for one correlated result must be compared to the native input again.
+    return (not isinstance(text, str) or probe.get('complete') is False or
+            len(index['receipts'].get(ident, [])) != 1 or index['toolText'] == digest(text))
 
 
 def contains(index, probe):
-    # No substring, receipt-only, partial-body, or ambiguous match proves visibility.
-    if probe.get("complete") is False or not isinstance(probe.get("text"), str):
+    # Only an entire assistant body or one receipt-correlated complete input is proof.
+    if probe.get("complete") is False or not isinstance(probe.get("text"), str) or not probe['text']:
         return False
-    hashed, ident, delivery = digest(probe["text"]), identity(probe.get("messageId")), identity(probe.get("deliveryId"))
+    hashed, ident = digest(probe["text"]), identity(probe.get("messageId"))
     matches = index["messages"].get(hashed, 0)
-    for item in index["sends"]:
-        if item["body"] == hashed and ((delivery and item["deliveryId"] == delivery) or
-                                      (ident and ident in item["messageIds"])):
-            matches += 1
+    receipts = index['receipts'].get(ident, [])
+    if len(receipts) > 1:
+        return False
+    if receipts == [True] and index['toolText'] == hashed:
+        matches += 1
     return matches == 1
 
 
@@ -262,12 +260,12 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
                     stable = False
                     break
             identity_matches = cached.get('identity') == requested_identity and (not reader.authoritative or cached.get('selectedIdentity') == identity(session_id))
-            if cached["version"] == CACHE_VERSION and stable and identity_matches:
+            if cached["version"] == CACHE_VERSION and stable and identity_matches and cache_covers(cached['index'], probe):
                 reader.check()
                 return {"compactedAt":cached["compactedAt"], "quoteInContext":contains(cached["index"], probe)}
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        rows = reader.read(file)
+        rows = reader.recent(file)
         if harness == "claude":
             rows, messages = claude_context(rows)
             boundaries = [r for r in rows if boundary(r)]
@@ -280,7 +278,7 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
                 at = int(datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp() * 1000)
             else:
                 at = None
-        index = evidence(messages, harness, reader.check)
+        index = evidence(messages, harness, reader.check, probe)
         result = {"compactedAt": at, "quoteInContext": contains(index, probe)}
         if not reader.stable():
             return unknown

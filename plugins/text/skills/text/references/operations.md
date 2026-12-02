@@ -137,7 +137,9 @@ held and linked-host deliveries use the same format at dispatch; saved legacy fr
 are normalized once, preserving message text and complete quotes. An unrecognized
 legacy body stays inside the data fence.
 
-Compaction is checked independently of quote visibility with a bounded tail. The entire
+Compaction is checked independently of quote visibility. Both checks read back up to 8 MiB,
+find a validated compaction boundary in bytes and decode only the retained suffix of a large
+transcript. A missing boundary, incomplete chain, changing file or exceeded budget stays unknown. The entire
 inspection path, including discovery and roster lookup, shares a 0.75-second deadline.
 Node starts a dedicated process-group leader, which runs the inspector and reports
 completion separately from exit. Success, failure and timeout all receive group-scoped
@@ -258,7 +260,7 @@ must be chosen for that agent rather than inferred from inbound text. Changing a
 refuses until they are applied to that agent or a new homeKey is chosen through a
 confirmed rule change; the old powers are never silently reused. Home IDs are
 saved after readiness/completion or an actual response, not just process creation.
-Claude UUIDs follow moved/forked sessions. A swipe-reply adds no quoted header or body only when the receiving agent's current conversation proves a unique, complete message match or a parsed send payload correlated by delivery or sent-message receipt. Substrings, ambiguous matches and incomplete bodies are not proof. New sends retain the exact unframed body separately from transport text; only verified transport frames may be stripped. Claude JSONL and Codex rollouts are read where the agent lives through `/ask --inspect`, including its SSH path. Codex follows the state database's selected revision, inherited ordinal cutoffs and actual turn boundaries for rollbacks. Quote history is inspected only for a quote, with an index cached by file revision and bounded by time and size. Missing, unknown or over-budget history adds the full quoted body and saved file path. If a capped legacy record cannot be recovered from a verified complete reply frame, its text is included with an explicit request for the missing full message; it never suppresses a quote. Quotes are never shortened to snippets; reply-to routing is unchanged.
+Claude UUIDs follow moved/forked sessions. A swipe-reply adds no quoted header or body only when the receiving agent's current conversation proves a unique, complete assistant-message match or a successful tool result with the exact WhatsApp message ID whose same call input contains the complete body verbatim. Inline arguments, heredoc variables and same-call file writes use the same receipt rule for send, respond and post. Only native harness JSON escaping is decoded; no shell interpretation is needed. Text without a receipt, receipt without complete text, delivery ID alone, ambiguous receipts and incomplete bodies are not proof. The probe uses the saved complete unlabelled body, excluding the AI label. New sends retain the exact unframed body separately from transport text; only verified transport frames may be stripped. Claude JSONL and Codex rollouts are read where the agent lives through `/ask --inspect`, including its SSH path. Codex follows the state database's selected revision, inherited ordinal cutoffs and actual turn boundaries for rollbacks. Quote history is inspected only for a quote, with an index cached by file revision and bounded by time and size. Missing, unknown or over-budget history adds the full quoted body and saved file path. If a capped legacy record cannot be recovered from a verified complete reply frame, its text is included with an explicit request for the missing full message; it never suppresses a quote. Quotes are never shortened to snippets; reply-to routing is unchanged.
 
 Codex uses `/ask --mid-turn --exact` for full thread UUIDs. Active turns are steered
 without interrupting; idle turns start normally. A typed turn-ended rejection allows
@@ -381,7 +383,26 @@ the transport refuses an unpatched receiver. Dependency repair runs the same hoo
 
 `ping`/`status` expose `catchingUp`, `intakePending` and `decodingPending`.
 Catch-up covers offline handover, the SDK's decode queue and local intake.
-`tools/deploy.mjs` announces its wait and checks each engine before restarting it:
+`tools/deploy.mjs --host HOST` requires a clean local HEAD and deploys the runtime
+and a plugin bundle from that same commit. The plugin stage finds the remote marketplace
+checkout from its registry, refuses local changes or a non-git directory, checks out the
+commit detached and updates the marketplace and installed devdroid plugins. It reports
+before/after commits; plugin failure stops runtime deployment. Checkout refuses ignored-file
+conflicts, and cleanliness is checked before each plugin copy and before success. Failures
+report actual HEAD, status and completed updates; cleanup errors do not replace that evidence.
+Installed session-tools files must match the deployed commit. The automatic ask location
+record is reconciled atomically with mode 0600 in an owned 0700 directory; unsafe symlinks
+are refused. The daemon and doctor share the provider resolver used to verify each engine’s
+saved config and service environment, including explicit overrides. The user manager and unit
+environment are followed by declared environment files in order, then `UnsetEnvironment` removals.
+Systemd resolves declaration quoting and optional `-` prefixes; file values support literal quotes,
+backslash escapes and continuations without shell expansion. Missing optional files are skipped;
+required unreadable files and unsupported content prevent restart without printing their values.
+The resolver receives only `askScript` through stdin, with no owner configuration in argv. Verification repeats
+after catch-up, immediately before restart; an outdated resolved provider prevents restart.
+Engine restarts follow
+plugin updates so each engine resolves the updated `/ask`. `--only` selects stages.
+The command announces its wait and checks each engine before restarting it:
 after two minutes of continued catch-up it skips that engine's restart and reports
 failure. An unreadable ping also prevents a restart. SIGTERM closes the receiver,
 then drains outstanding work for up to 15 seconds; remaining inputs stay journaled
@@ -472,6 +493,13 @@ configs, and infers a route only while it remains unset. Choices changed during
 staging are preserved. `INSTALL_BUSY` means another installation owns the lock;
 retry when it finishes. Inspect an interrupted installation before removing a
 leftover lock. Account ambiguity is rechecked under that lock before publication.
+
+Doctor probes the resolved `/ask` with `--help` for the inspection flags used by
+the engine. `ASK_OUTDATED` means: deploy the plugins to this machine. Deploying
+also restarts the engine after plugin updates, since a running engine retains its
+resolved `/ask` path. An inspection failure other than a timeout logs
+`ASK_INSPECTION_FAILED` once per engine process; unknown history still includes
+the full quote and answering instructions.
 
 On a linked machine, main's doctor compares every installed account's rules with
 that same account at `homeHost`; an account-specific doctor checks that account.

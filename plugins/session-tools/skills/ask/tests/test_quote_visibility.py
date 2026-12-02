@@ -91,6 +91,13 @@ def test_send_payload_requires_exact_body_and_correlated_identity(tmp_path, harn
     write({'deliveryId':'other','message':json.dumps({'deliveryId':'delivery-id','message':'approved'})})
     assert inspect(tmp_path,harness,probe) is False
     write({'deliveryId':'delivery-id','message':'approved'})
+    assert inspect(tmp_path,harness,probe) is False
+    file = next((tmp_path / ('.claude/projects/fixture' if harness == 'claude' else '.codex/sessions/2026/10/25')).glob('*.jsonl'))
+    receipt = json.dumps({'ok': True, 'id': 'sent-id'}) + '\nrc=0'
+    row = (claude('user', [{'type':'tool_result','tool_use_id':'send','content':receipt}], uid='result', parent='a')
+           if harness == 'claude' else codex('response_item', {'type':'function_call_output','call_id':'send','output':receipt}))
+    with file.open('a') as stream:
+        stream.write(json.dumps(row) + '\n')
     assert inspect(tmp_path,harness,probe) is True
 
 
@@ -120,15 +127,10 @@ def test_budget_and_cache_invalidation_cover_growth_replacement_and_deadline(tmp
     assert inspect(tmp_path,'codex') is None
 
 
-def test_large_history_is_refused_before_opening_it(tmp_path,monkeypatch):
+def test_large_history_without_a_boundary_is_unknown(tmp_path,monkeypatch):
     file=history(tmp_path,'codex',[codex('response_item',message(BODY))])
     with file.open('ab') as stream:
         stream.truncate(106 * 1024 * 1024)
-    original=Path.open
-    def guarded(path,*args,**kwargs):
-        assert path != file, 'oversized rollout must not be read'
-        return original(path,*args,**kwargs)
-    monkeypatch.setattr(Path,'open',guarded)
     assert inspect(tmp_path,'codex') is None
 
 

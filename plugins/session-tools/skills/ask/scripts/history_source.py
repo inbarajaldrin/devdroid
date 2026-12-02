@@ -100,7 +100,7 @@ class Reader:
         with file.open('rb') as stream:
             while True:
                 self.check()
-                line = stream.readline(min(1024 * 1024, self.max_bytes - self.bytes) + 1)
+                line = stream.readline(self.max_bytes - self.bytes + 1)
                 if not line:
                     break
                 self.bytes += len(line)
@@ -159,7 +159,26 @@ class Reader:
         if (self.authoritative or self.selected_identity is not None) and self.selected_identity != self.sid:
             raise Unknown('selected rollout has an unknown thread identity')
 
-    def tail(self, file, limit=256 * 1024):
+    def recent(self, file):
+        if version(file)[2] <= self.max_bytes - self.bytes:
+            return self.read(file)
+        rows, start, _ = self.tail(file)
+        if not start or not self.is_boundary(rows[0]):
+            raise Unknown('bounded context lacks a compaction boundary')
+        if any('ordinal' in r for r in rows) and (any(type(r.get('ordinal')) is not int for r in rows) or
+                any(a['ordinal'] >= b['ordinal'] for a, b in zip(rows, rows[1:]))):
+            raise Unknown('ambiguous rollout ordinals')
+        return rows
+
+    def is_boundary(self, row):
+        if not isinstance(row, dict):
+            return False
+        if self.harness == 'codex':
+            return row.get('type') == 'compacted'
+        return not row.get('isSidechain') and (row.get('type') == 'compact_boundary' or
+            (row.get('type') == 'system' and row.get('subtype') == 'compact_boundary'))
+
+    def tail(self, file):
         """A bounded tail can prove a recent boundary, never the absence of an older one."""
         self.check()
         before = version(file)
@@ -168,19 +187,45 @@ class Reader:
         with file.open('rb') as stream:
             if self.harness == 'codex':
                 header = stream.readline(64 * 1024 + 1)
+                self.bytes += len(header)
                 if not header.endswith(b'\n') or len(header) > 64 * 1024:
                     raise Unknown('unreadable rollout identity header')
                 row = json.loads(header)
                 meta = row.get('payload', {}) if row.get('type') == 'session_meta' else {}
                 self.identify(meta)
+            limit = self.max_bytes - self.bytes
+            if limit <= 0:
+                raise Unknown('history exceeds byte budget')
             start = max(0, before[2] - limit)
             stream.seek(start)
             data = stream.read(limit)
+            self.bytes += len(data)
         self.check()
         if not data.endswith(b'\n') or version(file) != before:
             raise Unknown('incomplete or changing history tail')
         if start:
-            data = data.partition(b'\n')[2]
+            cut = data.find(b'\n') + 1
+            start += cut
+            data = data[cut:]
+        # Locate candidate rows backwards in bytes; message strings are never decoded
+        # as markers. Parse the candidate itself before discarding the earlier prefix.
+        token = b'"compact_boundary"' if self.harness == 'claude' else b'"compacted"'
+        end, candidates = len(data), 0
+        while (pos := data.rfind(token, 0, end)) >= 0:
+            self.check()
+            candidates += 1
+            if candidates > 50000:
+                raise Unknown('too many possible history boundaries')
+            begin, endline = data.rfind(b'\n', 0, pos) + 1, data.find(b'\n', pos)
+            row = json.loads(data[begin:endline])
+            if self.is_boundary(row):
+                start += begin
+                data = data[begin:]
+                break
+            end = begin
+        else:
+            if start:
+                raise Unknown('tail cannot exclude an earlier compaction')
         rows = []
         for line in data.splitlines():
             self.check()

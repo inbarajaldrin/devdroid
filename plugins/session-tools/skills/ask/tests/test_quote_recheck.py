@@ -32,7 +32,7 @@ def test_recheck_cache_has_no_plaintext_payload_or_receipt_identities(tmp_path):
     private_delivery='PRIVATE_DELIVERY_CONTENT_314159'
     private_receipt='PRIVATE_RECEIPT_CONTENT_271828'
     payload={'deliveryId':private_delivery,'message':BODY}
-    command="node text.cjs respond --stdin <<'JSON'\n"+json.dumps(payload)+'\nJSON'
+    command="cat <<'EOF'\n"+BODY+'\nEOF\nnode text.cjs send chat --message-file /tmp/message --delivery-id '+private_delivery
     history(tmp_path,'codex',[
         codex('response_item',{'type':'function_call','call_id':'tool1','arguments':json.dumps({'cmd':command})}),
         codex('response_item',{'type':'function_call_output','call_id':'tool1','output':json.dumps({'ok':True,'id':private_receipt})})])
@@ -64,7 +64,7 @@ def test_ordinary_compaction_check_uses_a_bounded_tail_not_a_context_scan(tmp_pa
         def __exit__(self,*args):return self.stream.__exit__(*args)
         def seek(self,*args):return self.stream.seek(*args)
         def read(self,n=-1):
-            assert 0<=n<=256*1024
+            assert 0<=n<=8*1024*1024
             data=self.stream.read(n);opened.append(len(data));return data
         def readline(self,n=-1):
             assert 0<=n<=64*1024+1
@@ -74,7 +74,7 @@ def test_ordinary_compaction_check_uses_a_bounded_tail_not_a_context_scan(tmp_pa
         return Tail(stream) if path==file else stream
     monkeypatch.setattr(Path,'open',bounded)
     assert inspect_history(SID,harness)['compactedAt']==1792929600000
-    assert 0<sum(opened)<=320*1024+1
+    assert 0<sum(opened)<=8*1024*1024
 
 
 @pytest.mark.parametrize('harness',['claude','codex'])

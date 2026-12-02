@@ -6,6 +6,9 @@ const { promisify } = require('node:util');
 const { insist, Refusal } = require('./errors.cjs');
 const { locateAsk } = require('./ask-location.cjs');
 const run = promisify(execFile);
+function resolveAsk(config={},env=process.env) {
+  return locateAsk({...env,ASK_SCRIPT:env.ASK_SCRIPT || (fs.existsSync(config.askScript || '')?config.askScript:undefined)});
+}
 // spawn preserves detached process-group ownership; execFile does not forward that option.
 function inspectProcess(command,args,options) {
   const child=spawn(command,[path.join(__dirname,'inspection-leader.py'),...args],{...options,stdio:['pipe','pipe','pipe','pipe']});
@@ -20,7 +23,7 @@ function inspectProcess(command,args,options) {
     let status='';child.stdio[3].on('data',chunk=>{status+=chunk;});
     const ended=stream=>new Promise(done=>stream.once('end',done));
     Promise.all([ended(child.stdout),ended(child.stderr),ended(child.stdio[3])]).then(()=>{
-      if(status!=='0' || overflow)reject(new Error('Inspection did not complete'));
+      if(status!=='0' || overflow)reject(Object.assign(new Error(overflow?'Inspection output exceeded its budget':'Inspection did not complete (exit '+status+')'),{stderr:Buffer.concat(output.stderr).toString('utf8')}));
       else resolve({stdout:Buffer.concat(output.stdout).toString('utf8'),stderr:Buffer.concat(output.stderr).toString('utf8')});
     });
     child.once('exit',()=>reject(new Error('Inspection leader exited')));
@@ -28,7 +31,7 @@ function inspectProcess(command,args,options) {
   result.child=child;return result;
 }
 class Ask {
-  constructor({ script = locateAsk(), directory, execute = run }) { Object.assign(this, { script, directory, execute }); }
+  constructor({ script = locateAsk(), directory, execute = run, log = entry => console.error(JSON.stringify(entry)) }) { Object.assign(this, { script, directory, execute, log }); }
   workers(){return require('./store.cjs').read(path.join(this.directory,'workers.json'),{});}
   saveWorkers(workers){require('./store.cjs').write(path.join(this.directory,'workers.json'),workers);}
   async observe(worker,target,homes){
@@ -154,7 +157,7 @@ class Ask {
     const ends=Date.now()+750,unknown={compactedAt:null,...(probe?{quoteInContext:null}:{})};
     const args=[this.script,...(target.agent==='codex'?['--codex']:[]),'--inspect',
       ...(/^[0-9a-f-]{36}$/i.test(target.id)?['--exact']:[]),'--session',target.id];
-    let temp,softTimer,hardTimer,child,group,reaped=false,signallable=true,leaderDone,termSent=false;
+    let temp,softTimer,hardTimer,child,group,reaped=false,signallable=true,leaderDone,termSent=false,timedOut=false;
     const live=()=>group && signallable && !reaped && child.exitCode===null && child.signalCode===null;
     const kill=signal=>{if(live())try{if(signal==='SIGTERM')termSent=true;process.kill(-group,signal);}catch{signallable=false;} };
     try {
@@ -172,12 +175,18 @@ class Ask {
         if(!live()){reaped=true;resolve();}
         else child.once('exit',()=>{reaped=true;resolve();});
       });
-      softTimer=setTimeout(()=>kill('SIGTERM'),Math.max(1,ends-Date.now()-200));
+      softTimer=setTimeout(()=>{timedOut=true;kill('SIGTERM');},Math.max(1,ends-Date.now()-200));
       const deadline=new Promise(resolve=>{hardTimer=setTimeout(()=>{kill('SIGKILL');resolve(unknown);},Math.max(1,ends-Date.now()));});
       const result=await Promise.race([deadline,running]);
       if(result===unknown){if(live())await leaderDone;return unknown;}
       return JSON.parse(result.stdout);
-    } catch { return unknown; }
+    } catch(e) {
+      if(!timedOut && e.code!=='ETIMEDOUT' && !this.inspectionFailureLogged){
+        this.inspectionFailureLogged=true;
+        this.log({code:'ASK_INSPECTION_FAILED',script:this.script,error:String(e.stderr || e.message).trim().slice(0,1000),fix:'Run text setup doctor; deploy the plugins to this machine if /ask is outdated'});
+      }
+      return unknown;
+    }
     finally {
       clearTimeout(softTimer);clearTimeout(hardTimer);
       // Every outcome cleans the group while its dedicated leader still owns the ID.
@@ -191,4 +200,4 @@ class Ask {
     }
   }
 }
-module.exports = { Ask, locateAsk, inspectProcess };
+module.exports = { Ask, locateAsk, resolveAsk, inspectProcess };
