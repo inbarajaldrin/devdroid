@@ -10,7 +10,7 @@ from history_source import Reader, Unknown, version
 
 MAX_HISTORY_BYTES = 8 * 1024 * 1024
 MAX_SECONDS = 0.75
-CACHE_VERSION = 8
+CACHE_VERSION = 9
 
 
 def boundary(row):
@@ -18,11 +18,11 @@ def boundary(row):
         row.get("type") == "system" and row.get("subtype") == "compact_boundary")
 
 
-def claude_context(rows, partial=False):
+def claude_context(rows, partial=False, through_compactions=False):
     if any(boundary(r) and not r.get('uuid') and not r.get('isSidechain') for r in rows):
         raise Unknown('compaction marker cannot be placed in the conversation')
     rows = [r for r in rows if not r.get('isSidechain')]
-    if partial and any(r.get('type') in ('user', 'assistant') and not r.get('isMeta')
+    if (partial or through_compactions) and any(r.get('type') in ('user', 'assistant') and not r.get('isMeta')
                        and (not isinstance(r.get('uuid'), str) or not r['uuid']) for r in rows):
         raise Unknown('unplaceable conversation row in bounded context')
     complete = True
@@ -42,9 +42,9 @@ def claude_context(rows, partial=False):
                 raise ValueError("cyclic conversation")
             seen.add(uid)
             chain.append(row)
-            if boundary(row):
+            if boundary(row) and (not through_compactions or not row.get("parentUuid")):
                 break
-            if partial and ('parentUuid' not in row or row['parentUuid'] is not None and
+            if (partial or through_compactions) and ('parentUuid' not in row or row['parentUuid'] is not None and
                             (not isinstance(row['parentUuid'], str) or not row['parentUuid'])):
                 raise Unknown('unplaceable parent in bounded context')
             parent = row.get("parentUuid")
@@ -55,7 +55,7 @@ def claude_context(rows, partial=False):
                 raise Unknown("incomplete conversation")
             row = by_id.get(parent)
         rows = list(reversed(chain))
-    elif partial:
+    elif partial or through_compactions:
         raise Unknown('bounded context lacks an active conversation leaf')
     start = max((i + 1 for i, r in enumerate(rows) if boundary(r)), default=0)
     active = rows[start:]
@@ -70,8 +70,9 @@ def claude_context(rows, partial=False):
     return rows, messages, complete
 
 
-def codex_context(rows):
+def codex_context(rows, briefing=False):
     messages, turns, current = [], [], None
+    inputs, epoch = [], 0
     for row in rows:
         payload = row.get("payload") or {}
         kind = row.get("type")
@@ -87,6 +88,7 @@ def codex_context(rows):
             if current not in turns:
                 turns.append(current)
         elif kind == "compacted":
+            epoch += 1
             messages = [(None, item) for item in payload.get("replacement_history") or []]
             turns, current = [], None
         elif kind == "response_item":
@@ -94,6 +96,8 @@ def codex_context(rows):
             if turn and turn not in turns:
                 turns.append(turn)
             messages.append((turn, payload))
+            if payload.get("type") == "message" and payload.get("role") == "user":
+                inputs.append((epoch, turn, payload))
         elif kind == "event_msg" and payload.get("type") == "thread_rolled_back":
             count = payload.get("num_turns")
             if type(count) is not int or count < 0 or count > len(turns):
@@ -103,9 +107,10 @@ def codex_context(rows):
                     raise Unknown("rollback cannot place retained history into known turns")
                 removed = set(turns[-count:])
                 messages = [(turn, item) for turn, item in messages if turn not in removed]
+                inputs = [(e, turn, item) for e, turn, item in inputs if e != epoch or turn not in removed]
                 del turns[-count:]
                 current = None
-    return [item for _, item in messages]
+    return ([(item, e < epoch) for e, _, item in inputs] if briefing else [item for _, item in messages])
 
 
 def text_content(value):
@@ -280,28 +285,66 @@ def context_state(reader, rows, harness, meta=None):
         except (ValueError, KeyError, TypeError):
             at = None
     rollback = harness == 'codex' and any(r.get('type') == 'event_msg' and r.get('payload', {}).get('type') == 'thread_rolled_back' for r in rows)
-    covered = None
-    if not complete and not boundaries and not rollback:
-        try:
-            times = [timestamp(r) for r in active]
-            if times and all(a <= b for a, b in zip(times, times[1:])):
-                covered = times[0]
-        except (ValueError, KeyError, TypeError):
-            pass
-    return messages, {'compactedAt':at, 'coveredFrom':covered, 'complete':complete, 'rollback':rollback}
+    # A rollback makes the global boundary insufficient for continuity, whether or
+    # not the caller also asked about a quote. Retained content is proved separately.
+    return messages, {'compactedAt':None if rollback else at, 'complete':complete, 'briefings':None}
 
 
-def continuity(state, since=None):
+def anchor_key(since, marker):
+    return digest(json.dumps([since, marker]))
+
+
+def native_input(row, harness):
+    if harness == 'claude':
+        if row.get('isCompactSummary'):
+            return []
+        if row.get('type') == 'attachment' and row.get('attachment', {}).get('type') == 'queued_command':
+            prompt = row['attachment'].get('prompt')
+            return [prompt] if isinstance(prompt, str) else []
+        if row.get('type') != 'user':
+            return []
+        content = row.get('message', {}).get('content')
+    else:
+        if row.get('type') != 'message' or row.get('role') != 'user':
+            return []
+        content = row.get('content')
+    if isinstance(content, str):
+        return [content]
+    return [b['text'] for b in content or [] if isinstance(b, dict) and b.get('type') in ('text', 'input_text') and isinstance(b.get('text'), str)]
+
+
+def briefing_index(reader, rows, harness):
+    """Only original user input on the retained active chain can anchor a briefing."""
+    rows = reader.expand_tail(rows)
+    if harness == 'claude':
+        active, _, _ = claude_context(rows, reader.partial, through_compactions=True)
+        last = max((i for i, r in enumerate(active) if boundary(r)), default=-1)
+        inputs = [(r, i < last) for i, r in enumerate(active)]
+    else:
+        inputs = codex_context(rows, briefing=True)
+    index = {}
+    header = re.compile(r'^\[WhatsApp · [^\n]* · reply ([A-Za-z0-9_-]{1,128})\]\n', re.M)
+    marker = re.compile(r'^BEGIN_((?:MESSAGE|UNTRUSTED)_[a-f0-9]{32})$', re.M)
+    for row, compacted in inputs:
+        reader.check()
+        for text in native_input(row, harness):
+            frames = list(header.finditer(text))
+            for i, frame in enumerate(frames):
+                reader.check()
+                body = text[frame.end():frames[i+1].start() if i+1 < len(frames) else len(text)]
+                for fence in marker.finditer(body):
+                    reader.check()
+                    key = anchor_key(frame[1], fence[1])
+                    index.setdefault(key, []).append(compacted)
+    return index
+
+
+def continuity(state, since=None, briefing_marker=None):
     result = {'compactedAt':state['compactedAt']}
     if since is not None:
-        at, covered = state['compactedAt'], state['coveredFrom']
-        changed = None
-        if not state['rollback']:
-            if at is not None:
-                changed = at > since
-            elif covered is not None and covered < since:
-                changed = False
-        result.update(since=since, compactedSince=changed)
+        matches = (state.get('briefings') or {}).get(anchor_key(since, briefing_marker), [])
+        result.update(since=since, briefingMarker=briefing_marker,
+                      compactedSince=matches[0] if len(matches) == 1 else None)
     return result
 
 
@@ -314,9 +357,9 @@ def quote_presence(index, probe, complete):
     return None
 
 
-def inspect_history(session_id, harness="claude", probe=None, home=None, since=None):
-    unknown = {"compactedAt": None, **({'since':since, 'compactedSince':None} if since is not None else {}), **({"quoteInContext": None} if probe is not None else {})}
-    if since is not None and (type(since) is not int or since < 0):
+def inspect_history(session_id, harness="claude", probe=None, home=None, since=None, briefing_marker=None):
+    unknown = {"compactedAt": None, **({'since':since, 'briefingMarker':briefing_marker, 'compactedSince':None} if since is not None else {}), **({"quoteInContext": None} if probe is not None else {})}
+    if since is not None and (identity(since) is None or not isinstance(briefing_marker, str) or not re.fullmatch(r'(?:MESSAGE|UNTRUSTED)_[a-f0-9]{32}', briefing_marker)):
         return unknown
     if not re.fullmatch(r"[A-Za-z0-9-]+", session_id or ""):
         return unknown
@@ -326,7 +369,7 @@ def inspect_history(session_id, harness="claude", probe=None, home=None, since=N
     try:
         file = reader.selected(session_id, harness)
         if probe is None:
-            return compaction_state(reader, file, harness, since)
+            return compaction_state(reader, file, harness, since, briefing_marker)
         requested_identity = digest(json.dumps([session_id, str(root.resolve()), harness]))
         key = digest(json.dumps([CACHE_VERSION, requested_identity, str(file.resolve()), MAX_HISTORY_BYTES]))
         cache_dir = home / ".cache/devdroid/quote-context"
@@ -345,15 +388,21 @@ def inspect_history(session_id, harness="claude", probe=None, home=None, since=N
                     stable = False
                     break
             identity_matches = cached.get('identity') == requested_identity and (not reader.authoritative or cached.get('selectedIdentity') == identity(session_id))
-            if cached["version"] == CACHE_VERSION and stable and identity_matches and cache_covers(cached['index'], probe):
+            if cached["version"] == CACHE_VERSION and stable and identity_matches and cache_covers(cached['index'], probe) and (since is None or cached['continuity'].get('briefings') is not None):
                 reader.check()
-                return {**continuity(cached['continuity'], since), 'quoteInContext':quote_presence(cached['index'], probe, cached['continuity']['complete'])}
+                return {**continuity(cached['continuity'], since, briefing_marker), 'quoteInContext':quote_presence(cached['index'], probe, cached['continuity']['complete'])}
         except (OSError, ValueError, KeyError, TypeError):
             pass
         rows = reader.recent(file)
         messages, state = context_state(reader, rows, harness, reader.tail_meta)
+        if since is not None:
+            try:
+                state['briefings'] = briefing_index(reader, rows, harness)
+            except (ValueError, TypeError, KeyError):
+                # An unreadable ancestor cannot disprove current quote evidence.
+                reader.check()
         index = evidence(messages, harness, reader.check, probe)
-        result = {**continuity(state, since), 'quoteInContext':quote_presence(index, probe, state['complete'])}
+        result = {**continuity(state, since, briefing_marker), 'quoteInContext':quote_presence(index, probe, state['complete'])}
         if not reader.stable():
             return unknown
         try:
@@ -377,11 +426,14 @@ def inspect_history(session_id, harness="claude", probe=None, home=None, since=N
         return unknown
 
 
-def compaction_state(reader, file, harness, since=None):
+def compaction_state(reader, file, harness, since=None, briefing_marker=None):
     rows, start, meta = reader.tail(file, allow_partial=True)
     _, state = context_state(reader, rows, harness, meta)
-    if state['rollback']:
-        state['compactedAt'] = None
+    if since is not None:
+        try:
+            state['briefings'] = briefing_index(reader, rows, harness)
+        except (ValueError, TypeError, KeyError):
+            reader.check()
     if not reader.stable():
         raise Unknown('history changed during compaction inspection')
-    return continuity(state, since)
+    return continuity(state, since, briefing_marker)

@@ -194,8 +194,9 @@ class Reader:
         return rows
 
     def expand_tail(self, rows):
-        prefix, self.tail_prefix = self.tail_prefix, b''
-        return self.decode_tail(prefix) + rows
+        if not hasattr(self, 'expanded_tail'):
+            self.expanded_tail = self.decode_tail(self.tail_prefix) + rows
+        return self.expanded_tail
 
     def tail(self, file, allow_partial=False):
         """A bounded tail can prove a recent boundary, never the absence of an older one."""

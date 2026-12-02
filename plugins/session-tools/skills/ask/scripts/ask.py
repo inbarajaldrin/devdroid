@@ -58,14 +58,12 @@ def bounded_inspection(call):
         return call()
     unknown = {'compactedAt':None}
     argv = sys.argv[1:]
-    for i, arg in enumerate(argv):
-        if arg == '--since' and i + 1 < len(argv) or arg.startswith('--since='):
-            try:
-                since = int(argv[i + 1] if arg == '--since' else arg.split('=', 1)[1])
-                if since >= 0:
-                    unknown.update(since=since, compactedSince=None)
-            except ValueError:
-                pass
+    for flag, field in (('--since', 'since'), ('--briefing-marker', 'briefingMarker')):
+        for i, arg in enumerate(argv):
+            if arg == flag and i + 1 < len(argv) or arg.startswith(flag + '='):
+                unknown[field] = argv[i + 1] if arg == flag else arg.split('=', 1)[1]
+    if 'since' in unknown:
+        unknown['compactedSince'] = None
     if any(arg.split('=',1)[0] == '--context-file' for arg in sys.argv[1:]):
         unknown['quoteInContext'] = None
     if threading.active_count() != 1:
@@ -533,7 +531,7 @@ def session_compaction(session_id):
 
 def inspected_context(args, session_id):
     probe = json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None
-    return inspect_history(session_id, "codex" if args.codex else "claude", probe, since=args.since)
+    return inspect_history(session_id, "codex" if args.codex else "claude", probe, since=args.since, briefing_marker=args.briefing_marker)
 
 
 def _write_json(file, data):
@@ -761,7 +759,7 @@ def run_codex_backend(args, body):
     for flag, value in (("--session", args.session), ("--name", args.name), ("--rename", args.rename), ("--cwd", args.cwd), ("--model", args.model),
                         ("--sandbox", args.sandbox), ("--approval-policy", args.approval_policy),
                         ("--effort", args.effort), ("--output", args.output),
-                        ("--metadata", args.metadata), ("--outcome", args.outcome), ("--context-file", args.context_file), ("--since", args.since)):
+                        ("--metadata", args.metadata), ("--outcome", args.outcome), ("--context-file", args.context_file), ("--since", args.since), ("--briefing-marker", args.briefing_marker)):
         if value is not None:
             cmd.extend((flag, str(value)))
     if args.prompt_file:
@@ -1102,7 +1100,8 @@ def _main():
     p.add_argument("--inspect", action="store_true", help="Describe an agent and its current continuation without delivering")
     p.add_argument("--context-file", help="With --inspect, JSON {messageId, deliveryId, text} to check against current context")
     p.add_argument("--compaction-only", action="store_true", help="With --inspect, read only a bounded compaction tail without a quote scan")
-    p.add_argument("--since", type=int, metavar="MS", help="With --inspect, prove whether compaction occurred after this briefing timestamp")
+    p.add_argument("--since", metavar="DELIVERY_ID", help="With --inspect, locate the confirmed briefing delivery on the active chain")
+    p.add_argument("--briefing-marker", metavar="FENCE", help="Exact MESSAGE_ or UNTRUSTED_ fence of that briefing delivery")
     p.add_argument("--rename", metavar="NAME", help="Rename an agent (with --session), keeping its id")
     p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
@@ -1146,8 +1145,8 @@ def _main():
     # NAME@HOST names a session on another machine, the same as --session NAME --host HOST.
     if args.context_file and not args.inspect:
         p.error("--context-file requires --inspect")
-    if args.since is not None and (not args.inspect or args.since < 0):
-        p.error("--since requires --inspect and a nonnegative millisecond timestamp")
+    if (args.since is not None or args.briefing_marker is not None) and (not args.inspect or not args.since or not args.briefing_marker):
+        p.error("--since DELIVERY_ID and --briefing-marker FENCE require --inspect and each other")
     if args.compaction_only and (not args.inspect or args.context_file):
         p.error("--compaction-only requires --inspect without --context-file")
     if args.context_file:
