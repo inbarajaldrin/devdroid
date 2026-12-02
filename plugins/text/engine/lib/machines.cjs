@@ -78,7 +78,7 @@ function machines({add = [], localHost, home = process.env.HOME || os.homedir(),
   }
 }
 function textHosts(config) {
-  // WhatsApp calls only configured engines; shared registry membership supplies no delivery route.
-  return [...new Set([config.host,...(config.machines || []),...(config.proxyReceivers || [])].filter(Boolean))];
+  // Callable agents belong to the WhatsApp intake home or its linked receivers, never replication peers alone.
+  return [...new Set([config.host,config.linkedVia,...(config.proxyReceivers || [])].filter(Boolean))];
 }
 module.exports = {machines, readMachines, textHosts};

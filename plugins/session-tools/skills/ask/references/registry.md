@@ -83,12 +83,15 @@ tightened as described above. `legacyImported` records that the merge
 is complete. Only setup and explicit moves write inventory; discovery and location
 resolution read it without mutation, even when it is absent or not yet migrated.
 
-`/text`'s config `machines` is a separate, explicitly configured list of engine
-peers. WhatsApp discovery, setup's name binding, `/list` and `@name` resolution use
-only this host, configured peers and `proxyReceivers`. Foreign calls use the
-configured engines' inbound relay route. Registry-only hosts are omitted from
-callable discovery; an unmatched tag gets the existing unknown-agent note. Adding
-a host through a move grants neither WhatsApp callability nor replication membership.
+`/text`'s config `machines` is a separate list for rule replication only. WhatsApp
+discovery, setup's name binding, `/list` and `@name` resolution use this host, its
+`linkedVia` home and its `proxyReceivers`. The home owns the WhatsApp intake: it
+delivers to its own agents locally and forwards input only to its proxy receivers.
+A receiver accepts signed inbound input only from its `linkedVia` home; listing
+the home's agents does not grant reverse inbound authority. Replication-only and
+registry-only hosts are omitted from callable discovery; an unmatched tag gets
+the existing unknown-agent note. Adding a host through a move grants neither
+WhatsApp callability nor replication membership.
 
 Both adapters hold the exclusive `~/.devdroid/machines.lock` directory across
 read/merge/atomic replace, preserving additions from concurrent writers. They

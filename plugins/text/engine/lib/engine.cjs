@@ -1423,7 +1423,7 @@ class Engine {
     const sent = this.state.sent[m.quotedId];
     try {
       if (decision.host && decision.host !== this.config.host) {
-        const canForward=this.peers().includes(decision.host);
+        const canForward=(this.config.proxyReceivers || []).includes(decision.host);
         this.state.inbound[key].status = canForward?'forwarding':'foreign';this.state.inbound[key].forwardHost=decision.host; this.save();
         if (canForward) {
           const forwarded = { ...m, raw: undefined };
