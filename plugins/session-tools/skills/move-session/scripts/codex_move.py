@@ -17,9 +17,10 @@ threads travel separately. Native history references are flattened in transmitte
 copies. Dynamic client tools and attached threads still require their owning runtime.
 
 Both native writer locks are held throughout a transfer. An open thread, including
-an idle daemon thread, is refused. Starts run a continuation turn in the managed
+an idle daemon thread, is refused. Headless starts run a continuation turn in the managed
 daemon, with thread_unload_delay_secs=0 so an unattended thread unloads after its
-turn. Exit attached clients before back; this script never stops a shared daemon.
+turn. Home windows run a dedicated Codex TUI with --no-daemon. Exit attached
+clients before back; this script never stops a shared daemon.
 All rollout writes are exclusive creation or checked append, with backups first.
 Native branch selection creates an immutable revision and retains its old file.
 Chat routes, notices, home notes and cmux views use the shared Claude helpers.
@@ -1262,7 +1263,7 @@ def after_move(record, window=True, routing=True):
     if routing:
         route_move(record)
     if window and record.get("started"):
-        attach = "cd {} && codex --remote unix:// resume {}".format(
+        attach = record["started"].get("launch") or "cd {} && codex --remote unix:// resume {}".format(
             shlex.quote(record["remote_cwd"] if away else record["local_cwd"]), record["id"])
         if away and record.get("remote_window"):
             record["window"] = move.open_window(record, attach=attach)
@@ -1305,7 +1306,7 @@ def finish_move(record, start, prompt, window):
             finish_family_fork(record)
         restore_child_names(record)
         if start:
-            record["started"] = start_thread(record, prompt=prompt)
+            record["started"] = start_thread(record, prompt=prompt, standalone=window and record["state"] == "home")
         record.pop("start_error", None)
     except Exception as error:
         record["start_error"] = str(error)
@@ -1543,7 +1544,28 @@ print(json.dumps(result))
     return json.loads(raw)
 
 
-def start_thread(record, prompt=None, wait=False):
+def standalone_command(record, params):
+    """Invocation settings belong to this TUI, never to the shared service."""
+    config = {"sandbox_mode": params["sandbox"], "approval_policy": params["approvalPolicy"],
+              **params["config"]}
+    for field, key in (("model", "model"), ("modelProvider", "model_provider"),
+                       ("approvalsReviewer", "approvals_reviewer")):
+        if field in params:
+            config[key] = params[field]
+    args = ["codex", "--no-daemon", "resume", record["id"], "--cd", params["cwd"]]
+    def add_config(values, prefix=""):
+        for key, value in values.items():
+            name = prefix + key
+            if isinstance(value, dict):
+                add_config(value, name + ".")
+            else:
+                # JSON encodes these native scalars and arrays as valid TOML values.
+                args.extend(["-c", name + "=" + json.dumps(value, ensure_ascii=False)])
+    add_config(config)
+    return "cd {} && {}".format(shlex.quote(params["cwd"]), shlex.join(args))
+
+
+def start_thread(record, prompt=None, wait=False, standalone=False):
     away = record["state"] == "away"
     if record["state"] not in {"away", "home"}:
         raise Refused("finish the transfer before starting the thread")
@@ -1571,6 +1593,19 @@ def start_thread(record, prompt=None, wait=False):
                      ". Native resume_agent can inherit the parent's cwd. When continuing those children, give each "
                      "its worktree path explicitly and have it use that directory for its commands and edits. "
                      "Do not replace the child or recreate the worktree.")
+    if standalone:
+        if away or wait:
+            raise Refused("a dedicated home window cannot run a remote or observed check")
+        # A thread has one native writer: the window owns the continuation instead
+        # of racing a headless turn in a daemon with different invocation features.
+        if record.get("name"):
+            app_request(None, "thread/read", {"threadId": record["id"], "includeTurns": False})
+            app_request(None, "thread/name/set", {"threadId": record["id"], "name": record["name"]})
+        command = standalone_command(record, params)
+        return {"threadId": record["id"], "status": "launchRequested", "host": "home",
+                "name": record.get("name"), "model": params.get("model"),
+                "effort": params["config"].get("model_reasoning_effort"), "warnings": warnings,
+                "attach": command, "launch": command + " -- " + shlex.quote(text)}
     observer = (record["remote_home"] if away else str(Path.home())) + "/.devdroid/move-session/" + record["id"]
     observer += "/start-" + uuid.uuid4().hex
     result = app_request(host, "thread/resume", params, wait=wait, text=text, background_dir=observer, name=record.get("name"))
@@ -2097,14 +2132,21 @@ def main(argv=None):
         record = load(args.session)
         with ledger_lock(record["id"]):
             record = load(record["id"])
-            if args.verb == "start" and prompt is None and running(record["id"], record["host"] if record["state"] == "away" else None):
+            active = running(record["id"], record["host"] if record["state"] == "away" else None) \
+                if args.verb == "start" and prompt is None else None
+            if active:
+                # A writer outside the managed server cannot be attached through that server.
+                if record["state"] == "home" and active["status"] == "unknown":
+                    raise Refused("thread is open outside the shared server; use its existing Codex window "
+                                  "or exit its clients before reopening")
                 result = {"threadId": record["id"], "status": "alreadyRunning", "host": record["host"] if record["state"] == "away" else "home",
                           "attach": "codex --remote unix:// resume " + record["id"]}
             else:
                 if args.verb == "start":
                     finish_family_fork(record)
                     restore_child_names(record)
-                result = start_thread(record, prompt, wait=args.verb == "check")
+                result = start_thread(record, prompt, wait=args.verb == "check",
+                                      standalone=args.verb == "start" and not args.no_window and record["state"] == "home")
             record["started" if args.verb == "start" else "checked"] = result
             move.save_record(record)
             if args.verb == "start":

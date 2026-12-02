@@ -2097,8 +2097,11 @@ def start_here(record, wait=30):
 
 
 def land_in_cmux_here(record, attach=None, start=True):
-    """Home: the session runs in the background here, shown in a cmux tab in the workspace it left
-    from, recreated under that title if it was closed, else in a new workspace named after it."""
+    """Open the home command in its original workspace, recreating it when needed.
+
+    By default start a Claude background session; start=False lets the supplied
+    command own the process, including a dedicated Codex TUI.
+    """
     if start:
         start_here(record)
     attach = attach or "claude attach {}".format(record["id"][:8])
@@ -2123,7 +2126,7 @@ def land_in_cmux_there(record, attach=None):
 
 
 def open_home_window(record, attach=None):
-    """Without cmux: a Terminal on this machine attached to the session, which runs in the background."""
+    """Open a home terminal with the supplied command or a Claude background attachment."""
     if not os.path.isdir(record["local_cwd"]):
         return "not opened: {} no longer exists here".format(record["local_cwd"])
     command = "cd {} && claude attach {}".format(shlex.quote(record["local_cwd"]), record["id"][:8])
