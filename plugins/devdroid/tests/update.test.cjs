@@ -1,4 +1,4 @@
-require('../../../test-support/home.cjs');
+require('./support/environment.cjs');
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const os=require('node:os');
 
 function fixture(t,{runtimes=true,codex=true,accounts=['main','personal']}={}){

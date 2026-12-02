@@ -122,10 +122,12 @@ service environment. Marketplace users use `/devdroid:update`.
 ## Release test commands
 
 The plain suite commands bootstrap disposable homes through `test-support/`.
-Default PATH fixtures refuse real agents, services, GitHub and package managers;
-external socket connections are blocked. Tests supply fake adapters and do not
-use signed-in accounts. `uv` can be run with `UV_OFFLINE=1` after preparing test
-dependencies. Browser tests skip when their disposable dependencies are absent.
+Sign-in and career discover installed Chrome and install their pinned OpenCLI
+in disposable test homes; browser tests use throwaway profiles. The macOS alert
+renderer and capture-window suites exercise native tools on supported systems.
+No suite needs a signed-in account. Only the core plugin's tests restrict PATH
+to their own CLI fixtures and block external network calls; their GitHub
+responses are injected.
 
 ```sh
 TEXT_BAILEYS_PACKAGE=/path/to/node_modules/baileys node --test plugins/text/tests/*.cjs
