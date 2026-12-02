@@ -378,6 +378,11 @@ main config on that machine. Installing main after secondary does the same. An
 explicit saved choice is preserved; with several secondary accounts and no choice,
 install refuses with `OTHERS_ACCOUNT_AMBIGUOUS` until the main config names one.
 The route is written only after the runtime has been staged successfully.
+Publication takes the shared runtime root's `.install.lock`, re-reads the current
+configs, and infers a route only while it remains unset. Choices changed during
+staging are preserved. `INSTALL_BUSY` means another installation owns the lock;
+retry when it finishes. Inspect an interrupted installation before removing a
+leftover lock. Account ambiguity is rechecked under that lock before publication.
 
 On a linked machine, main's doctor compares every installed account's rules with
 that same account at `homeHost`; an account-specific doctor checks that account.
@@ -389,6 +394,10 @@ running doctor again. Preserve intended customizations when reconciling. A norma
 replication refuses with `RULE_CONFLICT`. Doctor never writes rules or sends
 messages. `RULES_CHECK_FAILED` means the comparison could not complete; restore
 home access or repair the named account files, then rerun doctor.
+Rule diagnostics check two accounts concurrently, with a two-second deadline per
+home read and a shared five-second budget for all accounts. Unchecked or timed-out
+accounts report `RULES_CHECK_FAILED`; local diagnostics still run. Doctor does not
+use the send transport's longer default wait for these reads.
 
 `setup convert` imports an earlier configuration into this format.
 
