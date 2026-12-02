@@ -42,6 +42,7 @@ from contextlib import redirect_stdout
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SKILL_DIR / "scripts"))
+from assignment import record as record_assignment
 from context_history import inspect_history
 OUTCOME = {}
 INSPECTION_SECONDS = 0.75
@@ -164,7 +165,7 @@ REOPEN_SECONDS = 60
 # A process started by a Claude session carries these. A session reopened with them believes it is
 # that session's child and runs without saving its transcript, so a reopen drops them; settings the
 # user applies to every session pass through. move-session keeps the same list (a test holds them equal).
-SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
+SESSION_MARKERS = ("ASK_ASSIGNMENT_FILE", "CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR",
                    "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
                    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH",
                    "CLAUDE_PID", "CLAUDE_PLUGIN_DATA", "CODEX_COMPANION_SESSION_ID", "CMUX_SURFACE_ID",
@@ -869,13 +870,14 @@ with tempfile.TemporaryDirectory(prefix="ask-remote-") as directory:
  if request.get("context") is not None:
   context=Path(directory)/"context.json";context.write_text(json.dumps(request["context"]),encoding="utf-8")
   argv += ["--context-file",str(context)]
- result=subprocess.run([sys.executable,str(script),*argv],capture_output=True,text=True)
+ assignment=Path(directory)/"assignment.json"
+ result=subprocess.run([sys.executable,str(script),*argv],capture_output=True,text=True,env=dict(os.environ,ASK_ASSIGNMENT_FILE=str(assignment)))
  record=json.loads(metadata.read_text()) if metadata.exists() else None
  background="--no-wait" in argv
  if background and output:
   record=dict(record or {},remoteOutput=str(output))
  content=output.read_text() if output and not background else None
- print(json.dumps({"stdout":result.stdout,"stderr":result.stderr,"metadata":record,"output":content,"outcome":json.loads(typed.read_text()) if typed.exists() else None}))
+ print(json.dumps({"stdout":result.stdout,"stderr":result.stderr,"metadata":record,"output":content,"outcome":json.loads(typed.read_text()) if typed.exists() else None,"assignment":json.loads(assignment.read_text()) if assignment.exists() else None}))
  if output and not background:output.unlink()
  sys.exit(result.returncode)
 '''
@@ -911,6 +913,9 @@ def remote_ask(args, body):
         sys.exit("ERROR: remote /ask returned no receipt: " + (result.stderr or ""))
     if args.metadata and receipt.get("metadata"):
         Path(args.metadata).write_text(json.dumps(receipt["metadata"]))
+    assignment = receipt.get("assignment")
+    if assignment:
+        record_assignment(assignment["agent"], assignment["id"])
     typed = receipt.get("outcome")
     if isinstance(typed, dict) and typed.get("version") == 1 and typed.get("kind") in ("accepted", "started", "not-delivered", "unknown"):
         OUTCOME.update(typed)
@@ -941,7 +946,7 @@ def persistent_claude_worker(args, body):
         Path(args.metadata).write_text(json.dumps(record))
     # Launch carries no task input: failure before the inbox write proves non-delivery.
     outcome("not-delivered", "SESSION_START_FAILED", **record)
-    fresh = {k:v for k,v in os.environ.items() if k not in SESSION_MARKERS}
+    fresh = {k:v for k,v in os.environ.items() if k not in SESSION_MARKERS and k!="ASK_ASSIGNMENT_FILE"}
     try:
         launched = subprocess.run(cmd, cwd=str(folder), stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=REOPEN_SECONDS, env=fresh)
@@ -973,6 +978,7 @@ def persistent_claude_worker(args, body):
         sys.exit(f"ERROR: Claude agent {sid} did not open its inbox in time")
     sender = None if args.raw else args.from_id or native_self_identity() or os.environ.get("CODEX_THREAD_ID") or "an external process"
     text = body if args.raw else native_envelope(body, sender)
+    record_assignment("claude", sid)
     submitting()
     ok, detail = direct_socket_send(opened["messagingSocketPath"], text)
     if not ok:
@@ -995,6 +1001,7 @@ def claude_worker(args, body):
     cmd += ["--session-id", sid] if args.start else ["--resume", sid]
     if args.cwd and not Path(args.cwd).is_dir():
         sys.exit("ERROR: working folder does not exist")
+    record_assignment("claude", sid)
     if args.no_wait and getattr(args, "worker_receipt", None):
         if not args.output:
             sys.exit("ERROR: an observed worker requires --output")
@@ -1006,7 +1013,7 @@ def claude_worker(args, body):
             request.seek(0)
             proc = subprocess.Popen([sys.executable, str(Path(__file__).with_name("observe_worker.py"))],
                                     stdin=request, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+                                    stderr=subprocess.DEVNULL, start_new_session=True, env={k:v for k,v in os.environ.items() if k!="ASK_ASSIGNMENT_FILE"})
         import time
         deadline = time.monotonic() + 2
         while not Path(args.worker_receipt).exists():
@@ -1026,7 +1033,7 @@ def claude_worker(args, body):
         with tempfile.TemporaryFile(mode="w+") as prompt, open(args.output, "w") as out:
             prompt.write(body); prompt.seek(0)
             proc = subprocess.Popen(cmd, stdin=prompt, stdout=out, stderr=out,
-                                    cwd=args.cwd, start_new_session=True)
+                                    cwd=args.cwd, start_new_session=True, env={k:v for k,v in os.environ.items() if k!="ASK_ASSIGNMENT_FILE"})
         record = {"sessionId": sid, "pid": proc.pid, "status": "spawned"}
         outcome("started", "PROCESS_STARTED", **record)
         window = getattr(args, "startup_timeout", 0)
@@ -1051,7 +1058,7 @@ def claude_worker(args, body):
                 outcome("accepted", "SESSION_READY", **record)
     else:
         submitting()
-        result = subprocess.run(cmd, input=body, text=True, cwd=args.cwd)
+        result = subprocess.run(cmd, input=body, text=True, cwd=args.cwd, env={k:v for k,v in os.environ.items() if k!="ASK_ASSIGNMENT_FILE"})
         if result.returncode:
             sys.exit(f"ERROR: Claude worker exited {result.returncode}")
         record = {"sessionId": sid, "status": "completed"}
@@ -1221,6 +1228,7 @@ def _main():
         if args.codex or not args.worker_receipt or not body:
             p.error("--worker-input needs a message and a new --worker-receipt")
         from stream_worker import deliver
+        record_assignment("claude", json.loads(Path(args.worker_input).read_text()).get("sessionId"))
         submitting()
         record = deliver(args.worker_input, body, args.worker_receipt)
         outcome(record["kind"], record["code"], **{k:v for k,v in record.items() if k not in ("kind","code","version")})
@@ -1368,6 +1376,7 @@ def _main():
     if not args.host:
         env_sock = os.environ.get("CLAUDE_CODE_MESSAGING_SOCKET")
         if env_sock and self_name and target == self_name and (not exact or args.session == os.environ.get("CLAUDE_CODE_SESSION_ID")):
+            record_assignment("claude", selected["sessionId"])
             submitting()
             ok, how = direct_socket_send(env_sock, text,
                                          token=os.environ.get("CLAUDE_CODE_MESSAGING_TOKEN"))
@@ -1384,6 +1393,7 @@ def _main():
                 row = hits[0]
                 sock = row.get("messagingSocketPath") or next((r.get("messagingSocketPath") for r in _local_session_files() if r.get("sessionId") == row.get("sessionId")), None)
             if sock:
+                record_assignment("claude", (exact[0] if exact else row)["sessionId"])
                 submitting()
                 trace("sending to the inbox")
                 ok, how = direct_socket_send(sock, text)
@@ -1401,6 +1411,7 @@ def _main():
             sys.exit(f"ERROR: exact session delivery failed: {how}")
         print(f"[ask] {how}; trying headless relay", file=sys.stderr)
 
+    record_assignment("claude", selected["sessionId"])
     submitting()
     ok, log = native_relay_send(selected.get("name") or selected["sessionId"], text, host=args.host, timeout=180 if args.timeout is None else args.timeout)
     if not ok:

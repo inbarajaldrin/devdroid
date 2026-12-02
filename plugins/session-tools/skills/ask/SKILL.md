@@ -200,6 +200,11 @@ Skills that build on `/ask` (such as `/text`) find the script in this order:
 4. `~/.claude/skills/ask/scripts/ask.py`
 5. The `session-tools` install path in the plugin registry, or its relative source in an enclosing marketplace catalog, then `skills/ask/scripts/ask.py`.
 
+`ASK_ASSIGNMENT_FILE` (absolute path) is an optional integration record: the transport
+atomically persists `{agent,id}` for the resolved recipient before submitting input.
+It records identity independently of acceptance; unknown outcomes can still name the
+recipient.
+
 Stable flags: `--whoami --list --host --session/--to --message --prompt-file --raw --self --from
 --no-wait --timeout --codex --start --name --one-shot --steer --find --cwd --model --sandbox --approval-policy --effort
 --add-dir --output --metadata --exact --ensure --auto --inspect --rename --outcome`. `--outcome FILE` records versioned `accepted`, `started`, `not-delivered` or `unknown` evidence; a non-zero exit alone does not prove non-delivery. Errors have one
