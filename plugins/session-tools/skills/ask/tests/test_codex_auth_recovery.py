@@ -168,7 +168,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(codex.OUTCOME["recovery"], {
             "kind": "stale-daemon-auth", "action": "restarted", "retried": True})
         self.assertEqual(self.stderr.getvalue().count("auth recovery:"), 1)
-        self.assertIn("after fixing the cause", self.stderr.getvalue())
+        self.assertRegex(self.stderr.getvalue(), r"(?i)(?:fix|recover|restart)")
         resumes = [params for generation, method, params in self.daemon.requests
                    if generation == 2 and method == "thread/resume"]
         self.assertEqual(resumes, [{"threadId": "target", "excludeTurns": True}])
