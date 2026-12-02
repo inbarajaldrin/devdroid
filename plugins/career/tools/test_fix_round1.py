@@ -614,6 +614,7 @@ def test_new_installer_reuses_documented_installed_dependency_fallbacks(tmp_path
     for relative in ('.devdroid/browser/runtime/scripts/sign-in.mjs','.devdroid/text/runtime/scripts/text.cjs',
                      '.claude/skills/ask/scripts/ask.py','.claude/skills/apple-docs/SKILL.md'):
         path=tmp_path/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('# fake entrance')
+    write_json(tmp_path/'.devdroid/ask/location.json',{'version':1,'script':str(tmp_path/'.claude/skills/ask/scripts/ask.py')})
     calls=[]
     result=dependencies.install(marketplace='local-test',runner=lambda argv:calls.append(argv))
     assert len(result)==3 and all(item['state']=='available' for item in result) and not calls

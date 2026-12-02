@@ -43,6 +43,7 @@ test('account selection and voice-note options survive the same CLI used locally
 test('install and reversible upgrade preserve link/rules/state and persist ask lookup without ASK_SCRIPT',async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'text-upgrade-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const home=path.join(root,'home'), ask=path.join(home,'.claude/skills/ask/scripts/ask.py');fs.mkdirSync(path.dirname(ask),{recursive:true});fs.writeFileSync(ask,'# dependency');
+  write(path.join(home,'.devdroid/ask/location.json'),{version:1,script:ask});
   const directory=path.join(root,'runtime'),config={host:'local',homeHost:'local',ownerChat:'owner@lid',owners:['owner@lid'],aiPrefix:'AI: '},bundle={version:1,rules:[]};
   const options={directory,config,bundle,env:{HOME:home},execute:async()=>({})};
   await install(options);assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'config.json'))).askScript,ask);
