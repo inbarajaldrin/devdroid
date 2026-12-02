@@ -10,7 +10,7 @@ from history_source import Reader, Unknown, version
 
 MAX_HISTORY_BYTES = 8 * 1024 * 1024
 MAX_SECONDS = 0.75
-CACHE_VERSION = 7
+CACHE_VERSION = 8
 
 
 def boundary(row):
@@ -18,10 +18,13 @@ def boundary(row):
         row.get("type") == "system" and row.get("subtype") == "compact_boundary")
 
 
-def claude_context(rows):
+def claude_context(rows, partial=False):
     if any(boundary(r) and not r.get('uuid') and not r.get('isSidechain') for r in rows):
         raise Unknown('compaction marker cannot be placed in the conversation')
     rows = [r for r in rows if not r.get('isSidechain')]
+    if partial and any(r.get('type') in ('user', 'assistant') and not r.get('isMeta') and not r.get('uuid') for r in rows):
+        raise Unknown('unplaceable conversation row in bounded context')
+    complete = True
     # Rewinds leave abandoned branches in the file. Follow the latest main chain.
     main = [r for r in rows if not r.get("isSidechain") and r.get("uuid")
             and ((r.get("type") in ("user", "assistant") and not r.get("isMeta"))
@@ -42,9 +45,14 @@ def claude_context(rows):
                 break
             parent = row.get("parentUuid")
             if parent and parent not in by_id:
-                raise ValueError("incomplete conversation")
+                if partial and row is next(r for r in rows if r.get('uuid')):
+                    complete = False
+                    break
+                raise Unknown("incomplete conversation")
             row = by_id.get(parent)
         rows = list(reversed(chain))
+    elif partial:
+        raise Unknown('bounded context lacks an active conversation leaf')
     start = max((i + 1 for i, r in enumerate(rows) if boundary(r)), default=0)
     active = rows[start:]
     messages = []
@@ -55,7 +63,7 @@ def claude_context(rows):
             messages.append(row)
         elif row.get("type") == "attachment" and row.get("attachment", {}).get("type") == "queued_command":
             messages.append(row)
-    return rows, messages
+    return rows, messages, complete
 
 
 def codex_context(rows):
@@ -231,8 +239,81 @@ def contains(index, probe):
     return matches == 1
 
 
-def inspect_history(session_id, harness="claude", probe=None, home=None):
-    unknown = {"compactedAt": None, **({"quoteInContext": None} if probe is not None else {})}
+def timestamp(row):
+    text = row.get('timestamp')
+    if not isinstance(text, str):
+        raise ValueError('missing history timestamp')
+    value = datetime.datetime.fromisoformat(text.replace('Z', '+00:00'))
+    if value.tzinfo is None:
+        raise ValueError('history timestamp lacks a timezone')
+    return int(value.timestamp() * 1000)
+
+
+def context_state(reader, rows, harness, meta=None):
+    if harness == 'claude':
+        try:
+            active, messages, complete = claude_context(rows, reader.partial)
+        except Unknown:
+            if not reader.tail_prefix:
+                raise
+            rows = reader.expand_tail(rows)
+            active, messages, complete = claude_context(rows, reader.partial)
+        boundaries = [r for r in active if boundary(r)]
+        complete = complete and (not reader.partial or bool(boundaries))
+    else:
+        if any('ordinal' in r for r in rows) and (any(type(r.get('ordinal')) is not int for r in rows) or
+                any(a['ordinal'] >= b['ordinal'] for a, b in zip(rows, rows[1:]))):
+            raise Unknown('ambiguous rollout ordinals')
+        active, messages = rows, codex_context(rows)
+        boundaries = [r for r in rows if r.get('type') == 'compacted']
+        if not boundaries and ((meta or {}).get('history_base') or (meta or {}).get('forked_from_ordinal_exclusive') is not None):
+            raise Unknown('unresolved inherited compaction history')
+        complete = bool(boundaries) or not (reader.partial or (meta or {}).get('history_base') or (meta or {}).get('forked_from_ordinal_exclusive') is not None)
+    at = 0 if complete else None
+    for row in boundaries:
+        try:
+            at = timestamp(row)
+        except (ValueError, KeyError, TypeError):
+            at = None
+    rollback = harness == 'codex' and any(r.get('type') == 'event_msg' and r.get('payload', {}).get('type') == 'thread_rolled_back' for r in rows)
+    covered = None
+    if not complete and not boundaries and not rollback:
+        try:
+            times = [timestamp(r) for r in active]
+            if times and all(a <= b for a, b in zip(times, times[1:])):
+                covered = times[0]
+        except (ValueError, KeyError, TypeError):
+            pass
+    return messages, {'compactedAt':at, 'coveredFrom':covered, 'complete':complete, 'rollback':rollback}
+
+
+def continuity(state, since=None):
+    result = {'compactedAt':state['compactedAt']}
+    if since is not None:
+        at, covered = state['compactedAt'], state['coveredFrom']
+        changed = None
+        if not state['rollback']:
+            if at is not None:
+                changed = at > since
+            elif covered is not None and covered < since:
+                changed = False
+        result.update(since=since, compactedSince=changed)
+    return result
+
+
+def quote_presence(index, probe, complete):
+    present = contains(index, probe)
+    if present or complete or probe.get('complete') is False or not probe.get('text'):
+        return present
+    if len(index['receipts'].get(identity(probe.get('messageId')), [])) > 1:
+        return False
+    return None
+
+
+def inspect_history(session_id, harness="claude", probe=None, home=None, since=None):
+    unknown = {"compactedAt": None, **({'since':since, 'compactedSince':None} if since is not None else {}), **({"quoteInContext": None} if probe is not None else {})}
+    if since is not None and (type(since) is not int or since < 0):
+        return unknown
     if not re.fullmatch(r"[A-Za-z0-9-]+", session_id or ""):
         return unknown
     home = Path(home or Path.home())
@@ -241,7 +322,7 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
     try:
         file = reader.selected(session_id, harness)
         if probe is None:
-            return compaction_state(reader, file, harness)
+            return compaction_state(reader, file, harness, since)
         requested_identity = digest(json.dumps([session_id, str(root.resolve()), harness]))
         key = digest(json.dumps([CACHE_VERSION, requested_identity, str(file.resolve()), MAX_HISTORY_BYTES]))
         cache_dir = home / ".cache/devdroid/quote-context"
@@ -262,24 +343,13 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
             identity_matches = cached.get('identity') == requested_identity and (not reader.authoritative or cached.get('selectedIdentity') == identity(session_id))
             if cached["version"] == CACHE_VERSION and stable and identity_matches and cache_covers(cached['index'], probe):
                 reader.check()
-                return {"compactedAt":cached["compactedAt"], "quoteInContext":contains(cached["index"], probe)}
+                return {**continuity(cached['continuity'], since), 'quoteInContext':quote_presence(cached['index'], probe, cached['continuity']['complete'])}
         except (OSError, ValueError, KeyError, TypeError):
             pass
         rows = reader.recent(file)
-        if harness == "claude":
-            rows, messages = claude_context(rows)
-            boundaries = [r for r in rows if boundary(r)]
-        else:
-            messages = codex_context(rows)
-            boundaries = [r for r in rows if r.get("type") == "compacted"]
-        at = 0
-        for row in boundaries:
-            if row.get("timestamp"):
-                at = int(datetime.datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp() * 1000)
-            else:
-                at = None
+        messages, state = context_state(reader, rows, harness, reader.tail_meta)
         index = evidence(messages, harness, reader.check, probe)
-        result = {"compactedAt": at, "quoteInContext": contains(index, probe)}
+        result = {**continuity(state, since), 'quoteInContext':quote_presence(index, probe, state['complete'])}
         if not reader.stable():
             return unknown
         try:
@@ -293,7 +363,7 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
                 with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as stream:
                     json.dump({"version":CACHE_VERSION, "identity":requested_identity,
                                "selectedIdentity":identity(getattr(reader,'selected_identity',None)),
-                               "dependencies":{**reader.files, **reader.directories}, "compactedAt":at, "index":index}, stream)
+                               "dependencies":{**reader.files, **reader.directories}, "continuity":state, "index":index}, stream)
                 temporary.replace(cache_file)
         except OSError:
             pass
@@ -303,24 +373,11 @@ def inspect_history(session_id, harness="claude", probe=None, home=None):
         return unknown
 
 
-def compaction_state(reader, file, harness):
-    rows, start, meta = reader.tail(file)
-    if harness == 'claude':
-        rows, _ = claude_context(rows)
-        boundaries = [r for r in rows if boundary(r)]
-    else:
-        if any(r.get('type') == 'event_msg' and r.get('payload', {}).get('type') == 'thread_rolled_back' for r in rows):
-            raise Unknown('rollback makes tail compaction uncertain')
-        boundaries = [r for r in rows if r.get('type') == 'compacted']
-    if boundaries:
-        timestamp = boundaries[-1].get('timestamp')
-        if not timestamp:
-            raise Unknown('compaction timestamp is missing')
-        at = int(datetime.datetime.fromisoformat(timestamp.replace('Z','+00:00')).timestamp()*1000)
-    elif start or meta.get('history_base') or meta.get('forked_from_ordinal_exclusive') is not None:
-        raise Unknown('tail cannot exclude an earlier compaction')
-    else:
-        at = 0
+def compaction_state(reader, file, harness, since=None):
+    rows, start, meta = reader.tail(file, allow_partial=True)
+    _, state = context_state(reader, rows, harness, meta)
+    if state['rollback']:
+        state['compactedAt'] = None
     if not reader.stable():
         raise Unknown('history changed during compaction inspection')
-    return {'compactedAt':at}
+    return continuity(state, since)

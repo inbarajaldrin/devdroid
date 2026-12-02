@@ -57,6 +57,15 @@ def bounded_inspection(call):
     if '--inspect' not in sys.argv[1:]:
         return call()
     unknown = {'compactedAt':None}
+    argv = sys.argv[1:]
+    for i, arg in enumerate(argv):
+        if arg == '--since' and i + 1 < len(argv) or arg.startswith('--since='):
+            try:
+                since = int(argv[i + 1] if arg == '--since' else arg.split('=', 1)[1])
+                if since >= 0:
+                    unknown.update(since=since, compactedSince=None)
+            except ValueError:
+                pass
     if any(arg.split('=',1)[0] == '--context-file' for arg in sys.argv[1:]):
         unknown['quoteInContext'] = None
     if threading.active_count() != 1:
@@ -524,7 +533,7 @@ def session_compaction(session_id):
 
 def inspected_context(args, session_id):
     probe = json.loads(Path(args.context_file).read_text(encoding="utf-8")) if args.context_file else None
-    return inspect_history(session_id, "codex" if args.codex else "claude", probe)
+    return inspect_history(session_id, "codex" if args.codex else "claude", probe, since=args.since)
 
 
 def _write_json(file, data):
@@ -727,7 +736,7 @@ def ensure_codex_daemon() -> None:
 
 def run_codex_backend(args, body):
     """Delegate Claude-to-Codex traffic to the managed app-server helper."""
-    if args.inspect and (args.context_file or args.compaction_only) and args.exact:
+    if args.inspect and (args.context_file or args.compaction_only or args.since is not None) and args.exact:
         print(json.dumps({"threadId": args.session, **inspected_context(args, args.session)}))
         return
     ensure_codex_daemon()
@@ -752,7 +761,7 @@ def run_codex_backend(args, body):
     for flag, value in (("--session", args.session), ("--name", args.name), ("--rename", args.rename), ("--cwd", args.cwd), ("--model", args.model),
                         ("--sandbox", args.sandbox), ("--approval-policy", args.approval_policy),
                         ("--effort", args.effort), ("--output", args.output),
-                        ("--metadata", args.metadata), ("--outcome", args.outcome), ("--context-file", args.context_file)):
+                        ("--metadata", args.metadata), ("--outcome", args.outcome), ("--context-file", args.context_file), ("--since", args.since)):
         if value is not None:
             cmd.extend((flag, value))
     if args.prompt_file:
@@ -1093,6 +1102,7 @@ def _main():
     p.add_argument("--inspect", action="store_true", help="Describe an agent and its current continuation without delivering")
     p.add_argument("--context-file", help="With --inspect, JSON {messageId, deliveryId, text} to check against current context")
     p.add_argument("--compaction-only", action="store_true", help="With --inspect, read only a bounded compaction tail without a quote scan")
+    p.add_argument("--since", type=int, metavar="MS", help="With --inspect, prove whether compaction occurred after this briefing timestamp")
     p.add_argument("--rename", metavar="NAME", help="Rename an agent (with --session), keeping its id")
     p.add_argument("--ensure", action="store_true", help="Reopen an exact Claude name/UUID if it is not running")
     p.add_argument("--cwd", default=None, help="Working directory for a new or resumed Claude or Codex worker")
@@ -1136,6 +1146,8 @@ def _main():
     # NAME@HOST names a session on another machine, the same as --session NAME --host HOST.
     if args.context_file and not args.inspect:
         p.error("--context-file requires --inspect")
+    if args.since is not None and (not args.inspect or args.since < 0):
+        p.error("--since requires --inspect and a nonnegative millisecond timestamp")
     if args.compaction_only and (not args.inspect or args.context_file):
         p.error("--compaction-only requires --inspect without --context-file")
     if args.context_file:
@@ -1220,7 +1232,7 @@ def _main():
     rows = native_roster()
     trace("session list read")
     if rows is None:
-        if args.inspect and (args.context_file or args.compaction_only) and args.exact:
+        if args.inspect and (args.context_file or args.compaction_only or args.since is not None) and args.exact:
             rows = []
         else:
             sys.exit("ERROR: could not read the session roster; refusing to assume a standing agent is stopped")
@@ -1245,7 +1257,7 @@ def _main():
             or moved_by_prefix(args.session)
         away = moved_away(candidate) if candidate else None
         if away and not session_inbox(candidate) and not _pid_alive((known or {}).get("pid")):
-            if args.inspect and not (args.context_file or args.compaction_only):
+            if args.inspect and not (args.context_file or args.compaction_only or args.since is not None):
                 print(json.dumps({"sessionId": candidate, "name": None, "host": away,
                                   "compactedAt": session_compaction(candidate)}))
                 return
@@ -1274,7 +1286,7 @@ def _main():
         elsewhere = find_elsewhere(args.session)
         if len(elsewhere) == 1:
             host, row = elsewhere[0]
-            if args.inspect and not (args.context_file or args.compaction_only):
+            if args.inspect and not (args.context_file or args.compaction_only or args.since is not None):
                 print(json.dumps({"sessionId": row.get("sessionId"), "name": row.get("name"), "host": host}))
                 return
             print(f"[ask] {args.session!r} runs on {host}; sending it there", file=sys.stderr)
@@ -1283,7 +1295,7 @@ def _main():
         elif elsewhere:
             sys.exit("ERROR: {!r} runs on more than one machine: {}; use --session NAME@HOST".format(
                 args.session, ", ".join("{}@{}".format(r.get("name") or r.get("sessionId", "")[:8], h) for h, r in elsewhere)))
-    if args.inspect and (args.context_file or args.compaction_only) and args.exact and not exact:
+    if args.inspect and (args.context_file or args.compaction_only or args.since is not None) and args.exact and not exact:
         print(json.dumps({"sessionId": args.session, **inspected_context(args, args.session)}))
         return
     if args.exact and len(exact) != 1:
