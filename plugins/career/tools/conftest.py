@@ -12,7 +12,7 @@ import pytest
 
 @pytest.fixture(scope='session')
 def browser_dependencies(tmp_path_factory,pytestconfig):
-    """Resolve optional browser dependencies; isolated suites require browser fakes."""
+    """Discover Chrome and install the pinned parser only in the suite's temporary home."""
     import json
     from pathlib import Path
     import shutil
