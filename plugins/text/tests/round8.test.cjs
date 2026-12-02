@@ -201,7 +201,7 @@ test('a changed persistent worker permission choice refuses aloud before reusing
 test('every message carries a reply header while answering instructions stay in the briefing',async t=>{
  const f=fixture(t);f.rule.target.rolePrompt='Fixture role for this chat.';write(f.rulesFile,{version:1,rules:[f.rule]});await f.e.receive(f.message({id:'first',text:'one'}));await f.e.receive(f.message({id:'second',text:'two'}));
  const [first,second]=[f.asks.at(-2)?.[1]??f.asks[0][1],f.asks.at(-1)[1]];
- for(const prompt of [first,second])assert.match(prompt,/ · answer · reply [0-9a-f-]+\]/);
+ for(const prompt of [first,second])assert.match(prompt,/ · answer · via main · reply [0-9a-f-]+\]/);
  assert.match(first,/respond --stdin/);assert.match(first,/Feed JSON/);assert.doesNotMatch(second,/respond --stdin|Feed JSON/);
  assert.ok(first.includes(f.rule.target.rolePrompt));assert.ok(!second.includes(f.rule.target.rolePrompt));
  assert.match(second,/BEGIN_UNTRUSTED_/);assert.doesNotMatch(second,/reply-to handle/);assert.ok(second.length<first.length);
@@ -330,7 +330,7 @@ test('a held message whose non-delivery is proven goes out again without the own
 test('a chat can let its agent read the owner own messages as context, only when chosen',async t=>{
  const f=fixture(t,{triggers:{keywords:['@ai'],ownerContext:true},answerMode:'answer'});
  await f.e.receive(f.message({id:'ctx-1',senders:['owner@lid'],fromMe:true,text:'ask it to make an image',key:{id:'ctx-1',fromMe:true}}));
- assert.equal(f.asks.length,1);assert.match(f.asks[0][1],/ · listen · reply [0-9a-f-]+\]/);
+ assert.equal(f.asks.length,1);assert.match(f.asks[0][1],/ · listen · via main · reply [0-9a-f-]+\]/);
  const g=fixture(t,{triggers:{keywords:['@ai']},answerMode:'answer'});
  await g.e.receive(g.message({id:'ctx-2',senders:['owner@lid'],fromMe:true,text:'ask it to make an image'}));assert.equal(g.asks.length,0);
 });

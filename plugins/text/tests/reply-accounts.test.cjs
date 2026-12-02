@@ -46,7 +46,7 @@ test('respond resolves the reply id across accounts through the actual CLI and l
   assert.deepEqual(f.sends.map(s=>s.account),['main','second','main']);
   assert.deepEqual(f.sends.map(s=>s.chat),['room@g.us','room@g.us','room@g.us']);
 });
-test('respond-none also resolves the reply id and cannot close a delivery in another mode by guessing',async t=>{
+test('respond-none resolves the reply id and unknown ids refuse',async t=>{
   const f=await fixture(t),{deliveryId}=await f.receive('second');
   await f.invoke({cmd:'respond-none',deliveryId,reason:'No answer is needed.'},{request:true});
   assert.equal(f.engines.second.state.deliveries[deliveryId].responded,true);assert.equal(f.sends.length,0);
@@ -55,6 +55,18 @@ test('respond-none also resolves the reply id and cannot close a delivery in ano
 test('ambiguous reply ids refuse before either account sends or closes a delivery',async t=>{
   const f=await fixture(t),{deliveryId}=await f.receive('main');
   f.engines.second.state.deliveries[deliveryId]=structuredClone(f.engines.main.state.deliveries[deliveryId]);f.engines.second.save();
+  const before=JSON.stringify(f.engines.main.state.deliveries);
   await assert.rejects(f.engines.main.request({cmd:'respond',deliveryId,message:'wrong account'}),{code:'AMBIGUOUS_DELIVERY'});
+  assert.equal(JSON.stringify(f.engines.main.state.deliveries),before);
   assert.equal(f.sends.length,0);assert.ok(!f.engines.main.state.deliveries[deliveryId].responded);assert.ok(!f.engines.second.state.deliveries[deliveryId].responded);
+});
+
+test('cross-account routing preserves listen restrictions and refuses duplicate responses',async t=>{
+  const f=await fixture(t),e=f.engines.second;
+  const rule=e.rules().rules[0];rule.answerMode='listen';write(e.rulesFile,{version:1,rules:[rule]});
+  const {deliveryId}=await f.receive('second');
+  assert.equal((await f.engines.main.request({cmd:'respond',deliveryId,message:'too early'})).code,'CONTEXT_ONLY');
+  assert.equal(f.sends.filter(s=>s.chat==='room@g.us').length,0);
+  await f.engines.main.request({cmd:'respond-none',deliveryId,reason:'Context only, no answer.'});
+  assert.equal((await f.engines.main.request({cmd:'respond-none',deliveryId,reason:'Context only, no answer.'})).code,'ALREADY_RESPONDED');
 });

@@ -130,7 +130,7 @@ class Ask {
     if (target.agent === 'claude') {
       args.push('--output', workerLog,'--startup-timeout','2');
       if (pending?.stream) args.push('--worker-receipt',workerReceipt);
-      if(context.deliveryId)args.push('--allowed-tools',`Bash(node ${JSON.stringify(path.resolve(__dirname,'../../scripts/text.cjs'))} respond --stdin${context.account && context.account!=='main'?' --account '+context.account:''})`);
+      if(context.deliveryId)args.push('--allowed-tools',`Bash(node ${JSON.stringify(path.resolve(__dirname,'../../scripts/text.cjs'))} respond --stdin)`);
     }
     try {
       // --no-wait waits only for a transport acceptance, never for the agent's turn.
@@ -218,4 +218,4 @@ class Ask {
     }
   }
 }
-module.exports = { Ask, locateAsk };
+module.exports = { Ask, locateAsk, inspectProcess };

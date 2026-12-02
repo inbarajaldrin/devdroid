@@ -156,7 +156,7 @@ test('quoted context omits visible messages of any age and includes absent messa
   assert.equal(probes.at(-1).messageId,first.id);assert.equal(probes.at(-1).text,'first body');
   f.ask.inspect=async()=>({quoteInContext:false});
   await f.receive({quotedId:first.id,quotedOwn:true,quotedText:'first body',text:'@ai compacted'});assert.match(f.asks.at(-1)[1],/first body/);assert.match(f.asks.at(-1)[1],/report.pdf/);assert.doesNotMatch(f.asks.at(-1)[1],/_11111111/);
-  assert.match(f.asks[0][1],/\[WhatsApp · .* · answer · reply [0-9a-f-]+\]/);
+  assert.match(f.asks[0][1],/\[WhatsApp · .* · answer · via main · reply [0-9a-f-]+\]/);
 });
 
 test('unreadable history includes the complete sent body after restart',async t=>{
