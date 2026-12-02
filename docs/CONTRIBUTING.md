@@ -68,7 +68,8 @@ such as `1.0.1-test.1` are also supported for trial-only builds.
 1. Put an older core-equipped baseline on a `baseline` branch of the private
    repo. For the first release there is no older numbered public baseline:
    make a disposable private clone, run `node tools/release.mjs bump 0.0.0-test.0`,
-   and commit that baseline only there. Keep the actual release candidate intact.
+   and commit that baseline only there. Give it the private tag `v0.0.0-test.0`
+   so the rollback commands can select it. Keep the actual release candidate intact.
 2. Use a separate OS account, or a temporary `HOME` with separate `CODEX_HOME`,
    `CLAUDE_CONFIG_DIR`, and XDG directories. A HOME-only profile leaves runtimes
    uninstalled; use a separate OS account to exercise its user services. Give
