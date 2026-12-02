@@ -8,6 +8,7 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 
 ```text
 /plugin marketplace add inbarajaldrin/devdroid
+/plugin install devdroid@devdroid         # /devdroid:update
 /plugin install session-tools@devdroid    # /ask /browse-chat-history /fork-session /move-session /handoff /continue-from-handoff
 /plugin install text@devdroid             # /text
 /plugin install sign-in@devdroid          # /sign-in
@@ -17,12 +18,13 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 /plugin install utils@devdroid            # /airdrop /capture-window
 ```
 
-In Claude Code, installing a plugin also installs the plugins it needs: text brings session-tools, and career brings sign-in, session-tools and docs. Codex installs only the plugin you name, so add those alongside.
+In Claude Code, installing a plugin also installs the plugins it needs: every plugin brings the devdroid core, text also brings session-tools, and career also brings sign-in, session-tools and docs. Codex installs only the plugin you name, so add those alongside.
 
-In Codex, the same plugins install the same way:
+In Codex, install the core first, then the plugins you want:
 
 ```bash
 codex plugin marketplace add inbarajaldrin/devdroid
+codex plugin add devdroid@devdroid
 codex plugin add session-tools@devdroid
 codex plugin add text@devdroid
 codex plugin add sign-in@devdroid
@@ -32,7 +34,49 @@ codex plugin add dev-tools@devdroid
 codex plugin add utils@devdroid
 ```
 
+## Updates
+
+From 1.0.0 onward, a daily background check announces new releases in the terminal.
+Run `/devdroid:update` in Claude Code, or `$devdroid:update` in Codex CLI (also in
+`/skills` under devdroid). It shows release notes, asks you to confirm, updates
+installed plugins and runtimes, and checks their health. Runtimes you have not
+set up are skipped. Finish with `/reload-plugins` in Claude Code, or restart
+Codex and review changed hooks in `/hooks`.
+
+If you installed the earlier unnumbered release, get the core once by hand.
+In your shell, for Claude Code:
+
+```sh
+claude plugin marketplace update devdroid
+claude plugin install devdroid@devdroid
+claude plugin update devdroid@devdroid
+```
+
+Run `/reload-plugins`, then `/devdroid:update` to update your other installed
+plugins and runtimes. For Codex:
+
+```sh
+codex plugin marketplace upgrade devdroid
+codex plugin add devdroid@devdroid
+```
+
+Restart Codex, trust the core's hook in `/hooks`, then run `$devdroid:update`.
+You can also enable Claude Code's own auto-update for devdroid in `/plugin` →
+**Marketplaces**. It follows the configured marketplace ref; the built-in updater
+advances release-tag pins and upgrades installed runtimes.
+
+To turn off notices set `DEVDROID_NO_UPDATE_CHECK=1`, or set `checkUpdates` to
+`false` in `~/.config/devdroid/settings.json`. See [update settings](plugins/devdroid/README.md)
+for private trial repositories, pre-release opt-in, and branch/tag selection.
+Release notes live in [CHANGELOG.md](CHANGELOG.md).
+
 ## Plugins and their skills
+
+**devdroid**
+
+| Skill | What it does |
+|---|---|
+| `update` | Show release notes, update installed devdroid plugins and runtimes, and check their health |
 
 **session-tools**
 
@@ -94,42 +138,3 @@ See [NOTICES.md](NOTICES.md).
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
-
-## Deploying to a machine
-
-`node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]` deploys this checkout's sign-in runtime
-and WhatsApp engines to the selected machine. Without `--host`, it updates local Claude Code devdroid
-plugins from the registered marketplace. Remote deployment requires a clean local tree at HEAD. It
-archives that commit for the runtimes and copies a git bundle of the same commit over SSH to the
-devdroid marketplace checkout registered in that host's `~/.claude/plugins/known_marketplaces.json`.
-The checkout must be a git repository with no local changes (including untracked files); refusal
-leaves the remote checkout and runtimes unchanged. Checkout refuses conflicts with ignored local
-files instead of overwriting them. Cleanliness is checked after marketplace refresh, before each
-installed-plugin update and before success. Paths containing spaces are supported.
-The plugin stage checks out the deployed commit detached, runs `claude plugin marketplace update devdroid`
-and updates each installed `@devdroid` plugin. It reports the before/after commits for the host.
-Plugins update before engine installation and restart, so the restarted engine resolves the new `/ask`;
-a plugin failure stops the deployment before runtime changes. Failure reports include actual HEAD,
-working-tree status and completed plugin updates; cleanup errors are appended to the primary failure.
-The command verifies the installed session-tools source against the deployed commit, atomically
-reconciles the automatic `~/.devdroid/ask/location.json` record with owner-only permissions, and uses
-the daemon’s provider resolver to verify the resolved `/ask`. It combines the user manager environment,
-unit `Environment=`, declared `EnvironmentFile=` files in order, and final `UnsetEnvironment=`
-removals. Optional missing files are skipped; required unreadable files and unsupported contents
-refuse verification without printing file values. File quoting follows
-[systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
-Only the required `askScript` setting reaches the resolver, over stdin; saved owner identifiers never
-enter process arguments. Verification repeats after catch-up immediately before each engine restart.
-An outdated override or mismatched installed provider refuses the deployment. Remote engine
-restarts require this verification even when `--only text` omits plugin updates.
-Sign-in is upgraded only where it is already installed; its first setup runs with the person at that machine.
-Use `--only` to select the runtime or plugin stages you need.
-
-Before any local or remote deployment stage, the command verifies that both
-vendored macOS alert renderers match `shared/mac-alert.applescript` and that
-sign-in's runtime checksum manifest covers its current files. A failed preflight
-exits before SSH, copying, installation, service or plugin changes. Prepare and
-commit changes with `node scripts/vendor-mac-alert.mjs` followed by
-`node plugins/sign-in/scripts/runtime-check.mjs --update`. Check without deploying
-with `node scripts/vendor-mac-alert.mjs --check` and
-`node plugins/sign-in/scripts/runtime-check.mjs`.

@@ -1,0 +1,89 @@
+# Changelog
+
+## 1.0.0 — 2026-12-02
+
+The first numbered devdroid release includes the unnumbered release published
+on December 2, 2026, and adds a built-in update path.
+
+### Updates
+
+- The new devdroid core announces new releases in your terminal, at most once
+  a day. All plugins share one version and depend on the core in Claude Code;
+  install the core first in Codex.
+- `/devdroid:update` in Claude Code, or `$devdroid:update` in Codex, shows the
+  release notes and asks before updating installed plugins and runtimes.
+  It backs up runtimes, restarts them and runs their health checks; a failed
+  upgrade restores the saved runtimes and reports the fix. Runtimes you have
+  not installed are skipped.
+- Checks can be disabled. Private trial repositories, pre-release opt-in and
+  branch/tag selection let you try a release in a separate profile.
+
+### Sign-in
+
+- Logins use installed Google Chrome, with a separate profile per login.
+  Existing logins from Chrome for Testing carry over on first opening where
+  possible; otherwise sign in once again.
+- Site-specific identity checks move out of the generic engine; Google
+  Workspace keeps its own. Recurring website work can live in personal
+  adapters and skills.
+- Agents can use broader browser commands and page scripts on a verified
+  site, with scoped grants for page changes and a fresh decision before
+  consequential final steps. Passwords and authentication codes stay with
+  the person; browser output redacts secrets.
+- Carry a login to another of your machines with approval. Secret files a
+  page offers download straight to files only you can read.
+- Google Workspace adds a Personal-audience path for creator-only apps,
+  alongside Testing and Production.
+- Improved background windows and tabs, with KDE and GNOME focus protection.
+  Detected Keychain or cookie loss restores saved cookies and stops the
+  browser with recovery instructions.
+- OpenCLI 2.0.3 and extension 1.0.27, with the extension patched locally.
+
+### Sessions and messaging
+
+- `move-session` moves an agent session to another machine and back,
+  optionally with its workspace, preserving its name and supported settings.
+  A returned Codex thread opens in its own window.
+- `/ask` starts persistent named agents, renames them and reopens stopped
+  ones across supported agents. It follows moved sessions through a location
+  record limited to your registered machines.
+- WhatsApp delivery and recovery survive restarts and reconnects more
+  reliably. Qualifying unreadable messages request a resend; delayed messages
+  show their times.
+- Tag several agents in one message. Agents share a naming scheme, remain
+  listed while running or recently used, and reopen when messaged.
+- With two numbers, system notices use the agent number; replies to those
+  notices return to the account that owns them.
+- Messages carry a one-line header. Full answering instructions return after
+  compaction, unknown continuity and retries; replies must match the delivery's
+  recorded recipient.
+- Swipe-replies omit quotes still visible in the recipient's current history;
+  otherwise they include all available quoted text.
+- Eligible approvals open a one-click desktop window, falling back to
+  WhatsApp when you are away or do not answer.
+- Chat timers send advance and expiry notices; renew with a swipe-reply.
+- `/list` filters agents across reachable machines. `/usage` reads each
+  declared account, including multiple organizations on one email.
+- Wake words work anywhere in a message; rename agents from WhatsApp. Each
+  shared chat has its own AI label and headers. Actions affecting other
+  people still need your approval.
+- File-backed attachments and received media support up to 2 GiB, previously
+  25 MiB.
+
+### Career and compatibility
+
+- Career uses workspace recipes instead of built-in job-site detection and
+  vendor feed parsers. Companies use their explicit login; sign-in keeps the
+  logins themselves. Upgraded recipes may need mapping before use.
+- Retired sign-in identity kinds convert to the lower-assurance generic
+  check. Personal adapters live in `~/.opencli/clis`.
+- With two text accounts on one machine, `othersAccount` must name the second
+  account in the main config. Setup infers a sole secondary account; doctor
+  reports missing or unmatched choices. `agentAsleepHours` defaults to 24.
+- A shared machine list lives in `~/.devdroid/machines.json`, imported from
+  existing settings on first setup or move. Text syncs rules only with its
+  configured machines.
+- Plugins find ask through `ASK_SCRIPT`, then its published location record,
+  then the plugin install record.
+- Career no longer uses `bridge_site`; company logins come from
+  `companies.yml`, and the sign-in account stays in settings.

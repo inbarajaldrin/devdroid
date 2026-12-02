@@ -39,3 +39,8 @@ test('repository versions agree and every plugin depends on core',async()=>{
   const catalog=JSON.parse(fs.readFileSync(path.join(root,'.claude-plugin/marketplace.json')));
   for(const p of catalog.plugins)if(p.name!=='devdroid')assert.ok(JSON.parse(fs.readFileSync(path.join(root,p.source,'.claude-plugin/plugin.json'))).dependencies.includes('devdroid'));
 });
+test('release notes extract the requested entry exactly, excluding other releases',async t=>{
+  const {releaseNotes}=await import('../../../tools/release.mjs'),root=fixture(t);
+  fs.writeFileSync(path.join(root,'CHANGELOG.md'),'# Changelog\n\n## 1.1.0 — 2026-12-03\n\nNew behavior.\n\n## 1.0.0 — 2026-12-02\n\nFirst release.\n');
+  assert.equal(releaseNotes(root,'1.1.0'),'New behavior.');assert.equal(releaseNotes(root,'1.0.0'),'First release.');assert.throws(()=>releaseNotes(root,'0.9.0'),/release notes/i);
+});
