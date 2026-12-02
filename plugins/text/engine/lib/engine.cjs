@@ -1207,13 +1207,11 @@ class Engine {
     insist(this.wa.markRead, 'UNSUPPORTED', 'This transport cannot send read ticks');
     return this.wa.markRead({ ...key, fromMe: false });
   }
-  // WhatsApp's own actions, passed through. The only fixed part is the boundary in actions.cjs: reads and the
-  // owner's own view need nothing; sending follows the chat's send permission and the owner's "send this?" for words
-  // they did not write; anything that affects other people or cannot be undone waits for the owner's explicit word.
+  // The transport classifies actions; the engine applies the owner's permissions.
   async act(req) {
     if (this.config.linkedVia) return this.forward(this.config.linkedVia, req);
-    const args = req.args || [], { need, words, chat, text } = require('./actions.cjs').classify(req.action, args);
-    insist(this.wa.act, 'UNSUPPORTED', 'This transport cannot pass WhatsApp actions through');
+    insist(this.wa.act && this.wa.classifyAction, 'UNSUPPORTED', 'This transport cannot pass WhatsApp actions through');
+    const args = req.args ?? [], { need, words, chat, text } = this.wa.classifyAction(req.action, args);
     const where = chat ? this.label(chat) : 'WhatsApp';
     let ask = need === 'word';
     if (need === 'send' && !this.ownerSpace(chat)) {

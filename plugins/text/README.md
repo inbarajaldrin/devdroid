@@ -14,13 +14,6 @@ references describe chat rules, commands and setup.
 
 Requires Node 22+ and Python 3.10+. Account state lives in `~/.devdroid/text`.
 
-The `/usage` macOS alerts use the repository's canonical
-`shared/mac-alert.applescript`, vendored locally as `scripts/usage-alert.applescript`.
-After editing the canonical source, run `node scripts/vendor-mac-alert.mjs` from
-the repository root. Both plugins test that their copies match; each installed
-plugin uses only its own copy. Forms support clickable details, labelled fields,
-Edit shortcuts, a default Done button and distinct timeout and Cancel replies.
-
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). Baileys is an npm dependency under its MIT license:
