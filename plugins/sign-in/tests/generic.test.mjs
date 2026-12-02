@@ -24,7 +24,7 @@ function page(i=generic({marker}),options={}){
     location:{href:url.href,origin:url.origin,hostname:url.hostname,pathname:url.pathname},
     document:{title:options.title||'Music library',readyState:options.readyState||'complete',body:{innerText:options.text||'Your library'},
       querySelector:()=>options.input?{}:null,
-      querySelectorAll:selector=>selector.startsWith('input[')?options.input?[element('',{}, {tag:'INPUT',hidden:options.hiddenInput})]:[]:selector.startsWith('body ')?options.textNodes||[]:controls},
+      querySelectorAll:selector=>selector.startsWith('input')?options.inputs||(options.input?[element('',{type:'password'}, {tag:'INPUT',hidden:options.hiddenInput})]:[]):selector.startsWith('body ')?options.textNodes||[]:controls},
     getComputedStyle:el=>el.style,
   });
 }
@@ -42,7 +42,7 @@ async function fixture(t){
         const url=new URL(pages.get(session)||origin+'/');
         return vm.runInNewContext(args.at(-1),{location:{href:url.href,origin:url.origin,hostname:url.hostname,pathname:url.pathname},
           document:{title:'Music library',readyState:'complete',body:{innerText:'Your library'},querySelector:()=>null,
-            querySelectorAll:selector=>selector.startsWith('input[')?[]:[element('',{'aria-label':marker},{avatar:true})]},getComputedStyle:el=>el.style});
+            querySelectorAll:selector=>selector.startsWith('input')?[]:[element('',{'aria-label':marker},{avatar:true})]},getComputedStyle:el=>el.style});
       }
       if(op==='extract')return 'Top artists: The Example Trio. Recently played: Invented Song.';
       if(op==='state')return {title:'Music library'};
@@ -83,10 +83,10 @@ test('generic classifier refuses signed-out pages, redirects, challenges and pri
     [{url:'https://other.example.invalid/'},'signed-out'],
     // A sign-in address with the page's own signs is signed out; the address alone is not (settings live under /auth too).
     [{url:origin+'/login',controls:[element('Sign in')]},'signed-out'],
-    [{title:'Log in to Music'},'signed-out'],[{input:true},'signed-out'],
+    [{title:'Log in to Music'},'signed-out'],[{input:true},'blocked'],
     [{text:'You have been signed out'},'signed-out'],[{text:'Your session has expired'},'signed-out'],
     [{controls:[element('Log in')]},'signed-out'],[{controls:[element('Sign up')]},'signed-out'],
-    [{title:'Verify you are human'},'blocked'],[{text:'Please enter your verification code'},'blocked'],
+    [{title:'Verify you are human'},'blocked'],[{inputs:[element('',{'aria-label':'Verification code'},{tag:'INPUT'})]},'blocked'],
     [{url:origin+'/challenge'},'blocked'],
     // No site is named: a page on another origin is simply 'left the site', whatever the site.
     [{url:'https://other.example/auth/clients'},'signed-out'],
@@ -94,6 +94,13 @@ test('generic classifier refuses signed-out pages, redirects, challenges and pri
   for(const [options,state]of cases){const result=page(generic({marker}),options);assert.equal(result.state,state,JSON.stringify(options));assert.deepEqual(Object.keys(result.identity),[]);assert.equal(result.page,undefined);}
   assert.equal(page(generic({marker}),{controls:[element('Log in',{}, {hidden:true}),element(marker)]}).state,'ready');
   assert.equal(page(generic({marker}),{input:true,hiddenInput:true}).state,'ready');
+});
+test('authentication mentions in content stay readable while visible challenges block even with sign-out controls',()=>{
+  const mentions='A message about a verification code, access denied, two-factor authentication and security checks';
+  assert.equal(page(generic({marker}),{title:'How to fix access denied',text:mentions,url:origin+'/docs/verify'}).state,'ready');
+  const inputs=[element('',{autocomplete:'one-time-code'},{tag:'INPUT'})];
+  assert.equal(page(generic({marker}),{inputs,controls:[element('Sign out'),element(marker)]}).state,'blocked');
+  assert.equal(page(generic({marker}),{inputs:[element('',{autocomplete:'one-time-code'},{tag:'INPUT',hidden:true})],text:mentions}).state,'ready');
 });
 test('generic judgment requires a completed sign-in and the exact recorded marker, with lower-assurance errors',()=>{
   assert.throws(()=>judge(generic(),page(generic())),e=>e.code==='IDENTITY_ENROLLMENT_REQUIRED'&&e.detail.assurance==='generic-lower');
