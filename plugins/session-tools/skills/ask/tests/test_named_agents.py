@@ -164,7 +164,7 @@ def test_one_shot_retains_its_explicit_session_id():
 
 
 @pytest.mark.parametrize('ensure', [[], ['--ensure']])
-def test_review_2_exact_unnamed_session_delivers_by_uuid_without_starting_another_agent(ensure):
+def test_exact_unnamed_session_delivers_by_uuid_without_starting_another_agent(ensure):
     row = {'sessionId':SID,'name':None,'cwd':'/work/project','messagingSocketPath':'/fake/unnamed'}
     with patch('sys.argv', ['ask.py','--exact','--session',SID,'--raw','--message','input',*ensure]), \
          patch.object(ask,'native_roster',return_value=[row]), \
@@ -180,7 +180,7 @@ def test_review_2_exact_unnamed_session_delivers_by_uuid_without_starting_anothe
     send.assert_called_once_with('/fake/unnamed','input')
 
 
-def test_review_1_missing_exact_uuid_never_reopens_a_session_named_with_that_uuid():
+def test_missing_exact_uuid_never_reopens_a_session_named_with_that_uuid():
     other = {'sessionId':'22222222-2222-4222-8222-222222222222','name':SID,'cwd':'/work/other','messagingSocketPath':'/fake/other'}
     def reopen_missing(args, session_id, record):
         assert session_id == SID, 'the name collision must never select the other UUID'

@@ -1,4 +1,4 @@
-"""Review regressions; every path and database is synthetic."""
+"""Quote visibility across revisions, rollback and bounded history reads."""
 import json
 import sqlite3
 from pathlib import Path
@@ -12,7 +12,7 @@ def inspect(tmp_path, harness, probe=PROBE):
     return reader.inspect_history(SID, harness, probe, home=tmp_path)['quoteInContext']
 
 
-def test_review_authoritative_revision_excludes_abandoned_answer(tmp_path, monkeypatch):
+def test_authoritative_revision_excludes_abandoned_answer(tmp_path, monkeypatch):
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
     rows = [codex('session_meta', {'id':SID}), codex('response_item', message('request','user')),
             codex('response_item', message(BODY))]
@@ -27,14 +27,14 @@ def test_review_authoritative_revision_excludes_abandoned_answer(tmp_path, monke
 
 
 @pytest.mark.parametrize('harness',['claude','codex'])
-def test_review_substring_does_not_prove_visibility(tmp_path, monkeypatch, harness):
+def test_substring_does_not_prove_visibility(tmp_path, monkeypatch, harness):
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
     rows = [claude('assistant','The change is not approved.')] if harness=='claude' else [codex('response_item',message('The change is not approved.'))]
     history(tmp_path,harness,rows)
     assert inspect(tmp_path,harness,{'messageId':'sent-id','text':'approved'}) is False
 
 
-def test_review_rollback_removes_whole_turn_with_steering(tmp_path, monkeypatch):
+def test_rollback_removes_whole_turn_with_steering(tmp_path, monkeypatch):
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
     history(tmp_path,'codex',[codex('event_msg',{'type':'task_started','turn_id':'turn1'}),
         codex('response_item',message('request','user')),codex('response_item',message(BODY)),
@@ -44,7 +44,7 @@ def test_review_rollback_removes_whole_turn_with_steering(tmp_path, monkeypatch)
     assert inspect(tmp_path,'codex') is False
 
 
-def test_review_unchanged_history_is_cached_without_decoding_again(tmp_path,monkeypatch):
+def test_unchanged_history_is_cached_without_decoding_again(tmp_path,monkeypatch):
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
     file=history(tmp_path,'codex',[codex('response_item',message(BODY))])
     assert inspect(tmp_path,'codex') is True
@@ -57,7 +57,7 @@ def test_review_unchanged_history_is_cached_without_decoding_again(tmp_path,monk
     assert inspect(tmp_path,'codex',{'text':'a different quote'}) is False
 
 
-def test_review_oversized_history_cannot_prove_visibility(tmp_path,monkeypatch):
+def test_oversized_history_cannot_prove_visibility(tmp_path,monkeypatch):
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
     monkeypatch.setattr(reader,'MAX_HISTORY_BYTES',128,raising=False)
     history(tmp_path,'codex',[codex('response_item',message(BODY))])
