@@ -2,7 +2,6 @@
 import io
 import json
 import signal
-import time
 from contextlib import redirect_stdout
 
 import pytest
@@ -12,11 +11,13 @@ import ctypes
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import Mock
+from inspection_clock import InspectionClock
 
 
 @pytest.mark.parametrize('stage',['native_roster','session_continuation','moved_away'])
 @pytest.mark.parametrize('quoted',[False,True])
 def test_inspection_budget_includes_slow_discovery(tmp_path,monkeypatch,stage,quoted):
+    clock = InspectionClock(ask, monkeypatch)
     row={'sessionId':SID,'name':'fixture'}
     monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.05,raising=False)
     monkeypatch.setattr(ask,'native_roster',lambda *a,**k:[row])
@@ -24,7 +25,7 @@ def test_inspection_budget_includes_slow_discovery(tmp_path,monkeypatch,stage,qu
     monkeypatch.setattr(ask,'moved_away',lambda *a,**k:None)
     monkeypatch.setattr(ask,'inspected_context',lambda *a,**k:{'compactedAt':0,**({'quoteInContext':True} if quoted else {})})
     def slow(*args,**kwargs):
-        time.sleep(0.2)
+        clock.advance(0.2)
         return [row] if stage=='native_roster' else None
     monkeypatch.setattr(ask,stage,slow)
     argv=['ask.py','--inspect','--exact','--session',SID]
@@ -34,27 +35,28 @@ def test_inspection_budget_includes_slow_discovery(tmp_path,monkeypatch,stage,qu
     else:
         argv += ['--compaction-only']
     monkeypatch.setattr('sys.argv',argv)
-    previous=signal.getsignal(signal.SIGALRM)
-    output=io.StringIO();start=time.monotonic()
+    previous=clock.handlers.copy()
+    output=io.StringIO()
     with redirect_stdout(output):ask.main()
-    elapsed=time.monotonic()-start
-    assert elapsed<0.15, f'inspection took {elapsed:.3f}s despite its 0.05s budget'
+    assert 0 < clock.now <= ask.INSPECTION_SECONDS
     assert json.loads(output.getvalue())=={'compactedAt':None,**({'quoteInContext':None} if quoted else {})}
-    assert signal.getsignal(signal.SIGALRM)==previous
-    assert signal.getitimer(signal.ITIMER_REAL)==(0.0,0.0)
+    assert clock.handlers == previous
+    assert clock.remaining(signal.ITIMER_REAL)==(0.0,0.0)
 
 
 def test_inspection_has_one_shared_budget_across_discovery_and_reading(monkeypatch):
+    clock = InspectionClock(ask, monkeypatch)
     monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
     monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.05)
     def work():
-        time.sleep(0.035)  # Cheap discovery and reading separately, too slow together.
-        time.sleep(0.035)
+        clock.advance(0.03)
+        clock.advance(0.03)
         print('{"compactedAt":0}')
     monkeypatch.setattr(ask,'_main',work)
     out=io.StringIO()
     with redirect_stdout(out):ask.main()
     assert json.loads(out.getvalue())=={'compactedAt':None}
+    assert len(clock.armed)==2 and 0 < clock.armed[0] <= ask.INSPECTION_SECONDS and clock.armed[1]==0
 
 
 def test_inspection_refuses_work_when_an_embedding_deadline_is_active(monkeypatch):
@@ -79,6 +81,7 @@ def test_inspection_refuses_work_when_interruptible_timers_are_unavailable(monke
 
 
 def test_inspection_budget_includes_final_receipt_writes(tmp_path,monkeypatch):
+    clock = InspectionClock(ask, monkeypatch)
     monkeypatch.setattr('sys.argv',['ask.py','--inspect','--compaction-only'])
     monkeypatch.setattr(ask,'INSPECTION_SECONDS',0.2)
     receipt=tmp_path/'inspection.json'
@@ -88,12 +91,12 @@ def test_inspection_budget_includes_final_receipt_writes(tmp_path,monkeypatch):
         print('{"compactedAt":0}')
     def slow_replace(*args):
         writing.append(True)
-        time.sleep(0.5)
+        clock.advance(0.5)
     monkeypatch.setattr(ask,'_main',work)
     monkeypatch.setattr(ask.os,'replace',slow_replace)
-    out=io.StringIO();start=time.monotonic()
+    out=io.StringIO()
     with redirect_stdout(out):ask.main()
-    assert time.monotonic()-start<0.3
+    assert 0 < clock.now <= ask.INSPECTION_SECONDS
     assert writing
     assert json.loads(out.getvalue())=={'compactedAt':None}
     assert not receipt.exists()
