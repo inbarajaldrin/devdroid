@@ -180,6 +180,33 @@ test('header none preserves the exact body in both quote probe and fallback',asy
   assert.equal(f.engine.state.sent[sent.id].body,body);
 });
 
+for(const agent of ['claude','codex'])test(`${agent}: a labelled video send probes its unlabelled body against native receipt evidence`,async t=>{
+  const actualTarget={...target,agent},f=fixture(t,{answerMode:'answer',target:actualTarget});
+  const body=('The complete video message.\n'+'Detailed explanation. '.repeat(60)).slice(0,1020);
+  const sent=await f.engine.request({cmd:'send',chat:f.rule.chat,target:actualTarget,style:'plain',message:body,media:{kind:'video',name:'demo.mp4',data:'YWJj'}});
+  const hit=f.engine.state.sent[sent.id];assert.equal(hit.body,body);assert.notEqual(hit.sourceText,body);assert.ok(hit.sourceText.includes(body));
+  const command="MSG=$(cat <<'EOF'\n"+body+'\nEOF\n)\ntimeout 120 node ~/.devdroid/text/runtime/scripts/text.cjs send owner@lid "$MSG" --video /tmp/demo.mp4; echo rc=$?';
+  const output=JSON.stringify({ok:true,id:sent.id})+'\nrc=0';
+  const rows=agent==='claude'?[
+    {type:'system',subtype:'compact_boundary',uuid:'boundary',timestamp:'2026-10-25T12:00:00Z'},
+    {type:'assistant',uuid:'call',parentUuid:'boundary',message:{content:[{type:'tool_use',id:'tool1',input:{command}}]}},
+    {type:'user',uuid:'result',parentUuid:'call',message:{content:[{type:'tool_result',tool_use_id:'tool1',content:output}]}}
+  ]:[{type:'compacted',timestamp:'2026-10-25T12:00:00Z',payload:{replacement_history:[]}},
+    {type:'response_item',payload:{type:'function_call',call_id:'tool1',arguments:JSON.stringify({cmd:command})}},
+    {type:'response_item',payload:{type:'function_call_output',call_id:'tool1',output}}];
+  const file=path.join(f.dir,agent==='claude'?`.claude/projects/fixture/${target.id}.jsonl`:`.codex/sessions/rollout-${target.id}.jsonl`);
+  fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,rows.map(JSON.stringify).join('\n')+'\n');
+  const scripts=path.resolve(__dirname,'../../session-tools/skills/ask/scripts');let observed;
+  f.ask.inspect=async(_target,probe)=>{
+    if(!probe)return {compactedAt:1792929600000};
+    assert.equal(probe.text,body);assert.equal(probe.messageId,sent.id);
+    observed=JSON.parse(require('node:child_process').execFileSync('python3',['-c',`import sys,json;sys.path.insert(0,${JSON.stringify(scripts)});from context_history import inspect_history;print(json.dumps(inspect_history(${JSON.stringify(target.id)},${JSON.stringify(agent)},json.load(sys.stdin))))`],{input:JSON.stringify(probe),env:{...process.env,HOME:f.dir,CODEX_HOME:path.join(f.dir,'.codex')},encoding:'utf8'}));
+    return observed;
+  };
+  await f.receive({quotedId:sent.id,quotedOwn:true,quotedText:hit.text,text:'@ai follow up'});
+  assert.equal(observed.quoteInContext,true);assert.doesNotMatch(f.asks.at(-1)[1],/Replying to|Detailed explanation\./);
+});
+
 test('ordinary input does not inspect quote history',async t=>{
   const f=fixture(t,{answerMode:'answer'});const probes=[];
   f.ask.inspect=async(_target,probe)=>{probes.push(probe);return {compactedAt:0};};

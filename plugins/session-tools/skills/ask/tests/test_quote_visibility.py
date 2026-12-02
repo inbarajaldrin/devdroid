@@ -91,6 +91,13 @@ def test_send_payload_requires_exact_body_and_correlated_identity(tmp_path, harn
     write({'deliveryId':'other','message':json.dumps({'deliveryId':'delivery-id','message':'approved'})})
     assert inspect(tmp_path,harness,probe) is False
     write({'deliveryId':'delivery-id','message':'approved'})
+    assert inspect(tmp_path,harness,probe) is False
+    file = next((tmp_path / ('.claude/projects/fixture' if harness == 'claude' else '.codex/sessions/2026/10/25')).glob('*.jsonl'))
+    receipt = json.dumps({'ok': True, 'id': 'sent-id'}) + '\nrc=0'
+    row = (claude('user', [{'type':'tool_result','tool_use_id':'send','content':receipt}], uid='result', parent='a')
+           if harness == 'claude' else codex('response_item', {'type':'function_call_output','call_id':'send','output':receipt}))
+    with file.open('a') as stream:
+        stream.write(json.dumps(row) + '\n')
     assert inspect(tmp_path,harness,probe) is True
 
 

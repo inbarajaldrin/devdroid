@@ -32,7 +32,7 @@ def test_recheck_cache_has_no_plaintext_payload_or_receipt_identities(tmp_path):
     private_delivery='PRIVATE_DELIVERY_CONTENT_314159'
     private_receipt='PRIVATE_RECEIPT_CONTENT_271828'
     payload={'deliveryId':private_delivery,'message':BODY}
-    command="node text.cjs respond --stdin <<'JSON'\n"+json.dumps(payload)+'\nJSON'
+    command="cat <<'EOF'\n"+BODY+'\nEOF\nnode text.cjs send chat --message-file /tmp/message --delivery-id '+private_delivery
     history(tmp_path,'codex',[
         codex('response_item',{'type':'function_call','call_id':'tool1','arguments':json.dumps({'cmd':command})}),
         codex('response_item',{'type':'function_call_output','call_id':'tool1','output':json.dumps({'ok':True,'id':private_receipt})})])
