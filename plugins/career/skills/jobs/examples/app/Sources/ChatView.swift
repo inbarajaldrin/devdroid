@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The support chat: a round button at the bottom right of every screen opens one ongoing thread with the
 /// coordinating agent session (serve.py `GET/POST /chat`, tools/career.py chat). The server posts each message to the session
-/// and copies it to the dedicated career WhatsApp group when notifications are enabled; replies come back here.
+/// and copies it to the selected WhatsApp destination when notifications are enabled; replies come back here.
 
 extension View {
     /// Floats the chat button over the bottom-right corner and keeps scrolled content clear of it.
@@ -112,7 +112,7 @@ struct ChatSheet: View {
     private var emptyState: some View {
         VStack(spacing: 6) {
             Text("Ask anything").font(.headline)
-            Text("Questions, changes, or something that looks wrong. Your agent replies here, with a copy in your career group when WhatsApp notifications are enabled.")
+            Text("Questions, changes, or something that looks wrong. Your agent replies here, with a copy in your selected chat when WhatsApp notifications are enabled.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

@@ -156,7 +156,7 @@ def run_once(ota_dir: Path = ota.OTA_DIR, device: str | None = None, dry_run: bo
             notice["state"] = "disabled"
             write_json(ota_dir / "notification.json",notice)
             return Outcome("installed",f"build {build}")
-        notice["receipt"] = (text or Text()).send(notice["message"], group=Text.group_id((settings.get("notification_group") or {}).get("id")))
+        notice["receipt"] = (text or Text()).send(notice["message"], group=Text.destination((settings.get("notification_group") or {}).get("id")))
         notice["state"] = "sent"
     except Refused as error:
         notice["error"] = str(error)

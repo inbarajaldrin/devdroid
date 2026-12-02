@@ -67,7 +67,7 @@ struct CareerSettingsSections: View {
     }
     private var notificationText: String {
         guard let status = store.notificationStatus, status.choice != nil else { return "Would you like WhatsApp notifications for this search?" }
-        return status.enabled ? "Enabled for the dedicated career group" : "Off; everything stays in the app"
+        return status.enabled ? "Enabled for your selected destination" : "Off; everything stays in the app"
     }
     private var notificationsSection: some View {
         Section("WhatsApp notifications") {

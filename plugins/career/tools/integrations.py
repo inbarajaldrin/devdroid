@@ -63,7 +63,7 @@ def run(argv, *, input=None, cwd=None, structured_errors=False, env=None, timeou
 
 
 class Text:
-    """Requested transport. Only explicit group ids are ever accepted as notification destinations."""
+    """Explicit notification destinations use /text's saved permissions."""
     def __init__(self, runner=None, settings=None):
         self.runner = runner or run
         self.settings = settings or {}
@@ -72,9 +72,15 @@ class Text:
         return self.settings.get("timing",{}).get(key,read_json(CODE / "tools/defaults.json")["timing"][key])
 
     @staticmethod
+    def destination(value):
+        if not isinstance(value, str) or not value.strip():
+            raise Refused('NOTIFICATION_DESTINATION', 'Choose a WhatsApp notification destination explicitly.')
+        return value
+
+    @staticmethod
     def group_id(value):
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+@g\.us", value):
-            raise Refused("NOTIFICATION_GROUP", "WhatsApp needs a dedicated career group; owner chats are never a destination.")
+            raise Refused("NOTIFICATION_GROUP", "/text did not return a group id.")
         return value
 
     def request(self, payload):
@@ -112,8 +118,6 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
     def add_owners(self, group):
         group = self.group_id(group)
         config = self.configuration()
-        if group in (config.get('noticeChat'),config.get('ownerChat')):
-            raise Refused('NOTIFICATION_GROUP','Career needs its own group, separate from /text notices and owner chats.')
         members = self.request({'cmd':'members','chat':group})
         present = self.member_ids(members)
         # `owners` mixes the owner's accounts with aliases of one account (phone, LID); WhatsApp refuses an alias
@@ -127,7 +131,7 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
                     last = error
         if last and not self.member_ids(self.request({'cmd':'members','chat':group})).intersection(config['owners']):
             raise last
-        return self.check_group(group)
+        return self.check_destination(group)
 
     def create_group(self, name):
         receipt = self.request({"cmd":"group-create", "subject":name})
@@ -135,25 +139,14 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
         self.group_id(group.get("id"))
         return {"id":group["id"], "name":group.get("name") or name}
 
-    def check_group(self, group):
-        group = self.group_id(group)
-        config = self.configuration()
-        if group in (config.get('noticeChat'),config.get('ownerChat')):
-            raise Refused('NOTIFICATION_GROUP','Career never sends to the owner chat or /text notice group.')
-        receipt = self.request({"cmd":"members", "chat":group})
-        participants = receipt.get('participants')
-        # Members are the engine's own account, which created the group (its superadmin), and the owner's accounts.
-        if not isinstance(participants,list) or not participants or any(
-                not (self.member_ids({'participants':[row]}) & set(config['owners']) or row.get('admin') == 'superadmin')
-                for row in participants if isinstance(row,dict)):
-            raise Refused("NOTIFICATION_GROUP", "The dedicated career group must contain only the owner's accounts.")
-        if not set(config['owners']) & self.member_ids(receipt):
-            raise Refused('NOTIFICATION_GROUP',"The owner's WhatsApp account is missing from the career group.")
+    def check_destination(self, destination):
+        receipt = self.request({'cmd':'resolve','chat':self.destination(destination)})
+        if not isinstance(receipt.get('chat'),str) or not receipt['chat'].strip():
+            raise Refused('NOTIFICATION_DESTINATION', '/text could not resolve the selected destination.')
         return receipt
 
     def send(self, message, *, group=None):
-        group = self.group_id(group)
-        self.check_group(group)
+        group = self.destination(group)
         path = script("TEXT_SCRIPT", "scripts/text.cjs", ".devdroid/text/runtime/scripts/text.cjs")
         try:
             receipt = json.loads(self.runner(["node", path, "send", group, message],timeout=self.timing("text_send_seconds")))

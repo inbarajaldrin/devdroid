@@ -64,15 +64,15 @@ def inspect(root=HOME, *, offline=False, run=None):
     else:
         try:
             from integrations import Text
-            group = Text.group_id((settings.get('notification_group') or {}).get('id'))
+            group = Text.destination((settings.get('notification_group') or {}).get('id'))
             entry = script('TEXT_SCRIPT','scripts/text.cjs','.devdroid/text/runtime/scripts/text.cjs')
             if offline:
-                check('WhatsApp group',False,'Group reachability is unverified offline',unverified=True)
+                check('WhatsApp destination',False,'Destination reachability is unverified offline',unverified=True)
             else:
-                Text(runner=lambda argv,**kwargs: command(argv,**kwargs).stdout).check_group(group)
-                check('WhatsApp group',True,'Dedicated career group is reachable and contains the owner accounts')
+                Text(runner=lambda argv,**kwargs: command(argv,**kwargs).stdout).check_destination(group)
+                check('WhatsApp destination',True,'Selected destination resolves through /text; sends follow its permissions')
         except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
-            check('WhatsApp group',False,str(error))
+            check('WhatsApp destination',False,str(error))
     from models import roles, choice, available
     role_settings = roles(settings)
     catalogs = {}

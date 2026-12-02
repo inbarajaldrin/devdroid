@@ -142,7 +142,7 @@ class Workflow:
                 write_json(path, rows)
                 return row
             try:
-                row.update(state="sent", receipt=self.text.send(message, group=Text.group_id((read_json(self.root / "settings.json", {}).get("notification_group") or {}).get("id"))))
+                row.update(state="sent", receipt=self.text.send(message, group=Text.destination((read_json(self.root / "settings.json", {}).get("notification_group") or {}).get("id"))))
             except Refused as error:
                 row.update(state="unconfirmed", code=error.code, error=str(error))
             write_json(path, rows)

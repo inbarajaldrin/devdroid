@@ -459,7 +459,6 @@ def test_question_and_text_delivery_use_documented_dependencies(system, tmp_path
     agents = integrations.Agents({"coordinator": {"agent": "codex", "session": "demo-thread"}})
     agents.message("Literal $HOME `text`\nnext line")
     assert "--codex" in calls[0] and "--no-wait" in calls[0]
-    monkeypatch.setattr(integrations.Text,"check_group",lambda self,group:{"ok":True})
     assert integrations.Text().send("Question ready", group="synthetic-career@g.us")["id"] == "fake-publication"
     assert calls[1][2:4] == ["send", "synthetic-career@g.us"]
     monkeypatch.setattr(integrations, "run", lambda *args, **kwargs: '{"ok":true,"held":true,"draftId":"fake"}')
