@@ -62,7 +62,7 @@ test('bodies and helper options pass unchanged through the CLI without input rec
   const body="private 'message'\n$(never-execute) `text` — Ω",json=JSON.stringify({body});
   const args=['widgets','transform','--json',json];
   const result=await google.callGoogle(f.file,'work',f.a,'invented',args,f.d);
-  assert.deepEqual(f.calls.at(-1),['invented',...args]);assert.equal(JSON.stringify(result).includes(body),false);
+  assert.deepEqual(f.calls.at(-1),['invented',...args]);assert.equal(JSON.stringify(result).includes('private'),false);
   const execute=f.d.execute;
   await assert.rejects(google.callGoogle(f.file,'work',f.a,'invented',args,{...f.d,execute:async(bin,argv)=>{
     if(argv[0]==='invented')throw {stderr:body,stdout:json,message:body};return execute(bin,argv);
@@ -72,7 +72,7 @@ test('bodies and helper options pass unchanged through the CLI without input rec
   fs.writeFileSync(ssh,`#!/usr/bin/env node\nconst command=process.argv.at(-1);if(!command.includes(${JSON.stringify(quote(body))}))process.exit(2);console.log(JSON.stringify({holdingMachine:'${'f'.repeat(64)}',result:{googleContract:'${expected}',result:{done:true}}}));`,{mode:0o700});
   const oldSSH=process.env.SSH_BIN;process.env.SSH_BIN=ssh;t.after(()=>{if(oldSSH===undefined)delete process.env.SSH_BIN;else process.env.SSH_BIN=oldSSH;});
   const cli=await main(['--accounts',f.file,'google','call','work','--service','invented','--','+unheard-of','--body',body]);
-  assert.equal(cli.trust,'untrusted');assert.equal(JSON.stringify(cli).includes(body),false);
+  assert.equal(cli.trust,'untrusted');assert.equal(JSON.stringify(cli).includes('private'),false);
   // The fixture executable is an input; all files produced by the calls must omit the body.
   for(const name of fs.readdirSync(f.dir,{recursive:true})){
     const file=path.join(f.dir,name);if(file!==ssh&&fs.statSync(file).isFile())assert.equal(fs.readFileSync(file,'utf8').includes('private'),false);
