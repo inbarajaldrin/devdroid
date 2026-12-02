@@ -44,3 +44,11 @@ test('deploy accepts matching renderer copies and a current checksum manifest',t
   assert.equal(fs.existsSync(f.log),false);
   assert.equal(fs.readFileSync(f.checks,'utf8'),'checksum\n');
 });
+
+test('the vendor check CLI refuses drift when invoked through a symlink',t=>{
+  const f=fixture(t),link=path.join(f.root,'linked-source');fs.symlinkSync(f.root,link,'dir');
+  fs.appendFileSync(path.join(f.root,'shared/mac-alert.applescript'),'\n');
+  const result=spawnSync(process.execPath,[path.join(link,'scripts/vendor-mac-alert.mjs'),'--check'],{encoding:'utf8',timeout:10000});
+  assert.notEqual(result.status,0,'a symlinked invocation must still execute the check');
+  assert.match(result.stderr,/differs from shared/);
+});
