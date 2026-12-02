@@ -37,10 +37,17 @@ test('invalid neutral registries fail without dropping existing content', t => {
   assert.throws(() => machines({home, add:['new']}), {code:'INVALID_MACHINES'});
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
-test('runtime config takes machines from the neutral registry after migration', t => {
+test('a readable-by-others registry is refused instead of enrolled or repaired', t => {
+  const {home,root} = fixture(t), file = path.join(root,'machines.json');
+  write(file,{version:1,hosts:['origin'],legacyImported:true});fs.chmodSync(file,0o644);
+  assert.throws(()=>machines({home,add:['worker']}),{code:'OWNER_ONLY'});
+  assert.equal(fs.statSync(file).mode & 0o777,0o644);
+});
+test('runtime discovery uses inventory while preserving explicit replication peers', t => {
   const {home} = fixture(t);
   machines({home, add:['worker'], localHost:'origin'});
   const code = 'const {withMachines}=require(process.argv[1]);console.log(JSON.stringify(withMachines({host:"origin",machines:["stale"]})));';
   const config = JSON.parse(execFileSync(process.execPath, ['-e', code, path.resolve(__dirname,'../engine/lib/machines.cjs')], {encoding:'utf8', env:{...process.env, HOME:home}}));
-  assert.deepEqual(config.machines, ['origin', 'worker']);
+  assert.deepEqual(config.machines, ['stale']);
+  assert.deepEqual(config.agentMachines.sort(), ['origin', 'stale', 'worker']);
 });

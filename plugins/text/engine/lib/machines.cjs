@@ -6,16 +6,27 @@ const {hostOK} = require('./rules.cjs');
 const {insist} = require('./errors.cjs');
 
 function read(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch (e) { if (e.code === 'ENOENT') return fallback; throw e; }
+  let fd;
+  try {
+    try { fd = fs.openSync(file,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
+    catch(e) { if(e.code==='ENOENT')return fallback;insist(false,'OWNER_ONLY','Cannot securely read '+file); }
+    const info = fs.fstatSync(fd);
+    insist(info.isFile() && info.uid===process.getuid() && !(info.mode & 0o077),'OWNER_ONLY','Expected a regular file owned by this user with mode 0600: '+file);
+    return JSON.parse(fs.readFileSync(fd, 'utf8'));
+  } finally { if(fd!==undefined)fs.closeSync(fd); }
 }
 function legacy(file) {
   try { const value = read(file, {}); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
-  catch (e) { if (e instanceof SyntaxError || e.code) return {}; throw e; }
+  catch (e) { if(e.code==='OWNER_ONLY')throw e;if (e instanceof SyntaxError || e.code) return {}; throw e; }
 }
 function children(folder) {
   try { return fs.readdirSync(folder); }
   catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+}
+function readMachines({home = process.env.HOME || os.homedir()} = {}) {
+  const saved = read(path.join(home,'.devdroid/machines.json'),{version:1,hosts:[]});
+  insist(saved && saved.version===1 && Array.isArray(saved.hosts) && saved.hosts.every(hostOK),'INVALID_MACHINES','Expected version 1 and SSH aliases in hosts');
+  return saved;
 }
 function machines({add = [], localHost, home = process.env.HOME || os.homedir(), legacyConfig} = {}) {
   const root = path.join(home, '.devdroid'), file = path.join(root, 'machines.json'), lock = path.join(root, 'machines.lock');
@@ -32,8 +43,7 @@ function machines({add = [], localHost, home = process.env.HOME || os.homedir(),
   }
   let temporary;
   try {
-    const saved = read(file, {version: 1, hosts: []});
-    insist(saved && saved.version === 1 && Array.isArray(saved.hosts) && saved.hosts.every(hostOK), 'INVALID_MACHINES', 'Expected version 1 and SSH aliases in hosts');
+    const saved = readMachines({home}), before = JSON.stringify(saved);
     const hosts = new Set(saved.hosts), remember = values => { for (const h of values) if (hostOK(h)) hosts.add(h); };
     if (!saved.legacyImported) {
       const text = path.join(root, 'text');
@@ -50,7 +60,7 @@ function machines({add = [], localHost, home = process.env.HOME || os.homedir(),
     remember(add);
     if (localHost) { saved.localHost = localHost; hosts.add(localHost); }
     saved.hosts = [...hosts].sort();
-    if (JSON.stringify(read(file, null)) !== JSON.stringify(saved)) {
+    if (before !== JSON.stringify(saved)) {
       temporary = path.join(root, `.machines-${require('node:crypto').randomUUID()}.tmp`);
       fs.writeFileSync(temporary, JSON.stringify(saved) + '\n', {mode: 0o600, flag: 'wx'});
       fs.renameSync(temporary, file);
@@ -62,6 +72,7 @@ function machines({add = [], localHost, home = process.env.HOME || os.homedir(),
   }
 }
 function withMachines(config) {
-  return {...config, machines: machines({localHost: config.host, legacyConfig: config}).hosts};
+  // Discovery inventory never enrolls an engine for rule replication or relay trust.
+  return {...config, agentMachines: [...new Set([config.host,...(config.machines || []),...readMachines().hosts])].filter(Boolean)};
 }
-module.exports = {machines, withMachines};
+module.exports = {machines, readMachines, withMachines};

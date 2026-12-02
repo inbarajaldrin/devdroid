@@ -1127,7 +1127,7 @@ class Engine {
       only=people.length>0&&people.every(p=>[p.id,p.lid,p.phoneNumber].filter(Boolean).some(j=>mine.has(bare(j))));}catch{}
     this.ownerGroups.set(chat,{at:this.now(),only});return only;
   }
-  agentHosts(){return [...new Set([this.config.host,...(this.config.machines || [])].filter(Boolean))];}
+  agentHosts(){return [...new Set([this.config.host,...(this.config.agentMachines || this.config.machines || [])].filter(Boolean))];}
   async agentList(fresh=false){
     if(!fresh && this.agentCache && this.now()-this.agentCache.at<20000)return this.agentCache.list;
     const recent = {};
