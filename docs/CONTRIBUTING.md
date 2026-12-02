@@ -204,6 +204,7 @@ From `plugins/career/tools`:
 
 ```sh
 uv run -q --with pytest --with-requirements ../requirements.txt python -m pytest -q
+node --test *.test.mjs
 ```
 
-Browser form tests also run when `CAREER_TEST_CHROME` and `CAREER_TEST_OPENCLI` point to a temporary headless browser and the stock OpenCLI parser; those tests block external network routing. No test needs a live account or phone.
+The plain Python suite discovers Chrome and prepares sign-in's pinned OpenCLI in a disposable home. `CAREER_TEST_CHROME` and `CAREER_TEST_OPENCLI` can select those test dependencies explicitly. Browser form tests use throwaway profiles and block external network routing; unavailable dependencies produce explicit skips. Tests use invented data and injected dependencies. No test needs a live account or phone.
