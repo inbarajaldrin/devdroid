@@ -51,7 +51,7 @@ test('setup verifies shipped hashes and preserves a user edit without an approva
 });
 
 test('OpenCLI discovery really applies user overrides then plugin overrides',async t=>{
-  opencliDependency();
+  if(!opencliDependency(t))return;
   const base=temp(t),builtin=path.join(base,'built-in/clis'),user=path.join(os.homedir(),'.opencli/clis'),plugins=path.join(base,'plugins');
   fs.mkdirSync(builtin,{recursive:true});fs.mkdirSync(path.join(user,'override-test'),{recursive:true});fs.mkdirSync(path.join(plugins,'override-test'),{recursive:true});
   t.after(()=>fs.rmSync(path.join(user,'override-test'),{recursive:true,force:true}));

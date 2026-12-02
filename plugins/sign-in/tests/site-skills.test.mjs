@@ -115,7 +115,7 @@ test('a ruling changed during approval preserves the newer answer and writes not
 });
 
 test('effective user and plugin overrides supply the skill and successful run task sessions supply offers',async t=>{
-  opencliDependency();
+  if(!opencliDependency(t))return;
   const f=fixture(t),builtin=path.join(f.dir,'built-in/clis'),user=path.join(os.homedir(),'.opencli/clis'),plugin=path.join(f.dir,'plugins');
   fs.mkdirSync(builtin,{recursive:true});const userDir=path.join(user,'site-skill-fixture');fs.mkdirSync(userDir,{recursive:true});t.after(()=>fs.rmSync(userDir,{recursive:true,force:true}));
   const register=cmd=>`cli(${JSON.stringify(cmd)});`;

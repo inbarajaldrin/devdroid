@@ -8,11 +8,11 @@ import {spawn} from 'node:child_process';
 import {chromeDependency} from './chrome-dependency.mjs';
 import {browserCDP} from '../browser/opencli-bridge.mjs';
 import {privateDownload} from '../lib/download.mjs';
-const chrome=chromeDependency();
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(work){const end=Date.now()+15000;while(Date.now()<end){const value=await work().catch(()=>false);if(value)return value;await sleep(50);}throw Error('Synthetic browser fixture did not become ready');}
 
 test('real Chrome captures iframe/blob downloads and refuses foreign or late downloads without normal-directory fallout',async t=>{
+  const chrome=chromeDependency(t);if(!chrome)return;
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'private-download-browser-')),profile=path.join(root,'profile'),normal=path.join(root,'normal-downloads');fs.mkdirSync(path.join(profile,'Default'),{recursive:true});fs.mkdirSync(normal);
   fs.writeFileSync(path.join(profile,'Default','Preferences'),JSON.stringify({download:{default_directory:normal,prompt_for_download:false}}));
   const child=spawn(chrome,['--headless=new',`--user-data-dir=${profile}`,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--use-mock-keychain','--password-store=basic','about:blank'],{stdio:'ignore',detached:true});
