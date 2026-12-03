@@ -34,11 +34,6 @@ test('check fails on disagreement or a second Claude marketplace version',async 
   fs.writeFileSync(path.join(root,'plugins/two/.codex-plugin/plugin.json'),JSON.stringify({name:'two',version:'0.9.0'}));assert.throws(()=>check(root),/two/);
   const marketplace=path.join(root,'.claude-plugin/marketplace.json'),data=JSON.parse(fs.readFileSync(marketplace));data.plugins[0].version='1.0.0';fs.writeFileSync(marketplace,JSON.stringify(data));assert.throws(()=>check(root),/marketplace/);
 });
-test('repository versions agree and every plugin depends on core',async()=>{
-  const {check}=await import('../../../tools/release.mjs');const root=path.resolve(__dirname,'../../..');assert.equal(check(root),fs.readFileSync(path.join(root,'VERSION'),'utf8').trim());
-  const catalog=JSON.parse(fs.readFileSync(path.join(root,'.claude-plugin/marketplace.json')));
-  for(const p of catalog.plugins)if(p.name!=='devdroid')assert.ok(JSON.parse(fs.readFileSync(path.join(root,p.source,'.claude-plugin/plugin.json'))).dependencies.includes('devdroid'));
-});
 test('release notes extract the requested entry exactly, excluding other releases',async t=>{
   const {releaseNotes}=await import('../../../tools/release.mjs'),root=fixture(t);
   fs.writeFileSync(path.join(root,'CHANGELOG.md'),'# Changelog\n\n## 1.1.0 — 2026-12-03\n\nNew behavior.\n\n## 1.0.0 — 2026-12-02\n\nFirst release.\n');

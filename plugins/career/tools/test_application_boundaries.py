@@ -69,24 +69,38 @@ def test_email_only_registration_stops_before_fill(system):
     with pytest.raises(Refused):system.dispatch('fill','job-one')
     assert not system.browser.writes
 
-@pytest.mark.parametrize('label',['Enter the 6-digit code','Code','2FA code','MFA code','Two-factor code','Email code','Access code','Verification token','Login code','Signature','Electronic signature','Type your full name to sign','Data privacy','I have read the privacy policy','I understand','GDPR','Candidate declaration'])
-def test_never_write_sensitive_even_with_person_value(system,tmp_path,monkeypatch,label):
-    fake=browser(system,tmp_path,monkeypatch)
-    fake.fields.append(dict(name=label,type='text',required=True,value='',selector='#secret'))
-    import yaml
-    profile=yaml.safe_load((system.root/'profile.yml').read_text());profile['standard_answers'][label]='482913'
-    (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
-    system.dispatch('pick','job-one',decision='approved')
-    with pytest.raises(Refused):system.dispatch('fill','job-one')
-    assert not any(c[6:8]==['fill','#secret'] for c in fake.calls)
-
-@pytest.mark.parametrize('kind',['select','radio'])
-def test_consent_options_are_personal(system,tmp_path,monkeypatch,kind):
-    fake=browser(system,tmp_path,monkeypatch)
-    fake.fields.append(dict(name='Data processing',type=kind,required=True,value='',selector='#privacy',options=['I agree','I do not agree']))
-    system.dispatch('pick','job-one',decision='approved')
-    with pytest.raises(Refused):system.dispatch('fill','job-one')
-    assert not any(c[6] in ('fill','select','check') for c in fake.calls if len(c)>6)
+def test_sensitive_fields_refuse_supplied_values_through_the_browser_boundary(tmp_path, monkeypatch):
+    from test_workflow import make_system
+    from testing.workflow_fakes import profile_answer
+    text_labels = ['Enter the 6-digit code', 'Code', '2FA code', 'MFA code', 'Two-factor code',
+                   'Email code', 'Access code', 'Verification token', 'Login code', 'Signature',
+                   'Electronic signature', 'Type your full name to sign', 'Data privacy',
+                   'I have read the privacy policy', 'I understand', 'GDPR', 'Candidate declaration',
+                   'Email verification code', 'One-time passcode', 'Security code', 'SMS code',
+                   'PIN', 'Authenticator code', 'Create account']
+    cases = [(label, 'text', '482913', []) for label in text_labels]
+    cases += [(label, 'checkbox', 'Yes', []) for label in
+              ['I consent to processing my data', 'Accept terms and conditions',
+               'I accept the privacy policy', 'I acknowledge the disclosure', 'I certify these answers']]
+    cases += [('Data processing', kind, 'I agree', ['I agree', 'I do not agree'])
+              for kind in ('select', 'radio')]
+    cases += [('Continue with data', 'select', options[0], options) for options in
+              [['Yes, I agree', 'No'], ['Agree', 'Disagree'], ['Accept', 'Decline']]]
+    for index, (label, kind, value, options) in enumerate(cases):
+        root = tmp_path / str(index)
+        root.mkdir()
+        with monkeypatch.context() as patch:
+            workflow = make_system(root)
+            fake = browser(workflow, root, patch)
+            fake.fields.append(dict(name=label, type=kind, required=True, value='',
+                                    selector='#human-only', options=options))
+            profile_answer(workflow, label, value)
+            workflow.dispatch('pick', 'job-one', decision='approved')
+            with pytest.raises(Refused):
+                workflow.dispatch('fill', 'job-one')
+            assert not any(call[6] in ('fill', 'select', 'check', 'type', 'upload', 'click')
+                           for call in fake.calls if len(call) > 6), label
+            assert not fake.clicks, label
 
 
 def test_signature_context_blocks_contact_alias(system,tmp_path,monkeypatch):

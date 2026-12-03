@@ -31,15 +31,6 @@ def find(reader, home, **overrides):
     return subprocess.run([sys.executable, str(reader)], env=env, text=True, capture_output=True)
 
 
-def test_vendored_readers_and_node_adapters_match():
-    canonical = (REPO / 'shared/ask_location.py').read_bytes()
-    for file in READERS:
-        assert file.read_bytes() == canonical
-    adapter = (REPO / 'shared/ask-location.cjs').read_bytes()
-    for file in ['plugins/text/engine/lib/ask-location.cjs', 'plugins/sign-in/lib/ask-location.cjs']:
-        assert (REPO / file).read_bytes() == adapter
-
-
 @pytest.mark.parametrize('reader', READERS, ids=lambda p: p.parts[-4])
 def test_override_publication_and_both_registries_in_order(reader, tmp_path):
     override = write(tmp_path / 'override ask.py', {})

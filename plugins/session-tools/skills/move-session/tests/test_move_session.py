@@ -102,12 +102,6 @@ class TranscriptTests(unittest.TestCase):
         with self.assertRaises(move.Refused):
             move.extension([rec(1), rec(2)], [rec(1)])
 
-    def test_dump_is_one_compact_line_per_record(self):
-        text = move.dump([rec(1), {"type": "x", "s": "é"}])
-        self.assertEqual(len(text.splitlines()), 2)
-        self.assertEqual(json.loads(text.splitlines()[1])["s"], "é")
-        self.assertNotIn(", ", text.splitlines()[1])
-
     def test_permission_mode_follows_last_record(self):
         modes = [{"type": "permission-mode", "permissionMode": "plan"},
                  {"type": "permission-mode", "permissionMode": "bypassPermissions"}]

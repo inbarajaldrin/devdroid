@@ -190,6 +190,10 @@ class Text:
 
 @pytest.fixture
 def system(tmp_path):
+    return make_system(tmp_path)
+
+
+def make_system(tmp_path):
     (tmp_path / "resume.txt").write_text(MATERIAL)
     (tmp_path / "resume.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
     (tmp_path / "profile.yml").write_text(yaml.safe_dump({

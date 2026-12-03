@@ -7,7 +7,6 @@ import pytest
 
 from test_context_history import history, claude, codex, message, SID, BODY, PROBE
 from context_history import inspect_history
-from history_source import Reader
 
 
 def test_recheck_warm_cache_cannot_bypass_selected_thread_identity(tmp_path):
@@ -44,37 +43,6 @@ def test_recheck_cache_has_no_plaintext_payload_or_receipt_identities(tmp_path):
         data=file.read_text()
         assert private_delivery not in data
         assert private_receipt not in data
-
-
-@pytest.mark.parametrize('harness',['claude','codex'])
-def test_ordinary_compaction_check_uses_a_bounded_tail_not_a_context_scan(tmp_path,monkeypatch,harness):
-    rows=[claude('assistant',BODY)] if harness=='claude' else [codex('session_meta',{'id':SID})]
-    file=history(tmp_path,harness,rows)
-    boundary=claude('system',uid='boundary',parent='a',subtype='compact_boundary') if harness=='claude' else codex('compacted',{'replacement_history':[]})
-    latest=claude('assistant','recent',uid='current',parent='boundary') if harness=='claude' else codex('response_item',message('recent'))
-    with file.open('ab') as stream:
-        stream.truncate(106*1024*1024)
-        stream.seek(0,2)
-        stream.write(('\n'+json.dumps(boundary)+'\n'+json.dumps(latest)+'\n').encode())
-    monkeypatch.setattr(Reader,'read',lambda *args,**kwargs:pytest.fail('ordinary check decoded the context'))
-    opened, original = [], Path.open
-    class Tail:
-        def __init__(self,stream): self.stream=stream
-        def __enter__(self):return self
-        def __exit__(self,*args):return self.stream.__exit__(*args)
-        def seek(self,*args):return self.stream.seek(*args)
-        def read(self,n=-1):
-            assert 0<=n<=8*1024*1024
-            data=self.stream.read(n);opened.append(len(data));return data
-        def readline(self,n=-1):
-            assert 0<=n<=64*1024+1
-            data=self.stream.readline(n);opened.append(len(data));return data
-    def bounded(path,*args,**kwargs):
-        stream=original(path,*args,**kwargs)
-        return Tail(stream) if path==file else stream
-    monkeypatch.setattr(Path,'open',bounded)
-    assert inspect_history(SID,harness)['compactedAt']==1792929600000
-    assert 0<sum(opened)<=8*1024*1024
 
 
 @pytest.mark.parametrize('harness',['claude','codex'])

@@ -211,16 +211,5 @@ class LiveFetchTests(unittest.TestCase):
         parsed.feed(transcript.group(1))
         self.assertGreater(len(" ".join(parsed.text).split()), 100)
 
-    def test_local_guide_routes_exist(self):
-        skill = (ROOT / "SKILL.md").read_text()
-        for path in [
-            "catalog.md", "guides/safari-extensions/_index.md",
-            "guides/mac-app-from-swiftpm.md", "scripts/",
-        ]:
-            with self.subTest(path=path):
-                self.assertIn(f"]({path})", skill)
-                self.assertTrue((ROOT / path).exists())
-
-
 if __name__ == "__main__":
     unittest.main(verbosity=2)

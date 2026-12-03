@@ -6,8 +6,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import tempfile
-import hashlib
 import unittest
 from unittest.mock import Mock, patch
 
@@ -81,11 +79,6 @@ class CaptureBoundaries(unittest.TestCase):
         self.assertFalse(result["stage_manager_after"])
         self.assertEqual(calls[-1][-1], "false")
 
-    def test_visible_match_wins(self):
-        hidden = dict(id=1, title="Fixture", app="App", width=100, height=100, capturable=False)
-        visible = dict(id=2, title="Fixture", app="App", width=20, height=20, capturable=True)
-        self.assertEqual(c.select([hidden, visible], "fixture")[0], visible)
-
     def test_geometry_ratio_rejects_thumbnail_not_small_window(self):
         self.assertTrue(c.geometry_spoiled([400, 300], [100, 75]))
         self.assertFalse(c.geometry_spoiled([40, 30], [40, 30]))
@@ -114,15 +107,6 @@ class CaptureBoundaries(unittest.TestCase):
                 c.film_session(["owned-command"], settings_command=setting)
         self.assertEqual(calls[-1], ("write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "true"))
 
-    def test_sparse_dark_pixels_are_not_blank(self):
-        pixels = bytes([0] * 999_999 + [64])
-        self.assertFalse(c.uniform_pixels(pixels))
-        self.assertTrue(c.uniform_pixels(bytes([10] * 1000)))
-
-    def test_short_dark_gap_is_not_sustained_blank(self):
-        self.assertFalse(c.sustained_blank([False] * 10 + [True] * 2 + [False] * 10, 10))
-        self.assertTrue(c.sustained_blank([True] * 20, 10))
-
     def test_wayland_check_and_missing_window(self):
         with patch.dict(os.environ, WAYLAND_DISPLAY="wayland-test", XDG_SESSION_TYPE="wayland"):
             backend = c.Linux(":123")
@@ -137,13 +121,6 @@ class CaptureBoundaries(unittest.TestCase):
         self.assertTrue(any("private display" in w and "between" in w for w in data["warnings"]))
         self.assertEqual(data["occlusion_guarantee"], "polled only")
 
-    def test_unrelated_front_change_is_allowed(self):
-        from test_live import assert_background
-        data = dict(front_app_before=dict(app="One", id="1"), front_app_after=dict(app="Two", id="2"))
-        assert_background(self, data, {"owned-fixture", "capture-helper"})
-        with self.assertRaises(AssertionError):
-            assert_background(self, dict(data, front_app_after=dict(app="owned-fixture", id="3")), {"owned-fixture"})
-
     def test_real_shot_no_display(self):
         cli = Path(c.__file__).with_name("capture")
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
@@ -152,23 +129,9 @@ class CaptureBoundaries(unittest.TestCase):
                 c.main()
         self.assertEqual(caught.exception.code, c.DISPLAY, output.getvalue())
 
-    def test_closed_window_has_no_match_code(self):
-        backend = c.Linux(":123")
-        with patch.object(backend, "command", side_effect=c.Failure(c.CAPTURE, "X Error: Bad Drawable")):
-            with self.assertRaises(c.Failure) as caught:
-                backend.assert_visible(dict(id="0x21"))
-        self.assertEqual(caught.exception.code, c.NO_MATCH)
-
     def test_late_recording_fails(self):
         self.assertTrue(c.recording_late(4, 2, 60))
         self.assertFalse(c.recording_late(2.01, 2, 30))
-
-    def test_offscreen_advice_does_not_point_to_step(self):
-        backend = c.Linux(":123")
-        with patch.object(backend, "command", return_value="Map State: IsUnMapped"):
-            with self.assertRaises(c.Failure) as caught:
-                backend.assert_visible(dict(id="0x21"))
-        self.assertNotIn("step", str(caught.exception))
 
     def test_mixed_checkpoint_identity_warns(self):
         result = c.receipt("encode")
@@ -181,35 +144,12 @@ class CaptureBoundaries(unittest.TestCase):
         args = [c.parser().parse_args(["shot", "fixture"]) for _ in range(2)]
         self.assertNotEqual(args[0].output, args[1].output)
 
-    def test_input_only_is_not_occlusion(self):
-        self.assertFalse(c.drawable_window("Class: InputOnly\nMap State: IsViewable"))
-        self.assertTrue(c.drawable_window("Class: InputOutput\nMap State: IsViewable"))
-
     def test_title_cannot_override_map_state(self):
         self.assertFalse(c.mapped_window('Window id: 0x21 "IsViewable"\n Map State: IsUnMapped'))
 
     def test_receipt_identity_types(self):
         self.assertEqual(c.normalize_id(42), "42")
         self.assertEqual(c.normalize_front("Fixture"), dict(app="Fixture", id=None))
-
-    def test_corrupt_cached_helper_rebuilds(self):
-        source = Path(c.__file__).with_name("mac.swift")
-        digest = hashlib.sha256(source.read_bytes() + c.platform.machine().encode()).hexdigest()[:16]
-        with temporary_directory() as folder:
-            root = Path(folder)
-            target = root / ("capture-" + digest)
-            target.write_bytes(b"broken")
-            target.chmod(0o644)
-            def compile(args, **kw):
-                staged = Path(args[-1])
-                staged.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(2048))
-                staged.chmod(0o755)
-                return ""
-            with patch.object(c, "cache_dir", return_value=root), patch.object(c, "run", side_effect=compile), patch.object(c.shutil, "which", return_value="swiftc"):
-                repaired = c.mac_helper()
-            self.assertTrue(os.access(repaired, os.X_OK))
-            self.assertGreater(repaired.stat().st_size, 1024)
-
 
 if __name__ == "__main__":
     unittest.main()

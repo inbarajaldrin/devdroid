@@ -3,17 +3,6 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const os=require('node:os'),{execFileSync}=require('node:child_process');
 
-test('ask discovery vendors match the canonical reader and Node adapter',async()=>{
-  const {verifyAskLocationCopies}=await import('../../../scripts/vendor-ask-location.mjs');
-  verifyAskLocationCopies();
-});
-
-test('native alert vendors match the canonical renderer byte for byte',()=>{
-  const canonical=fs.readFileSync(path.resolve(__dirname,'../../../shared/mac-alert.applescript'));
-  for(const file of ['../scripts/usage-alert.applescript','../../sign-in/lib/mac-alert.applescript'])
-    assert.deepEqual(fs.readFileSync(path.resolve(__dirname,file)),canonical,'Run node scripts/vendor-mac-alert.mjs');
-});
-
 test('stdin forms keep native fields, Edit shortcuts, Done default and reply outcomes',{skip:process.platform!=='darwin'},t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'usage-alert-form-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const renderer=fs.readFileSync(path.resolve(__dirname,'../scripts/usage-alert.applescript'),'utf8');

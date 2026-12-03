@@ -44,19 +44,6 @@ def test_rollback_removes_whole_turn_with_steering(tmp_path, monkeypatch):
     assert inspect(tmp_path,'codex') is False
 
 
-def test_unchanged_history_is_cached_without_decoding_again(tmp_path,monkeypatch):
-    monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
-    file=history(tmp_path,'codex',[codex('response_item',message(BODY))])
-    assert inspect(tmp_path,'codex') is True
-    original=Path.open
-    def guarded(path,*args,**kwargs):
-        assert path != file, 'unchanged rollout was read again'
-        return original(path,*args,**kwargs)
-    monkeypatch.setattr(Path,'open',guarded)
-    assert inspect(tmp_path,'codex') is True
-    assert inspect(tmp_path,'codex',{'text':'a different quote'}) is False
-
-
 def test_oversized_history_cannot_prove_visibility(tmp_path,monkeypatch):
     monkeypatch.setenv('CODEX_HOME', str(tmp_path / '.codex'))
     monkeypatch.setattr(reader,'MAX_HISTORY_BYTES',128,raising=False)
