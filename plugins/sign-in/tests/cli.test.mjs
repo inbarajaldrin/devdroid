@@ -37,12 +37,12 @@ test('delegated scalar results retain their type inside the verified holder enve
   assert.equal(r.ok,true);assert.equal(r.data.holdingMachine,f.a.machine.id);assert.equal(r.data.result.trust,'untrusted');assert.equal(r.data.result.data,'synthetic extracted text');
 });
 test('local sign-in gets an acknowledged keeper and a distinct human session',async t=>{
-  const f=fakeCLI(t),r=await invoke(f,['open','work']);assert.equal(r.ok,true);assert.ok(r.data.session.startsWith('login-'));assert.ok(r.data.keeperPid>0);
+  const f=fakeCLI(t),r=await invoke(f,['open','work','--controlled']);assert.equal(r.ok,true);assert.ok(r.data.session.startsWith('login-'));assert.ok(r.data.keeperPid>0);
   const calls=f.calls();assert.ok(calls.some(c=>c.bin===f.bins.keeper&&c.args[0]==='sign-in'));assert.ok(calls.some(c=>c.args.includes('show')&&c.args[c.args.indexOf('--session')+1]?.startsWith('login-')),'the person\'s sign-in tab is the one shown');assert.ok(!calls.some(c=>c.args.includes('close')));
 });
 test('remote sign-in creates an expiring loopback tunnel with an acknowledged watchdog',async t=>{
   const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
-  const before=Date.now(),r=await invoke(f,['open','work','--ttl','60']);assert.equal(r.ok,true);assert.equal(r.data.inspect,'chrome://inspect/#devices');assert.ok(Date.parse(r.data.expiresAt)>=before+60000);
+  const before=Date.now(),r=await invoke(f,['open','work','--controlled','--ttl','60']);assert.equal(r.ok,true);assert.equal(r.data.inspect,'chrome://inspect/#devices');assert.ok(Date.parse(r.data.expiresAt)>=before+60000);
   const calls=f.calls(),tunnel=calls.find(c=>c.args.includes('-L'));assert.ok(tunnel.args[tunnel.args.indexOf('-L')+1].endsWith(`:127.0.0.1:${f.a.bridge.port}`));assert.ok(calls.findIndex(c=>c.bin===f.bins.keeper)<calls.indexOf(tunnel));assert.ok(calls.some(c=>c.bin===f.bins.keeper&&c.args[0]==='tunnel'));assert.deepEqual(r.data.closeTunnel.slice(-4),['-O','exit','--','holder']);
 });
 test('inspect-only remote view expires without creating a login tab or sign-in keeper',async t=>{
@@ -64,7 +64,7 @@ test('show --session hands one agent task\'s page to the person',async t=>{
 });
 test('remote sign-in opens the holder\'s sign-in tab live in the person\'s Chrome when the holder allows it',async t=>{
   const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
-  const r=await invoke(f,['open','work','--ttl','60'],{LIVE_VIEW:'1'});assert.equal(r.ok,true);assert.equal(r.data.liveView,true);
+  const r=await invoke(f,['open','work','--controlled','--ttl','60'],{LIVE_VIEW:'1'});assert.equal(r.ok,true);assert.equal(r.data.liveView,true);
   const tunnel=f.calls().find(c=>c.args.includes('-L')),local=tunnel.args[tunnel.args.indexOf('-L')+1].split(':')[1];
   assert.equal(r.data.inspect,`devtools://devtools/bundled/inspector.html?ws=127.0.0.1:${local}/devtools/page/TARGET1`);
   assert.ok(f.calls().some(c=>c.args.includes(r.data.inspect)),'the live view is opened on the person\'s screen');

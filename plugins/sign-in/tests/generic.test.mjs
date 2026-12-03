@@ -183,7 +183,7 @@ test('CLI creates a separate login, labels list and re-records identity without 
   assert.equal((await invoke(['add-site','music','--site','music','--origin',origin])).data.assurance,'generic-lower');assert.equal(f.calls().length,0);
   const site=(await invoke(['list'])).data.find(a=>a.account==='music').sites[0];assert.equal(site.personalIdentityVerified,false);assert.equal(site.identityEnrolled,false);assert.equal(site.markerEnrolled,false);
   assert.equal((await invoke(['enroll','music'])).data.enrolled,true);
-  const opened=await invoke(['open','music']);assert.equal(opened.ok,true);assert.ok(f.calls().some(c=>c.args.includes('open')&&c.args.at(-1)===origin+'/'));
+  const opened=await invoke(['open','music','--controlled']);assert.equal(opened.ok,true);assert.ok(f.calls().some(c=>c.args.includes('open')&&c.args.at(-1)===origin+'/'));
 });
 test('a generic task page that never shows the recorded label is read when it is signed in and shows no other account',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};

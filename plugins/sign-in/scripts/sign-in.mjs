@@ -19,8 +19,8 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   migrate --registry FILE [--identities FILE] [--sites-from FILE] [--private-machine]
   list | overview | bridge-up-all
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
-    open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only] [--notify NAME_OR_ID] [--plain]
-    open --plain: sign in through plain Chrome on the login's profile, for sites that refuse a controlled browser
+    open: [--device laptop|phone] [--approve] [--ttl SECONDS] [--inspect-only] [--notify NAME_OR_ID] [--controlled] [--agent-machine STABLE_ID]
+    open: sign in through plain Chrome on the login's profile; --controlled explicitly watches in the controlled browser
   bridge|show|wake|bridge-down ACCOUNT
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
@@ -54,7 +54,7 @@ export function parse(argv){
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
-    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
+    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
@@ -62,10 +62,11 @@ export function parse(argv){
   };
   const definition=definitions[cmd]||siteCLI.definition(cmd,args);insist(definition,'USAGE',HELP);const [count,allowed]=definition,values=[],options={};let rest=[];
   while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run','ask'].includes(cmd)||siteCLI.takesRest(cmd),'USAGE','This command does not take trailing arguments');rest=args.splice(0);break;}
-    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
+    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','private-machine','inspect-only','plain','controlled','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
   insist(count===-1?values.length<=1:values.length===count,'USAGE',HELP);
+  insist(!(options.plain&&(options.controlled||options['inspect-only'])),'USAGE','Choose plain sign-in or a controlled view');
   const selected=siteCLI.parsed(cmd,values,options,rest);
   return {cmd,file:accountsPath(file),...selected,options,onHolder,rest};
 }
@@ -114,8 +115,7 @@ async function dispatch(argv,dependencies={}){
   if(cmd==='cookies'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['cookies',name,...(o.site?['--site',o.site]:[]),'--to',o.to]);return (await import('../lib/export-cookies.mjs')).exportCookies(file,name,a,o);}
   if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
   if(cmd==='check'||cmd==='observe')return check(file,name,a,o.site,{observe:cmd==='observe'});
-  if(cmd==='open'&&o.plain)return (await import('../lib/plain.mjs')).openPlain(file,name,a,o.site);
-  if(cmd==='open')return open(file,name,a,o.site,o);
+  if(cmd==='open')return open(file,name,a,o.site,o,dependencies);
   if(cmd==='bridge')return bridge(file,name,a);
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
@@ -202,9 +202,9 @@ export async function main(argv,dependencies={}){
   }
   siteCLI.beforeBridge(cmd,route,o);
   if(cmd==='grant')(await import('../lib/approval.mjs')).canAskOnScreen();
-  if(cmd==='open'&&o.device==='phone')return dispatch(argv);
+  if(cmd==='open'&&o.device==='phone')return dispatch(argv,dependencies);
   // Plain sign-in closes the login's own browser and runs Chrome without it, so it never holds that browser open.
-  if(cmd==='open'&&o.plain)return dispatch(argv);
+  if(cmd==='open'&&!o.controlled&&!o['inspect-only'])return dispatch(argv,dependencies);
   return (dependencies.withBridge||withBridge)(file,name,a,siteCLI.purpose(cmd,route),()=>dispatch(argv,dependencies));
 }
 // An outdated cached copy hands every command to the installed runtime instead of running its own code.
