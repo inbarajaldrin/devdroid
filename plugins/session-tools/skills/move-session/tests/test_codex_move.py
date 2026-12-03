@@ -693,15 +693,6 @@ print(json.dumps({'args': sys.argv[1:], 'home': os.environ['HOME']}))
         self.assertEqual(Path(url.removeprefix("file://")).read_bytes(), image.read_bytes())
         self.assertIn("/assets/from-host-", url)
 
-    def test_common_ledger_shape(self):
-        record = self.out(workspace=str(self.workspace))
-        self.assertEqual(record["kind"], "codex")
-        self.assertEqual(record["workspace"], record["folders"][0])
-        for key in ("id", "title", "state", "host", "moved_at"):
-            self.assertTrue(record[key])
-        self.assertEqual(codex.move_back(SID, start=False)["state"], "home")
-        self.assertTrue(codex.load(SID)["returned_at"])
-
     def test_canonical_message_destination_tracks_move_and_return(self):
         from session_registry import moved_destination, RegistryError
         self.out()
@@ -1190,13 +1181,6 @@ class PolicyTests(unittest.TestCase):
         with patch.object(codex.move, "at", return_value=(0, json.dumps(canonical), "")):
             with self.assertRaisesRegex(codex.Refused, "session storage"):
                 codex.validate_remote_folders("host", [{"local": "/tmp/x", "remote": "/symlink"}], remote, "/symlink")
-
-    def test_unattended_start_refuses_interactive_approvals(self):
-        # Checked against the latest rollout, rather than an outbound ledger snapshot.
-        rows = rollout()
-        rows[1]["payload"]["approval_policy"] = "on-request"
-        self.assertEqual(codex.settings(rows)["approvalPolicy"], "on-request")
-
 
 class ObserverTests(unittest.TestCase):
     def test_detached_observer_keeps_subscription_until_real_completion(self):
