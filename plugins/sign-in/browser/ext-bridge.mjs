@@ -152,6 +152,9 @@ export async function up(name, b, dependencies = {}) {
     const aliases=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
     const reserved=aliases.find(p=>p.alias===name);
     insist(!reserved||(b.contextIds||[]).includes(reserved.contextId),'ALIAS_COLLISION','Alias is already reserved; migrate it before launch');
+    const endpoint=socketPath(b.port);
+    const available=!fs.existsSync(endpoint)||await d.ready(()=>!fs.existsSync(endpoint),2000).catch(()=>false);
+    insist(available,'BRIDGE_CONTROL_OCCUPIED','This login control socket is still occupied; no browser was launched. Inspect the existing private bridge before retrying');
     await d.recover(b.profileDir);
     insist(fs.existsSync(path.join(d.layer.extension, 'manifest.json')), 'SETUP_REQUIRED', 'Run sign-in setup on the holding machine');
     const chrome = d.layer.binary();

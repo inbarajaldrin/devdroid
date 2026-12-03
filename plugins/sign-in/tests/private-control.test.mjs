@@ -39,10 +39,11 @@ test('real login works through private sockets and the pipe, with no Chrome or O
     if(child){const exit=new Promise(resolve=>child.exitCode!==null?resolve():child.once('exit',resolve));child.kill();await exit;}
     if(daemon?.pid)process.kill(daemon.pid,'SIGTERM');
   });
-  const result=await up(b.name,b,{layer:{extension,binary:()=>chrome.chrome},launch:async(binary,args,options)=>{
+  const launch=async(binary,args,options)=>{
     child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{detached:true,stdio:options.stdio});
     await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid,child};
-  }});
+  };
+  const result=await up(b.name,b,{layer:{extension,binary:()=>chrome.chrome},launch});
   daemon=await daemonStatus();assert.ok(daemon?.pid);assert.equal(result.launched,true);b.contextIds=[result.contextId];
   assert.equal((await verifyBridge(b)).verified,true);
   for(let i=0;i<3;i++)assert.equal((await verifyBridge(b)).verified,true,'checking the worker must keep its transport connected');
@@ -55,7 +56,7 @@ test('real login works through private sockets and the pipe, with no Chrome or O
   const versions=await Promise.all(Array.from({length:4},()=>browserCDP(b.port,send=>send('Browser.getVersion'))));assert.ok(versions.every(v=>v.product.startsWith('Chrome/')));
   const unicode='秘密🙂'.repeat(40000);
   await browserCDP(b.port,async send=>{const {targetId}=await send('Target.createTarget',{url:'about:blank'}),{sessionId}=await send('Target.attachToTarget',{targetId,flatten:true});const reply=await send('Runtime.evaluate',{expression:JSON.stringify(unicode),returnByValue:true},sessionId);assert.equal(reply.result.value,unicode);await send('Target.closeTarget',{targetId});});
-  await browserCDP(b.port,send=>send('Storage.setCookies',{cookies:[{name:'fixture',value:'invented',url:'https://example.invalid/'}]}));
+  await browserCDP(b.port,send=>send('Storage.setCookies',{cookies:[{name:'fixture',value:'invented',url:'https://example.invalid/',expires:Math.floor(Date.now()/1000)+86400}]}));
   assert.ok((await liveCookies(b.port,'https://example.invalid/',browserCDP)).some(c=>c.name==='fixture'));
   assert.equal((await up(b.name,b)).adopted,true);
   for(const endpoint of [socketPath(b.port),socketPath('opencli')]){
@@ -68,6 +69,10 @@ test('real login works through private sockets and the pipe, with no Chrome or O
   assert.equal(fs.existsSync(path.join(b.profileDir,'DevToolsActivePort')),false);
   const listeners=await exec('lsof',['-nP','-a','-p',`${child.pid},${daemon.pid}`,'-iTCP','-sTCP:LISTEN']).catch(e=>{if(e.code===1)return {stdout:e.stdout};throw e;});assert.equal(listeners.stdout.trim(),'');
   await browser('close');
+  const stopped=new Promise(resolve=>child.once('exit',resolve));
+  await browserCDP(b.port,send=>send('Browser.close'));await stopped;
+  const restarted=await up(b.name,b,{layer:{extension,binary:()=>chrome.chrome},launch});
+  assert.equal(restarted.launched,true);assert.equal((await verifyBridge(b)).verified,true);
 });
 
 test('unsafe control directories and old TCP browsers refuse, and the action server uses an owner-only socket',async t=>{

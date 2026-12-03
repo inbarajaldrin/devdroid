@@ -126,7 +126,9 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
               if(request.client.destroyed)write({id:++next,method:'Target.detachFromTarget',params:{sessionId:message.result.sessionId}});
               else request.client.sessions.add(message.result.sessionId);
             }
-            if(!request.client.destroyed)request.client.write(JSON.stringify({...message,id:request.id})+'\n');
+            const closing=request.method==='Browser.close'&&!message.error;
+            if(!request.client.destroyed)request.client.write(JSON.stringify({...message,id:request.id})+'\n',()=>{if(closing)stop();});
+            else if(closing)stop();
           }else {relay(message).catch(()=>stop());for(const client of clients)client.write(JSON.stringify(message)+'\n');}
         }
       }while(n);
