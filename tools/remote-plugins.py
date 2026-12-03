@@ -88,10 +88,11 @@ def verify_plugin(location, expected, plugin):
             raise ValueError('installed plugin differs from deployed content: ' + plugin + '/' + name)
     actual = set()
     for folder, directories, files in os.walk(location):
-        directories[:] = [name for name in directories if name not in ('node_modules', '__pycache__', '.git')]
+        directories[:] = [name for name in directories if name not in ('node_modules', '__pycache__', '.pytest_cache', '.git')]
         actual.update(str((Path(folder) / name).relative_to(location)) for name in files if name != '.DS_Store')
-    if actual - expected.keys():
-        raise ValueError('installed plugin contains undeployed files: ' + plugin)
+    extra = sorted(actual - expected.keys())
+    if extra:
+        raise ValueError('installed plugin contains undeployed files: ' + plugin + ': ' + ', '.join(extra[:5]) + (' and more' if len(extra) > 5 else ''))
 
 
 def reinstall_plugin(registry, checkout, commit, plugin, check):
