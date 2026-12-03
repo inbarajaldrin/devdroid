@@ -2,7 +2,7 @@
 // browser closes, Chrome opens the profile with no control port, extension or debugging flags, the person signs in
 // and clicks Done, and Chrome closes cleanly so the sign-in is saved. The login's own browser then starts as usual
 // and the sign-in is checked and recorded exactly as after any hand-off.
-import { launchChrome } from '../browser/launch.mjs';
+import { launchChrome, requireMacDesktop } from '../browser/launch.mjs';
 import { insist, local, Refusal } from './core.mjs';
 
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -18,6 +18,7 @@ export async function openPlain(file, name, a, site, d = {}) {
   const { siteAt } = await import('./accounts.mjs');
   const [key, s] = siteAt(a, site);
   const deps = {
+    preflight: async () => { (await import('./approval.mjs')).canAskOnScreen(); if (process.platform === 'darwin') await requireMacDesktop(); },
     binary: async () => (await import('../browser/settings.mjs')).binary(),
     stop: async () => (await import('../browser/ext-bridge.mjs')).command(file, 'bridge-down', name),
     pid: async () => (await import('../browser/ext-bridge.mjs')).profilePid(a.bridge.profileDir),
@@ -28,6 +29,7 @@ export async function openPlain(file, name, a, site, d = {}) {
     enroll: async () => (await import('./sign-in.mjs')).enroll(file, name, key),
     ...d,
   };
+  await deps.preflight();
   // Any sign-in already waiting in the login's own browser gives way first.
   try { const { cancelHandoff, signInFile } = await import('./sign-in.mjs'); const { read } = await import('./core.mjs'); const f = signInFile(file, name, a, key), st = read(f); if (['opening', 'waiting-for-user'].includes(st.status)) await cancelHandoff(f, st, a); } catch { /* no hand-off waiting */ }
   // Chrome takes a few seconds to exit after the login's browser is closed; the profile is free only then.

@@ -39,7 +39,7 @@ export async function removeLogin(file, name, dependencies = {}) {
     }
     delete data.accounts[name];
     for (const site of Object.keys(a.sites)) if (!Object.values(data.accounts).some(b => Object.hasOwn(b.sites, site))) delete data.rulings[`site-skill.${site}`];
-    for (const key of Object.keys(data.rulings || {})) if (new RegExp(`^(email|project|production|audience|website|blocked|service|scope|instructions|console|grant|cookies)\\.${name}(\\.|$)`).test(key)) delete data.rulings[key];
+    for (const key of Object.keys(data.rulings || {})) if (new RegExp(`^(email|blocked|service|scope|instructions|console|grant|cookies)\\.${name}(\\.|$)`).test(key)) delete data.rulings[key];
     validate(data); atomicJSON(file, data);
     fs.rmSync(path.join(d.root, 'owned', name + '.json'), { force: true });
     return { login: name, removed: true };

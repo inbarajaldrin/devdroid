@@ -24,7 +24,7 @@ test('learned cookies all present and unexpired is signed in; any gone or expire
 });
 const origin='https://www.example.test';
 const login=learned=>({machine:{id:machineId(),exclusive:true,ssh:null},bridge:{profileDir:'/tmp/p',port:19399},primary:'tube',sites:{tube:{signInUrl:origin+'/',identity:{kind:'generic',url:origin+'/',expected:{},...(learned?{signInCookies:learned}:{})}}}});
-const deps=extra=>({sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>null,stop:async()=>{},launch:()=>999999,raise:async()=>{},check:async()=>({status:'signed-in'}),enroll:async()=>({}),...extra});
+const deps=extra=>({preflight:async()=>{},sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>null,stop:async()=>{},launch:()=>999999,raise:async()=>{},check:async()=>({status:'signed-in'}),enroll:async()=>({}),...extra});
 test('the first plain sign-in learns the cookies that appeared; later ones finish by themselves when those arrive',async()=>{
   let reads=0,recorded;
   const first=await openPlain('accounts.json','t',login(),undefined,deps({ask:async()=>'done',readCookies:()=>reads++?[{host:'.example.test',name:'auth',expires:Date.now()+30*DAY,httpOnly:true}]:[],recordCookies:async list=>{recorded=list;}}));

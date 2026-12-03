@@ -201,6 +201,7 @@ export async function up(name, b, dependencies = {}) {
     try { const fd = fs.openSync(logFile, 'r'); try { const n = Math.max(0, fs.fstatSync(fd).size - logFrom), buf = Buffer.alloc(Math.min(n, 1 << 20)); fs.readSync(fd, buf, 0, buf.length, logFrom); text = buf.toString('utf8'); } finally { fs.closeSync(fd); } } catch {}
     const why = guard.lost(b.profileDir, snap, text);
     if (!why) { guard.discard(snap); return; }
+    pipe?.close();
     try { process.kill(pid, 'SIGTERM'); } catch {}
     for (let i = 0; i < 100 && (() => { try { process.kill(pid, 0); return true; } catch { return false; } })(); i++) await new Promise(r => setTimeout(r, 100));
     try { process.kill(pid, 'SIGKILL'); } catch {}

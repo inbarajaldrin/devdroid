@@ -5,7 +5,7 @@ import { machineId } from '../lib/core.mjs';
 import { main } from '../scripts/sign-in.mjs';
 import { config } from './support.mjs';
 const login=()=>({machine:{id:machineId(),exclusive:true,ssh:null},bridge:{profileDir:'/tmp/profile-x',port:19399},primary:'tube',sites:{tube:{signInUrl:'https://www.example.test/signin',identity:{kind:'generic',url:'https://www.example.test/',expected:{}}}}});
-const fakes=(answer,signedIn=true)=>{const calls=[];let running=true;return {calls,deps:{readCookies:()=>[],recordCookies:async()=>{},sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>running?42:null,stop:async()=>{calls.push('stop');running=false;},
+const fakes=(answer,signedIn=true)=>{const calls=[];let running=true;return {calls,deps:{preflight:async()=>{},readCookies:()=>[],recordCookies:async()=>{},sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>running?42:null,stop:async()=>{calls.push('stop');running=false;},
   launch:(bin,args)=>{calls.push(['launch',bin,args]);return 999999;},raise:async()=>{},ask:async()=>{calls.push('ask');return answer;},
   check:async()=>{calls.push('check');return {status:signedIn?'signed-in':'signed-out'};},enroll:async()=>{calls.push('enroll');return {expected:{marker:'Avery Example'}};}}};};
 
@@ -20,6 +20,8 @@ test('the first sign-in hand-off opens plain Chrome by default without starting 
   const result=await main(['--accounts',file,'open','work'],{plain:f.deps,withBridge:()=>assert.fail('plain sign-in must not hold a controlled bridge')});
   assert.equal(result.status,'completed');
   assert.deepEqual(f.calls.find(c=>Array.isArray(c))[2],plainArgs(a.bridge.profileDir,a.sites.portal.signInUrl));
+  const blocked=fakes('done');blocked.deps.preflight=async()=>{throw Object.assign(Error('No screen'),{code:'APPROVAL_WINDOW_UNAVAILABLE'});};
+  await assert.rejects(main(['--accounts',file,'open','work'],{plain:blocked.deps}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});assert.deepEqual(blocked.calls,[]);
 });
 test('open --plain closes the login browser, waits for Done, then checks and records the sign-in',async()=>{
   const {calls,deps}=fakes('done');

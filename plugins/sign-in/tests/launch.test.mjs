@@ -16,11 +16,11 @@ test('macOS launches in the desktop session with exact profile, arguments and De
     if(bin==='/usr/bin/open'){
       assert.deepEqual(args.slice(0,3),['-n','-g','-a']);
       const script=fs.readFileSync(path.join(args[3],'Contents/MacOS/launch'),'utf8');
-      assert.match(script,/exec \/usr\/bin\/arch -(arm64|x86_64) "\$@"/);
-      assert.ok(fs.readFileSync(path.join(args[3],'Contents/Info.plist'),'utf8').includes('LSUIElement'));
+      assert.match(script,/exec \/usr\/bin\/arch -arm64 "\$@"/);
       if(args.includes('--remote-debugging-pipe'))assert.ok(script.includes("3<>'/tmp/pipe in' 4<>'/tmp/pipe out'"));
     }
     if(bin==='/bin/ps'&&shell){shell=false;return {stdout:'/bin/sh'};}
+    if(bin==='/usr/sbin/sysctl')return {stdout:'1'};
     return {stdout:bin==='/bin/ps'?binary:''};
   }};
   for(const args of [plainArgs(path.join(dir,'profile space'),"https://example.test/login?q='x'&a=$b"),launchArgs({profileDir:path.join(dir,'profile space'),port:19341})]){

@@ -9,7 +9,8 @@ import { load } from '../lib/accounts.mjs';
 import { atomicJSON, quote } from '../lib/core.mjs';
 
 test('remove requires the on-screen confirmation, closes the login, and deletes only its profile, record, tools and generated skill',async t=>{
-  const {dir,file,a}=config(t),other=account(dir,'other'),data=load(file);data.accounts.other=other;atomicJSON(file,data);
+  const {dir,file,a}=config(t),other=account(dir,'other'),data=load(file);data.accounts.other=other;
+  data.rulings['project.work']={value:'owned-project',at:new Date().toISOString()};atomicJSON(file,data);
   const root=path.join(dir,'browser'),home=path.join(dir,'home'),tools=path.join(root,'tools/work'),skill=path.join(home,'.codex/skills/portal');
   for(const folder of [a.bridge.profileDir,other.bridge.profileDir,tools,skill]){fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'keep'),'private');}
   fs.writeFileSync(path.join(skill,'SKILL.md'),`Use sign-in login \`work\`\nnode runtime --accounts ${quote(file)}`);
@@ -21,6 +22,7 @@ test('remove requires the on-screen confirmation, closes the login, and deletes 
   }
   answer='allow';assert.equal((await main(['--accounts',file,'remove','work'],deps)).removed,true);
   assert.equal(stopped,1);assert.equal(load(file).accounts.work,undefined);assert.deepEqual(load(file).accounts.other,other);
+  assert.deepEqual(load(file).rulings['project.work'],data.rulings['project.work']);
   for(const folder of [a.bridge.profileDir,tools,skill])assert.equal(fs.existsSync(folder),false);
   assert.equal(fs.readFileSync(path.join(other.bridge.profileDir,'keep'),'utf8'),'private');
 });
