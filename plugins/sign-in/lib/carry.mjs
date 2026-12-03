@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
+import { launchChrome } from '../browser/launch.mjs';
 import { HOME, insist, Refusal, privateDir, atomicJSON, read, local, machineId, quote, slug, locked, safeMessage, json } from './core.mjs';
 import { load, validate, accountAt } from './accounts.mjs';
 import { browserCDP } from '../browser/opencli-bridge.mjs';
@@ -65,15 +66,16 @@ export function carryArgs(profileDir, port) {
     '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-networking', '--disable-component-update',
     '--disable-extensions', '--host-resolver-rules=MAP * ~NOTFOUND', 'about:blank'];
 }
-export async function withBrowser(bin, profileDir, work, { launch = spawn, cdp = browserCDP } = {}) {
+export async function withBrowser(bin, profileDir, work, { launch = launchChrome, cdp = browserCDP } = {}) {
   privateDir(profileDir);
-  const port = await freePort(), child = launch(bin, carryArgs(profileDir, port), { stdio: 'ignore' });
-  let exited = false; const gone = new Promise(resolve => child.once('exit', () => { exited = true; resolve(); }));
-  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', () => reject(new Refusal('CARRY_BROWSER', `${path.basename(bin)} could not start`))); });
+  const port = await freePort(), { pid } = await launch(bin, carryArgs(profileDir, port), {
+    pid: async () => (await import('../browser/ext-bridge.mjs')).profilePid(profileDir, undefined, port),
+  });
+  const exited = () => { try { process.kill(pid, 0); return false; } catch { return true; } };
   try {
     const end = Date.now() + 30000;
     while (true) {
-      insist(!exited, 'CARRY_BROWSER', `${path.basename(bin)} exited before it was ready`);
+      insist(!exited(), 'CARRY_BROWSER', `${path.basename(bin)} exited before it was ready`);
       try { const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) }); if (r.ok) break; } catch { /* not yet */ }
       insist(Date.now() < end, 'CARRY_BROWSER', `${path.basename(bin)} did not become ready`);
       await new Promise(r => setTimeout(r, 200));
@@ -81,9 +83,11 @@ export async function withBrowser(bin, profileDir, work, { launch = spawn, cdp =
     return await work(port);
   } finally {
     // A clean close writes cookies and page storage to disk before the process ends.
-    if (!exited) { try { await cdp(port, send => send('Browser.close')); } catch { /* already closing */ } }
-    await Promise.race([gone, new Promise(r => setTimeout(r, 20000))]);
-    if (!exited) { child.kill('SIGKILL'); await gone; }
+    if (!exited()) { try { await cdp(port, send => send('Browser.close')); } catch { /* already closing */ } }
+    for (const end = Date.now() + 20000; !exited() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
+    if (!exited()) process.kill(pid, 'SIGKILL');
+    for (const end = Date.now() + 5000; !exited() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
+    insist(exited(), 'CARRY_BROWSER_RUNNING', 'The carry browser has not stopped; its profile was preserved');
   }
 }
 

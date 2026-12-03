@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare,redactSecrets } from './core.mjs';
+import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, machineId, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare,redactSecrets } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { arm, report, runScript } from '../browser/guard.mjs';
 import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
@@ -264,7 +264,7 @@ export async function expireTunnel(stateFile,{start,delay=ms=>new Promise(r=>set
   }finally{await forward.stop();try{atomicJSON(stateFile,{...read(stateFile),status:'expired'});}catch{}}
 }
 async function freePort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});}
-export async function open(file,name,a,site,{device='laptop',approve,ttl='900','inspect-only':inspectOnly=false,notify}={}) {
+export async function open(file,name,a,site,{device='laptop',approve,ttl='900','inspect-only':inspectOnly=false,notify,controlled=false,'agent-machine':agentMachine}={},dependencies={}) {
   drivable(a);const [key,s]=siteAt(a,site);
   const request=notificationRequest(process.env,notify);
   if(device==='phone'){
@@ -272,6 +272,12 @@ export async function open(file,name,a,site,{device='laptop',approve,ttl='900','
     return {account:name,site:key,status:'waiting-for-user',method:'approve-on-phone',note:'Approve the site prompt already on your phone; never give an agent its code. Then use finish.'};
   }
   insist(device==='laptop','DEVICE_UNKNOWN','Choose laptop or phone');
+  if(!controlled&&!inspectOnly){
+    if(!local(a.machine))return remote(a,['open',name,'--site',key,'--agent-machine',agentMachine||machineId(),...(notify?['--notify',notify]:[])],{timeout:25*60*1000});
+    const placement=await (await import('./login-placement.mjs')).loginPlacement(file,agentMachine,dependencies.placement);
+    const result=await (await import('./plain.mjs')).openPlain(file,name,a,key,dependencies.plain);
+    return {...result,placement};
+  }
   await bridge(file,name,a);
   if(local(a.machine)&&inspectOnly){const inspect='chrome://inspect/#devices';await run(process.env.CHROME_OPEN_BIN||(process.platform==='darwin'?'open':'google-chrome'),process.platform==='darwin'?['-a','Google Chrome',inspect]:[inspect]);return {account:name,inspect,target:`localhost:${a.bridge.port}`,newSignInTab:false};}
   if(local(a.machine)){const result=await window(file,name,a,key,{request}),stateFile=signInFile(file,name,a,key);await stateLocked(stateFile,async()=>{const current=read(stateFile);if(current.generation===result.generation&&current.status==='waiting-for-user')await launch(file,name,'show',result.session);});return result;}

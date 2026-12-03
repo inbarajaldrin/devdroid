@@ -1,5 +1,5 @@
 import './environment.mjs';
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {EventEmitter} from 'node:events';
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 import {firstOpenDecision,legacyBrowsers,cftBinary,cookieParam,CODEC,readState,writeState,carryFromTesting,firstOpen,carryHere,carryTo,receive,readPayload,sendOverSSH,destination,readMarker,loginOrigins,carryArgs,MARKER} from '../lib/carry.mjs';
 import {up} from '../browser/ext-bridge.mjs';
 import {machineId,writeNew,read,ROOT} from '../lib/core.mjs';
@@ -117,9 +117,9 @@ test('Google Chrome runs the one-time carry before it first starts a profile and
   const dir=temp(t),ext=fs.realpathSync(dir),profile=path.join(dir,'profile');fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:'1.0.26'}));const order=[];
   const cdp=async(port,work)=>work(async method=>{if(method==='Extensions.getExtensions')return {extensions:[{id:'official',path:ext,enabled:true,version:'1.0.26'}]};
     if(method==='Target.getTargets')return {targetInfos:[{type:'service_worker',targetId:'w',url:'chrome-extension://official/dist/background.js'}]};if(method==='Target.attachToTarget')return {sessionId:'sw'};if(method==='Runtime.evaluate')return {result:{value:{opencli_context_id_v1:'ctx'}}};return {};});
-  const spawn=()=>{order.push('spawn');const c=new EventEmitter();c.pid=99;c.unref=()=>{};queueMicrotask(()=>c.emit('spawn'));return c;};
+  const launch=async()=>{order.push('spawn');return {pid:99};};
   const r=await up('work',{profileDir:profile,port:19341,contextIds:['ctx']},{root:dir,pid:async()=>null,compatible:async()=>{},portFree:async()=>{},recover:async()=>{},layer:{extension:ext,binary:()=>'/chrome'},
-    carry:async()=>{order.push('carry');return {status:'carried'};},pipe:()=>({stdio:[],send:async()=>{},close(){}}),spawn,ownership:async()=>'start',probe:async()=>'Chrome/158',ready:f=>f(),cdp,
+    carry:async()=>{order.push('carry');return {status:'carried'};},pipe:()=>({stdio:[],send:async()=>{},close(){}}),launch,ownership:async()=>'start',probe:async()=>'Chrome/158',ready:f=>f(),cdp,
     execute:async()=>({stdout:JSON.stringify({profiles:[{alias:'work',contextId:'ctx',connected:true,extensionVersion:'1.0.26'}]})})});
   assert.deepEqual(order,['carry','spawn']);assert.deepEqual(r.carried,{status:'carried'});
 });

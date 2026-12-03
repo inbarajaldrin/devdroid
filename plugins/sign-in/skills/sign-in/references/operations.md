@@ -88,16 +88,34 @@ node <plugin>/scripts/sign-in.mjs open example-work
 Complete any identity-provider steps inside the site's own profile. Never copy
 another login's cookies or sessions. The person enters every password and code.
 
-Open creates a separate human sign-in tab in a window of its own and brings that
-window forward. Agents work in another window of the same browser, so their new
-tabs never switch the person's tab away and they can keep working while the
-person signs in. Google consent and Console hand-offs get their own window the
-same way. Its keeper reads the page every three
-seconds without navigating while the person types. Two matching observations
-record the exposed identity and complete the hand-off. No identity confirmation
-is asked in chat or a terminal. `finish LOGIN` can check and complete a waiting
-hand-off; `cancel-sign-in LOGIN` cancels it. Neither closes the human tab directly.
-Reopening a live hand-off reuses it and retains its original opener.
+`open LOGIN` opens plain Chrome on the login's profile, with extensions, debugging
+and control disabled, for every site's sign-in, including Continue with Google.
+The controlled browser closes first and saved sign-ins are protected by a snapshot.
+The first sign-in shows Done; once its sign-in cookies are learned, later hand-offs
+finish automatically. Chrome closes cleanly, then the normal controlled browser
+starts to check and record the sign-in. `--plain` remains an alias for this default.
+On macOS login Chrome launches go through LaunchServices in the person's desktop
+session, preserving the exact profile and the controlled browser's DevTools pipes;
+if that account is not signed in at the Mac's screen, the launch refuses.
+
+Use `open LOGIN --controlled` only to watch a sign-in in the controlled browser.
+That hand-off has a separate human tab; its keeper reads without navigating and
+two matching observations record the identity. `finish LOGIN` and
+`cancel-sign-in LOGIN` manage this controlled hand-off.
+
+`remove LOGIN` asks for confirmation in the holder's existing on-screen approval
+window, then closes that login's browser and permanently deletes its record,
+Chrome profile, saved login tools and generated skills for that account source;
+a refusal or unanswered window deletes nothing, and other logins stay in place.
+Finish any active login work before removing it.
+
+For a sign-in screen on another machine, pass `open --agent-machine ID` with the
+agent's stable `machine` ID over SSH (delegation passes it automatically): the
+window asks once per machine pair and recommends the agent's machine unless often
+off (sign in on the screen, then `carry` when `placement.carryRequired` is true),
+or keeps it on the screen machine over SSH, saves and reuses the answer, and lets
+the person change `ruling PLACEMENT_KEY --value agent|screen` using the returned
+`placement.ruling`; the same machine asks nothing.
 
 A login's browser windows open in a normal place behind the person's work and
 stay wherever the person moves them; sign-in never moves them off-screen. The
@@ -124,14 +142,14 @@ cannot record identity for a replacement hand-off.
 
 # Notify the calling agent
 
-Open records `CLAUDE_CODE_SESSION_ID` and `CODEX_THREAD_ID` when present. The Codex
+`open --controlled` records `CLAUDE_CODE_SESSION_ID` and `CODEX_THREAD_ID` when present. The Codex
 thread is the default recipient when both are set. `--notify NAME_OR_ID` overrides
 the recipient while retaining the opener record. It uses the caller's agent type,
 or Claude when there is no caller. Prefix `claude:` or `codex:` to choose a different
 type explicitly:
 
 ```sh
-node <plugin>/scripts/sign-in.mjs open example --notify claude:example-agent
+node <plugin>/scripts/sign-in.mjs open example --controlled --notify claude:example-agent
 ```
 
 Completion, failure and cancellation each end the hand-off with one notification
@@ -358,7 +376,7 @@ CLI path. Delegation verifies that machine ID before dispatch and does not deleg
 again. Use the same drive command from the controller; the holder checks identity
 and runs OpenCLI locally. Its browser context is not usable on the controller.
 
-Remote open forwards only the browser's loopback control port through an expiring
+Plain open delegates to the holder's screen; remote `open --controlled` forwards only the browser's loopback control port through an expiring
 SSH tunnel and opens the person's browser inspect view. Add the returned localhost
 target there and inspect the sign-in tab, including provider popups. Tunnels default
 to 900 seconds; `open --ttl SECONDS` accepts 60–3600. The returned cleanup command

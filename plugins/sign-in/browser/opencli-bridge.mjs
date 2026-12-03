@@ -17,11 +17,11 @@ export function devtoolsPipe({ dir = os.tmpdir() } = {}) {
     const into = path.join(tmp, 'in'), out = path.join(tmp, 'out');
     execFileSync('mkfifo', ['-m', '600', into, out]);
     handles.push(fs.openSync(into, 'r+'), fs.openSync(out, 'r+'), fs.openSync(out, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK));
-  } catch (e) { for (const fd of handles) fs.closeSync(fd); throw e; }
-  finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  } catch (e) { for (const fd of handles) fs.closeSync(fd); fs.rmSync(tmp, { recursive: true, force: true }); throw e; }
   const [chromeIn, chromeOut, reader] = handles;
   let id = 0, pending = '', closed = false;
   return {
+    paths: [path.join(tmp, 'in'), path.join(tmp, 'out')],
     stdio: [chromeIn, chromeOut],
     async send(method, params = {}, { timeout = 30000, exited = () => false } = {}) {
       const requestId = ++id;
@@ -44,7 +44,7 @@ export function devtoolsPipe({ dir = os.tmpdir() } = {}) {
         await new Promise(r => setTimeout(r, 50));
       }
     },
-    close() { if (closed) return; closed = true; for (const fd of handles) fs.closeSync(fd); },
+    close() { if (closed) return; closed = true; for (const fd of handles) fs.closeSync(fd); fs.rmSync(tmp, { recursive: true, force: true }); },
   };
 }
 // Chrome updates itself, so a changed extension rule shows up here first; the message says so.
