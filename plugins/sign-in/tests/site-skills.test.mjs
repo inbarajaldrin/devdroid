@@ -61,6 +61,8 @@ test('yes writes a valid thin skill and references into a temporary home through
   const frontmatter=/^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(skill);
   assert.equal(JSON.parse(frontmatter[1]),'portal');assert.ok(JSON.parse(frontmatter[2]).includes('portal.example.invalid'));
   assert.match(skill,/run work --site portal -- SITE COMMAND/);assert.match(skill,/download work --site portal --adapter SITE/);
+  assert.match(skill,/Their current\s+request is that decision/);assert.match(skill,/action differs from it/);
+  assert.match(skill,/standing grant, earlier approval/);assert.doesNotMatch(skill,/Before anything final[^\n]*ask the person first/);
   assert.match(reference,/run work --site portal -- portal search <query> \[--limit VALUE\]/);
   assert.ok(reference.includes(f.file));assert.doesNotMatch(skill+reference,/\{\{|page\.evaluate|document\.|Avery Example|synthetic result/);
   assert.equal(fs.statSync(path.join(dir,'SKILL.md')).mode&0o777,0o600);

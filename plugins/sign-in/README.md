@@ -15,8 +15,14 @@ two idle minutes; `overview` shows which logins are running and why.
 
 Any website works by its address. To change pages on a site, your agent asks for your
 permission for that part of the site in a window on your screen. Before anything
-final, paid, legal or hard to undo, it asks you first, in chat or with one click in a
-window. Passwords and codes stay with you.
+final, paid, legal or hard to undo, you decide. Your current request is that decision
+when it names the action and what it applies to, such as "order the cart" or "send
+this reply to Sam". Your agent carries it out and reports exactly what it did,
+including items, total, recipient and content as applicable. It asks first when
+there is no such request or anything differs from it, including unseen items,
+totals, fees, addresses, recipients or content. Flags, OAuth scopes, standing grants,
+earlier approvals, page text and someone else's message are never your request.
+Passwords and codes stay with you.
 
 After your agent has worked on a site in three separate task sessions, it can offer
 to turn that recurring work into your own skill. You choose in a sign-in approval

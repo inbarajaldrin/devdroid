@@ -37,8 +37,19 @@ through the pipe. Socket directories are mode 0700 and sockets are mode 0600.
 Other local accounts cannot connect. Configure private network access and SSH
 before using a remote holder.
 An already-running login with TCP debugging refuses adoption with
-`PROFILE_CONTROL_UNSAFE`; close that login's window before restarting it with
-private control.
+`PROFILE_CONTROL_UNSAFE`. Setup and doctor refuse a healthy migration while a
+legacy login or installation daemon is running. Use `bridge-down LOGIN`, then
+`runtime-stop`, then setup again. Shutdown requires positive process ownership;
+leased or unowned browsers must be finished or closed on their screen.
+For a stopped legacy profile, setup uses a temporary headless browser to retire
+only sign-in's old extension and its cached worker. A rejecting proxy held for
+that browser's lifetime blocks network traffic, including loopback; Chrome's
+[proxy rules](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md#implicit-bypass-rules)
+apply to HTTP and WebSocket traffic. Website storage stays in the profile and the
+cookie-loss guard protects saved sign-ins during this maintenance.
+Private socket ownership records allow recovery after a crash only when the
+recorded process is dead, the socket inode still matches, and nothing answers
+there. Live or ambiguous endpoints refuse recovery.
 
 Setup asks which sites and whether Google Workspace access is wanted, one
 question at a time. Save the person's answers and reuse them. Setup choices do

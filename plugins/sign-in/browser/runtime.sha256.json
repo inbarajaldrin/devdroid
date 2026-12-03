@@ -2,7 +2,7 @@
   ".claude-plugin/plugin.json": "78d58fc1cdc9a0b99c4c60410e7eb328b592367f000b555655b4e8cbaebd0fbd",
   "LICENSE": "0210b8b66cf00358242cb921ba2be3a46dfe0190159b1b952388a3880ce1ff54",
   "NOTICE": "8ca32a9d5cb11994b4a8269f83de444e7d2d326aa201d9521646e573c5378ea6",
-  "README.md": "1a7339ffb719dc0538ed63ec464a36139675be03be4be9d45da696968c556428",
+  "README.md": "17df0fd4177554a3ff8a635989766f96cb4ed3c32f79e6948884cedc856d9307",
   "accounts.example.json": "324a4d757c71daad0b58262a0290ea25e30e55cf5d799a68726fb187fa52464d",
   "adapters/manifest.json": "4cbf8a7d65528e5b99b8abdddb42c250136654968b3987d55e1c365e7d2e1d4d",
   "browser/adapter-runner.mjs": "1b7594f66752c264d10ab931cb4f860c4450a79bb7612ba781931e67a871de6e",
@@ -74,8 +74,8 @@
   "scripts/test.mjs": "92724263b8a9cbf37849a728961c2ace3b535aa1fa3f3339587334bc39c74bfe",
   "skills/sign-in/SKILL.md": "427810a1e146b1026811a9d46e84a2b7ae052e1b04c4d95a02e0b3a00bac43e8",
   "skills/sign-in/references/google.md": "92d2f90749febeb4b5b19300ada98a486faf5dd564089efba9afb2d0db135c0c",
-  "skills/sign-in/references/operations.md": "ec02b2304c5b530e633bb00ac645c6a4ba3b0ca7207852f09a6587304bfb81f5",
+  "skills/sign-in/references/operations.md": "f0e3c898478d8ff9a7048b45563f5e162f121844632687fc8526880dfb78537d",
   "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e",
-  "skills/sign-in/references/site-skill-template.md": "cead62c5fd7512da8ffbb18ea93c5f823bd48ea74fa85ea44cb65772d3383009",
+  "skills/sign-in/references/site-skill-template.md": "e4cfaebd847e0b4bc8a723c5b378d40c9b882449a60858da622f60d1a1153574",
   "skills/sign-in/references/site-skills.md": "fe85744052035e7b6f00494dae11fbcb2680038313f583aad59ddbb20fd11ab5"
 }
