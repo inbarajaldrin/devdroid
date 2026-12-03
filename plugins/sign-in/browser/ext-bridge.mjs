@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { launchChrome } from './launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { HOME, insist, Refusal, run, json, privateDir, locked, opencli, read, local, hostKey, processStart, atomicJSON } from '../lib/core.mjs';
 import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
@@ -157,7 +157,7 @@ export async function verifyBridge(b, dependencies = {}) {
   return { name: b.name, port: b.port, pid, contextId, verified: true };
 }
 export async function up(name, b, dependencies = {}) {
-  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, spawn, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock, desktop: currentDesktop,
+  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, launch: launchChrome, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock, desktop: currentDesktop,
     ownership:async(profile,pid,port)=>await profilePid(profile,run,port)===pid?processStart(pid):null,
     probe: async port => {
       const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) });
@@ -184,11 +184,9 @@ export async function up(name, b, dependencies = {}) {
     const output = fs.openSync(logFile, 'a', 0o600);
     try {
       pipe = d.pipe();
-      const child = d.spawn(chrome, launchArgs(b, { ownClass: ['kde-plasma', 'gnome'].includes(await d.desktop()) }), { detached: true, stdio: ['ignore', output, output, ...pipe.stdio] });
-      // An executable failure is observed before readiness polling starts.
-      await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
-      child.once('exit', () => { exited = true; });
-      child.unref(); pid = child.pid; startedAt = Date.now();
+      const launched = await d.launch(chrome, launchArgs(b, { ownClass: ['kde-plasma', 'gnome'].includes(await d.desktop()) }), { pipe, logFile, pid: () => d.pid(b.profileDir, d.execute, b.port), stdio: ['ignore', output, output, ...pipe.stdio] });
+      launched.child?.once('exit', () => { exited = true; });
+      pid = launched.pid; startedAt = Date.now();
       const start=await d.ownership(b.profileDir,pid,b.port);
       insist(start,'BRIDGE_OWNERSHIP_UNKNOWN','Launched process could not be positively identified; inspect it before retrying');
       privateDir(path.join(d.root,'owned'));atomicJSON(path.join(d.root,'owned',name+'.json'),{pid,start,profile:b.profileDir,port:b.port});
@@ -217,7 +215,7 @@ export async function up(name, b, dependencies = {}) {
   if (typeof browser !== 'string') browser = undefined;
   const extension = fs.realpathSync(d.layer.extension);
   if (pipe) {
-    try { await pipe.send('Extensions.loadUnpacked', { path: extension }, { exited: () => exited }); }
+    try { await pipe.send('Extensions.loadUnpacked', { path: extension }, { exited: () => { if (exited) return true; try { process.kill(pid, 0); return false; } catch { return true; } } }); }
     catch (e) { throw extensionRefusal(browser, e.message); }
     finally { pipe.close(); }
   }
