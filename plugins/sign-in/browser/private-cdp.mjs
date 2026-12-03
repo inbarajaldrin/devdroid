@@ -36,9 +36,14 @@ export function socketPath(key, root=HOME) {
 export async function startCDP(key, pipe, pid, {extension=''}={}) {
   const endpoint=socketPath(key),start=processStart(pid);
   insist(start,'BRIDGE_OWNERSHIP_UNKNOWN','Cannot identify the browser for its private control socket');
-  const child=spawn(process.execPath,[fileURLToPath(import.meta.url),'serve',endpoint,String(pid),start,pipe.paths[1],extension],{
-    detached:true,stdio:['ignore','ignore','inherit',...pipe.stdio,'ipc'],
-  });
+  // A detached controller must not hold the invoking command's captured stderr open.
+  const log=fs.openSync(endpoint+'.log','a',0o600);
+  let child;
+  try {
+    child=spawn(process.execPath,[fileURLToPath(import.meta.url),'serve',endpoint,String(pid),start,pipe.paths[1],extension],{
+      detached:true,stdio:['ignore','ignore',log,...pipe.stdio,'ipc'],
+    });
+  } finally { fs.closeSync(log); }
   await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>{child.kill();reject(new Error('Private browser control did not start'));},10000);
     child.once('error',e=>{clearTimeout(timer);reject(e);});
