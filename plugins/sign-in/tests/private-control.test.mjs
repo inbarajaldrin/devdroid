@@ -80,7 +80,7 @@ test('unsafe control directories and old TCP browsers refuse, and the action ser
   fs.chmodSync(directory,0o755);assert.throws(()=>socketPath('fixture',root),{code:'CONTROL_PERMISSIONS'});fs.chmodSync(directory,0o700);
   await assert.rejects(profilePid('/fixture',async()=>({stdout:'123 Chrome --user-data-dir=/fixture --remote-debugging-port=19340'}),19340),{code:'PROFILE_CONTROL_UNSAFE'});
   const server=serve('/unused',endpoint);t.after(()=>new Promise(resolve=>server.close(resolve)));
-  await new Promise(resolve=>server.once('listening',resolve));assert.equal(fs.statSync(endpoint).mode&0o777,0o600);
+  await new Promise(resolve=>server.once('private-ready',resolve));assert.equal(fs.statSync(endpoint).mode&0o777,0o600);
 });
 
 test('a real carry browser reads its profile through a private pipe and closes cleanly', {timeout:30000},async t=>{

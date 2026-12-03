@@ -8,7 +8,8 @@ import { load,validate } from './accounts.mjs';
 import {installAdapters} from './adapters.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 import { daemonStatus } from './daemon.mjs';
-import {patchOpenCLI,patchExtensionTransport} from '../browser/private-opencli.mjs';
+import {patchOpenCLI,patchExtensionTransport,TRANSPORT_MARK} from '../browser/private-opencli.mjs';
+import {assertPrivateMigration,installationDaemons,stopInstallationDaemon,retireLegacyExtensions,daemonFile} from './legacy-control.mjs';
 import { patchExtension, readsPatched } from '../browser/extension-reads.mjs';
 import { focusRule, focusRuleQuestion, focusGuard, focusGuardQuestion, kdePlasma, gnome } from '../browser/desktop.mjs';
 // On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus, and on GNOME the
@@ -100,8 +101,9 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const receiptFile = path.join(d.root, 'install.json');
   if (fs.existsSync(receiptFile)) {
     insist(!imported, 'ALREADY_INSTALLED', 'Use create for a new account on an installed browser layer');
+    await assertPrivateMigration(accountsFile,d.root,d.execute);
     const moved = await movePins(d, receiptFile, accountsFile);
-    const upgraded = await upgradeRuntime(d, receiptFile);
+    const upgraded = await upgradeRuntime(d, receiptFile, accountsFile);
     const report = await doctor(accountsFile, { ...d, connectivity: false });
     const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
     return { ...report, adapters:installAdapters({user:d.adapterDir}), ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
@@ -200,7 +202,7 @@ export async function controlRuntime(action,accountsFile,dependencies={}) {
   insist(action==='runtime-stop','USAGE','Use runtime-start or runtime-stop');
   await d.closeLogins(accountsFile,d.root);
   const current=await d.status();
-  if(!current)return {stopped:true};
+  if(!current){for(const daemon of await installationDaemons(d.root,d.execute))await stopInstallationDaemon(d.root,daemon,d.execute);return {stopped:true};}
   insist(Number.isSafeInteger(current.pid)&&current.pid>1,'DAEMON_NOT_OWNED','Daemon has no verifiable process id; no process was stopped');
   const command=(await d.execute('ps',['-ww','-o','command=','-p',String(current.pid)])).stdout.trim();
   insist(command.includes(ownDaemon(d.root)),'DAEMON_NOT_OWNED','Another OpenCLI owns the daemon. Stop its work and daemon before updating sign-in.');
@@ -243,12 +245,13 @@ async function movePins(d, receiptFile, accountsFile) {
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }
-async function upgradeRuntime(d, receiptFile) {
+async function upgradeRuntime(d, receiptFile, accountsFile) {
   const recorded = read(receiptFile), receipt = currentReceipt(recorded);
   insist(receipt.version === 1 && JSON.stringify(receipt.pins) === JSON.stringify(pins), 'INSTALL_PIN_MISMATCH', 'Installation pins differ; no upgrade was attempted');
   if (receipt !== recorded) atomicJSON(receiptFile, receipt);
   const cliDir=path.join(d.root,'opencli'),extDir=path.join(d.root,'opencli-extension',pins.extension.version);
   verifyFiles(cliDir,receipt.files.opencli);verifyFiles(extDir,receipt.files['opencli-extension/'+pins.extension.version]);
+  if(fs.existsSync(daemonFile(d.root))&&!fs.readFileSync(daemonFile(d.root),'utf8').startsWith(TRANSPORT_MARK))await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch});
   (d.privateTransport||((cli,ext)=>{patchOpenCLI(cli,d.root);patchExtensionTransport(ext); }))(cliDir,extDir);
   receipt.files.opencli=fileHashes(cliDir);receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(extDir);
   atomicJSON(receiptFile,receipt);
@@ -307,6 +310,7 @@ export async function doctor(accountsFile, dependencies = {}) {
     for (const name of ['opencli-version', 'extension-version', 'chrome-version', ...(d.connectivity ? ['daemon-status'] : [])]) checks.push({ name, ok: false, skipped: true, reason: 'integrity-not-proven' });
     throw new Refusal('DOCTOR_FAILED', 'Installed integrity is not proven; no binary was executed', { healthy: false, checks, repaired: false });
   }
+  await examine('private-control-migration',()=>assertPrivateMigration(accountsFile,d.root,d.execute));
   const cli = path.join(d.root, 'opencli/node_modules/.bin/opencli');
   await examine('opencli-version', async () => {
     const version = (await d.execute(cli, ['--version'])).stdout.trim();

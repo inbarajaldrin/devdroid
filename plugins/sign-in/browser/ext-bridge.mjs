@@ -13,7 +13,7 @@ import { binary, pins } from './settings.mjs';
 import { desktop as currentDesktop, raiseWindow, presentWindow, macRaise, WINDOW_CLASS } from './desktop.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 import * as guard from '../lib/cookie-guard.mjs';
-import {startCDP,socketPath} from './private-cdp.mjs';
+import {startCDP,socketPath,recoverPrivateSocket,listenPrivate} from './private-cdp.mjs';
 
 // Login browsers adopt by exact profile; only positively owned processes may stop.
 // On a Linux desktop Chrome waits, without a window of its own, while the keyring's password prompt is open.
@@ -153,6 +153,7 @@ export async function up(name, b, dependencies = {}) {
     const reserved=aliases.find(p=>p.alias===name);
     insist(!reserved||(b.contextIds||[]).includes(reserved.contextId),'ALIAS_COLLISION','Alias is already reserved; migrate it before launch');
     const endpoint=socketPath(b.port);
+    if(fs.existsSync(endpoint))await recoverPrivateSocket(endpoint).catch(e=>{if(e.code!=='CONTROL_ACTIVE')throw e;});
     const available=!fs.existsSync(endpoint)||await d.ready(()=>!fs.existsSync(endpoint),2000).catch(()=>false);
     insist(available,'BRIDGE_CONTROL_OCCUPIED','This login control socket is still occupied; no browser was launched. Inspect the existing private bridge before retrying');
     await d.recover(b.profileDir);
@@ -239,13 +240,22 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false,sessio
   if(cmd==='bridge-down'){
     const close=async()=>{
     insist(!bridgeWork(a).reasons.length,'BRIDGE_LEASED','Another operation or human handoff holds this bridge');
-    const pid=await profilePid(a.bridge.profileDir,run,a.bridge.port);if(!pid)return {name,closed:false,alreadyStopped:true};
+    const pid=await profilePid(a.bridge.profileDir);if(!pid)return {name,closed:false,alreadyStopped:true};
     const receipt=path.join(HOME,'owned',name+'.json');insist(fs.existsSync(receipt),'EXTERNAL_BRIDGE','Only a positively registered login browser may stop');
     const owned=read(receipt);
     insist(pid===owned.pid&&owned.start&&processStart(pid)===owned.start&&owned.profile===a.bridge.profileDir&&owned.port===a.bridge.port,'EXTERNAL_BRIDGE','The login process is not positively owned; no browser was stopped');
+    const privateControl=await profilePid(a.bridge.profileDir,run,a.bridge.port).then(()=>true,e=>{if(e.code==='PROFILE_CONTROL_UNSAFE')return false;throw e;});
     // The login's sites keep a sign-in that lives only for the browser session, then Chrome closes properly (writing its cookies).
-    let sessionsKept=0;try{const {keepSessions}=await import('../lib/cookies.mjs'),{loginOrigins}=await import('../lib/carry.mjs');sessionsKept=await keepSessions(a.bridge.port,loginOrigins(a),browserCDP);}catch{ /* closing matters more than keeping */ }
-    await browserCDP(a.bridge.port,send=>send('Browser.close'));return {name,closed:true,...(sessionsKept?{sessionsKept}:{})};
+    let sessionsKept=0;try{if(privateControl){const {keepSessions}=await import('../lib/cookies.mjs'),{loginOrigins}=await import('../lib/carry.mjs');sessionsKept=await keepSessions(a.bridge.port,loginOrigins(a),browserCDP);}}catch{ /* closing matters more than keeping */ }
+    // Shutdown remains available when an owned legacy TCP browser or a dead controller
+    // cannot answer through the private pipe. Never reconnect to unauthenticated TCP.
+    try {if(!privateControl)throw new Error('Legacy shutdown');await browserCDP(a.bridge.port,send=>send('Browser.close'));}
+    catch {
+      insist(processStart(pid)===owned.start&&await profilePid(a.bridge.profileDir)===pid,'EXTERNAL_BRIDGE','Browser ownership changed; nothing was stopped');
+      process.kill(pid,'SIGTERM');
+    }
+    await until(async()=>!await profilePid(a.bridge.profileDir),15000);
+    return {name,closed:true,...(sessionsKept?{sessionsKept}:{})};
     };return leaseLocked?close():locked(lifecycleFile(a),close);
   }
   throw new Error('Use bridge-up ACCOUNT, verify ACCOUNT, show ACCOUNT, wake ACCOUNT, list, state or serve');
@@ -275,7 +285,7 @@ export function control(socket, accountsFile, execute = command) {
 }
 export function serve(accountsFile, endpoint = socketPath('control')) {
   const server = net.createServer(socket => control(socket, accountsFile));
-  server.listen(endpoint,()=>fs.chmodSync(endpoint,0o600));
+  listenPrivate(server,endpoint).then(()=>server.emit('private-ready')).catch(e=>server.emit('error',e));
   return server;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
