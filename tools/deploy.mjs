@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { waitForCatchup } from './text-catchup.mjs';
 import { verifyMacAlertCopies } from '../scripts/vendor-mac-alert.mjs';
-import { releaseSnapshot, remotePlugins, verifyRemoteAsk } from './deploy-release.mjs';
+import { releaseSnapshot, remotePlugins, localPlugins, verifyRemoteAsk } from './deploy-release.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
@@ -34,9 +34,9 @@ try {
   process.exit(1);
 }
 
-if(host)try {
+if(host||only.has('plugins'))try {
   release=releaseSnapshot(ROOT,run);source=release.source;
-  console.log(`Deploying ${release.commit} to ${host}`);
+  console.log(`Deploying ${release.commit} to ${host||'this machine'}`);
 } catch(e) { console.error('FAIL release preflight: '+e.message);process.exit(1); }
 
 if (only.has('plugins')) {
@@ -44,10 +44,8 @@ if (only.has('plugins')) {
     const result=remotePlugins({host,release,run});step('devdroid plugins',result,result.detail);
   } catch(e) { console.error('FAIL devdroid plugins: '+e.message);process.exit(1); }
   else {
-    step('devdroid marketplace refreshed', run('claude', ['plugin', 'marketplace', 'update', 'devdroid']));
-    let installed = [];
-    try { installed = Object.keys(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude/plugins/installed_plugins.json'), 'utf8')).plugins || {}).filter(k => k.endsWith('@devdroid')); } catch {}
-    for (const p of installed) { const r = run('claude', ['plugin', 'update', p]); step(`plugin ${p}`, r, (r.out.match(/updated from \S+ to \S+|already at the latest version/) || [''])[0]); }
+    try {const result=localPlugins({release,source:ROOT,run});step('devdroid plugins',result,result.detail);}
+    catch(e){step('devdroid plugins',{ok:false,out:e.message});}
     if(report.some(r=>!r.ok)){for(const r of report)console.error(`${r.ok?'ok':'FAIL'} ${r.step} ${r.detail}`);process.exit(1);}
   }
 }

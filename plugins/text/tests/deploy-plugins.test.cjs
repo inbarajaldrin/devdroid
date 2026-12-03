@@ -8,11 +8,11 @@ function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'deploy-plugins-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const repo=path.join(root,'source'),home=path.join(root,'remote home'),market=path.join(home,'market place'),bin=path.join(root,'bin'),log=path.join(root,'actions');
   for(const dir of [repo,home,bin])fs.mkdirSync(dir,{recursive:true});
-  for(const name of ['tools','scripts','shared','plugins/sign-in','plugins/session-tools','plugins/text/engine','plugins/text/scripts/usage-alert.applescript']){
+  for(const name of ['tools','scripts','shared','.claude-plugin','plugins/sign-in','plugins/session-tools','plugins/text/.claude-plugin','plugins/text/engine','plugins/text/scripts/usage-alert.applescript']){
     const dest=path.join(repo,name);fs.mkdirSync(path.dirname(dest),{recursive:true});
     fs.cpSync(path.join(source,name),dest,{recursive:true,filter:file=>!file.split(path.sep).some(p=>['node_modules','__pycache__','tests'].includes(p))});
   }
-  const env={...process.env,PATH:bin+path.delimiter+process.env.PATH,REMOTE_HOME:home,ACTION_LOG:log,HOME:root};
+  const env={...process.env,PATH:bin+path.delimiter+process.env.PATH,REMOTE_HOME:home,ACTION_LOG:log,HOME:root,CLAUDE_CONFIG_DIR:path.join(home,'.claude')};
   const git=(cwd,...args)=>{const r=spawnSync('git',args,{cwd,env,encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
   git(repo,'init','-q');git(repo,'config','user.name','Fixture');git(repo,'config','user.email','fixture@example.invalid');
   // These committed entrances stand in for installation and ping; all deployment orchestration is real.
@@ -46,9 +46,22 @@ test('remote deployment installs the clean HEAD bundle and plugins before restar
   assert.equal(f.git(f.market,'rev-parse','--abbrev-ref','HEAD'),'HEAD');
   assert.match(r.stdout,new RegExp(f.before+' .*'+f.after));
   const calls=f.events(),plugins=calls.filter(c=>c[0]==='claude');
-  assert.deepEqual(plugins.map(c=>c[1]),[['plugin','marketplace','update','devdroid'],['plugin','update','text@devdroid'],['plugin','update','session-tools@devdroid']]);
+  assert.deepEqual(plugins.map(c=>c[1]),[['plugin','marketplace','update','devdroid'],['plugin','install','--scope','user','text@devdroid'],['plugin','install','--scope','user','session-tools@devdroid']]);
   assert.deepEqual(calls.find(c=>c[0]==='engine'),['engine','deployed']);
   assert.ok(calls.findIndex(c=>c[0]==='restart')>calls.findLastIndex(c=>c[0]==='claude'));
+});
+
+test('local deployment pins the installed plugin content and preserves a disabled setting',t=>{
+  const f=fixture(t),settings=path.join(f.home,'.claude/settings.json');
+  fs.writeFileSync(settings,JSON.stringify({enabledPlugins:{'text@devdroid':false},unrelated:'keep'}));
+  const r=spawnSync(process.execPath,[path.join(f.repo,'tools/deploy.mjs'),'--only','plugins'],{encoding:'utf8',env:{...f.env,HOME:f.home},timeout:30000});
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.equal(f.git(f.market,'rev-parse','HEAD'),f.after);
+  const installed=JSON.parse(fs.readFileSync(path.join(f.home,'.claude/plugins/installed_plugins.json'))).plugins['text@devdroid'][0];
+  assert.equal(fs.readFileSync(path.join(installed.installPath,'scripts/revision'),'utf8'),'deployed');
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings)),{enabledPlugins:{'text@devdroid':false},unrelated:'keep'});
+  assert.match(r.stdout,/reinstalled and verified by content/);
+  assert.equal(f.events().some(c=>['engine','restart'].includes(c[0])),false);
 });
 
 test('remote commands are found on the login shell PATH that plain ssh lacks',t=>{
@@ -86,7 +99,7 @@ test('marketplace refresh must preserve the deployed commit before updating inst
   const f=fixture(t);f.env.DRIFT_MARKET=f.market;f.env.DRIFT_COMMIT=f.before;
   const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);
   assert.match(r.stdout+r.stderr,/marketplace update changed the deployed commit/);
-  assert.equal(f.events().some(c=>['engine','restart'].includes(c[0]) || c[0]==='claude' && c[1][1]==='update'),false);
+  assert.equal(f.events().some(c=>['engine','restart'].includes(c[0]) || c[0]==='claude' && c[1][1]==='install'),false);
 });
 
 test('an ignored local path cannot be overwritten by checkout',t=>{
@@ -105,7 +118,7 @@ for(const when of ['devdroid','text@devdroid','session-tools@devdroid'])test(`di
   const f=fixture(t);f.env.DIRTY_WHEN=when;f.env.DIRTY_FILE=path.join(f.market,'plugins/text/scripts/revision');
   const r=f.run();assert.notEqual(r.status,0,r.stdout+r.stderr);assert.match(r.stdout+r.stderr,/local changes|dirty/i);
   assert.equal(f.events().some(c=>['engine','restart'].includes(c[0])),false);
-  const copied=f.events().filter(c=>c[0]==='claude' && c[1][1]==='update').map(c=>c[1][2]);
+  const copied=f.events().filter(c=>c[0]==='claude' && c[1][1]==='install').map(c=>c[1].at(-1));
   assert.deepEqual(copied,when==='devdroid'?[]:when==='text@devdroid'?['text@devdroid']:['text@devdroid','session-tools@devdroid']);
 });
 
