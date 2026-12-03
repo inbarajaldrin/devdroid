@@ -174,12 +174,17 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
   },10);
   const owner=setInterval(()=>{if(processStart(pid)!==start)stop();},1000);
   ({sessionId:controllerSession}=await command('Target.attachToBrowserTarget'));
-  await command('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true,filter:[{type:'service_worker',exclude:false},{exclude:true}]},controllerSession);
-  // Existing service workers may be related to a page rather than the browser
-  // session. Attach them explicitly through the controller's own session.
-  const {targetInfos}=await command('Target.getTargets',{},controllerSession);
-  for(const target of targetInfos)if(extension&&target.type==='service_worker'&&/^chrome-extension:\/\/[^/]+\/dist\/background\.js$/.test(target.url)&&!controllerTargets.has(target.targetId)){
-    await command('Target.attachToTarget',{targetId:target.targetId,flatten:true},controllerSession);
+  // Only a configured extension needs its worker paused for the private binding.
+  // Maintenance uninstalls workers; attaching to them can lose the resume reply
+  // and close the controller even though Chrome itself is still running.
+  if(extension){
+    await command('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true,filter:[{type:'service_worker',exclude:false},{exclude:true}]},controllerSession);
+    // Existing service workers may be related to a page rather than the browser
+    // session. Attach them explicitly through the controller's own session.
+    const {targetInfos}=await command('Target.getTargets',{},controllerSession);
+    for(const target of targetInfos)if(extension&&target.type==='service_worker'&&/^chrome-extension:\/\/[^/]+\/dist\/background\.js$/.test(target.url)&&!controllerTargets.has(target.targetId)){
+      await command('Target.attachToTarget',{targetId:target.targetId,flatten:true},controllerSession);
+    }
   }
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   process.send?.({ready:true});
