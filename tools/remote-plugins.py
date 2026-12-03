@@ -95,6 +95,22 @@ def verify_plugin(location, expected, plugin):
         raise ValueError('installed plugin contains undeployed files: ' + plugin + ': ' + ', '.join(extra[:5]) + (' and more' if len(extra) > 5 else ''))
 
 
+def required_plugins(checkout, installed):
+    """devdroid plugins that installed ones declare as dependencies but are not installed."""
+    names = {name.split('@')[0] for name in installed}
+    missing = []
+    for name in sorted(names):
+        manifest = checkout / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+        if not manifest.exists():
+            continue
+        for dependency in json.loads(manifest.read_text()).get('dependencies') or []:
+            dependency = dependency if isinstance(dependency, str) else dependency.get('name', '')
+            dependency = dependency.split('@')[0]
+            if dependency and dependency not in names and (checkout / 'plugins' / dependency).is_dir() and dependency + '@devdroid' not in missing:
+                missing.append(dependency + '@devdroid')
+    return missing
+
+
 def reinstall_plugin(registry, checkout, commit, plugin, check):
     entries = json.loads((registry / 'installed_plugins.json').read_text())['plugins'][plugin]
     entries = entries if isinstance(entries, list) else [entries]
@@ -364,8 +380,17 @@ try:
         check()
         run('claude', 'plugin', 'marketplace', 'update', 'devdroid')
         result.update(check())
-        for plugin in plugins:
-            reinstall_plugin(registry, checkout, commit, plugin, check)
+        # Plugins that installed ones depend on, such as the devdroid core, are installed when missing.
+        for plugin in required_plugins(checkout, plugins):
+            run('claude', 'plugin', 'install', '--scope', 'user', plugin, cwd=checkout)
+            plugins.append(plugin)
+            result['completed'].append(plugin)
+        source = json.loads((registry / 'known_marketplaces.json').read_text())['devdroid'].get('source', {})
+        for plugin in [p for p in plugins if p not in result['completed']]:
+            # A directory marketplace loads its plugins in place from this checkout, which is
+            # already at the deployed commit; only copied installs need refreshing.
+            if source.get('source') != 'directory':
+                reinstall_plugin(registry, checkout, commit, plugin, check)
             result['completed'].append(plugin)
         result.update(check())
         result['ask'] = verify_ask(checkout, commit, reconcile=True) if request['action'] == 'update' else []
