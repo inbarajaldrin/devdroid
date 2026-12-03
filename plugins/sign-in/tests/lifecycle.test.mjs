@@ -1,10 +1,10 @@
 import './environment.mjs';
 import { pins } from '../browser/settings.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import vm from 'node:vm';
-import { compatible,privateHolder,sharedUsers } from '../lib/daemon.mjs';
+import { compatible } from '../lib/daemon.mjs';
 import { recoverChromeLock,launchArgs,up,show,wake,verifyBridge } from '../browser/ext-bridge.mjs';
 import { expression,kinds } from '../browser/identity.mjs';
-import { check,judge,navigate,keepSignIn,expireTunnel,cleanIdentity,handoffOwner } from '../lib/sign-in.mjs';
+import { check,judge,navigate,keepSignIn,cleanIdentity,handoffOwner } from '../lib/sign-in.mjs';
 import { read,atomicJSON } from '../lib/core.mjs';import {config,temp,observed} from './support.mjs';
 
 test('bridge daemon starts when absent, shares matching version, never replaces a conflict',async()=>{
@@ -13,11 +13,6 @@ test('bridge daemon starts when absent, shares matching version, never replaces 
   current={daemonVersion:'1.8.7'};await assert.rejects(compatible({...deps,start:true}),{code:'DAEMON_CONFLICT'});assert.equal(starts,1);
   current=null;await assert.rejects(compatible(deps),{code:'DAEMON_STOPPED'});assert.equal(starts,1);
   await assert.rejects(compatible({...deps,execute:async()=>({stdout:'1.8.7'})}),{code:'CLI_CONFLICT'});
-});
-test('private-holder guard refuses a shared machine despite a private flag',async()=>{await assert.rejects(privateHolder({exclusive:true},async()=>['another-user']),{code:'SHARED_HOST'});await assert.rejects(privateHolder({exclusive:false},async()=>[]),{code:'PRIVATE_HOLDER_REQUIRED'});await privateHolder({exclusive:true},async()=>[]);});
-test('host inspection distinguishes Mac service accounts from another person',async()=>{
-  const execute=async(bin,args)=>({stdout:args.includes('-list')?'owner 501\nmacports 502\npostgres 503\nfriend 504':args.includes('/Users/macports')?'UserShell: /usr/bin/false\nNFSHomeDirectory: /opt/local/var/macports/home':args.includes('/Users/postgres')?'UserShell: /bin/bash\nNFSHomeDirectory: /Library/PostgreSQL/18':'UserShell: /bin/zsh\nNFSHomeDirectory: /Users/friend'});
-  assert.deepEqual(await sharedUsers(execute,{platform:'darwin',uid:501}),['friend']);
 });
 test('crash singleton symlinks recover only same-host dead owners; live/foreign/unknown locks stay',async t=>{
   const dir=temp(t),lock=path.join(dir,'SingletonLock');fs.symlinkSync(os.hostname()+'-99999999',lock);fs.symlinkSync('/tmp/not-owned-target',path.join(dir,'SingletonSocket'));
@@ -29,7 +24,7 @@ test('windows are never moved: show only restores, launch never places them off-
   const bounds=[];const cdp=async(port,work)=>work(async(method,p)=>method==='Target.getTargets'?{targetInfos:[{type:'page',targetId:'tab'}]}:method==='Browser.getWindowForTarget'?{windowId:1}:(bounds.push(p.bounds),{}));
   await show(1,cdp);assert.deepEqual(bounds,[{windowState:'normal'}]);
   const legacy=launchArgs({profileDir:'/tmp/demo',port:19340,offscreen:true});assert.ok(!legacy.some(v=>v.startsWith('--window-position')||v.startsWith('--window-size')),'an old offscreen record opens on screen');
-  const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:true},'/extension');assert.ok(args.includes('--headless=new'));assert.ok(args.includes('--remote-debugging-address=127.0.0.1'));
+  const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:true},'/extension');assert.ok(args.includes('--headless=new'));assert.ok(!args.some(a=>a.startsWith('--remote-debugging-port')||a.startsWith('--remote-debugging-address')));
   assert.ok(!args.some(v=>v.startsWith('--load-extension')),'Chrome 137+ ignores --load-extension');assert.ok(args.includes('--remote-debugging-pipe')&&args.includes('--enable-unsafe-extension-debugging'));
 });
 test('wake opens only a blank background window when empty, never taking focus',async()=>{
@@ -89,8 +84,4 @@ test('keeper keeps its human lease alive past ten minutes and never navigates',a
 test('keeper completes only after two identity observations and leaves the human tab open',async t=>{
   const {file,dir,a}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'portal'),generation:'test-generation',account:'work',site:'portal',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});let reads=0;
   await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(!args.includes('close'));reads++;return observed;},delay:async()=>{}});assert.equal(reads,2);assert.equal(read(stateFile).status,'completed');
-});
-test('tunnel watchdog expires only its unique SSH master',async t=>{
-  const dir=temp(t),file=path.join(dir,'tunnel.json'),close=['ssh','-S','/private/unique.sock','-O','exit','--','holder'];atomicJSON(file,{close,expiresAt:100,status:'opening'});let now=0,stopped=0;
-  await expireTunnel(file,{now:()=>now,delay:async ms=>{now+=ms;},start:async state=>{assert.deepEqual(state.close,close);return {stop:async()=>{stopped++;}};}});assert.equal(stopped,1);assert.equal(read(file).status,'expired');
 });

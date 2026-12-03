@@ -1,29 +1,29 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { HOME, insist, run, read, locked, opencli } from './core.mjs';
 import { pins } from '../browser/settings.mjs';
+import {socketPath,unixFetch} from '../browser/private-cdp.mjs';
 
-export async function daemonStatus(fetcher = fetch) {
+export async function daemonStatus(fetcher = (url,init)=>unixFetch(socketPath('opencli'),'/status',init)) {
   try {
-    const r = await fetcher('http://127.0.0.1:19825/status', { headers: { 'X-OpenCLI': '1' }, signal: AbortSignal.timeout(2000) });
-    insist(r.ok, 'DAEMON_PORT_OCCUPIED', 'The OpenCLI port answers with an unexpected service');
-    const data = await r.json(); insist(typeof data.daemonVersion === 'string', 'DAEMON_PORT_OCCUPIED', 'Unrecognized daemon on port 19825'); return data;
-  } catch (e) { if (e.code || e.name === 'SyntaxError') throw e; return null; }
+    const r = await fetcher('http://localhost/status', { headers: { 'X-OpenCLI': '1' }, signal: AbortSignal.timeout(2000) });
+    insist(r.ok, 'DAEMON_SOCKET_OCCUPIED', 'The private OpenCLI socket answers with an unexpected service');
+    const data = await r.json(); insist(typeof data.daemonVersion === 'string', 'DAEMON_SOCKET_OCCUPIED', 'Unrecognized daemon on the private socket'); return data;
+  } catch (e) { if (['ENOENT','ECONNREFUSED'].includes(e.code)||['ENOENT','ECONNREFUSED'].includes(e.cause?.code))return null;if (e.code || e.name === 'SyntaxError') throw e; return null; }
 }
 export async function compatible({ start = false, execute = run, status = daemonStatus, launch, cli = opencli() } = {}) {
   const version = (await execute(cli, ['--version'])).stdout.trim();
   insist(version === pins.opencli.version, 'CLI_CONFLICT', 'Select OpenCLI ' + pins.opencli.version + '; no daemon was changed');
-  // The extension uses one fixed daemon port. Never let a different CLI replace it.
+  // Only the private daemon for this installation may serve its extension.
   const current = await status();
   if (current && current.daemonVersion !== version) {
     // Name the OpenCLI that runs it and the fix, so nobody has to hunt for the other install.
     let command = ''; try { command = (await execute('ps', ['-ww', '-o', 'command=', '-p', String(current.pid)])).stdout.trim(); } catch { /* gone */ }
-    insist(false, 'DAEMON_CONFLICT', `An OpenCLI ${current.daemonVersion} daemon${command ? ' (' + command.slice(0, 160) + ')' : ''} owns port 19825, but sign-in uses ${version}. Update that OpenCLI (npm install -g ${pins.opencli.package}@${version}) and stop its daemon, or run sign-in setup to align them`);
+    insist(false, 'DAEMON_CONFLICT', `An OpenCLI ${current.daemonVersion} daemon${command ? ' (' + command.slice(0, 160) + ')' : ''} serves this installation, but sign-in uses ${version}. Run sign-in setup to align its private runtime`);
   }
   if (current || !start) { insist(current || start, 'DAEMON_STOPPED', 'Daemon is stopped; run bridge ACCOUNT'); return current; }
-  return locked(path.join(os.tmpdir(), `devdroid-opencli-${process.getuid?.() || 0}`), async () => {
+  return locked(path.join(HOME,'opencli-daemon'), async () => {
     const again = await status();
     if (again) { insist(again.daemonVersion === version, 'DAEMON_CONFLICT', 'Another daemon appeared; nothing was replaced'); return again; }
     if (launch) await launch();
@@ -46,25 +46,10 @@ export async function compatible({ start = false, execute = run, status = daemon
   });
 }
 
-export async function sharedUsers(execute = run, {platform=process.platform,uid=process.getuid?.()}={}) {
-  const text = platform === 'darwin' ? (await execute('dscl', ['.', '-list', '/Users', 'UniqueID'])).stdout : fs.readFileSync('/etc/passwd', 'utf8');
-  const users=[];
-  for(const line of text.split('\n')){
-    const fields=platform==='darwin'?line.trim().split(/\s+/):line.split(':'),name=fields[0];
-    const id=Number(fields[platform==='darwin'?1:2]);
-    if(!(id>=(platform==='darwin'?500:1000)&&id<65534)||name?.startsWith('_')||id===uid)continue;
-    if(platform==='darwin'){
-      const attributes=(await execute('dscl',['.','-read',`/Users/${name}`,'UserShell','NFSHomeDirectory'])).stdout;
-      const shell=attributes.match(/^UserShell:\s*(.*)$/m)?.[1],home=attributes.match(/^NFSHomeDirectory:\s*(.*)$/m)?.[1];
-      if(shell&&/(nologin|false)$/.test(shell))continue;
-      // PostgreSQL's installer creates an interactive-shell service identity.
-      if(name==='postgres'&&home?.startsWith('/Library/PostgreSQL/'))continue;
-      users.push(name);
-    }else if(!/(nologin|false)$/.test(fields[6]||''))users.push(name);
+export async function ownerAccess() {
+  socketPath('opencli');
+  if(fs.existsSync(HOME)){
+    const stat=fs.lstatSync(HOME);
+    insist(stat.isDirectory()&&!stat.isSymbolicLink()&&stat.uid===process.getuid()&&(stat.mode&0o077)===0,'CONTROL_PERMISSIONS','Login data directory must belong only to this user');
   }
-  return users;
-}
-export async function privateHolder(machine, inspect = sharedUsers) {
-  insist(machine.exclusive === true, 'PRIVATE_HOLDER_REQUIRED', 'Confirm a machine used only by this user before holding accounts here');
-  const others = await inspect(); insist(!others.length, 'SHARED_HOST', 'Other human users exist on this machine; do not hold signed-in browsers here');
 }

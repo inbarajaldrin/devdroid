@@ -37,7 +37,7 @@ export function fileCookies(profileDir, origin) {
   }
   return out;
 }
-// From the running login browser over its control port.
+// From the running login browser through its private pipe connection.
 export async function liveCookies(port, origin, cdp) {
   const domain = siteDomain(origin);
   const { cookies = [] } = await cdp(port, send => send('Storage.getCookies'));

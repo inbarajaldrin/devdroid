@@ -9,12 +9,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { launchChrome } from '../browser/launch.mjs';
 import { HOME, insist, Refusal, privateDir, atomicJSON, read, local, machineId, quote, slug, locked, safeMessage, json } from './core.mjs';
 import { load, validate, accountAt } from './accounts.mjs';
-import { browserCDP } from '../browser/opencli-bridge.mjs';
+import { browserCDP,devtoolsPipe } from '../browser/opencli-bridge.mjs';
+import {startCDP} from '../browser/private-cdp.mjs';
 import { binary, platform } from '../browser/settings.mjs';
 
 export const MARKER = 'sign-in-browser.json';
@@ -59,31 +59,32 @@ export function firstOpenDecision(profileDir, { legacy = legacyBrowsers(), canRu
 export const SIGN_IN_AGAIN = 'This login was made in Chrome for Testing, whose saved sign-in Google Chrome cannot read here; sign in again once';
 
 // ---- Browsers -------------------------------------------------------------------------------------------
-async function freePort() { return new Promise((resolve, reject) => { const s = net.createServer(); s.once('error', reject); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
 // A short-lived headless browser on one profile, with every host name unresolvable: nothing reaches a site.
-export function carryArgs(profileDir, port) {
-  return [`--user-data-dir=${profileDir}`, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--headless=new',
+export function carryArgs(profileDir) {
+  return [`--user-data-dir=${profileDir}`, '--remote-debugging-pipe', '--headless=new',
     '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-background-networking', '--disable-component-update',
     '--disable-extensions', '--host-resolver-rules=MAP * ~NOTFOUND', 'about:blank'];
 }
 export async function withBrowser(bin, profileDir, work, { launch = launchChrome, cdp = browserCDP } = {}) {
   privateDir(profileDir);
-  const port = await freePort(), { pid } = await launch(bin, carryArgs(profileDir, port), {
-    pid: async () => (await import('../browser/ext-bridge.mjs')).profilePid(profileDir, undefined, port),
-  });
-  const exited = () => { try { process.kill(pid, 0); return false; } catch { return true; } };
+  const pipe=devtoolsPipe();let port,pid;
+  const exited = () => { if(!pid)return true;try { process.kill(pid, 0); return false; } catch { return true; } };
   try {
+    try {
+      ({pid}=await launch(bin,carryArgs(profileDir),{pipe,stdio:['ignore','ignore','ignore',...pipe.stdio],pid:async()=>(await import('../browser/ext-bridge.mjs')).profilePid(profileDir)}));
+      port=await startCDP('carry-'+pid,pipe,pid);
+    } finally {pipe.close();}
     const end = Date.now() + 30000;
     while (true) {
       insist(!exited(), 'CARRY_BROWSER', `${path.basename(bin)} exited before it was ready`);
-      try { const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) }); if (r.ok) break; } catch { /* not yet */ }
+      try { await cdp(port,send=>send('Browser.getVersion'));break; } catch { /* not yet */ }
       insist(Date.now() < end, 'CARRY_BROWSER', `${path.basename(bin)} did not become ready`);
       await new Promise(r => setTimeout(r, 200));
     }
     return await work(port);
   } finally {
     // A clean close writes cookies and page storage to disk before the process ends.
-    if (!exited()) { try { await cdp(port, send => send('Browser.close')); } catch { /* already closing */ } }
+    if (!exited()) { try { if(port)await cdp(port, send => send('Browser.close'));else process.kill(pid,'SIGTERM'); } catch { /* already closing */ } }
     for (const end = Date.now() + 20000; !exited() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
     if (!exited()) process.kill(pid, 'SIGKILL');
     for (const end = Date.now() + 5000; !exited() && Date.now() < end;) await new Promise(r => setTimeout(r, 100));
@@ -375,11 +376,10 @@ async function adopt(file, name, record) {
     const data = fs.existsSync(file) ? load(file) : { version: 1, accounts: {} };
     insist(!Object.hasOwn(data.accounts, name), 'ACCOUNT_EXISTS', 'Login exists');
     const locals = Object.values(data.accounts).filter(x => local(x.machine));
-    insist(locals.some(x => x.machine.exclusive), 'PRIVATE_HOLDER_REQUIRED', 'Confirm this private machine first: add-site with --private-machine here, then carry again');
     const profileDir = path.join(path.dirname(file), 'profiles', name);
     insist(!fs.existsSync(profileDir), 'MIGRATION_REQUIRED', 'A profile already exists here for this name; nothing was carried');
     let port = 19340; while (locals.some(x => x.bridge.port === port)) port++;
-    data.accounts[name] = { label: typeof record.label === 'string' ? record.label.slice(0, 200) : name, machine: { id: machineId(), exclusive: true, ssh: null, cli: path.join(HOME, 'runtime/scripts/sign-in.mjs'), accounts: path.resolve(file) },
+    data.accounts[name] = { label: typeof record.label === 'string' ? record.label.slice(0, 200) : name, machine: { id: machineId(), ssh: null, cli: path.join(HOME, 'runtime/scripts/sign-in.mjs'), accounts: path.resolve(file) },
       bridge: { name, profileDir, port, driveBlocked: false, contextIds: [] }, primary: record.primary, sites: structuredClone(record.sites), permissions: [] };
     validate(data); atomicJSON(file, data);
     return data.accounts[name];

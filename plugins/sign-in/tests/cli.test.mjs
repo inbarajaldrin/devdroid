@@ -40,16 +40,16 @@ test('local sign-in gets an acknowledged keeper and a distinct human session',as
   const f=fakeCLI(t),r=await invoke(f,['open','work','--controlled']);assert.equal(r.ok,true);assert.ok(r.data.session.startsWith('login-'));assert.ok(r.data.keeperPid>0);
   const calls=f.calls();assert.ok(calls.some(c=>c.bin===f.bins.keeper&&c.args[0]==='sign-in'));assert.ok(calls.some(c=>c.args.includes('show')&&c.args[c.args.indexOf('--session')+1]?.startsWith('login-')),'the person\'s sign-in tab is the one shown');assert.ok(!calls.some(c=>c.args.includes('close')));
 });
-test('remote sign-in creates an expiring loopback tunnel with an acknowledged watchdog',async t=>{
-  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
-  const before=Date.now(),r=await invoke(f,['open','work','--controlled','--ttl','60']);assert.equal(r.ok,true);assert.equal(r.data.inspect,'chrome://inspect/#devices');assert.ok(Date.parse(r.data.expiresAt)>=before+60000);
-  const calls=f.calls(),tunnel=calls.find(c=>c.args.includes('-L'));assert.ok(tunnel.args[tunnel.args.indexOf('-L')+1].endsWith(`:127.0.0.1:${f.a.bridge.port}`));assert.ok(calls.findIndex(c=>c.bin===f.bins.keeper)<calls.indexOf(tunnel));assert.ok(calls.some(c=>c.bin===f.bins.keeper&&c.args[0]==='tunnel'));assert.deepEqual(r.data.closeTunnel.slice(-4),['-O','exit','--','holder']);
+test('remote controlled view refuses before opening any browser or tunnel',async t=>{
+  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';atomicJSON(f.file,d);
+  const r=await invoke(f,['open','work','--controlled'],{LIVE_VIEW:'1'});assert.equal(r.ok,false);assert.equal(r.error.code,'REMOTE_VIEW_UNAVAILABLE');assert.deepEqual(f.calls(),[]);
 });
-test('inspect-only remote view expires without creating a login tab or sign-in keeper',async t=>{
-  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
-  const r=await invoke(f,['open','work','--inspect-only','--ttl','60']);assert.equal(r.ok,true);assert.equal(r.data.newSignInTab,false);assert.equal(r.data.inspect,'chrome://inspect/#devices');assert.ok(r.data.expiresAt);
-  assert.ok(f.calls().some(c=>c.bin===f.bins.keeper&&c.args[0]==='tunnel'));assert.ok(!f.calls().some(c=>c.bin===f.bins.keeper&&c.args[0]==='sign-in'));assert.ok(!f.calls().some(c=>c.bin===f.bins.ssh&&c.args.at(-1).includes("'window'")));
+
+test('inspect-only refuses before opening any browser or tunnel',async t=>{
+  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';atomicJSON(f.file,d);
+  const r=await invoke(f,['open','work','--inspect-only'],{LIVE_VIEW:'1'});assert.equal(r.ok,false);assert.equal(r.error.code,'REMOTE_VIEW_UNAVAILABLE');assert.deepEqual(f.calls(),[]);
 });
+
 test('wrong stable holder refuses before SSH and driveBlocked prevents open/check',async t=>{
   const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);atomicJSON(f.file,d);assert.equal((await invoke(f,['--on-holder','f'.repeat(64),'check','work'])).error.code,'WRONG_MACHINE');assert.equal(f.calls().length,0);
   d.accounts.work.bridge.driveBlocked=true;atomicJSON(f.file,d);assert.equal((await invoke(f,['open','work'])).error.code,'DRIVE_BLOCKED');assert.equal((await invoke(f,['check','work'])).error.code,'DRIVE_BLOCKED');assert.equal(f.calls().length,0);
@@ -62,10 +62,7 @@ test('show --session hands one agent task\'s page to the person',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['show','work','--session','consent']);assert.equal(r.ok,true);
   assert.ok(f.calls().some(c=>c.args.includes('show')&&c.args[c.args.indexOf('--session')+1]==='consent'),'the task\'s own tab is the one shown');
 });
-test('remote sign-in opens the holder\'s sign-in tab live in the person\'s Chrome when the holder allows it',async t=>{
-  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
-  const r=await invoke(f,['open','work','--controlled','--ttl','60'],{LIVE_VIEW:'1'});assert.equal(r.ok,true);assert.equal(r.data.liveView,true);
-  const tunnel=f.calls().find(c=>c.args.includes('-L')),local=tunnel.args[tunnel.args.indexOf('-L')+1].split(':')[1];
-  assert.equal(r.data.inspect,`devtools://devtools/bundled/inspector.html?ws=127.0.0.1:${local}/devtools/page/TARGET1`);
-  assert.ok(f.calls().some(c=>c.args.includes(r.data.inspect)),'the live view is opened on the person\'s screen');
+test('a reported live-view capability cannot enable an unsafe remote tunnel',async t=>{
+  const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';atomicJSON(f.file,d);
+  const r=await invoke(f,['open','work','--controlled'],{LIVE_VIEW:'1'});assert.equal(r.ok,false);assert.equal(r.error.code,'REMOTE_VIEW_UNAVAILABLE');assert.deepEqual(f.calls(),[]);
 });

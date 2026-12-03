@@ -4,7 +4,9 @@ const [cmd, id] = process.argv.slice(2);
 if (!['list', 'state', 'invoke'].includes(cmd) || cmd === 'invoke' && !/^bridge\.[a-z][a-z0-9-]*\.(up|show)$/.test(id || '')) {
   console.error('extctl list | state | invoke bridge.ACCOUNT.up|show'); process.exit(1);
 }
-const socket = net.connect({ host: '127.0.0.1', port: Number(process.env.SIGN_IN_CONTROL_PORT || 47616) }, () => socket.write(JSON.stringify({ cmd, id }) + '\n'));
+const connect = async () => { const {socketPath}=await import('./private-cdp.mjs'); return net.connect(socketPath('control'), () => socket.write(JSON.stringify({ cmd, id }) + '\n')); };
+let socket;
+(async()=>{ socket=await connect();
 socket.setTimeout(180000, () => socket.destroy(new Error('Control surface timed out')));
 let response = '', received = false;
 socket.on('data', data => {
@@ -17,3 +19,4 @@ socket.on('data', data => {
 });
 socket.on('end', () => { if (!received) { console.error('ERROR: Control surface closed without a response'); process.exitCode = 1; } });
 socket.on('error', e => { console.error(`ERROR: ${e.message}; start node <plugin>/browser/ext-bridge.mjs serve`); process.exitCode = 1; });
+})().catch(e=>{console.error(e.message);process.exitCode=1;});

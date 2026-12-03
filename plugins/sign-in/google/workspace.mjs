@@ -10,7 +10,7 @@ import { load, accountAt, validate, canonical, drivable } from '../lib/accounts.
 import { identityScopes, exactScope, email, projectID, googleService,scopeDenied } from './contract.mjs';
 import { download, verifyFiles, fileHashes } from '../lib/setup.mjs';
 import { check, verify, navigate, launch, bridgeOperation, stateLocked } from '../lib/sign-in.mjs';
-import { privateHolder } from '../lib/daemon.mjs';
+import { ownerAccess } from '../lib/daemon.mjs';
 import {promptOnScreen,doneOnScreen} from '../lib/approval.mjs';
 import {privateDownload,guardDownloads} from '../lib/download.mjs';
 import {consoleLegal,consoleWizardStage,consoleAgreement,validAgreement,consoleOutcome,consoleTestUsers,consolePersonal,validPersonal,consolePersonalLocation,consoleProjects,consoleClients,consoleAudience,oauthOutcome} from './identity.mjs';
@@ -177,7 +177,7 @@ export function judgeGoogle(a, service, report, extraScopes=[]) {
 }
 async function mutate(file,name,change){return locked(file,async()=>{const data=load(file);await change(accountAt(data,name),data);validate(data);atomicJSON(file,data);});}
 function retireLogin(home){const dir=path.join(home,'.config/gws');for(const name of ['credentials.enc','credentials.json','.encryption_key','token_cache.json']){const file=path.join(dir,name);if(fs.existsSync(file)){privateStat(file,false);fs.renameSync(file,`${file}.retired-${crypto.randomUUID()}`);}}}
-export async function changeGoogle(file,name,options,{root=HOME,guard=privateHolder,ask=async()=>{throw new Refusal('RULING_REQUIRED','Human answer required');}}={}) {
+export async function changeGoogle(file,name,options,{root=HOME,guard=ownerAccess,ask=async()=>{throw new Refusal('RULING_REQUIRED','Human answer required');}}={}) {
  const a=accountAt(load(file),name);insist(local(a.machine)&&a.google,'GOOGLE_OPT_IN_REQUIRED','Change this account on its holder');await guard(a.machine);drivable(a);
  if(options.email)insist(!Object.entries(load(file).accounts).some(([key,other])=>key!==name&&other.google?.expectedEmail.toLowerCase()===options.email.toLowerCase()),'GOOGLE_CONFLICT','This email already has a registered login');
  const home=googleHome(file,name,a,root);
@@ -188,7 +188,7 @@ export async function changeGoogle(file,name,options,{root=HOME,guard=privateHol
    if(options.block)data.rulings[`blocked.${name}`]={value:options.block,at:now()};
  });return {account:name,changed:true,serverRevocation:false};});
 }
-export async function revokeGoogle(file,name,{service,scope,action,resource}={}, {root=HOME,guard=privateHolder}={}) {
+export async function revokeGoogle(file,name,{service,scope,action,resource}={}, {root=HOME,guard=ownerAccess}={}) {
  const a=accountAt(load(file),name);insist(local(a.machine)&&a.google,'GOOGLE_OPT_IN_REQUIRED','Revoke on the holder');await guard(a.machine);const home=googleHome(file,name,a,root);
  return locked(path.join(home,'operation'),async()=>{const fresh=accountAt(load(file),name);if(service){const s=googleService(fresh,service);if(scope)insist(s.scopes.includes(scope),'GOOGLE_SCOPE_UNKNOWN','Scope is not recorded');}insist(!scope||service,'GOOGLE_SCOPE_UNKNOWN','Choose the service for this scope');if(action)insist(service&&resource,'GRANT_SCOPE','Choose exact service, action and resource');if(!action)retireLogin(home);await mutate(file,name,(fresh,data)=>{
    if(action){insist(service&&resource,'GRANT_SCOPE','Choose exact service, action and resource');fresh.permissions=fresh.permissions.filter(p=>!(p.via==='google'&&p.site===service&&p.action===action&&p.resource===resource));data.rulings[grantKey(name,{site:service,via:'google',action,resource})]={value:'ask',at:now()};return;}
@@ -206,7 +206,7 @@ export function personFrom(email){
   const k=String(email||'').split('@')[0].toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^[^a-z]+|-+$/g,'').slice(0,63);
   return /^[a-z][a-z0-9-]{0,62}$/.test(k)?k:null;
 }
-export async function optIn(file,name,{ask,guard=privateHolder}) {
+export async function optIn(file,name,{ask,guard=ownerAccess}) {
   const a=accountAt(load(file),name);insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Opt in on the account holder');drivable(a);
   await guard(a.machine);
   insist(await decide(file,'setup.google',ask,`${explanation.api}\n${explanation.permissions}`)==='yes','GOOGLE_DECLINED','Google API control is declined or deferred; change the saved ruling to opt in');
@@ -229,7 +229,7 @@ function desktopFile(clientFile,project){
 }
 // Read the private download internally; only its public project ID may be proposed in the import window.
 export const clientProject=clientFile=>desktopFile(clientFile).installed.project_id;
-export async function configureProject(file,name,a,{project,clientFile,ask,audience},{root=HOME,guard=privateHolder,rotate=false}={}) {
+export async function configureProject(file,name,a,{project,clientFile,ask,audience},{root=HOME,guard=ownerAccess,rotate=false}={}) {
   enabled(file);
   insist(a.google,'GOOGLE_OPT_IN_REQUIRED','Opt in first');insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Configure the Desktop client on the holder');drivable(a);
   await guard(a.machine);
@@ -270,7 +270,7 @@ export async function checkGoogle(file,name,a,service,deps={}) {
     insist(proof?.account===name&&proof.service===service&&proof.via==='google','GOOGLE_REMOTE_CONTRACT','Holder returned proof for another account or service');
     return {account:name,...judgeGoogle(a,service,{auth_method:'oauth2',token_valid:proof.status==='signed-in',user:proof.identity?.email,project_id:proof.project,scopes:proof.scopes})};
   }
-  const d={root:HOME,guard:privateHolder,install:installGws,execute:run,...deps};await d.guard(a.machine);
+  const d={root:HOME,guard:ownerAccess,install:installGws,execute:run,...deps};await d.guard(a.machine);
   currentGoogle(file,name,a);
   const rules=await servicePolicy(file,name,a,service,deps.ask);
   const home=googleHome(file,name,a,d.root);
@@ -294,7 +294,7 @@ export async function callGoogle(file,name,a,service,args,deps={}){
     try{return untrusted(await delegateGoogle(a,name,'call',['--service',service,'--',...args],deps.delegate),'remote-google-api');}
     catch(e){if(['COMMAND_FAILED','GOOGLE_REMOTE_CONTRACT','WRONG_MACHINE'].includes(e.code))throw uncertainCall();throw e;}
   }
-  const d={root:HOME,guard:privateHolder,install:installGws,execute:run,...deps};await d.guard(a.machine);
+  const d={root:HOME,guard:ownerAccess,install:installGws,execute:run,...deps};await d.guard(a.machine);
   currentGoogle(file,name,a);
   const rules=await servicePolicy(file,name,a,service,d.ask),home=googleHome(file,name,a,d.root);
   let dispatched=false;
@@ -372,7 +372,7 @@ export async function connect(file,name,a,{service,api,scope,'replace-scope':rep
   insist(projectReady(a.google),'GOOGLE_PROJECT_REQUIRED','Configure your own Desktop client and confirm its audience first');drivable(a);
   insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Run connect on the holder; only you approve Google OAuth consent in the browser');
   insist(/^[a-z][a-z0-9-]{0,62}$/.test(service||'')&&/^[a-z][a-z0-9-]*\.googleapis\.com$/.test(api||'')&&exactScope(scope),'GOOGLE_EXACT_SCOPE','Choose one service, one API and one exact scope for this need');
-  const d={root:HOME,guard:privateHolder,install:installGws,execute:run,login,verify,launch,oc:ocPrivate,navigate,check,ask,...deps};await d.guard(a.machine);
+  const d={root:HOME,guard:ownerAccess,install:installGws,execute:run,login,verify,launch,oc:ocPrivate,navigate,check,ask,...deps};await d.guard(a.machine);
   insist(audienceConfirmed(a.google,load(file).rulings),'GOOGLE_PROJECT_CONFIRMATION','Confirm the current audience before consent');
   insist(!['admin','unknown'].includes(load(file).rulings[`blocked.${name}`]?.value),'GOOGLE_BLOCK_REVIEW_REQUIRED','Review the saved blocked/unresolved outcome with the person; never retry or bypass it');
   const scopeService=scope==='https://mail.google.com/'?'gmail':scope.split('/auth/')[1]?.split(/[./]/)[0],apiService=api==='calendar-json.googleapis.com'?'calendar':api.split('.')[0];
@@ -452,7 +452,7 @@ export async function consoleStep(file,name,a,{step,api,field,value,click:label}
   if(step==='api'){insist(/^[a-z][a-z0-9-]*\.googleapis\.com$/.test(api||''),'GOOGLE_API_REQUIRED','Supply the one API to enable');url.pathname+=api;}
   if(project&&rule.projectParam!==false)url.searchParams.set('project',project);
   url.searchParams.set('authuser',a.google.expectedEmail);
-  const d={root:HOME,guard:privateHolder,check,verify,oc:ocPrivate,navigate,prompt:promptOnScreen,done:doneOnScreen,download:privateDownload,clock:systemClock,...deps};await d.guard(a.machine);
+  const d={root:HOME,guard:ownerAccess,check,verify,oc:ocPrivate,navigate,prompt:promptOnScreen,done:doneOnScreen,download:privateDownload,clock:systemClock,...deps};await d.guard(a.machine);
   const gsite=Object.entries(a.sites).find(([,s])=>s.identity?.kind==='google'&&s.identity.expected?.name?.toLowerCase()===a.google.expectedEmail.toLowerCase());
   insist(gsite,'GOOGLE_BROWSER_IDENTITY','Enroll the intended Google email in this bridge first');
   const proof=await d.check(file,name,a,gsite[0]);

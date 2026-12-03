@@ -6,7 +6,8 @@ import path from 'node:path';
 import os from 'node:os';
 import {spawn} from 'node:child_process';
 import {chromeDependency} from './chrome-dependency.mjs';
-import {browserCDP} from '../browser/opencli-bridge.mjs';
+import {browserCDP,devtoolsPipe} from '../browser/opencli-bridge.mjs';
+import {startCDP} from '../browser/private-cdp.mjs';
 import {privateDownload} from '../lib/download.mjs';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(work){const end=Date.now()+15000;while(Date.now()<end){const value=await work().catch(()=>false);if(value)return value;await sleep(50);}throw Error('Synthetic browser fixture did not become ready');}
@@ -15,10 +16,11 @@ test('real Chrome captures iframe/blob downloads and refuses foreign or late dow
   const chrome=chromeDependency(t);if(!chrome)return;
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'private-download-browser-')),profile=path.join(root,'profile'),normal=path.join(root,'normal-downloads');fs.mkdirSync(path.join(profile,'Default'),{recursive:true});fs.mkdirSync(normal);
   fs.writeFileSync(path.join(profile,'Default','Preferences'),JSON.stringify({download:{default_directory:normal,prompt_for_download:false}}));
-  const child=spawn(chrome,['--headless=new',`--user-data-dir=${profile}`,'--remote-debugging-port=0','--no-first-run','--no-default-browser-check','--use-mock-keychain','--password-store=basic','about:blank'],{stdio:'ignore',detached:true});
+  const pipe=devtoolsPipe();
+  const child=spawn(chrome,['--headless=new',`--user-data-dir=${profile}`,'--remote-debugging-pipe','--no-first-run','--no-default-browser-check','--use-mock-keychain','--password-store=basic','about:blank'],{stdio:['ignore','ignore','ignore',...pipe.stdio],detached:true});
   let guardPid;
   t.after(async()=>{const stopped=new Promise(r=>child.exitCode!==null?r():child.once('exit',r));try{process.kill(-child.pid);}catch{}await stopped;if(guardPid)await until(async()=>{try{process.kill(guardPid,0);return false;}catch{return true;}});fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});});
-  const port=await until(async()=>Number(fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').split('\n')[0]));
+  const port=19345;await startCDP(port,pipe,child.pid);pipe.close();
   const a={bridge:{port}};
   await browserCDP(port,async(send,on)=>{
     const create=async()=>{

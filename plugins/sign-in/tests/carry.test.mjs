@@ -119,7 +119,7 @@ test('Google Chrome runs the one-time carry before it first starts a profile and
     if(method==='Target.getTargets')return {targetInfos:[{type:'service_worker',targetId:'w',url:'chrome-extension://official/dist/background.js'}]};if(method==='Target.attachToTarget')return {sessionId:'sw'};if(method==='Runtime.evaluate')return {result:{value:{opencli_context_id_v1:'ctx'}}};return {};});
   const launch=async()=>{order.push('spawn');return {pid:99};};
   const r=await up('work',{profileDir:profile,port:19341,contextIds:['ctx']},{root:dir,pid:async()=>null,compatible:async()=>{},portFree:async()=>{},recover:async()=>{},layer:{extension:ext,binary:()=>'/chrome'},
-    carry:async()=>{order.push('carry');return {status:'carried'};},pipe:()=>({stdio:[],send:async()=>{},close(){}}),launch,ownership:async()=>'start',probe:async()=>'Chrome/158',ready:f=>f(),cdp,
+    carry:async()=>{order.push('carry');return {status:'carried'};},pipe:()=>({stdio:[],send:async()=>{},close(){}}),launch,ownership:async()=>'start',startCDP:async()=>{},probe:async()=>'Chrome/158',ready:f=>f(),cdp,
     execute:async()=>({stdout:JSON.stringify({profiles:[{alias:'work',contextId:'ctx',connected:true,extensionVersion:'1.0.26'}]})})});
   assert.deepEqual(order,['carry','spawn']);assert.deepEqual(r.carried,{status:'carried'});
 });
@@ -156,14 +156,14 @@ test('the state travels on ssh stdin only, never in its arguments, and remote re
   fs.writeFileSync(ssh,`#!/usr/bin/env node
 import fs from 'node:fs';const out=${JSON.stringify(seen)};fs.writeFileSync(out+'/argv.json',JSON.stringify(process.argv.slice(2)),{mode:0o600});
 const chunks=[];for await(const c of process.stdin)chunks.push(c);const body=Buffer.concat(chunks).toString();fs.writeFileSync(out+'/stdin',body,{mode:0o600});
-if(process.argv.at(-1).includes('refuse')){console.error(JSON.stringify({ok:false,code:'PRIVATE_HOLDER_REQUIRED',error:'Confirm this private machine first'}));process.exit(1);}
+if(process.argv.at(-1).includes('refuse')){console.error(JSON.stringify({ok:false,code:'CONTROL_PERMISSIONS',error:'Unsafe control directory'}));process.exit(1);}
 console.log(JSON.stringify({ok:true,data:{holdingMachine:'${OTHER}',received:body.length}}));`,{mode:0o700});
   const payload=JSON.stringify({snapshot:{cookies:[{value:SENTINEL}]}});
   const r=await sendOverSSH('laptop-two',['/opt/cli.mjs','carry-in','demo'],payload,{ssh});
   assert.equal(r.received,payload.length);const argv=read(path.join(seen,'argv.json'));
   assert.deepEqual(argv.slice(0,5),['-T','-o','BatchMode=yes','--','laptop-two']);assert.equal(argv[5],"'node' '/opt/cli.mjs' 'carry-in' 'demo'");assert.ok(!argv.join(' ').includes(SENTINEL));
   assert.equal(fs.readFileSync(path.join(seen,'stdin'),'utf8'),payload);
-  await assert.rejects(sendOverSSH('laptop-two',['/opt/cli.mjs','carry-in','refuse'],payload,{ssh}),e=>e.code==='PRIVATE_HOLDER_REQUIRED'&&!e.message.includes(SENTINEL));
+  await assert.rejects(sendOverSSH('laptop-two',['/opt/cli.mjs','carry-in','refuse'],payload,{ssh}),e=>e.code==='CONTROL_PERMISSIONS'&&!e.message.includes(SENTINEL));
   await assert.rejects(sendOverSSH('-evil',[],payload,{ssh}),{code:'CARRY_HOST'});
 });
 test('through the real command on the other end, the carried login arrives on stdin and is refused on the machine it came from',async t=>{
@@ -184,7 +184,7 @@ test('the receiving machine makes the login with the same sites, writes the stat
   const failed=await receive(file,'demo',{...payload,snapshot:snapshot()},{pid:async()=>null,chrome:()=>'/chrome',launch:fakeLaunch([]),write:async()=>({cookies:{carried:2,of:2},origins:[]}),check:async()=>{throw Object.assign(Error('signed out'),{code:'SIGNED_OUT'});}});
   assert.deepEqual(failed.check,{passed:false,code:'SIGNED_OUT'});assert.equal(failed.created,false);
 });
-test('the receiving machine refuses its own state, other sites under the same name, and an unconfirmed machine',async t=>{
+test('the receiving machine refuses its own state, other sites under the same name, and malformed payloads',async t=>{
   const dir=temp(t),file=path.join(dir,'accounts.json'),holder=account(dir,'work');writeNew(file,{version:1,accounts:{work:holder}});
   const other={...holder.sites.portal,signInUrl:'https://other.example.invalid/',identity:{kind:'generic',url:'https://other.example.invalid/',expected:{}}};
   const p=(over={})=>({version:1,login:'work',from:OTHER,record:{primary:'portal',sites:{portal:other}},snapshot:snapshot(),...over});
@@ -192,7 +192,7 @@ test('the receiving machine refuses its own state, other sites under the same na
   await assert.rejects(receive(file,'work',p()),{code:'CARRY_SITE_MISMATCH'});
   await assert.rejects(receive(file,'work',p({login:'other'})),{code:'CARRY_INPUT'});
   const lone=temp(t),f2=path.join(lone,'accounts.json'),shared={...account(lone,'shared'),machine:{...account(lone).machine,exclusive:false}};writeNew(f2,{version:1,accounts:{shared}});
-  await assert.rejects(receive(f2,'demo',p({login:'demo'}),{pid:async()=>null}),{code:'PRIVATE_HOLDER_REQUIRED'});
+  const carried=await receive(f2,'demo',p({login:'demo'}),{pid:async()=>null,chrome:()=>'/chrome',launch:fakeLaunch([]),write:async()=>({cookies:{carried:0,of:0},origins:[]}),check:async()=>({status:'signed-in'})});assert.equal(carried.created,true);
   await assert.rejects(readPayload({isTTY:true}),{code:'CARRY_INPUT'});
   await assert.rejects(readPayload((async function*(){yield Buffer.from('{"broken '+SENTINEL);})()),e=>e.code==='CARRY_INPUT'&&!e.message.includes(SENTINEL));
 });

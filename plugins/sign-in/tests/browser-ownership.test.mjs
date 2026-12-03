@@ -6,7 +6,7 @@ const exec=promisify(cp.execFile);
 test('verified ownership survives initial readiness failure and a retry',async t=>{
   const dir=temp(t),extension=path.join(dir,'ext'),binary=path.join(dir,'chrome');fs.mkdirSync(extension);fs.writeFileSync(path.join(extension,'manifest.json'),JSON.stringify({version:'1.0.26'}));fs.writeFileSync(binary,'fake');
   const b={profileDir:path.join(dir,'profile'),port:19340,contextIds:[]};
-  const deps={root:dir,pid:async()=>null,compatible:async()=>{},execute:async()=>({stdout:JSON.stringify({profiles:[]})}),portFree:async()=>{},recover:async()=>{},layer:{binary:()=>binary,extension},pipe:()=>({stdio:[],send:async()=>assert.fail('not ready yet'),close:()=>{}}),ownership:async()=> 'owned-start',launch:async()=>({pid:12345}),ready:f=>f(),probe:async()=>{throw Error('not ready');}};
+  const deps={root:dir,pid:async()=>null,compatible:async()=>{},execute:async()=>({stdout:JSON.stringify({profiles:[]})}),portFree:async()=>{},recover:async()=>{},layer:{binary:()=>binary,extension},pipe:()=>({stdio:[],send:async()=>assert.fail('not ready yet'),close:()=>{}}),ownership:async()=> 'owned-start',startCDP:async()=>{},launch:async()=>({pid:12345}),ready:f=>f(),probe:async()=>{throw Error('not ready');}};
   await assert.rejects(up('work',b,deps),/not ready/);const receipt=path.join(dir,'owned/work.json');assert.equal(read(receipt).start,'owned-start');
   await assert.rejects(up('work',b,{...deps,pid:async()=>12345}),/not ready/);assert.equal(read(receipt).pid,12345);
 });

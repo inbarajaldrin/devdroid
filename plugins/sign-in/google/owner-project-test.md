@@ -16,7 +16,7 @@ mkdir -p "$SIGN_IN_HOME"
 chmod 700 "$SIGN_IN_HOME"
 cp -R "$HOME/.devdroid/browser/opencli" "$SIGN_IN_HOME/opencli"
 cp -R "$HOME/.devdroid/browser/opencli-extension" "$SIGN_IN_HOME/opencli-extension"
-node scripts/sign-in.mjs add-site google-project-test --site google --origin https://accounts.google.com --private-machine
+node scripts/sign-in.mjs add-site google-project-test --site google --origin https://accounts.google.com
 ```
 
 The copies above contain only installed code, not login profiles or API credentials.

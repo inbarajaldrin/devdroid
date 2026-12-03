@@ -30,9 +30,15 @@ Chrome for Testing kept saved sign-ins under Chromium's keychain entry, which
 Google Chrome does not read. The first time Chrome opens such a login, its
 cookies, localStorage and IndexedDB carry over through the browsers themselves
 (see Carrying a login); when Chrome for Testing is no longer installed, the
-result says to sign in again once. Use a private machine. Other local people can
-reach a browser's loopback control port; a private directory alone does not
-isolate it. Configure private network access and SSH before using a remote holder.
+result says to sign in again once. Chrome has no TCP control endpoint. Its DevTools
+pipe is shared through an owner-only Unix socket; OpenCLI's HTTP and WebSocket
+transport also uses an owner-only Unix socket, with extension messages relayed
+through the pipe. Socket directories are mode 0700 and sockets are mode 0600.
+Other local accounts cannot connect. Configure private network access and SSH
+before using a remote holder.
+An already-running login with TCP debugging refuses adoption with
+`PROFILE_CONTROL_UNSAFE`; close that login's window before restarting it with
+private control.
 
 Setup asks which sites and whether Google Workspace access is wanted, one
 question at a time. Save the person's answers and reuse them. Setup choices do
@@ -72,12 +78,13 @@ installed daemon without opening logins. Login browsers open on their next use.
 
 Add the site's HTTPS origin with no path, query, fragment or credentials.
 The login name defaults to the site word. A second identity needs a second name;
-each login gets a distinct profile and port. Creation refuses an existing login
-name or profile. `--private-machine` confirms the first local holder; an existing
-private-holder choice is reused.
+each login gets a distinct profile and private control socket. Creation refuses an
+existing login name or profile. The accounts file's `bridge.port` is a stable
+identifier for the private socket; nothing listens on that TCP port. No machine
+ownership question or confirmation flag is needed.
 
 ```sh
-node <plugin>/scripts/sign-in.mjs add-site --site example --origin https://example.invalid --private-machine
+node <plugin>/scripts/sign-in.mjs add-site --site example --origin https://example.invalid
 node <plugin>/scripts/sign-in.mjs open example
 # The person signs in by hand; the agent is notified when it is ready.
 node <plugin>/scripts/sign-in.mjs sign-in-status example
@@ -322,7 +329,7 @@ reasons, watcher health and idle deadlines without starting a browser.
 Explicit `bridge`, `bridge-up-all`, `show` and `wake` share this lifecycle.
 `bridge-down` requires a matching process ownership receipt and no active leases.
 An existing browser can enter the managed lifecycle only after its exact profile,
-port, extension and alias are proved. Unrelated browsers stay protected.
+private control connection, extension and alias are proved. Unrelated browsers stay protected.
 
 The shared OpenCLI daemon must match the pinned version. `CLI_CONFLICT` or
 `DAEMON_CONFLICT` requires aligning callers; the plugin never replaces a foreign
@@ -376,12 +383,12 @@ CLI path. Delegation verifies that machine ID before dispatch and does not deleg
 again. Use the same drive command from the controller; the holder checks identity
 and runs OpenCLI locally. Its browser context is not usable on the controller.
 
-Plain open delegates to the holder's screen; remote `open --controlled` forwards only the browser's loopback control port through an expiring
-SSH tunnel and opens the person's browser inspect view. Add the returned localhost
-target there and inspect the sign-in tab, including provider popups. Tunnels default
-to 900 seconds; `open --ttl SECONDS` accepts 60–3600. The returned cleanup command
-can close the tunnel sooner. Display-free Linux uses headless Chrome. If a native
-dialog cannot appear, use a laptop-local login or a supported phone approval.
+Plain open delegates to the holder's screen. Local `open --controlled` shows its
+controlled sign-in window. Remote `open --controlled` and `--inspect-only` refuse
+with `REMOTE_VIEW_UNAVAILABLE`: Chrome's inspector requires an unauthenticated TCP
+endpoint, which another local account could use. Sign in on the holder's screen
+or keep a login on the laptop. Agent work on display-free Linux uses headless
+Chrome. Native dialogs require a supported screen or phone approval.
 Phone hand-off supports an already displayed approve-on-phone prompt through
 `open LOGIN --device phone --approve`. A QR sign-in needs a second screen.
 
@@ -416,8 +423,8 @@ asked and may name any alias. The running login closes first (refused while work
 holds it). The state travels on ssh's standard input to `carry-in` on the other
 machine, never in arguments, logs or files, and is written straight into Chrome
 there. A login missing on that machine is made with the same sites and recorded
-check, without grants or Google Workspace access; the machine must already be
-confirmed private. The result reports, per origin, how many localStorage keys and
+check, without grants or Google Workspace access. Both carry browsers use private
+pipe control, with no temporary TCP endpoint. The result reports, per origin, how many localStorage keys and
 IndexedDB databases carried (values that cannot be copied, such as non-extractable
 keys, are listed as skipped), how many cookies carried, and whether sign-in's own
 `check` passed there.
@@ -455,7 +462,7 @@ without automatic retries.
 
 `create --from` accepts a single-site login with a fresh profile and no imported
 grants or Google Workspace authorization. It refuses existing profiles or aliases.
-Accounts must have distinct profiles, ports and names.
+Accounts must have distinct profiles, control identifiers and names.
 
 `propose` checks identity and returns a suggested `Signed-in sites (use /sign-in):`
 line for the person's agent instructions. Saved refusals suppress proposals. It
@@ -469,9 +476,10 @@ node <plugin>/scripts/runtime-check.mjs
 ```
 
 `OPENCLI_BIN`, `SIGN_IN_LAUNCHER`, `SSH_BIN`, `CHROME_OPEN_BIN` and `ASK_SCRIPT`
-are trusted executable configuration. The control service uses
-`127.0.0.1:47616`; `SIGN_IN_CONTROL_PORT` overrides its port. `extctl list|state`
-and `invoke bridge.ACCOUNT.up|show` use it. It is never started implicitly.
+are trusted executable configuration. The optional control service and `extctl`
+use an owner-only Unix socket, with the same directory and socket permissions as
+browser control. `extctl list|state` and `invoke bridge.ACCOUNT.up|show` use it.
+It is never started implicitly.
 After changing runtime files, run `runtime-check.mjs --update` and then verify
 with `runtime-check.mjs`.
 
