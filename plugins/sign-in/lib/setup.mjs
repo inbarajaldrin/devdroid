@@ -85,10 +85,20 @@ function dependencyLock() {
   insist(cli?.version === pins.opencli.version && cli?.integrity === pins.opencli.integrity, 'LOCK_MISMATCH', 'OpenCLI package lock does not match its pin');
   for (const [name, entry] of Object.entries(lock.packages)) if (name) insist(entry.integrity && entry.resolved?.startsWith('https://registry.npmjs.org/'), 'LOCK_MISMATCH', 'Every npm dependency must have registry URL and integrity');
 }
+// Login data is private to its owner. Earlier installs created the folder readable by
+// others; setup makes an owned, real folder private instead of refusing every command.
+export function privateRoot(root) {
+  if (!fs.existsSync(root)) return;
+  const stat = fs.lstatSync(root);
+  insist(stat.isDirectory() && !stat.isSymbolicLink() && stat.uid === process.getuid(), 'CONTROL_PERMISSIONS', 'Login data directory must be a folder that belongs to this user');
+  if (stat.mode & 0o077) fs.chmodSync(root, 0o700);
+}
+
 export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, focusRule: desktopFocus, ...dependencies };
   insist(Number(process.versions.node.split('.')[0]) >= 22, 'NODE_VERSION', 'Node 22 or newer is required');
   verifyRuntime(); dependencyLock();
+  privateRoot(d.root);
   const chrome = d.chrome || binary(d.chromeSearch);
   // Validate every supplied input before staging or installing anything.
   const imported = accountsFrom ? validate(read(path.resolve(accountsFrom))) : null;

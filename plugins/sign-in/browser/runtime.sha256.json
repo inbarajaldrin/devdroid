@@ -61,7 +61,7 @@
   "lib/notifications.mjs": "19188b8db92b5c88767ff5bcb1bdf2ac4bac35a5e030c80649904d808d28c16d",
   "lib/plain.mjs": "3427211ea608b1e8620e04e552c6012341cf0195b44c3c5cf966f26ff23dda69",
   "lib/rulings.mjs": "f193323b0a01938b22b27755788b903d18f11077a8cd2429defa9ed69a40edda",
-  "lib/setup.mjs": "ac11886f336a88cd79396e8ebd0203123057552f8350ee2be392e518a396bc47",
+  "lib/setup.mjs": "92f322d0d942147c16a5cc9f772d998aaade81e01e59a5e7cac8bfdc80a9171c",
   "lib/sign-in.mjs": "2d21aa3201c27f2ed6855b30b175e25f842ea934c2aa2394b2547d38afc40bc1",
   "lib/site-skills.mjs": "f9093c2861b766eab7888f5ab5cd0e8674057d1368de290942e5fc8e6afff08b",
   "lib/stale-copy.mjs": "693ddf83ae29331e44779d9b981da0e9b2508d9a1f99f447e73bacaa30670d3e",
