@@ -117,3 +117,22 @@ test('real IndexedDB carry restores 1 KiB and 17 MiB values through bounded requ
     await browserCDP(endpoint,async send=>{await assert.rejects(send('Runtime.evaluate',{expression:' '.repeat(17*1024*1024)}),{code:'CDP_MESSAGE_SIZE'});assert.ok((await send('Browser.getVersion')).product);});
   },{launch});
 });
+
+test('an oversized CDP request with id last gets its size error and keeps the connection usable', {timeout:30000},async t=>{
+  testProcesses(t);
+  await withBrowser(chrome(),path.join(HOME,'id-last'),async endpoint=>{
+    const client=net.createConnection(endpoint);t.after(()=>client.destroy());
+    await new Promise((resolve,reject)=>{client.once('connect',resolve);client.once('error',reject);});
+    const replies=new Map();let input='';
+    const answered=new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Oversized request was silently dropped')),5000);
+      client.once('error',error=>{clearTimeout(timer);reject(error);});
+      client.on('data',chunk=>{input+=chunk;let at;while((at=input.indexOf('\n'))>=0){const reply=JSON.parse(input.slice(0,at));input=input.slice(at+1);replies.set(reply.id,reply);if(replies.has(947)&&replies.has(948)){clearTimeout(timer);resolve();}}});
+    });
+    // Nested ids and id-like string contents must not replace the top-level id.
+    client.write(JSON.stringify({method:'Runtime.evaluate',params:{id:123,expression:'"id":456 '+ ' '.repeat(17*1024*1024)},id:947})+'\n');
+    client.write(JSON.stringify({id:948,method:'Browser.getVersion'})+'\n');
+    await answered;assert.equal(replies.get(947).error.code,'CDP_MESSAGE_SIZE');assert.ok(replies.get(948).result.product);
+    client.destroy();
+  },{launch});
+});

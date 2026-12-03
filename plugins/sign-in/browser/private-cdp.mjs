@@ -49,6 +49,30 @@ export async function startCDP(key, pipe, pid, {extension=''}={}) {
   return endpoint;
 }
 
+// Scan only the top-level id when discarding a large frame. Keep bounded state,
+// skip string contents and nested values, and accept the id in any field order.
+function requestIdScanner(){
+  let depth=0,string=false,escape=false,key='',keyText='',capture=false,expectKey=false,number='',readingID=false,id;
+  const finish=()=>{if(readingID&&number){try{const value=JSON.parse(number);if(Number.isInteger(value))id=value;}catch{}}readingID=false;number='';};
+  return {get id(){return id;},write(text){for(const c of text){
+    if(string){
+      if(capture&&keyText.length<128)keyText+=c;
+      if(escape){escape=false;continue;}
+      if(c==='\\'){escape=true;continue;}
+      if(c==='"'){string=false;if(capture){try{key=JSON.parse(keyText);}catch{key='';}expectKey=false;}capture=false;}
+      continue;
+    }
+    if(readingID&&!number&&/\s/.test(c))continue;
+    if(readingID&&/[0-9eE+.-]/.test(c)){if(number.length<64)number+=c;continue;}
+    if(readingID)finish();
+    if(c==='"'){string=true;capture=depth===1&&expectKey;keyText=capture?'"':'';}
+    else if(c==='{'||c==='['){depth++;if(depth===1)expectKey=true;}
+    else if(c==='}'||c===']')depth--;
+    else if(depth===1&&c===','){expectKey=true;key='';}
+    else if(depth===1&&c===':')readingID=key==='id';
+  }}};
+}
+
 export async function serveCDP(endpoint,pid,start,out,extension) {
   // Never replace a socket: a live or unrecognized control process must be inspected.
   const reader=fs.openSync(out,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK);
@@ -99,20 +123,22 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
     }
   };
   const server=net.createServer(client=>{
-    clients.add(client);client.sessions=new Set();let input='',discarding=false;const decoder=new StringDecoder('utf8');
-    const tooLarge=line=>{
-      const id=Number(line.slice(0,512).match(/"id"\s*:\s*(-?\d+)/)?.[1]);
+    clients.add(client);client.sessions=new Set();let input='',bytes=0,oversized;const decoder=new StringDecoder('utf8');
+    const tooLarge=id=>{
       if(Number.isInteger(id))client.write(JSON.stringify({id,error:{code:'CDP_MESSAGE_SIZE',message:'Private CDP requests must fit within 16 MiB; split the data into smaller requests'}})+'\n');
     };
     client.on('data',chunk=>{
-      input+=decoder.write(chunk);
-      if(discarding){const at=input.indexOf('\n');if(at<0){input='';return;}input=input.slice(at+1);discarding=false;}
-      let at;while((at=input.indexOf('\n'))>=0){
-        const line=input.slice(0,at);input=input.slice(at+1);
-        if(Buffer.byteLength(line)>16*1024*1024){tooLarge(line);continue;}
-        try {const message=JSON.parse(line);if(!Number.isInteger(message.id)||typeof message.method!=='string')throw Error();send(client,message);}catch{client.destroy();return;}
-      }
-      if(input.length>16*1024*1024){tooLarge(input);input='';discarding=true;}
+      const text=decoder.write(chunk);let from=0,at;
+      do{
+        at=text.indexOf('\n',from);const part=text.slice(from,at<0?undefined:at);bytes+=Buffer.byteLength(part);
+        if(!oversized&&bytes>16*1024*1024){oversized=requestIdScanner();oversized.write(input);input='';}
+        if(oversized)oversized.write(part);else input+=part;
+        if(at>=0){
+          if(oversized)tooLarge(oversized.id);
+          else try {const message=JSON.parse(input);if(!Number.isInteger(message.id)||typeof message.method!=='string')throw Error();send(client,message);}catch{client.destroy();return;}
+          input='';bytes=0;oversized=undefined;from=at+1;
+        }
+      }while(at>=0&&from<text.length);
     });
     client.on('error',()=>{});
     client.on('close',()=>{
