@@ -20,6 +20,7 @@
   "browser/package.json": "00ee06fc12d372f59a42ed0e88ea815a419193d70f4c54ba0a868036831dcfeb",
   "browser/private-cdp.mjs": "2ce04051e163a4629d98de45293bd9b3893f51366c13d4fb38b62fca859bd75f",
   "browser/private-opencli.mjs": "09459414091459ab8506d010f26226fe013a1e028bc3f7afef5c69bce7d075cc",
+  "browser/private-socket.mjs": "e37712675e238cee31f80a5cd94e0e7cd8603003d881b1aeb17677bf47054d2f",
   "browser/settings.mjs": "ff48a1ee01338d2612f009a33b26444369fbc3809574b81c8f0ca9fd2d85af3e",
   "browser/versions.json": "e048eed08dd97c48ed03f4e3d5663f40926d103d198783f6184f27085f4e2830",
   "extensions.mjs": "9f41e98a321883a01b999b7dd14c2c1ac09a7030f486de114201993a4caff028",
