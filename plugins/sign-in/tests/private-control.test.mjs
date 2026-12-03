@@ -1,4 +1,4 @@
-import './environment.mjs';
+import {testProcesses} from './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,6 +20,7 @@ import {withBrowser} from '../lib/carry.mjs';
 const exec=promisify(execFile);
 
 test('real login works through private sockets and the pipe, with no Chrome or OpenCLI TCP listener', {timeout:120000}, async t=>{
+  testProcesses(t);
   const chrome=discoverChrome(process.env.SIGN_IN_TEST_CHROME);assert.ok(chrome.chrome,chrome.reason);
   const dependencies=discoverOpencli(path.join(HOME,'opencli'),process.env.SIGN_IN_TEST_OPENCLI);assert.ok(dependencies.opencli,dependencies.reason);
   // Overrides are read-only dependency inputs. Copy before applying the private transport.
@@ -34,11 +35,6 @@ test('real login works through private sockets and the pipe, with no Chrome or O
   patchExtension(extension);patchExtensionTransport(extension);
   const b={name:'private-fixture',profileDir:path.join(HOME,'profiles/private-fixture'),port:19340,headless:true,contextIds:[]};
   let child,daemon;
-  t.after(async()=>{
-    try{await browserCDP(b.port,send=>send('Browser.close'));}catch{}
-    if(child){const exit=new Promise(resolve=>child.exitCode!==null?resolve():child.once('exit',resolve));child.kill();await exit;}
-    if(daemon?.pid)process.kill(daemon.pid,'SIGTERM');
-  });
   const launch=async(binary,args,options)=>{
     child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{detached:true,stdio:options.stdio});
     await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid,child};
@@ -84,12 +80,12 @@ test('unsafe control directories and old TCP browsers refuse, and the action ser
 });
 
 test('a real carry browser reads its profile through a private pipe and closes cleanly', {timeout:30000},async t=>{
+  testProcesses(t);
   const chrome=discoverChrome(process.env.SIGN_IN_TEST_CHROME);assert.ok(chrome.chrome,chrome.reason);
   const profile=path.join(HOME,'carry-fixture');let child;
-  t.after(()=>child?.kill());
   const result=await withBrowser(chrome.chrome,profile,endpoint=>browserCDP(endpoint,send=>send('Browser.getVersion')),{launch:async(binary,args,{stdio})=>{
     assert.ok(!args.some(a=>a.startsWith('--remote-debugging-port')));
-    child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{stdio});
+    child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{stdio,detached:true});
     await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid};
   }});
   assert.ok(result.product.startsWith('Chrome/'));assert.equal(fs.existsSync(path.join(profile,'DevToolsActivePort')),false);assert.ok(child.exitCode!==null);

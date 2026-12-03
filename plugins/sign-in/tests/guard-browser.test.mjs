@@ -1,5 +1,5 @@
 // Page protections in headless Chrome with a disposable profile.
-import './environment.mjs';
+import {testProcesses} from './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,13 +18,14 @@ const PAGE = `<form id=f action="javascript:void(0)" onsubmit="window.sent=(wind
 <a id=del href="#deleted" onclick="window.deleted=1">Delete account</a><button id=more onclick="window.expanded=1">Show more</button>`;
 
 async function browser(t) {
+  testProcesses(t);
   const binary=chromeDependency(t);if(!binary)return null;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-'));
   const pipe=devtoolsPipe();
   const chrome = spawn(binary, ['--headless=new', `--user-data-dir=${dir}`, '--remote-debugging-pipe', '--no-first-run', '--use-mock-keychain', '--password-store=basic', 'about:blank'], { stdio: ['ignore','ignore','ignore',...pipe.stdio], detached: true });
   // Chrome keeps writing to its profile while it shuts down, so remove the folder only after it exits.
   // Its helper processes share its process group and stop with it.
-  t.after(async () => { const exited = new Promise(r => chrome.exitCode !== null ? r() : chrome.once('exit', r)); try { process.kill(-chrome.pid); } catch { chrome.kill(); } await exited; pipe.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
+  t.after(() => { pipe.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
   const {targetInfos}=await pipe.send('Target.getTargets');
   const page=targetInfos.find(p=>p.type==='page');assert.ok(page,'Owned Chrome fixture has no page');
   const {sessionId}=await pipe.send('Target.attachToTarget',{targetId:page.targetId,flatten:true});

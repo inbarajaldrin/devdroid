@@ -1,4 +1,4 @@
-import './environment.mjs';
+import {testProcesses} from './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -24,11 +24,10 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(work){const end=Date.now()+20000;while(Date.now()<end){const result=await work().catch(()=>false);if(result)return result;await pause(50);}throw Error('Disposable transport did not settle');}
 const port=()=>new Promise((resolve,reject)=>{const server=net.createServer();server.once('error',reject);server.listen(0,'127.0.0.1',()=>{const value=server.address().port;server.close(()=>resolve(value));});});
 const chrome=()=>{const value=discoverChrome(process.env.SIGN_IN_TEST_CHROME);assert.ok(value.chrome,value.reason);return value.chrome;};
-async function stopDaemon(proof){if(!proof?.pid)return;const start=processStart(proof.pid);if(!start)return;process.kill(proof.pid,'SIGTERM');await until(async()=>processStart(proof.pid)!==start);}
-const children=[];
-async function launch(binary,args,{stdio}){const child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{stdio});children.push(child);await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid,child};}
+async function launch(binary,args,{stdio}){const child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{stdio,detached:true});await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid,child};}
 
 test('real legacy transport refuses migration while exposed, shuts down safely, then migrates to private control', {timeout:180000},async t=>{
+  testProcesses(t);
   const source=path.join(HOME,'legacy-source'),archive=path.join(HOME,'legacy.tar');privateDir(source);
   const packed=await exec('git',['archive','1cfe7f4','plugins/sign-in'],{cwd:path.resolve(ROOT,'../..'),encoding:'buffer',maxBuffer:16*1024*1024});fs.writeFileSync(archive,packed.stdout);
   await run('tar',['-xf',archive,'-C',source]);
@@ -47,12 +46,7 @@ test('real legacy transport refuses migration while exposed, shuts down safely, 
   fs.writeFileSync(constants,fs.readFileSync(constants,'utf8').replace('DEFAULT_DAEMON_PORT = 19825','DEFAULT_DAEMON_PORT = '+legacyPort));
   fs.writeFileSync(background,fs.readFileSync(background,'utf8').replace('DAEMON_PORT = 19825','DAEMON_PORT = '+legacyPort));
   const receipt=read(path.join(HOME,'install.json'));receipt.files.opencli=fileHashes(path.join(HOME,'opencli'));receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(extension);atomicJSON(path.join(HOME,'install.json'),receipt);
-  let daemon=spawn(process.execPath,[path.join(pkg,'daemon.js')],{stdio:'ignore'}),browser;
-  t.after(async()=>{
-    for(const child of children){if(child.exitCode===null&&!child.signalCode)child.kill();}
-    if(daemon.exitCode===null&&!daemon.signalCode)daemon.kill();
-    const current=await daemonStatus();if(current?.pid&&processStart(current.pid))process.kill(current.pid,'SIGTERM');
-  });
+  let daemon=spawn(process.execPath,[path.join(pkg,'daemon.js')],{stdio:'ignore',detached:true}),browser;
   await until(async()=>{const r=await fetch(`http://127.0.0.1:${legacyPort}/status`,{headers:{'X-OpenCLI':'1'}});return (await r.json()).pid===daemon.pid;});
   browser=await oldBridge.up('work',a.bridge,{compatible:async()=>{},layer:{extension,binary:chrome},launch});
   a.bridge.contextIds=[browser.contextId];atomicJSON(file,{version:1,accounts:{work:a}});
@@ -79,14 +73,14 @@ test('real legacy transport refuses migration while exposed, shuts down safely, 
 });
 
 test('SIGKILL recovery reclaims only a proven dead daemon or controller socket', {timeout:60000},async t=>{
+  testProcesses(t);
   await compatible({start:true});const first=await daemonStatus(),endpoint=socketPath('opencli');
   process.kill(first.pid,'SIGKILL');await until(async()=>!processStart(first.pid));assert.ok(fs.lstatSync(endpoint).isSocket());
   await compatible({start:true});const next=await daemonStatus();assert.notEqual(next.pid,first.pid);
-  t.after(()=>stopDaemon(next));
   await assert.rejects(recoverPrivateSocket(endpoint),{code:'CONTROL_ACTIVE'});
   const pipe=devtoolsPipe(),profile=path.join(HOME,'controller-crash'),key=19442;
   const {pid}=await launch(chrome(),['--headless=new','--remote-debugging-pipe','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','ignore',...pipe.stdio]});
-  t.after(()=>{try{process.kill(pid,'SIGTERM');}catch{}pipe.close();});
+  t.after(()=>pipe.close());
   await startCDP(key,pipe,pid);const controller=read(socketOwnerFile(socketPath(key)));
   process.kill(controller.pid,'SIGKILL');await until(async()=>!processStart(controller.pid));
   // Paths and Chrome descriptors are still held by this throwaway caller.
@@ -98,9 +92,10 @@ test('SIGKILL recovery reclaims only a proven dead daemon or controller socket',
 });
 
 test('an already-running configured worker gets the controller binding without client attachments replacing it', {timeout:60000},async t=>{
-  await compatible({start:true});const daemon=await daemonStatus();t.after(()=>stopDaemon(daemon));const extension=fs.realpathSync(path.join(HOME,'opencli-extension',pins.extension.version)),pipe=devtoolsPipe(),key=19443;
+  testProcesses(t);
+  await compatible({start:true});const extension=fs.realpathSync(path.join(HOME,'opencli-extension',pins.extension.version)),pipe=devtoolsPipe(),key=19443;
   const {pid}=await launch(chrome(),['--headless=new','--remote-debugging-pipe','--enable-unsafe-extension-debugging','--user-data-dir='+path.join(HOME,'running-worker'),'about:blank'],{stdio:['ignore','ignore','ignore',...pipe.stdio]});
-  t.after(()=>{try{process.kill(pid,'SIGTERM');}catch{}pipe.close();});
+  t.after(()=>pipe.close());
   await pipe.send('Extensions.loadUnpacked',{path:extension});
   await until(async()=>(await pipe.send('Target.getTargets')).targetInfos.some(t=>t.type==='service_worker'&&t.url.endsWith('/dist/background.js')));
   await startCDP(key,pipe,pid,{extension});pipe.close();
@@ -111,7 +106,8 @@ test('an already-running configured worker gets the controller binding without c
   await browserCDP(key,send=>send('Browser.close'));
 });
 
-test('real IndexedDB carry restores 1 KiB and 17 MiB values through bounded requests', {timeout:60000},async()=>{
+test('real IndexedDB carry restores 1 KiB and 17 MiB values through bounded requests', {timeout:60000},async t=>{
+  testProcesses(t);
   await withBrowser(chrome(),path.join(HOME,'large-carry'),async endpoint=>{
     for(const size of [1024,17*1024*1024]){
       const origin='https://carry.invalid',snapshot={cookies:[],storage:[{origin,localStorage:{},indexedDB:[{name:'large',version:1,stores:[{name:'data',keyPath:null,autoIncrement:false,indexes:[],records:[['key','x'.repeat(size)]]}]}]}]};

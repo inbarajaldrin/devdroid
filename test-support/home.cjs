@@ -76,4 +76,10 @@ for (const target of [fs, fs.promises]) {
   }
 }
 syncBuiltinESMExports();
+// Detached daemons and controllers inherit the fixture's process receipt scope.
+if (process.env.DEVDROID_TEST_PROCESS_SCOPE) {
+  const processes = require('./processes.cjs');
+  processes.record(process.env.DEVDROID_TEST_PROCESS_SCOPE,process.pid);
+  processes.install(process.env.DEVDROID_TEST_PROCESS_SCOPE);
+}
 if (ownsHome) process.once('exit', () => fs.rmSync(scratch, {recursive: true, force: true}));
