@@ -7,8 +7,8 @@ on December 2, 2026, and adds a built-in update path.
 
 ### Updates
 
-- The new devdroid core announces new releases in your terminal, at most once
-  a day. All plugins share one version and depend on the core in Claude Code;
+- The new devdroid core announces new releases in your terminal when a
+  session starts, checking at most once a day. All plugins share one version and depend on the core in Claude Code;
   install the core first in Codex.
 - `/devdroid:update` in Claude Code, or `$devdroid:update` in Codex, shows the
   release notes and asks before updating installed plugins and runtimes.
@@ -26,14 +26,28 @@ on December 2, 2026, and adds a built-in update path.
 - Site-specific identity checks move out of the generic engine; Google
   Workspace keeps its own. Recurring website work can live in personal
   adapters and skills.
+- Signing in opens plain Google Chrome with no tool attached, so sites that
+  sign in through a Google account accept it. On macOS, Chrome starts in your
+  desktop session even when an agent on another machine asks for it.
+- Login browsers no longer open a network control port; agents reach them
+  only through private channels, so other accounts on the same computer
+  cannot drive them, and setup no longer asks whether the machine is private.
+  Watching a login's browser remotely through an SSH tunnel is no longer
+  available.
+- When you sign in at another machine's screen, you are asked once where to
+  keep the login. `remove LOGIN` deletes a login after you confirm.
 - Agents can use broader browser commands and page scripts on a verified
-  site, with scoped grants for page changes and a fresh decision before
-  consequential final steps. Passwords and authentication codes stay with
-  the person; browser output redacts secrets.
+  site. Page changes need a standing grant or a one-time Allow. For final,
+  paid or hard-to-undo steps, your current request is the decision when it
+  names the action; agents ask when there is none or the details differ.
+  Passwords and authentication codes stay with you; browser output redacts
+  secrets. Sign-in challenges are recognized from the page's actual fields.
 - Carry a login to another of your machines with approval. Secret files a
   page offers download straight to files only you can read.
-- Google Workspace adds a Personal-audience path for creator-only apps,
-  alongside Testing and Production.
+- Google Workspace API calls run within the permissions you approve with
+  Google, reads and changes alike. Setup adds a Personal-audience path for
+  creator-only apps, alongside Testing and Production.
+- Site skills are saved for the agent that created them, Claude Code or Codex.
 - Improved background windows and tabs, with KDE and GNOME focus protection.
   Detected Keychain or cookie loss restores saved cookies and stops the
   browser with recovery instructions.
@@ -44,6 +58,8 @@ on December 2, 2026, and adds a built-in update path.
 - `move-session` moves an agent session to another machine and back,
   optionally with its workspace, preserving its name and supported settings.
   A returned Codex thread opens in its own window.
+- History search covers Claude Code and Codex sessions by default, on this
+  machine and others.
 - `/ask` starts persistent named agents, renames them and reopens stopped
   ones across supported agents. It follows moved sessions through a location
   record limited to your registered machines.
@@ -65,8 +81,8 @@ on December 2, 2026, and adds a built-in update path.
 - `/list` filters agents across reachable machines. `/usage` reads each
   declared account, including multiple organizations on one email.
 - Wake words work anywhere in a message; rename agents from WhatsApp. Each
-  shared chat has its own AI label and headers. Actions affecting other
-  people still need your approval.
+  shared chat has its own AI label and headers. Any WhatsApp action can be
+  requested; actions affecting other people need your approval.
 - File-backed attachments and received media support up to 2 GiB, previously
   25 MiB.
 
@@ -75,6 +91,9 @@ on December 2, 2026, and adds a built-in update path.
 - Career uses workspace recipes instead of built-in job-site detection and
   vendor feed parsers. Companies use their explicit login; sign-in keeps the
   logins themselves. Upgraded recipes may need mapping before use.
+- Career uses whichever browser runtime sign-in has verified, fills ordinary
+  checkboxes and public usernames, sends notifications to a chat you choose,
+  and installs its dependencies for the agent you are using.
 - Retired sign-in identity kinds convert to the lower-assurance generic
   check. Personal adapters live in `~/.opencli/clis`.
 - With two text accounts on one machine, `othersAccount` must name the second
