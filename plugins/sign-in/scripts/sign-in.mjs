@@ -31,6 +31,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
     (a file the page offers goes straight to an owner-only file (600), never through the agent; only field names come back)
   create ACCOUNT --from ACCOUNT_JSON
   add-site [LOGIN] --site SITE --origin HTTPS_ORIGIN [--private-machine]
+  remove LOGIN (permanently delete this login after confirmation on its holder's screen)
   split ACCOUNT --keep SITE [--names JSON_FILE]
   cookies LOGIN --to PATH|HOST:PATH [--site SITE] (the login's site cookies as a Netscape file only the owner can read, for a tool such as yt-dlp; allowed once per login and place in a window)
   carry LOGIN [--to SSH_ALIAS] (bring a Chrome for Testing login's sign-in into Google Chrome; with --to, copy it to another of the owner's machines: asked in an approval window unless the owner runs it)
@@ -56,7 +57,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','private-machine']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','ttl','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
+    create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin','private-machine']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     'runtime-stop':[0,[]],'runtime-start':[0,[]],
   };
@@ -110,6 +111,10 @@ async function dispatch(argv,dependencies={}){
   if(cmd==='overview')return (await import('../browser/ext-bridge.mjs')).command(file,'state');
   if(cmd==='bridge-up-all'){const result=[];for(const [login,a]of Object.entries(data.accounts))if(local(a.machine))result.push(await main(['--accounts',file,'bridge',login]));return result;}
   const a=accountAt(data,name);insist(!onHolder||(local(a.machine)&&machineId()===onHolder),'WRONG_MACHINE','Delegated command reached the wrong stable machine; correct SSH routing');
+  if(cmd==='remove'){
+    if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['remove',name]);
+    return (await import('../lib/login-removal.mjs')).removeLogin(file,name,dependencies.remove);
+  }
   if(cmd==='site-skill')return (await import('../lib/site-skills.mjs')).makeSiteSkill(file,name,a,o.site,{...dependencies.siteSkill,...(o.harness?{harness:o.harness}:{})});
   if(siteCLI.handles(cmd))return siteCLI.dispatch({cmd,file,name,route,options:o,rest,data,a},human);
   if(cmd==='cookies'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['cookies',name,...(o.site?['--site',o.site]:[]),'--to',o.to]);return (await import('../lib/export-cookies.mjs')).exportCookies(file,name,a,o);}

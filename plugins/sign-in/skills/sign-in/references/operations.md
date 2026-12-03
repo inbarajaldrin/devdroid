@@ -103,6 +103,12 @@ That hand-off has a separate human tab; its keeper reads without navigating and
 two matching observations record the identity. `finish LOGIN` and
 `cancel-sign-in LOGIN` manage this controlled hand-off.
 
+`remove LOGIN` asks for confirmation in the holder's existing on-screen approval
+window, then closes that login's browser and permanently deletes its record,
+Chrome profile, saved login tools and generated skills for that account source;
+a refusal or unanswered window deletes nothing, and other logins stay in place.
+Finish any active login work before removing it.
+
 For a sign-in screen on another machine, pass `open --agent-machine ID` with the
 agent's stable `machine` ID over SSH (delegation passes it automatically): the
 window asks once per machine pair and recommends the agent's machine unless often
