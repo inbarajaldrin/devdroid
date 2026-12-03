@@ -70,33 +70,23 @@ class RemoteInstallRecordTests(unittest.TestCase):
         )
         self.assertEqual(self.run_remote(["x"])[1].strip(), "mine x")
 
-    def test_no_record_stops_naming_the_host(self):
-        self.install("unrecorded")  # a cache copy alone is not an install
-        with self.assertRaises(SystemExit) as stop:
-            self.run_remote(["search", "q"])
-        self.assertIn("box", str(stop.exception))
-        self.assertIn("installed_plugins.json", str(stop.exception))
-
-    def test_project_only_install_is_no_record(self):
-        self.write_record(self.install("proj", scope="project", project="/some/repo"))
-        with self.assertRaises(SystemExit) as stop:
-            self.run_remote(["search", "q"])
-        self.assertIn("box", str(stop.exception))
-
-    def test_recorded_install_without_cq_stops(self):
-        plugin_id, entry = self.install("gone")
-        entry["installPath"] = str(self.home / "missing")
-        self.write_record((plugin_id, entry))
-        with self.assertRaises(SystemExit) as stop:
-            self.run_remote(["search", "q"])
-        self.assertIn("box", str(stop.exception))
-        self.assertIn(cq.REMOTE_PATH, str(stop.exception))
-
-    def test_search_and_provenance_stop_without_a_record_too(self):
-        for argv in (["search", "q"], ["provenance", "x.py", "--json"]):
-            with self.assertRaises(SystemExit) as stop:
-                self.run_remote(argv)
-            self.assertIn("box", str(stop.exception))
+    def test_missing_remote_install_refuses_search_and_provenance(self):
+        registry = self.home / '.claude/plugins/installed_plugins.json'
+        self.install('unrecorded')
+        for state in ('absent', 'project-only', 'missing-script'):
+            registry.unlink(missing_ok=True)
+            if state == 'project-only':
+                self.write_record(self.install('proj', scope='project', project='/some/repo'))
+            elif state == 'missing-script':
+                name, entry = self.install('gone')
+                entry['installPath'] = str(self.home / 'missing')
+                self.write_record((name, entry))
+            for argv in (['search', 'q'], ['provenance', 'x.py', '--json']):
+                with self.subTest(state=state, command=argv[0]):
+                    with self.assertRaises(SystemExit) as stop:
+                        self.run_remote(argv)
+                    self.assertIn('box', str(stop.exception))
+                    self.assertIn(cq.REMOTE_PATH if state == 'missing-script' else 'installed_plugins.json', str(stop.exception))
 
     def test_codex_registry_without_a_claude_install(self):
         self.codex_home = self.home / 'custom-codex'
