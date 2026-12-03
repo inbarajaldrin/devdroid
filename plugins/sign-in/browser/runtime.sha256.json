@@ -18,6 +18,8 @@
   "browser/opencli-bridge.mjs": "5ae9d4711c84b1b6bc65da0b730a82549dbc8bba09981b01ed6a1e80f5c29993",
   "browser/package-lock.json": "deee2473f155b618870321a5c8a422329416270680f29ba65158718a2b686b2a",
   "browser/package.json": "00ee06fc12d372f59a42ed0e88ea815a419193d70f4c54ba0a868036831dcfeb",
+  "browser/private-cdp.mjs": "95ea67c0d6c0242ffbd9033affd086022cc8c67f5e9e427ebf0ea429ea07681d",
+  "browser/private-opencli.mjs": "09459414091459ab8506d010f26226fe013a1e028bc3f7afef5c69bce7d075cc",
   "browser/settings.mjs": "ff48a1ee01338d2612f009a33b26444369fbc3809574b81c8f0ca9fd2d85af3e",
   "browser/versions.json": "e048eed08dd97c48ed03f4e3d5663f40926d103d198783f6184f27085f4e2830",
   "extensions.mjs": "9f41e98a321883a01b999b7dd14c2c1ac09a7030f486de114201993a4caff028",
