@@ -7,7 +7,9 @@ Codex marketplace from `config.toml` in the background also uses Python 3.11+'s
 TOML parser. Both hosts can load `hooks/hooks.json`; Codex requires you to trust
 the hook in `/hooks` before it runs.
 
-Session start launches a detached check asynchronously. It uses a five-second
+Session start shows the notice saved by the last check, then starts the next
+check in the background, so a newly found release appears at a later session
+start. The check uses a five-second
 HTTP timeout (seven seconds for `gh`) and checks at most once a day per source,
 channel, ref and installed version, including failed attempts. A newer version
 produces one terminal notice. Other outcomes and errors stay silent. Requests

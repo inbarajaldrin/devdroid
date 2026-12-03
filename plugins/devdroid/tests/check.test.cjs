@@ -50,3 +50,14 @@ test('private repository uses gh login when available; missing authentication is
     assert.equal(result?.latest||null,authenticated?'1.0.1-test.1':null);assert.ok(JSON.parse(fs.readFileSync(calls)).includes('repos/example/private-trial/releases?per_page=100'));
   }
 });
+
+test('session start shows the saved notice only for this installed version and source',async t=>{
+  const {savedNotice}=await import('../scripts/session-start.mjs');
+  const cache=fixture(t),env={},config={source:repo,channel:'prerelease'};
+  const save=(installed,update_available)=>fs.writeFileSync(path.join(cache,'update.json'),JSON.stringify({key:JSON.stringify([repo,'prerelease','',installed]),checkedAt:1,result:{installed,latest:'1.0.0',update_available}}));
+  save('0.0.0-test.0',true);
+  assert.equal(savedNotice({env,installed:'0.0.0-test.0',config,cache}),'devdroid v1.0.0 is available (you have v0.0.0-test.0). Run /devdroid:update');
+  assert.equal(savedNotice({env,installed:'1.0.0',config,cache}),null);
+  save('0.0.0-test.0',false);assert.equal(savedNotice({env,installed:'0.0.0-test.0',config,cache}),null);
+  save('0.0.0-test.0',true);assert.equal(savedNotice({env:{DEVDROID_NO_UPDATE_CHECK:'1'},installed:'0.0.0-test.0',config,cache}),null);
+});
