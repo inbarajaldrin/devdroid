@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import fs from 'node:fs';import http from 'node:http';import {socketPath} from '../browser/private-cdp.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT, machineId, writeNew } from '../lib/core.mjs';
@@ -14,7 +14,7 @@ export const observed={state:'ready',identity:{marker:'Avery Example'}};
 export function layer(t){
   const dir=temp(t),root=path.join(dir,'browser'),file=path.join(root,'accounts.json'),calls=[];
   const chrome=path.join(dir,'Google Chrome');fs.writeFileSync(chrome,'fake Chrome',{mode:0o700});
-  const deps={root,target:platform(),chrome,shared:async()=>[],status:async()=>({daemonVersion:pins.opencli.version,profiles:[]}),execute:async(bin,args)=>{
+  const deps={root,privateTransport:()=>{},target:platform(),chrome,shared:async()=>[],status:async()=>({daemonVersion:pins.opencli.version,profiles:[]}),execute:async(bin,args)=>{
     calls.push({bin,args});if(bin==='npm'){const prefix=args[args.indexOf('--prefix')+1];fs.mkdirSync(path.join(prefix,'node_modules/.bin'),{recursive:true});fs.writeFileSync(path.join(prefix,'node_modules/.bin/opencli'),'fake CLI');return {stdout:''};}
     if(args.includes('doctor'))throw Error('Doctor must not call stock doctor');
     return {stdout:bin.endsWith('opencli')?pins.opencli.version:'Google Chrome 158.0.8127.88'};
@@ -24,11 +24,11 @@ export function layer(t){
   const source=path.join(dir,'input.json');writeNew(source,{version:1,accounts:{work:account(dir)}});
   return {dir,root,file,source,calls,deps};
 }
-export function fakeCLI(t){
+export function fakeCLI(t,{daemonVersion=pins.opencli.version}={}){
   const f=config(t),log=path.join(f.dir,'calls.jsonl'),script=path.join(f.dir,'fake.mjs');
   fs.writeFileSync(script,`#!/usr/bin/env node
 import fs from 'node:fs';const args=process.argv.slice(2);fs.appendFileSync(process.env.CALLS,JSON.stringify({bin:process.argv[1],args,ownedCleanup:process.env.OPENCLI_CLOSE_OWNED_TAB})+'\\n');
-if(process.argv[1].includes('keeper')&&process.send){if(args[0]==='tunnel'){const state=JSON.parse(fs.readFileSync(args[1]));fs.appendFileSync(process.env.CALLS,JSON.stringify({bin:state.open[0],args:state.open.slice(1)})+'\\n');}process.send({ready:true});}
+if(process.argv[1].includes('keeper')&&process.send)process.send({ready:true});
 if(process.env.FAIL){console.error('fake failed https://example.invalid/oauth?secret=never-print');process.exit(7);}
 if(args.includes('--version')){console.log('${pins.opencli.version}');process.exit(0);}
 if(process.env.PRIVATE_FAILURE){console.error('client_secret=PRIVATE-FAKE-SECRET');process.exit(7);}
@@ -50,7 +50,7 @@ if(process.argv[1].includes('ssh'))data={holdingMachine:'f'.repeat(64),result:da
 console.log(JSON.stringify({ok:true,data}));
 `,{mode:0o700});
   const bins={};for(const name of ['opencli','launcher','ssh','chrome','keeper']){bins[name]=path.join(f.dir,name+'.mjs');fs.copyFileSync(script,bins[name]);fs.chmodSync(bins[name],0o700);}
-  const loader=path.join(f.dir,'fetch.mjs');fs.writeFileSync(loader,`import {createRequire,syncBuiltinESMExports} from 'node:module';const req=createRequire(import.meta.url),cp=req('node:child_process'),fs=req('node:fs'),util=req('node:util');const real=cp.execFile;cp.execFile=function(bin,args,opts,cb){if(bin==='dscl'){queueMicrotask(()=>cb(null,'test-user '+process.getuid()+'\\n',''));return {};}return real.apply(this,arguments);};cp.execFile[util.promisify.custom]=(bin,args,opts)=>new Promise((resolve,reject)=>cp.execFile(bin,args,opts,(e,stdout,stderr)=>{if(e){e.stdout=stdout;e.stderr=stderr;reject(e);}else resolve({stdout,stderr});}));const read=fs.readFileSync;fs.readFileSync=function(file,...args){if(file==='/etc/passwd')return 'test:x:'+process.getuid()+':1::/tmp:/bin/sh';return read.call(this,file,...args);};syncBuiltinESMExports();globalThis.fetch=async()=>({ok:true,json:async()=>({daemonVersion:'${pins.opencli.version}',profiles:[]})});`);
-  const env={...process.env,HOME:f.dir,SIGN_IN_HOME:path.join(f.dir,'browser'),OPENCLI_BIN:bins.opencli,SIGN_IN_LAUNCHER:bins.launcher,SIGN_IN_KEEPER:bins.keeper,SSH_BIN:bins.ssh,CHROME_OPEN_BIN:bins.chrome,NODE_OPTIONS:[process.env.NODE_OPTIONS,`--import=${JSON.stringify(loader)}`].filter(Boolean).join(' '),CALLS:log,OBSERVED:JSON.stringify(observed),TEST_PORT:String(f.a.bridge.port)};
+  const endpoint=socketPath('opencli',path.join(f.dir,'browser')),server=http.createServer((req,res)=>res.end(JSON.stringify({daemonVersion,profiles:[]})));server.listen(endpoint,()=>fs.chmodSync(endpoint,0o600));t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const env={...process.env,HOME:f.dir,SIGN_IN_HOME:path.join(f.dir,'browser'),OPENCLI_BIN:bins.opencli,SIGN_IN_LAUNCHER:bins.launcher,SIGN_IN_KEEPER:bins.keeper,SSH_BIN:bins.ssh,CHROME_OPEN_BIN:bins.chrome,CALLS:log,OBSERVED:JSON.stringify(observed),TEST_PORT:String(f.a.bridge.port)};
   return {...f,bins,env,calls:()=>fs.existsSync(log)?fs.readFileSync(log,'utf8').trim().split('\n').map(JSON.parse):[]};
 }

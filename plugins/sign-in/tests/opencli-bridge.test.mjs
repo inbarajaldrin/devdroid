@@ -1,4 +1,4 @@
-import './environment.mjs';
+import {testProcesses} from './environment.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -140,8 +140,9 @@ s.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\\0'))>=0){const m=JSON.parse
 fs.writeSync(4,JSON.stringify(m.method==='Extensions.loadUnpacked'?{id:m.id,result:{id:'loaded:'+m.params.path}}:{id:m.id,error:{message:'Method not available'}})+'\\0');}});
 s.on('end',()=>process.exit(3));process.on('message',m=>process.send(m));setInterval(()=>{},1000);`;
 test('the DevTools pipe loads the extension and outlives the launcher that opened it', async t => {
+  testProcesses(t);
   const pipe = devtoolsPipe(), child = spawn(process.execPath, ['-e', FAKE_BROWSER], { stdio: ['ignore', 'ignore', 'inherit', ...pipe.stdio, 'ipc'] });
-  let exited = false; child.once('exit', () => { exited = true; }); t.after(() => { if (!exited) child.kill(); });
+  let exited = false; child.once('exit', () => { exited = true; });
   assert.deepEqual(await pipe.send('Extensions.loadUnpacked', { path: '/ext' }, { exited: () => exited }), { id: 'loaded:/ext' });
   await assert.rejects(pipe.send('Extensions.uninstall', {}, { exited: () => exited }), /Method not available/);
   pipe.close();

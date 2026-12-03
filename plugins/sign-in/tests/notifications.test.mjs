@@ -97,14 +97,11 @@ test('ask transport uses a private prompt file, exact session routing and typed 
   assert.deepEqual(fs.readdirSync(path.dirname(f.stateFile)).filter(name=>name.startsWith('.notice-')),[]);
   const result=await sendNotification({kind:'codex',id:codex},'Short fixture notice.',f.stateFile,{env:{ASK_SCRIPT:script},execute:async(_bin,args)=>{atomicJSON(args[args.indexOf('--outcome')+1],{version:1,kind:'not-delivered'});throw Error('fixture refused');}});assert.equal(result.code,'ASK_DELIVERY_FAILED');
 });
-test('CLI records the opener and explicit target, exposes notification state and forwards the request to a holder',async t=>{
+test('CLI records the opener and explicit target and exposes notification state',async t=>{
   const f=fakeCLI(t),exec=promisify(execFile),invoke=async args=>JSON.parse((await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',f.file,...args],{env:{...f.env,CODEX_THREAD_ID:codex}})).stdout).data;
   await invoke(['open','work','--controlled','--notify','claude:example-agent']);
   const state=await invoke(['sign-in-status','work']);assert.deepEqual(state.opener,{codexThreadId:codex});assert.deepEqual(state.notify,{kind:'claude',id:'example-agent'});assert.equal(state.notification.status,'pending');
   const stateFile=signInFile(f.file,'work',f.a,'portal',f.env.SIGN_IN_HOME),stored=read(stateFile);atomicJSON(stateFile,{...stored,status:'completed'});
   await notifyHandoff(stateFile,stored.generation,{send:async()=>{throw Error('fixture delivery failed');}});
   const failed=await invoke(['sign-in-status','work']);assert.equal(failed.status,'completed');assert.equal(failed.notification.status,'failed');assert.equal(failed.notification.code,'ASK_DELIVERY_FAILED');
-  const remote=fakeCLI(t),data=read(remote.file);data.accounts.work.machine.id='f'.repeat(64);data.accounts.work.machine.ssh='holder';atomicJSON(remote.file,data);
-  await exec(process.execPath,[path.join(ROOT,'scripts/sign-in.mjs'),'--accounts',remote.file,'open','work','--controlled','--ttl','60'],{env:{...remote.env,CODEX_THREAD_ID:codex}});
-  const delegated=remote.calls().find(c=>c.args.at(-1)?.includes("'window'"));assert.ok(delegated.args.at(-1).includes('--notification-request'));assert.ok(delegated.args.at(-1).includes(codex));
 });

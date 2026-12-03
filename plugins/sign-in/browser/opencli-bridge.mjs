@@ -2,15 +2,19 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
+import {StringDecoder} from 'node:string_decoder';
 import { execFileSync } from 'node:child_process';
 import { Refusal } from '../lib/core.mjs';
 import { readsVersion } from './extension-reads.mjs';
+import {transportVersion} from './private-opencli.mjs';
+import {socketPath} from './private-cdp.mjs';
 
 // Google Chrome 137+ ignores --load-extension; it loads an unpacked extension only through
 // Extensions.loadUnpacked on a DevTools pipe (--remote-debugging-pipe --enable-unsafe-extension-debugging).
 // Chrome reads commands on fd 3 and writes replies on fd 4, and quits when either pipe closes. The browser
 // outlives its launcher, so both are named pipes that Chrome itself holds open for reading and writing:
-// they never reach end-of-file. The launcher keeps its own handles only long enough to load the extension.
+// they never reach end-of-file. A private control process keeps reading them for the browser's lifetime.
 export function devtoolsPipe({ dir = os.tmpdir() } = {}) {
   const tmp = fs.mkdtempSync(path.join(dir, 'sign-in-pipe-')), handles = [];
   try {
@@ -23,9 +27,9 @@ export function devtoolsPipe({ dir = os.tmpdir() } = {}) {
   return {
     paths: [path.join(tmp, 'in'), path.join(tmp, 'out')],
     stdio: [chromeIn, chromeOut],
-    async send(method, params = {}, { timeout = 30000, exited = () => false } = {}) {
+    async send(method, params = {}, { timeout = 30000, exited = () => false, sessionId } = {}) {
       const requestId = ++id;
-      fs.writeSync(chromeIn, JSON.stringify({ id: requestId, method, params }) + '\0');
+      fs.writeSync(chromeIn, JSON.stringify({ id: requestId, method, params, ...(sessionId?{sessionId}:{}) }) + '\0');
       const end = Date.now() + timeout, chunk = Buffer.alloc(65536);
       while (true) {
         let n = 0;
@@ -55,30 +59,28 @@ export function extensionRefusal(browser, why) {
 // work(send, on, {closed}): send(method, params, sessionId) answers one command; on(method, listener) hears events,
 // each with its params and the session it came from.
 export async function browserCDP(port, work, { timeout = 5000 } = {}) {
-  const info = await (await fetch(`http://127.0.0.1:${port}/json/version`, {
-    signal: AbortSignal.timeout(5000),
-  })).json();
-  const ws = new WebSocket(info.webSocketDebuggerUrl);
+  const ws = net.connect(typeof port==='string'?port:socketPath(port));
   const pending = new Map(), listeners = new Map();
   let id = 0, markClosed;
   const closed=new Promise(resolve=>{markClosed=resolve;});
-  ws.onclose=()=>{for(const request of pending.values()){clearTimeout(request.timer);request.reject(new Error('CDP connection closed'));}pending.clear();markClosed();};
+  ws.on('close',()=>{for(const request of pending.values()){clearTimeout(request.timer);request.reject(new Error('CDP connection closed'));}pending.clear();markClosed();});
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('CDP connection timed out')), 5000);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error('CDP connection failed')); };
+      ws.once('connect', () => { clearTimeout(timer); resolve(); });
+      ws.on('error', () => { clearTimeout(timer); reject(new Error('Private CDP connection failed; restart this login browser through sign-in')); });
     });
-    ws.onmessage = event => {
-      const message = JSON.parse(event.data);
+    let input='';const decoder=new StringDecoder('utf8');
+    const receive = message => {
       if (message.method) { for (const listener of listeners.get(message.method) || []) listener(message.params, message.sessionId); return; }
       const request = pending.get(message.id);
       if (!request) return;
       pending.delete(message.id);
       clearTimeout(request.timer);
-      if (message.error) request.reject(new Error(message.error.message));
+      if (message.error) request.reject(Object.assign(new Error(message.error.message),{code:message.error.code||'CDP_REFUSED'}));
       else request.resolve(message.result);
     };
+    ws.on('data',chunk=>{input+=decoder.write(chunk);let at;while((at=input.indexOf('\n'))>=0){const line=input.slice(0,at);input=input.slice(at+1);receive(JSON.parse(line));}});
     return await work((method, params = {}, sessionId) => new Promise((resolve, reject) => {
       const requestId = ++id;
       const timer = setTimeout(() => {
@@ -86,14 +88,14 @@ export async function browserCDP(port, work, { timeout = 5000 } = {}) {
         reject(new Error(`CDP ${method} timed out`));
       }, timeout);
       pending.set(requestId, { resolve, reject, timer });
-      ws.send(JSON.stringify({ id: requestId, method, params, ...(sessionId ? { sessionId } : {}) }));
+      ws.write(JSON.stringify({ id: requestId, method, params, ...(sessionId ? { sessionId } : {}) })+'\n');
     }), (method, listener) => { listeners.set(method, [...(listeners.get(method) || []), listener]); }, {closed});
   } finally {
     for (const request of pending.values()) {
       clearTimeout(request.timer);
       request.reject(new Error('CDP connection closed'));
     }
-    ws.close();
+    ws.destroy();
   }
 }
 
@@ -109,7 +111,9 @@ export async function ensureExtension(send, extensionPath, browser) {
   // Chrome keeps running an unpacked extension's cached worker when its files change under the same version.
   // Loading the folder again is Chrome's own reload: the worker comes back with the files on disk.
   const wanted = readsVersion(extensionPath);
-  if (current && (wanted === null || await inWorker(send, extensionPath, 'String(globalThis.devdroidReadsVersion || 0)', 'Cannot read the extension version').catch(() => null) === String(wanted))) return current.id;
+  const transport=transportVersion(extensionPath);
+  if (current && (wanted === null || await inWorker(send, extensionPath, 'String(globalThis.devdroidReadsVersion || 0)', 'Cannot read the extension version').catch(() => null) === String(wanted))
+    &&(!transport||await inWorker(send,extensionPath,'String(globalThis.devdroidTransportVersion || 0)','Cannot read the extension transport version').catch(()=>null)===String(transport))) return current.id;
   try { return (await send('Extensions.loadUnpacked', { path: extensionPath })).id; } catch (e) { throw extensionRefusal(browser, e.message); }
 }
 

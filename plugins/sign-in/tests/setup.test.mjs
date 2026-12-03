@@ -15,10 +15,10 @@ test('setup refuses a differing extension and preserves its existing bytes',asyn
   const f=layer(t),ext=path.join(f.root,'opencli-extension',pins.extension.version);fs.mkdirSync(ext,{recursive:true});fs.writeFileSync(path.join(ext,'manifest.json'),'do not replace');const before=fileHashes(ext);
   await assert.rejects(setup(f.file,f.source,f.deps),{code:'INSTALL_CHANGED'});assert.deepEqual(fileHashes(ext),before);assert.equal(fs.existsSync(path.join(f.root,'opencli')),false);
 });
-test('doctor never calls stock doctor and refuses shared hosts',async t=>{
+test('doctor never calls stock doctor or inspects other human accounts',async t=>{
   const f=layer(t);await setup(f.file,f.source,f.deps);f.calls.length=0;
   await doctor(f.file,f.deps);assert.ok(!f.calls.some(c=>c.args?.includes('doctor')));
-  await assert.rejects(doctor(f.file,{...f.deps,shared:async()=>['another-human']}),e=>e.code==='DOCTOR_FAILED'&&e.detail.checks.some(c=>c.code==='SHARED_HOST'));
+  assert.equal((await doctor(f.file,{...f.deps,shared:async()=>assert.fail('must not inspect human accounts')})).healthy,true);
 });
 test('doctor skips all execution after failed installed integrity',async t=>{
   const f=layer(t);await setup(f.file,f.source,f.deps);fs.appendFileSync(path.join(f.root,'opencli/node_modules/.bin/opencli'),'tampered');let executions=0;
@@ -110,18 +110,4 @@ test('new pins move an installation forward: logins close, the own daemon stops,
   assert.deepEqual(r.pinsMoved.to,{opencli:pins.opencli.version,extension:pins.extension.version});
   assert.ok(fs.existsSync(r.pinsMoved.backup));assert.ok(fs.existsSync(path.join(f.root,'opencli-extension',pins.extension.version,'manifest.json')));
   assert.deepEqual(read(receiptFile).pins,pins);assert.equal((await doctor(f.file,f.deps)).healthy,true);
-});
-test('setup updates another out-of-date OpenCLI on the machine only after the person allows it, and names it otherwise',async t=>{
-  const f=layer(t);await setup(f.file,f.source,f.deps);
-  const other=path.join(f.root,'..','global','lib','node_modules','@jackwener','opencli');fs.mkdirSync(path.join(other,'bin'),{recursive:true});
-  fs.writeFileSync(path.join(other,'package.json'),JSON.stringify({name:pins.opencli.package,version:'1.9.0'}));fs.writeFileSync(path.join(other,'bin','opencli'),'');
-  const npmRoot=path.join(f.root,'..','global','lib','node_modules'),calls=[];
-  const execute=async(bin,args,o)=>{calls.push([bin,...args]);if(bin==='which')return {stdout:path.join(other,'bin','opencli')+'\n'};if(bin==='npm'&&args[0]==='root')return {stdout:fs.realpathSync(npmRoot)+'\n'};return f.deps.execute(bin,args,o);};
-  const receiptFile=path.join(f.root,'install.json'),bump=()=>{const r=read(receiptFile);r.pins={...r.pins,opencli:{...r.pins.opencli,version:'1.9.0'}};fs.writeFileSync(receiptFile,JSON.stringify(r));};
-  bump();
-  await assert.rejects(setup(f.file,null,{...f.deps,execute,approve:async()=>'no',closeLogins:async()=>{},stopDaemon:async()=>{}}),e=>e.code==='OPENCLI_OTHER_INSTALL'&&e.message.includes('npm install -g'));
-  assert.ok(!calls.some(c=>c[0]==='npm'&&c[1]==='install'),'nothing is installed without the person\'s yes');
-  const r=await setup(f.file,null,{...f.deps,execute,approve:async()=>'allow',closeLogins:async()=>{},stopDaemon:async()=>{}});
-  assert.ok(calls.some(c=>c[0]==='npm'&&c[1]==='install'&&c.includes(`${pins.opencli.package}@${pins.opencli.version}`)));
-  assert.equal(r.pinsMoved.alsoUpdated[0].from,'1.9.0');
 });

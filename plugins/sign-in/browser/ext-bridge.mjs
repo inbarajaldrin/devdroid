@@ -7,12 +7,13 @@ import { launchChrome } from './launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { HOME, insist, Refusal, run, json, privateDir, locked, opencli, read, local, hostKey, processStart, atomicJSON } from '../lib/core.mjs';
 import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
-import { compatible, privateHolder } from '../lib/daemon.mjs';
-import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, extensionRefusal, personWindow } from './opencli-bridge.mjs';
+import { compatible, ownerAccess } from '../lib/daemon.mjs';
+import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, personWindow } from './opencli-bridge.mjs';
 import { binary, pins } from './settings.mjs';
 import { desktop as currentDesktop, raiseWindow, presentWindow, macRaise, WINDOW_CLASS } from './desktop.mjs';
 import {bridgeWork,lifecycleFile} from '../lib/bridge-lifecycle.mjs';
 import * as guard from '../lib/cookie-guard.mjs';
+import {startCDP,socketPath,recoverPrivateSocket,listenPrivate} from './private-cdp.mjs';
 
 // Login browsers adopt by exact profile; only positively owned processes may stop.
 // On a Linux desktop Chrome waits, without a window of its own, while the keyring's password prompt is open.
@@ -27,8 +28,7 @@ export async function profilePid(profileDir, execute = run, expectedPort) {
     if (!match || match[2].includes('--type=')) continue;
     const configured = match[2].match(/(?:^| )--user-data-dir=(.*?)(?= --[a-z-]+(?:=| |$)| about:blank(?: |$)|$)/)?.[1];
     if (configured !== profileDir) continue;
-    const port = Number(match[2].match(/(?:^| )--remote-debugging-port=(\d+)(?: |$)/)?.[1]);
-    insist(expectedPort === undefined || port === expectedPort, 'PROFILE_PORT_MISMATCH', 'The existing profile uses another debugging port; no launch was attempted');
+    insist(expectedPort === undefined || match[2].includes('--remote-debugging-pipe')&&!match[2].includes('--remote-debugging-port'), 'PROFILE_CONTROL_UNSAFE', 'This login browser needs to close before private pipe control can start; no browser was changed');
     return Number(match[1]);
   }
   return null;
@@ -42,31 +42,13 @@ async function until(work, deadline = 30000) {
   }
   throw last || new Error('Bridge readiness timed out');
 }
-async function portFree(port) {
-  await new Promise((resolve, reject) => {
-    const s = net.createServer(); s.once('error', reject);
-    s.listen(port, '127.0.0.1', () => s.close(resolve));
-  });
-}
-// The extension is loaded over the DevTools pipe on every launch; the port serves OpenCLI's own checks.
+// All browser control uses the DevTools pipe through the owner's private Unix socket.
 // A visible browser starts with no window, so launching never takes the person's focus: agent work opens
 // its own unfocused window behind theirs.
 // On KDE Plasma and GNOME a window class of their own lets the desktop keep login windows from taking focus.
-// A person signing in from another machine sees the login's tab through Chrome's own inspector, opened on their
-// screen over the expiring tunnel. Chrome refuses control connections from any page origin it was not started
-// with; only its inspector's origin is allowed, which no website can take on (a localhost or * origin would let any
-// page on either machine take over the login browser).
-export const LIVE_VIEW_ORIGIN = 'devtools://devtools';
-// Whether the running login browser allows the DevTools live-view origin in its launch arguments.
-export async function liveViewReady(profileDir, execute = run) {
-  const { stdout } = await execute('ps', ['-ww', '-axo', 'pid=,command=']);
-  return stdout.split('\n').some(l => !l.includes('--type=') && l.includes(`--user-data-dir=${profileDir}`) && l.includes(`--remote-allow-origins=${LIVE_VIEW_ORIGIN}`));
-}
 export function launchArgs(b, { ownClass = false } = {}) {
   const headless = b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY);
   return [`--user-data-dir=${b.profileDir}`,
-    `--remote-debugging-port=${b.port}`, '--remote-debugging-address=127.0.0.1',
-    `--remote-allow-origins=${LIVE_VIEW_ORIGIN}`,
     '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
@@ -157,21 +139,23 @@ export async function verifyBridge(b, dependencies = {}) {
   return { name: b.name, port: b.port, pid, contextId, verified: true };
 }
 export async function up(name, b, dependencies = {}) {
-  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, portFree, launch: launchChrome, pipe: devtoolsPipe, layer: layer(), compatible, recover:recoverChromeLock, desktop: currentDesktop,
+  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, launch: launchChrome, pipe: devtoolsPipe, startCDP, layer: layer(), compatible, recover:recoverChromeLock, desktop: currentDesktop,
     ownership:async(profile,pid,port)=>await profilePid(profile,run,port)===pid?processStart(pid):null,
     probe: async port => {
-      const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) });
-      return r.ok && (await r.json()).Browser;
+      return browserCDP(port,async send=>(await send('Browser.getVersion')).product);
     }, ...dependencies };
   let pid = await d.pid(b.profileDir, d.execute, b.port);
   const launched = !pid;
-  let pipe = null, exited = false, carried = null, snap = null, logFrom = 0, startedAt = 0;
+  let pipe = null, carried = null, snap = null, logFrom = 0, startedAt = 0;
   await d.compatible({start:true});
   if (launched) {
     const aliases=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
     const reserved=aliases.find(p=>p.alias===name);
     insist(!reserved||(b.contextIds||[]).includes(reserved.contextId),'ALIAS_COLLISION','Alias is already reserved; migrate it before launch');
-    await d.portFree(b.port);
+    const endpoint=socketPath(b.port);
+    if(fs.existsSync(endpoint))await recoverPrivateSocket(endpoint).catch(e=>{if(e.code!=='CONTROL_ACTIVE')throw e;});
+    const available=!fs.existsSync(endpoint)||await d.ready(()=>!fs.existsSync(endpoint),2000).catch(()=>false);
+    insist(available,'BRIDGE_CONTROL_OCCUPIED','This login control socket is still occupied; no browser was launched. Inspect the existing private bridge before retrying');
     await d.recover(b.profileDir);
     insist(fs.existsSync(path.join(d.layer.extension, 'manifest.json')), 'SETUP_REQUIRED', 'Run sign-in setup on the holding machine');
     const chrome = d.layer.binary();
@@ -185,11 +169,12 @@ export async function up(name, b, dependencies = {}) {
     try {
       pipe = d.pipe();
       const launched = await d.launch(chrome, launchArgs(b, { ownClass: ['kde-plasma', 'gnome'].includes(await d.desktop()) }), { pipe, logFile, pid: () => d.pid(b.profileDir, d.execute, b.port), stdio: ['ignore', output, output, ...pipe.stdio] });
-      launched.child?.once('exit', () => { exited = true; });
       pid = launched.pid; startedAt = Date.now();
       const start=await d.ownership(b.profileDir,pid,b.port);
       insist(start,'BRIDGE_OWNERSHIP_UNKNOWN','Launched process could not be positively identified; inspect it before retrying');
       privateDir(path.join(d.root,'owned'));atomicJSON(path.join(d.root,'owned',name+'.json'),{pid,start,profile:b.profileDir,port:b.port});
+      await d.startCDP(b.port,pipe,pid,{extension:fs.realpathSync(d.layer.extension)});
+      pipe.close();pipe=null;
     } catch (e) { pipe?.close(); throw e; } finally { fs.closeSync(output); }
   }
   let browser;
@@ -215,14 +200,9 @@ export async function up(name, b, dependencies = {}) {
   else if (snap) { await new Promise(r => setTimeout(r, Math.max(0, startedAt + (d.storeSettle ?? 2500) - Date.now()))); await storeCheck(); }
   if (typeof browser !== 'string') browser = undefined;
   const extension = fs.realpathSync(d.layer.extension);
-  if (pipe) {
-    try { await pipe.send('Extensions.loadUnpacked', { path: extension }, { exited: () => { if (exited) return true; try { process.kill(pid, 0); return false; } catch { return true; } } }); }
-    catch (e) { throw extensionRefusal(browser, e.message); }
-    finally { pipe.close(); }
-  }
   // A fresh launch has no window to add; an adopted browser left with none gets a background one.
   const woke = launched ? { openedBlankTab: false } : await d.wake(b.port);
-  // An adopted browser keeps what it loaded at launch; a missing extension is loaded over the port.
+  // A missing or stale extension is loaded through the private control connection.
   await d.cdp(b.port, send => ensureExtension(send, extension, browser));
   let contextId;
   try { contextId = await d.ready(() => d.cdp(b.port, send => extensionContext(send, extension))); }
@@ -248,7 +228,7 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false,sessio
   const [, a] = entry;
   insist(local(a.machine), 'WRONG_MACHINE', 'Run the launcher on the holding machine');
   if (cmd === 'verify') {await compatible();return verifyBridge(a.bridge);}
-  if (cmd === 'bridge-up') {await privateHolder(a.machine);return locked(path.join(HOME, 'locks', a.bridge.name), async()=>{
+  if (cmd === 'bridge-up') {await ownerAccess(a.machine);return locked(path.join(HOME, 'locks', a.bridge.name), async()=>{
     const result=await up(a.bridge.name,a.bridge,{carry:async()=>(await import('../lib/carry.mjs')).firstOpen(name,a)});
     // A verified adoption enters this login's managed lifecycle too. Preserve the
     // exact PID/start/profile proof; an arbitrary browser can never be claimed.
@@ -260,13 +240,22 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false,sessio
   if(cmd==='bridge-down'){
     const close=async()=>{
     insist(!bridgeWork(a).reasons.length,'BRIDGE_LEASED','Another operation or human handoff holds this bridge');
-    const pid=await profilePid(a.bridge.profileDir,run,a.bridge.port);if(!pid)return {name,closed:false,alreadyStopped:true};
+    const pid=await profilePid(a.bridge.profileDir);if(!pid)return {name,closed:false,alreadyStopped:true};
     const receipt=path.join(HOME,'owned',name+'.json');insist(fs.existsSync(receipt),'EXTERNAL_BRIDGE','Only a positively registered login browser may stop');
     const owned=read(receipt);
     insist(pid===owned.pid&&owned.start&&processStart(pid)===owned.start&&owned.profile===a.bridge.profileDir&&owned.port===a.bridge.port,'EXTERNAL_BRIDGE','The login process is not positively owned; no browser was stopped');
+    const privateControl=await profilePid(a.bridge.profileDir,run,a.bridge.port).then(()=>true,e=>{if(e.code==='PROFILE_CONTROL_UNSAFE')return false;throw e;});
     // The login's sites keep a sign-in that lives only for the browser session, then Chrome closes properly (writing its cookies).
-    let sessionsKept=0;try{const {keepSessions}=await import('../lib/cookies.mjs'),{loginOrigins}=await import('../lib/carry.mjs');sessionsKept=await keepSessions(a.bridge.port,loginOrigins(a),browserCDP);}catch{ /* closing matters more than keeping */ }
-    await browserCDP(a.bridge.port,send=>send('Browser.close'));return {name,closed:true,...(sessionsKept?{sessionsKept}:{})};
+    let sessionsKept=0;try{if(privateControl){const {keepSessions}=await import('../lib/cookies.mjs'),{loginOrigins}=await import('../lib/carry.mjs');sessionsKept=await keepSessions(a.bridge.port,loginOrigins(a),browserCDP);}}catch{ /* closing matters more than keeping */ }
+    // Shutdown remains available when an owned legacy TCP browser or a dead controller
+    // cannot answer through the private pipe. Never reconnect to unauthenticated TCP.
+    try {if(!privateControl)throw new Error('Legacy shutdown');await browserCDP(a.bridge.port,send=>send('Browser.close'));}
+    catch {
+      insist(processStart(pid)===owned.start&&await profilePid(a.bridge.profileDir)===pid,'EXTERNAL_BRIDGE','Browser ownership changed; nothing was stopped');
+      process.kill(pid,'SIGTERM');
+    }
+    await until(async()=>!await profilePid(a.bridge.profileDir),15000);
+    return {name,closed:true,...(sessionsKept?{sessionsKept}:{})};
     };return leaseLocked?close():locked(lifecycleFile(a),close);
   }
   throw new Error('Use bridge-up ACCOUNT, verify ACCOUNT, show ACCOUNT, wake ACCOUNT, list, state or serve');
@@ -294,10 +283,9 @@ export function control(socket, accountsFile, execute = command) {
     });
     socket.on('error', () => {});
 }
-export function serve(accountsFile, port = Number(process.env.SIGN_IN_CONTROL_PORT || 47616)) {
-  insist(Number.isInteger(port) && port >= 0 && port <= 65535, 'CONTROL_PORT', 'Invalid control port');
+export function serve(accountsFile, endpoint = socketPath('control')) {
   const server = net.createServer(socket => control(socket, accountsFile));
-  server.listen(port, '127.0.0.1');
+  listenPrivate(server,endpoint).then(()=>server.emit('private-ready')).catch(e=>server.emit('error',e));
   return server;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -27,10 +27,9 @@ test('one website creates one login; a second identity gets a distinct name, por
   assert.deepEqual(data.accounts.work,old);
   await assert.rejects(addSite(f.file,'music','music',origin),{code:'ACCOUNT_EXISTS'});
 });
-test('a first login needs private-machine ownership, and single-site upgrades preserve the profile and facts',async t=>{
+test('a first login needs no machine-ownership question, and single-site upgrades preserve the profile and facts',async t=>{
   const f=config(t),fresh=path.join(f.dir,'fresh.json');
-  await assert.rejects(addSite(fresh,undefined,'music',origin),{code:'PRIVATE_HOLDER_REQUIRED'});
-  await addSite(fresh,undefined,'music',origin,{exclusive:true});assert.ok(load(fresh).accounts.music);
+  await addSite(fresh,undefined,'music',origin);assert.ok(load(fresh).accounts.music);
   const before=read(f.file).accounts.work;
   const upgrade=await main(['--accounts',f.file,'accounts-upgrade']);assert.deepEqual(upgrade.needsSplit,[]);assert.equal(upgrade.profilesMoved,false);assert.deepEqual(read(f.file).accounts.work,before);
   assert.equal((await splitAccount(f.file,'work')).unchanged,true);

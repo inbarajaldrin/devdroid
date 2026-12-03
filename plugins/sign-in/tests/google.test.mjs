@@ -1,4 +1,4 @@
-import './environment.mjs';
+import {testProcesses} from './environment.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -100,6 +100,7 @@ test('fake gws talks to fake Google; identity check leaks neither raw output nor
   deps.execute=async()=>{throw Error('refresh_token=never-print-this');};await assert.rejects(checkGoogle(f.file,'work',f.a,'calendar',deps),e=>!e.message.includes('never-print-this'));
 });
 test('OAuth listener survives URL handoff and first-bind race until fake callback; no raw URLs leave login',async t=>{
+  testProcesses(t);
   const dir=temp(t),bin=path.join(dir,'gws.mjs'),home=path.join(dir,'isolated');fs.mkdirSync(home,{mode:0o700});
   fs.writeFileSync(bin,`#!/usr/bin/env node
 import http from 'node:http';
@@ -110,7 +111,7 @@ process.once('message',()=>s.listen(port,'127.0.0.1',()=>process.send({bound:tru
 });});`,{mode:0o700});
   let child,opened=0,retries=0;const clock=manualClock();
   clock.sleep=async ms=>{assert.equal(ms,50);retries++;const bound=once(child,'message');child.send({bind:true});assert.equal((await bound)[0].bound,true);};
-  const spawnProcess=(bin,args,opts)=>{child=spawn(bin,args,{...opts,stdio:['ignore','pipe','pipe','ipc']});t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM');});return child;};
+  const spawnProcess=(bin,args,opts)=>{child=spawn(bin,args,{...opts,stdio:['ignore','pipe','pipe','ipc']});return child;};
   const result=await login(bin,isolatedEnv(home),[...identityScopes,scope],'synthetic.apps.googleusercontent.com',async url=>{opened++;const redirect=new URL(new URL(url).searchParams.get('redirect_uri'));redirect.hostname='127.0.0.1';const response=await fetch(redirect,{headers:{Connection:'close'}});assert.equal(response.status,200);assert.equal(await response.text(),'fake consent complete');},{timeout:5000,clock,spawnProcess});
   assert.equal(retries,1);assert.equal(opened,1);assert.deepEqual(result,{consented:true});assert.equal(JSON.stringify(result).includes('fake-state'),false);assert.equal(clock.now(),0);assert.equal(clock.pending,0);
   assert.throws(()=>oauthURL('https://evil.invalid/','synthetic',identityScopes),/./);
