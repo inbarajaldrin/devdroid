@@ -7,6 +7,7 @@ import {StringDecoder} from 'node:string_decoder';
 import { execFileSync } from 'node:child_process';
 import { Refusal } from '../lib/core.mjs';
 import { readsVersion } from './extension-reads.mjs';
+import {transportVersion} from './private-opencli.mjs';
 import {socketPath} from './private-cdp.mjs';
 
 // Google Chrome 137+ ignores --load-extension; it loads an unpacked extension only through
@@ -76,7 +77,7 @@ export async function browserCDP(port, work, { timeout = 5000 } = {}) {
       if (!request) return;
       pending.delete(message.id);
       clearTimeout(request.timer);
-      if (message.error) request.reject(new Error(message.error.message));
+      if (message.error) request.reject(Object.assign(new Error(message.error.message),{code:message.error.code||'CDP_REFUSED'}));
       else request.resolve(message.result);
     };
     ws.on('data',chunk=>{input+=decoder.write(chunk);let at;while((at=input.indexOf('\n'))>=0){const line=input.slice(0,at);input=input.slice(at+1);receive(JSON.parse(line));}});
@@ -110,7 +111,9 @@ export async function ensureExtension(send, extensionPath, browser) {
   // Chrome keeps running an unpacked extension's cached worker when its files change under the same version.
   // Loading the folder again is Chrome's own reload: the worker comes back with the files on disk.
   const wanted = readsVersion(extensionPath);
-  if (current && (wanted === null || await inWorker(send, extensionPath, 'String(globalThis.devdroidReadsVersion || 0)', 'Cannot read the extension version').catch(() => null) === String(wanted))) return current.id;
+  const transport=transportVersion(extensionPath);
+  if (current && (wanted === null || await inWorker(send, extensionPath, 'String(globalThis.devdroidReadsVersion || 0)', 'Cannot read the extension version').catch(() => null) === String(wanted))
+    &&(!transport||await inWorker(send,extensionPath,'String(globalThis.devdroidTransportVersion || 0)','Cannot read the extension transport version').catch(()=>null)===String(transport))) return current.id;
   try { return (await send('Extensions.loadUnpacked', { path: extensionPath })).id; } catch (e) { throw extensionRefusal(browser, e.message); }
 }
 

@@ -10,6 +10,8 @@ import {createRequire} from 'node:module';
 import {StringDecoder} from 'node:string_decoder';
 import {fileURLToPath} from 'node:url';
 import {HOME, insist, processStart} from '../lib/core.mjs';
+import {listenPrivate} from './private-socket.mjs';
+export {listenPrivate,recoverPrivateSocket} from './private-socket.mjs';
 
 export function unixFetch(endpoint,pathname,init={}) {
   return new Promise((resolve,reject)=>{
@@ -50,7 +52,7 @@ export async function startCDP(key, pipe, pid, {extension=''}={}) {
 export async function serveCDP(endpoint,pid,start,out,extension) {
   // Never replace a socket: a live or unrecognized control process must be inspected.
   const reader=fs.openSync(out,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK);
-  const clients=new Set(),pending=new Map(),workers=new Map(),decoder=new StringDecoder('utf8');let next=0,buffer='';
+  const clients=new Set(),pending=new Map(),workers=new Map(),controllerTargets=new Map(),decoder=new StringDecoder('utf8');let next=crypto.randomInt(2**29),buffer='',controllerSession;
   const write=message=>fs.writeSync(3,JSON.stringify(message)+'\0');
   const send=(client,message)=>{const id=++next;pending.set(id,{client,id:message.id,method:message.method});write({...message,id});};
   const command=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
@@ -61,10 +63,14 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
   const relay=async message=>{
     const sessionId=message.params.sessionId;
     if(message.method==='Target.attachedToTarget'){
-      // A caller's explicit attachment shares the worker with the transport's auto-attachment.
-      // It must never install another binding or take ownership of the transport's sockets.
-      if(!message.params.waitingForDebugger)return;
+      // Auto-attachments belong to a separate browser session. Temporary client
+      // attachments cannot replace the relay, even when the worker is already running.
+      if(message.sessionId!==controllerSession)return;
       const target=message.params.targetInfo;
+      if(controllerTargets.has(target.targetId)){
+        await command('Runtime.runIfWaitingForDebugger',{},sessionId);return;
+      }
+      controllerTargets.set(target.targetId,sessionId);
       if(extension&&target.type==='service_worker'&&/^chrome-extension:\/\/[^/]+\/dist\/background\.js$/.test(target.url)){
         const {extensions}=await command('Extensions.getExtensions');
         if(extensions.some(e=>e.enabled&&e.path===extension&&target.url===`chrome-extension://${e.id}/dist/background.js`)){
@@ -75,6 +81,7 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
       await command('Runtime.runIfWaitingForDebugger',{},sessionId);
     }else if(message.method==='Target.detachedFromTarget'){
       for(const ws of workers.get(sessionId)?.values()||[])ws.close();workers.delete(sessionId);
+      for(const [target,id]of controllerTargets)if(id===sessionId)controllerTargets.delete(target);
     }else if(message.method==='Runtime.bindingCalled'&&message.params.name==='devdroidTransport'&&workers.has(message.sessionId)){
       const sid=message.sessionId,sockets=workers.get(sid),data=JSON.parse(message.params.payload);
       const deliver=(event,payload)=>command('Runtime.evaluate',{expression:`globalThis.devdroidTransportEvent(${JSON.stringify(data.id)},${JSON.stringify(event)},${JSON.stringify(payload)})`},sid).catch(()=>{});
@@ -92,14 +99,20 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
     }
   };
   const server=net.createServer(client=>{
-    clients.add(client);client.sessions=new Set();let input='';const decoder=new StringDecoder('utf8');
+    clients.add(client);client.sessions=new Set();let input='',discarding=false;const decoder=new StringDecoder('utf8');
+    const tooLarge=line=>{
+      const id=Number(line.slice(0,512).match(/"id"\s*:\s*(-?\d+)/)?.[1]);
+      if(Number.isInteger(id))client.write(JSON.stringify({id,error:{code:'CDP_MESSAGE_SIZE',message:'Private CDP requests must fit within 16 MiB; split the data into smaller requests'}})+'\n');
+    };
     client.on('data',chunk=>{
       input+=decoder.write(chunk);
-      if(input.length>16*1024*1024)return client.destroy();
+      if(discarding){const at=input.indexOf('\n');if(at<0){input='';return;}input=input.slice(at+1);discarding=false;}
       let at;while((at=input.indexOf('\n'))>=0){
         const line=input.slice(0,at);input=input.slice(at+1);
+        if(Buffer.byteLength(line)>16*1024*1024){tooLarge(line);continue;}
         try {const message=JSON.parse(line);if(!Number.isInteger(message.id)||typeof message.method!=='string')throw Error();send(client,message);}catch{client.destroy();return;}
       }
+      if(input.length>16*1024*1024){tooLarge(input);input='';discarding=true;}
     });
     client.on('error',()=>{});
     client.on('close',()=>{
@@ -107,10 +120,9 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
       for(const sessionId of client.sessions)write({id:++next,method:'Target.detachFromTarget',params:{sessionId}});
     });
   });
-  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(endpoint,resolve);});
-  fs.chmodSync(endpoint,0o600);
+  await listenPrivate(server,endpoint);
   let stopped=false;
-  const stop=()=>{if(stopped)return;stopped=true;clearInterval(poll);clearInterval(owner);fs.closeSync(reader);for(const client of clients)client.destroy();for(const sockets of workers.values())for(const ws of sockets.values())ws.terminate();server.close();fs.rmSync(endpoint,{force:true});};
+  const stop=()=>{if(stopped)return;stopped=true;clearInterval(poll);clearInterval(owner);fs.closeSync(reader);for(const client of clients)client.destroy();for(const sockets of workers.values())for(const ws of sockets.values())ws.terminate();server.close();};
   const poll=setInterval(()=>{
     try {
       const chunk=Buffer.alloc(65536);let n;
@@ -135,8 +147,14 @@ export async function serveCDP(endpoint,pid,start,out,extension) {
     }catch{stop();}
   },10);
   const owner=setInterval(()=>{if(processStart(pid)!==start)stop();},1000);
-  await command('Target.setDiscoverTargets',{discover:true});
-  await command('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true,filter:[{type:'service_worker',exclude:false},{exclude:true}]});
+  ({sessionId:controllerSession}=await command('Target.attachToBrowserTarget'));
+  await command('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true,filter:[{type:'service_worker',exclude:false},{exclude:true}]},controllerSession);
+  // Existing service workers may be related to a page rather than the browser
+  // session. Attach them explicitly through the controller's own session.
+  const {targetInfos}=await command('Target.getTargets',{},controllerSession);
+  for(const target of targetInfos)if(extension&&target.type==='service_worker'&&/^chrome-extension:\/\/[^/]+\/dist\/background\.js$/.test(target.url)&&!controllerTargets.has(target.targetId)){
+    await command('Target.attachToTarget',{targetId:target.targetId,flatten:true},controllerSession);
+  }
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   process.send?.({ready:true});
 }

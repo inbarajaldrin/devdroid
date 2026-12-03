@@ -4,30 +4,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {Refusal} from '../lib/core.mjs';
-const MARK='// devdroid: private transport v1\n';
+export const TRANSPORT_MARK='// devdroid: private transport v2\n';
 function replace(source,before,after){
   if(source.split(before).length!==2)throw new Refusal('OPENCLI_TRANSPORT_PATCH','The pinned OpenCLI transport changed shape');
   return source.replace(before,after);
 }
 export function patchOpenCLI(dir,root,{runtime=path.join(root,'runtime')}={}){
   const base=path.join(dir,'node_modules/@jackwener/opencli/dist/src');
-  const header=MARK+`import {socketPath as devdroidSocketPath,unixFetch as devdroidFetch} from ${JSON.stringify(pathToFileURL(path.join(runtime,'browser/private-cdp.mjs')).href)};\nconst devdroidSocket=devdroidSocketPath('opencli',${JSON.stringify(root)});\n`;
+  const header=TRANSPORT_MARK+`import {socketPath as devdroidSocketPath,unixFetch as devdroidFetch,listenPrivate as devdroidListen} from ${JSON.stringify(pathToFileURL(path.join(runtime,'browser/private-cdp.mjs')).href)};\nconst devdroidSocket=devdroidSocketPath('opencli',${JSON.stringify(root)});\n`;
   const changes=[];
   for(const name of ['daemon.js','browser/daemon-transport.js']){
-    const file=path.join(base,name);let source=fs.readFileSync(file,'utf8');if(source.startsWith(MARK))continue;
+    const file=path.join(base,name);let source=fs.readFileSync(file,'utf8');if(source.startsWith(TRANSPORT_MARK))continue;
+    const prior=source.startsWith('// devdroid: private transport v1\n');
+    if(prior)source=source.split('\n').slice(3).join('\n');
     if(name==='daemon.js'){
+      if(prior)source=replace(source,'httpServer.listen(devdroidSocket,()=>{ devdroidChmod(devdroidSocket,0o600); });','await devdroidListen(httpServer,devdroidSocket);');
+      else {
       const begin=source.indexOf('const ipv6LoopbackServer = createNetServer('),end=source.indexOf("httpServer.on('error',",begin);
       if(begin<0||end<0)throw new Refusal('OPENCLI_TRANSPORT_PATCH','The pinned OpenCLI listener changed shape');
-      source=source.slice(0,begin)+`const ipv6LoopbackServer = {listening:false};\nhttpServer.listen(devdroidSocket,()=>{ devdroidChmod(devdroidSocket,0o600); });\n`+source.slice(end);
-      source="import {chmodSync as devdroidChmod} from 'node:fs';\n"+source;
-    }else source=replace(source,'fetch(`${DAEMON_URL}${pathname}`, {','devdroidFetch(devdroidSocket, pathname, {');
+      source=source.slice(0,begin)+`const ipv6LoopbackServer = {listening:false};\nawait devdroidListen(httpServer,devdroidSocket);\n`+source.slice(end);
+      }
+    }else if(!prior)source=replace(source,'fetch(`${DAEMON_URL}${pathname}`, {','devdroidFetch(devdroidSocket, pathname, {');
     changes.push([file,header+source]);
   }
   for(const [file,source]of changes)fs.writeFileSync(file,source);
 }
 
 export const EXTENSION_TRANSPORT=`
-// devdroid: extension transport v1
+// devdroid: extension transport v2
+globalThis.devdroidTransportVersion = 2;
 const devdroidSockets = new Map(); let devdroidNextSocket = 0;
 const devdroidRequests = new Map();
 function devdroidFetch(path, options={}) {
@@ -57,10 +62,17 @@ globalThis.devdroidTransportEvent=(id,event,payload)=>{
 `;
 export function patchExtensionTransport(dir){
   const file=path.join(dir,'dist/background.js');let source=fs.readFileSync(file,'utf8');
-  if(source.includes('// devdroid: extension transport v1'))return false;
+  if(source.includes('// devdroid: extension transport v2'))return false;
+  if(source.includes('// devdroid: extension transport v1')){
+    source=source.slice(0,source.indexOf('// devdroid: extension transport v1'));
+    fs.writeFileSync(file,source+EXTENSION_TRANSPORT);return true;
+  }
   source=replace(source,'new WebSocket(DAEMON_WS_URL)','new DevdroidSocket()');
   source=source.replaceAll('WebSocket.OPEN','DevdroidSocket.OPEN').replaceAll('WebSocket.CONNECTING','DevdroidSocket.CONNECTING');
   source=replace(source,'fetch(DAEMON_PING_URL, {',"devdroidFetch('/ping', {");
   source=replace(source,'fetch(`http://${DAEMON_HOST}:${DAEMON_PORT}/status`, {',"devdroidFetch('/status', {");
   fs.writeFileSync(file,source+EXTENSION_TRANSPORT);return true;
+}
+export function transportVersion(dir){
+  try{return Number(fs.readFileSync(path.join(dir,'dist/background.js'),'utf8').match(/globalThis\.devdroidTransportVersion = (\d+);/)?.[1]||0);}catch{return 0;}
 }

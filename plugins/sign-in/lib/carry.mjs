@@ -159,7 +159,7 @@ const READ_PAGE = `(async()=>{${CODEC}
   }catch(e){skipped.push(why(e));}}
   return {localStorage:local,indexedDB:databases,skipped};
 })()`;
-const WRITE_PAGE = data => `(async data=>{${CODEC}
+const WRITE_PAGE = (data,expression=false) => `(async data=>{${CODEC}
   const local=data.localStorage||{};for(const [k,v] of Object.entries(local))localStorage.setItem(k,v);
   const kept=Object.entries(local).filter(([k,v])=>localStorage.getItem(k)===v).length;
   const done=[],skipped=[];
@@ -174,7 +174,7 @@ const WRITE_PAGE = data => `(async data=>{${CODEC}
     done.push(d.name);
   }catch(e){skipped.push(why(e));}}
   return {localStorage:{carried:kept,of:Object.keys(local).length},indexedDB:{carried:done.length,of:(data.indexedDB||[]).length,skipped}};
-})(${JSON.stringify(data)})`;
+})(${expression?data:JSON.stringify(data)})`;
 const BLANK = Buffer.from('<!doctype html><title></title>').toString('base64');
 
 // Runs one expression in a page of the origin. The browser answers the page's request itself: the site is
@@ -200,9 +200,11 @@ export async function inOrigin(send, on, origin, expression) {
       insist(Date.now() < end, 'CARRY_PAGE', `A page of ${origin} did not open in the browser`);
       await new Promise(r => setTimeout(r, 100));
     }
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
-    insist(!exceptionDetails, 'CARRY_PAGE', `Page storage of ${origin} could not be reached`);
-    return result.value;
+    const evaluate=async expression=>{
+      const {result,exceptionDetails}=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);
+      insist(!exceptionDetails,'CARRY_PAGE',`Page storage of ${origin} could not be reached`);return result.value;
+    };
+    return typeof expression==='function'?await expression(evaluate):await evaluate(expression);
   } finally { await send('Target.closeTarget', { targetId }).catch(() => {}); }
 }
 // Everything a login keeps: every cookie of its profile, and page storage of its own origins.
@@ -225,7 +227,16 @@ export async function writeState(port, snapshot, origins, { cdp = browserCDP } =
     const pages = [];
     for (const s of snapshot.storage || []) {
       if (!origins.includes(s.origin)) continue;
-      const result = await inOrigin(send, on, s.origin, WRITE_PAGE({ localStorage: s.localStorage, indexedDB: s.indexedDB }));
+      const data={localStorage:s.localStorage,indexedDB:s.indexedDB},serialized=JSON.stringify(data);
+      insist(Buffer.byteLength(serialized)<=MAX_PAYLOAD,'CARRY_INPUT','The carried origin exceeds the supported 256 MiB size');
+      const restore=serialized.length<=256*1024?WRITE_PAGE(data):async evaluate=>{
+        await evaluate('globalThis.__signInCarryChunks=[];true');
+        try {
+          for(let at=0;at<serialized.length;at+=256*1024)await evaluate(`globalThis.__signInCarryChunks.push(${JSON.stringify(serialized.slice(at,at+256*1024))});true`);
+          return await evaluate(WRITE_PAGE('JSON.parse(globalThis.__signInCarryChunks.join(""))',true));
+        }finally{await evaluate('delete globalThis.__signInCarryChunks').catch(()=>{});}
+      };
+      const result = await inOrigin(send, on, s.origin, restore);
       pages.push({ origin: s.origin, ...result, indexedDB: { ...result.indexedDB, skipped: [...(s.skipped || []).map(r => 'unreadable at the source: ' + r), ...result.indexedDB.skipped] } });
     }
     const have = new Set((await send('Storage.getCookies')).cookies.map(cookieKey));
