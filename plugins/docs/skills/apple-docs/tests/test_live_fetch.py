@@ -1,5 +1,9 @@
 """Live contract checks: Python 3 standard library, curl, public internet only."""
 
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 from pathlib import Path
 import re
