@@ -8,7 +8,7 @@ const {syncBuiltinESMExports} = require('node:module');
 const realHome = fs.realpathSync(os.userInfo().homedir);
 const workspace = fs.realpathSync(path.resolve(__dirname, '..'));
 const ownsHome = !process.env.DEVDROID_TEST_ROOT;
-const scratch = process.env.DEVDROID_TEST_ROOT || fs.mkdtempSync(path.join(os.tmpdir(), 'devdroid-tests-'));
+const scratch = fs.realpathSync(process.env.DEVDROID_TEST_ROOT || fs.mkdtempSync(path.join(os.tmpdir(), 'devdroid-tests-')));
 const homes = {
   HOME: scratch, USERPROFILE: scratch,
   CODEX_HOME: path.join(scratch, '.codex'), CLAUDE_CONFIG_DIR: path.join(scratch, '.claude'),

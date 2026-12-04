@@ -78,6 +78,53 @@ test('Python entrance check rejects missing, late and misleading imports and bro
   } finally { fs.rmSync(root, {recursive:true, force:true}); }
 });
 
+test('all Python suite bootstraps share one canonical home in fresh and inherited processes', () => {
+  const root = path.resolve(__dirname, '../../..');
+  const script = `
+import importlib
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / 'test-support'))
+import isolated_home
+home = Path.home()
+owner = isolated_home._scratch
+assert home == home.resolve(), (home, home.resolve())
+assert home == isolated_home.HOME == Path(os.environ['HOME'])
+assert Path(os.environ['DEVDROID_TEST_ROOT']) == Path(os.environ['DEVDROID_TEST_ROOT']).resolve()
+bootstraps = sorted(root.glob('plugins/**/environment.py'))
+assert bootstraps
+for bootstrap in bootstraps:
+    runpy.run_path(str(bootstrap))
+    assert importlib.import_module('isolated_home') is isolated_home
+    assert isolated_home._scratch is owner
+    assert Path.home() == home == isolated_home.HOME == Path(os.environ['HOME'])
+child = subprocess.run([sys.executable, '-c', 'import isolated_home, os; from pathlib import Path; assert isolated_home.HOME == Path.home() == Path(os.environ["HOME"]); print(Path.home())'], capture_output=True, text=True)
+assert child.returncode == 0, child.stderr
+assert child.stdout.strip() == str(home), child.stdout
+`;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'python-canonical-home-'));
+  const alias = path.join(directory, 'alias');
+  fs.symlinkSync(fs.realpathSync(directory), alias, 'dir');
+  try {
+    const nodeScript = "const result = require('node:child_process').spawnSync('python3', ['-c', process.argv[1], process.argv[2]], {stdio:'inherit'}); process.exitCode = result.status ?? 1;";
+    for (const [program, args, inherited] of [
+      ['python3', ['-c', script, root], false],
+      [process.execPath, ['-e', nodeScript, script, root], false],
+      ['python3', ['-c', script, root], true],
+    ]) {
+      const env = {...process.env, TMPDIR:alias};
+      if (!inherited) delete env.DEVDROID_TEST_ROOT;
+      const result = spawnSync(program, args, {env, encoding:'utf8'});
+      assert.equal(result.status, 0, result.stderr);
+    }
+  } finally { fs.rmSync(directory, {recursive:true, force:true}); }
+});
+
 test('plain suite entry points load home isolation before application code', () => {
   const root = path.resolve(__dirname, '../../..');
   for (const [dir, suffix, entrance] of [
