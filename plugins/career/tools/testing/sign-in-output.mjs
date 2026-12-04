@@ -16,5 +16,12 @@ try {
    try{result={status:0,stdout:(await execute(process.execPath,[runner,base+'/scripts/sign-in.mjs'],{env})).stdout};}
    catch(error){result={status:error.code,stderr:error.stderr};}
    process.stdout.write(JSON.stringify({...result,calls:f.calls()}));
- } else process.stdout.write((await execute(process.execPath,[base+'/scripts/sign-in.mjs','--accounts',f.file,'check','work','--site',f.a.primary],{env:f.env})).stdout);
+ } else {
+   // Model a reviewed account with a confirmed check URL for the signed-in receipt.
+   const {atomicJSON}=await import(pathToFileURL(base+'/lib/core.mjs'));
+   const identity=f.a.sites[f.a.primary].identity;
+   Object.assign(identity,{checkUrl:identity.url,recordedAt:new Date().toISOString()});
+   atomicJSON(f.file,{version:1,accounts:{work:f.a}});
+   process.stdout.write((await execute(process.execPath,[base+'/scripts/sign-in.mjs','--accounts',f.file,'check','work','--site',f.a.primary],{env:f.env})).stdout);
+ }
 } finally {for(const fn of cleanups.reverse())await fn();}
