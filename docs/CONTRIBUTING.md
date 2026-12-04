@@ -121,7 +121,18 @@ service environment. Marketplace users use `/devdroid:update`.
 
 ## Tests
 
-Add a test only when it protects one of three things: behavior users rely on, a bug that actually happened, or a safety boundary (secrets, passwords and codes, permissions, messages to other people, their data, and never touching the user's real state). Prefer one test that covers a behavior end to end over many narrow ones. Do not add tests for design preferences, hypothetical future changes, scans of source text, or one test per way a request can be refused; remove tests a change makes obsolete.
+Tests are one way to prove a change works, not the default. Prefer no new test over a bad one.
+
+Add a test only when it protects one of three things: behavior users rely on, a bug that actually happened, or a safety boundary (secrets, passwords and codes, permissions, messages to other people, their data, commands that reach the user's other machines, and never touching the user's real state). Two checks decide whether a test earns its place:
+
+- **The two-edit rule.** Imagine breaking the behavior: the test must fail. Imagine changing only the internals: the test must still pass. Keep a test that catches the first edit and survives the second; rewrite or delete the rest.
+- **Able to fail.** A test must have been seen to fail on a broken version of what it guards. A check you have never seen fail proves nothing.
+
+Prefer one test that covers a behavior end to end over many narrow ones. For refusals, keep one test per refusal the caller handles differently, asserting its code, not its message. Never write tests to reach a coverage number.
+
+Some checks belong elsewhere: a rule about how code is written becomes a lint or a check script, not a test that reads source text; a design preference becomes a written decision; many orderings of one state machine become one small model checked for every ordering. Remove tests a change makes obsolete.
+
+Cheap tests run on every change; expensive ones (real browsers across every login, full simulations, the whole suite set) run once per release candidate.
 
 Every suite runs in disposable homes set up by `test-support/` before any test code loads, and fails if it reads or writes the real home. Fake only what would reach real accounts, services, other machines or the network; local Chrome, a disposable OpenCLI install, native macOS tools and real git repositories in temporary folders are fine.
 
