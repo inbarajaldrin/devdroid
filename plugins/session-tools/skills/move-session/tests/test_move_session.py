@@ -293,10 +293,12 @@ class LeavingTests(unittest.TestCase):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as d:
             script = Path(d) / ".devdroid/text/runtime/scripts/text.cjs"; script.parent.mkdir(parents=True); script.write_text("")
-            (Path(d) / ".devdroid/text/config.json").write_text(json.dumps({"host": "home-host"}))
+            (Path(d) / ".devdroid/text/config.json").write_text(json.dumps({"host": "home-host",
+                                                                            "machines": ["home-host", "remote-host"]}))
             env = {k: v for k, v in os.environ.items() if k != "MOVE_SESSION_QUIET"}
             env["TEXT_TARGET"] = '{"kind":"live","id":"the-caller"}'
             with patch.object(move.Path, "home", return_value=Path(d)), patch.dict(os.environ, env, clear=True), \
+                 patch.object(move, "TEXT_HOME", Path(d) / ".devdroid/text"), \
                  patch.object(move.subprocess, "run") as run:
                 run.return_value.returncode = 0
                 move.NOTICE_FOR.clear()
@@ -615,6 +617,23 @@ class ChatRouteTests(unittest.TestCase):
              patch.object(move, "text_accounts", return_value=list(accounts)), \
              patch.object(move, "text_request", side_effect=request):
             return move.retarget_chats("22222222-x", "home-host"), sent
+
+    def test_an_ssh_alias_is_written_as_the_name_text_knows_the_machine_by(self):
+        from unittest.mock import patch
+        sent = []
+        def request(payload, account=None):
+            sent.append(payload)
+            return {"ok": True, "bundle": self.bundle()} if payload["cmd"] == "rules-get" else {"ok": True, "applied": True}
+        with patch.object(move, "text_config", return_value={"host": "home-host", "machines": ["home-host", "remote-host", "dual-a4500"]}), \
+             patch.object(move.Path, "is_file", return_value=True), \
+             patch.object(move, "text_accounts", return_value=[None]), \
+             patch.object(move, "text_request", side_effect=request), \
+             patch.object(move, "canonical_host", side_effect=lambda h: {"dual": "dual-a4500"}[h]) as lookup:
+            move.retarget_chats("22222222-x", "dual")
+            written = {r["chat"]: r["target"]["host"] for r in sent[-1]["bundle"]["rules"] if r["target"].get("id") == "22222222-x"}
+            self.assertEqual(written["a@g.us"], "dual-a4500")
+            move.retarget_chats("22222222-x", "remote-host")     # a name it already knows is not looked up
+            self.assertEqual(lookup.call_count, 1)
 
     def test_only_this_sessions_live_chats_move(self):
         result, sent = self.run_retarget(lambda p, a: {"ok": True, "bundle": self.bundle()} if p["cmd"] == "rules-get"

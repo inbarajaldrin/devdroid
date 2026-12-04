@@ -152,3 +152,13 @@ test('a stale peer prepare recovers from its coordinator decision without losing
   await f.receive({text:'held while rules change'});await f.e.retry();await f.e.drainingDeferred;
   assert.equal(f.e.state.prepared,undefined);assert.equal(f.asks.length,1);
 });
+
+test('a session moved to another machine is told by where it went, not by its unchanged name twice',async t=>{
+ // Seen 2026-12-03: "Dimelab: messages move from fmb1 (a7f374cd) to fmb1 (a7f374cd)." after a move.
+ const f=answerFixture(t),bundle=JSON.parse(fs.readFileSync(f.rulesFile));f.config.confirmRuleChanges=false;
+ const before=bundle.rules[0].target;bundle.rules[0].target={...before,host:'dual-a4500'};
+ const result=await f.e.request({cmd:'rules-set',bundle});assert.equal(result.applied,true);
+ const text=f.sends.at(-1).text;
+ assert.match(text,new RegExp(`moved from ${before.host||'its machine'} to dual-a4500; messages follow it there`));
+ assert.doesNotMatch(text,/messages move from/);
+});

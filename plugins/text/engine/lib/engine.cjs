@@ -37,7 +37,12 @@ function describeRuleChanges(changes,permissions,names,speakers={}){
     if(!after){lines.push(`Disconnect ${name}.`);continue;}
     if(digest(before.target)!==digest(after.target)){
       const sameAgent=['agent','host','kind','id','homeKey','cwd'].every(k=>before.target[k]===after.target[k]);
-      if(!sameAgent)lines.push(`${name}: messages move from ${agent(before.target)} to ${agent(after.target)}.`);
+      // The same session on another machine (a move) is told by where it went; its name did not change.
+      const sameSession=before.target.agent===after.target.agent&&(before.target.id||before.target.homeKey)===(after.target.id||after.target.homeKey);
+      const on=t=>t?.host?` on ${t.host}`:'';
+      if(!sameAgent)lines.push(sameSession&&before.target.host!==after.target.host
+        ?`${name}: ${agent(after.target)} moved from ${before.target.host||'its machine'} to ${after.target.host||'its machine'}${after.target.cwd&&after.target.cwd!==before.target.cwd?`, folder ${after.target.cwd}`:''}; messages follow it there.`
+        :`${name}: messages move from ${agent(before.target)}${on(before.target)} to ${agent(after.target)}${on(after.target)}.`);
       else{
         if(digest(before.target.permissions)!==digest(after.target.permissions))lines.push(`${name}: ${agent(after.target)} now has ${accessWords(after.target.permissions)}, instead of ${accessWords(before.target.permissions)}.`);
         if(before.target.rolePrompt!==after.target.rolePrompt)lines.push(`${name}: ${agent(after.target)} gets an updated role.`);

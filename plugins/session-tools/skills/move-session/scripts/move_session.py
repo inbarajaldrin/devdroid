@@ -1672,11 +1672,13 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     record["left_running_here"] = services
     record["accepted_down"] = sorted(accept_down)
     save_record(record)
-    notice_for(sid, host=host, name=record.get("name"))
+    where = text_name(host)  # the name /text knows it by; an ssh alias here may mean nothing there
+    notice_for(sid, host=where, name=record.get("name"))
     opened = record["started"].startswith("attach:") or record["started"].startswith("already open")
-    notify("{} is on {} now, in {}.{}".format(
-        sid[:8], host, remote_cwd,
-        " Swipe-reply to reach it there." if opened else " It is not running there yet: " + record["started"]))
+    notify("{}{} moved from {} to {}, folder {}.{}".format(
+        record.get("name") or "", " ({})".format(sid[:8]), text_host(), where, remote_cwd,
+        " Its chats follow it; swipe-reply to reach it there." if opened
+        else " It is not running there yet: " + record["started"]))
     return record
 
 
@@ -1789,8 +1791,9 @@ def text_host():
 
 
 def notice_for(session_id, host=None, name=None, kind="claude"):
-    """Point notices at this session on this machine (host None) or on a host: a swipe-reply reaches it."""
-    NOTICE_FOR.update(id=session_id, host=host or text_host(), kind=kind,
+    """Point notices at this session on this machine (host None) or on a host: a swipe-reply reaches it,
+    so the host is written as /text knows it, not as an ssh alias of this machine."""
+    NOTICE_FOR.update(id=session_id, host=text_name(host) if host else text_host(), kind=kind,
                       name=name or NOTICE_FOR.get("name") or session_name(session_id, []) or session_id[:8])
 
 
@@ -1852,11 +1855,45 @@ def text_accounts():
     return accounts
 
 
+CANONICAL_HOST_PY = r"""
+import json, os, subprocess
+try:
+    print(json.load(open(os.path.expanduser("~/.devdroid/text/config.json")))["host"])
+except (OSError, ValueError, KeyError):
+    try:
+        out = subprocess.run(["tailscale", "status", "--self", "--json"], capture_output=True, text=True).stdout
+        print(json.loads(out)["Self"]["DNSName"].split(".")[0])
+    except (OSError, ValueError, KeyError):
+        print("")
+"""
+
+
+@functools.lru_cache(maxsize=None)
+def canonical_host(host):
+    """The machine's own name in /text (its ~/.devdroid/text/config.json host), else its Tailscale name.
+    A move is given an ssh alias of where it runs (the cell PC calls dual-a4500 `dual`), and a chat
+    route written with that alias is unreachable from the /text engine on another machine."""
+    if not host:
+        return host
+    name = ssh(host, "python3 -c {}".format(shlex.quote(CANONICAL_HOST_PY)), check=False)
+    name = name.strip() if isinstance(name, str) else ""
+    return name if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) else host
+
+
+def text_name(host):
+    """host as /text knows it: unchanged when it is one of /text's machines, else looked up there."""
+    config = text_config()
+    if not host or not config or host in set(config.get("machines") or []) | {config.get("host")}:
+        return host  # without /text no route or notice reads it
+    return canonical_host(host)
+
+
 def retarget_chats(session_id, host_now, kind=None):
     """Point every /text chat answered by this session at the machine it runs on now, on every account.
     Returns what changed per account, or a skip note without /text."""
     if not text_config() or not (TEXT_HOME / "runtime/scripts/text.cjs").is_file():
         return {"skipped": "/text is not installed here; chat routes were not changed"}
+    host_now = text_name(host_now)  # an ssh alias becomes the name /text knows that machine by
     results = {}
     for account in text_accounts():
         label = account or "main"
