@@ -119,6 +119,12 @@ It refuses stale vendored files/checksums, a dirty remote-deploy source, changed
 marketplace checkouts, ignored-file conflicts, and an unverified ask provider or
 service environment. Marketplace users use `/devdroid:update`.
 
+## Tests
+
+Add a test only when it protects one of three things: behavior users rely on, a bug that actually happened, or a safety boundary (secrets, passwords and codes, permissions, messages to other people, their data, and never touching the user's real state). Prefer one test that covers a behavior end to end over many narrow ones. Do not add tests for design preferences, hypothetical future changes, scans of source text, or one test per way a request can be refused; remove tests a change makes obsolete.
+
+Every suite runs in disposable homes set up by `test-support/` before any test code loads, and fails if it reads or writes the real home. Fake only what would reach real accounts, services, other machines or the network; local Chrome, a disposable OpenCLI install, native macOS tools and real git repositories in temporary folders are fine.
+
 ## Release test commands
 
 The plain suite commands bootstrap disposable homes through `test-support/`.
@@ -137,10 +143,13 @@ node --test plugins/sign-in/tests/*.test.mjs
 (cd plugins/career/tools && uv run -q --with pytest --with-requirements ../requirements.txt python -m pytest -q)
 python3 -B -m unittest discover -s plugins/utils/skills/capture-window/tests
 node --test plugins/devdroid/tests/*.cjs
+uv run -q --with pytest python -m pytest -q plugins/session-tools/skills/browse-chat-history/tests
+uv run -q --with pytest python -m pytest -q plugins/session-tools/skills/fork-session/tests
 ```
 
 Text's image tests need Pillow on the Python PATH. The Baileys dependency is an
-explicit read-only input; tests patch disposable copies. See
+explicit read-only input: after `/text` is installed, the pinned copy is at
+`~/.devdroid/text/runtime/engine/baileys/node_modules/baileys`; tests patch disposable copies. See
 [`test-support/README.md`](../test-support/README.md) for isolation details.
 
 # Plugin notes
