@@ -1,4 +1,8 @@
 """Chat setup, functional diagnostics and workspace examples through their real entrances."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import importlib.util
 import json
 from pathlib import Path

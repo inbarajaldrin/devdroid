@@ -1,4 +1,8 @@
 """Application identity, navigation and approval boundaries with synthetic data."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 import subprocess

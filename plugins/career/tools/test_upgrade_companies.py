@@ -1,4 +1,8 @@
 """One-time company upgrades use invented data and workspace templates only."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import pytest
 import yaml
 from runtime import Refused

@@ -1,4 +1,8 @@
 """Published build routes and tokens, on loopback with invented IPA bytes."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import http.client
 import json
 import plistlib

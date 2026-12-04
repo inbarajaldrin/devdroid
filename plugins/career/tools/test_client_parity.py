@@ -1,4 +1,8 @@
 """Client contracts use the same workflow, with invented postings and isolated dependencies."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 import subprocess

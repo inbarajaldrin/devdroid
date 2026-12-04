@@ -1,4 +1,8 @@
 """Setup preservation: synthetic dependencies and workspace data."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import json
 from pathlib import Path

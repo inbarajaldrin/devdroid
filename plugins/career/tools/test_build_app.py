@@ -1,4 +1,8 @@
 """Real build orchestration with fake Xcode commands and a scratch export."""
+if __package__:
+    from . import environment
+else:
+    import environment
 from pathlib import Path
 import plistlib
 import subprocess

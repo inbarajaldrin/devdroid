@@ -1,4 +1,8 @@
 """Owned loopback forms exercised through the stock browser parser."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import hashlib
 import json

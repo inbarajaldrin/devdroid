@@ -1,4 +1,8 @@
 """Stock command boundary tests with refusing browser and identity fakes."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import hashlib
 import json
