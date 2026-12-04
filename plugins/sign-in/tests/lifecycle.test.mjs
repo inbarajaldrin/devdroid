@@ -52,11 +52,11 @@ test('alias collision refuses before a new browser launch',async t=>{
   const {file,a}=config(t);
   await assert.rejects(up('work',a.bridge,{accountsFile:file,pid:async()=>null,compatible:async()=>{},launch:()=>assert.fail('no spawn'),execute:async()=>({stdout:JSON.stringify({profiles:[{alias:'work',contextId:'foreign',connected:true}]})})}),{code:'ALIAS_COLLISION'});
 });
-test('only generic and Google Workspace checks exist, parse and reject login URLs without returning token/cookie fields',async()=>{
+test('only generic and Google Workspace observations exist and never return URL queries without returning token/cookie fields',async()=>{
   assert.deepEqual([...kinds],['generic','google']);
   for(const kind of kinds){const js=expression({kind,url:'https://example.invalid/'});new Function('return '+js);
     const result=await vm.runInNewContext(js,{location:{href:'https://example.invalid/login?token=secret',origin:'https://example.invalid',hostname:'example.invalid',pathname:'/login'},document:{title:'Sign in',readyState:'complete',querySelectorAll:()=>[],body:{innerText:''},cookie:'secret cookie',querySelector:()=>null}});
-    assert.equal(result.state,'signed-out');assert.equal(JSON.stringify(result).includes('secret'),false);
+    assert.equal(result.state,kind==='generic'?'ready':'signed-out');assert.equal(JSON.stringify(result).includes('secret'),false);
   }
 });
 test('identity output strips queries and arbitrary secret fields; mismatches never dump the observation',t=>{
@@ -71,18 +71,18 @@ test('first-navigation race retries once, auth errors never retry',async()=>{
 });
 test('check settles twice in a unique disposable session, always closes only what it opens',async t=>{
   const {a,file}=config(t),calls=[];let clock=0,reads=0;
-  const deps={guard:async()=>{},verify:async()=>({contextId:'ctx'}),now:()=>clock,delay:async ms=>{clock+=ms;},execute:async(a,args)=>{calls.push(args);if(args.includes('eval'))return ++reads===1?{state:'loading',identity:{}}:observed;return {};}};
+  const deps={whoami:async()=>({loggedIn:true}),guard:async()=>{},verify:async()=>({contextId:'ctx'}),now:()=>clock,delay:async ms=>{clock+=ms;},execute:async(a,args)=>{calls.push(args);if(args.includes('eval'))return ++reads===1?{state:'loading',identity:{}}:observed;return {};}};
   assert.equal((await check(file,'work',a,'portal',deps)).status,'signed-in');assert.equal(reads,3);assert.ok(calls.every(c=>c[c.indexOf('--session')+1].startsWith('check-')));assert.equal(calls.at(-1).at(-1),'close');assert.ok(!calls.some(c=>c.join(' ').includes('login-')));
-  calls.length=0;await assert.rejects(check(file,'work',a,'portal',{...deps,execute:async(a,args)=>{calls.push(args);return args.includes('eval')?{state:'signed-out',identity:{}}:{};}}),{code:'SIGNED_OUT'});assert.equal(calls.at(-1).at(-1),'close');
+  calls.length=0;await assert.rejects(check(file,'work',a,'portal',{...deps,execute:async(a,args)=>{calls.push(args);return args.includes('eval')?{state:'blocked',identity:{}}:{};}}),{code:'BLOCKED'});assert.equal(calls.at(-1).at(-1),'close');
 });
 test('driveBlocked prevents any identity navigation',async t=>{const {a,file}=config(t);a.bridge.driveBlocked=true;await assert.rejects(check(file,'work',a),{code:'DRIVE_BLOCKED'});});
 test('keeper keeps its human lease alive past ten minutes and never navigates',async t=>{
   const {a,file,dir}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'portal'),generation:'test-generation',account:'work',site:'portal',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
   let reads=0,time=0;
-  await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));assert.equal(args[args.indexOf('--session')+1],'login-human');reads++;return {state:'signed-out',identity:{}};},delay:async ms=>{time+=ms;if(time>600000)atomicJSON(stateFile,{...read(stateFile),status:'cancelled'});}});
+  await keepSignIn(stateFile,{evidence:async()=>true,execute:async(a,args)=>{assert.ok(args.includes('eval'));assert.equal(args[args.indexOf('--session')+1],'login-human');reads++;return {state:'signed-out',identity:{}};},delay:async ms=>{time+=ms;if(time>600000)atomicJSON(stateFile,{...read(stateFile),status:'cancelled'});}});
   assert.ok(reads>200);assert.ok(time>600000);
 });
 test('keeper completes only after two identity observations and leaves the human tab open',async t=>{
   const {file,dir,a}=config(t),stateFile=path.join(dir,'sign-in.json');atomicJSON(stateFile,{owner:handoffOwner(file,'work',a,'portal'),generation:'test-generation',account:'work',site:'portal',file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});let reads=0;
-  await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(!args.includes('close'));reads++;return observed;},delay:async()=>{}});assert.equal(reads,2);assert.equal(read(stateFile).status,'completed');
+  await keepSignIn(stateFile,{evidence:async()=>true,execute:async(a,args)=>{assert.ok(!args.includes('close'));reads++;return observed;},delay:async()=>{}});assert.equal(reads,2);assert.equal(read(stateFile).status,'completed');
 });

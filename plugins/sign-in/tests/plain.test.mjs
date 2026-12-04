@@ -47,7 +47,7 @@ test('cancel-sign-in closes a plain sign-in and Done, saves Chrome, and restores
 test('the first sign-in hand-off opens plain Chrome by default without starting a controlled bridge',async t=>{
   const {file,a}=config(t),f=fakes('done');
   const result=await main(['--accounts',file,'open','work'],{plain:f.deps,withBridge:()=>assert.fail('plain sign-in must not hold a controlled bridge')});
-  assert.equal(result.status,'completed');
+  assert.equal(result.status,'signed-in');
   assert.deepEqual(f.calls.find(c=>Array.isArray(c))[2],plainArgs(a.bridge.profileDir,a.sites.portal.signInUrl));
   const blocked=fakes('done');blocked.deps.preflight=async()=>{throw Object.assign(Error('No screen'),{code:'APPROVAL_WINDOW_UNAVAILABLE'});};
   await assert.rejects(main(['--accounts',file,'open','work'],{plain:blocked.deps}),{code:'APPROVAL_WINDOW_UNAVAILABLE'});assert.deepEqual(blocked.calls,[]);
@@ -55,13 +55,13 @@ test('the first sign-in hand-off opens plain Chrome by default without starting 
 test('open --plain closes the login browser, waits for Done, then checks and records the sign-in',async()=>{
   const {calls,deps}=fakes('done');
   const r=await openPlain('accounts.json','tube-login',login(),undefined,deps);
-  assert.equal(r.status,'completed');assert.equal(r.method,'plain-chrome');assert.deepEqual(r.recorded,{marker:'Avery Example'});
+  assert.equal(r.status,'signed-in');assert.equal(r.method,'plain-chrome');assert.deepEqual(r.recorded,{marker:'Avery Example'});
   assert.deepEqual(calls.map(c=>Array.isArray(c)?c[0]:c),['stop','launch','ask','check','enroll']);
   assert.equal(calls[1][2].at(-1),'https://www.example.test/signin');
 });
 test('a cancelled or unfinished plain sign-in records nothing',async()=>{
   const c=fakes('cancel');assert.equal((await openPlain('accounts.json','tube-login',login(),undefined,c.deps)).status,'cancelled');assert.ok(!c.calls.includes('check'));
-  const n=fakes('done',false);assert.equal((await openPlain('accounts.json','tube-login',login(),undefined,n.deps)).status,'not-signed-in');assert.ok(!n.calls.includes('enroll'));
+  const n=fakes('done',false);assert.equal((await openPlain('accounts.json','tube-login',login(),undefined,n.deps)).status,'needs-agent-review');assert.ok(!n.calls.includes('enroll'));
 });
 test('a login held on another machine is refused: plain Chrome opens where the profile is',async()=>{
   const a=login();a.machine={id:'f'.repeat(64),exclusive:true,ssh:'holder'};
@@ -69,7 +69,7 @@ test('a login held on another machine is refused: plain Chrome opens where the p
 });
 test('open --plain waits for the login browser to finish exiting before opening plain Chrome',async()=>{
   const f=fakes('done');let left=3;f.deps.pid=async()=>left-->0?42:null;f.deps.stop=async()=>{f.calls.push('stop');};
-  assert.equal((await openPlain('accounts.json','tube-login',login(),undefined,f.deps)).status,'completed');
+  assert.equal((await openPlain('accounts.json','tube-login',login(),undefined,f.deps)).status,'signed-in');
 });
 test('Done closes Chrome immediately, and its graceful shutdown saves the new cookies',async()=>{
   const f=fakes('done');let reads=0,running=true,saved=false;
@@ -77,7 +77,7 @@ test('Done closes Chrome immediately, and its graceful shutdown saves the new co
   f.deps.alive=()=>running;f.deps.kill=(pid,signal)=>{assert.equal(signal,'SIGTERM');assert.equal(reads,1);saved=true;running=false;};
   f.deps.check=async()=>{assert.equal(saved,true);return {status:'signed-in'};};
   const result=await openPlain('accounts.json','tube-login',login(),undefined,f.deps);
-  assert.equal(result.status,'completed');assert.equal(result.close.waited,false);
+  assert.equal(result.status,'signed-in');assert.equal(result.close.waited,false);
 });
 test('Done reports when Chrome needed time to save and close',async()=>{
   const f=fakes('done');let running=true,closing=false,waits=0;

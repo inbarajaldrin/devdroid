@@ -32,7 +32,7 @@ function page(i=generic({marker}),options={}){
 async function fixture(t){
   const f=config(t);atomicJSON(f.file,{version:1,accounts:{}});await addSite(f.file,'work','music',origin,{exclusive:true});f.a=load(f.file).accounts.work;
   let clock=0;const calls=[],pages=new Map();
-  const deps={guard:async()=>{},verify:async()=>({contextId:'verified-context'}),now:()=>clock,delay:async ms=>{clock+=ms;},
+  const deps={whoami:async()=>({loggedIn:true}),guard:async()=>{},verify:async()=>({contextId:'verified-context'}),now:()=>clock,delay:async ms=>{clock+=ms;},
     execute:async(a,args,context)=>{
       assert.equal(context,'verified-context');calls.push(args);
       const session=args[args.indexOf('--session')+1],op=args[args.indexOf('--window')+2]||args.at(-1);
@@ -123,7 +123,7 @@ test('generic site records observable identity without questions and supports ev
   const opened=await signInWindow(f.file,'work',f.a,'music',{...f.deps,root:f.dir,worker:async()=>({pid:process.pid})});
   assert.ok(opened.session.startsWith('login-'));assert.equal(f.calls[0][f.calls[0].indexOf('--window')+1],'background','the sign-in tab opens without focus; showing it gives it its own window');assert.equal(f.calls[0].at(-1),origin+'/');
   const observation=await f.observe(f.file,'work',f.a,'music',{observe:true});assert.equal(observation.assurance,'generic-lower');assert.equal(observation.page.title,'Music library');
-  await assert.rejects(f.observe(f.file,'work',f.a,'music'),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
+  assert.equal((await f.observe(f.file,'work',f.a,'music')).status,'signed-in','the site account check proves sign-in before enrollment');
   const enrolled=await enroll(f.file,'work','music',{check:f.observe,ask:async()=>assert.fail('no identity confirmation')});
   assert.equal(enrolled.personalIdentityVerified,false);
   f.a=load(f.file).accounts.work;assert.deepEqual(f.a.sites.music.identity.expected,{marker});
@@ -142,7 +142,7 @@ test('automatic identity recording preserves an account changed during observati
 });
 test('generic checks close their background tab on refusal and label unsettled or blocked evidence',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};
-  for(const state of ['signed-out','blocked','private','unknown','loading']){
+  for(const state of ['blocked','private','unknown','loading']){
     const calls=[];
     await assert.rejects(check(f.file,'work',f.a,'music',{...f.deps,execute:async(a,args)=>{calls.push(args);return {state,identity:{}};}}),e=>e.detail.assurance==='generic-lower'&&e.detail.personalIdentityVerified===false);
     assert.equal(calls.at(-1).at(-1),'close');assert.ok(calls.slice(0,-1).every(args=>args.includes('background')));
@@ -169,7 +169,7 @@ test('generic drive preserves same-origin, read-only and private-lease refusals 
 test('generic keeper reads the human tab without navigating and completes only on an enrolled marker',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};atomicJSON(f.file,{version:1,accounts:{work:f.a}});
   const stateFile=path.join(f.dir,'keeper.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'music'),generation:'generic-test',file:f.file,account:'work',site:'music',session:'login-human',contextId:'verified-context',status:'waiting-for-user'});
-  let reads=0;await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{}});
+  let reads=0;await keepSignIn(stateFile,{evidence:async()=>true,execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{}});
   assert.equal(reads,3);assert.equal(read(stateFile).status,'completed');
 });
 test('CLI creates a separate login, labels list and re-records identity without a terminal',async t=>{

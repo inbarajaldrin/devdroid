@@ -37,7 +37,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   carry LOGIN [--to SSH_ALIAS] (bring a Chrome for Testing login's sign-in into Google Chrome; with --to, copy it to another of the owner's machines: asked in an approval window unless the owner runs it)
   grant ACCOUNT --site SITE --action ACTION --resource EXACT_RESOURCE [--why TEXT] (asked by an agent: an approval window on the person's screen)
   ask LOGIN [--site SITE] --why TEXT [-- browser --session TASK COMMAND ...] (one Allow; an attached changing command runs once, never saved)
-  enroll LOGIN [--site SITE] (re-record observable identity, no questions)
+  enroll LOGIN [--site SITE] [--session signin-review] [--cookie-names FILE] (confirm the inspected page; cookie names contain only host and name)
   propose ACCOUNT [--site SITE] [--via ROUTE]
   permission ACCOUNT --site SITE --action ACTION [--resource EXACT_RESOURCE] [--via ROUTE]
   setup [--sites WORDS|none|ask] ${siteCLI.setupOptions.map(k=>`[--${k} yes|no|ask]`).join(' ')} [--accounts-from FILE]
@@ -57,7 +57,7 @@ export function parse(argv){
     machine:[0,[]],migrate:[0,['registry','identities','sites-from']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
+    create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site','session','cookie-names']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     'runtime-stop':[0,[]],'runtime-start':[0,[]],
   };
@@ -171,7 +171,7 @@ async function dispatch(argv,dependencies={}){
     return {account:name,allowed:answer==='allow',answer:answer==='allow'?'allowed':answer==='no'?'declined':'unanswered',saved:false};
   }
   if(cmd==='revoke')return human(async ask=>{await ask(`Revoke ${name}/${o.site}, action ${o.action}, resource ${o.resource||'unspecified'}${o.via?' via '+o.via:''}?`,{value:undefined});insist(local(a.machine),'HUMAN_STEP_ON_HOLDER','Revoke on the holder');return (await import('../lib/accounts.mjs')).revokeGrant(file,name,o);});
-  if(cmd==='enroll')return enroll(file,name,o.site);
+  if(cmd==='enroll')return enroll(file,name,o.site,{session:o.session,...(o['cookie-names']?{cookieNames:read(path.resolve(o['cookie-names']))}:{})});
   if(cmd==='propose'){insist(!o.via||siteCLI.via(o.via),'USAGE','Unknown access route');const proposals=await import('../lib/sign-in.mjs');if(data.rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return proposals.instructionProposal(name,o.site||a.primary,{},data.rulings);if(o.via){const proof=await siteCLI.prove(file,name,a,o.site);return proposals.instructionProposal(name,o.site,proof,data.rulings);}return propose(file,name,a,o.site);}
   if(cmd==='permission'){
     insist(o.site&&o.action,'USAGE','Supply --site and --action');
