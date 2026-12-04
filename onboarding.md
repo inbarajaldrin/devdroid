@@ -83,7 +83,7 @@ If text was picked, ask:
 
 ## 4. Install everything at once
 
-"all" also installs dev-tools and utils, which aren't listed.
+"all" means every plugin listed above, nothing more.
 
 Install in this order, keeping only the picked plugins and what they need; a plugin always comes after the plugins it needs:
 
@@ -92,8 +92,7 @@ Install in this order, keeping only the picked plugins and what they need; a plu
 3. sign-in
 4. text
 5. apple-docs, windows-docs
-6. dev-tools, utils
-7. career
+6. career
 
 text needs session-tools; career needs sign-in and session-tools. When a pick needs a plugin the user didn't pick, say so in one line, for example: "text needs session-tools, so I'll add it too." Leave career's Apple docs dependency for its later setup, so onboarding installs only the docs plugins the user picked.
 
@@ -132,7 +131,7 @@ For sign-in, use `setup --sites none --google yes` for yes, `setup --sites none 
 - **sign-in**: install and check; Google browser steps if chosen now; KDE focus rule automatic, GNOME extension asked once.
 - **Codex**: "Codex needs one extra step that only you can do: approving devdroid's hooks once in Codex's `/hooks` screen, so the update notice can show."
 - **career**: to be set up with you later.
-- **session-tools, apple-docs, windows-docs, dev-tools, utils, devdroid**: no setup questions. Say so in one line, naming only what the user picked, for example: "session-tools, sign-in and docs need no setup."
+- **session-tools, apple-docs, windows-docs, devdroid**: no setup questions. Say so in one line, naming only what the user picked, for example: "session-tools, sign-in and docs need no setup."
 
 ## 7. One tour offer
 
