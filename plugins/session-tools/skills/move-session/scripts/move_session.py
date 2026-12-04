@@ -737,7 +737,7 @@ def repo_state(root):
     trees = []
     for block in git(root, None, "worktree", "list", "--porcelain", check=False)[1].split("\n\n"):
         path = next((l[len("worktree "):] for l in block.splitlines() if l.startswith("worktree ")), None)
-        if path and os.path.normpath(path) != os.path.normpath(root) and os.path.isdir(path):
+        if path and os.path.realpath(path) != os.path.realpath(root) and os.path.isdir(path):
             m, u = count(path)
             trees.append({"path": path, "modified": m, "untracked": u})
     return {"root": root, "branch": git(root, None, "rev-parse", "--abbrev-ref", "HEAD", check=False)[1].strip(),
