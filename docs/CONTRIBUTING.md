@@ -134,6 +134,8 @@ Some checks belong elsewhere: a rule about how code is written becomes a lint or
 
 Cheap tests run on every change; expensive ones (real browsers across every login, full simulations, the whole suite set) run once per release candidate.
 
+These principles follow pstack's testing skills ([cursor/plugins, `pstack/skills`](https://github.com/cursor/plugins/tree/main/pstack/skills): `principle-test-behavior-not-implementation`, `tdd`, `principle-prove-it-works` and `create-formal-verification-skill`), including the two-edit rule and able-to-fail.
+
 Every suite runs in disposable homes set up by `test-support/` before any test code loads, and fails if it reads or writes the real home. Fake only what would reach real accounts, services, other machines or the network; local Chrome, a disposable OpenCLI install, native macOS tools and real git repositories in temporary folders are fine.
 
 ## Release test commands
