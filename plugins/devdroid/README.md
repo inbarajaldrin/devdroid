@@ -1,6 +1,6 @@
 # devdroid updates
 
-In Claude Code run `/update`. In Codex CLI use `$update` (or
+In Claude Code run `/devdroid:update`. In Codex CLI use `$devdroid:update` (or
 select **devdroid → update** in `/skills`). The preview shows release notes and
 the repository/ref before asking to apply. Node 22+ is required; discovering a
 Codex marketplace from `config.toml` in the background also uses Python 3.11+'s
@@ -51,7 +51,7 @@ their own existing git credentials; `gh auth setup-git` can configure those.
 
 The updater pins each marketplace to the reviewed release tag (or selected ref),
 updates installed plugins in both available hosts, then upgrades only installed
-runtimes. A later `/update` advances that pin. Claude Code's own auto-update
+runtimes. A later `/devdroid:update` advances that pin. Claude Code's own auto-update
 follows the registered ref; a fixed tag stays fixed until the updater advances it.
 User, project and local Claude installs keep their scopes; project updates run
 from their recorded directory. Managed installs can be refused by host policy.

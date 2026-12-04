@@ -12,7 +12,7 @@ export function savedNotice({env=process.env,installed=installedVersion(),config
   const key=JSON.stringify([repo,config.channel||'stable',config.ref||'',installed]);
   const saved=read(path.join(cache,'update.json'),{});
   if(saved.key!==key||!saved.result?.update_available)return null;
-  const command=env.PLUGIN_ROOT||env.CODEX_THREAD_ID?'$update':'/update';
+  const command=env.PLUGIN_ROOT||env.CODEX_THREAD_ID?'$devdroid:update':'/devdroid:update';
   return `devdroid v${saved.result.latest} is available (you have v${installed}). Run ${command}`;
 }
 

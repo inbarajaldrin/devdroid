@@ -11,7 +11,7 @@ on December 2, 2026, and adds a built-in update path.
 - The new devdroid core announces new releases in your terminal when a
   session starts, checking at most once a day. All plugins share one version and depend on the core in Claude Code;
   install the core first in Codex.
-- `/update` in Claude Code, or `$update` in Codex, shows the
+- `/devdroid:update` in Claude Code, or `$devdroid:update` in Codex, shows the
   release notes and asks before updating installed plugins and runtimes.
   It backs up runtimes, restarts them and runs their health checks; a failed
   upgrade restores the saved runtimes and reports the fix. Runtimes you have

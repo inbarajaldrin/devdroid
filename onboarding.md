@@ -10,7 +10,7 @@ What can I do with devdroid? Walk me through its onboarding process: https://git
 
 ## 2. Response
 
-Accept `apple-docs`, `windows-docs`, both, or `docs` for both; `all` includes every plugin listed, including both docs plugins.
+Accept `apple-docs`, `windows-docs`, both, or `docs` for both; `all` includes every plugin listed, both docs plugins, dev-tools and utils; the core is installed with everything.
 
 Show every section below, then wait for the user to pick.
 
@@ -51,12 +51,6 @@ devdroid gives your agents new skills. Here's what's available.
 - prepare application answers from your resume for each role
 - review each application with you before submitting and track the outcome
 
-**dev-tools**: Tools for building software with agents, from reviewing a change to checking it before you commit.
-
-**utils**: Send a file to your iPhone or iPad with AirDrop, and screenshot or record an app window in the background.
-
-**devdroid**: Update devdroid plugins and installed runtimes, with release notes and update notices.
-
 Which would you like? Name them, or say "all".
 
 ## 3. Questions up front
@@ -67,21 +61,22 @@ Onboarding checks for Claude Code and Codex.
 
 If only one app is installed, use that app.
 
-If both, ask once: "You have Claude Code and Codex. Installing devdroid in both lets agents in either one reach the other while they work. Should I install it in both?"
+If both, ask once in Claude Code:
 
-On yes, picked plugins install in both.
+"You have Claude Code and Codex. Where should devdroid go? 1. Both: agents in either app can use everything, and reach each other while they work. 2. Only Claude Code: session-tools still goes into Codex too, so your Claude and Codex agents can reach each other."
 
-On no, install the picked plugins in the app in use and session-tools in the other app; explain: "session-tools goes in the other app too, so agents on both sides can use /ask."
+In Codex:
 
-With session-tools in Codex too, Codex agents use $ask while they work (reports, questions) and Claude answers or steers them; they collaborate both ways.
+"You have Claude Code and Codex. Where should devdroid go? 1. Both: agents in either app can use everything, and reach each other while they work. 2. Only Codex: session-tools still goes into Claude Code too, so your Claude and Codex agents can reach each other."
 
-Without it, a Codex worker can only answer when its turn ends.
-
-If sign-in was picked, ask: "Would you like your agents to use Gmail, Calendar or Drive now, or later?"
+If sign-in was picked, ask: "Would you like your agents to use your Google apps, like Gmail, Calendar and Drive? It takes a few minutes in your browser."
 
 "later" asks on first use.
 
-If text was picked, ask: "Will you use one WhatsApp number or two?"
+If text was picked, ask: "Do you have a second WhatsApp number your agents can use to message you?"
+
+- Yes: "You'll scan two QR codes to link your own number and the second number. Your agents will message you from the second number, with notifications."
+- No: "You'll scan one QR code to link your own number. Your agents will message you inside your account, with their names but no notifications."
 
 ## 4. Install everything at once
 
@@ -107,9 +102,9 @@ Plugin setups (WhatsApp, sign-in) run once, shared through ~/.devdroid.
 
 Read each installed skill’s setup instructions, carry forward the saved answers, and do the install and checks yourself; ask the user only for steps needing their hands.
 
-For sign-in, use `setup --sites none --google yes` for now or `setup --sites none --google ask` for later, then follow its Google setup for the browser steps.
+For sign-in, use `setup --sites none --google yes` for yes, `setup --sites none --google no` for no, or `setup --sites none --google ask` for later; follow its Google setup for browser steps only on yes.
 
-- **text**: QR scans for the chosen one or two numbers; the session running setup is the devdroid group’s agent, and a message resumes it after it closes.
+- **text**: QR scan(s), check (agent texts you from the second number or in Message yourself; you reply once). No notice group, no name or documents question in setup.
 - **sign-in**: install and check; Google browser steps if chosen now; KDE focus rule automatic, GNOME extension asked once.
 - **Codex**: approve devdroid’s hooks once in `/hooks`.
 - **career**: to be set up with you later.
@@ -119,7 +114,7 @@ For sign-in, use `setup --sites none --google yes` for now or `setup --sites non
 
 **career**: to be set up with you later.
 
-Offer only installed plugins: "Want a tour? Pick any or all: session-tools, sign-in, text, docs."
+Offer only installed plugins: "All set. Want a tour? Pick any or all: session-tools (2 min), sign-in (3 min), text (3 min), docs (10 min)."
 
 Tours run once, in the app in use.
 
@@ -161,20 +156,21 @@ Also in sign-in:
 
 ### text
 
-Introduce yourself by the session’s real name: "I’m <name>; errors and held messages come to me, even after this session is closed."
+1. reply to my message (+ any file; GIF answer)
+2. @name, offer to add /list here
+3. "Swipe-reply to my message with `/rename <a name you like>`" (teaches swipe-reply and /rename; works for any agent)
+4. "/text me when this is done"
+5. offer /usage here (one sign-in per account; no = skip)
 
-1. Message me in the devdroid group, attach any file; I answer with a GIF and say what I got (agents send/receive images, GIFs, videos, stickers, voice notes, files).
-2. `/list` in the devdroid group, then `@name` in any chat.
-3. Swipe-reply to an agent's message = that agent responds to that exact message.
-4. "say '/text me when this is done'" in any session.
-5. `/usage` in the devdroid group: offered at that moment (needs one sign-in per Claude/Codex account; no = skip).
+Recap: in this chat /list and /usage if added; `/rename <name>` in a swipe-reply renames that agent; @name in any chat; swipe-reply and attach any file anywhere.
 
 Menu:
 
-- project group (I ask that project's agent via /ask to post there)
-- assistant for a friend/family (home agent, called by name, own label, images with Codex)
-- reminders group (Google or Apple calendar; morning day, meeting pings, birthdays; schedules)
-- your own command, e.g. /battery (script, no agent, instant)
+1. personal agent (group for you and me or another agent; tell it whatever it should know, like where your documents are or what you're working on; never ask to drag files in; then prepare, email, remind)
+2. project group
+3. assistant for a friend/family
+4. reminders group (Google or Apple calendar)
+5. your own command e.g. /battery
 
 ### docs
 

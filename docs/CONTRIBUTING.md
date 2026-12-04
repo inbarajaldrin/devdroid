@@ -93,8 +93,8 @@ such as `1.0.1-test.1` are also supported for trial-only builds.
    Publish there with `gh release create v1.0.0 --repo OWNER/PRIVATE-REPO --prerelease --target candidate --notes-file .scratchpad/release-notes.md`.
 6. Start a new session to see the update notice. A prior check is cached for a
    day, including errors; to force the trial's next check remove only that
-   test profile's `~/.cache/devdroid/update.json`. Run `/update` (Codex:
-   `$update`), review the private repository/ref and notes, confirm,
+   test profile's `~/.cache/devdroid/update.json`. Run `/devdroid:update` (Codex:
+   `$devdroid:update`), review the private repository/ref and notes, confirm,
    then verify the doctors and reload instructions. To test a moving branch
    instead, set `DEVDROID_UPDATE_REF=candidate`; a fixed tag also works.
 7. Remove the disposable profile after testing (remove any services while
@@ -106,7 +106,7 @@ such as `1.0.1-test.1` are also supported for trial-only builds.
 The public default uses the marketplace's own GitHub source and full releases
 only; normal users never receive private trial notices. Claude Code background
 marketplace auto-update cannot prompt for private git credentials and may fail
-silently, so test the manual `/update` path. After an update, the
+silently, so test the manual `/devdroid:update` path. After an update, the
 marketplace is pinned to the reviewed ref; the next core update advances it.
 
 ## Maintainer deployment
@@ -117,7 +117,7 @@ Preflight: `node scripts/vendor-mac-alert.mjs --check` and
 `node plugins/sign-in/scripts/runtime-check.mjs`.
 It refuses stale vendored files/checksums, a dirty remote-deploy source, changed
 marketplace checkouts, ignored-file conflicts, and an unverified ask provider or
-service environment. Marketplace users use `/update`.
+service environment. Marketplace users use `/devdroid:update`.
 
 ## Setup conversations
 
@@ -237,7 +237,7 @@ A swipe-reply adds no quoted header or body only when the receiving agent's curr
 Claude JSONL and Codex rollouts are read where the agent lives through `/ask --inspect`, including its SSH path. Codex follows the state database's selected revision, inherited ordinal cutoffs and actual turn boundaries for rollbacks. Quote history is inspected only for a quote, with an index cached by file revision and bounded by time and size. Missing, unknown or over-budget history adds the full quoted body and saved file path. If a capped legacy record cannot be recovered from a verified complete reply frame, its text is included with an explicit request for the missing full message; it never suppresses a quote. Quotes are never shortened to snippets; reply-to routing is unchanged.
 
 Doctor probes the resolved `/ask` with `--help` for the inspection flags, including `--since` and `--briefing-marker`, used by
-the engine. `ASK_OUTDATED` means: run `/update` on this machine. The update
+the engine. `ASK_OUTDATED` means: run `/devdroid:update` on this machine. The update
 restarts installed engines so they resolve the updated `/ask` path. An inspection failure other than a timeout logs
 `ASK_INSPECTION_FAILED` once per engine process; unknown history still includes
 the full quote and answering instructions.

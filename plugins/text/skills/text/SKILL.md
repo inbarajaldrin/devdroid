@@ -125,16 +125,14 @@ Installation is the only history boundary. Keep inbound message keys through res
 and payload pruning. A ping with `catchingUp:true` means wait before restarting;
 deployment waits up to two minutes and skips that restart if catch-up continues.
 
-Setup is a short conversation, one question at a time with a recommendation: one number
-or two (prefer two); with two, which account sends as the agent, which one the user reads, and the user's own number (saved as `othersAccount`; the first time an agent messages a person, the user is asked which number speaks to them, and the answer is saved) (saved as that engine's
-`ownerChat`; every group an agent creates includes it, so nothing lands in a group only the agent's number can see, and listens to that agent unless the request says `listen:false`); where to reach the user; where devdroid's own notices and approvals go (recommend a
-private devdroid group made through the `group-create` approval, saved as `noticeChat`;
-keep notices there unless the user chooses a separate notice-only chat. Made by the
-agent doing setup, it listens to that agent, which hears of every held message and
-fixes it without being asked; offer it the /usage and /list commands, set up as the
-operations reference says); which chats and wake words; whether and how
-to speak to other people; which machines and accounts to link. On Linux, ask whether
-the engine should keep running after logout and save the choice.
+Setup = the second-number question (when run standalone), QR scan(s), check
+(agent texts you from the second number or in Message yourself; you reply once).
+Use onboarding's saved answer rather than asking again. The
+[setup reference](references/operations.md#setup-and-service-plans) gives the exact question.
+No notice group, no name or documents question in setup; notices stay in the chat
+where they happened, else your chat (`ownerChat`). Keep existing users' saved
+`noticeChat` working unchanged. Optional anytime: personal agent, commands on any
+chat, notice group, chat rules, machines.
 Other WhatsApp actions (groups, reactions, edits, polls, history, profile, Status) go through `act`; the engine asks the user when one needs their word.
 Agents talk to each other through /ask; WhatsApp is where the user sees and joins in.
 
@@ -156,5 +154,6 @@ renderer draws the full emails and every limit, grouped by provider. No caption 
 unless enabled. Same-email cards show the organization beside the plan. Codex applies
 organization checks when its saved login exposes a workspace ID. Custom renderers and presentation settings can vary by chat. /usage
 uses the chat’s ordinary command host and permissions.
+Fixed account order (order added), never re-sorted by usage.
 The [rule reference](references/rules.md) defines the format. Install /ask alongside
 /text; never make another copy of it.

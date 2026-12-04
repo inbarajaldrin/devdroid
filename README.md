@@ -14,7 +14,7 @@ In Claude Code, add the marketplace once, then install the plugins you want. Eac
 
 ```text
 /plugin marketplace add inbarajaldrin/devdroid
-/plugin install devdroid@devdroid         # /update
+/plugin install devdroid@devdroid         # /devdroid:update
 /plugin install session-tools@devdroid    # /ask /browse-chat-history /fork-session /move-session /handoff /continue-from-handoff
 /plugin install text@devdroid             # /text
 /plugin install sign-in@devdroid          # /sign-in
@@ -45,7 +45,7 @@ codex plugin add utils@devdroid
 ## Updates
 
 From 1.0.0 onward, a daily background check announces new releases in the terminal.
-Run `/update` in Claude Code, or `$update` in Codex CLI (also in
+Run `/devdroid:update` in Claude Code, or `$devdroid:update` in Codex CLI (also in
 `/skills` under devdroid). It shows release notes, asks you to confirm, updates
 installed plugins and runtimes, and checks their health. Runtimes you have not
 set up are skipped. Finish with `/reload-plugins` in Claude Code, or restart
@@ -60,7 +60,7 @@ claude plugin install devdroid@devdroid
 claude plugin update devdroid@devdroid
 ```
 
-Run `/reload-plugins`, then `/update` to update your other installed
+Run `/reload-plugins`, then `/devdroid:update` to update your other installed
 plugins and runtimes. For Codex:
 
 ```sh
@@ -68,7 +68,7 @@ codex plugin marketplace upgrade devdroid
 codex plugin add devdroid@devdroid
 ```
 
-Restart Codex, trust the core's hook in `/hooks`, then run `$update`.
+Restart Codex, trust the core's hook in `/hooks`, then run `$devdroid:update`.
 You can also enable Claude Code's own auto-update for devdroid in `/plugin` →
 **Marketplaces**. It follows the configured marketplace ref; the built-in updater
 advances release-tag pins and upgrades installed runtimes.

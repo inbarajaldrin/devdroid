@@ -80,7 +80,7 @@ files and says whether the shell has loaded it. Doctor checks
 integrity before executing installed binaries, then reports daemon and bridge
 status. It does not repair or restart them.
 
-`/update` upgrades an installed browser runtime with a backup and health
+`/devdroid:update` upgrades an installed browser runtime with a backup and health
 check. Its `runtime-stop` step closes idle owned login browsers and this install's
 daemon; busy or unowned processes refuse the update. `runtime-start` starts the
 installed daemon without opening logins. Login browsers open on their next use.
@@ -268,7 +268,7 @@ confirmed by review enrollment (`expectedConfirmed:true`, or an existing review'
 the legacy label and removes its archive. Learned cookie names, confirmed check
 URLs and Google's email identity remain intact. Repeating setup is safe.
 
-After a successful `/update`, the updating agent offers once to check
+After a successful `/devdroid:update`, the updating agent offers once to check
 logins without learned cookies, a site account check or a confirmed check URL:
 "N logins need a one-time check after this update; check them now?" The inventory
 command, `review-needed`, returns `count` and `logins` (each account and its sites)
