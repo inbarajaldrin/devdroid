@@ -121,7 +121,7 @@ service environment. Marketplace users use `/devdroid:update`.
 
 ## Setup conversations
 
-A skill that needs the user's choices asks them as a short interview: one question at a time, each with a recommendation, resolving one decision before the next, and never asking what the machine or saved choices already answer. This follows Matt Pocock's [`grill-me`](https://github.com/mattpocock/skills/tree/main/skills/productivity/grill-me) skill.
+A skill that needs the user's choices asks them as a short interview: one question at a time, each with a recommendation, resolving one decision before the next, and never asking what the machine or saved choices already answer.
 
 ## Tests
 
@@ -137,8 +137,6 @@ Prefer one test that covers a behavior end to end over many narrow ones. For ref
 Some checks belong elsewhere: a rule about how code is written becomes a lint or a check script, not a test that reads source text; a design preference becomes a written decision; many orderings of one state machine become one small model checked for every ordering. Remove tests a change makes obsolete.
 
 Cheap tests run on every change; expensive ones (real browsers across every login, full simulations, the whole suite set) run once per release candidate.
-
-These principles follow pstack's testing skills ([cursor/plugins, `pstack/skills`](https://github.com/cursor/plugins/tree/main/pstack/skills): `principle-test-behavior-not-implementation`, `tdd`, `principle-prove-it-works` and `create-formal-verification-skill`), including the two-edit rule and able-to-fail.
 
 Every suite runs in disposable homes set up by `test-support/` before any test code loads, and fails if it reads or writes the real home. Fake only what would reach real accounts, services, other machines or the network; local Chrome, a disposable OpenCLI install, native macOS tools and real git repositories in temporary folders are fine.
 
