@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { HOME, insist, local, locked, atomicJSON, quote } from './core.mjs';
-import { load, accountAt, canonical, validate } from './accounts.mjs';
+import { HOME, insist, local, locked, atomicJSON, quote, run } from './core.mjs';
+import { load, accountAt, canonical, validate, releaseAlias } from './accounts.mjs';
 import { approveOnScreen } from './approval.mjs';
 import { lifecycleFile } from './bridge-lifecycle.mjs';
 
 export async function removeLogin(file, name, dependencies = {}) {
   const a = accountAt(load(file), name), expected = JSON.stringify(a);
   insist(local(a.machine), 'HUMAN_STEP_ON_HOLDER', 'Remove the login on the machine that holds it');
-  const d = { root: HOME, home: os.homedir(), approve: approveOnScreen,
+  const d = { root: HOME, home: os.homedir(), approve: approveOnScreen, execute: run,
     stop: async () => (await import('../browser/ext-bridge.mjs')).command(file, 'bridge-down', name, { leaseLocked: true }),
     pid: async () => (await import('../browser/ext-bridge.mjs')).profilePid(a.bridge.profileDir),
     sleep: ms => new Promise(r => setTimeout(r, ms)), ...dependencies };
@@ -27,6 +27,7 @@ export async function removeLogin(file, name, dependencies = {}) {
     await d.stop();
     for (let i = 0; i < 100 && await d.pid(); i++) await d.sleep(200);
     insist(!await d.pid(), 'BRIDGE_RUNNING', 'The login browser has not closed; nothing was removed');
+    await releaseAlias(data,name,{execute:d.execute});
     fs.rmSync(a.bridge.profileDir, { recursive: true, force: true });
     fs.rmSync(path.join(d.root, 'tools', name), { recursive: true, force: true });
     // Only generated skills for this exact account source and login belong to this removal.

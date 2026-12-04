@@ -15,7 +15,7 @@ test('remove requires the on-screen confirmation, closes the login, and deletes 
   for(const folder of [a.bridge.profileDir,other.bridge.profileDir,tools,skill]){fs.mkdirSync(folder,{recursive:true});fs.writeFileSync(path.join(folder,'keep'),'private');}
   fs.writeFileSync(path.join(skill,'SKILL.md'),`Use sign-in login \`work\`\nnode runtime --accounts ${quote(file)}`);
   let stopped=0,running=true,answer='no';
-  const deps={remove:{root,home,approve:async()=>answer,stop:async()=>{stopped++;running=false;},pid:async()=>running?42:null,sleep:async()=>{}}};
+  const deps={remove:{root,home,execute:async()=>({stdout:JSON.stringify({profiles:[]})}),approve:async()=>answer,stop:async()=>{stopped++;running=false;},pid:async()=>running?42:null,sleep:async()=>{}}};
   for(answer of ['no','no-answer']){
     await assert.rejects(main(['--accounts',file,'remove','work'],deps),{code:'REMOVE_NOT_CONFIRMED'});
     assert.ok(load(file).accounts.work);assert.ok(fs.existsSync(a.bridge.profileDir));assert.equal(stopped,0);

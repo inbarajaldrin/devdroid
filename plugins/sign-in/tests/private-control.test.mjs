@@ -5,7 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {HOME,ROOT,privateDir,run} from '../lib/core.mjs';
+import {HOME,ROOT,privateDir,run,atomicJSON,json} from '../lib/core.mjs';
+import {account} from './support.mjs';
+import {load,addSite} from '../lib/accounts.mjs';
+import {removeLogin} from '../lib/login-removal.mjs';
 import {pins} from '../browser/settings.mjs';
 import {discoverChrome,discoverOpencli} from './browser-dependencies.mjs';
 import {patchOpenCLI,patchExtensionTransport} from '../browser/private-opencli.mjs';
@@ -34,16 +37,19 @@ test('real login works through private sockets and the pipe, with no Chrome or O
   await download(pins.extension.url,zip,pins.extension.sha256);privateDir(extension);await run('unzip',['-q',zip,'-d',extension]);
   patchExtension(extension);patchExtensionTransport(extension);
   const b={name:'private-fixture',profileDir:path.join(HOME,'profiles/private-fixture'),port:19340,headless:true,contextIds:[]};
+  const a=account(HOME,b.name);a.bridge=b;atomicJSON(path.join(HOME,'accounts.json'),{version:1,accounts:{[b.name]:a}});
+  const cli=path.join(cliDir,'node_modules/.bin/opencli');
+  await run(cli,['profile','rename','disposable-orphan',b.name]);
   let child,daemon;
   const launch=async(binary,args,options)=>{
     child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{detached:true,stdio:options.stdio});
     await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid,child};
   };
   const result=await up(b.name,b,{layer:{extension,binary:()=>chrome.chrome},launch});
+  assert.deepEqual(load(path.join(HOME,'accounts.json')).accounts[b.name].bridge.contextIds,['disposable-orphan',result.contextId]);
   daemon=await daemonStatus();assert.ok(daemon?.pid);assert.equal(result.launched,true);b.contextIds=[result.contextId];
   assert.equal((await verifyBridge(b)).verified,true);
   for(let i=0;i<3;i++)assert.equal((await verifyBridge(b)).verified,true,'checking the worker must keep its transport connected');
-  const cli=path.join(cliDir,'node_modules/.bin/opencli');
   const browser=(...args)=>run(cli,['--profile',result.contextId,'browser','--session','private-fixture',...args]);
   const site=(await import('node:http')).createServer((req,res)=>res.end('<title>Disposable fixture</title>'));await new Promise(resolve=>site.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>site.close(resolve)));
   await browser('open',`http://127.0.0.1:${site.address().port}/`);
@@ -69,6 +75,11 @@ test('real login works through private sockets and the pipe, with no Chrome or O
   await browserCDP(b.port,send=>send('Browser.close'));await stopped;
   const restarted=await up(b.name,b,{layer:{extension,binary:()=>chrome.chrome},launch});
   assert.equal(restarted.launched,true);assert.equal((await verifyBridge(b)).verified,true);
+  await removeLogin(path.join(HOME,'accounts.json'),b.name,{approve:async()=> 'allow'});
+  assert.equal(await profilePid(b.profileDir),null);
+  assert.ok(!json((await run(cli,['profile','list'])).stdout).profiles.some(p=>p.alias===b.name));
+  await addSite(path.join(HOME,'accounts.json'),b.name,'portal','https://portal.example.invalid');
+  assert.deepEqual(load(path.join(HOME,'accounts.json')).accounts[b.name].bridge.contextIds,[]);
 });
 
 test('unsafe control directories and old TCP browsers refuse, and the action server uses an owner-only socket',async t=>{

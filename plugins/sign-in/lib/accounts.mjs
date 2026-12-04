@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { HOME, machineId, insist, slug, webURL, read, locked, atomicJSON, writeNew, run, json, opencli,grantKey,local } from './core.mjs';
 import { identityFields, kinds, validMarker, identityAssurance } from '../browser/identity.mjs';
 import { validCookies } from './cookies.mjs';
@@ -119,7 +120,36 @@ export async function create(file,name,a,{execute=run}={}){
 }
 // A login's learned sign-in cookies (names and hosts only) are recorded once, at a completed sign-in.
 export async function recordCookies(file,name,site,list){insist(validCookies(list),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');return locked(file,async()=>{const data=load(file),a=accountAt(data,name);insist(a.sites[site]?.identity,'SITE_UNKNOWN','Unknown site');a.sites[site].identity.signInCookies=list;validate(data);atomicJSON(file,data);return list;});}
-export async function recordContext(file,name,contextId){return locked(file,async()=>{const data=load(file),a=accountAt(data,name);a.bridge.contextIds=[...new Set([...(a.bridge.contextIds||[]),contextId])];atomicJSON(file,data);});}
+function aliasOwner(data,name,profile,contextId) {
+  const ids=[profile?.contextId,contextId].filter(Boolean);
+  insist(!Object.entries(data.accounts).some(([other,a])=>other!==name&&(a.bridge.contextIds||[]).some(id=>ids.includes(id))),
+    'ALIAS_COLLISION','OpenCLI context is claimed by another login; no alias was changed');
+  insist(!profile||profile.contextId===contextId||profile.connected===false,
+    'ALIAS_COLLISION','OpenCLI alias is connected to another browser or its ownership is uncertain; close that browser before retrying');
+}
+export async function reserveAlias(file,name,contextId,{execute=run}={}) {
+  return locked(file,async()=>{
+    const data=load(file),a=accountAt(data,name);
+    const profiles=json((await execute(opencli(),['profile','list'],{timeout:10000})).stdout).profiles||[];
+    const profile=profiles.find(p=>p.alias===name);
+    aliasOwner(data,name,profile,contextId);
+    // Ownership is durable before OpenCLI can reserve the name, including a rename that never returns.
+    a.bridge.contextIds=[...new Set([...(a.bridge.contextIds||[]),profile?.contextId,contextId].filter(Boolean))];
+    atomicJSON(file,data);
+    if(contextId&&profile?.contextId!==contextId)json((await execute(opencli(),['profile','rename',contextId,name],{timeout:10000})).stdout);
+  });
+}
+export async function releaseAlias(data,name,{execute=run}={}) {
+  const profiles=json((await execute(opencli(),['profile','list'],{timeout:10000})).stdout).profiles||[];
+  const profile=profiles.find(p=>p.alias===name);
+  aliasOwner(data,name,profile);
+  if(!profile)return;
+  let released;
+  do{released='released-'+randomUUID();}while(profiles.some(p=>p.alias===released||p.contextId===released));
+  json((await execute(opencli(),['profile','rename',profile.contextId,released],{timeout:10000})).stdout);
+  const after=json((await execute(opencli(),['profile','list'],{timeout:10000})).stdout).profiles||[];
+  insist(!after.some(p=>p.alias===name),'ALIAS_COLLISION','OpenCLI alias was not released; login record was retained');
+}
 export async function grant(file,name,{site,action,resource,via,ask,prove}){
   const data=load(file),a=accountAt(data,name);permission(a,site,action,resource,via);drivable(a);
   insist(ACTIONS.includes(action)&&!['read','export'].includes(action)&&resource?.trim(),'GRANT_SCOPE','An exact write action and resource are required');
