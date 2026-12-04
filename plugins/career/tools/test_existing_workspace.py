@@ -109,6 +109,33 @@ def test_missing_corrupt_and_escaping_data_refuse(harness, tmp_path):
         Workspace(harness).listing("postings")
 
 
+def test_missing_collection_and_malformed_chat_are_not_reported_as_empty(harness):
+    path = harness / "harness/data/chat/thread.jsonl"
+    path.write_text('broken completed message\n')
+    with pytest.raises(Refused, match="chat message"):
+        Workspace(harness).listing("chat")
+    assert not inspect(harness, offline=True)["ok"]
+    path.write_text('')
+    for q in (harness / "harness/data/questions").glob("*.json"):
+        q.unlink()
+    (harness / "harness/data/questions").rmdir()
+    with pytest.raises(Refused, match="Missing questions"):
+        Workspace(harness).listing("questions")
+    assert not inspect(harness, offline=True)["ok"]
+
+
+def test_browser_and_nonlisting_cli_entrances_refuse_on_harness(harness):
+    from integrations import OpenCLIBrowser
+    before = snapshot(harness)
+    browser = OpenCLIBrowser({"account": "jobs", "live_browser_writes": "Enabled"}, root=harness,
+                             runner=lambda *a: pytest.fail("No browser command allowed"))
+    with pytest.raises(Refused, match="read-only"):
+        browser._proof("jobs", "employer")
+    with pytest.raises(Refused, match="read-only"):
+        main(["--home", str(harness), "open"])
+    assert snapshot(harness) == before
+
+
 def test_cli_mutation_refuses_before_any_harness_change(harness):
     before = snapshot(harness)
     result = subprocess.run(["python3", str(CODE / "tools/career.py"), "--home", str(harness), "fill", "acme--robot-intern"], capture_output=True, text=True)

@@ -69,6 +69,9 @@ def main(argv=None):
         from workspace import Workspace
         print(json.dumps(Workspace(root).listing(**args), indent=2, ensure_ascii=False))
         return 0
+    if action not in ("check", "doctor"):
+        from runtime import assert_writable
+        assert_writable(root)
     if action == "models":
         from models import catalog
         print(json.dumps(catalog(read_json(Path(root) / "settings.json",{})),indent=2))

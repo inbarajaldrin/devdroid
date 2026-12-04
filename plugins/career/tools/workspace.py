@@ -26,19 +26,29 @@ class Workspace:
 
     def records(self, kind):
         rows = []
-        for path in sorted((self.data / kind).glob("*.json")):
-            value = read_json(self._safe(path))
+        folder = self._safe(self.data / kind)
+        if not folder.is_dir():
+            raise Refused("WORKSPACE_MISSING", f"Missing {kind} directory: {folder}")
+        for path in sorted(folder.glob("*.json")):
+            try:
+                value = read_json(self._safe(path))
+            except (OSError, ValueError) as error:
+                raise Refused("WORKSPACE_RECORD", f"Unreadable record: {path.relative_to(self.root)}") from error
             if not isinstance(value, dict) or not value.get("id"):
                 raise Refused("WORKSPACE_RECORD", f"Invalid record: {path.relative_to(self.root)}")
             rows.append(value)
         return rows
 
     def listing(self, kind, *, open_only=False):
+        if open_only and kind != "questions":
+            raise Refused("WORKSPACE_QUERY", "Use --open with questions.")
         if kind in ("postings", "questions"):
             rows = self.records(kind)
             return [row for row in rows if row.get("status") == "open"] if open_only else rows
         if kind == "applications":
             postings = self.records("postings")
+            if not self._safe(self.applications).is_dir():
+                raise Refused("WORKSPACE_MISSING", "The applications directory is missing.")
             rows = []
             pattern = "*/*" if self.layout == "harness" else "*"
             for folder in sorted(self.applications.glob(pattern)):
@@ -59,12 +69,17 @@ class Workspace:
                 return read_json(self._safe(self.data / "chat.json"), [])
             folder = self.data / "chat" if self.layout == "harness" else self.root / ".chat"
             path = self._safe(folder / "thread.jsonl")
+            if not self._safe(folder).is_dir():
+                raise Refused("WORKSPACE_MISSING", "The chat directory is missing.")
             if not path.exists():
                 return []
             raw = path.read_text()
             # An in-flight append is not a completed message. Never mark messages read.
             lines = raw.splitlines() if raw.endswith("\n") else raw.splitlines()[:-1]
-            return [json.loads(line) for line in lines if line.strip()]
+            try:
+                return [json.loads(line) for line in lines if line.strip()]
+            except ValueError as error:
+                raise Refused("WORKSPACE_RECORD", "Unreadable completed chat message.") from error
         if kind in ("profile", "rulings", "writing"):
             name = {"profile": "profile.yml", "rulings": "STATE.md", "writing": "WRITING.md"}[kind]
             path = self._safe(self.material / name)

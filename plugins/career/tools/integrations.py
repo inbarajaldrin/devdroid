@@ -238,6 +238,8 @@ class OpenCLIBrowser:
         return read_json(self.root / 'settings.json', self.settings).get('timing', {}).get(key, defaults[key])
 
     def _allowed(self):
+        from runtime import assert_writable
+        assert_writable(self.root)
         current = read_json(self.root / "settings.json", self.settings)
         if current.get("live_browser_writes") != "Enabled":
             raise Refused("BROWSER_WRITES_DISABLED", "Live browser writes are off. Save live_browser_writes=Enabled when the person asks for form assistance.")
