@@ -13,7 +13,7 @@
   "browser/extension-reads.mjs": "ca795df6965b9b5565c113c7e17536d9c4979bc29f650b75d2bd2850814fa471",
   "browser/gnome-focus-guard.js": "facccedd9a6f7e254cee3d006f1bc1c93f79b7f9c82838102ba88d0291a6d5d2",
   "browser/guard.mjs": "e24ec861687afdcdd316ab1f1f4f564721456bd431ccb61995a907a7e414b846",
-  "browser/identity.mjs": "88981792d48495a55696c8e6ba1372452a1878dfb8dbeb610f7a712140e31bf3",
+  "browser/identity.mjs": "907070d5b39f7b9dc2ddb86ca99610aadf55220410debca1a78ac9b27b443ee2",
   "browser/launch.mjs": "6a711ab4f990af77f4be3f3cb044c966aeca37365e1db2974233465e06a36d83",
   "browser/opencli-bridge.mjs": "c6df4d2f4e79f5c44daacba50b6330e55c73d64561d59bc9689cb8c496dd0299",
   "browser/package-lock.json": "deee2473f155b618870321a5c8a422329416270680f29ba65158718a2b686b2a",
