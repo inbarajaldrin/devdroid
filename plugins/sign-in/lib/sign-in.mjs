@@ -19,12 +19,42 @@ import {cleanIdentity} from './identity-facts.mjs';
 // A generic site's account label is recorded from the page where sign-in finished. Other pages of the
 // same site (an editor, a JSON view) often never show it, so a task page with no account label at all is
 // accepted as long as it is signed in; any other visible account label still stops the task.
-// Whether the login is still signed in by evidence that does not depend on what a page shows: learned sign-in
-// cookies, then OpenCLI's own account check for the site. true, false, or null when there is no such evidence.
+// Learned cookies, the site's account check, then its response to the agent-confirmed URL.
+// true, false, or null when the evidence cannot decide.
 export async function signedInEvidence(a,i,contextId,execute,{cookies,whoami}={}){
   if(i.signInCookies?.length){const v=await (cookies||(async()=>{const c=await import('./cookies.mjs'),b=await import('../browser/opencli-bridge.mjs');return c.verdict(i.signInCookies,await c.liveCookies(a.bridge.port,i.url,b.browserCDP));}))().catch(()=>null);if(v)return v==='present';}
   const asked=await (whoami||(async()=>{const w=await import('./whoami.mjs');return w.probe(a,i,contextId);} ))().catch(()=>null);
-  return asked?asked.loggedIn:null;
+  if(asked)return asked.loggedIn;
+  if(i.kind!=='generic'||!i.checkUrl)return null;
+  try{await confirmedURL(a,i,contextId,execute);return true;}catch(e){return e.code==='SIGNED_OUT'?false:null;}
+}
+async function confirmedURL(a,i,contextId,execute,{delay=ms=>new Promise(r=>setTimeout(r,ms)),now=Date.now}={}){
+  const session=`check-url-${crypto.randomUUID()}`,args=['browser','--session',session,'--window','background'];
+  const signInUrl=Object.values(a.sites).find(s=>s.identity?.url===i.url)?.signInUrl||i.url;
+  const evidence='confirmed check URL';
+  try{
+    await navigate(a,args,i.checkUrl,contextId,execute);
+    const deadline=now()+8000;let last='',hits=0;
+    while(now()<deadline){
+      const raw=await execute(a,[...args,'eval',expression(i,{confirmed:true,signInUrl})],contextId);
+      const observed=typeof raw==='string'?JSON.parse(raw):raw;
+      insist(observed?.state!=='signed-out','SIGNED_OUT','The site redirected to sign-in, left its origin or requires credentials',{evidence});
+      if(observed?.state!=='loading'){
+        const result=genericObservation(observed);
+        insist(!i.expected?.marker||result.identity.marker===i.expected.marker||!result.page.candidates.length||result.page.candidates.includes(i.expected.marker),'IDENTITY_MISMATCH','A different account label is visible');
+        const fingerprint=JSON.stringify(result.identity);hits=fingerprint===last?hits+1:1;last=fingerprint;
+        if(hits>=2)return {status:'signed-in',identity:result.identity,evidence,...identityAssurance(i)};
+      }
+      await delay(250);
+    }
+    throw new Refusal('IDENTITY_UNSETTLED','The confirmed check page did not settle');
+  }catch(e){
+    if(e.code==='SIGNED_OUT'&&e.detail?.evidence===evidence)throw e;
+    throw new Refusal('CHECK_URL_UNCLEAR','The confirmed check URL needs the agent\'s look; navigation, response or account identity was unclear');
+  }finally{
+    try{await execute(a,['browser','--session',session,'close'],contextId);}
+    catch{throw new Refusal('CHECK_URL_UNCLEAR','The confirmed check tab could not be closed; the agent must inspect');}
+  }
 }
 export function judge(i,observed,{taskPage=false}={}) {
   if(i.kind==='generic'){
@@ -140,6 +170,7 @@ async function checkSite(file,name,a,site,dependencies) {
     const asked=cookieState?null:await (d.whoami||(async()=>{const w=await import('./whoami.mjs');return w.probe(a,i.url?i:s.identity,proof.contextId);} ))().catch(()=>null);
     insist(!asked||asked.loggedIn,'SIGNED_OUT','the site reports no signed-in account',{evidence:'site account check'});
     const evidence=cookieState==='present'?'sign-in cookies':asked?.loggedIn?'the site\'s own account check':null;
+    if(i.kind==='generic'&&!dependencies.observe&&!evidence&&i.checkUrl)return {account:name,site:key,contextId:proof.contextId,...await confirmedURL(a,i,proof.contextId,d.execute,d)};
     insist(i.kind!=='generic'||dependencies.observe||evidence,'IDENTITY_UNKNOWN','Sign-in needs the agent\'s look; no confirmed cookie names or site account check decides');
     const args=['browser','--session',session,'--window','background'];let opened=false;
     try{
@@ -195,7 +226,7 @@ export async function enroll(file,name,site,{check:observe=check,session,cookieN
     insist(!learned.length||c.verdict(learned,current)==='present','COOKIE_EVIDENCE_MISSING','The confirmed cookie names are not present and unexpired');
     const save=()=>locked(file,()=>{
       const fresh=load(file);insist(JSON.stringify(fresh.accounts[name])===before,'ACCOUNT_CHANGED','Account changed during enrollment; no enrollment was recorded');
-      fresh.accounts[name].sites[key].identity={...s.identity,...(where?{url:where}:{}),expected,recordedAt:new Date().toISOString(),...(learned.length?{signInCookies:learned}:{})};validate(fresh);atomicJSON(file,fresh);
+      fresh.accounts[name].sites[key].identity={...s.identity,...(where?{url:where,...(s.identity.kind==='generic'?{checkUrl:where}:{})}:{}),expected,recordedAt:new Date().toISOString(),...(learned.length?{signInCookies:learned}:{})};validate(fresh);atomicJSON(file,fresh);
       return {account:name,site:key,enrolled:true,...(session?{status:'signed-in'}:{}),...identityAssurance(s.identity),cookieLearning:{count:learned.length,note:learned.length?'Confirmed cookie names recorded':'No sign-in cookie names could be isolated; none recorded'}};
     });
     if(!review)return await save();
@@ -209,14 +240,14 @@ export async function enroll(file,name,site,{check:observe=check,session,cookieN
 export const handoffOwner=(file,name,a,site)=>({file:canonical(file),account:name,site,machine:a.machine.id,profile:canonical(a.bridge.profileDir),port:a.bridge.port});
 export const signInFile=(file,name,a,site,root=HOME)=>path.join(root,'sign-ins',crypto.createHash('sha256').update(JSON.stringify(handoffOwner(file,name,a,site))).digest('hex')+'.json');
 export async function updateHandoff(file,generation,change){return stateLocked(file,()=>{const s=read(file);if(s.generation!==generation)return null;const next=change(s);if(next)atomicJSON(file,next);return next;});}
-export const needsAgentLook=(i,e)=>i?.kind==='generic'&&['IDENTITY_UNKNOWN','IDENTITY_ENROLLMENT_REQUIRED','MARKER_NOT_ON_PAGE','IDENTITY_UNSETTLED','SIGNED_OUT'].includes(e?.code)&&!e?.detail?.evidence;
+export const needsAgentLook=(i,e)=>i?.kind==='generic'&&['CHECK_URL_UNCLEAR','IDENTITY_UNKNOWN','IDENTITY_ENROLLMENT_REQUIRED','MARKER_NOT_ON_PAGE','IDENTITY_UNSETTLED','SIGNED_OUT'].includes(e?.code)&&!e?.detail?.evidence;
 function reviewHandoff(file,name,a,key,root=HOME,closing=false){
   const state=read(signInFile(file,name,a,key,root));
-  insist((state.status==='needs-agent-review'||closing&&state.status==='completed')&&typeof state.session==='string'&&JSON.stringify(state.owner)===JSON.stringify(handoffOwner(file,name,a,key)),'SIGNIN_REVIEW_UNAVAILABLE','No sign-in is waiting for this agent review');
+  insist((state.status==='needs-agent-review'||state.status==='completed'&&(closing||state.session===`review-${state.generation}`))&&typeof state.session==='string'&&JSON.stringify(state.owner)===JSON.stringify(handoffOwner(file,name,a,key)),'SIGNIN_REVIEW_UNAVAILABLE','No sign-in is available for this agent review');
   return state;
 }
 export async function agentLook(file,name,a,key,error){
-  const stateFile=signInFile(file,name,a,key),url=a.sites[key].identity.url;
+  const stateFile=signInFile(file,name,a,key),url=a.sites[key].identity.checkUrl||a.sites[key].identity.url;
   if(!fs.existsSync(stateFile))atomicJSON(stateFile,{owner:handoffOwner(file,name,a,key),generation:crypto.randomUUID()});
   const state=read(stateFile);
   insist(JSON.stringify(state.owner)===JSON.stringify(handoffOwner(file,name,a,key)),'HANDOFF_OWNER','The sign-in belongs to another login');

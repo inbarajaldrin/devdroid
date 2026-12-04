@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {canAskOnScreen,promptOnScreen} from '../lib/approval.mjs';
 import { insist, Refusal, read, local, machineId, atomicJSON, locked, safeMessage,processStart,assertReadable } from '../lib/core.mjs';
 import { load, validate, accountsPath, accountAt, siteAt, permission, create, grant,addSite,splitAccount,drivable } from '../lib/accounts.mjs';
-import { check, open, bridge, window, propose, drive, finish, launch, signInFile,handoffOwner,enroll,readCommand,cancelHandoff } from '../lib/sign-in.mjs';
+import { check, open, bridge, window, propose, drive, finish, launch, signInFile,handoffOwner,enroll,readCommand,cancelHandoff,agentLook } from '../lib/sign-in.mjs';
 import {notificationRequest,validateNotificationRequest} from '../lib/notifications.mjs';
 import {withBridge} from '../lib/bridge-lifecycle.mjs';
 import {identityAssurance} from '../browser/identity.mjs';
@@ -119,7 +119,11 @@ async function dispatch(argv,dependencies={}){
   if(siteCLI.handles(cmd))return siteCLI.dispatch({cmd,file,name,route,options:o,rest,data,a},human);
   if(cmd==='cookies'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['cookies',name,...(o.site?['--site',o.site]:[]),'--to',o.to]);return (await import('../lib/export-cookies.mjs')).exportCookies(file,name,a,o);}
   if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
-  if(cmd==='check'||cmd==='observe')return check(file,name,a,o.site,{observe:cmd==='observe'});
+  if(cmd==='check'||cmd==='observe'){
+    if(cmd==='check'&&!local(a.machine)){drivable(a);return (await import('../lib/core.mjs')).remote(a,['check',name,'--site',o.site||a.primary]);}
+    try{return await check(file,name,a,o.site,{observe:cmd==='observe'});}
+    catch(e){if(cmd==='check'&&e.code==='CHECK_URL_UNCLEAR')return agentLook(file,name,a,o.site||a.primary,e);throw e;}
+  }
   if(cmd==='open')return open(file,name,a,o.site,o,dependencies);
   if(cmd==='bridge')return bridge(file,name,a);
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});

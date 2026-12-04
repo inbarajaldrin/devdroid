@@ -45,7 +45,8 @@ test('agent review reads an uncertain page, enrolls its account label and comple
   const saved=read(f.file).accounts.work.sites.portal.identity;
   assert.equal(saved.url,'https://portal.example.invalid/account');assert.equal(saved.expected.marker,'Account');assert.equal(saved.signInCookies,undefined);
   await go('close');assert.equal(read(signInFile(f.file,'work',f.a,'portal')).status,'completed');
-  await assert.rejects(check(f.file,'work',read(f.file).accounts.work,'portal',{guard:async()=>{},verify:f.proof,whoami:async()=>null}),{code:'IDENTITY_UNKNOWN'});
+  const automatic=await check(f.file,'work',read(f.file).accounts.work,'portal',{guard:async()=>{},verify:f.proof,whoami:async()=>null,execute:f.execute,delay:async()=>{}});
+  assert.equal(saved.checkUrl,saved.url);assert.equal(automatic.evidence,'confirmed check URL');
 });
 test('already signed-in profiles can enroll independently confirmed cookie names, without reading values',async t=>{
   const f=fixture(t),cookieFile=path.join(f.a.bridge.profileDir,'Default/Cookies');fs.mkdirSync(path.dirname(cookieFile),{recursive:true});
