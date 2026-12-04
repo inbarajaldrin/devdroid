@@ -24,6 +24,14 @@ def read_yaml(path):
 
 def inspect(root=HOME, *, offline=False, run=None):
     root = Path(root).expanduser().resolve()
+    from runtime import harness_root
+    if harness_root(root):
+        from workspace import Workspace
+        try:
+            return Workspace(root).inspect()
+        except (OSError, ValueError, Refused) as error:
+            return {"ok": False, "workspace": str(root), "read_only": True,
+                    "live_verified": False, "error": str(error)}
     run = run or subprocess.run
     rows = []
     def check(name, ok, detail, **extra):

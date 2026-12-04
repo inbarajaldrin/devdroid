@@ -7,6 +7,8 @@ Build the person's search in their workspace. Read their resume, propose a profi
 
 Keep personal material, settings, answers and records in their workspace (`CAREER_HOME`), never in this plugin. Use [reference.md](reference.md) for setup and the workspace contracts.
 
+At setup offer the existing career folder or the default `~/.devdroid/career`. Retain a saved choice on update. For a live harness, use the installed plugin's `career.py list` commands and `check --offline`; read its profile, STATE.md and WRITING.md before advising. The harness remains the writer. Do not run setup scripts, scans, application actions, services or migrations inside that folder. Writer ownership requires the person's decision before any handover.
+
 - The person approves each application before Submit against its displayed fill digest. Edits revoke approval. Never infer approval. Never repeat a submission or an uncertain attempt; recover in its existing tab.
 - Work on one application at a time. Read back every write, check upload hashes, checkpoint every step and review newly reachable fields before the person's pass.
 - Passwords, codes, CAPTCHA, legal actions, consent, terms, signatures and account creation belong to the person. Add stops when needed; never clear a core stop. Use /sign-in for their chosen company login and verify its proof before attaching that context.

@@ -56,6 +56,8 @@ AUTH_FACT = re.compile(
 
 class Workflow:
     def __init__(self, root=HOME, *, browser=None, agents=None, text=None):
+        from runtime import assert_writable
+        assert_writable(root)
         self.root = Path(root).resolve()
         self.settings = read_json(self.root / "settings.json", {})
         self.browser = browser or OpenCLIBrowser(self.settings, root=self.root)

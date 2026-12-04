@@ -2,6 +2,8 @@
 
 Read the supplied resume locally, propose a profile and target roles/companies, and save what the person agrees to in chat. Unknown facts stay null. The YAML and JSON examples are shapes, never the person's answers.
 
+First offer an existing folder or the default `~/.devdroid/career`. Retain an already saved workspace choice. To use an existing live harness, run `python3 tools/setup.py --workspace /path/to/Career --existing --marketplace devdroid` from the installed plugin, then use its `career.py list postings`, `list applications`, `list questions --open` and `check --offline`. Selection writes only a private pointer outside the harness. Read `list profile`, `list rulings` and `list writing`. Do not proceed with the workspace preparation, copied tools, services or resume setup below for that harness. See reference.md for the pending writer ownership decision.
+
 From the installed plugin, prepare an owned workspace (use the person's registered marketplace name):
 
 ```sh

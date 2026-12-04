@@ -12,6 +12,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
     commands = parser.add_subparsers(dest="action", required=True)
+    command = commands.add_parser("list", help="Read existing workspace data without changing it")
+    command.add_argument("kind", choices=("postings", "applications", "questions", "chat", "profile", "rulings", "writing"))
+    command.add_argument("--open", dest="open_only", action="store_true", help="Only open questions")
     command = commands.add_parser("batch", help="Curate Today without changing posting rulings")
     batches = command.add_subparsers(dest="operation", required=True)
     for operation in ("set", "add"):
@@ -62,6 +65,10 @@ def main(argv=None):
     args = vars(parser.parse_args(argv))
     root = args.pop("home")
     action, pid = args.pop("action"), args.pop("id", None)
+    if action == "list":
+        from workspace import Workspace
+        print(json.dumps(Workspace(root).listing(**args), indent=2, ensure_ascii=False))
+        return 0
     if action == "models":
         from models import catalog
         print(json.dumps(catalog(read_json(Path(root) / "settings.json",{})),indent=2))

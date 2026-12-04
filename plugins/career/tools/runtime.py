@@ -12,7 +12,23 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 CODE = Path(__file__).resolve().parent.parent
-HOME = Path(os.environ.get("CAREER_HOME", Path.home() / ".devdroid/career")).expanduser().resolve()
+WORKSPACE_CONFIG = Path.home() / ".devdroid/career-workspace.json"
+
+
+def workspace_home():
+    if os.environ.get("CAREER_HOME"):
+        return Path(os.environ["CAREER_HOME"]).expanduser().resolve()
+    try:
+        selected = json.loads(WORKSPACE_CONFIG.read_text())
+    except FileNotFoundError:
+        return (Path.home() / ".devdroid/career").resolve()
+    if (not isinstance(selected, dict) or selected.get("version") != 1 or
+            not isinstance(selected.get("workspace"), str) or not Path(selected["workspace"]).is_absolute()):
+        raise ValueError("Invalid career-workspace.json; choose a workspace through setup.py.")
+    return Path(selected["workspace"]).resolve()
+
+
+HOME = workspace_home()
 PERSON_BY = ("phone", "web", "terminal-person")
 
 # Validation for saved settings, shared by chat and Questions; no setup interview.
@@ -50,6 +66,7 @@ def read_json(path, default=None):
 
 def write_text(path, text):
     path = Path(path)
+    assert_writable(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".career-")
     try:
@@ -75,6 +92,7 @@ def slug(value):
 @contextlib.contextmanager
 def locked(root, *, blocking=True):
     root = Path(root)
+    assert_writable(root)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / ".workflow.lock").open("a") as stream:
         try:
@@ -93,3 +111,17 @@ def company_url(url):
     if parsed.scheme != "https" or not host or parsed.username or parsed.password:
         raise Refused("COMPANY_SITE_REQUIRED", "Choose an HTTPS application on a company career site.")
     return host
+
+
+def harness_root(path):
+    """Recognize either the Career folder or a path inside its live harness."""
+    path = Path(path).expanduser().resolve()
+    for parent in (path, *path.parents):
+        if (parent / "harness/data/postings").is_dir():
+            return parent
+    return None
+
+
+def assert_writable(path):
+    if harness_root(path):
+        raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs. Decide writer ownership before enabling changes.")

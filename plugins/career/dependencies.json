@@ -31,7 +31,6 @@
     "node": ">=22",
     "pythonRequirements": "requirements.txt",
     "nodeLockfile": "tools/package-lock.json",
-    "opencli": "=2.0.2",
     "opencliPackage": "@jackwener/opencli",
     "opencliProvider": "sign-in pinned runtime; use its binary and non-mutating compatibility guard"
   },

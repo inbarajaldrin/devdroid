@@ -1,5 +1,26 @@
 # Your career workspace
 
+Offer two workspace choices: an existing folder, or `~/.devdroid/career`. `tools/setup.py --workspace PATH --existing` saves a private pointer in `~/.devdroid/career-workspace.json`, installs missing plugin dependencies, and never prepares or copies into that folder. Without `--existing`, a detected harness also selects in place. `CAREER_HOME` and `career.py --home PATH` override the saved pointer. Existing users without a pointer keep their default or environment choice. Commands below run from the installed career plugin so they use its current code.
+
+For an existing live harness, select its Career folder (or `harness/`). The reader uses `harness/data/postings/*.json`, `harness/data/questions/*.json`, `applications/<company>/<YYYY-MM>_<slug>/`, `harness/data/chat/thread.jsonl`, and `harness/{profile.yml,STATE.md,WRITING.md}`. It reads each file as currently published, with no snapshot guarantee across files, takes no locks, and never marks delivery or chat read. JSONL ignores an unfinished final append. Malformed completed records refuse rather than silently disappear. Keep the live writer's atomic JSON replacement contract.
+
+```sh
+python3 tools/career.py --home /path/to/Career list postings
+python3 tools/career.py --home /path/to/Career list applications
+python3 tools/career.py --home /path/to/Career list questions --open
+python3 tools/career.py --home /path/to/Career list chat
+python3 tools/career.py --home /path/to/Career list profile
+python3 tools/career.py --home /path/to/Career list rulings
+python3 tools/career.py --home /path/to/Career list writing
+python3 tools/career.py --home /path/to/Career check --offline
+```
+
+Harness workflow writes and workspace preparation refuse with `WORKSPACE_READ_ONLY`. Reading works alongside its existing server, scanner and Gmail watcher. Before enabling changes, the person must choose either a single writer (quiesce the harness services and hand ownership to /jobs after schema support), or a shared writer contract that both implementations honor, including locks and crash recovery. A /jobs-only lock cannot protect against the live harness. Do not switch its app or services to the plugin as part of workspace selection.
+
+One shared `jobs` login can cover several recorded sites. Keep `account: jobs` and each company's `login` equal to its sign-in site key; a fresh signed-in proof must match both for every application. A proof for one site never establishes another. Use sign-in's explicit `add-site jobs --site SITE --origin https://HOST --shared`, or import the existing bridge with `migrate --registry FILE --sites-from FILE --login jobs`. Record every origin whose page storage must carry, including SSO origins. Carry is offered separately, never run by setup or update. See sign-in's carrying guide for `carry jobs --source-browser /absolute/Chrome-for-Testing --offline`. This copies cookies and recorded origins' localStorage/IndexedDB through DevTools with host resolution disabled; its signed-in state stays unverified until a separately authorized check. Finish active work and settle browser ownership before carrying the live profile.
+
+OpenCLI and Chrome are supplied by sign-in's pinned runtime. Career has no independent OpenCLI version pin or install; its browser runtime guard reads sign-in's pin and checks its binary without replacing the daemon.
+
 Set `CAREER_HOME` to your owned directory. From the plugin, run `python tools/setup.py --workspace /path/to/your/career` to prepare it. Your website, phone app, data and server sources belong to you. Change or extend them with your agent. Services start inactive. Use `python tools/career.py check --offline` for local checks; live sign-in and feed checks remain unverified until you authorize them.
 
 Personal files stay in this directory. Keep its settings, profile, resume, answers, records and `.private/` out of the plugin and public repositories. Do not put credentials in recipes or feed URLs. Use /sign-in to sign in by hand. Resolve dependency locations through `dependencies.json`; never edit an installed dependency.

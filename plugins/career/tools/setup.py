@@ -8,11 +8,12 @@ import shutil
 import sys
 from pathlib import Path
 
-from runtime import CODE, write_json, write_text
+from runtime import CODE, WORKSPACE_CONFIG, assert_writable, harness_root, write_json, write_text
 
 
 def prepare(root, platform=sys.platform):
     root = Path(root).expanduser().resolve()
+    assert_writable(root)
     if root == CODE or CODE in root.parents or root in CODE.parents:
         raise ValueError("Choose your own workspace outside the installed plugin.")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -101,12 +102,27 @@ def prepare(root, platform=sys.platform):
     return {"workspace": str(root), "services": str(services), "activated": False}
 
 
+def select_workspace(root, *, existing=False, config=None):
+    root = Path(root).expanduser().resolve()
+    if existing or harness_root(root):
+        from workspace import Workspace
+        workspace = Workspace(root)
+        root = workspace.root
+        result = {"workspace": str(root), "layout": workspace.layout,
+                  "read_only": workspace.layout == "harness", "activated": False}
+    else:
+        result = prepare(root)
+    write_json(config or WORKSPACE_CONFIG, {"version": 1, "workspace": str(root)})
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--workspace", type=Path, default=Path.home() / ".devdroid/career")
+    parser.add_argument("--existing", action="store_true", help="Point at an existing folder without preparing or copying into it")
     parser.add_argument("--marketplace", help="Registered catalog containing the required plugins")
     parser.add_argument("--host", choices=('claude','codex'), help="Plugin CLI; defaults to the invoking agent")
     args = parser.parse_args()
     from dependencies import install
     install(marketplace=args.marketplace, host=args.host)
-    print(json.dumps(prepare(args.workspace), indent=2))
+    print(json.dumps(select_workspace(args.workspace, existing=args.existing), indent=2))
