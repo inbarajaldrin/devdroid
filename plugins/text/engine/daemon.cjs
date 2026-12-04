@@ -2,8 +2,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
-const { promisify } = require('node:util');
-const { execFile } = require('node:child_process');
 const { Engine } = require('./lib/engine.cjs');
 const { Ask, resolveAsk } = require('./lib/ask.cjs');
 const { read } = require('./lib/store.cjs');
@@ -25,12 +23,7 @@ async function main() {
   const engine = new Engine({ config, directory, screen: require('./lib/screen.cjs').screen(), rulesFile: path.join(directory, 'rules.json'), stateFile: path.join(directory, 'state.json'), wa: null,
     forward,
     // A saved path that an update removed is looked up again rather than failing every delivery.
-    ask: new Ask({ directory, script:resolveAsk(config) }), runScript: async (argv, args, { timeoutSeconds = 60 } = {}) => {
-      try {
-        const result = await promisify(execFile)(argv[0], [...argv.slice(1), ...(args ? [args] : [])], { timeout: timeoutSeconds * 1000, maxBuffer: 1024 * 1024 });
-        return result.stdout || result.stderr || '(no output)';
-      } catch(e) { e.notDelivered=['ENOENT','ENOTDIR'].includes(e.code); throw e; }
-    } });
+    ask: new Ask({ directory, script:resolveAsk(config) }), runScript: require('./lib/script.cjs').runScript });
   engine.rules(); // Validate all local inputs before opening WhatsApp.
   let accepting;
   const listening = new Promise(resolve => { accepting = resolve; });

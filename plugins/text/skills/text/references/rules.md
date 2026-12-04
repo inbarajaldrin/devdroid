@@ -161,6 +161,65 @@ how to reach them, swipe-reply, /rename, commands and the approval words.
 "/rename NAME" from the user, in a swipe-reply or after @name, renames that agent on
 its machine through /ask, keeping its id; rules keep working. Nobody else may rename.
 
+`schedules` sits beside `commands`, keyed by a stable name such as `agenda` or
+`meeting-pings`. Each value is a complete script or instruction command with
+`when` added. All command settings, including `host`, `timeoutSeconds`, `image`
+and `header`, work the same way. Instructions must use the target's host.
+
+~~~json
+"schedules": {
+  "agenda": {
+    "type":"script", "host":"local",
+    "argv":["/usr/bin/python3","/home/you/.devdroid/text/agenda.py"],
+    "when":{"daily":"04:00"}, "timeZone":"America/Phoenix",
+    "header":{"text":"My day"}
+  },
+  "meeting-pings": {
+    "type":"script", "host":"local",
+    "argv":["/usr/bin/python3","/home/you/.devdroid/text/meeting-pings.py"],
+    "when":{"everyMinutes":5}, "timeZone":"America/Phoenix",
+    "header":"none"
+  }
+}
+~~~
+
+Replace the example home and executable paths with absolute paths on the chosen
+machine. `when` is either `{"daily":"HH:MM"}` (24-hour time), optionally with
+`"weekdays":[1,2,3,4,5]` (Monday is 1, Sunday is 7), or
+`{"everyMinutes":5}` (a whole number from 1 to 525600). `paused:true` stops new
+runs; false or omission enables them. A schedule name starts with a letter and
+contains up to 64 letters, digits, underscores or hyphens.
+
+Choose an IANA `timeZone` with the user. If omitted, the engine saves its configured
+`timeZone`, else the machine's local zone, when it first registers that schedule.
+That choice stays fixed across restarts and travel until the schedule is edited;
+set `timeZone` explicitly when the user's zone differs from the machine's.
+Daily times follow that zone's clock: a repeated time fires at its first occurrence;
+a skipped time fires at the first available minute after it. Intervals measure
+elapsed minutes and keep their original cadence across DST.
+
+The command runs only on the engine whose `host` matches the schedule. That engine
+checks every 30 seconds when its transport is ready. New or edited schedules start
+at the next future occurrence; an interval starts N minutes after registration.
+Pause/resume preserves the due time. A missed time runs once late after sleep,
+downtime or a pause; multiple missed occurrences collapse to one. Changing the
+command or timing registers it afresh; removing it deletes its due-time record.
+No launchd or systemd job is needed beyond the engine's existing service.
+
+Scripts run as absolute argv without a shell or an agent. Only stdout is posted;
+empty or whitespace-only stdout posts nothing, including with `image:first-line`.
+Non-zero exit, timeout or delivery failure retains the work and reports its reason
+once in `noticeChat` (else the user's own chat), using the usual held-failure tools.
+A crash during a run holds uncertain work for inspection rather than running it
+again automatically. Future due times continue. Sending still follows the chat's
+saved answer mode and header permissions.
+
+Use `rules-get` to list schedules, then `rules-set` with the complete edited bundle
+to add, pause, resume or remove one, through the usual rule-change approval and
+machine synchronization. Private `/help` lists schedules and their status; shared
+help keeps them private. See [scheduled commands](operations.md#scheduled-commands)
+for setup and script responsibilities.
+
 A bundle may also contain `permissions`, keyed by exact chat, for example:
 
 ~~~json

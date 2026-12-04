@@ -138,6 +138,8 @@ the engine should keep running after logout and save the choice.
 Other WhatsApp actions (groups, reactions, edits, polls, history, profile, Status) go through `act`; the engine asks the user when one needs their word.
 Agents talk to each other through /ask; WhatsApp is where the user sees and joins in.
 
+Offer a schedule when the user wants a recurring message or a check that posts only when something is due; choose its time zone and header with them using the [operations reference](references/operations.md#scheduled-commands). Scripts live under the user's `~/.devdroid/text/` on the machine that runs them; script schedules wake no agent.
+
 The [operations reference](references/operations.md) gives the commands and setup.
 For /usage, ask in chat for each provider’s account emails and record them with
 `usage.py --add PROVIDER:EMAIL` on the always-on WhatsApp home (or the host the user
