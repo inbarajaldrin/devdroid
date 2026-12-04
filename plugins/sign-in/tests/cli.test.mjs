@@ -7,18 +7,19 @@ test('CLI list/permission are local; QR and free-text grants are not accepted',a
   const f=fakeCLI(t);assert.equal((await invoke(f,['list'])).data.length,1);const p=await invoke(f,['permission','work','--site','portal','--action','edit']);assert.equal(p.data.needsUserOK,true);assert.equal(p.data.advisory,true);
   assert.equal((await invoke(f,['open','work','--qr','/tmp/image'])).error.code,'USAGE');assert.equal((await invoke(f,['grant','work','--site','portal','--action','edit','--resource','profile'],{SIGN_IN_NO_WINDOW:'1'})).error.code,'APPROVAL_WINDOW_UNAVAILABLE');assert.equal((await invoke(f,['grant','work','--via','google','--site','calendar','--action','edit','--resource','primary'],{SIGN_IN_NO_WINDOW:'1'})).error.code,'USAGE');assert.equal(f.calls().length,0);
 });
-test('CLI check uses its own random lease, settles identity and releases it',async t=>{
-  const f=fakeCLI(t),r=await invoke(f,['check','work']);assert.equal(r.ok,true);assert.equal(r.data.status,'signed-in');assert.equal(JSON.stringify(r).includes('token'),false);
-  assert.ok(f.calls().findIndex(c=>c.args.includes('bridge-up'))<f.calls().findIndex(c=>c.args.includes('browser')));
-  const commands=f.calls().filter(c=>c.args.includes('browser'));assert.ok(commands.length>=4);assert.equal(commands.at(-1).args.at(-1),'close');assert.equal(commands.at(-1).ownedCleanup,'1');assert.ok(commands.every(c=>c.args[c.args.indexOf('--session')+1].startsWith('check-')));
+test('CLI check requires cookie or site-account proof even with a visible account marker',async t=>{
+  const f=fakeCLI(t),r=await invoke(f,['check','work']);assert.equal(r.ok,false);assert.equal(r.error.code,'IDENTITY_UNKNOWN');
+  assert.ok(!f.calls().some(c=>c.args.includes('eval')));
 });
-test('signed out refuses without credential actions and closes only its check lease',async t=>{
-  const f=fakeCLI(t),r=await invoke(f,['check','work'],{OBSERVED:JSON.stringify({state:'signed-out',identity:{cookie:'never-print'}})});assert.equal(r.error.code,'SIGNED_OUT');assert.equal(JSON.stringify(r).includes('never-print'),false);const calls=f.calls();assert.ok(!calls.some(c=>c.args.some(v=>['fill','type','keys'].includes(v))));assert.equal(calls.filter(c=>c.args.includes('browser')).at(-1).args.at(-1),'close');
+test('page-wording signed-out observations cannot decide a check',async t=>{
+  const f=fakeCLI(t),r=await invoke(f,['check','work'],{OBSERVED:JSON.stringify({state:'signed-out',identity:{cookie:'never-print'}})});
+  assert.equal(r.error.code,'IDENTITY_UNKNOWN');assert.equal(JSON.stringify(r).includes('never-print'),false);
+  assert.ok(!f.calls().some(c=>c.args.some(v=>['fill','type','keys'].includes(v))));
 });
 test('propose checks identity and leaves both global instructions byte-identical',async t=>{
   const f=fakeCLI(t),files=['.claude/CLAUDE.md','.codex/AGENTS.md'].map(n=>path.join(f.dir,n)),text='Existing instructions\nSigned-in sites (use /sign-in): other\n';
   for(const file of files){fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);}
-  const r=await invoke(f,['propose','work']);assert.equal(r.ok,true);assert.equal(r.data.written,false);for(const file of files)assert.equal(fs.readFileSync(file,'utf8'),text);
+  const r=await invoke(f,['propose','work']);assert.equal(r.ok,false);assert.equal(r.error.code,'IDENTITY_UNKNOWN');for(const file of files)assert.equal(fs.readFileSync(file,'utf8'),text);
 });
 test('remote drive delegates to the holder, never uses the laptop context locally',async t=>{
   const f=fakeCLI(t),d=read(f.file);d.accounts.work.machine.id='f'.repeat(64);d.accounts.work.machine.ssh='holder';d.accounts.work.machine.cli='/remote/sign-in.mjs';atomicJSON(f.file,d);
@@ -32,8 +33,12 @@ test('remote drive preserves the holder offer beside its untrusted page payload'
   assert.equal(r.ok,true);assert.deepEqual(r.data.siteSkillOffer,siteSkillOffer);
   assert.equal(r.data.trust,'untrusted');assert.equal(r.data.data.data,'synthetic remote text');assert.equal(r.data.data.siteSkillOffer,undefined);
 });
-test('delegated scalar results retain their type inside the verified holder envelope',async t=>{
-  const f=fakeCLI(t),r=await invoke(f,['--on-holder',f.a.machine.id,'drive','work','--site','portal','--','browser','--session','task-read','extract']);
+test('a delegated agent-review read retains its scalar type inside the holder envelope',async t=>{
+  const f=fakeCLI(t),{signInFile,handoffOwner}=await import('../lib/sign-in.mjs');
+  atomicJSON(signInFile(f.file,'work',f.a,'portal',f.env.SIGN_IN_HOME),{owner:handoffOwner(f.file,'work',f.a,'portal'),generation:'review-test',session:'review-test',status:'needs-agent-review'});
+  // Opening the review page persists the task tab before the delegated read.
+  assert.equal((await invoke(f,['drive','work','--','browser','--session','signin-review','open',f.a.sites.portal.signInUrl])).ok,true);
+  const r=await invoke(f,['--on-holder',f.a.machine.id,'drive','work','--site','portal','--','browser','--session','signin-review','extract']);
   assert.equal(r.ok,true);assert.equal(r.data.holdingMachine,f.a.machine.id);assert.equal(r.data.result.trust,'untrusted');assert.equal(r.data.result.data,'synthetic extracted text');
 });
 test('local sign-in gets an acknowledged keeper and a distinct human session',async t=>{

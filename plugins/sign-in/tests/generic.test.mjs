@@ -32,7 +32,7 @@ function page(i=generic({marker}),options={}){
 async function fixture(t){
   const f=config(t);atomicJSON(f.file,{version:1,accounts:{}});await addSite(f.file,'work','music',origin,{exclusive:true});f.a=load(f.file).accounts.work;
   let clock=0;const calls=[],pages=new Map();
-  const deps={guard:async()=>{},verify:async()=>({contextId:'verified-context'}),now:()=>clock,delay:async ms=>{clock+=ms;},
+  const deps={whoami:async()=>({loggedIn:true}),guard:async()=>{},verify:async()=>({contextId:'verified-context'}),now:()=>clock,delay:async ms=>{clock+=ms;},
     execute:async(a,args,context)=>{
       assert.equal(context,'verified-context');calls.push(args);
       const session=args[args.indexOf('--session')+1],op=args[args.indexOf('--window')+2]||args.at(-1);
@@ -79,22 +79,16 @@ test('generic observation returns a bounded title and visible avatar/name candid
   assert.equal(page(generic({marker}),{controls:[element('',{'aria-label':marker},{style:{visibility:'hidden',display:'block'}})]}).identity.marker,undefined);
   assert.equal(page(generic({marker}),{controls:[element('',{'aria-label':marker},{style:{visibility:'visible',display:'block',opacity:'0'}})]}).identity.marker,undefined);
 });
-test('generic classifier refuses signed-out pages, redirects, challenges and private Google pages',()=>{
-  const cases=[
-    [{url:'https://other.example.invalid/'},'signed-out'],
-    // A sign-in address with the page's own signs is signed out; the address alone is not (settings live under /auth too).
-    [{url:origin+'/login',controls:[element('Sign in')]},'signed-out'],
-    [{title:'Log in to Music'},'signed-out'],[{input:true},'blocked'],
-    [{text:'You have been signed out'},'signed-out'],[{text:'Your session has expired'},'signed-out'],
-    [{controls:[element('Log in')]},'signed-out'],[{controls:[element('Sign up')]},'signed-out'],
-    [{title:'Verify you are human'},'blocked'],[{inputs:[element('',{'aria-label':'Verification code'},{tag:'INPUT'})]},'blocked'],
-    [{url:origin+'/challenge'},'blocked'],
-    // No site is named: a page on another origin is simply 'left the site', whatever the site.
-    [{url:'https://other.example/auth/clients'},'signed-out'],
-  ];
-  for(const [options,state]of cases){const result=page(generic({marker}),options);assert.equal(result.state,state,JSON.stringify(options));assert.deepEqual(Object.keys(result.identity),[]);assert.equal(result.page,undefined);}
-  assert.equal(page(generic({marker}),{controls:[element('Log in',{}, {hidden:true}),element(marker)]}).state,'ready');
-  assert.equal(page(generic({marker}),{input:true,hiddenInput:true}).state,'ready');
+test('generic page observation never decides signed-out state from wording',()=>{
+  for(const wording of ['Sign in','Sign up','Sign up to deliver','Create account','Join','Log in','You have been signed out','Your session has expired']){
+    for(const controls of [[element(wording)],[element(wording),element('Account')]]){
+      const out=page(generic(),{title:wording,text:wording,controls});
+      assert.equal(out.state,'ready',wording);
+      assert.equal(out.authenticated,undefined);
+    }
+  }
+  for(const options of [{input:true},{title:'Verify you are human'},{url:origin+'/challenge'},{inputs:[element('',{'aria-label':'Verification code'},{tag:'INPUT'})]}])assert.equal(page(generic(),options).state,'blocked');
+  assert.equal(page(generic(),{url:'https://other.example.invalid/'}).state,'unknown');
 });
 test('authentication mentions in content stay readable while visible challenges block even with sign-out controls',()=>{
   const mentions='A message about a verification code, access denied, two-factor authentication and security checks';
@@ -129,7 +123,7 @@ test('generic site records observable identity without questions and supports ev
   const opened=await signInWindow(f.file,'work',f.a,'music',{...f.deps,root:f.dir,worker:async()=>({pid:process.pid})});
   assert.ok(opened.session.startsWith('login-'));assert.equal(f.calls[0][f.calls[0].indexOf('--window')+1],'background','the sign-in tab opens without focus; showing it gives it its own window');assert.equal(f.calls[0].at(-1),origin+'/');
   const observation=await f.observe(f.file,'work',f.a,'music',{observe:true});assert.equal(observation.assurance,'generic-lower');assert.equal(observation.page.title,'Music library');
-  await assert.rejects(f.observe(f.file,'work',f.a,'music'),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
+  assert.equal((await f.observe(f.file,'work',f.a,'music')).status,'signed-in','the site account check proves sign-in before enrollment');
   const enrolled=await enroll(f.file,'work','music',{check:f.observe,ask:async()=>assert.fail('no identity confirmation')});
   assert.equal(enrolled.personalIdentityVerified,false);
   f.a=load(f.file).accounts.work;assert.deepEqual(f.a.sites.music.identity.expected,{marker});
@@ -148,7 +142,7 @@ test('automatic identity recording preserves an account changed during observati
 });
 test('generic checks close their background tab on refusal and label unsettled or blocked evidence',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};
-  for(const state of ['signed-out','blocked','private','unknown','loading']){
+  for(const state of ['blocked','private','unknown','loading']){
     const calls=[];
     await assert.rejects(check(f.file,'work',f.a,'music',{...f.deps,execute:async(a,args)=>{calls.push(args);return {state,identity:{}};}}),e=>e.detail.assurance==='generic-lower'&&e.detail.personalIdentityVerified===false);
     assert.equal(calls.at(-1).at(-1),'close');assert.ok(calls.slice(0,-1).every(args=>args.includes('background')));
@@ -175,7 +169,7 @@ test('generic drive preserves same-origin, read-only and private-lease refusals 
 test('generic keeper reads the human tab without navigating and completes only on an enrolled marker',async t=>{
   const f=await fixture(t);f.a.sites.music.identity.expected={marker};atomicJSON(f.file,{version:1,accounts:{work:f.a}});
   const stateFile=path.join(f.dir,'keeper.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'music'),generation:'generic-test',file:f.file,account:'work',site:'music',session:'login-human',contextId:'verified-context',status:'waiting-for-user'});
-  let reads=0;await keepSignIn(stateFile,{execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{}});
+  let reads=0;await keepSignIn(stateFile,{evidence:async()=>true,execute:async(a,args)=>{assert.ok(args.includes('eval'));reads++;return reads===1?{state:'signed-out',identity:{}}:page();},delay:async()=>{}});
   assert.equal(reads,3);assert.equal(read(stateFile).status,'completed');
 });
 test('CLI creates a separate login, labels list and re-records identity without a terminal',async t=>{
@@ -196,12 +190,12 @@ test('drive explains what comes before the command when given an unknown option'
   const f=await fixture(t);
   await assert.rejects(drive(f.file,'work',f.a,'music',['browser','--help'],{root:f.dir,check:async()=>assert.fail('must refuse first')}),e=>e.code==='DRIVE_ARGS'&&/--session TASK/.test(e.message));
 });
-test('a visible sign-out control outweighs a cached "Log in" link, and a site menu is never taken for an account label',()=>{
+test('account labels are observed without treating sign-in or sign-out wording as authentication',()=>{
   const menu=element('Home Search My account Logout',{'aria-label':'Main navigation'},{tag:'NAV'});
   const out=page(generic(),{controls:[element('Log in',{},{tag:'A'}),menu,element('Logout',{},{tag:'A'}),element('My account',{},{tag:'A'})]});
   assert.equal(out.state,'ready');assert.ok(!out.page.candidates.includes('Main navigation'));assert.ok(out.page.candidates.includes('My account'));
-  assert.equal(page(generic(),{controls:[element('Log in',{},{tag:'A'}),menu]}).state,'signed-out');
-  assert.match(page(generic(),{controls:[element('Log in',{},{tag:'A'})]}).reason,/sign-in control "Log in"/);
+  assert.equal(page(generic(),{controls:[element('Log in',{},{tag:'A'}),menu]}).state,'ready');
+  assert.equal(page(generic(),{controls:[element('Log in',{},{tag:'A'})]}).state,'ready');
   assert.equal(page(generic(),{url:origin+'/user/'}).page.path,'/user/');
 });
 test('the hand-off remembers the page where sign-in finished, never a sign-out or off-site page',async t=>{
