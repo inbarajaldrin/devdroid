@@ -14,6 +14,18 @@ and changes where it is saved and what it must capture.
 - `plugins/session-tools/skills/handoff/`
 - `plugins/dev-tools/skills/building-rules/`: ideas only, reworded, from `skills/engineering/codebase-design` (deep modules: the interface is everything a caller must know, depth, seams, and the interface as the test surface). No text copied.
 - `plugins/session-tools/skills/continue-from-handoff/` (devdroid's own companion that reads handoffs back)
+- Setup conversations in `plugins/text/skills/text/` and `plugins/sign-in/skills/sign-in/`, and `docs/CONTRIBUTING.md` ("Setup conversations"): ideas only, reworded, from `skills/productivity/grill-me` (interview one question at a time, each with a recommendation, resolving one decision before the next; look in the code or machine before asking)
+
+---
+
+## cursor/plugins (pstack)
+
+**Source:** https://github.com/cursor/plugins (`pstack/skills`)
+**Copyright:** Copyright (c) 2026 Lauren Tan
+**License:** MIT
+**Scope:** Ideas only, reworded. devdroid's test principles follow pstack's `principle-test-behavior-not-implementation`, `tdd`, `principle-prove-it-works` and `create-formal-verification-skill`: test behavior rather than implementation, the two-edit rule, a check must be seen to fail, prefer no test over a bad one, and model state machines instead of testing orderings one by one.
+**Used in:**
+- `docs/CONTRIBUTING.md` ("Tests")
 
 ---
 
