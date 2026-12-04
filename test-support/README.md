@@ -17,8 +17,11 @@ isolation environment variables. Keep `environment.py` beside new test modules;
 its `test-support` path must point to this checkout.
 
 Each test process gets a temporary HOME, CODEX_HOME, CLAUDE_CONFIG_DIR, XDG roots
-and plugin state directories. Node and Python children inherit their fixture
-homes and filesystem guards through NODE_OPTIONS and PYTHONPATH. Access to the
+and plugin state directories. The bootstrap resolves the temporary home before
+publishing it, so HOME and resolved paths agree even where the temporary directory
+has a symlink alias. Repeated suite imports reuse that process's existing home.
+Node and Python children inherit their fixture homes and filesystem guards through
+NODE_OPTIONS and PYTHONPATH. Access to the
 real home outside the worktree is refused, including paths reached through symlinks.
 A caught refusal still fails the process. The explicit TEXT_BAILEYS_PACKAGE and
 its sibling dependencies are read-only inputs; Python's installed library code
