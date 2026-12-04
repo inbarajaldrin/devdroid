@@ -32,7 +32,7 @@ test('real legacy transport refuses migration while exposed, shuts down safely, 
   const packed=await exec('git',['archive','1cfe7f4','plugins/sign-in'],{cwd:path.resolve(ROOT,'../..'),encoding:'buffer',maxBuffer:16*1024*1024});fs.writeFileSync(archive,packed.stdout);
   await run('tar',['-xf',archive,'-C',source]);
   const legacy=path.join(source,'plugins/sign-in'),oldSetup=await import(pathToFileURL(path.join(legacy,'lib/setup.mjs'))),oldBridge=await import(pathToFileURL(path.join(legacy,'browser/ext-bridge.mjs')));
-  const file=path.join(HOME,'accounts.json'),input=path.join(HOME,'input.json'),a=account(HOME,'work');a.bridge.port=await port();a.bridge.headless=true;a.bridge.profileDir=path.join(HOME,'profiles/work');atomicJSON(input,{version:1,accounts:{work:a}});
+  const file=path.join(HOME,'accounts.json'),input=path.join(HOME,'input.json'),a=account(HOME,'work');a.bridge.port=await port();a.bridge.headless=true;a.bridge.profileDir=path.join(HOME,'profiles/work');delete a.sites.portal.identity.expectedConfirmed;atomicJSON(input,{version:1,accounts:{work:a}});
   const deps={root:HOME,chrome:chrome(),maintenanceLaunch:launch,focusRule:async()=>({desktop:'other'}),execute:(bin,args,options)=>{
     // Keep npm staging paths canonical on macOS, where /var aliases /private/var.
     if(bin==='npm'){args=[...args];const at=args.indexOf('--prefix')+1;args[at]=fs.realpathSync(args[at]);return run(bin,args,{...options,cwd:args[at]});}

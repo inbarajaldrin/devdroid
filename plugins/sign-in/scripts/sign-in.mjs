@@ -8,7 +8,7 @@ import { load, validate, accountsPath, accountAt, siteAt, permission, create, gr
 import { check, open, bridge, window, propose, drive, finish, launch, signInFile,handoffOwner,enroll,readCommand,cancelHandoff,agentLook } from '../lib/sign-in.mjs';
 import {notificationRequest,validateNotificationRequest} from '../lib/notifications.mjs';
 import {withBridge} from '../lib/bridge-lifecycle.mjs';
-import {identityAssurance} from '../browser/identity.mjs';
+import {identityAssurance,confirmedMarker} from '../browser/identity.mjs';
 import { migrate } from '../lib/migrate.mjs';
 import { readMarker } from '../lib/carry.mjs';
 import extension from '../extensions.mjs';
@@ -18,6 +18,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   machine
   migrate --registry FILE [--identities FILE] [--sites-from FILE]
   list | overview | bridge-up-all
+  review-needed (logins without learned cookies, a site account check or a confirmed check URL; opens no browser)
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
     open: [--device laptop|phone] [--approve] [--inspect-only] [--notify NAME_OR_ID] [--controlled] [--agent-machine STABLE_ID]
     open: sign in through plain Chrome on the login's profile; --controlled explicitly watches in the controlled browser
@@ -54,7 +55,7 @@ export function parse(argv){
   const args=[...argv];let file,onHolder=false;
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
-    machine:[0,[]],migrate:[0,['registry','identities','sites-from']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],
+    machine:[0,[]],migrate:[0,['registry','identities','sites-from']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],'review-needed':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site','session','cookie-names']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
@@ -106,8 +107,9 @@ async function dispatch(argv,dependencies={}){
   if(cmd==='split')return splitAccount(file,name,{keep:o.keep,names:o.names?read(path.resolve(o.names)):{}});
   // The receiving end of carry --to: the carried state arrives on stdin over ssh, never as an argument.
   if(cmd==='carry-in'){const carry=await import('../lib/carry.mjs');return carry.receive(file,name,await carry.readPayload());}
+  if(cmd==='review-needed')return (await import('../lib/whoami.mjs')).reviewNeeded(fs.existsSync(file)?load(file):{accounts:{}},dependencies.reviewNeeded);
   const data=load(file);
-  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,legacyMultiSite:Object.keys(a.sites).length>1,...(Object.keys(a.sites).length>1?{splitCommand:`split ${account} --keep SITE`}:{}),sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,probeKind:s.identity?.kind||null,...identityAssurance(s.identity),identityRecorded:!!s.identity?.recordedAt,identityEnrolled:s.identity?.kind!=='generic'&&!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),...(s.identity?.kind==='generic'?{markerEnrolled:!!s.identity.expected?.marker}:{})})),...siteCLI.list(a),permissions:a.permissions,...carryState(a)}));
+  if(cmd==='list')return Object.entries(data.accounts).map(([account,a])=>({account,machine:a.machine.id,driveBlocked:!!a.bridge.driveBlocked,primary:a.primary,legacyMultiSite:Object.keys(a.sites).length>1,...(Object.keys(a.sites).length>1?{splitCommand:`split ${account} --keep SITE`}:{}),sites:Object.entries(a.sites).map(([site,s])=>({site,probe:!!s.identity,probeKind:s.identity?.kind||null,...identityAssurance(s.identity),identityRecorded:!!s.identity?.recordedAt,identityEnrolled:s.identity?.kind!=='generic'&&!!s.identity&&Object.keys(s.identity.expected||{}).some(k=>!['authenticated','site'].includes(k)),...(s.identity?.kind==='generic'?{markerEnrolled:!!confirmedMarker(s.identity)}:{})})),...siteCLI.list(a),permissions:a.permissions,...carryState(a)}));
   if(cmd==='overview')return (await import('../browser/ext-bridge.mjs')).command(file,'state');
   if(cmd==='bridge-up-all'){const result=[];for(const [login,a]of Object.entries(data.accounts))if(local(a.machine))result.push(await main(['--accounts',file,'bridge',login]));return result;}
   const a=accountAt(data,name);insist(!onHolder||(local(a.machine)&&machineId()===onHolder),'WRONG_MACHINE','Delegated command reached the wrong stable machine; correct SSH routing');

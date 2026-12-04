@@ -81,13 +81,13 @@ test('the watcher acknowledges without a lock race, then exits after idle shutdo
   const f=workFixture(t);await withBridge(f.file,'work',f.a,'check',async()=>{},f.deps);let acknowledged=false;
   await keepBridges(f.stateFile,{...f.deps,ready:()=>{acknowledged=true;},delay:async()=>f.clock.advance(IDLE_GRACE)});assert.equal(acknowledged,true);assert.equal(f.calls.at(-1),'bridge-down');
 });
-test('opening a generic login automatically records its visible name and later refuses a different identity',async t=>{
+test('automatic recording keeps a generic label unconfirmed until agent review',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.primary='music';d.accounts.work.sites={music:site()};atomicJSON(f.file,d);f.a=d.accounts.work;
   const stateFile=path.join(f.dir,'signin.json');atomicJSON(stateFile,{owner:handoffOwner(f.file,'work',f.a,'music'),generation:'auto-record',account:'work',site:'music',file:f.file,session:'login-human',contextId:'ctx',status:'waiting-for-user'});
   let reads=0;await keepSignIn(stateFile,{evidence:async()=>true,execute:async()=>{reads++;return reads<=2?{state:reads===1?'signed-out':'private',identity:{}}:{state:'ready',identity:{},page:{title:'Music library',candidates:['Avery Example']}};},delay:async()=>{}});
   const identity=load(f.file).accounts.work.sites.music.identity;assert.equal(reads,4);assert.equal(read(stateFile).status,'completed');assert.deepEqual(identity.expected,{marker:'Avery Example'});assert.ok(identity.recordedAt);
-  assert.equal(judge(identity,{state:'ready',identity:{marker:'Avery Example'}}).status,'signed-in');assert.throws(()=>judge(identity,{state:'ready',identity:{marker:'Morgan Example'}}),{code:'IDENTITY_MISMATCH'});
-  assert.throws(()=>judge(identity,{state:'ready',identity:{},page:{title:'Music library',candidates:['Morgan Example']}}),{code:'IDENTITY_MISMATCH'});
+  assert.throws(()=>judge(identity,{state:'ready',identity:{marker:'Avery Example'}}),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
+  assert.throws(()=>judge(identity,{state:'ready',identity:{},page:{title:'Music library',candidates:['Morgan Example']}}),{code:'IDENTITY_ENROLLMENT_REQUIRED'});
 });
 test('opening an upgraded login records fresh page evidence without any identity confirmation',async t=>{
   const f=config(t),d=read(f.file);d.accounts.work.sites.portal.identity={kind:'handshake',url:d.accounts.work.sites.portal.identity.url,expected:{name:'Old identity'},recordedAt:'2026-11-01T00:00:00Z'};atomicJSON(f.file,d);f.a=load(f.file).accounts.work;
