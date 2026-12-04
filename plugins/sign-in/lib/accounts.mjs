@@ -32,18 +32,19 @@ export function validate(file) {
     for(const [site,s]of Object.entries(a.sites)){
       keys(s,['signInUrl','identity','phone']);
       insist(slug(site)&&webURL(s.signInUrl),'ACCOUNTS_FORMAT','HTTPS sign-in URL required');
-      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt','signInCookies']);insist(i.signInCookies===undefined||validCookies(i.signInCookies),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');
+      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt','signInCookies','checkUrl']);insist(i.signInCookies===undefined||validCookies(i.signInCookies),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');
         // Only explicitly retired identity kinds may migrate; an unavailable kind must refuse.
         if(retiredKinds.has(i?.kind))i=s.identity=genericIdentity(i);
         insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose generic page evidence or an installed identity kind');
         insist(!i.recordedAt||Number.isFinite(Date.parse(i.recordedAt)),'ACCOUNTS_FORMAT','Identity recording needs a valid date');
+        insist(i.checkUrl===undefined||i.kind==='generic'&&i.recordedAt&&webURL(i.checkUrl)&&new URL(i.checkUrl).origin===new URL(i.url).origin&&!new URL(i.checkUrl).search&&!new URL(i.checkUrl).hash,'ACCOUNTS_FORMAT','A confirmed check URL needs recorded generic identity and a same-origin HTTPS path');
         for(const [key,v]of Object.entries(i.expected||{}))insist(identityFields.has(key)&&['string','boolean'].includes(typeof v)&&v!=='','ACCOUNTS_FORMAT','Only identity facts may be expected');
         if(i.kind==='generic'){
           insist(new URL(i.url).origin===new URL(s.signInUrl).origin,'ACCOUNTS_FORMAT','Generic sign-in and observation must share an origin');
           insist(i.expected===undefined||i.expected&&typeof i.expected==='object'&&!Array.isArray(i.expected),'ACCOUNTS_FORMAT','Generic expected facts must be a marker object');
           insist(Object.keys(i.expected||{}).every(k=>k==='marker')&&(!Object.hasOwn(i.expected||{},'marker')||validMarker(i.expected.marker)),'ACCOUNTS_FORMAT','Generic lower-assurance sites expect only a person-confirmed visible marker');
         }else insist(!Object.hasOwn(i.expected||{},'marker'),'ACCOUNTS_FORMAT','This identity kind cannot use a generic marker');}
-      for(const url of [s.signInUrl,s.identity?.url,s.identity?.expected?.profile].filter(Boolean)){
+      for(const url of [s.signInUrl,s.identity?.url,s.identity?.checkUrl,s.identity?.expected?.profile].filter(Boolean)){
         insist(webURL(url),'ACCOUNTS_FORMAT','Identity links must be HTTPS without credentials');const u=new URL(url);
         insist(![...u.searchParams.keys()].some(k=>/token|password|passcode|secret|session|authorization|^code$/i.test(k)),'ACCOUNTS_FORMAT','Ephemeral authentication values cannot be stored in account URLs');
         if(url===s.identity?.expected?.profile)insist(!u.search&&!u.hash,'ACCOUNTS_FORMAT','Expected profile links must omit query and fragment');
@@ -94,7 +95,7 @@ export async function splitAccount(file,name,{keep,names={}}={}){
       const login=names[site]||`${name}-${site}`;insist(slug(login)&&!Object.hasOwn(data.accounts,login),'ACCOUNT_EXISTS','A split login name is invalid or already exists');
       const profileDir=path.join(path.dirname(file),'profiles',login);insist(!fs.existsSync(profileDir),'MIGRATION_REQUIRED','A split profile already exists; nothing was changed');
       let port=19340;while(Object.values(data.accounts).some(b=>b.machine.id===a.machine.id&&b.bridge.port===port))port++;
-      const s=structuredClone(a.sites[site]);if(s.identity){s.identity.expected={};delete s.identity.recordedAt;}
+      const s=structuredClone(a.sites[site]);if(s.identity){s.identity.expected={};delete s.identity.recordedAt;delete s.identity.checkUrl;}
       data.accounts[login]={label:login,machine:structuredClone(a.machine),bridge:{name:login,profileDir,port,driveBlocked:a.bridge.driveBlocked,contextIds:[]},primary:site,sites:{[site]:s},permissions:[]};
       created.push({login,site,signInRequired:true});
     }

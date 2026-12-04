@@ -7,13 +7,16 @@ test('CLI list/permission are local; QR and free-text grants are not accepted',a
   const f=fakeCLI(t);assert.equal((await invoke(f,['list'])).data.length,1);const p=await invoke(f,['permission','work','--site','portal','--action','edit']);assert.equal(p.data.needsUserOK,true);assert.equal(p.data.advisory,true);
   assert.equal((await invoke(f,['open','work','--qr','/tmp/image'])).error.code,'USAGE');assert.equal((await invoke(f,['grant','work','--site','portal','--action','edit','--resource','profile'],{SIGN_IN_NO_WINDOW:'1'})).error.code,'APPROVAL_WINDOW_UNAVAILABLE');assert.equal((await invoke(f,['grant','work','--via','google','--site','calendar','--action','edit','--resource','primary'],{SIGN_IN_NO_WINDOW:'1'})).error.code,'USAGE');assert.equal(f.calls().length,0);
 });
-test('CLI check requires cookie or site-account proof even with a visible account marker',async t=>{
+test('CLI check without automatic evidence refuses even with a visible account marker',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['check','work']);assert.equal(r.ok,false);assert.equal(r.error.code,'IDENTITY_UNKNOWN');
   assert.ok(!f.calls().some(c=>c.args.includes('eval')));
 });
 test('page-wording signed-out observations cannot decide a check',async t=>{
   const f=fakeCLI(t),r=await invoke(f,['check','work'],{OBSERVED:JSON.stringify({state:'signed-out',identity:{cookie:'never-print'}})});
   assert.equal(r.error.code,'IDENTITY_UNKNOWN');assert.equal(JSON.stringify(r).includes('never-print'),false);
+  const data=read(f.file),i=data.accounts.work.sites.portal.identity;i.checkUrl=i.url;i.recordedAt=new Date().toISOString();atomicJSON(f.file,data);
+  const unclear=await invoke(f,['check','work'],{OBSERVED:JSON.stringify({state:'unknown'})});
+  assert.equal(unclear.ok,true);assert.equal(unclear.data.status,'needs-agent-review');assert.equal(unclear.data.code,'CHECK_URL_UNCLEAR');
   assert.ok(!f.calls().some(c=>c.args.some(v=>['fill','type','keys'].includes(v))));
 });
 test('propose checks identity and leaves both global instructions byte-identical',async t=>{
