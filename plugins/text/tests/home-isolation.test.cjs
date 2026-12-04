@@ -14,7 +14,8 @@ test('plain suite entry points load home isolation before application code', () 
     ['plugins/career/tools', '.test.mjs', "import '../../../test-support/home.cjs';"],
   ]) for (const name of fs.readdirSync(path.join(root, dir)).filter(name => name.endsWith(suffix))) {
     const first = fs.readFileSync(path.join(root, dir, name), 'utf8').split('\n').find(line => line.trim() && !line.startsWith('//'));
-    assert.equal(first, entrance, name);
+    // A named import from the same isolation module loads it first just the same.
+    assert.ok(first === entrance || entrance.startsWith("import '") && new RegExp('^import \\{[^}]+\\} from ' + entrance.slice(7).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '$').test(first), name + ': ' + first);
   }
   for (const key of ['HOME','CODEX_HOME','CLAUDE_CONFIG_DIR','TEXT_HOME','SIGN_IN_HOME','CAREER_HOME','CAPTURE_WINDOW_HOME','CAPTURE_WINDOW_SETTINGS','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_STATE_HOME']) {
     assert.ok(process.env[key].startsWith(process.env.DEVDROID_TEST_ROOT), key);
