@@ -6,6 +6,78 @@ const path = require('node:path');
 const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 
+function pythonEntrances(root) {
+  return spawnSync('python3', ['-c', `
+import ast
+import os
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+ignored = {'.git', '.claude', '.scratchpad', '.venv', 'venv', 'node_modules', '__pycache__', 'build', 'dist'}
+count = 0
+for directory, dirs, names in os.walk(root):
+    dirs[:] = [name for name in dirs if name not in ignored]
+    for name in sorted(names):
+        if not name.endswith('.py') or not (name.startswith(('test', 'smoke_')) or name.endswith('_test.py') or name == 'conftest.py'):
+            continue
+        file = Path(directory) / name
+        body = ast.parse(file.read_text(), filename=str(file)).body
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+            body = body[1:]
+        while body and isinstance(body[0], ast.ImportFrom) and body[0].module == '__future__':
+            body = body[1:]
+        entrances = [ast.parse(source).body[0] for source in (
+            'import environment',
+            'if __package__:\\n    from . import environment\\nelse:\\n    import environment',
+        )]
+        assert body and any(ast.dump(body[0]) == ast.dump(entrance) for entrance in entrances), str(file.relative_to(root)) + ': first import must load environment'
+        bootstrap = file.parent / 'environment.py'
+        depth = len(file.parent.relative_to(root).parts)
+        expected = ast.parse("from pathlib import Path\\nimport sys\\nsys.path.insert(0, str(Path(__file__).resolve().parents[%d] / 'test-support'))\\nimport isolated_home" % depth)
+        actual = ast.parse(bootstrap.read_text(), filename=str(bootstrap))
+        if actual.body and isinstance(actual.body[0], ast.Expr) and isinstance(actual.body[0].value, ast.Constant) and isinstance(actual.body[0].value.value, str):
+            actual.body = actual.body[1:]
+        assert ast.dump(actual) == ast.dump(expected), str(bootstrap.relative_to(root)) + ': must load isolated_home from this checkout before other code'
+        count += 1
+assert count, 'no Python test modules found'
+print(count)
+`, root], {encoding:'utf8'});
+}
+
+test('every Python test entry point loads the shared home guard first', () => {
+  const result = pythonEntrances(path.resolve(__dirname, '../../..'));
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(Number(result.stdout.trim()) > 0);
+});
+
+test('Python entrance check rejects missing, late and misleading imports and broken bootstraps', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'python-entrances-'));
+  try {
+    const tests = path.join(root, 'suite', 'tests');
+    fs.mkdirSync(tests, {recursive:true});
+    const bootstrap = "from pathlib import Path\nimport sys\nsys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'test-support'))\nimport isolated_home\n";
+    fs.writeFileSync(path.join(tests, 'environment.py'), bootstrap);
+    for (const [source, valid] of [
+      ['"""A test module."""\nfrom __future__ import annotations\nimport environment\nimport os\n', true],
+      ['if __package__:\n    from . import environment\nelse:\n    import environment\nimport os\n', true],
+      ['import os\n', false],
+      ['import os\nimport environment\n', false],
+      ['"import environment"\nimport os\n', false],
+      ['print("too late")\nimport environment\n', false],
+    ]) {
+      fs.writeFileSync(path.join(tests, 'test_new.py'), source);
+      const result = pythonEntrances(root);
+      assert.equal(result.status, valid ? 0 : 1, result.stderr);
+    }
+    fs.writeFileSync(path.join(tests, 'test_new.py'), 'import environment\n');
+    fs.writeFileSync(path.join(tests, 'environment.py'), bootstrap.replace('parents[2]', 'parents[0]'));
+    assert.equal(pythonEntrances(root).status, 1);
+    fs.unlinkSync(path.join(tests, 'environment.py'));
+    assert.equal(pythonEntrances(root).status, 1);
+  } finally { fs.rmSync(root, {recursive:true, force:true}); }
+});
+
 test('plain suite entry points load home isolation before application code', () => {
   const root = path.resolve(__dirname, '../../..');
   for (const [dir, suffix, entrance] of [
