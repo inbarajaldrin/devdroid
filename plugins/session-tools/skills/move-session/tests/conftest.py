@@ -1,12 +1,12 @@
 """Collection and transfer tests use temporary homes and cannot reach agent services."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import os
 from pathlib import Path
 import socket
 import subprocess
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[5] / 'test-support'))
-import isolated_home
 
 import pytest
 

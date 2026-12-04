@@ -1,4 +1,8 @@
 """Content anchors prove retained briefing input; clocks never establish history order."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import datetime
 import io
 import json

@@ -1,14 +1,14 @@
 """Tests may start fixture CLIs, never the user's agents or SSH services."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[5] / 'test-support'))
-import isolated_home
 
 import pytest
 

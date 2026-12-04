@@ -1,4 +1,8 @@
 """Quote visibility across revisions, rollback and bounded history reads."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import sqlite3
 from pathlib import Path

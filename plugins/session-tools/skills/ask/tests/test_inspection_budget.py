@@ -1,4 +1,8 @@
 """Inspection deadlines include resolution, with no harness or socket access."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import io
 import json
 import signal

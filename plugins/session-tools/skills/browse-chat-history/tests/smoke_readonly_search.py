@@ -7,6 +7,10 @@ boundaries while exercising main(), argument parsing and the actual search.
 
 from __future__ import annotations
 
+if __package__:
+    from . import environment
+else:
+    import environment
 from pathlib import Path
 import sqlite3
 import sys

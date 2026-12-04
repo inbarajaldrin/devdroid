@@ -1,4 +1,8 @@
 """Large synthetic transcripts; no harnesses or user state."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import time
 

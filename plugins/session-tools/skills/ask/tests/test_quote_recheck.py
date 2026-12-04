@@ -1,4 +1,8 @@
 """Synthetic regressions for cache identity, uncertain boundaries, and cached identities."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import sqlite3
 from pathlib import Path

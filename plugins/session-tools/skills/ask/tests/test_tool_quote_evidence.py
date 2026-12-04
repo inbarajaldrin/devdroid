@@ -1,4 +1,8 @@
 """Receipt-correlated complete bodies in native tool calls, without shell interpretation."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 from pathlib import Path
 

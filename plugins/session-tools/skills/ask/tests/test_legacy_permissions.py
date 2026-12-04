@@ -1,4 +1,8 @@
 """Files created by the published move writer under its normal umask remain usable."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 import sys
