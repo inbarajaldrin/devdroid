@@ -6,7 +6,7 @@ const os=require('node:os'),{execFileSync}=require('node:child_process');
 test('stdin forms keep native fields, Edit shortcuts, Done default and reply outcomes',{skip:process.platform!=='darwin'},t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'usage-alert-form-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const renderer=fs.readFileSync(path.resolve(__dirname,'../scripts/usage-alert.applescript'),'utf8');
-  const prefix=renderer.slice(0,renderer.indexOf("  theApp's activateIgnoringOtherApps:"));
+  const prefix=renderer.slice(0,renderer.indexOf("  -- Present the window only after construction."));
   const file=path.join(dir,'form.applescript');
   const spec={title:'Usage fixture',question:'Paste code',body:'https://example.invalid',links:[],fields:[{label:'Code',value:'fixture-code'}],buttons:[{id:'done',label:'Done'},{id:'cancel',label:'Cancel'}],deliberate:false,seconds:600,front:true};
   for(const [answer,expired,status] of [[1000,false,'accepted'],[1001,false,'cancel'],[-1001,true,'timeout']]){
