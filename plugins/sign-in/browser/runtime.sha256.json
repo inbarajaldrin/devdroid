@@ -72,9 +72,9 @@
   "scripts/runtime-check.mjs": "47989f70cbfa57afb3342b19c0b3d3291e21e056c49b2bfc53b270a9ee3521ba",
   "scripts/sign-in.mjs": "07c6dcad476972249d17b64757baead4f77c2dc94a9895d21dc43811a9ae7f1a",
   "scripts/test.mjs": "b0aa677fd259d21d929874954bce489ec8589dbdf1ab07a6e628aa1ffa895e59",
-  "skills/sign-in/SKILL.md": "b76beec5ab5085f9220b21e99eab58fedca7f1e5c2d9f8323ba7d235128459c6",
+  "skills/sign-in/SKILL.md": "8a06a63db45b0c633197b85c6a8281c3fefee00e5f2ff73e7fcad6b841ba990c",
   "skills/sign-in/references/google.md": "92d2f90749febeb4b5b19300ada98a486faf5dd564089efba9afb2d0db135c0c",
-  "skills/sign-in/references/operations.md": "839838f5f208704d451260da587603b6343cdcdde28a8fa2618237deda2a640f",
+  "skills/sign-in/references/operations.md": "77a2515f49822267e4d33e19e88cadc78fcbc9149f66e38f160919f293e5a9b1",
   "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e",
   "skills/sign-in/references/site-skill-template.md": "e4cfaebd847e0b4bc8a723c5b378d40c9b882449a60858da622f60d1a1153574",
   "skills/sign-in/references/site-skills.md": "fe85744052035e7b6f00494dae11fbcb2680038313f583aad59ddbb20fd11ab5"
