@@ -13,6 +13,10 @@ devdroid plugin on those hosts and restarts installed text and sign-in runtimes;
 absent runtimes are skipped. Ask them to confirm this concrete plan. Wait for
 their reply before applying it.
 
+When `career` is present, show its selected workspace, runtime provider and health command. Offer its workspace choice: keep the saved folder, point /jobs at an existing folder, or use `~/.devdroid/career`. Existing users keep their folder unless they choose a change; never reinitialize it. After a requested change, use the installed career `tools/setup.py --workspace PATH --existing` for an existing folder (omit `--existing` to prepare the default), then plan again with the selected `CAREER_HOME` or saved pointer. A conflicting `CAREER_HOME` overrides the pointer; use the person's selected path in the update environment.
+
+For a live harness, describe reading in place, the offline health check and the pending writer ownership decision. Do not stop or replace its launchd tasks, Gmail watcher, app server or browser. Career uses sign-in's pinned OpenCLI and Chrome. Offer the login carry as a separate choice, never as part of applying the update: retain a shared `jobs` login if chosen, record all its sites, and follow sign-in's carrying guide. External Chrome for Testing profiles use an explicit source browser and `--offline`; this transfers cookies and page storage without visiting a site. Real carrying requires the person's separate decision about the live browser. No response to an offer is approval. A workspace selection authorizes no data migration or browser handover.
+
 After confirmation, run:
 
 ```sh

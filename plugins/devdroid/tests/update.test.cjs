@@ -67,6 +67,42 @@ test('success updates both hosts, disabled plugins, every installed account and 
   assert.ok(result.backup);assert.match(result.reload,/reload-plugins/);assert.match(result.reload,/restart/i);
   assert.deepEqual(result.signInReview,{count:0,logins:[]});assert.equal(result.signInReview.prompt,undefined);
 });
+
+test('career preview retains the chosen harness and offers workspace and carry commands without executing them',async t=>{
+  const f=fixture(t),root=path.join(f.home,'Career');
+  fs.mkdirSync(path.join(root,'harness/data/postings'),{recursive:true});
+  const env={...f.env,CAREER_HOME:root};
+  const {careerUpdate}=await import('../scripts/update.mjs');
+  const review=careerUpdate([{plugins:[{name:'career',path:'/installed/career'},{name:'sign-in',path:'/installed/sign-in'}]}],env);
+  assert.equal(review.workspace,root);assert.equal(review.readOnly,true);assert.equal(review.writerDecisionRequired,true);
+  assert.equal(review.carry.automatic,false);assert.ok(review.carry.command.includes('--offline'));
+  assert.deepEqual(review.workspaceChoice.existing.slice(-3),['--workspace','PATH','--existing']);
+  assert.ok(review.health.includes('--offline'));
+  const {planUpdate}=await import('../scripts/update.mjs');
+  const plan=await planUpdate({env,fetcher:f.fetcher});assert.equal(plan.career.workspace,root);
+  const {applyUpdate}=await import('../scripts/update.mjs');
+  const result=await applyUpdate(plan,{env,confirmed:true,platform:'darwin'});
+  assert.equal(result.ok,true);assert.equal(result.careerReview.workspace,root);
+  const calls=f.calls();
+  assert.ok(calls.some(c=>c.bin==='python3'&&c.args[0].endsWith('doctor.py')&&c.args.includes('--offline')));
+  assert.ok(!calls.some(c=>c.args.includes('carry')||c.args.includes('migrate')||c.args[0]?.endsWith('tools/setup.py')));
+  assert.deepEqual(fs.readdirSync(root),['harness']);
+});
+
+test('career selection obeys environment then saved pointer then unchanged default',async t=>{
+  const f=fixture(t),{careerUpdate}=await import('../scripts/update.mjs'),providers=[{plugins:[{name:'career',path:'/installed/career'}]}];
+  assert.equal(careerUpdate(providers,f.env).workspace,f.env.CAREER_HOME);
+  const file=path.join(f.home,'.devdroid/career-workspace.json');
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  const saved=path.join(f.home,'Existing Career');fs.writeFileSync(file,JSON.stringify({version:1,workspace:saved}));
+  const env={...f.env};delete env.CAREER_HOME;
+  assert.equal(careerUpdate(providers,env).workspace,saved);
+  assert.equal(careerUpdate(providers,f.env).workspace,f.env.CAREER_HOME);
+  fs.unlinkSync(file);assert.equal(careerUpdate(providers,env).workspace,path.join(f.home,'.devdroid/career'));
+  assert.equal(careerUpdate([{plugins:[]}],env),undefined);
+  fs.writeFileSync(file,'{"version":1,"workspace":"relative"}');
+  assert.throws(()=>careerUpdate(providers,env),/Invalid career workspace/);
+});
 test('a successful update offers one review with the inventory count; a failed update never offers it',async t=>{
   const f=fixture(t),inventory={count:2,logins:[{account:'spotify',sites:['spotify']},{account:'yc',sites:['yc']}]};
   f.put(path.join(f.home,'review-needed.json'),inventory);

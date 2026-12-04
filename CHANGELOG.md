@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Career setup and `/devdroid:update` offer an existing folder or the default career workspace, retaining saved choices. `/jobs` can list live harness postings, application folders, open questions, chat, profile and writing rules in place. Harness writes await an explicit writer ownership decision; its running services remain in charge.
+- A shared sign-in login can record multiple sites with explicit `add-site --shared`. Import one ext-bridge login while preserving other accounts, and offer an offline Chrome for Testing carry with an explicit source executable. Carry is never run by the updater.
+- Career uses sign-in's pinned OpenCLI and Chrome with no second OpenCLI version pin. Updates report the career workspace and run its health check; harness checks remain offline and do not claim verified sign-in.
+
 ## 1.0.0 — 2026-12-02
 
 The first numbered devdroid release includes the unnumbered release published

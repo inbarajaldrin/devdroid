@@ -57,7 +57,7 @@ export async function planUpdate({env=process.env,fetcher=fetch}={}){
   const changelog=release.changelog?release.notes:await contents(repo,'CHANGELOG.md',release.ref,fetcher,env);
   const notes=notesBetween(changelog,installed,release.latest);
   if(compare(release.latest,installed)>0&&!notes)throw Error('CHANGELOG.md has no release notes between the installed and selected versions.');
-  return {format:1,installed,latest:release.latest,repo,ref:release.ref,channel:config.channel,notes:redact(notes||'Already on this version; verify plugins and runtimes.',env),providers,createdAt:Date.now()};
+  return {format:1,installed,latest:release.latest,repo,ref:release.ref,channel:config.channel,notes:redact(notes||'Already on this version; verify plugins and runtimes.',env),providers,career:careerUpdate(providers,env),createdAt:Date.now()};
 }
 function runtimes(env){
   const dirs=locations(env),result=[];
@@ -103,6 +103,27 @@ async function textService(runtime,action,{env,platform}){
   else throw Error('Runtime updates support macOS and Linux.');
 }
 const sourceFor=(providers,name)=>providers.flatMap(p=>p.plugins).find(p=>p.name===name)?.path;
+export function careerUpdate(providers,env=process.env){
+  const plugin=sourceFor(providers,'career');if(!plugin)return undefined;
+  const home=locations(env).home,config=path.join(home,'.devdroid/career-workspace.json');
+  let selected;
+  if(!env.CAREER_HOME&&fs.existsSync(config)){
+    selected=JSON.parse(fs.readFileSync(config,'utf8'));
+    if(selected?.version!==1||!path.isAbsolute(selected.workspace||''))throw Error('Invalid career workspace selection; repair career-workspace.json before updating.');
+  }
+  let workspace=path.resolve(env.CAREER_HOME||selected?.workspace||path.join(home,'.devdroid/career'));
+  if(path.basename(workspace)==='harness'&&fs.existsSync(path.join(workspace,'data/postings')))workspace=path.dirname(workspace);
+  const harness=fs.existsSync(path.join(workspace,'harness/data/postings'));
+  return {workspace,layout:harness?'harness':'career',readOnly:harness,
+    workspaceChoice:{prompt:'Keep the selected career folder, point /jobs at an existing folder, or use ~/.devdroid/career?',
+      current:workspace,existing:['python3',path.join(plugin,'tools/setup.py'),'--workspace','PATH','--existing'],
+      default:['python3',path.join(plugin,'tools/setup.py'),'--workspace',path.join(home,'.devdroid/career')]},
+    runtimeProvider:'sign-in pinned OpenCLI and Chrome; no career version pin',
+    carry:{automatic:false,command:['node',path.join(sourceFor(providers,'sign-in')||path.join(home,'.devdroid/browser/runtime'),'scripts/sign-in.mjs'),'carry','jobs','--source-browser','CFT_EXECUTABLE','--offline'],
+      note:'Offer only for an existing Chrome for Testing jobs login after recording its sites and settling browser ownership. Keep all sites in jobs when chosen. Never carry during update.'},
+    writerDecisionRequired:harness,
+    health:['python3',path.join(plugin,'tools/career.py'),'--home',workspace,'check','--offline']};
+}
 function keepCodexDisabled(plugin,env){
   if(plugin.enabled!==false)return;
   const file=path.join(locations(env).codex,'config.toml'),text=fs.readFileSync(file,'utf8');
@@ -193,8 +214,8 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
       await runtimeCommand(runtime,runtime.kind==='text'?'install':'setup',providers,env);
       await start(runtime,providers,options);doctors.push({plugin:runtime.kind,account:runtime.account,result:await health(runtime,providers,env)});
     }
-    const career=sourceFor(providers,'career');
-    if(career)doctors.push({plugin:'career',result:await run('python3',[path.join(career,'tools/doctor.py')],{env,json:true,timeout:120000})});
+    const career=sourceFor(providers,'career'),careerReview=careerUpdate(providers,env);
+    if(career)doctors.push({plugin:'career',result:await run('python3',[path.join(career,'tools/doctor.py'),...(careerReview.readOnly?['--offline']:[])],{env:{...env,CAREER_HOME:careerReview.workspace},json:true,timeout:120000})});
     let signInReview=sourceFor(providers,'sign-in')?{count:0,logins:[]}:undefined;
     const signIn=installedRuntimes.find(r=>r.kind==='sign-in');
     if(signIn){
@@ -202,9 +223,9 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
       if(!Number.isSafeInteger(data?.count)||data.count<0||!Array.isArray(data.logins)||data.count!==data.logins.length)throw Error('sign-in returned an invalid review inventory');
       signInReview={...data,...(data.count?{prompt:`${data.count} logins need a one-time check after this update; check them now?`}:{})};
     }
-    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped,signInReview});
+    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped,signInReview,careerReview});
     fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
-    return {ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview};
+    return {ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,careerReview};
   }catch(error){
     const rollbackErrors=[];
     for(const saved of [...backups].reverse()){
