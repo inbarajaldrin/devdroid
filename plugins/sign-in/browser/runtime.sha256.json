@@ -59,7 +59,7 @@
   "lib/mac-alert.mjs": "98c6160aa8efbba6102467889254f2bbd665992f1eda0dc2a3db3a93e82853af",
   "lib/migrate.mjs": "7791d35d666c0900414235649873bcf4de81dc9310d8343d13d7f5c6e5a57aec",
   "lib/notifications.mjs": "19188b8db92b5c88767ff5bcb1bdf2ac4bac35a5e030c80649904d808d28c16d",
-  "lib/plain.mjs": "c591b3a28fe14a642fddce10bfe72eeabb91eca24469f93827030cb908ad6977",
+  "lib/plain.mjs": "bba74bea6d0044ffb9bd6063709649f95fa0473b7d742013aab7e13db24450e9",
   "lib/rulings.mjs": "f193323b0a01938b22b27755788b903d18f11077a8cd2429defa9ed69a40edda",
   "lib/setup.mjs": "92f322d0d942147c16a5cc9f772d998aaade81e01e59a5e7cac8bfdc80a9171c",
   "lib/sign-in.mjs": "2d21aa3201c27f2ed6855b30b175e25f842ea934c2aa2394b2547d38afc40bc1",

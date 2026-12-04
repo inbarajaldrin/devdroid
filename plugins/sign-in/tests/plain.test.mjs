@@ -5,7 +5,7 @@ import { machineId } from '../lib/core.mjs';
 import { main } from '../scripts/sign-in.mjs';
 import { config } from './support.mjs';
 const login=()=>({machine:{id:machineId(),exclusive:true,ssh:null},bridge:{profileDir:'/tmp/profile-x',port:19399},primary:'tube',sites:{tube:{signInUrl:'https://www.example.test/signin',identity:{kind:'generic',url:'https://www.example.test/',expected:{}}}}});
-const fakes=(answer,signedIn=true)=>{const calls=[];let running=true;return {calls,deps:{preflight:async()=>{},readCookies:()=>[],recordCookies:async()=>{},sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>running?42:null,stop:async()=>{calls.push('stop');running=false;},
+const fakes=(answer,signedIn=true)=>{const calls=[];let running=true;return {calls,deps:{preflight:async()=>{},guard:{snapshot:()=>null,lost:()=>null,discard:()=>{}},readCookies:()=>[],recordCookies:async()=>{},sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>running?42:null,stop:async()=>{calls.push('stop');running=false;},
   launch:(bin,args)=>{calls.push(['launch',bin,args]);return 999999;},window:async()=>null,raise:async()=>{},ask:async()=>{calls.push('ask');return answer;},
   check:async()=>{calls.push('check');return {status:signedIn?'signed-in':'signed-out'};},enroll:async()=>{calls.push('enroll');return {expected:{marker:'Avery Example'}};}}};};
 
@@ -71,10 +71,18 @@ test('open --plain waits for the login browser to finish exiting before opening 
   const f=fakes('done');let left=3;f.deps.pid=async()=>left-->0?42:null;f.deps.stop=async()=>{f.calls.push('stop');};
   assert.equal((await openPlain('accounts.json','tube-login',login(),undefined,f.deps)).status,'completed');
 });
-test('after Done, plain Chrome stays open until the new sign-in is written to the profile, then closes',async()=>{
-  const f=fakes('done');let reads=0,slept=0;f.deps.sleep=async ms=>{slept+=ms;};
-  f.deps.readCookies=()=>++reads<6?[]:[{host:'.example.test',name:'auth',expires:Date.now()+9e9,httpOnly:true}];
-  let running=true,killedAt=null;f.deps.alive=()=>running;f.deps.kill=()=>{killedAt=reads;running=false;};
-  await openPlain('accounts.json','tube-login',login(),undefined,f.deps);
-  assert.ok(killedAt>=6,'closed only after the new cookies appeared');assert.ok(slept>=5000);
+test('Done closes Chrome immediately, and its graceful shutdown saves the new cookies',async()=>{
+  const f=fakes('done');let reads=0,running=true,saved=false;
+  f.deps.readCookies=()=>{reads++;assert.equal(saved,false);return [];};
+  f.deps.alive=()=>running;f.deps.kill=(pid,signal)=>{assert.equal(signal,'SIGTERM');assert.equal(reads,1);saved=true;running=false;};
+  f.deps.check=async()=>{assert.equal(saved,true);return {status:'signed-in'};};
+  const result=await openPlain('accounts.json','tube-login',login(),undefined,f.deps);
+  assert.equal(result.status,'completed');assert.equal(result.close.waited,false);
+});
+test('Done reports when Chrome needed time to save and close',async()=>{
+  const f=fakes('done');let running=true,closing=false,waits=0;
+  f.deps.alive=()=>running;f.deps.kill=()=>{closing=true;};
+  f.deps.sleep=async()=>{if(closing&&++waits===2)running=false;};
+  const result=await openPlain('accounts.json','tube-login',login(),undefined,f.deps);
+  assert.equal(result.close.waited,true);assert.equal(waits,2);
 });
