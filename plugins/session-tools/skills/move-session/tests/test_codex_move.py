@@ -546,7 +546,10 @@ class RoundTripTests(unittest.TestCase):
         fake_bin.mkdir()
         executable = fake_bin / "codex"
         # The native TUI rejects conflicting explicit features on the shared server.
-        executable.write_text("#!" + sys.executable + "\n" + '''
+        # A shell entrance, because a #! line cannot hold an interpreter path that contains spaces.
+        body = fake_bin / "codex.py"
+        executable.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " " + shlex.quote(str(body)) + ' "$@"\n')
+        body.write_text('''
 import json, os, sys
 if '--no-daemon' not in sys.argv:
     sys.exit('This session requires computer_use to be enabled')
