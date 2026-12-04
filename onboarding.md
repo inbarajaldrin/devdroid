@@ -14,6 +14,14 @@ In Codex, show skill names as `$name` instead of `/name`; keep built-in screens 
 - Then continue with the same steps: questions only for newly picked plugins, install, reload, setups, and the tour offer, listing every installed plugin.
 - If they pick nothing new, go straight to the tour offer. Write the progress file either way, so this shows only once.
 
+## New since last time
+
+`/devdroid:update` sends a user here when their progress file exists but this guide has plugin sections or tours missing from `shown.plugins` or `shown.tours`. Show only those:
+
+- Open with: "New in devdroid since you last looked:"
+- Then only the new plugin sections, followed by "Which would you like? Name them, or say "all"." ("all" means these new plugins), and only the new tours in the tour offer, for plugins the user has installed.
+- Continue with the same steps for anything picked, then add everything shown to `shown.plugins` and `shown.tours`.
+
 ## 1. Paste prompt
 
 What can I do with devdroid? Walk me through its onboarding process: https://github.com/inbarajaldrin/devdroid/blob/main/onboarding.md
@@ -112,7 +120,7 @@ Use the answers from step 3 to choose the apps, never to choose a docs plugin.
 
 ## 5. Reload
 
-Before asking the user to reload, save progress in `~/.devdroid/onboarding/progress.json`: the selected plugins and apps, answers, completed installs and setups, the next step, and any selected or completed tours.
+Before asking the user to reload, save progress in `~/.devdroid/onboarding/progress.json`: the selected plugins and apps, answers, completed installs and setups, the next step, and any selected or completed tours. Also record what the user has been shown, as `shown.plugins` (every plugin section shown in step 2) and `shown.tours` (every tour offered in step 7), and add to these lists whenever more is shown; updates use them to show only what is new.
 
 Update that file after each completed step; on return, verify what finished and continue from the saved next step without re-asking answered questions.
 

@@ -48,10 +48,12 @@ from its installed plugin for the full command workflow.
 
 After a successful update, if `~/.devdroid/onboarding/progress.json` does not exist, this
 user has never been through onboarding: continue with onboarding's "From an update"
-section. Read `onboarding.md` from the devdroid marketplace checkout (`claude plugin
+section. If it exists, compare its `shown.plugins` and `shown.tours` with the plugin
+sections and tours in `onboarding.md`; when any are missing, continue with onboarding's
+"New since last time" section. Otherwise show nothing more. Read `onboarding.md` from the devdroid marketplace checkout (`claude plugin
 marketplace list` or `codex plugin marketplace list` shows its root), else from
-https://github.com/inbarajaldrin/devdroid/blob/main/onboarding.md. It shows once; the
-progress file it writes keeps it from showing again.
+https://github.com/inbarajaldrin/devdroid/blob/main/onboarding.md. Each item shows once;
+the progress file records what was shown.
 
 End with
 the returned reload instructions: `/reload-plugins` for Claude Code; restart the
