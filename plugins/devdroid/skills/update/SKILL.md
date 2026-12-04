@@ -46,6 +46,13 @@ browsers and is not a signed-in verdict. Read sign-in's
 [review guide](../../../sign-in/skills/sign-in/references/operations.md#agent-review)
 from its installed plugin for the full command workflow.
 
+After a successful update, if `~/.devdroid/onboarding/progress.json` does not exist, this
+user has never been through onboarding: continue with onboarding's "From an update"
+section. Read `onboarding.md` from the devdroid marketplace checkout (`claude plugin
+marketplace list` or `codex plugin marketplace list` shows its root), else from
+https://github.com/inbarajaldrin/devdroid/blob/main/onboarding.md. It shows once; the
+progress file it writes keeps it from showing again.
+
 End with
 the returned reload instructions: `/reload-plugins` for Claude Code; restart the
 Codex session and review changed hooks. There is no core doctor.

@@ -4,6 +4,16 @@ Follow these seven steps with the user; read saved progress before continuing.
 
 In Codex, show skill names as `$name` instead of `/name`; keep built-in screens `/plugins` and `/hooks`, terminal commands, and WhatsApp commands as written.
 
+## From an update
+
+`/devdroid:update` sends a user here once, when they have devdroid installed but no onboarding progress file. Start at step 2 with these changes:
+
+- Open with: "devdroid now comes with tours. Here's everything it can do; you already have the ones marked (installed):" instead of the first line of step 2.
+- Show the same sections, with "(installed)" after each plugin the user already has.
+- "all" means every listed plugin they don't have yet.
+- Then continue with the same steps: questions only for newly picked plugins, install, reload, setups, and the tour offer, listing every installed plugin.
+- If they pick nothing new, go straight to the tour offer. Write the progress file either way, so this shows only once.
+
 ## 1. Paste prompt
 
 What can I do with devdroid? Walk me through its onboarding process: https://github.com/inbarajaldrin/devdroid/blob/main/onboarding.md
