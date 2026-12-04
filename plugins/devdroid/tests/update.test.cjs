@@ -37,6 +37,7 @@ else if(bin==='node'){
   const base=args[args.indexOf('--directory')+1],account=args[args.indexOf('--account')+1],dir=account==='main'?base:path.join(base,'accounts',account);put(path.join(dir,'runtime/marker'),'new text '+account);put(path.join(dir,'source-manifest.json'),{new:true});
   if(process.env.FAIL_AT==='text-'+account){console.error('upgrade failed for '+account);process.exit(1);}output({ok:true});
  }else if(script.endsWith('sign-in.mjs')&&command==='setup'){put(path.join(process.env.SIGN_IN_HOME,'runtime/marker'),'new browser');put(path.join(process.env.SIGN_IN_HOME,'opencli/marker'),'new cli');put(path.join(process.env.SIGN_IN_HOME,'install.json'),{new:true});output({ok:true,data:{healthy:true}});}
+ else if(command==='review-needed')output({ok:true,data:fs.existsSync(path.join(home,'review-needed.json'))?read('review-needed.json'):{count:0,logins:[]}});
  else if(command==='doctor'&&process.env.DOCTOR_BAD==='1'&&!script.includes('runtime/'))output({ok:false,issues:[{code:'BAD_HEALTH',error:'fake health failure'}],next:'run repair'});
  else output({ok:true,data:{healthy:true}});
 }else if(bin==='launchctl'){
@@ -64,6 +65,18 @@ test('success updates both hosts, disabled plugins, every installed account and 
   assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'accounts/personal/runtime/marker'),'utf8'),'new text personal');assert.equal(fs.existsSync(path.join(f.env.TEXT_HOME,'accounts/personal/accounts')),false);
   assert.equal(fs.readFileSync(path.join(f.env.CODEX_HOME,'config.toml'),'utf8'),'# keep this comment\n[plugins."docs@devdroid"]\nenabled = false\n');
   assert.ok(result.backup);assert.match(result.reload,/reload-plugins/);assert.match(result.reload,/restart/i);
+  assert.deepEqual(result.signInReview,{count:0,logins:[]});assert.equal(result.signInReview.prompt,undefined);
+});
+test('a successful update offers one review with the inventory count; a failed update never offers it',async t=>{
+  const f=fixture(t),inventory={count:2,logins:[{account:'spotify',sites:['spotify']},{account:'yc',sites:['yc']}]};
+  f.put(path.join(f.home,'review-needed.json'),inventory);
+  const {applyUpdate}=await import('../scripts/update.mjs'),result=await applyUpdate(await prepare(f),{env:f.env,confirmed:true,platform:'linux'});
+  assert.equal(result.ok,true);assert.deepEqual(result.signInReview,{...inventory,prompt:'2 logins need a one-time check after this update; check them now?'});
+  assert.equal(f.calls().filter(c=>c.args[1]==='review-needed').length,1);
+  assert.ok(!f.calls().some(c=>c.args[1]==='finish'||c.args.includes('browser')));
+  const failed=fixture(t);failed.env.FAIL_AT='plugin';
+  const error=await applyUpdate(await prepare(failed),{env:failed.env,confirmed:true,platform:'linux'});
+  assert.equal(error.ok,false);assert.equal(error.signInReview,undefined);assert.ok(!failed.calls().some(c=>c.args[1]==='review-needed'));
 });
 test('failure rolls back all touched runtimes and metadata, restarts old services, preserves live state',async t=>{
   const f=fixture(t),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');f.env.FAIL_AT='text-personal';const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'linux'});assert.equal(result.ok,false);assert.match(result.error,/personal/);assert.equal(result.rolledBack,true);assert.match(result.recovery,/v1.0.0/);
@@ -75,6 +88,7 @@ test('plugin update failure leaves runtimes untouched and reports recovery',asyn
 });
 test('runtimes absent are skipped without installing or starting them',async t=>{
  const f=fixture(t,{runtimes:false}),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'linux'});assert.equal(result.ok,true);assert.deepEqual(result.skipped.sort(),['sign-in runtime not installed','text runtime not installed']);assert.equal(fs.existsSync(path.join(f.env.TEXT_HOME,'runtime')),false);assert.ok(!f.calls().some(c=>c.bin==='node'||c.bin==='systemctl'||c.bin==='launchctl'));
+ assert.deepEqual(result.signInReview,{count:0,logins:[]});
 });
 test('a failed doctor rolls back and gives its diagnosis and fix',async t=>{
  const f=fixture(t),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');f.env.DOCTOR_BAD='1';const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'darwin'});assert.equal(result.ok,false);assert.match(result.error,/BAD_HEALTH|fake health failure/);assert.match(result.error,/repair/);assert.ok(f.calls().some(c=>c.bin==='launchctl'));assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'runtime/marker'),'utf8'),'old text main');

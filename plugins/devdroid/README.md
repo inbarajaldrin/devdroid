@@ -61,7 +61,7 @@ the updater restores that plugin's disabled flag in its user config.
 Text upgrades use `setup.cjs install --upgrade` once per account, retaining
 configuration, rules, live message state and credentials. Sign-in uses its
 `setup` upgrade, keeping login profiles. The updater quiesces owned runtimes,
-backs up their code and install receipts (and text service definitions), upgrades,
+backs up their code, install receipts, sign-in account metadata and text service definitions, upgrades,
 restarts, then runs text/sign-in doctors and career's own doctor when installed.
 Plugins without a doctor need no extra command. Busy sign-in logins refuse an
 update until their work ends. Login browsers reopen on their next use.
@@ -73,8 +73,16 @@ tag. Plugin updates already completed stay installed until those commands are
 run. `last-update.json` and `backups/<timestamp>/receipt.json` in the cache record
 the outcome and saved paths; retain them until the update is verified. If a
 process is interrupted, inspect that receipt and the `update.lock` before
-removing the lock and retrying. Accounts, browser profiles and message journals
-are outside the restored code snapshots.
+removing the lock and retrying. Sign-in account metadata is restored with its
+runtime so setup's schema migrations roll back together. Browser profiles and
+message journals stay outside the restored snapshots.
+
+After success, the updating agent reports how many sign-in logins lack learned
+cookies, a site account check or a confirmed check URL, and offers the user once:
+"N logins need a one-time check after this update; check them now?" On yes, the
+agent follows sign-in's review, reads and enrolls a page protected from signed-out
+visitors, then closes each review tab. Only logins really signed out are mentioned
+to the user. On no, they are checked when next used.
 
 Finish with `/reload-plugins` in Claude Code, or restart Codex. Updated Codex
 hooks need another trust review. See [contributing](../../docs/CONTRIBUTING.md)
