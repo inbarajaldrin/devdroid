@@ -164,6 +164,13 @@ with the user:
   `worktrees <id> --bring` retrieves worktrees from its recorded host. It adds worktree folders
   to that repo, so ask first.
 
+- **Project memory travels.** Claude keeps a project's memory (MEMORY.md and its topic files) in
+  `~/.claude/projects/<folder key>/memory/`, per folder rather than per session. `out` merges it
+  into the destination folder's memory (also with `--cwd`, where the key changes), and `back` brings
+  it home the same way: nothing is removed, and a replaced file is kept in the trip's backups.
+  `memory_warning` says when the destination has auto memory switched off
+  (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`): the files arrive, but the session there will neither load nor
+  update them. Tell the user; that setting is theirs.
 - `live_commands` lists commands the session started that are still running as its children (a
   run driver, a long build). They stop when the session is stopped for the move (`commands_stopped`
   in the result names them); only ones started with setsid/nohup outlive it. Ask before moving.

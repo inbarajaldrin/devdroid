@@ -1249,6 +1249,30 @@ def check_mode_allowed(host, claude_args):
                       "accept, or ask the user; nothing moved".format(host))
 
 
+AUTO_MEMORY_OFF_PY = r"""
+import json, os
+off = os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "")
+for name in ("settings.json", "settings.local.json"):
+    try:
+        settings = json.load(open(os.path.expanduser("~/.claude/" + name)))
+    except (OSError, ValueError):
+        continue
+    off = str((settings.get("env") or {}).get("CLAUDE_CODE_DISABLE_AUTO_MEMORY", off))
+    if settings.get("autoMemoryEnabled") is False:
+        off = "1"
+print(off.strip().lower() in ("1", "true", "yes"))
+"""
+
+
+def auto_memory_off(host=None):
+    """Whether Claude's auto memory is switched off on this machine or a host (its settings)."""
+    if host:
+        out = ssh(host, "python3 -c {}".format(shlex.quote(AUTO_MEMORY_OFF_PY)), check=False)
+    else:
+        out = subprocess.run([sys.executable, "-c", AUTO_MEMORY_OFF_PY], capture_output=True, text=True).stdout
+    return out.strip() == "True"
+
+
 def send_folder(local_root, host, remote_root, trip, backup_dir):
     """One folder to the host: git-safe when both sides are repos, else a copy (the first trip of a repo
     is a clone, .git included). Replaced files there are kept in backup_dir."""
@@ -1568,6 +1592,18 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
             dst = sidecar_at(home, kind, sid, dst)
             sent[kind] = len(rsync("--mkpath", "--backup", backup(kind), str(src) + "/",
                                    "{}:{}/".format(host, dst)))
+    # The project's memory (~/.claude/projects/<folder key>/memory: MEMORY.md and its topic files) belongs
+    # to the folder, not the session, so it is not a sidecar; a session in a new folder there would
+    # start without it. It is merged into the destination folder's memory: nothing there is removed,
+    # and a file it replaces is kept in the trip's backups.
+    memory = path.parent / "memory"
+    if memory.is_dir():
+        sent["memory"] = len(rsync("--mkpath", "--backup", backup("memory"), str(memory) + "/",
+                                   "{}:{}/memory/".format(host, remote_project)))
+        if auto_memory_off(host) and not auto_memory_off():
+            sent["memory_warning"] = ("auto memory is off on {0} (CLAUDE_CODE_DISABLE_AUTO_MEMORY in its "
+                                      "~/.claude/settings.json): the memory files are there, but the session will "
+                                      "not load or update them on {0}".format(host))
     pairs = ([(local_root, remote_root)] if local_root else []) + [(c["local"], c["remote"]) for c in carried]
     local_subagents = path.parent / sid / "subagents"
     if subagent_worktrees(local_subagents):
@@ -2359,6 +2395,10 @@ def move_back(session_id, stop=False, keep_both=False, window=True, after_exit=0
                                  "{}:{}/".format(host, src), str(dst) + "/")
     if "jobs" in pulled:
         pulled["jobs_state"] = remap_local_job(record)
+    remote_memory = str(Path(record["remote_transcript"]).parent / "memory")
+    if ssh(host, "test -d {} && echo yes".format(shlex.quote(remote_memory)), check=False).strip():
+        pulled["memory"] = rsync("--mkpath", "--backup", "--backup-dir=" + str(trip / "replaced" / "memory"),
+                                 "{}:{}/".format(host, remote_memory), str(local.parent / "memory") + "/")
     local_subagents = local.parent / sid / "subagents"
     if subagent_worktrees(local_subagents):  # the pulled metas name the host's worktree paths
         pairs = ([(record["workspace"]["remote"], record["workspace"]["local"])] if record["workspace"] else []) + \
