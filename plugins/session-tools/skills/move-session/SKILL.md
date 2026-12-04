@@ -204,6 +204,9 @@ its repo was moved or consolidated under one root. Make the folder (or move the 
 
 ## Out
 
+When you are moving yourself, read "When you are the moved session" below before you go: after the
+move you run everything on the new machine.
+
 A session open on this machine is refused: ask the user to `/exit` it (or close its window) first,
 since a session left open here would carry on separately.
 
@@ -257,6 +260,15 @@ Run `check` after a move when the user will not be attaching soon.
 ## Back
 
 ### When you are the moved session
+
+After a move, run everything on the machine you now run on, including tools you used to run where
+you came from. Do not reach back over ssh to run them on the old machine: a command run there carries
+none of your identity. For example, a WhatsApp post made with `ssh <old machine> '... text.cjs send ...'`
+reaches the chat with no sender and goes out as "devdroid —" instead of under your name (seen
+2026-12-03 after a move from the cell PC to dual-a4500). The /text script is installed on every
+machine: `node ~/.devdroid/text/runtime/scripts/text.cjs send ...` here names you. Copy files you need
+here rather than sending them from there. If a tool truly exists only on the old machine, say so to
+the user instead of working around it.
 
 If `~/.devdroid/move-session/<your session id>/home.json` exists on the machine you run on, you were
 moved here. To go home when the user asks, run its `back` command (it ssh-es home and runs
