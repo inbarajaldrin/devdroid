@@ -93,11 +93,11 @@ test('native placement defaults to center for other callers and Done can float a
  const spec=JSON.parse(windows(done)[0].args.at(-1));assert.equal(spec.placement,'side');assert.equal(spec.seconds,1200);
  const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf('  -- Present the window only after construction.'));
  for(const placement of [undefined,'center','side']){
-  const source=prefix+`  set {{wx, wy}, {ww, wh}} to alert's |window|()'s frame()
-  set {{sx, sy}, {sw, sh}} to alert's |window|()'s screen()'s visibleFrame()
-  return {isSide, alert's |window|()'s isVisible(), alert's |window|()'s isKeyWindow(), wx, wy, ww, wh, sx, sy, sw, sh} as list
+  const source=prefix+`  set {{wx, wy}, {ww, wh}} to displayWindow's frame()
+  set {{sx, sy}, {sw, sh}} to displayWindow's screen()'s visibleFrame()
+  return {isSide, displayWindow's isVisible(), displayWindow's isKeyWindow(), wx, wy, ww, wh, sx, sy, sw, sh} as list
 end run`;
-  const result=execFileSync('/usr/bin/osascript',['-e',source,'Sign in','Message',JSON.stringify({...spec,placement,bounds:undefined})],{encoding:'utf8',timeout:10000}).trim().split(', ').map(v=>v==='true'?true:v==='false'?false:Number(v));
+  const result=execFileSync('/usr/bin/osascript',['-e',source,'Sign in','Message',JSON.stringify({...spec,placement,bounds:placement==='side'?spec.bounds:undefined})],{encoding:'utf8',timeout:10000}).trim().split(', ').map(v=>v==='true'?true:v==='false'?false:Number(v));
   assert.equal(result[0],placement==='side');assert.equal(result[1],false);assert.equal(result[2],false);
   if(placement==='side'){const [,,,x,y,w,h,sx,sy,sw,sh]=result;assert.equal(x,sx+sw-w-16);assert.equal(y,sy+sh-h-16);}
  }

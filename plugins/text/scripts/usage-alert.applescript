@@ -184,12 +184,17 @@ on run argv
   end repeat
   alert's layout()
   alert's |window|()'s setLevel:(current application's NSFloatingWindowLevel)
+  set displayWindow to alert's |window|()
   set isSide to (spec's objectForKey:"placement") is not missing value and ((spec's objectForKey:"placement") as text) is "side"
   if isSide then
-    alert's |window|()'s setStyleMask:((current application's NSWindowStyleMaskTitled as integer) + (current application's NSWindowStyleMaskNonactivatingPanel as integer))
-    alert's |window|()'s setBecomesKeyOnlyIfNeeded:true
-    alert's |window|()'s setHidesOnDeactivate:false
-    my placeSide(alert's |window|(), spec's objectForKey:"bounds")
+    -- Nonactivation must be established when the panel is created.
+    set displayWindow to current application's NSPanel's alloc()'s initWithContentRect:(displayWindow's contentView()'s frame()) styleMask:((current application's NSWindowStyleMaskTitled as integer) + (current application's NSWindowStyleMaskNonactivatingPanel as integer)) backing:(current application's NSBackingStoreBuffered) defer:true
+    displayWindow's setContentView:(alert's |window|()'s contentView())
+    displayWindow's setTitle:alertTitle
+    displayWindow's setLevel:(current application's NSFloatingWindowLevel)
+    displayWindow's setBecomesKeyOnlyIfNeeded:true
+    displayWindow's setHidesOnDeactivate:false
+    my placeSide(displayWindow, spec's objectForKey:"bounds")
     set buttonIndex to 0
     repeat with buttonView in alert's buttons()
       buttonView's setTarget:me
@@ -199,7 +204,7 @@ on run argv
     end repeat
   end if
   -- Present the window only after construction.
-  if isSide then return my runSide(theApp, alert's |window|(), buttons, fields, spec)
+  if isSide then return my runSide(theApp, displayWindow, buttons, fields, spec)
   theApp's activateIgnoringOtherApps:true
   if (spec's objectForKey:"front") is not missing value then
     if (spec's objectForKey:"front") as boolean then

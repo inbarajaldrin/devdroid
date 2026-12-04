@@ -194,6 +194,10 @@ export async function main(argv,dependencies={}){
   if(!local(a.machine))return dispatch(argv);
   if(!['bridge','show','wake'].includes(cmd))drivable(a);
   if(['check','observe','open','window','finish','enroll','drive','run','download','cancel-sign-in'].includes(cmd))siteAt(a,o.site);
+  if(cmd==='cancel-sign-in'){
+    const result=await (await import('../lib/plain.mjs')).cancelPlain(file,name,a,o.site);
+    if(result)return result;
+  }
   if(cmd==='download'&&o.session)assertReadable(a,o.session);
   if(cmd==='run'){
     const adapters=await import('../lib/adapters.mjs'),s=siteAt(a,o.site)[1];

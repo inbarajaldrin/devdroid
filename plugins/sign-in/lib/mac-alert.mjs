@@ -17,7 +17,7 @@ export function alertContent(message){
 }
 
 export async function macAlert(title,message,{buttons,fields=[],seconds,deliberate=true,placement='center',bounds,execute,signal}){
-  const {stdout}=await execute('osascript',['-e',MAC_ALERT,title,message,JSON.stringify({buttons,fields,seconds,deliberate,placement,bounds,...alertContent(message)})],{timeout:(seconds+30)*1000,signal});
+  const {stdout}=await execute('osascript',['-e',MAC_ALERT,title,message,JSON.stringify({buttons,fields,seconds,deliberate,placement,...(bounds?{bounds}:{}),...alertContent(message)})],{timeout:(seconds+30)*1000,signal});
   let result;try{result=JSON.parse(stdout);}catch{throw Error('Unreadable native alert result');}
   if(!result||!['accepted','cancel','timeout','too-fast'].includes(result.status)||!Array.isArray(result.values)||result.values.some(v=>typeof v!=='string')||result.status==='accepted'&&(!buttons.some(b=>b.id===result.choice&&b.id!=='cancel')||result.values.length!==fields.length))throw Error('Invalid native alert result');
   return result;
