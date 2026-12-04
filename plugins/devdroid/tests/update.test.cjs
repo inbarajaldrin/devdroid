@@ -1,14 +1,15 @@
 require('./support/environment.cjs');
 const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const os=require('node:os');
 
-function fixture(t,{runtimes=true,codex=true,accounts=['main','personal']}={}){
-  const home=fs.mkdtempSync(path.join(os.tmpdir(),'devdroid-update-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+function fixture(t,{runtimes=true,codex=true,accounts=['main','personal'],legacyDocs=false,scope='user',docsEnabled=false}={}){
+  const home=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'devdroid-update-')));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const env={...process.env,HOME:home,CLAUDE_CONFIG_DIR:path.join(home,'.claude'),CODEX_HOME:path.join(home,'.codex'),XDG_CACHE_HOME:path.join(home,'.cache'),XDG_CONFIG_HOME:path.join(home,'.config'),TEXT_HOME:path.join(home,'.devdroid/text'),SIGN_IN_HOME:path.join(home,'.devdroid/browser'),CAREER_HOME:path.join(home,'.devdroid/career'),FIXTURE_HOME:home,PATH:path.join(home,'bin')};
   const put=(file,data)=>{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,typeof data==='string'?data:JSON.stringify(data));};
-  const plugins=['devdroid','text','sign-in','career','docs'];
-  const claude=plugins.map(name=>({id:name+'@devdroid',version:'1.0.0',scope:'user',enabled:name!=='docs',installPath:path.join(home,'claude-cache',name)}));
-  const codexRows=codex?plugins.filter(n=>n!=='career').map(name=>({pluginId:name+'@devdroid',name,marketplaceName:'devdroid',installed:true,enabled:name!=='docs',version:'local',source:{source:'local',path:path.join(home,'marketplace/plugins',name)},marketplaceSource:{sourceType:'git',source:'https://github.com/example/market.git'}})):[];
-  put(path.join(env.CODEX_HOME,'config.toml'),'# keep this comment\n[plugins."docs@devdroid"]\nenabled = false\n');
+  const docs=legacyDocs?'docs':'apple-docs',plugins=['devdroid','text','sign-in','career',docs];
+  const claude=plugins.map(name=>({id:name+'@devdroid',version:'1.0.0',scope:name===docs?scope:'user',enabled:name===docs?docsEnabled:true,installPath:path.join(home,'claude-cache',name),...(name===docs&&scope!=='user'?{projectPath:path.join(home,'project')}:{})}));
+  fs.mkdirSync(path.join(home,'project'));
+  const codexRows=codex?plugins.filter(n=>n!=='career').map(name=>({pluginId:name+'@devdroid',name,marketplaceName:'devdroid',installed:true,enabled:name===docs?docsEnabled:true,version:'local',source:{source:'local',path:path.join(home,'marketplace/plugins',name)},marketplaceSource:{sourceType:'git',source:'https://github.com/example/market.git'}})):[];
+  put(path.join(env.CODEX_HOME,'config.toml'),'# keep this comment\n[plugins."'+docs+'@devdroid"]\nenabled = '+docsEnabled+'\n');
   put(path.join(home,'claude-list.json'),claude);put(path.join(home,'codex-list.json'),{installed:codexRows,available:[{name:'utils',marketplaceName:'devdroid',installed:false}]});
   put(path.join(env.CLAUDE_CONFIG_DIR,'plugins/known_marketplaces.json'),{devdroid:{source:{source:'github',repo:'example/market'},installLocation:path.join(home,'marketplace')}});
   for(const p of claude)put(path.join(p.installPath,'.claude-plugin/plugin.json'),{name:p.id.split('@')[0],version:'1.0.0'});
@@ -23,14 +24,38 @@ const fs=require('node:fs'),path=require('node:path');const home=process.env.FIX
 fs.appendFileSync(path.join(home,'calls.jsonl'),JSON.stringify({bin,args})+'\\n');
 const read=f=>JSON.parse(fs.readFileSync(path.join(home,f),'utf8'));const put=(f,x)=>{fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,typeof x==='string'?x:JSON.stringify(x));};
 const output=x=>console.log(JSON.stringify(x));
+if(process.env.FAIL_AT==='docs-install'&&(!process.env.FAIL_APP||process.env.FAIL_APP===bin)&&['install','add'].includes(args[1])&&args[2]==='windows-docs@devdroid'){console.error('replacement install failed');process.exit(1);}
 if(bin==='claude'&&args[1]==='list')output(read('claude-list.json'));
-else if(bin==='codex'&&args[1]==='list')output(read('codex-list.json'));
+else if(bin==='codex'&&args[1]==='list'){
+ const rows=read('codex-list.json'),config=fs.readFileSync(path.join(process.env.CODEX_HOME,'config.toml'),'utf8');
+ for(const row of rows.installed){const section=config.split('[plugins.'+JSON.stringify(row.pluginId)+']')[1]?.split('\\n[')[0];if(section)row.enabled=section.includes('enabled = true');}output(rows);
+}
 else if(bin==='codex'&&args[1]==='marketplace'&&args[2]==='list')output({marketplaces:[{name:'devdroid',root:path.join(home,'marketplace'),marketplaceSource:{sourceType:'git',source:'https://github.com/example/market.git'}}]});
 else if(bin==='claude'&&args[1]==='update'){
  if(process.env.FAIL_AT==='plugin'){console.error('plugin failed');process.exit(1);}
  const rows=read('claude-list.json');for(const p of rows.filter(p=>p.id===args[2])){p.version='1.1.0';put(path.join(p.installPath,'.claude-plugin/plugin.json'),{name:p.id.split('@')[0],version:p.version});}put(path.join(home,'claude-list.json'),rows);output({ok:true});
 }
-else if(bin==='codex'&&args[1]==='add'){const name=args[2].split('@')[0],root=path.join(process.env.CODEX_HOME,'plugins/cache/devdroid',name,'local');put(path.join(root,'.codex-plugin/plugin.json'),{name,version:'1.1.0'});if(name==='docs'){const file=path.join(process.env.CODEX_HOME,'config.toml');put(file,fs.readFileSync(file,'utf8').replace('enabled = false','enabled = true'));}output({plugin_id:args[2],name,version:'local',installed_path:root});}
+else if(bin==='claude'&&args[1]==='install'){
+ const rows=read('claude-list.json'),scope=args[args.indexOf('--scope')+1],root=path.join(home,'claude-cache',args[2]);
+ const row={id:args[2],scope,enabled:true,version:process.env.STALE_DOCS?'1.0.0':'1.1.0',installPath:root,...(scope!=='user'?{projectPath:process.cwd()}:{})};
+ rows.push(row);put(path.join(root,'.claude-plugin/plugin.json'),{name:args[2].split('@')[0],version:row.version});put(path.join(home,'claude-list.json'),rows);output({ok:true});
+}
+else if(bin==='claude'&&args[1]==='disable'){
+ const rows=read('claude-list.json');for(const row of rows.filter(r=>r.id===args[2]&&r.scope===args[args.indexOf('--scope')+1]))row.enabled=false;put(path.join(home,'claude-list.json'),rows);output({ok:true});
+}
+else if(bin==='claude'&&args[1]==='uninstall'){
+ put(path.join(home,'claude-list.json'),read('claude-list.json').filter(r=>r.id!==args[2]||r.scope!==args[args.indexOf('--scope')+1]));output({ok:true});
+}
+else if(bin==='codex'&&args[1]==='add'){
+ const name=args[2].split('@')[0],root=path.join(process.env.CODEX_HOME,'plugins/cache/devdroid',name,'local');put(path.join(root,'.codex-plugin/plugin.json'),{name,version:process.env.STALE_DOCS&&name.endsWith('-docs')?'1.0.0':'1.1.0'});
+ const file=path.join(process.env.CODEX_HOME,'config.toml'),header='[plugins.'+JSON.stringify(args[2])+']';let config=fs.readFileSync(file,'utf8');
+ const start=config.indexOf(header);if(start<0)config+='\\n'+header+'\\nenabled = true\\n';else {const end=config.indexOf('\\n[',start+1);config=config.slice(0,start)+config.slice(start,end<0?undefined:end).replace('enabled = false','enabled = true')+(end<0?'':config.slice(end));}put(file,config);
+ const rows=read('codex-list.json');if(!rows.installed.some(r=>r.pluginId===args[2]))rows.installed.push({pluginId:args[2],name,marketplaceName:'devdroid',installed:true,enabled:true,version:'local'});put(path.join(home,'codex-list.json'),rows);
+ output({plugin_id:args[2],name,version:'local',installed_path:root});
+}
+else if(bin==='codex'&&args[1]==='remove'){
+ const rows=read('codex-list.json');rows.installed=rows.installed.filter(r=>r.pluginId!==args[2]);put(path.join(home,'codex-list.json'),rows);output({ok:true});
+}
 else if(bin==='node'){
  const script=args[0],command=args[1];
  if(script.endsWith('setup.cjs')&&command==='install'){
@@ -59,13 +84,55 @@ test('preview has intervening notes and makes no mutations; applying requires co
 });
 test('success updates both hosts, disabled plugins, every installed account and each doctor',async t=>{
   const f=fixture(t),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'linux'});assert.equal(result.ok,true);assert.match(result.message,/all good on v1.1.0/);
-  const calls=f.calls();assert.ok(calls.some(c=>c.bin==='codex'&&c.args.slice(0,3).join(' ')==='plugin marketplace upgrade'));assert.ok(calls.some(c=>c.bin==='claude'&&c.args[2]==='docs@devdroid'));
+  const calls=f.calls();assert.ok(calls.some(c=>c.bin==='codex'&&c.args.slice(0,3).join(' ')==='plugin marketplace upgrade'));assert.ok(calls.some(c=>c.bin==='claude'&&c.args[2]==='apple-docs@devdroid'));
   assert.equal(calls.filter(c=>c.bin==='node'&&c.args[1]==='install').length,2);assert.ok(calls.filter(c=>c.args[1]==='install').every(c=>c.args.includes('--upgrade')));assert.ok(calls.some(c=>c.bin==='python3'&&c.args[0].endsWith('doctor.py')));
   assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'runtime/marker'),'utf8'),'new text main');assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'runtime/marker'),'utf8'),'new browser');assert.equal(JSON.parse(fs.readFileSync(path.join(f.env.TEXT_HOME,'auth/creds.json'))).secret,'preserve');assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'profiles/person/marker'),'utf8'),'preserve login');
   assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'accounts/personal/runtime/marker'),'utf8'),'new text personal');assert.equal(fs.existsSync(path.join(f.env.TEXT_HOME,'accounts/personal/accounts')),false);
-  assert.equal(fs.readFileSync(path.join(f.env.CODEX_HOME,'config.toml'),'utf8'),'# keep this comment\n[plugins."docs@devdroid"]\nenabled = false\n');
+  assert.match(fs.readFileSync(path.join(f.env.CODEX_HOME,'config.toml'),'utf8'),/^# keep this comment\n\[plugins\."apple-docs@devdroid"\]\nenabled = false\n/);
   assert.ok(result.backup);assert.match(result.reload,/reload-plugins/);assert.match(result.reload,/restart/i);
   assert.deepEqual(result.signInReview,{count:0,logins:[]});assert.equal(result.signInReview.prompt,undefined);
+});
+test('legacy docs becomes the platform plugins in both apps, preserving scope and disabled choices',async t=>{
+  const {planUpdate,applyUpdate}=await import('../scripts/update.mjs');
+  for(const [platform,scope,docsEnabled,expected]of [['darwin','user',false,['apple-docs']],['win32','project',true,['windows-docs']],['linux','local',false,['apple-docs','windows-docs']]]){
+    const f=fixture(t,{legacyDocs:true,runtimes:false,scope,docsEnabled});
+    const plan=await planUpdate({env:f.env,fetcher:f.fetcher,platform});
+    assert.match(plan.notes,/docs is now two plugins/);
+    const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform});assert.equal(result.ok,true,result.error);
+    const claude=JSON.parse(fs.readFileSync(path.join(f.home,'claude-list.json'))),codex=JSON.parse(fs.readFileSync(path.join(f.home,'codex-list.json'))).installed;
+    for(const rows of [claude,codex])assert.ok(!rows.some(r=>(r.id||r.pluginId)==='docs@devdroid'));
+    assert.deepEqual(claude.filter(r=>r.id.endsWith('-docs@devdroid')).map(r=>[r.id,r.scope,r.enabled]),expected.map(n=>[n+'@devdroid',scope,docsEnabled]));
+    for(const name of expected)assert.match(fs.readFileSync(path.join(f.env.CODEX_HOME,'config.toml'),'utf8'),new RegExp('\\[plugins\\."'+name+'@devdroid"\\]\\s+enabled = '+docsEnabled));
+    assert.deepEqual(codex.filter(r=>r.name.endsWith('-docs')).map(r=>r.name),expected);
+    assert.ok(!f.calls().some(c=>c.args[1]==='update'&&c.args[2]==='docs@devdroid'));
+    const again=await planUpdate({env:f.env,fetcher:f.fetcher,platform});assert.ok(!again.providers.some(p=>p.plugins.some(x=>x.name==='docs')));
+  }
+});
+test('a missing or stale replacement leaves legacy docs installed',async t=>{
+  const {applyUpdate}=await import('../scripts/update.mjs');
+  for(const [app,fail]of [['claude','FAIL_AT'],['claude','STALE_DOCS'],['codex','FAIL_AT']]){
+    const f=fixture(t,{legacyDocs:true,runtimes:false});f.env[fail]=fail==='FAIL_AT'?'docs-install':'1';f.env.FAIL_APP=app;
+    const result=await applyUpdate(await prepare(f),{env:f.env,confirmed:true,platform:'linux'});assert.equal(result.ok,false);
+    const rows=JSON.parse(fs.readFileSync(path.join(f.home,app+'-list.json')));
+    assert.ok((app==='claude'?rows:rows.installed).some(r=>(r.id||r.pluginId)==='docs@devdroid'));
+    assert.ok(!f.calls().some(c=>c.bin===app&&['uninstall','remove'].includes(c.args[1])&&c.args[2]==='docs@devdroid'));
+    if(fail==='FAIL_AT'){
+      delete f.env.FAIL_AT;
+      const retry=await applyUpdate(await prepare(f),{env:f.env,confirmed:true,platform:'linux'});assert.equal(retry.ok,true,retry.error);
+    }
+  }
+});
+test('migration keeps an independently installed replacement and its enabled choice',async t=>{
+  const f=fixture(t,{legacyDocs:true,runtimes:false}),name='apple-docs',id=name+'@devdroid';
+  const claude=JSON.parse(fs.readFileSync(path.join(f.home,'claude-list.json'))),row={id,version:'1.0.0',scope:'user',enabled:true,installPath:path.join(f.home,'claude-cache',name)};
+  claude.push(row);f.put(path.join(f.home,'claude-list.json'),claude);f.put(path.join(row.installPath,'.claude-plugin/plugin.json'),{name,version:'1.0.0'});
+  const codex=JSON.parse(fs.readFileSync(path.join(f.home,'codex-list.json')));codex.installed.push({pluginId:id,name,marketplaceName:'devdroid',installed:true,enabled:true,version:'local'});f.put(path.join(f.home,'codex-list.json'),codex);
+  f.put(path.join(f.env.CODEX_HOME,'plugins/cache/devdroid',name,'local/.codex-plugin/plugin.json'),{name,version:'1.0.0'});
+  fs.appendFileSync(path.join(f.env.CODEX_HOME,'config.toml'),'\n[plugins."apple-docs@devdroid"]\nenabled = true\n');
+  const {applyUpdate}=await import('../scripts/update.mjs'),result=await applyUpdate(await prepare(f),{env:f.env,confirmed:true,platform:'darwin'});assert.equal(result.ok,true,result.error);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.home,'claude-list.json'))).find(r=>r.id===id).enabled,true);
+  assert.match(fs.readFileSync(path.join(f.env.CODEX_HOME,'config.toml'),'utf8'),/\[plugins\."apple-docs@devdroid"\]\s+enabled = true/);
+  assert.ok(!f.calls().some(c=>c.bin==='claude'&&c.args[1]==='install'&&c.args[2]===id));
 });
 test('a successful update offers one review with the inventory count; a failed update never offers it',async t=>{
   const f=fixture(t),inventory={count:2,logins:[{account:'spotify',sites:['spotify']},{account:'yc',sites:['yc']}]};

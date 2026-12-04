@@ -19,7 +19,7 @@
     },
     {
       "skill": "apple-docs",
-      "plugin": "docs",
+      "plugin": "apple-docs",
       "marketplace": "devdroid",
       "entrance": "skills/apple-docs/SKILL.md",
       "env": "APPLE_DOCS_SKILL",

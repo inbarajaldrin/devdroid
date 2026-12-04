@@ -53,10 +53,22 @@
       "category": "Productivity"
     },
     {
-      "name": "docs",
+      "name": "apple-docs",
       "source": {
         "source": "local",
-        "path": "./plugins/docs"
+        "path": "./plugins/apple-docs"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "windows-docs",
+      "source": {
+        "source": "local",
+        "path": "./plugins/windows-docs"
       },
       "policy": {
         "installation": "AVAILABLE",

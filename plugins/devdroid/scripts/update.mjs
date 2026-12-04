@@ -7,7 +7,10 @@ import {promisify} from 'node:util';
 import {ROOT,read,write,version,compare,locations,settings,installedVersion,marketplaceSource,githubRepo,latestRelease,contents,notesBetween,redact} from './common.mjs';
 
 const execute=promisify(execFile);
-const hasCommand=(name,env)=>(env.PATH||'').split(path.delimiter).some(dir=>{try{fs.accessSync(path.join(dir,name),fs.constants.X_OK);return true;}catch{return false;}});
+const hasCommand=(name,env)=>(env.PATH||'').split(path.delimiter).some(dir=>{
+  const candidates=process.platform==='win32'?[name,name+'.exe']:[name];
+  return candidates.some(file=>{try{fs.accessSync(path.join(dir,file),fs.constants.X_OK);return true;}catch{return false;}});
+});
 async function run(bin,args,{env=process.env,cwd,timeout=120000,json=false}={}) {
   let result;
   try{result=await execute(bin,args,{env,cwd,encoding:'utf8',timeout,maxBuffer:8*1024*1024});}
@@ -26,7 +29,7 @@ function claudePlugins(rows){
   if(!Array.isArray(rows))throw Error('Unrecognized claude plugin list JSON; update Claude Code.');
   return rows.filter(p=>p.id?.endsWith('@devdroid')).map(p=>{
     if(!['user','project','local','managed'].includes(p.scope)||!path.isAbsolute(p.readFromFolder||p.installPath||''))throw Error('Unrecognized devdroid installation: '+p.id);
-    return {name:p.id.split('@')[0],id:p.id,scope:p.scope,path:p.readFromFolder||p.installPath,version:p.version,...(p.projectPath?{projectPath:p.projectPath}:{})};
+    return {name:p.id.split('@')[0],id:p.id,scope:p.scope,path:p.readFromFolder||p.installPath,version:p.version,enabled:p.enabled,...(p.projectPath?{projectPath:p.projectPath}:{})};
   });
 }
 function codexPlugins(rows,env){
@@ -49,7 +52,14 @@ async function discover(env){
   if(!providers.length)throw Error('No installed devdroid plugins found with an available Claude Code or Codex CLI.');
   return providers;
 }
-export async function planUpdate({env=process.env,fetcher=fetch}={}){
+const docsNote='docs is now two plugins, apple-docs and windows-docs, so you only carry the one you use. The update keeps the one that fits this machine; ask for the other anytime.';
+function docsPlugins(platform){
+  if(platform==='darwin')return ['apple-docs'];
+  if(platform==='win32')return ['windows-docs'];
+  if(platform==='linux')return ['apple-docs','windows-docs'];
+  throw Error('docs migration supports macOS, Windows and Linux.');
+}
+export async function planUpdate({env=process.env,fetcher=fetch,platform=process.platform}={}){
   const config=settings(env),providers=await discover(env),repo=config.source||providers[0].repo;
   if(!config.source&&providers.some(p=>p.repo!==repo))throw Error('Claude Code and Codex use different devdroid sources. Choose DEVDROID_UPDATE_SOURCE explicitly.');
   const installed=installedVersion(),release=await latestRelease({repo,settings:config,fetcher,env});
@@ -57,7 +67,9 @@ export async function planUpdate({env=process.env,fetcher=fetch}={}){
   const changelog=release.changelog?release.notes:await contents(repo,'CHANGELOG.md',release.ref,fetcher,env);
   const notes=notesBetween(changelog,installed,release.latest);
   if(compare(release.latest,installed)>0&&!notes)throw Error('CHANGELOG.md has no release notes between the installed and selected versions.');
-  return {format:1,installed,latest:release.latest,repo,ref:release.ref,channel:config.channel,notes:redact(notes||'Already on this version; verify plugins and runtimes.',env),providers,createdAt:Date.now()};
+  const migrations=providers.flatMap(p=>p.plugins.filter(x=>x.name==='docs').map(x=>({host:p.host,scope:x.scope,projectPath:x.projectPath,from:'docs',to:docsPlugins(platform)})));
+  const migrationNotes=migrations.length&&!notes.includes(docsNote)?'\n\n'+docsNote:'';
+  return {format:1,installed,latest:release.latest,repo,ref:release.ref,channel:config.channel,notes:redact((notes||'Already on this version; verify plugins and runtimes.')+migrationNotes,env),providers,migrations,createdAt:Date.now()};
 }
 function runtimes(env){
   const dirs=locations(env),result=[];
@@ -116,6 +128,40 @@ function keepCodexDisabled(plugin,env){
   const temporary=file+'.devdroid-'+process.pid;
   try{fs.writeFileSync(temporary,changed,{mode:0o600,flag:'wx'});fs.renameSync(temporary,file);}finally{fs.rmSync(temporary,{force:true});}
 }
+async function addCodex(plugin,env){
+  const configFile=path.join(locations(env).codex,'config.toml'),before=fs.existsSync(configFile)?fs.readFileSync(configFile):null;
+  let added;
+  try{added=await run('codex',['plugin','add',plugin.id,'--json'],{env,json:true});}
+  finally{if(plugin.enabled===false)try{keepCodexDisabled(plugin,env);}catch(error){if(before)fs.writeFileSync(configFile,before,{mode:0o600});else fs.rmSync(configFile,{force:true});throw error;}}
+  if(!path.isAbsolute(added.installed_path||''))throw Error('Codex returned no installed_path');
+  plugin.path=added.installed_path;
+}
+async function migrateDocs(provider,{env,platform,latest,completed}){
+  const legacy=provider.plugins.filter(p=>p.name==='docs');
+  if(!legacy.length)return;
+  const targets=docsPlugins(platform),host=provider.host;
+  for(const old of legacy){
+    if(host==='claude'&&old.scope==='managed')throw Error('docs is policy-managed; ask your administrator to replace it with '+targets.join(' and ')+'.');
+    for(const name of targets){
+      const existing=provider.plugins.find(p=>p.name===name&&p.scope===old.scope&&p.projectPath===old.projectPath);
+      if(existing){if(manifestVersion(existing.path,host)!==latest)throw Error(name+' did not install v'+latest);continue;}
+      const plugin={...old,name,id:name+'@devdroid'};
+      if(host==='claude'){
+        await run(host,['plugin','install',plugin.id,'--scope',old.scope],{env,cwd:old.projectPath});
+        if(old.enabled===false)await run(host,['plugin','disable',plugin.id,'--scope',old.scope],{env,cwd:old.projectPath});
+        const installed=claudePlugins(await run(host,['plugin','list','--json'],{env,json:true}));
+        const row=installed.find(p=>p.id===plugin.id&&p.scope===old.scope&&p.projectPath===old.projectPath);
+        if(!row)throw Error('Replacement plugin was not installed in the original docs scope: '+plugin.id);
+        Object.assign(plugin,row);
+      }else await addCodex(plugin,env);
+      if(manifestVersion(plugin.path,host)!==latest)throw Error(plugin.id+' did not install v'+latest+'; docs was kept.');
+      provider.plugins.push(plugin);completed.push(host+':'+plugin.id);
+    }
+    await run(host,['plugin',host==='claude'?'uninstall':'remove',old.id,...(host==='claude'?['--scope',old.scope]:[])],{env,cwd:old.projectPath});
+    provider.plugins=provider.plugins.filter(p=>p!==old);
+    completed.push(host+':removed '+old.id);
+  }
+}
 async function runtimeCommand(runtime,command,providers,env){
   const root=sourceFor(providers,runtime.kind);
   if(!root)throw Error(`Installed ${runtime.kind} runtime has no installed plugin; install that plugin before updating.`);
@@ -168,17 +214,13 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
         await run(host,['plugin','marketplace','add',plan.repo,'--ref',plan.ref],{env});
         await run(host,['plugin','marketplace','upgrade','devdroid'],{env});
       }
-      for(const plugin of provider.plugins){
+      for(const plugin of provider.plugins.filter(p=>p.name!=='docs')){
         if(host==='claude')await run(host,['plugin','update',plugin.id,'--scope',plugin.scope],{env,cwd:plugin.projectPath});
-        else {
-          const configFile=path.join(dirs.codex,'config.toml'),before=fs.existsSync(configFile)?fs.readFileSync(configFile):null;
-          let added;
-          try{added=await run(host,['plugin','add',plugin.id,'--json'],{env,json:true});}
-          finally{if(plugin.enabled===false)try{keepCodexDisabled(plugin,env);}catch(error){if(before)fs.writeFileSync(configFile,before,{mode:0o600});else fs.rmSync(configFile,{force:true});throw error;}}
-          if(!path.isAbsolute(added.installed_path||''))throw Error('Codex returned no installed_path');plugin.path=added.installed_path;
-        }
+        else await addCodex(plugin,env);
         completed.push(host+':'+plugin.id);
       }
+      if(host==='claude')provider.plugins=claudePlugins(await run(host,['plugin','list','--json'],{env,json:true}));
+      await migrateDocs(provider,{env,platform,latest:plan.latest,completed});
     }
     // Re-read Claude's paths after updates; the versioned cache path changes at a release.
     const claude=providers.find(p=>p.host==='claude');

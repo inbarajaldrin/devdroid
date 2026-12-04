@@ -7,6 +7,7 @@ on December 2, 2026, and adds a built-in update path.
 
 ### Updates
 
+- docs is now two plugins, apple-docs and windows-docs, so you only carry the one you use. The update keeps the one that fits this machine; ask for the other anytime.
 - The new devdroid core announces new releases in your terminal when a
   session starts, checking at most once a day. All plugins share one version and depend on the core in Claude Code;
   install the core first in Codex.

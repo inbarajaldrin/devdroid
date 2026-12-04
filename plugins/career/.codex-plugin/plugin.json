@@ -10,8 +10,7 @@
   "dependencies": [
     "devdroid",
     "sign-in",
-    "session-tools",
-    "docs"
+    "session-tools"
   ],
   "version": "1.0.0",
   "interface": {
