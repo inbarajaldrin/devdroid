@@ -55,7 +55,7 @@
   "lib/legacy-control.mjs": "1b8ceca2856053d5dcade813326f2f3d4e54391ccfe20920ad840e9b94f6d167",
   "lib/login-placement.mjs": "4e613d13175cecbeec297af2f31da7214be12c034e7558530801a92c07cb3d89",
   "lib/login-removal.mjs": "addfd7be498e33dd1b6cf19eeaa1331ec94bb87984da899e3ba5b930f0cdd417",
-  "lib/mac-alert.applescript": "6b99714a3f89841868d583105a9a30e1d6f2739781526750fe1a80c28052cf82",
+  "lib/mac-alert.applescript": "22f7021f75b037fa21f9aa35663fc909e777e0654675cc96d70f7a03701f9f0c",
   "lib/mac-alert.mjs": "98c6160aa8efbba6102467889254f2bbd665992f1eda0dc2a3db3a93e82853af",
   "lib/migrate.mjs": "7791d35d666c0900414235649873bcf4de81dc9310d8343d13d7f5c6e5a57aec",
   "lib/notifications.mjs": "19188b8db92b5c88767ff5bcb1bdf2ac4bac35a5e030c80649904d808d28c16d",

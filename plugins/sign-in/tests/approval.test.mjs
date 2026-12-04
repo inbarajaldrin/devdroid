@@ -99,7 +99,7 @@ test('native placement defaults to center for other callers and Done can float a
 end run`;
   const result=execFileSync('/usr/bin/osascript',['-e',source,'Sign in','Message',JSON.stringify({...spec,placement,bounds:placement==='side'?spec.bounds:undefined})],{encoding:'utf8',timeout:10000}).trim().split(', ').map(v=>v==='true'?true:v==='false'?false:Number(v));
   assert.equal(result[0],placement==='side');assert.equal(result[1],false);assert.equal(result[2],false);
-  if(placement==='side'){const [,,,x,y,w,h,sx,sy,sw,sh]=result;assert.equal(x,sx+sw-w-16);assert.equal(y,sy+sh-h-16);}
+  if(placement==='side'){const [,,,x,y,w,h,sx,sy,sw,sh]=result;assert.equal(x,sx+16);assert.equal(y,sy+sh-h-16);}
  }
  const sidePath=MAC_ALERT.slice(MAC_ALERT.indexOf('on runSide('),MAC_ALERT.indexOf('end runSide'));
  assert.doesNotMatch(sidePath,/activateIgnoringOtherApps|makeKey|runModal/);

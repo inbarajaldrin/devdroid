@@ -24,7 +24,8 @@ on placeSide(theWindow, bounds)
   end if
   set {{sx, sy}, {sw, sh}} to targetScreen's visibleFrame()
   set {{wx, wy}, {ww, wh}} to theWindow's frame()
-  theWindow's setFrameOrigin:(current application's NSMakePoint(sx + sw - ww - 16, sy + sh - wh - 16))
+  -- Top left: sites usually put their sign-in button at the top right.
+  theWindow's setFrameOrigin:(current application's NSMakePoint(sx + 16, sy + sh - wh - 16))
 end placeSide
 on runSide(theApp, theWindow, buttons, fields, spec)
   set my sideAnswer to missing value
