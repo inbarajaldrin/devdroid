@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "windows-docs",
+  "description": "Build Windows apps, tools and installers from Microsoft's current documentation.",
+  "author": {
+    "name": "Aldrin Inbaraj"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/inbarajaldrin/devdroid",
+  "repository": "https://github.com/inbarajaldrin/devdroid",
+  "version": "1.0.0",
+  "dependencies": [
+    "devdroid"
+  ]
+}

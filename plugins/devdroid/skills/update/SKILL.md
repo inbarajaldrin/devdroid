@@ -10,7 +10,9 @@ and selected GitHub source, and saves a private plan. It changes no plugins or r
 Show the user the installed and latest versions, source repository and ref,
 release notes, and affected hosts. Explain that this updates every installed
 devdroid plugin on those hosts and restarts installed text and sign-in runtimes;
-absent runtimes are skipped. Ask them to confirm this concrete plan. Wait for
+absent runtimes are skipped. Include the planned replacement of `docs` with
+`apple-docs` on macOS, `windows-docs` on Windows, or both on Linux when present.
+Ask them to confirm this concrete plan. Wait for
 their reply before applying it.
 
 After confirmation, run:

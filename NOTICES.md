@@ -38,7 +38,7 @@ and changes where it is saved and what it must capture.
 carrying a reference header; the MIT license text sits beside them in `scripts/LICENSE`. `setup_dev_signing.sh` is
 modified to write a PKCS#12 file macOS can import under OpenSSL 3.
 **Used in:**
-- `plugins/docs/skills/apple-docs/scripts/`
+- `plugins/apple-docs/skills/apple-docs/scripts/`
 
 ---
 

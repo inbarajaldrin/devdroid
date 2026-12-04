@@ -26,7 +26,7 @@ export async function checkUpdate({installed=installedVersion(),repo,cache=locat
 if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
   const result=await checkUpdate();
   if(process.argv.includes('--notice')&&result?.update_available){
-    const command=process.env.PLUGIN_ROOT||process.env.CODEX_THREAD_ID?'$devdroid:update':'/devdroid:update';
+    const command=process.env.PLUGIN_ROOT||process.env.CODEX_THREAD_ID?'$update':'/update';
     console.log(JSON.stringify({systemMessage:`devdroid v${result.latest} is available (you have v${result.installed}). Run ${command}`}));
   }
 }

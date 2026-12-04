@@ -156,6 +156,58 @@ def reinstall_plugin(registry, checkout, commit, plugin, check):
             verify_plugin(row['installPath'], expected, plugin)
 
 
+def migrate_docs(registry, checkout, commit, plugins, check):
+    """Replace legacy docs in each scope after verifying its platform plugins."""
+    legacy = 'docs@devdroid'
+    if legacy not in plugins:
+        return []
+    targets = {'darwin': ['apple-docs'], 'win32': ['windows-docs'],
+               'linux': ['apple-docs', 'windows-docs']}.get(sys.platform)
+    if targets is None:
+        raise ValueError('docs migration supports macOS, Windows and Linux')
+    installed = json.loads((registry / 'installed_plugins.json').read_text())['plugins']
+    entries = installed[legacy]
+    entries = entries if isinstance(entries, list) else [entries]
+    completed = []
+    for entry in entries:
+        scope = entry.get('scope', 'user')
+        if scope not in ('user', 'project', 'local'):
+            raise ValueError('docs is policy-managed; ask your administrator to replace it')
+        project = Path(entry['projectPath']) if scope != 'user' else checkout
+        settings = registry.parent / 'settings.json' if scope == 'user' else project / '.claude' / ('settings.local.json' if scope == 'local' else 'settings.json')
+        flags = json.loads(settings.read_text()).get('enabledPlugins', {}) if settings.exists() else {}
+        for name in targets:
+            plugin = name + '@devdroid'
+            expected = plugin_files(checkout, commit, plugin)
+            current = json.loads((registry / 'installed_plugins.json').read_text())['plugins'].get(plugin, [])
+            current = current if isinstance(current, list) else [current]
+            same_scope = lambda row: row.get('scope', 'user') == scope and (scope == 'user' or row.get('projectPath') == str(project))
+            existing = [row for row in current if same_scope(row)]
+            check()
+            if existing:
+                reinstall_plugin(registry, checkout, commit, plugin, check)
+            else:
+                run('claude', 'plugin', 'install', '--scope', scope, plugin, cwd=project)
+                if flags.get(legacy) is False:
+                    run('claude', 'plugin', 'disable', '--scope', scope, plugin, cwd=project)
+            current = json.loads((registry / 'installed_plugins.json').read_text())['plugins'].get(plugin, [])
+            current = current if isinstance(current, list) else [current]
+            rows = [row for row in current if same_scope(row)]
+            if not rows:
+                raise ValueError('replacement plugin is missing from the original docs scope: ' + plugin)
+            for row in rows:
+                verify_plugin(row['installPath'], expected, plugin)
+            check()
+            if plugin not in plugins:
+                plugins.append(plugin)
+            if plugin not in completed:
+                completed.append(plugin)
+        run('claude', 'plugin', 'uninstall', '--scope', scope, legacy, cwd=project)
+        check()
+    plugins.remove(legacy)
+    return completed
+
+
 def publish_provider(script):
     directory = Path.home() / '.devdroid/ask'
     for folder in (directory.parent, directory):
@@ -387,6 +439,7 @@ try:
         check()
         run('claude', 'plugin', 'marketplace', 'update', 'devdroid')
         result.update(check())
+        result['completed'].extend(migrate_docs(registry, checkout, commit, plugins, check))
         # Plugins that installed ones depend on, such as the devdroid core, are installed when missing.
         for plugin in required_plugins(checkout, plugins):
             run('claude', 'plugin', 'install', '--scope', 'user', plugin, cwd=checkout)

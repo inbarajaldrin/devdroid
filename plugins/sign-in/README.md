@@ -45,7 +45,7 @@ and [Google Workspace guide](skills/sign-in/references/google.md) explain these 
 During an update, setup preserves account labels without agent-review confirmation
 as unconfirmed legacy page text. They cannot decide sign-in or stop the review
 that replaces them. Learned cookies, confirmed check URLs and Google's email
-identity stay intact. After a successful `/devdroid:update`, the updating agent
+identity stay intact. After a successful `/update`, the updating agent
 offers the user once: "N logins need a one-time check after this update; check
 them now?" On yes, the agent reads a page the site protects from signed-out
 visitors, enrolls it and closes the review tab for each login, mentioning only

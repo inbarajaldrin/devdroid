@@ -7,10 +7,11 @@ on December 2, 2026, and adds a built-in update path.
 
 ### Updates
 
+- docs is now two plugins, apple-docs and windows-docs, so you only carry the one you use. The update keeps the one that fits this machine; ask for the other anytime.
 - The new devdroid core announces new releases in your terminal when a
   session starts, checking at most once a day. All plugins share one version and depend on the core in Claude Code;
   install the core first in Codex.
-- `/devdroid:update` in Claude Code, or `$devdroid:update` in Codex, shows the
+- `/update` in Claude Code, or `$update` in Codex, shows the
   release notes and asks before updating installed plugins and runtimes.
   It backs up runtimes, restarts them and runs their health checks; a failed
   upgrade restores the saved runtimes and reports the fix. Runtimes you have

@@ -463,7 +463,7 @@ the transport refuses an unpatched receiver. Dependency repair runs the same hoo
 
 `ping`/`status` expose `catchingUp`, `intakePending` and `decodingPending`.
 Catch-up covers offline handover, the SDK's decode queue and local intake.
-Use `/devdroid:update` to update this machine's installed plugins and runtimes.
+Use `/update` to update this machine's installed plugins and runtimes.
 It waits for each stopped engine before replacing its code, then restarts and
 checks it. SIGTERM closes the receiver and drains outstanding work for up to
 15 seconds; remaining inputs stay journaled for recovery.
@@ -553,7 +553,7 @@ staging are preserved. `INSTALL_BUSY` means another installation owns the lock;
 retry when it finishes. Inspect an interrupted installation before removing a
 leftover lock. Account ambiguity is rechecked under that lock before publication.
 
-`ASK_OUTDATED` from doctor means: run `/devdroid:update` on this machine.
+`ASK_OUTDATED` from doctor means: run `/update` on this machine.
 `ASK_INSPECTION_FAILED` means history could not be checked; the delivery includes the
 full quote and answering instructions. Continue using those instructions.
 

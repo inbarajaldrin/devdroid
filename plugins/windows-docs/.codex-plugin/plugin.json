@@ -1,6 +1,6 @@
 {
-  "name": "docs",
-  "description": "Help building for Apple platforms and Windows, working from their current documentation.",
+  "name": "windows-docs",
+  "description": "Build Windows apps, tools and installers from Microsoft's current documentation.",
   "author": {
     "name": "Aldrin Inbaraj"
   },
@@ -13,8 +13,8 @@
   ],
   "skills": "./skills/",
   "interface": {
-    "displayName": "docs",
-    "shortDescription": "Help building for Apple platforms and Windows, working from their current documentation",
+    "displayName": "windows-docs",
+    "shortDescription": "Build Windows apps, tools and installers from Microsoft's current documentation",
     "developerName": "Aldrin Inbaraj",
     "category": "Developer Tools"
   }

@@ -1,6 +1,6 @@
 # devdroid updates
 
-In Claude Code run `/devdroid:update`. In Codex CLI use `$devdroid:update` (or
+In Claude Code run `/update`. In Codex CLI use `$update` (or
 select **devdroid → update** in `/skills`). The preview shows release notes and
 the repository/ref before asking to apply. Node 22+ is required; discovering a
 Codex marketplace from `config.toml` in the background also uses Python 3.11+'s
@@ -51,12 +51,17 @@ their own existing git credentials; `gh auth setup-git` can configure those.
 
 The updater pins each marketplace to the reviewed release tag (or selected ref),
 updates installed plugins in both available hosts, then upgrades only installed
-runtimes. A later `/devdroid:update` advances that pin. Claude Code's own auto-update
+runtimes. A later `/update` advances that pin. Claude Code's own auto-update
 follows the registered ref; a fixed tag stays fixed until the updater advances it.
 User, project and local Claude installs keep their scopes; project updates run
 from their recorded directory. Managed installs can be refused by host policy.
 Disabled plugins stay disabled; Codex's add command re-enables its target, so
 the updater restores that plugin's disabled flag in its user config.
+
+An installed `docs` plugin becomes `apple-docs` on macOS, `windows-docs` on
+Windows, or both on Linux. The preview notes the migration. Replacements keep
+the original scope and disabled setting; `docs` is removed only after the
+replacements are verified.
 
 Text upgrades use `setup.cjs install --upgrade` once per account, retaining
 configuration, rules, live message state and credentials. Sign-in uses its
