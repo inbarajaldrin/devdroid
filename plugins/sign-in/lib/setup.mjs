@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import { ROOT, HOME, insist, Refusal, run, json, read, privateDir, writeNew, locked,atomicJSON } from './core.mjs';
 import { load,validate } from './accounts.mjs';
+import {reviewedIdentity} from '../browser/identity.mjs';
 import {installAdapters} from './adapters.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 import { daemonStatus } from './daemon.mjs';
@@ -94,6 +95,19 @@ export function privateRoot(root) {
   if (stat.mode & 0o077) fs.chmodSync(root, 0o700);
 }
 
+export async function migrateLegacyLabels(file) {
+  if(!fs.existsSync(file))return;
+  return locked(file,()=>{
+    const data=load(file);let changed=false;
+    for(const a of Object.values(data.accounts))for(const s of Object.values(a.sites)){
+      const i=s.identity;
+      if(i?.kind!=='generic'||!i.expected?.marker||reviewedIdentity(i))continue;
+      i.expectedLegacy ||= {...i.expected};i.expectedLegacySource='pre-agent-review';i.expected={};changed=true;
+    }
+    if(changed){validate(data);atomicJSON(file,data);}
+  });
+}
+
 export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, focusRule: desktopFocus, ...dependencies };
   insist(Number(process.versions.node.split('.')[0]) >= 22, 'NODE_VERSION', 'Node 22 or newer is required');
@@ -114,6 +128,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
     await assertPrivateMigration(accountsFile,d.root,d.execute);
     const moved = await movePins(d, receiptFile, accountsFile);
     const upgraded = await upgradeRuntime(d, receiptFile, accountsFile);
+    await migrateLegacyLabels(accountsFile);
     const report = await doctor(accountsFile, { ...d, connectivity: false });
     const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
     return { ...report, adapters:installAdapters({user:d.adapterDir}), ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
@@ -153,8 +168,8 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
           if(item===extensionComponent&&fs.existsSync(path.join(d.root,item)))verifyFiles(path.join(d.root,item),receipt.files[item]);
           else insist(!fs.existsSync(path.join(d.root, item)), 'INSTALL_EXISTS', `Component appeared during setup: ${item}`);
         }
-        // Publish only completed, validated components. Existing profiles and
-        // account definitions are never modified, copied or opened by setup.
+        // Publish only completed, validated components. Existing profiles are
+        // never modified, copied or opened by setup.
         for (const item of relative) {
           if(item===extensionComponent&&fs.existsSync(path.join(d.root,item)))continue;
           privateDir(path.dirname(path.join(d.root, item)));
@@ -164,6 +179,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
         writeNew(receiptFile, receipt);
       };
       if (imported) await locked(accountsFile, publish); else publish();
+      await migrateLegacyLabels(accountsFile);
       const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
       return { ...focusReport(focus), adapters:installAdapters({user:d.adapterDir}), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }

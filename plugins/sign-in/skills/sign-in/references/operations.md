@@ -234,6 +234,8 @@ The check reads only page state on the same origin and closes its tab on every
 outcome. It never clicks, fills fields or submits a form. Page wording supplies
 no verdict.
 
+### Agent review
+
 When no source decides, `open` and `finish` return `needs-agent-review`,
 with `account`, `site`, `url`, cookie metadata without values, and `commands`.
 The commands are argument arrays to append to the sign-in CLI, including the
@@ -256,6 +258,26 @@ do not. To replace the URL, reopen its completed `signin-review` session on the
 replacement page and enroll it after inspection. Starting a new sign-in retires
 that review. URLs retain only origin and path. Other tasks cannot use the
 review exception.
+
+Setup's upgrade migration preserves generic labels recorded before agent review
+as `identity.expectedLegacy`, with `expectedLegacySource:pre-agent-review`, and
+clears their active `expected` marker. These labels are unconfirmed page text:
+they cannot prove sign-in or refuse review for a different account. Only a label
+confirmed by review enrollment (`expectedConfirmed:true`, or an existing review's
+`checkUrl`) can cause a known-different-account stop. Review enrollment replaces
+the legacy label and removes its archive. Learned cookie names, confirmed check
+URLs and Google's email identity remain intact. Repeating setup is safe.
+
+After a successful `/devdroid:update`, the updating agent offers once to check
+logins without learned cookies, a site account check or a confirmed check URL:
+"N logins need a one-time check after this update; check them now?" The inventory
+command, `review-needed`, returns `count` and `logins` (each account and its sites)
+without opening a browser. On yes, the agent runs `finish LOGIN --site SITE` for
+each, follows the review commands above, reads a page the site protects from
+signed-out visitors, enrolls it, and closes the review tab even on failure.
+Only logins actually inspected and found signed out are mentioned to the user.
+On no, review happens when the login is next used; no further prompt is needed
+for this update.
 
 Enrollment learns eligible cookie names newly present since this sign-in started.
 An already signed-in profile may have no new names; it reports that none were

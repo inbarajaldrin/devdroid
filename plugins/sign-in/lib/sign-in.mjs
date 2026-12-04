@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { ROOT, HOME, insist, Refusal, run, json, oc, local, remote, machineId, locked, privateDir, atomicJSON, read, processStart,assertReadable,untrusted,protectSession,stateLocked,safeMessage,tabCare,redactSecrets } from './core.mjs';
 import { siteAt, drivable, canonical,load,validate,accountAt } from './accounts.mjs';
 import { arm, report, runScript } from '../browser/guard.mjs';
-import { expression, identityFields, identityAssurance,validMarker } from '../browser/identity.mjs';
+import { expression, identityFields, identityAssurance,validMarker,confirmedMarker,reviewedIdentity } from '../browser/identity.mjs';
 import { ownerAccess } from './daemon.mjs';
 import {worker} from './bridge-lifecycle.mjs';
 import {notificationRequest,validateNotificationRequest,notifyHandoff,scheduleNotification} from './notifications.mjs';
@@ -16,9 +16,7 @@ export const identityExpression=expression;
 export const bridgeOperation=a=>path.join(os.tmpdir(),'devdroid-sign-in',`${a.machine.id}-${a.bridge.port}`);
 export {cleanIdentity} from './identity-facts.mjs';
 import {cleanIdentity} from './identity-facts.mjs';
-// A generic site's account label is recorded from the page where sign-in finished. Other pages of the
-// same site (an editor, a JSON view) often never show it, so a task page with no account label at all is
-// accepted as long as it is signed in; any other visible account label still stops the task.
+// Only account labels confirmed in agent review can stop work for a different account.
 // Learned cookies, the site's account check, then its response to the agent-confirmed URL.
 // true, false, or null when the evidence cannot decide.
 export async function signedInEvidence(a,i,contextId,execute,{cookies,whoami}={}){
@@ -41,7 +39,8 @@ async function confirmedURL(a,i,contextId,execute,{delay=ms=>new Promise(r=>setT
       insist(observed?.state!=='signed-out','SIGNED_OUT','The site redirected to sign-in, left its origin or requires credentials',{evidence});
       if(observed?.state!=='loading'){
         const result=genericObservation(observed);
-        insist(!i.expected?.marker||result.identity.marker===i.expected.marker||!result.page.candidates.length||result.page.candidates.includes(i.expected.marker),'IDENTITY_MISMATCH','A different account label is visible');
+        const marker=confirmedMarker(i);
+        insist(!marker||result.identity.marker===marker||!result.page.candidates.length||result.page.candidates.includes(marker),'IDENTITY_MISMATCH','A different account label is visible');
         const fingerprint=JSON.stringify(result.identity);hits=fingerprint===last?hits+1:1;last=fingerprint;
         if(hits>=2)return {status:'signed-in',identity:result.identity,evidence,...identityAssurance(i)};
       }
@@ -59,6 +58,7 @@ async function confirmedURL(a,i,contextId,execute,{delay=ms=>new Promise(r=>setT
 export function judge(i,observed,{taskPage=false}={}) {
   if(i.kind==='generic'){
     const result=genericObservation(observed);
+    insist(reviewedIdentity(i),'IDENTITY_ENROLLMENT_REQUIRED','Sign-in needs agent review; unconfirmed labels cannot establish identity',identityAssurance(i));
     if(!i.expected?.marker&&i.recordedAt)return {status:'signed-in',identity:{},...identityAssurance(i)};
     insist(i.expected?.marker,'IDENTITY_ENROLLMENT_REQUIRED','Generic site (lower assurance): open the site and sign in by hand first',identityAssurance(i));
     insist(result.identity.marker||!result.page.candidates.length||result.page.candidates.includes(i.expected.marker),'IDENTITY_MISMATCH','Generic site (lower assurance): a different account label is visible; stop and ask the user',identityAssurance(i));
@@ -157,7 +157,7 @@ async function checkSite(file,name,a,site,dependencies) {
     const proof=await remote(a,[dependencies.observe?'observe':'check',name,'--site',key]);
     if(dependencies.observe){insist(proof.account===name&&proof.site===key&&proof.status==='observed','REMOTE_IDENTITY_UNKNOWN','Remote observation is not proven');return {account:name,site:key,status:'observed',...(i.kind==='generic'?genericObservation({state:'ready',...proof}):{identity:extension.identities[i.kind].clean(proof.identity)})};}
     insist(proof.account===name&&proof.site===key&&proof.status==='signed-in','REMOTE_IDENTITY_UNKNOWN','Remote identity is not proven');
-    return {account:name,site:key,holdingMachine:a.machine.id,...judge(s.identity,{state:'ready',identity:proof.identity})};
+    return {account:name,site:key,holdingMachine:a.machine.id,...(i.kind==='generic'&&!confirmedMarker(i)?{status:'signed-in',identity:{},...identityAssurance(i)}:judge(s.identity,{state:'ready',identity:proof.identity}))};
   }
   const d={verify,execute:oc,guard:ownerAccess,delay:ms=>new Promise(r=>setTimeout(r,ms)),now:Date.now,...dependencies};
   await d.guard(a.machine);
@@ -185,7 +185,7 @@ async function checkSite(file,name,a,site,dependencies) {
         }else try{
           const recording=dependencies.record&&!i.recordedAt&&!Object.keys(i.expected||{}).length;
           const identity=recording?capturedIdentity(i,observed):null;
-          const result=recording?{status:'signed-in',identity,...identityAssurance(i)}:i.kind==='generic'&&!i.expected?.marker?{status:'signed-in',identity:genericObservation(observed).identity,...identityAssurance(i)}:judge(i,observed),fingerprint=JSON.stringify(result.identity);
+          const result=recording?{status:'signed-in',identity,...identityAssurance(i)}:i.kind==='generic'&&!confirmedMarker(i)?{status:'signed-in',identity:genericObservation(observed).identity,...identityAssurance(i)}:judge(i,observed),fingerprint=JSON.stringify(result.identity);
           hits=fingerprint===last?hits+1:1;last=fingerprint;
           if(hits>=2){if(recording)i=await recordHandoff(file,name,key,i,identity,dependencies.handoff);return {account:name,site:key,contextId:proof.contextId,...result,...(evidence?{evidence}:{})};}
         }
@@ -209,7 +209,8 @@ export async function enroll(file,name,site,{check:observe=check,session,cookieN
       insist(location.origin===new URL(s.identity.url).origin,'PAGE_LOCATION_UNKNOWN','Review left the login origin');
       where=location.origin+location.pathname;
       observed=genericObservation(await execute(a,[...args,'eval',expression(s.identity)],proof.contextId));
-      insist(!s.identity.expected?.marker||observed.identity.marker||!observed.page.candidates.length||observed.page.candidates.includes(s.identity.expected.marker),'IDENTITY_MISMATCH','A different account label is visible; stop and involve the person');
+      const marker=confirmedMarker(s.identity);
+      insist(!marker||observed.identity.marker===marker||!observed.page.candidates.length||observed.page.candidates.includes(marker),'IDENTITY_MISMATCH','A different account label is visible; stop and involve the user');
     }else observed=await observe(file,name,a,key,{observe:true});
     let expected;
     if(s.identity?.kind==='generic'){
@@ -226,7 +227,9 @@ export async function enroll(file,name,site,{check:observe=check,session,cookieN
     insist(!learned.length||c.verdict(learned,current)==='present','COOKIE_EVIDENCE_MISSING','The confirmed cookie names are not present and unexpired');
     const save=()=>locked(file,()=>{
       const fresh=load(file);insist(JSON.stringify(fresh.accounts[name])===before,'ACCOUNT_CHANGED','Account changed during enrollment; no enrollment was recorded');
-      fresh.accounts[name].sites[key].identity={...s.identity,...(where?{url:where,...(s.identity.kind==='generic'?{checkUrl:where}:{})}:{}),expected,recordedAt:new Date().toISOString(),...(learned.length?{signInCookies:learned}:{})};validate(fresh);atomicJSON(file,fresh);
+      const next={...s.identity,...(where?{url:where,...(s.identity.kind==='generic'?{checkUrl:where}:{})}:{}),expected,recordedAt:new Date().toISOString(),...(s.identity.kind==='generic'?{expectedConfirmed:!!review}:{}),...(learned.length?{signInCookies:learned}:{})};
+      if(review){delete next.expectedLegacy;delete next.expectedLegacySource;}
+      fresh.accounts[name].sites[key].identity=next;validate(fresh);atomicJSON(file,fresh);
       return {account:name,site:key,enrolled:true,...(session?{status:'signed-in'}:{}),...identityAssurance(s.identity),cookieLearning:{count:learned.length,note:learned.length?'Confirmed cookie names recorded':'No sign-in cookie names could be isolated; none recorded'}};
     });
     if(!review)return await save();
@@ -299,7 +302,7 @@ export async function keepSignIn(stateFile,{execute=oc,delay=ms=>new Promise(r=>
         // Read-only heartbeats preserve the lease while the human types. Never navigate.
         try{
           if(i.kind==='generic')insist(await evidence(a,i,start.contextId,execute)===true,'IDENTITY_UNKNOWN','Sign-in needs the agent\'s look; page wording cannot decide');
-          const recording=!i.recordedAt&&!Object.keys(i.expected||{}).length,identity=recording?capturedIdentity(i,observed):judge(i,observed).identity,fingerprint=JSON.stringify(identity);
+          const recording=!i.recordedAt&&!Object.keys(i.expected||{}).length,identity=recording?capturedIdentity(i,observed):i.kind==='generic'&&!confirmedMarker(i)?genericObservation(observed).identity:judge(i,observed).identity,fingerprint=JSON.stringify(identity);
           hits=fingerprint===last?hits+1:1;last=fingerprint;
           if(recording&&hits>=2)s.identity=await recordHandoff(start.file,start.account,start.site,i,identity,{file:stateFile,generation:start.generation},pagePath(observed));
         }catch(e){hits=0;if(!['SIGNED_OUT','BLOCKED','SENSITIVE_SESSION','IDENTITY_LOADING','IDENTITY_ENROLLMENT_REQUIRED','IDENTITY_UNKNOWN'].includes(e.code))throw e;}
@@ -467,12 +470,13 @@ async function driveSite(file,name,a,site,args,{root,prove,execute,care,evidence
       if(reviewing){
         const raw=typeof page==='string'?JSON.parse(page):page;
         insist(['ready','unknown','signed-out'].includes(raw?.state),raw?.state==='blocked'?'BLOCKED':'IDENTITY_UNKNOWN','The review page is blocked or not ready');
-        if(raw.state==='ready'&&s.identity.expected?.marker&&raw.page?.candidates?.length)insist(raw.page.candidates.includes(s.identity.expected.marker),'IDENTITY_MISMATCH','A different account label is visible');
+        const marker=confirmedMarker(s.identity);
+        if(raw.state==='ready'&&marker&&raw.page?.candidates?.length)insist(raw.page.candidates.includes(marker),'IDENTITY_MISMATCH','A different account label is visible');
         return;
       }
       // A label the page has not drawn yet (or never shows on this page) is not proof of anything; the login's own
       // evidence decides then, and the refusal stands only when there is none.
-      if(s.identity.kind==='generic')try{judge(s.identity,page,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
+      if(s.identity.kind==='generic'&&confirmedMarker(s.identity))try{judge(s.identity,page,{taskPage:true});}catch(e){if(e.code!=='MARKER_NOT_ON_PAGE'||await evidence(a,s.identity,proof.contextId,execute)!==true)throw e;}
       else genericObservation(page,s.identity);
     };
     if(!answering)await observePage();

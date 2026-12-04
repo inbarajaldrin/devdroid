@@ -42,6 +42,17 @@ and [Google Workspace guide](skills/sign-in/references/google.md) explain these 
 
 ## Technical details
 
+During an update, setup preserves account labels without agent-review confirmation
+as unconfirmed legacy page text. They cannot decide sign-in or stop the review
+that replaces them. Learned cookies, confirmed check URLs and Google's email
+identity stay intact. After a successful `/devdroid:update`, the updating agent
+offers the user once: "N logins need a one-time check after this update; check
+them now?" On yes, the agent reads a page the site protects from signed-out
+visitors, enrolls it and closes the review tab for each login, mentioning only
+logins that are really signed out. On no, each login is checked when next used.
+The [review guide](skills/sign-in/references/operations.md#agent-review) documents
+the migration and browser-free `review-needed` inventory.
+
 The macOS alert renderer is vendored from `shared/mac-alert.applescript` in this
 repository. Edit the canonical source and run `node scripts/vendor-mac-alert.mjs`
 from the repository root; sign-in and text each ship an identical copy and test

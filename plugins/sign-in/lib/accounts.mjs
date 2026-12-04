@@ -32,7 +32,9 @@ export function validate(file) {
     for(const [site,s]of Object.entries(a.sites)){
       keys(s,['signInUrl','identity','phone']);
       insist(slug(site)&&webURL(s.signInUrl),'ACCOUNTS_FORMAT','HTTPS sign-in URL required');
-      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt','signInCookies','checkUrl']);insist(i.signInCookies===undefined||validCookies(i.signInCookies),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');
+      if(s.identity!==null){let i=s.identity;keys(i,['kind','url','expected','recordedAt','signInCookies','checkUrl','expectedConfirmed','expectedLegacy','expectedLegacySource']);insist(i.signInCookies===undefined||validCookies(i.signInCookies),'ACCOUNTS_FORMAT','Sign-in cookies are a short list of host and name');
+        insist(i.expectedConfirmed===undefined||i.kind==='generic'&&typeof i.expectedConfirmed==='boolean','ACCOUNTS_FORMAT','Only generic labels carry review confirmation');
+        insist(i.expectedLegacy===undefined&&i.expectedLegacySource===undefined||i.kind==='generic'&&i.expectedLegacySource==='pre-agent-review'&&i.expectedLegacy&&Object.keys(i.expectedLegacy).length===1&&validMarker(i.expectedLegacy.marker),'ACCOUNTS_FORMAT','Legacy labels require their provenance');
         // Only explicitly retired identity kinds may migrate; an unavailable kind must refuse.
         if(retiredKinds.has(i?.kind))i=s.identity=genericIdentity(i);
         insist(i&&kinds.has(i.kind)&&webURL(i.url)&&!i.read,'ACCOUNTS_FORMAT','Choose generic page evidence or an installed identity kind');
@@ -42,7 +44,7 @@ export function validate(file) {
         if(i.kind==='generic'){
           insist(new URL(i.url).origin===new URL(s.signInUrl).origin,'ACCOUNTS_FORMAT','Generic sign-in and observation must share an origin');
           insist(i.expected===undefined||i.expected&&typeof i.expected==='object'&&!Array.isArray(i.expected),'ACCOUNTS_FORMAT','Generic expected facts must be a marker object');
-          insist(Object.keys(i.expected||{}).every(k=>k==='marker')&&(!Object.hasOwn(i.expected||{},'marker')||validMarker(i.expected.marker)),'ACCOUNTS_FORMAT','Generic lower-assurance sites expect only a person-confirmed visible marker');
+          insist(Object.keys(i.expected||{}).every(k=>k==='marker')&&(!Object.hasOwn(i.expected||{},'marker')||validMarker(i.expected.marker)),'ACCOUNTS_FORMAT','Generic expected facts contain only a visible marker; review confirmation is recorded separately');
         }else insist(!Object.hasOwn(i.expected||{},'marker'),'ACCOUNTS_FORMAT','This identity kind cannot use a generic marker');}
       for(const url of [s.signInUrl,s.identity?.url,s.identity?.checkUrl,s.identity?.expected?.profile].filter(Boolean)){
         insist(webURL(url),'ACCOUNTS_FORMAT','Identity links must be HTTPS without credentials');const u=new URL(url);

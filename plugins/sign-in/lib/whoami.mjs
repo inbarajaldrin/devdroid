@@ -3,6 +3,19 @@
 import { siteDomain } from './cookies.mjs';
 import {accountsPath,load} from './accounts.mjs';
 
+// Inventory evidence without opening a browser or checking the user's current session.
+export async function reviewNeeded(data,{registry}={}) {
+  const pending=Object.entries(data.accounts).map(([account,a])=>({account,sites:Object.entries(a.sites).filter(([,s])=>s.identity?.kind==='generic'&&!s.identity.signInCookies?.length&&!s.identity.checkUrl)})).filter(a=>a.sites.length);
+  if(pending.length)registry ||= await (await import('./adapters.mjs')).discover();
+  const logins=[];
+  for(const a of pending){
+    const sites=[];
+    for(const [site,s]of a.sites)if(!await adapterFor(s.identity.url,registry))sites.push(site);
+    if(sites.length)logins.push({account:a.account,sites});
+  }
+  return {count:logins.length,logins};
+}
+
 export async function adapterFor(url, registry) {
   registry ||= await (await import('./adapters.mjs')).discover();
   const commands = [...registry.values()];

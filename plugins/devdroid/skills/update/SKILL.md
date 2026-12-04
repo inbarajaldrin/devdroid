@@ -7,7 +7,7 @@ Run `node <plugin>/scripts/update.mjs plan`, where `<plugin>` is two directories
 above this skill's directory. This reads the current profile's installed plugins
 and selected GitHub source, and saves a private plan. It changes no plugins or runtimes.
 
-Show the person the installed and latest versions, source repository and ref,
+Show the user the installed and latest versions, source repository and ref,
 release notes, and affected hosts. Explain that this updates every installed
 devdroid plugin on those hosts and restarts installed text and sign-in runtimes;
 absent runtimes are skipped. Ask them to confirm this concrete plan. Wait for
@@ -25,7 +25,26 @@ retains a runtime backup. If it fails, report the exact diagnosis, rollback
 result and recovery commands. A failed rollback needs the reported fix before
 another update. Never turn a failed check into success or install an absent runtime.
 
-On success report `all good on v<version>`, plus any skipped runtimes. End with
+On success report `all good on v<version>`, plus any skipped runtimes. When
+sign-in is installed, `signInReview.count` reports how many logins have neither
+learned sign-in cookie names, a site account check, nor a confirmed check URL.
+If the count is positive, offer `signInReview.prompt` once:
+"N logins need a one-time check after this update; check them now?"
+Wait for the user's answer. On no, leave the logins for review when next used.
+On yes, the updating agent checks each account/site in `signInReview.logins`
+using sign-in's documented review: run `finish LOGIN --site SITE`, follow the
+`needs-agent-review` command arrays to open and read, choose and read a page the
+site protects from signed-out visitors, enroll that page with `--session
+signin-review`, then close with `commands.close` even if review fails. The
+agent performs the checks; the user does not run commands or confirm labels.
+Mention to the user only logins the agent has inspected and found really signed
+out. An unclear result requires the agent's investigation. Do not offer again
+after a decline or report healthy logins individually. The inventory opens no
+browsers and is not a signed-in verdict. Read sign-in's
+[review guide](../../../sign-in/skills/sign-in/references/operations.md#agent-review)
+from its installed plugin for the full command workflow.
+
+End with
 the returned reload instructions: `/reload-plugins` for Claude Code; restart the
 Codex session and review changed hooks. There is no core doctor.
 

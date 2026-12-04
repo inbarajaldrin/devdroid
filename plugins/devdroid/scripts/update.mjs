@@ -61,7 +61,7 @@ export async function planUpdate({env=process.env,fetcher=fetch}={}){
 }
 function runtimes(env){
   const dirs=locations(env),result=[];
-  if(fs.existsSync(path.join(dirs.browser,'install.json')))result.push({kind:'sign-in',root:dirs.browser,files:['runtime','opencli','opencli-extension','install.json']});
+  if(fs.existsSync(path.join(dirs.browser,'install.json')))result.push({kind:'sign-in',root:dirs.browser,files:['runtime','opencli','opencli-extension','install.json','accounts.json']});
   const accounts=[['main',dirs.text]];
   const secondary=path.join(dirs.text,'accounts');
   if(fs.existsSync(secondary))for(const entry of fs.readdirSync(secondary,{withFileTypes:true}))if(entry.isDirectory())accounts.push([entry.name,path.join(secondary,entry.name)]);
@@ -195,9 +195,16 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
     }
     const career=sourceFor(providers,'career');
     if(career)doctors.push({plugin:'career',result:await run('python3',[path.join(career,'tools/doctor.py')],{env,json:true,timeout:120000})});
-    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped});
+    let signInReview=sourceFor(providers,'sign-in')?{count:0,logins:[]}:undefined;
+    const signIn=installedRuntimes.find(r=>r.kind==='sign-in');
+    if(signIn){
+      const {data}=await runtimeCommand(signIn,'review-needed',providers,env);
+      if(!Number.isSafeInteger(data?.count)||data.count<0||!Array.isArray(data.logins)||data.count!==data.logins.length)throw Error('sign-in returned an invalid review inventory');
+      signInReview={...data,...(data.count?{prompt:`${data.count} logins need a one-time check after this update; check them now?`}:{})};
+    }
+    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped,signInReview});
     fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
-    return {ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload};
+    return {ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview};
   }catch(error){
     const rollbackErrors=[];
     for(const saved of [...backups].reverse()){

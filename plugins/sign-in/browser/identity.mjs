@@ -4,6 +4,9 @@ import {authInput} from './auth-input.mjs';
 export {identityFields} from '../lib/identity-facts.mjs';
 export const kinds = new Set(['generic',...Object.keys(extension.identities)]);
 export const identityAssurance = i => i?.kind==='generic' ? {assurance:'generic-lower',personalIdentityVerified:false} : {};
+// checkUrl was first recorded by review enrollment; older labels have no such provenance.
+export const reviewedIdentity = i => i?.kind==='generic' && (i.expectedConfirmed ?? !!i.checkUrl);
+export const confirmedMarker = i => reviewedIdentity(i) ? i.expected?.marker : undefined;
 export const validMarker = value => typeof value==='string' && value===value.trim() && value.length>0 && value.length<=200 && !/[\x00-\x1f\x7f]/.test(value) && !/^(?:menu|settings|home|log ?out|sign out|log ?in|sign in|sign up(?: to .+)?|create account|join(?: now)?|register)$/i.test(value);
 
 // Fixed page and navigation observations only: no forms, storage, requests or site selectors.
