@@ -36,7 +36,7 @@ test('a visible login browser starts with no window of its own, so launching tak
   const args=launchArgs({profileDir:'/tmp/demo',port:19340,headless:false});assert.ok(args.includes('--no-startup-window'));assert.ok(!args.includes('about:blank'));
 });
 test('up starts daemon, preserves running PID and leaves an old offscreen bridge where it is, without alias overwrite',async t=>{
-  const dir=temp(t),ext=fs.realpathSync(dir);fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:pins.extension.version}));
+  const {dir,file,a}=config(t),ext=fs.realpathSync(dir);fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:pins.extension.version}));
   const commands=[],methods=[];let started=false;
   const cdp=async(port,work)=>work(async(method)=>{
     methods.push(method);if(method==='Extensions.getExtensions')return {extensions:[{id:'official',path:ext,enabled:true,version:pins.extension.version}]};
@@ -44,12 +44,13 @@ test('up starts daemon, preserves running PID and leaves an old offscreen bridge
     if(method==='Target.attachToTarget')return {sessionId:'sw'};if(method==='Runtime.evaluate')return {result:{value:{opencli_context_id_v1:'ctx'}}};return {};
   });
   const execute=async(bin,args)=>{commands.push(args);return {stdout:JSON.stringify({profiles:[{alias:'work',contextId:'ctx',connected:true,extensionVersion:pins.extension.version}]})};};
-  const result=await up('work',{profileDir:'/profile',port:19340,offscreen:true,contextIds:['ctx']},{root:dir,pid:async()=>1234,compatible:async()=>{started=true;},launch:()=>assert.fail('must not relaunch'),layer:{extension:ext},probe:async()=>true,ready:f=>f(),wake:async()=>({openedBlankTab:false}),cdp,execute});
+  const result=await up('work',a.bridge,{accountsFile:file,root:dir,pid:async()=>1234,compatible:async()=>{started=true;},launch:()=>assert.fail('must not relaunch'),layer:{extension:ext},probe:async()=>true,ready:f=>f(),wake:async()=>({openedBlankTab:false}),cdp,execute});
   assert.equal(result.pid,1234);assert.equal(started,true);assert.ok(!methods.includes('Browser.setWindowBounds'));assert.ok(!commands.some(a=>a.includes('rename')));assert.ok(!methods.includes('Extensions.loadUnpacked'));
   await assert.rejects(verifyBridge({name:'different',profileDir:'/profile',port:19340},{pid:async()=>1234,layer:{extension:ext},cdp,execute}),{code:'BRIDGE_ALIAS_MISMATCH'});
 });
-test('alias collision refuses before a new browser launch',async()=>{
-  await assert.rejects(up('reserved',{profileDir:'/unused',port:19340,contextIds:[]},{pid:async()=>null,compatible:async()=>{},launch:()=>assert.fail('no spawn'),execute:async()=>({stdout:JSON.stringify({profiles:[{alias:'reserved',contextId:'foreign'}]})})}),{code:'ALIAS_COLLISION'});
+test('alias collision refuses before a new browser launch',async t=>{
+  const {file,a}=config(t);
+  await assert.rejects(up('work',a.bridge,{accountsFile:file,pid:async()=>null,compatible:async()=>{},launch:()=>assert.fail('no spawn'),execute:async()=>({stdout:JSON.stringify({profiles:[{alias:'work',contextId:'foreign',connected:true}]})})}),{code:'ALIAS_COLLISION'});
 });
 test('only generic and Google Workspace checks exist, parse and reject login URLs without returning token/cookie fields',async()=>{
   assert.deepEqual([...kinds],['generic','google']);

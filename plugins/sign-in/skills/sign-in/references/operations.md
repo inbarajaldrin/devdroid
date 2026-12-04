@@ -122,7 +122,8 @@ two matching observations record the identity. `finish LOGIN` and
 `cancel-sign-in LOGIN` manage this controlled hand-off.
 
 `remove LOGIN` asks for confirmation in the holder's existing on-screen approval
-window, then closes that login's browser and permanently deletes its record,
+window, then closes that login's browser, releases its OpenCLI alias by renaming
+it to a unique `released-…` placeholder, and permanently deletes its record,
 Chrome profile, saved login tools and generated skills for that account source;
 a refusal or unanswered window deletes nothing, and other logins stay in place.
 Finish any active login work before removing it.
@@ -341,6 +342,10 @@ Explicit `bridge`, `bridge-up-all`, `show` and `wake` share this lifecycle.
 `bridge-down` requires a matching process ownership receipt and no active leases.
 An existing browser can enter the managed lifecycle only after its exact profile,
 private control connection, extension and alias are proved. Unrelated browsers stay protected.
+Alias ownership is saved before assigning the name. On opening, a disconnected
+alias left without recorded ownership can be recovered if no other login claims
+its context. A connected alias requires proof from this login's exact browser;
+another login's claimed context always refuses with `ALIAS_COLLISION`.
 
 The shared OpenCLI daemon must match the pinned version. `CLI_CONFLICT` or
 `DAEMON_CONFLICT` requires aligning callers; the plugin never replaces a foreign

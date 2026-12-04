@@ -115,12 +115,13 @@ test('without Chrome for Testing on disk the login is marked to sign in again on
 });
 test('Google Chrome runs the one-time carry before it first starts a profile and reports it',async t=>{
   const dir=temp(t),ext=fs.realpathSync(dir),profile=path.join(dir,'profile');fs.writeFileSync(path.join(ext,'manifest.json'),JSON.stringify({version:'1.0.26'}));const order=[];
+  const file=path.join(dir,'accounts.json'),a=account(dir);a.bridge.profileDir=profile;writeNew(file,{version:1,accounts:{work:a}});
   const cdp=async(port,work)=>work(async method=>{if(method==='Extensions.getExtensions')return {extensions:[{id:'official',path:ext,enabled:true,version:'1.0.26'}]};
     if(method==='Target.getTargets')return {targetInfos:[{type:'service_worker',targetId:'w',url:'chrome-extension://official/dist/background.js'}]};if(method==='Target.attachToTarget')return {sessionId:'sw'};if(method==='Runtime.evaluate')return {result:{value:{opencli_context_id_v1:'ctx'}}};return {};});
   const launch=async()=>{order.push('spawn');return {pid:99};};
-  const r=await up('work',{profileDir:profile,port:19341,contextIds:['ctx']},{root:dir,pid:async()=>null,compatible:async()=>{},portFree:async()=>{},recover:async()=>{},layer:{extension:ext,binary:()=>'/chrome'},
+  const r=await up('work',{profileDir:profile,port:19341,contextIds:['ctx']},{accountsFile:file,root:dir,pid:async()=>null,compatible:async()=>{},portFree:async()=>{},recover:async()=>{},layer:{extension:ext,binary:()=>'/chrome'},
     carry:async()=>{order.push('carry');return {status:'carried'};},pipe:()=>({stdio:[],send:async()=>{},close(){}}),launch,ownership:async()=>'start',startCDP:async()=>{},probe:async()=>'Chrome/158',ready:f=>f(),cdp,
-    execute:async()=>({stdout:JSON.stringify({profiles:[{alias:'work',contextId:'ctx',connected:true,extensionVersion:'1.0.26'}]})})});
+    execute:async()=>({stdout:JSON.stringify({profiles:order.includes('spawn')?[{alias:'work',contextId:'ctx',connected:true,extensionVersion:'1.0.26'}]:[]})})});
   assert.deepEqual(order,['carry','spawn']);assert.deepEqual(r.carried,{status:'carried'});
 });
 // ---- Between machines ----

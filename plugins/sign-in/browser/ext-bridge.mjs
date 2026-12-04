@@ -6,7 +6,7 @@ import os from 'node:os';
 import { launchChrome } from './launch.mjs';
 import { fileURLToPath } from 'node:url';
 import { HOME, insist, Refusal, run, json, privateDir, locked, opencli, read, local, hostKey, processStart, atomicJSON } from '../lib/core.mjs';
-import { load, accountsPath, recordContext } from '../lib/accounts.mjs';
+import { load, accountsPath, reserveAlias } from '../lib/accounts.mjs';
 import { compatible, ownerAccess } from '../lib/daemon.mjs';
 import { browserCDP, ensureExtension, extensionContext, devtoolsPipe, personWindow } from './opencli-bridge.mjs';
 import { binary, pins } from './settings.mjs';
@@ -139,7 +139,7 @@ export async function verifyBridge(b, dependencies = {}) {
   return { name: b.name, port: b.port, pid, contextId, verified: true };
 }
 export async function up(name, b, dependencies = {}) {
-  const d = { root: HOME, pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, launch: launchChrome, pipe: devtoolsPipe, startCDP, layer: layer(), compatible, recover:recoverChromeLock, desktop: currentDesktop,
+  const d = { root: HOME, accountsFile: accountsPath(), pid: profilePid, cdp: browserCDP, execute: run, wake, ready: until, launch: launchChrome, pipe: devtoolsPipe, startCDP, layer: layer(), compatible, recover:recoverChromeLock, desktop: currentDesktop,
     ownership:async(profile,pid,port)=>await profilePid(profile,run,port)===pid?processStart(pid):null,
     probe: async port => {
       return browserCDP(port,async send=>(await send('Browser.getVersion')).product);
@@ -151,7 +151,7 @@ export async function up(name, b, dependencies = {}) {
   if (launched) {
     const aliases=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
     const reserved=aliases.find(p=>p.alias===name);
-    insist(!reserved||(b.contextIds||[]).includes(reserved.contextId),'ALIAS_COLLISION','Alias is already reserved; migrate it before launch');
+    if(reserved)await reserveAlias(d.accountsFile,name,undefined,{execute:d.execute});
     const endpoint=socketPath(b.port);
     if(fs.existsSync(endpoint))await recoverPrivateSocket(endpoint).catch(e=>{if(e.code!=='CONTROL_ACTIVE')throw e;});
     const available=!fs.existsSync(endpoint)||await d.ready(()=>!fs.existsSync(endpoint),2000).catch(()=>false);
@@ -207,10 +207,7 @@ export async function up(name, b, dependencies = {}) {
   let contextId;
   try { contextId = await d.ready(() => d.cdp(b.port, send => extensionContext(send, extension))); }
   catch { throw new Refusal('EXTENSION_NOT_RUNNING', `The OpenCLI extension is loaded in ${browser || 'Google Chrome'} but its background worker never started. Chrome updates itself; a newer Chrome may have changed how extensions run. Check for a sign-in update`); }
-  const before=json((await d.execute(opencli(),['profile','list'])).stdout).profiles||[];
-  const existing=before.find(p=>p.alias===name);
-  insist(!existing||existing.contextId===contextId||(b.contextIds||[]).includes(existing.contextId),'ALIAS_COLLISION','Alias belongs to an unrecognized browser; nothing was renamed');
-  if(existing?.contextId!==contextId)json((await d.execute(opencli(), ['profile', 'rename', contextId, name], { timeout: 10000 })).stdout);
+  await reserveAlias(d.accountsFile,name,contextId,{execute:d.execute});
   const connected = await d.ready(async () => {
     const result = json((await d.execute(opencli(), ['profile', 'list'], { timeout: 10000 })).stdout);
     return result.profiles?.find(p => p.contextId === contextId && p.alias === name && p.connected === true);
@@ -229,11 +226,11 @@ export async function command(accountsFile, cmd, name, {leaseLocked=false,sessio
   insist(local(a.machine), 'WRONG_MACHINE', 'Run the launcher on the holding machine');
   if (cmd === 'verify') {await compatible();return verifyBridge(a.bridge);}
   if (cmd === 'bridge-up') {await ownerAccess(a.machine);return locked(path.join(HOME, 'locks', a.bridge.name), async()=>{
-    const result=await up(a.bridge.name,a.bridge,{carry:async()=>(await import('../lib/carry.mjs')).firstOpen(name,a)});
+    const result=await up(a.bridge.name,a.bridge,{accountsFile,carry:async()=>(await import('../lib/carry.mjs')).firstOpen(name,a)});
     // A verified adoption enters this login's managed lifecycle too. Preserve the
     // exact PID/start/profile proof; an arbitrary browser can never be claimed.
     if(result.adopted){const start=processStart(result.pid);insist(start&&await profilePid(a.bridge.profileDir,run,a.bridge.port)===result.pid,'BRIDGE_OWNERSHIP_UNKNOWN','Adopted bridge could not be positively identified');atomicJSON(path.join(HOME,'owned',name+'.json'),{pid:result.pid,start,profile:a.bridge.profileDir,port:a.bridge.port});}
-    await recordContext(accountsFile,name,result.contextId);return result;
+    return result;
   });}
   if (cmd === 'show') return show(a.bridge.port, browserCDP, session ? { session, extension: fs.realpathSync(layer().extension), pid: await profilePid(a.bridge.profileDir, run, a.bridge.port) } : {});
   if (cmd === 'wake') return wake(a.bridge.port);
