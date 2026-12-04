@@ -1,4 +1,4 @@
-// The owner approves on the screen they are at, with one click, the way /sign-in asks; WhatsApp is for when
+// The user approves on the screen they are at, with one click, the way /sign-in asks; WhatsApp is for when
 // they are away. The window is opened by the engine itself, so the agent that asked cannot answer it.
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');

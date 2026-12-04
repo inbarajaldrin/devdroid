@@ -34,11 +34,11 @@ function entrances(directory, missingOnly = false) {
 }
 function configOK(c) {
   require('../engine/lib/timing.cjs').validate(c || {}, insist);
-  // Messages are labelled with the platform's name unless the owner chose another label.
+  // Messages are labelled with the platform's name unless the user chose another label.
   if (c && c.aiPrefix === undefined) c.aiPrefix = 'devdroid — ';
   insist(c && hostOK(c.host) && hostOK(c.homeHost) && /@(s\.whatsapp\.net|lid)$/.test(c.ownerChat || '') && (!c.noticeChat || /@g\.us$/.test(c.noticeChat)) && (!c.othersAccount || /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$/.test(c.othersAccount)) && Array.isArray(c.owners) && c.owners.length && c.aiPrefix,
     'INVALID_CONFIG', 'Config needs host, homeHost, ownerChat JID and owners JIDs; a noticeChat must be a group; othersAccount names an account');
-  insist(c.owners.every(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)) && typeof c.aiPrefix === 'string' && !!c.aiPrefix.trim(), 'INVALID_CONFIG', 'Owner identities need JIDs and AI prefix must be visible text');
+  insist(c.owners.every(j => typeof j === 'string' && /@(s\.whatsapp\.net|lid)$/.test(j)) && typeof c.aiPrefix === 'string' && !!c.aiPrefix.trim(), 'INVALID_CONFIG', 'User identities need JIDs and AI prefix must be visible text');
   insist(!c.machines || Array.isArray(c.machines) && c.machines.length > 0 && c.machines.every(hostOK) && c.machines.includes(c.host), 'INVALID_CONFIG', 'machines must include this host');
   insist(!c.linkedVia || hostOK(c.linkedVia) && c.linkedVia !== c.host, 'INVALID_CONFIG', 'linkedVia must be a different SSH alias');
   insist(!c.userChat || /@(s\.whatsapp\.net|lid|g\.us)$/.test(c.userChat), 'INVALID_CONFIG', 'userChat must be an exact user-selected chat JID');
@@ -124,7 +124,7 @@ async function install({ directory, config, bundle, execute = run, env = process
 async function doctor({ directory, roundTripId, call = request, forward = remote, execute = run, platform = process.platform, env = process.env, rulesTimeoutMs = 2000, rulesBudgetMs = 5000 }) {
   const issues=[];let config;
   for(const [name,check] of [['config.json',configOK],['rules.json',validate]])try{const value=check(read(path.join(directory,name),null));if(name==='config.json')config=value;}catch(e){issues.push({code:e.code || 'INVALID_INPUT',file:path.join(directory,name),error:e.message});}
-  if(config && !issues.length)try{const bundle=read(path.join(directory,'rules.json'),null),canonical=require('../engine/lib/rules.cjs').validateWiring(config,bundle);if(JSON.stringify(bundle)!==JSON.stringify(canonical))issues.push({code:'OWNER_RULE_ALIAS',file:path.join(directory,'rules.json'),error:'Use the canonical ownerChat address for the owner rule; its other address belongs in aliases.'});}catch(e){issues.push({code:e.code || 'INVALID_WIRING',file:path.join(directory,'rules.json'),error:e.message});}
+  if(config && !issues.length)try{const bundle=read(path.join(directory,'rules.json'),null),canonical=require('../engine/lib/rules.cjs').validateWiring(config,bundle);if(JSON.stringify(bundle)!==JSON.stringify(canonical))issues.push({code:'OWNER_RULE_ALIAS',file:path.join(directory,'rules.json'),error:'Use the canonical ownerChat address for the user rule; its other address belongs in aliases.'});}catch(e){issues.push({code:e.code || 'INVALID_WIRING',file:path.join(directory,'rules.json'),error:e.message});}
   if(issues.length)return {ok:false,checks:{config:!!config,rules:!issues.some(i=>i.file.endsWith('rules.json')),runtime:false},issues,failures:[],next:'Repair the reported files in place, preserving user changes, then run doctor again.'};
   const creds = read(path.join(directory, 'auth/creds.json'), {});
   // Two numbers on one machine need the main config to name the other account, or its notices and replies have no route.
@@ -265,7 +265,7 @@ async function repair(options) {
     try { notices=await (options.call || request)(path.join(directory,'engine.sock'),{cmd:'failure-notices'}); }
     catch(e) { notices={ok:false,error:e.message}; }
   }
-  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Repair preserves source and custom service settings. It reports held failures privately without releasing their work. Linking needs the user present. On macOS, repair can reload this runtime’s installed service to apply ProcessType Interactive. Inspect unknown acceptance before the owner’s WhatsApp resend.'};
+  return {ok:after.checks.runtime && notices?.ok !== false,before,after,service,dependencyBackup,notices,next:'Repair preserves source and custom service settings. It reports held failures privately without releasing their work. Linking needs the user present. On macOS, repair can reload this runtime’s installed service to apply ProcessType Interactive. Inspect unknown acceptance before the user’s WhatsApp resend.'};
 }
 // An interrupted link leaves credentials WhatsApp never accepted, which would end every later attempt.
 function setAsideUnfinishedLink(directory) {

@@ -1,4 +1,4 @@
-// The reachable agents on each of the owner's machines, and the short @name each answers to.
+// The reachable agents on each of the user’s machines, and the short @name each answers to.
 const { execFile } = require('node:child_process');
 const { Refusal } = require('./errors.cjs');
 const { promisify } = require('node:util');

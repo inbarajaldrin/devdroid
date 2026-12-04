@@ -237,7 +237,7 @@ test('sign-in: undeclared accounts are requested in chat, with no collection for
   const { env, log } = world(t, 'http://127.0.0.1:9', {remote:{emails:{}},local:{}});
   const result = await run(['--sign-in','fixture-host'],env);
   assert.equal(result.status,1,result.stderr);
-  assert.match(result.stdout,/(?:ask|request).*(?:owner|person).*chat/i);
+  assert.match(result.stdout,/(?:ask|request).*(?:user|person).*chat/i);
   assert.ok(!log().some(e=>['zenity','osascript','claude','codex'].includes(e.tool)));
 });
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Sign in every account /usage reads, one after another, from whichever machine the owner is at.
+"""Sign in every account /usage reads, one after another, from whichever machine the user is at.
 
     python3 usage.py --sign-in HOST [--again] [--add claude:EMAIL ...]
 
 HOST is the machine /usage runs on (`local` for this one). The logins are made and kept there; the
-owner never switches terminals. Two halves talk in JSON lines over one ssh connection:
+the user never switches terminals. Two halves talk in JSON lines over one ssh connection:
 
   here   `--sign-in HOST`: sends this file and usage.py to HOST's python3 (so both halves are the
          same version), shows each account's sign-in step as a pop-up on this screen (zenity on
@@ -297,7 +297,7 @@ def claude_binary():
 
 def login_env(provider, folder):
     env = {k: v for k, v in usage.account_environment().items() if k not in DROPPED_ENV}
-    env["BROWSER"] = "false"  # no browser on the login's machine: the link goes to the owner's screen
+    env["BROWSER"] = "false"  # no browser on the login's machine: the link goes to the user’s screen
     env["CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"] = str(folder)
     return env
 
@@ -535,10 +535,10 @@ def serve(argv=None):
             emit({"event": "reading", "caption": usage.caption(rows, time.time(), usage.zone(data.get("timezone")))})
 
 
-# ------------------------------------------------------------------ here: the owner's screen
+# ------------------------------------------------------------------ here: the user’s screen
 
 class Screen:
-    """Native sign-in windows on the owner's screen; account declarations stay in chat."""
+    """Native sign-in windows on the user’s screen; account declarations stay in chat."""
 
     def __init__(self, platform=sys.platform, env=None):
         self.platform = platform
@@ -547,7 +547,7 @@ class Screen:
         if not shutil.which(tool, path=self.env.get("PATH")):
             raise SystemExit(f"ERROR: sign-in pop-ups need {tool} on this machine")
         if platform != "darwin" and not (self.env.get("DISPLAY") or self.env.get("WAYLAND_DISPLAY")):
-            raise SystemExit("ERROR: run sign-in from the machine with the owner's screen")
+            raise SystemExit("ERROR: run sign-in from the machine with your screen")
 
     def _start(self, argv, content=None):
         popup = subprocess.Popen(argv, stdin=subprocess.PIPE if content is not None else subprocess.DEVNULL,
@@ -647,7 +647,7 @@ def remote_command(host, accounts=None):
 
 
 def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line: print(line, flush=True), selector=None):
-    """The owner's half. Returns the process exit status."""
+    """The user’s half. Returns the process exit status."""
     screen = screen or Screen()
     here = Path(__file__).resolve().parent
     bundle = {"usage": (here / "usage.py").read_text(), "usage_signin": (here / "usage_signin.py").read_text()}
@@ -694,7 +694,7 @@ def run(host, again=False, adds=(), accounts=None, screen=None, say=lambda line:
             send({"op": "declare", "accounts": [usage.parse_account(a) for a in adds]})
             listed = expect("accounts")
         if not listed["accounts"]:
-            say(f"No accounts declared in {listed['file']}. Ask the owner in chat for each provider's emails, then use --add PROVIDER:EMAIL.")
+            say(f"No accounts declared in {listed['file']}. Ask the user in chat for each provider's emails, then use --add PROVIDER:EMAIL.")
             send({"op": "bye"})
             return 1
         selected = usage.select_accounts(listed["accounts"], selector)

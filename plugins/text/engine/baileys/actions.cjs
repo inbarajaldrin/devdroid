@@ -1,5 +1,5 @@
 const { insist } = require('../lib/errors.cjs');
-// Baileys permission hints. Unclassified actions and content wait for owner approval.
+// Baileys permission hints. Unclassified actions and content wait for the user’s approval.
 const PERMISSIONS = {
   groupMetadata: ['read', 'read a group'], groupFetchAllParticipating: ['read', 'list groups'], groupGetInviteInfo: ['read', 'look up an invite'],
   groupRequestParticipantsList: ['read', 'list join requests'], groupInviteCode: ['read', 'read the invite link'], onWhatsApp: ['read', 'check numbers are on WhatsApp'],
@@ -21,7 +21,7 @@ const CONTENT = { text: 'send', image: 'send', video: 'send', audio: 'send', sti
   react: 'send', forward: 'send', event: 'send', album: 'send', groupInvite: 'send',
   delete: 'word', pin: 'word', disappearingMessagesInChat: 'word', limitSharing: 'word', sharePhoneNumber: 'word' };
 const JID = /^[^\s@]+@(g\.us|s\.whatsapp\.net|lid|broadcast)$/;
-// The chat an action is about, for its permission and for the owner's question.
+// The chat an action is about, for its permission and for the user’s question.
 function chatOf(action, args) {
   if (action === 'sendPresenceUpdate') return args[1];
   if (action === 'chatModify') return args[1];

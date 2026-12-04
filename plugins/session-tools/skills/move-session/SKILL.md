@@ -39,7 +39,7 @@ detaches.
 **WhatsApp chats follow the session.** A /text chat answered by the session names the machine it
 runs on. `out` and `back` point every such chat at the machine the session runs on now, on every
 account, through the home engine (which says so in the notice chat; a chat with other people may
-wait for the owner's confirmation, reported as `waiting_for_owner`). The machine a session left keeps
+wait for the user's confirmation, reported as `waiting_for_owner`). The machine a session left keeps
 a note that it went home, so a stale message reaching it there is forwarded home by /ask instead of
 reopening a copy. `routes <id>` reconciles chat routes and return notes with the move record.
 
@@ -78,7 +78,7 @@ changed. A send that failed partway leaves the session `sending` in `status`: re
 command to finish it (a different host or folder is refused until then).
 
 Before anything is sent, `out` refuses a host where Claude is not signed in (`claude auth status`;
-the user runs `/login` there) and, for a session in bypass-permissions mode, a host whose owner has
+the user runs `/login` there) and, for a session in bypass-permissions mode, a host where the user has
 not accepted that mode once (`claude --dangerously-skip-permissions` there). Both are the user's to
 do; never accept on their behalf.
 

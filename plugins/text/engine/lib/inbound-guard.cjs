@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const bareNumber = (value) => String(value || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 
 // Accounts on one machine can share a group. Each records what it sends in sharedFile, so a message one
-// engine posted never comes back to another engine as the owner's own words.
+// engine posted never comes back to another engine as the user’s own words.
 function createInboundGuard(ownNumbers = new Set(), sharedFile = null) {
   const daemonSends = new Set();
   const shared = () => { try { return fs.readFileSync(sharedFile, 'utf8').split('\n'); } catch { return []; } };
