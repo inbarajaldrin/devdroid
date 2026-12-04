@@ -9,7 +9,7 @@ Give it the goal, context and authority it needs to finish the work.
   evidence from hypotheses; ask the worker to read before making claims and verify its result.
 - State the scope of existing authorization, including where it may write. A review-only
   brief stays read-only; a request to fix findings authorizes those fixes. Actions affecting
-  other people keep the owner's approval. Never ask a worker to enter passwords or codes
+  other people keep the user's approval. Never ask a worker to enter passwords or codes
   or expose secrets.
 - Let the worker choose its method and continue authorized work. Ask for clarification when
   missing information changes correctness or authority, rather than for routine choices.

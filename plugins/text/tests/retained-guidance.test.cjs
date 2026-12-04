@@ -30,7 +30,7 @@ for(const agent of ['claude','codex'])for(const linked of [false,true])for(const
     assert.equal((prompt.match(/respond --stdin/g)||[]).length,i===0?1:0);
     assert.equal((prompt.match(/BEGIN_(?:MESSAGE|UNTRUSTED)_/g)||[]).length,1);
     assert.equal(prompt.split(d.id).length-1,1);assert.ok(prompt.includes(body));
-    assert.ok(prompt.startsWith('[WhatsApp · a WhatsApp chat · Friend'+(engine.state.deliveries[d.id].own?' (owner)':'')+' · answer · via main · reply '));
+    assert.ok(prompt.startsWith('[WhatsApp · a WhatsApp chat · Friend'+(engine.state.deliveries[d.id].own?' (user)':'')+' · answer · via main · reply '));
     assert.doesNotMatch(prompt,/old-host|reply-to handle|Keep the current task/);
   }
 });

@@ -12,6 +12,6 @@ When presenting another agent's output (a Claude or Codex worker) to the user:
 - If the worker made edits, say so explicitly and list the touched files.
 - When a worker fails or returns incomplete or malformed output, report what failed and preserve uncertainty. Continue the user's authorized task yourself or through a worker when possible; stop when completion needs input or permission the user has not provided.
 - A failed invocation supplies no worker verdict. If you continue independently within the user's scope, identify your own findings and evidence.
-- A review-only request authorizes reporting findings. Fix findings when the user's task already authorizes those fixes; ask before expanding that scope. Actions affecting other people still need the owner's approval.
+- A review-only request authorizes reporting findings. Fix findings when the user's task already authorizes those fixes; ask before expanding that scope. Actions affecting other people still need the user's approval.
 - Include actionable error details without exposing secrets; do not invent missing results.
 - If setup or authentication is required, tell the user to run `claude auth login` (Claude) or `codex login` (Codex) and do not improvise alternate auth flows.

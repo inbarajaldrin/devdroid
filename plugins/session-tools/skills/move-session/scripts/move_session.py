@@ -968,7 +968,7 @@ def viewers(session_id, host=None, kind="claude"):
 
 
 def wait_left(session_id, limit, host=None, tell=None, state_reader=None, viewer_reader=None, between=None):
-    """Block until the owner has left the session: it is between turns and no viewer is attached,
+    """Block until the user has left the session: it is between turns and no viewer is attached,
     seen twice, or it has closed. This is what /exit produces, for a terminal or a background session."""
     where = " on " + host if host else ""
     deadline, seen, told = time.monotonic() + limit, 0, False
@@ -1183,7 +1183,7 @@ def stop_here(session_id, wait=30):
 
 
 def wait_closed(session_id, limit, tell=None, subagents="wait", destination=None):
-    """Block until the owner has left the session here: how a session moves itself.
+    """Block until the user has left the session here: how a session moves itself.
 
     A terminal session closes on /exit. A background session only detaches on /exit, so once it is
     between turns with no one attached it is stopped here; the result says so."""
@@ -1237,9 +1237,9 @@ except (OSError, ValueError):
 
 
 def check_mode_allowed(host, claude_args):
-    """A session in bypass-permissions mode can only run in the background on a machine whose owner has
+    """A session in bypass-permissions mode can only run in the background on a machine where the user has
     accepted that mode there once (Claude records it as skipDangerousModePermissionPrompt). Refuses
-    before anything moves; accepting it is the owner's choice."""
+    before anything moves; accepting it is the user’s choice."""
     if "--dangerously-skip-permissions" not in claude_args:
         return
     accepted = ssh(host, "python3 -c {}".format(shlex.quote(BYPASS_ACCEPTED_PY)), check=False).strip()
@@ -1465,7 +1465,7 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
     if after_exit:
         name_before = session_name(sid, [])
         left = wait_closed(sid, after_exit, tell=notify, subagents=subagents, destination=host)
-        # It may have started something while the owner was still in it.
+        # It may have started something while the user was still in it.
         services = settle_services(read_records(path), leaving=leaving, accept_down=accept_down)
     else:
         name_before = None
@@ -1736,7 +1736,7 @@ def notice_for(session_id, host=None, name=None, kind="claude"):
 
 
 def notify(text):
-    """Tell the owner on WhatsApp through /text when it is installed here; a move never depends on it.
+    """Tell the user on WhatsApp through /text when it is installed here; a move never depends on it.
 
     The notice is stamped as the session it is about, at the machine it runs on now, so a swipe-reply
     reaches that session; the session that started the move may be gone."""
@@ -1771,7 +1771,7 @@ def text_config():
 
 
 def text_request(payload, account=None):
-    """One /text request, answered by the home engine: it owns the rules and tells the owner of changes."""
+    """One /text request, answered by the home engine: it owns the rules and tells the user of changes."""
     config = text_config()
     if not config:
         raise Refused("/text is not set up here")
@@ -2450,7 +2450,7 @@ def check(session_id):
 
 
 def report_refusal(error):
-    """A detached waiter has no one reading its stdout: a refusal also goes to the owner."""
+    """A detached waiter has no one reading its stdout: a refusal also goes to the user."""
     if os.environ.get("MOVE_SESSION_WAITER"):
         message = "move stopped: {}".format(error)
         sid = os.environ.get("MOVE_SESSION_WAITER_SESSION")

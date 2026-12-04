@@ -105,9 +105,9 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
         try:
             config = json.loads(self.runner(['node','-e',expression,path],timeout=self.timing("text_config_seconds")))
         except ValueError as error:
-            raise Refused('TEXT_OWNERS','Read the owner accounts from the installed /text configuration.') from error
+            raise Refused('TEXT_OWNERS','Read your accounts from the installed /text configuration.') from error
         if not isinstance(config.get('owners'),list) or not config['owners']:
-            raise Refused('TEXT_OWNERS','/text has no configured owner accounts.')
+            raise Refused('TEXT_OWNERS','/text has no configured accounts for you.')
         return config
 
     @staticmethod
@@ -120,8 +120,8 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
         config = self.configuration()
         members = self.request({'cmd':'members','chat':group})
         present = self.member_ids(members)
-        # `owners` mixes the owner's accounts with aliases of one account (phone, LID); WhatsApp refuses an alias
-        # whose account is already in, so a refusal only matters when no owner id ends up a member.
+        # `owners` mixes the user’s accounts with aliases of one account (phone, LID); WhatsApp refuses an alias
+        # whose account is already in, so a refusal only matters when no user account id ends up a member.
         last = None
         for owner in dict.fromkeys(config['owners']):
             if owner not in present:

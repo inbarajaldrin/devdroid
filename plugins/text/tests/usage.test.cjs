@@ -170,7 +170,7 @@ test('usage: no declaration reads no normal login; unsafe and duplicate declarat
   fs.copyFileSync(path.join(home, 'logins/main/.credentials.json'), path.join(home, '.claude/.credentials.json'));
   const empty = await run(['--json'], env);
   assert.equal(empty.status, 1);
-  assert.match(empty.stderr, /ask the owner in chat/);
+  assert.match(empty.stderr, /ask the user in chat/);
   for (const rows of [
     [{ provider:'gemini', email:'a@example.com' }],
     [{ provider:'claude', email:'a@example.com', login:'~/.claude' }],

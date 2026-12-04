@@ -262,7 +262,7 @@ export async function transport({ directory, config, login = false, phone, onMes
       insist(matches.length === 1, 'CHAT_UNRESOLVED', `Resolve one exact chat JID first; ${matches.length} names match`);
       return matches[0][0];
     },
-    // Read ticks are the owner's sign that an agent accepted the message.
+    // Read ticks are the user’s sign that an agent accepted the message.
     async markRead(key) { requireReady(); await sock.readMessages([key]); },
     classifyAction: actions.classify,
     async act(method, args = []) {

@@ -273,7 +273,7 @@ test('failed sends return the held ID and repeated local calls cannot act as res
 test('listen reply failures become real held deliveries with their original reply request',async t=>{
   const f=fixture(t,'listen'),incoming=await f.receive();f.ask.deliver=async()=>{throw notDelivered('agent unreachable');};
   await assert.rejects(f.owner('reply '+incoming.deliveryId));const held=Object.values(f.e.state.failures)[0];assert.ok(held);assert.match(f.sends.at(-1).text,new RegExp(held.id));
-  f.ask.deliver=async(_target,prompt)=>{f.asks.push(prompt);return {status:'delivered'};};await f.owner('resend '+held.id);assert.match(f.asks.at(-1),/owner now asks for a private reply/);
+  f.ask.deliver=async(_target,prompt)=>{f.asks.push(prompt);return {status:'delivered'};};await f.owner('resend '+held.id);assert.match(f.asks.at(-1),/user now asks for a private reply/);
 });
 test('a crash between retaining a proven reconnect and enqueueing it repairs the retry journal',async t=>{
   const f=fixture(t);f.wa.send=async(chat,text,o)=>{if(chat==='jobs@g.us')throw Object.assign(notDelivered('reconnecting'),{code:'WA_RECONNECTING'});f.sends.push({chat,text,options:o});};
