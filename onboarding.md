@@ -63,20 +63,25 @@ If only one app is installed, use that app.
 
 If both, ask once in Claude Code:
 
-"You have Claude Code and Codex. Where should devdroid go? 1. Both: agents in either app can use everything, and reach each other while they work. 2. Only Claude Code: session-tools still goes into Codex too, so your Claude and Codex agents can reach each other."
+> You have Claude Code and Codex. Where should devdroid go?
+> 1. **Both:** agents in either app can use everything, and reach each other while they work.
+> 2. **Only Claude Code:** session-tools still goes into Codex too, so your Claude and Codex agents can reach each other.
 
 In Codex:
 
-"You have Claude Code and Codex. Where should devdroid go? 1. Both: agents in either app can use everything, and reach each other while they work. 2. Only Codex: session-tools still goes into Claude Code too, so your Claude and Codex agents can reach each other."
+> You have Claude Code and Codex. Where should devdroid go?
+> 1. **Both:** agents in either app can use everything, and reach each other while they work.
+> 2. **Only Codex:** session-tools still goes into Claude Code too, so your Claude and Codex agents can reach each other.
 
 If sign-in was picked, ask: "Would you like your agents to use your Google apps, like Gmail, Calendar and Drive? It takes a few minutes in your browser."
 
-"later" asks on first use.
+If the user says later, ask again the first time an agent needs Gmail, Calendar or Drive.
 
-If text was picked, ask: "Do you have a second WhatsApp number your agents can use to message you?"
+If text was picked, ask:
 
-- Yes: "You'll scan two QR codes to link your own number and the second number. Your agents will message you from the second number, with notifications."
-- No: "You'll scan one QR code to link your own number. Your agents will message you inside your account, with their names but no notifications."
+> Do you have a second WhatsApp number your agents can use to message you?
+> - **Yes:** You'll scan two QR codes to link your own number and the second number. Your agents will message you from the second number, with notifications.
+> - **No:** You'll scan one QR code to link your own number. Your agents will message you inside your account, with their names but no notifications.
 
 ## 4. Install everything at once
 
@@ -92,9 +97,10 @@ Before asking the user to reload, save progress in `~/.devdroid/onboarding/progr
 
 Update that file after each completed step; on return, verify what finished and continue from the saved next step without re-asking answered questions.
 
-Reload, the user’s step: Claude Code `/reload-plugins`; Codex: quit and `codex resume --last`.
+Then ask the user to reload, the one step only they can do:
 
-Codex has no reload command; installing via Codex’s /plugins screen also refreshes per source.
+- In Claude Code: "Installed. Type `/reload-plugins` so I can use them, then I'll carry on."
+- In Codex: "Installed. Quit Codex and run `codex resume --last`, then I'll carry on."
 
 ## 6. Setups needing hands
 
@@ -108,11 +114,9 @@ For sign-in, use `setup --sites none --google yes` for yes, `setup --sites none 
 - **sign-in**: install and check; Google browser steps if chosen now; KDE focus rule automatic, GNOME extension asked once.
 - **Codex**: approve devdroid’s hooks once in `/hooks`.
 - **career**: to be set up with you later.
-- **session-tools, apple-docs, windows-docs, dev-tools, utils, devdroid**: no setup questions.
+- **session-tools, apple-docs, windows-docs, dev-tools, utils, devdroid**: no setup questions. Say so in one line, naming only what the user picked, for example: "session-tools, sign-in and docs need no setup."
 
 ## 7. One tour offer
-
-**career**: to be set up with you later.
 
 Offer only installed plugins: "All set. Want a tour? Pick any or all: session-tools (2 min), sign-in (3 min), text (3 min), docs (10 min)."
 
@@ -126,62 +130,128 @@ Use only the installed docs skills; if the available machine cannot run the app,
 
 ### session-tools
 
-About two minutes, right here.
+**1. Have your agents work with each other (`/ask`)**
 
-1. `/ask`: Claude and Codex agents message each other, either kind to either kind; start a fresh agent with a task or message a running session, here or on other machines. Agent checks Codex and ssh-reachable machines first; names reachable machines, else offers once to set up ssh. Never claim agents use /ask on their own.
-2. Try, in Claude Code with Codex: "/ask Codex to make an image of <anything>" (Codex makes it, I open it here). In Codex: "$ask Claude to review this folder's README and say what it would change". With one app, ask another session: "/ask another session, in this project or another one, <something>".
-3. "You can also write it into a project's instructions, for example 'have Codex review every change before you call it done'." In Codex: "have Claude review every change before you call it done".
-4. `/browse-chat-history`: "what did we work on yesterday", offers to resume; instructions example: "when you hit an error, search history for whether it came up before and how it was fixed".
+Before this step, check whether Codex is installed and which of the user's machines you can reach over ssh. If you reach any, name them: "This also works with your agents on <machine>." If you reach none, say once: "If you'd like your agents to reach your other machines, ask me and I'll set up ssh."
 
-Then a list, nothing to try:
+> Your Claude and Codex agents can message each other, either kind to either kind. `/ask` can start a fresh agent and hand it a task, or message a session that's already running, on this machine or on your other machines. Try it:
+> - **With Codex:** "/ask Codex to make an image of <anything>". Codex makes it, and I open it here.
+> - **Without Codex:** "/ask <another session>, in this project or another one, <something>". Its answer comes back here.
+>
+> You can also write it into a project's instructions, for example "have Codex review every change before you call it done".
 
-- `/handoff [what's next]` + `/continue-from-handoff` (standing notes carry)
-- `/move-session`
-- `/fork-session`
-- recovering a lost file
+In Codex, the example points the other way: "$ask Claude to review this folder's README and say what it would change", and the instructions example is "have Claude review every change before you call it done".
+
+**2. Search your history (`/browse-chat-history`)**
+
+> Say "/browse-chat-history what did we work on yesterday", or anything you want found. It searches all your past Claude, Codex and Cursor sessions, and offers to resume the one you want.
+>
+> It's also worth putting into a project's instructions, for example "when you hit an error, search history for whether it came up before and how it was fixed".
+
+**Also in session-tools**
+
+> - **`/handoff`** *[what the next session is for]*: writes a note so a fresh session can continue. Rules you say must always carry over are kept in every note. **`/continue-from-handoff`** picks it up in a new session.
+> - **`/move-session`:** moves a session, with its subagents and working files, to another machine or folder, and back.
+> - **`/fork-session`:** branches a session from a chosen point, keeping the original.
+> - **`/browse-chat-history`** can also recover a lost file from the session that wrote it.
 
 ### sign-in
 
-About three minutes.
+**1. Sign in to a site.**
 
-1. "/sign-in to <site>": Chrome opens, you sign in, click Done in the small window at the top left; you never type a password for me and I never see it; agent confirms.
-2. Ask for something from that site (agent picks an example that fits the site); works in the background, your own Chrome stays yours.
-3. "make a skill for <site>": built in your personal skills folder (Claude or Codex), any agent can then use "/<site> ..."; builds the site's commands first if missing (can take a few minutes); after this it is also offered when the same work repeats.
+> Say "/sign-in to <a site you use>". Chrome opens on that site; sign in as usual and click **Done** in the small window at the top left. You never type a password for me, and I never see it.
 
-Also in sign-in:
+Then confirm the sign-in worked.
 
-- Your Google apps (Gmail, Calendar, Drive and the rest, within the permissions you approve with Google; or, if not set up, "Want your agents to use Gmail, Calendar or Drive? Ask me and I'll set it up.")
-- Final steps stay yours (placing an order, sending or paying happens if you gave permission; otherwise I ask you first)
-- Downloads: invoices, statements, exports and videos from sites you're signed in to, saved where you want them
+**2. Have an agent use it.**
+
+> Now ask me for something from that site, for example <an example that fits the site>. I work in the background, so your own Chrome stays yours.
+
+**3. Turn the site into a skill.**
+
+> Say "make a skill for <site>". I'll build one in your own skills folder, and from then on any agent, in Claude Code or Codex, can use it directly: "/<site> …". If the site doesn't have ready-made commands yet, I build them first, so this can take a few minutes.
+
+After this step, also offer it on your own when the user keeps asking for the same kind of work on a site.
+
+**Also in sign-in**
+
+> - **Your Google apps:** Gmail, Calendar, Drive and the rest, within the permissions you approve with Google.
+> - **Final steps stay yours:** placing an order, sending or paying happens if you gave permission; otherwise I ask you first.
+> - **Downloads:** invoices, statements, exports and videos from sites you're signed in to, saved where you want them.
+
+If Google was not set up, the first line is instead: "Want your agents to use Gmail, Calendar or Drive? Ask me and I'll set it up."
 
 ### text
 
-1. reply to my message (+ any file; GIF answer)
-2. @name, offer to add /list here
-3. "Swipe-reply to my message with `/rename <a name you like>`" (teaches swipe-reply and /rename; works for any agent)
-4. "/text me when this is done"
-5. offer /usage here (one sign-in per account; no = skip)
+**1. Reply to my message.**
 
-Recap: in this chat /list and /usage if added; `/rename <name>` in a swipe-reply renames that agent; @name in any chat; swipe-reply and attach any file anywhere.
+> Reply to the message I just sent you. Attach a photo or any file if you like.
 
-Menu:
+Answer with a GIF, and say what you received. Agents can send and receive images, GIFs, videos, stickers, voice notes and files.
 
-1. personal agent (group for you and me or another agent; tell it whatever it should know, like where your documents are or what you're working on; never ask to drag files in; then prepare, email, remind)
-2. project group
-3. assistant for a friend/family
-4. reminders group (Google or Apple calendar)
-5. your own command e.g. /battery
+**2. Call any agent by name.**
+
+> Start a message with `@` and an agent's name; that agent answers. Want a `/list` command here, to see every running agent? I'll add it.
+
+**3. Point an agent at a message, and name it.**
+
+> Swipe-reply to my message with `/rename <a name you like>`.
+
+Take that name. Swipe-replying to any agent's message reaches that agent, and `/rename` works the same for any of them.
+
+**4. Get told when work finishes.**
+
+> In any session, say "/text me when this is done".
+
+**5. Your limits.**
+
+> Want `/usage` here? It shows your Claude and Codex usage. You'd sign in to each account once.
+
+On no, skip this step.
+
+**Recap**
+
+> - **In this chat:** `/list` and `/usage`, if you added them.
+> - **In a swipe-reply:** `/rename <name>` renames that agent.
+> - **In any of your chats:** `@name` calls that agent.
+> - **Anywhere:** swipe-reply to an agent's message to have it respond; attach any file and the agent receives it.
+
+**Menu**
+
+> I can also set one of these up for you now:
+> 1. **A personal agent:** a group for you and me (or another agent). Tell it whatever it should know, like where your documents are or what you're working on. Then message it for anything: prepare something, send an email, remind you.
+> 2. **A group for one of your projects:** I make the group and ask that project's agent to post there.
+> 3. **An assistant for a friend or family member:** you choose its name, what it does and what it may do. They call it by name; it answers for you under its own label, can make images, and texts you when something needs you.
+> 4. **A reminders group:** your day every morning, a ping before each meeting, and birthdays, from your Google or Apple calendar.
+> 5. **A command of your own:** for example `/battery`, which shows your laptop's battery instantly, with no agent involved.
+
+Leave "send an email" out of item 1 when Google is not set up. For item 4, ask which calendar the user uses; offer Apple only on a Mac.
 
 ### docs
 
-Start by showing only the installed docs skills: `/apple-docs`, `/windows-docs`, or both, using `$` in Codex.
+Open with only the installed docs skills (both lines only when both are installed):
 
-About ten minutes. I'll make a small, real app, and you try it.
+> It helps your agents build from current official documentation:
+> - **`/apple-docs`:** apps for iPhone, iPad, Mac, Apple Watch, Apple TV and Vision Pro; checking which features your supported versions have; packaging, signing and notarizing Mac apps; Safari extensions, new or ported from Chrome or Firefox.
+> - **`/windows-docs`:** Windows apps, tools and installers.
+>
+> Want to build something with it? About ten minutes. I'll make a small, real app, and you try it.
 
-One question: a camera app (live camera with something useful on top: read text it sees, or a fun filter) or a small game. Agent checks the machine first.
+> What should we build?
+> 1. **A camera app:** live camera with something useful on top, like reading text it sees, or a fun filter.
+> 2. **A small game:** something you can play right away.
 
-- Mac: one SwiftUI app for Mac and iPhone; runs on the Mac first (Mac camera, one Allow); then "Want it on your phone?" (plug in + Trust, Developer Mode, Apple ID in Xcode, free account = 7 days, Allow camera). No Simulator.
-- Mac without Xcode: Mac app built without Xcode (SwiftPM guide); phone offered with the Xcode download note.
-- Windows: a Windows app run there.
+Check the machine first. On a Mac:
 
-Along the way: which current docs pages it used and how it checked availability on the user's version.
+1. Build one app that runs on both Mac and iPhone, and run it on the Mac first. The camera app uses the Mac's camera after one **Allow**; the game is just played. No Simulator.
+2. Ask: "Want it on your phone?" On yes, ask only for what's missing, each needed once:
+   - plug in the iPhone, unlock it, and tap **Trust**;
+   - turn on **Developer Mode** (Settings → Privacy & Security; the phone restarts);
+   - sign in with an Apple ID in Xcode. A free account works, but the app then stops opening after 7 days until it's installed again;
+   - allow the camera when the app first opens.
+
+   Then install it; it opens on the phone.
+
+Without Xcode, build the Mac app without it (see apple-docs' guide for a SwiftPM app), and offer the phone with: "That needs Xcode, a large download from the App Store. Want to install it?" On Windows, build a Windows app and run it there.
+
+Along the way, show which current documentation pages you used and how you checked that each feature exists on the user's system version.
