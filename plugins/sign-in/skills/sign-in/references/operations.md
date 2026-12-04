@@ -493,6 +493,8 @@ node <plugin>/scripts/sign-in.mjs carry jobs --source-browser /absolute/path/to/
 
 `--source-browser` names the installed executable that can read that profile's encrypted state. It is trusted executable configuration, like `OPENCLI_BIN`. `--offline` skips the signed-in check after carrying, so neither the transfer nor its verification contacts a website. The result records `check: {passed: false, unverified: true}`. Authorize a later `check jobs --site SITE` for each employer separately. Neither an update nor a workspace selection authorizes a carry. An imported live profile stays blocked until explicit carry; do not start it to inspect it first. The user must decide when its existing caller may stop using Chrome for Testing. The usual automatic first-open carry applies to sign-in's own profiles.
 
+An imported profile's private source copy is retained after success and reported as `sourceBackup`, protecting state of origins not yet recorded. Keep it until the origin inventory and transferred state have been checked. A missing origin result, incomplete storage count or skipped IndexedDB value refuses with `CARRY_INCOMPLETE`, preserves the copy for recovery and never reports a complete transfer. Only recorded origins are restored; carrying cookies does not prove that every origin's page storage was covered.
+
 Without `--to`, the one-time Chrome for Testing carry runs, or runs again after it
 failed. It happens on its own the first time Google Chrome starts a profile Chrome
 for Testing last opened, when that browser is still where setup installed it

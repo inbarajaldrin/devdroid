@@ -8,7 +8,7 @@ import {load,addSite} from '../lib/accounts.mjs';
 import {main,parse} from '../scripts/sign-in.mjs';
 import {migrate} from '../lib/migrate.mjs';
 import {writeNew,read} from '../lib/core.mjs';
-import {loginOrigins,carryHere,firstOpen,readMarker} from '../lib/carry.mjs';
+import {loginOrigins,carryHere,carryFromTesting,firstOpen,readMarker} from '../lib/carry.mjs';
 
 test('explicit shared site preserves the existing profile, evidence and grants; duplicates refuse',async t=>{
   const {file,a}=config(t),before=structuredClone(a);
@@ -69,8 +69,21 @@ test('explicit source carries every recorded origin through a private copy, offl
     write:async(port,state,actual)=>{assert.deepEqual(actual,origins);return {cookies:{carried:1,of:1},origins:state.storage.map(s=>({origin:s.origin,localStorage:{carried:1,of:1},indexedDB:{carried:0,of:0,skipped:[]}}))};}});
   assert.equal(result.status,'carried');assert.deepEqual(result.check,{passed:false,unverified:true});
   assert.equal(result.origins.length,2);assert.equal(calls[0][0],source);
+  assert.equal(result.sourceBackup,calls[0][1]);assert.ok(fs.existsSync(result.sourceBackup));
   assert.notEqual(calls[0][1],a.bridge.profileDir);assert.equal(calls[1][1],a.bridge.profileDir);
   assert.equal(fs.readFileSync(path.join(a.bridge.profileDir,'Default/Cookies'),'utf8'),'synthetic cookie DB');
   await assert.rejects(carryHere('unused','jobs',a,{sourceBrowser:'relative'}),{code:'CARRY_SOURCE_BROWSER'});
   assert.equal(parse(['carry','jobs','--offline']).options.offline,true);
+});
+
+test('a partial storage transfer retains its source copy and never reports carried',async t=>{
+  const dir=temp(t),a=account(dir,'jobs');
+  fs.mkdirSync(path.join(a.bridge.profileDir,'Default'),{recursive:true});
+  fs.writeFileSync(path.join(a.bridge.profileDir,'Default/Cookies'),'synthetic source');
+  const result=await carryFromTesting('jobs',a,{version:'150.0.1.2',binary:'/fixture/cft'},
+    {chrome:()=>'/fixture/chrome',launch:async(b,p,work)=>work(42),read:async()=>({cookies:[],storage:[]}),
+     write:async()=>({cookies:{carried:0,of:0},origins:[{origin:'https://portal.example.invalid',localStorage:{carried:1,of:1},indexedDB:{carried:0,of:1,skipped:['non-extractable key']}}]})});
+  assert.equal(result.status,'sign-in-again');assert.equal(result.code,'CARRY_INCOMPLETE');
+  const backup=path.join(dir,'profiles/.carry-jobs/Default/Cookies');assert.equal(fs.readFileSync(backup,'utf8'),'synthetic source');
+  assert.ok(readMarker(a.bridge.profileDir).pending);
 });

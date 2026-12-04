@@ -100,7 +100,7 @@ test('a failed carry says sign in again once, keeps the private copy, and carry 
   fs.writeFileSync(path.join(a.bridge.profileDir,'Default/Cookies'),'chrome rewrote this');
   const file=path.join(dir,'accounts.json');writeNew(file,{version:1,accounts:{demo:a}});
   const r=await carryHere(file,'demo',a,{legacy,pid:async()=>null,chrome:()=>'/chrome',launch:fakeLaunch(calls),read:async()=>{assert.ok(fs.readFileSync(path.join(copy,'Default/Cookies'),'utf8').includes('encrypted'));return snapshot();},
-    write:async(p,s)=>({cookies:{carried:2,of:2},origins:[]}),check:async()=>({status:'signed-in'})});
+    write:async(p,s)=>({cookies:{carried:2,of:2},origins:[{origin:'https://portal.example.invalid',localStorage:{carried:1,of:1},indexedDB:{carried:1,of:1,skipped:[]}}]}),check:async()=>({status:'signed-in'})});
   assert.equal(r.status,'carried');assert.deepEqual(r.check,{passed:true});assert.equal(fs.existsSync(copy),false);
   assert.equal((await carryHere(file,'demo',a,{legacy,pid:async()=>null})).status,'already-carried');
 });

@@ -267,9 +267,13 @@ export async function carryFromTesting(name, a, decision, dependencies = {}) {
     const snapshot = await d.launch(decision.binary, copy, port => d.read(port, origins));
     const written = await d.launch(d.chrome(), profileDir, port => d.write(port, snapshot, origins));
     insist(written.cookies.carried === written.cookies.of, 'CARRY_INCOMPLETE', `${written.cookies.of - written.cookies.carried} of ${written.cookies.of} cookies did not carry`);
-    fs.rmSync(copy, { recursive: true, force: true });
+    insist(origins.every(origin=>written.origins?.some(row=>row.origin===origin&&Number.isSafeInteger(row.localStorage?.of)&&Number.isSafeInteger(row.indexedDB?.of)&&
+      row.localStorage?.carried===row.localStorage?.of&&row.indexedDB?.carried===row.indexedDB?.of&&!row.indexedDB?.skipped?.length)),
+      'CARRY_INCOMPLETE','Some page storage did not carry; the private source copy was preserved');
+    // An imported profile can contain origins its caller has not recorded yet. Retain their source state.
+    if(!a.bridge.migrated)fs.rmSync(copy, { recursive: true, force: true });
     mark(profileDir, { carried: { from: 'chrome-for-testing', version: decision.version, cookies: written.cookies.carried } });
-    return { status: 'carried', from: 'chrome-for-testing', version: decision.version, ...written };
+    return { status: 'carried', from: 'chrome-for-testing', version: decision.version, ...written, ...(a.bridge.migrated?{sourceBackup:copy}:{}) };
   } catch (e) {
     mark(profileDir, { signInAgain: true, pending: { version: decision.version, binary: decision.binary } });
     return { status: 'sign-in-again', code: e.code || 'CARRY_FAILED', message: `${SIGN_IN_AGAIN}, or try again with carry ${name}`, reason: safeMessage(e.message).slice(0, 200) };
