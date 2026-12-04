@@ -18,6 +18,14 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+# What a session is on disk, shared with move-session.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+import claude_session  # noqa: E402
+from claude_session import dump, project_key, read_records  # noqa: E402,F401
+# A session's scheduled jobs, as /ask reads them to reopen a session.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ask" / "scripts"))
+from session_reopen import session_crons  # noqa: E402
+
 
 CLAUDE_DIR = Path.home() / ".claude"
 BACKUP_ROOT = Path.home() / ".devdroid/fork-session/backups"
@@ -28,35 +36,12 @@ REASK_REJECT_MSG = (
 )
 
 
-def project_key(cwd):
-    """Claude's project storage directory name for an absolute cwd."""
-    return re.sub(r"[^a-zA-Z0-9-]", "-", cwd)
-
-
-def read_records(path):
-    with path.open(encoding="utf-8") as stream:
-        return [json.loads(line) for line in stream]
-
-
 def source_path(source, project_dir=None):
-    if project_dir:
-        path = Path(project_dir).expanduser() / (Path(source).stem + ".jsonl")
-    elif source.endswith(".jsonl"):
-        path = Path(source).expanduser().resolve()
-    else:
-        matches = list((CLAUDE_DIR / "projects").glob("*/" + source + ".jsonl"))
-        if len(matches) != 1:
-            raise ValueError("source must match exactly one transcript; use its full path")
-        path = matches[0]
-    if not path.is_file():
-        raise ValueError("source transcript not found: {}".format(path))
-    return path
+    return claude_session.source_path(source, CLAUDE_DIR, project_dir)
 
 
 def sidecars(path, session_id):
-    yield "projects_subdir", path.parent / session_id
-    for kind in ("session-env", "tasks", "file-history"):
-        yield kind, CLAUDE_DIR / kind / session_id
+    return claude_session.sidecars(path, session_id, CLAUDE_DIR)
 
 
 def backup_original(path, label):
@@ -255,11 +240,20 @@ def fork_session(path, cut_uuid=None, line=None, reask_form=None, target_cwd=Non
             elif item.exists():
                 item.unlink()
         raise
+    # A fork into another folder starts a project there: it takes the source project's memory
+    # (merged, nothing there removed, replaced files kept in the backup).
+    memory = []
+    if project != path.parent:
+        memory = claude_session.merge_memory(claude_session.project_memory(path), project / "memory",
+                                             backup / "memory-replaced")
+    # The fork carries the record Claude restores scheduled jobs from: started, it runs them too.
+    jobs = session_crons(selected)
     stats.update(final_lines=len(selected), leaf_uuid=leaf)
     if form:
         stats["chain_steps"] += 2
     return {"id": new_id, "path": str(target), "backup": str(backup), "cwd": cwd,
-            "stats": stats, "resume": "cd {} && claude --resume {}".format(shlex.quote(cwd), new_id)}
+            "stats": stats, "resume": "cd {} && claude --resume {}".format(shlex.quote(cwd), new_id),
+            "memory_files": memory, "scheduled_jobs": [j.get("cron") for j in jobs] if jobs else []}
 
 
 def main():
@@ -280,6 +274,11 @@ def main():
     print("new uuid: " + result["id"])
     print("jsonl:    " + result["path"])
     print("checks:   " + json.dumps(result["stats"]))
+    if result["memory_files"]:
+        print("memory:   {} project memory file(s) merged into the new folder's project".format(len(result["memory_files"])))
+    if result["scheduled_jobs"]:
+        print("jobs:     started, the fork also runs the original's scheduled jobs ({}); "
+              "delete them in the fork (CronDelete) if only one should".format(", ".join(map(str, result["scheduled_jobs"]))))
     print("resume command:\n" + result["resume"])
 
 

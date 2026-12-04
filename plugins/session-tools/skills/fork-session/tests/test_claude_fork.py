@@ -93,6 +93,28 @@ class ClaudeForkTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in copied.iterdir()), ["agent-a1.jsonl", "agent-a1.meta.json"])
         self.assertTrue((sub / "agent-a1.jsonl").exists())   # the original keeps its own
 
+    def test_a_fork_into_another_folder_takes_the_project_memory(self):
+        memory = self.project / "memory"
+        memory.mkdir()
+        (memory / "MEMORY.md").write_text("- [x](x.md)")
+        (memory / "x.md").write_text("fact")
+        target = self.root / "elsewhere"
+        target.mkdir()
+        result, _ = self.fork(target_cwd=str(target))
+        copied = Path(result["path"]).parent / "memory"
+        self.assertEqual(sorted(p.name for p in copied.iterdir()), ["MEMORY.md", "x.md"])
+        self.assertEqual(sorted(result["memory_files"]), ["MEMORY.md", "x.md"])
+        same, _ = self.fork()                                  # same folder: memory is already shared
+        self.assertEqual(same["memory_files"], [])
+
+    def test_the_fork_reports_the_scheduled_jobs_it_would_also_run(self):
+        self.records.append({"type": "attachment", "uuid": "carry", "parentUuid": "active-answer", "sessionId": "original",
+                             "attachment": {"type": "session_cron_carry", "tasks": [
+                                 {"id": "j1", "cron": "17 * * * *", "prompt": "hi", "recurring": True}]}})
+        self.save()
+        result, _ = self.fork()
+        self.assertEqual(result["scheduled_jobs"], ["17 * * * *"])
+
     def test_midpoint_by_uuid(self):
         result, records = self.fork(cut_uuid="answer")
         self.assertEqual([r["uuid"] for r in records], ["root", "answer"])

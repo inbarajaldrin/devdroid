@@ -927,5 +927,43 @@ class RepoReportTests(unittest.TestCase):
             self.assertEqual(move.tracked_bytes(d), 120)
 
 
+
+class RelocateTests(unittest.TestCase):
+    """The same session, same id, moved to another folder on this machine."""
+
+    def test_relocate_moves_transcript_own_folder_and_memory_and_keeps_the_old_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            saved = move.CLAUDE_DIR, move.LEDGER, move.running, move.source_path
+            claude_dir = Path(d, ".claude")
+            move.CLAUDE_DIR, move.LEDGER = claude_dir, Path(d, "ledger")
+            move.running = lambda sid, host=None: None
+            move.source_path = lambda s: next((claude_dir / "projects").glob("*/" + s + ".jsonl"))
+            try:
+                old, new = os.path.join(d, "old"), os.path.join(d, "new")
+                os.makedirs(old); os.makedirs(new)
+                project = claude_dir / "projects" / move.project_key(old)
+                (project / "sid" / "subagents").mkdir(parents=True)
+                (project / "sid" / "subagents" / "agent-a.jsonl").write_text("{}\n")
+                (project / "memory").mkdir()
+                (project / "memory" / "MEMORY.md").write_text("- fact")
+                rows = [{"type": "user", "uuid": "u", "cwd": old, "sessionId": "sid"},
+                        {"type": "assistant", "uuid": "a", "parentUuid": "u", "cwd": old + "/sub", "sessionId": "sid"}]
+                (project / "sid.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+                result = move.relocate("sid", new)
+                target = claude_dir / "projects" / move.project_key(new)
+                moved = move.read_records(target / "sid.jsonl")
+                self.assertEqual([r["cwd"] for r in moved], [new, new + "/sub"])
+                self.assertFalse((project / "sid.jsonl").exists())                 # one transcript per id
+                self.assertEqual(move.read_records(Path(result["old_transcript_kept_at"])), rows)  # kept whole
+                self.assertTrue((target / "sid" / "subagents" / "agent-a.jsonl").exists())
+                self.assertEqual((target / "memory" / "MEMORY.md").read_text(), "- fact")
+                self.assertTrue((project / "memory" / "MEMORY.md").exists())        # the old project keeps its own
+                with self.assertRaises(move.Refused):                               # nothing to do twice
+                    move.relocate("sid", new)
+            finally:
+                move.CLAUDE_DIR, move.LEDGER, move.running, move.source_path = saved
+
+
 if __name__ == "__main__":
     unittest.main()

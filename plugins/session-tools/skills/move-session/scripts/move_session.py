@@ -27,7 +27,12 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "fork-session" / "scripts"))
-from claude_fork import CLAUDE_DIR, fork_session, project_key, read_records, sidecars, source_path  # noqa: E402
+from claude_fork import CLAUDE_DIR, fork_session, sidecars, source_path  # noqa: E402
+# What a session is on disk, shared with fork-session.
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+import claude_session  # noqa: E402
+from claude_session import (WORKTREE_KEYS, dump, map_path, merge_memory, project_key, project_memory,  # noqa: E402,F401
+                            read_records, remap, remap_paths, subagent_worktrees)
 
 LEDGER = Path.home() / ".devdroid" / "move-session"
 REMOTE_LEDGER = ".devdroid/move-session"  # relative to the remote home
@@ -125,16 +130,6 @@ def running(session_id, host=None):
 
 # ---------- transcript ----------
 
-def remap(records, src, dst):
-    """Rewrite each record's cwd from the src prefix to dst. Message text stays as written."""
-    out = copy.deepcopy(records)
-    for record in out:
-        cwd = record.get("cwd")
-        if cwd and (cwd == src or cwd.startswith(src + "/")):
-            record["cwd"] = dst + cwd[len(src):]
-    return out
-
-
 def extension(base, longer):
     """Records `longer` adds after `base`; refuses unless base is an exact prefix."""
     for i, record in enumerate(base):
@@ -182,10 +177,6 @@ def shared_prefix(local, remote):
     while k < min(len(local), len(remote)) and local[k] == remote[k]:
         k += 1
     return k
-
-
-def dump(records):
-    return "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in records)
 
 
 def first_cwd(records):
@@ -869,20 +860,6 @@ def sidecar_at(home, kind, session_id, default):
     return Path(home) / ".claude" / kind / (session_id[:8] if kind == "jobs" else session_id)
 
 
-def remap_paths(value, mapping):
-    """Every string in a JSON value with a path prefix in mapping rewritten; longest prefix first."""
-    if isinstance(value, str):
-        for src, dst in sorted(mapping, key=lambda pair: -len(pair[0])):
-            if value == src or value.startswith(src + "/"):
-                return dst + value[len(src):]
-        return value
-    if isinstance(value, dict):
-        return {k: remap_paths(v, mapping) for k, v in value.items()}
-    if isinstance(value, list):
-        return [remap_paths(v, mapping) for v in value]
-    return value
-
-
 def job_mapping(record, outbound=True):
     """Path prefixes a background session's job state carries, from one home to the other."""
     pairs = [(record["local_transcript"], record["remote_transcript"]),
@@ -1302,28 +1279,6 @@ def fetch_folder(host, remote_root, local_root, trip, backup_dir):
 # longer exists"), and copying a worktree breaks it (.git/worktrees names this machine's paths), so it
 # travels through git: its commit pushed, `git worktree add` there, then the usual git_sync.
 
-WORKTREE_KEYS = ("worktreePath", "inheritedWorktreePath")
-
-
-def subagent_worktrees(subagents_dir):
-    """[(meta path, agent id, worktree path)] for this session's subagents that ran in a worktree."""
-    found = []
-    for meta in sorted(Path(subagents_dir).glob("agent-*.meta.json")):
-        try:
-            data = json.loads(meta.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if data.get("worktreePath"):
-            found.append((meta, meta.name[len("agent-"):-len(".meta.json")], data["worktreePath"]))
-    return found
-
-
-def map_path(path, pairs):
-    """path rewritten by the longest matching (from, to) folder prefix, or None when none matches."""
-    for src, dst in sorted(pairs, key=lambda pair: -len(pair[0])):
-        if path == src or path.startswith(src + "/"):
-            return dst + path[len(src):]
-    return None
 
 
 def ensure_worktree(host, repo, worktree, branch, commit):
@@ -1414,14 +1369,82 @@ def remap_metas(subagents_dir, mapping, host=None):
         out = ssh(host, "python3 -c {} {}".format(shlex.quote(REMAP_METAS_PY), shlex.quote(str(subagents_dir))),
                   input=json.dumps(mapping), check=False)
         return int(out.strip() or 0) if out.strip().isdigit() else 0
-    changed = 0
-    for meta in Path(subagents_dir).glob("agent-*.meta.json"):
-        data = json.loads(meta.read_text(encoding="utf-8"))
-        fixed = dict(data, **{k: map_path(data[k], mapping) or data[k] for k in WORKTREE_KEYS if data.get(k)})
-        if fixed != data:
-            meta.write_text(json.dumps(fixed), encoding="utf-8")
-            changed += 1
-    return changed
+    return claude_session.remap_metas(subagents_dir, mapping)
+
+
+def relocate(source, new_cwd, stop=False, start=None, subagents="wait", from_dir=None):
+    """The same session, same id, moved to another folder on this machine: its transcript goes to the new
+    folder's project (cwd paths rewritten), with its own folder (subagent transcripts), job folder paths
+    and subagent worktree paths that moved with it, and the old project's memory merged into the new one.
+    The old transcript is kept in the ledger, never deleted. A background session is restarted there."""
+    path = source_path(source)
+    sid = path.stem
+    record = load_record(sid)
+    if record and record.get("state") not in (None, "home"):
+        raise Refused("session is {} on {}; bring it back before relocating it".format(record["state"], record["host"]))
+    records = read_records(path)
+    old = from_dir or first_cwd(records)
+    new = str(Path(new_cwd).expanduser().resolve())
+    if not os.path.isdir(new):
+        raise Refused("{} does not exist; make it (or move the repo there) first; nothing moved".format(new))
+    target_dir = CLAUDE_DIR / "projects" / project_key(new)
+    if target_dir == path.parent:
+        raise Refused("{} is already the session's folder".format(new))
+    target = target_dir / (sid + ".jsonl")
+    if target.exists():
+        raise Refused("{} already has a transcript for this session; nothing moved".format(target_dir))
+    state = running(sid)
+    was_background = bool(state) and state.get("kind") == "bg"
+    result = {"id": sid, "from": old, "to": new}
+    if state:
+        if not was_background:
+            raise Refused("session {} is open here in a terminal; exit it (/exit) first".format(sid[:8]))
+        if not stop:
+            raise Refused("session {} is running in the background; pass --stop to stop it for the "
+                          "relocation (it is restarted in the new folder)".format(sid[:8]))
+        result.update(hold_for_subagents(sid, subagents, tell=notify))
+        stop_here(sid)
+    trip = LEDGER / sid / ("relocate-" + stamp())
+    trip.mkdir(parents=True)
+    # The new transcript first, checked, before anything of the old one moves.
+    moved = remap(records, old, new)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with target.open("x", encoding="utf-8") as stream:
+        stream.write(dump(moved))
+    target.chmod(path.stat().st_mode & 0o777)
+    if len(read_records(target)) != len(records):
+        raise Refused("the new transcript did not read back whole; the old one is untouched at {}".format(path))
+    own = path.parent / sid
+    if own.is_dir():
+        shutil.move(str(own), str(target_dir / sid))
+        result["own_folder"] = "moved"
+    # Subagent worktrees that moved with the folder (a repo consolidated there): point their metas at it.
+    mapping = []
+    for _, agent, wt in subagent_worktrees(target_dir / sid / "subagents"):
+        there = map_path(wt, [(old, new)])
+        if there and not os.path.isdir(wt) and os.path.isdir(there):
+            mapping.append((wt, there))
+    if mapping:
+        result["subagent_worktrees_repointed"] = claude_session.remap_metas(target_dir / sid / "subagents", mapping)
+    result["memory_files"] = len(merge_memory(project_memory(path), project_memory(target), trip / "memory-replaced"))
+    job_state = CLAUDE_DIR / "jobs" / sid[:8] / "state.json"
+    if job_state.is_file():
+        shutil.copy2(str(job_state), str(trip / "job-state-before.json"))
+        fixed = remap_paths(json.loads(job_state.read_text(encoding="utf-8")), [(str(path), str(target)), (old, new)])
+        job_state.write_text(json.dumps(fixed, indent=2), encoding="utf-8")
+    # The old transcript, whole, goes to the ledger: one transcript per id keeps --resume unambiguous.
+    shutil.move(str(path), str(trip / ("original-" + path.name)))
+    result["old_transcript_kept_at"] = str(trip / ("original-" + path.name))
+    if record:
+        record.update(local_transcript=str(target), local_cwd=new)
+        save_record(record)
+    if (was_background if start is None else start):
+        start_here(dict(record or {}, id=sid, local_cwd=new, local_transcript=str(target),
+                        claude_args=permission_args(moved), model=session_model(moved),
+                        name=session_name(sid, moved)))
+        result["started"] = "claude attach {}".format(sid[:8])
+    result["resume"] = "cd {} && claude --resume {}".format(shlex.quote(new), sid)
+    return result
 
 
 def worktrees(source, bring=False):
@@ -2633,6 +2656,15 @@ def main():
                         "(how a moved session asks to go home)")
     p = sub.add_parser("routes", help="Point its /text chats at where it runs, and repair the note it left")
     p.add_argument("session")
+    p = sub.add_parser("relocate", help="Move the session to another folder on this machine, keeping its id")
+    p.add_argument("session")
+    p.add_argument("--cwd", required=True, metavar="DIR", help="The folder it works in from now on (must exist)")
+    p.add_argument("--from", dest="from_dir", metavar="DIR",
+                   help="The folder prefix that moved (default: the session's launch folder)")
+    p.add_argument("--stop", action="store_true", help="Stop it here first if it runs in the background")
+    p.add_argument("--no-start", action="store_true", help="Leave it closed afterwards")
+    p.add_argument("--subagents", choices=SUBAGENT_MODES, default="wait",
+                   help="Subagents still working: wait for them, pause them, or stop them")
     p = sub.add_parser("worktrees", help="Where its worktree subagents can be resumed; --bring repairs a past move")
     p.add_argument("session")
     p.add_argument("--bring", action="store_true",
@@ -2663,6 +2695,8 @@ def main():
         result = routes(sid)
     elif args.verb == "check":
         result = check(sid)
+    elif args.verb == "relocate":
+        result = relocate(sid, args.cwd, args.stop, False if args.no_start else None, args.subagents, args.from_dir)
     elif args.verb == "worktrees":
         result = worktrees(sid, args.bring)
     else:

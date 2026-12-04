@@ -68,6 +68,7 @@ $M start <id>                                 # reopen an away session in the ba
 $M check <id>                                 # prove it loads there (one model call)
 $M back <id> [--stop] [--branch there|here | --keep-both] [--subagents wait|pause|stop] [--no-window] [--after-exit S | --after-idle S] [--leaving [--accept-down NAME]...]  # bring it home
 $M routes <id>                                # point its WhatsApp chats at where it runs now
+$M relocate <id> --cwd DIR [--from DIR] [--stop] [--no-start] [--subagents wait|pause|stop]  # another folder, same machine
 $M worktrees <id> [--bring]                   # where its worktree subagents can resume; --bring repairs a past move
 $M status                                     # every moved session and where it is
 ```
@@ -182,6 +183,24 @@ with the user:
   which break where the user name differs.
 
 Put the decision for each session in one table for the user, then move them.
+
+## Another folder on this machine
+
+`relocate <id> --cwd DIR` moves the session, same id, to a folder on this machine, for example after
+its repo was moved or consolidated under one root. Make the folder (or move the repo there) first.
+- The transcript goes to the new folder's project with its cwd paths rewritten from the session's
+  launch folder (or `--from DIR`). Its own folder (subagent transcripts) goes with it, and the old
+  project's memory is merged into the new one; the old project keeps its own memory.
+- The job folder's paths are rewritten. Subagent worktrees that moved with the repo are pointed at
+  their new place.
+- The old transcript is kept whole in the ledger (`old_transcript_kept_at`), never deleted, so
+  `claude --resume <id>` finds exactly one.
+- A session open in a terminal is refused: `/exit` it first. A background one needs `--stop`, and is
+  restarted in the new folder with its model, name, permissions and scheduled jobs (`--no-start` leaves
+  it closed). `--subagents` works as for `out`.
+- WhatsApp routes, `/ask` and `claude attach` address it by id, so they keep working.
+- A session that is away is refused: bring it back first. Codex threads are not covered yet.
+- To make a second copy in another folder instead, use fork-session with `--target-cwd`.
 
 ## Out
 
