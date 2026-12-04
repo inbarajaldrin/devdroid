@@ -10,8 +10,6 @@ What can I do with devdroid? Walk me through its onboarding process: https://git
 
 ## 2. Response
 
-Accept `apple-docs`, `windows-docs`, both, or `docs` for both; `all` includes every plugin listed, both docs plugins, dev-tools and utils; the core is installed with everything.
-
 Show every section below, then wait for the user to pick.
 
 devdroid gives your agents new skills. Here's what's available.
@@ -85,7 +83,19 @@ If text was picked, ask:
 
 ## 4. Install everything at once
 
-Install the picked plugins in one pass, with devdroid first and the declared dependencies alongside; leave career’s Apple docs dependency for its later setup so onboarding installs only the docs plugins the user picked.
+"all" also installs dev-tools and utils, which aren't listed.
+
+Install in this order, keeping only the picked plugins and what they need; a plugin always comes after the plugins it needs:
+
+1. devdroid
+2. session-tools
+3. sign-in
+4. text
+5. apple-docs, windows-docs
+6. dev-tools, utils
+7. career
+
+text needs session-tools; career needs sign-in and session-tools. When a pick needs a plugin the user didn't pick, say so in one line, for example: "text needs session-tools, so I'll add it too." Leave career's Apple docs dependency for its later setup, so onboarding installs only the docs plugins the user picked.
 
 Register `inbarajaldrin/devdroid` with `claude plugin marketplace add` or `codex plugin marketplace add`; install each `<plugin>@devdroid` with `claude plugin install` or `codex plugin add`.
 
@@ -107,6 +117,8 @@ Then ask the user to reload, the one step only they can do:
 Plugin setups (WhatsApp, sign-in) run once, shared through ~/.devdroid.
 
 Read each installed skill’s setup instructions, carry forward the saved answers, and do the install and checks yourself; ask the user only for steps needing their hands.
+
+Run the setups that need the user's hands in this order: Codex hooks (in Codex), then sign-in's Google steps (if yes), then text.
 
 For sign-in, use `setup --sites none --google yes` for yes, `setup --sites none --google no` for no, or `setup --sites none --google ask` for later; follow its Google setup for browser steps only on yes.
 
