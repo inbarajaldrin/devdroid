@@ -1,5 +1,5 @@
 const { insist } = require('./errors.cjs');
-const { tagOK } = require('./agents.cjs');
+const { tagOK, tags } = require('./agents.cjs');
 const {validateSchedule} = require('./schedules.cjs');
 const MODES = ['answer', 'draft', 'listen', 'tell-me'];
 const bare = jid => String(jid || '').replace(/:\d+(?=@)/, '').toLowerCase();
@@ -131,7 +131,7 @@ function indexedRoute(item,config){
   const target={kind:/^[a-f0-9-]{36}$/i.test(id)?'live':'standing',agent:item.agent || (item.threadId?'codex':'claude'),host:item.host || config.legacyHost,id};
   return targetOK(target)?target:null;
 }
-// A swipe calls only its exact agent. Otherwise the chat trigger and each named target call independently.
+// A swipe calls only its exact agent. Tags select agents before automatic every-message triggers.
 function match(bundle, m, config, now = Date.now()) {
   validate(bundle);
   const rule = bundle.rules.find(r => r.chat === m.chat);
@@ -161,16 +161,18 @@ function match(bundle, m, config, now = Date.now()) {
   if (!target && rule) {
     namedTargets = Object.entries(rule.named || {}).filter(([name]) => new RegExp(`(?:^|\\s)@${name}(?=$|\\s|[,.:;!?])`, 'i').test(text));
     const t = rule.triggers || {};
+    // WhatsApp mentions of people are separate from agent tags, including unmatched agent tags.
+    const taggedOnly = (t.every || t.ownerEvery) && tags(text).some(name => !(m.mentions || []).some(j => bare(j).split('@')[0] === name));
     // A wake word counts anywhere in the message, as a whole word ("fix this @ai", "@ai: fix this").
     const word = k => new RegExp(`(?:^|\\s)${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s|[,.:;!?])`, 'i');
-    if (!target && (t.keywords || []).some(k => word(k).test(text))) trigger = 'keyword';
-    if (!target && !trigger && t.mention && (m.mentionsOwn || (m.mentions || []).some(j => (config.linkedJids || []).map(bare).includes(bare(j))))) trigger = 'mention';
+    if (!target && (t.keywords || []).some(k => (!taggedOnly || tags(k).length) && word(k).test(text))) trigger = 'keyword';
+    if (!target && !trigger && !taggedOnly && t.mention && (m.mentionsOwn || (m.mentions || []).some(j => (config.linkedJids || []).map(bare).includes(bare(j))))) trigger = 'mention';
     const ordinaryOwnDM=own && m.fromMe && !m.chat.endsWith('@g.us') && m.chat!==config.ownerChat;
-    if (!target && !trigger && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
+    if (!target && !trigger && !taggedOnly && !ordinaryOwnDM && (t.every || own && t.ownerEvery)) trigger = 'every';
     if (trigger && !target) target = rule.target;
     if (!target && namedTargets.length) { target = namedTargets[0][1]; trigger = '@' + namedTargets[0][0]; }
     // The user chose to let this chat's agent read their own messages here, as context it does not answer.
-    if (!target && own && t.ownerContext && !(ownerOnly(rule, m, config) && /^\/rename(?:\s|$)/i.test(text))) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
+    if (!target && own && !taggedOnly && t.ownerContext && !(ownerOnly(rule, m, config) && /^\/rename(?:\s|$)/i.test(text))) return { kind: 'deliver', target: rule.target, rule, host: rule.target.host, trigger: 'owner-context', own, mode: 'listen', style: rule.style || 'plain' };
   }
   // The user renames the session they addressed, as /rename does in its terminal. Nobody else may.
   const nameTrigger = namedTargets.length ? '@' + namedTargets[0][0] : null;

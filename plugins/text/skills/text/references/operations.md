@@ -103,12 +103,15 @@ the notice stays durable and retries with its original message ID. It never fall
 back to the user's number. Both account engines must run on the same machine for
 this route. On-screen approval and one-number sending keep their existing paths.
 
-Tags call agents in addition to the chat's own trigger: `@ai @helper` calls the rule
-target and helper, once each. Swipe-replies, commands and /help keep precedence.
+In chats that wake an agent on every message, tags call only the tagged agents.
+The chat target receives the message only when tagged by name or a configured keyword
+such as `@ai`; untagged messages keep waking it. In keyword-only chats, `@ai @helper`
+calls the rule target and helper, once each. Swipe-replies, commands and /help keep precedence.
 Arbitrary roster names remain available only to the user; configured names follow the chat's allow
 list. Each delivery keeps the saved answer mode and permissions.
 Unmatched tags from the user produce a short note naming the tag, while matched agents still
-receive the message. Notes stay in the user's own chat or private group; shared chats
+receive the message. If no tag matches, nobody receives it; the chat target is not
+a fallback. Notes stay in the user's own chat or private group; shared chats
 send them to `noticeChat` (else `ownerChat`). Configured names and wake words are known tags.
 
 Approval windows check lock and two-minute idle on macOS. Linux with a display uses

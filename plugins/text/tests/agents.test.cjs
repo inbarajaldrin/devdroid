@@ -65,7 +65,7 @@ function callsFixture(t,patch={}){
 }
 test('the chat trigger and every running tag call each agent once',async t=>{
   for(const [label,triggers,text,ids] of [
-    ['ownerEvery',{ownerEvery:true},'@helper status',[chatTarget.id,helperTarget.id]],
+    ['ownerEvery',{ownerEvery:true},'@helper status',[helperTarget.id]],
     ['keyword and tag',{keywords:['@ai']},'@ai @helper status',[chatTarget.id,helperTarget.id]],
     ['tag alone',{keywords:['@ai']},'@helper status',[helperTarget.id]],
     ['target also tagged',{ownerEvery:true},'@chat-agent @chat-agent status',[chatTarget.id]],
@@ -81,6 +81,41 @@ test('the chat trigger and every running tag call each agent once',async t=>{
     for(const d of Object.values(f.e.state.deliveries))assert.equal(d.mode,'answer');
   });
 });
+for(const trigger of ['ownerEvery','every']){
+  test(trigger+' routes tags exclusively and includes the chat target only when tagged',async t=>{
+    for(const sender of trigger==='every'?['owner@lid','friend@lid']:['owner@lid'])await t.test(sender,async t=>{
+      const f=callsFixture(t,{triggers:{[trigger]:true,keywords:['@ai','status'],mention:true},named:{alias:helperTarget,default:chatTarget}});
+      let n=0;
+      for(const [text,ids] of [
+        ['@alias status',[helperTarget.id]],
+        ['@helper status',sender==='owner@lid'?[helperTarget.id]:[]],
+        ['@chat-agent @helper status',sender==='owner@lid'?[chatTarget.id,helperTarget.id]:[]],
+        ['@default @alias status',[chatTarget.id,helperTarget.id]],
+        ['@ai @alias status',[chatTarget.id,helperTarget.id]],
+        ['@missing @alias status',[helperTarget.id]],
+      ]){
+        f.asks.length=0;
+        await f.e.receive({id:'tags-'+(++n),chat:'team@g.us',senders:[sender],text,mentionsOwn:true});
+        assert.deepEqual(f.asks.map(a=>a.target.id).sort(),ids.slice().sort(),text);
+        if(sender==='friend@lid')assert.deepEqual(f.sends,[]);
+      }
+    });
+  });
+  test(trigger+' sends unmatched tags to nobody and names them in a notice',async t=>{
+    const f=callsFixture(t,{private:true,triggers:{[trigger]:true,ownerContext:true}});
+    await f.msg('team@g.us','@missing status');
+    assert.deepEqual(f.asks,[]);assert.deepEqual(Object.values(f.e.state.deliveries),[]);
+    const notes=f.sends.filter(s=>s.text.includes('Unknown agent tag: @missing'));
+    assert.equal(notes.length,1);assert.equal(notes[0].chat,'team@g.us');
+  });
+  test(trigger+' still wakes the chat target for untagged messages after a tagged request',async t=>{
+    const f=callsFixture(t,{triggers:{[trigger]:true}});
+    await f.msg('team@g.us','@helper status');
+    await f.msg('team@g.us','status');
+    await f.e.receive({id:'person-mention',chat:'team@g.us',senders:['owner@lid'],text:'@12345678901 status',mentions:['12345678901@s.whatsapp.net']});
+    assert.deepEqual(f.asks.map(a=>a.target.id),[helperTarget.id,chatTarget.id,chatTarget.id]);
+  });
+}
 test('configured named targets add to the trigger and tags, preserving allowed-sender access',async t=>{
   for(const sender of ['owner@lid','friend@lid']){
     const f=callsFixture(t,{named:{helper:helperTarget,alias:helperTarget}});
