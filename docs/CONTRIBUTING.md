@@ -119,6 +119,10 @@ It refuses stale vendored files/checksums, a dirty remote-deploy source, changed
 marketplace checkouts, ignored-file conflicts, and an unverified ask provider or
 service environment. Marketplace users use `/devdroid:update`.
 
+## Setup conversations
+
+A skill that needs the user's choices asks them as a short interview: one question at a time, each with a recommendation, resolving one decision before the next, and never asking what the machine or saved choices already answer. This follows Matt Pocock's [`grill-me`](https://github.com/mattpocock/skills/tree/main/skills/productivity/grill-me) skill.
+
 ## Tests
 
 Tests are one way to prove a change works, not the default. Prefer no new test over a bad one.
