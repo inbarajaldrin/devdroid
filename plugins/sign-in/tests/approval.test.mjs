@@ -85,6 +85,25 @@ test('ask, grant, Done and watch-only macOS alerts keep their button semantics a
  assert.equal(await doneOnScreen('t','m',{...screen('darwin',[{timeout:true}]),watching:true}),'no-answer');
  const signal=AbortSignal.abort();assert.equal(await doneOnScreen('t','m',{...screen('darwin',[{error:Error('aborted')}]),signal,watching:true}),'finished');
 });
+test('native placement defaults to center for other callers and Done can float at the side without taking focus',{skip:process.platform!=='darwin'},async()=>{
+ const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
+ const regular=screen('darwin',[{}]);await promptOnScreen('Review','Question',regular);
+ assert.equal(JSON.parse(windows(regular)[0].args.at(-1)).placement,'center');
+ const done=screen('darwin',[{}]);await doneOnScreen('Sign in','Sign in in Chrome, then click Done here',{...done,placement:'side',bounds:{x:10,y:25,width:800,height:600}});
+ const spec=JSON.parse(windows(done)[0].args.at(-1));assert.equal(spec.placement,'side');assert.equal(spec.seconds,1200);
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf('  -- Present the window only after construction.'));
+ for(const placement of [undefined,'center','side']){
+  const source=prefix+`  set {{wx, wy}, {ww, wh}} to alert's |window|()'s frame()
+  set {{sx, sy}, {sw, sh}} to alert's |window|()'s screen()'s visibleFrame()
+  return {isSide, alert's |window|()'s isVisible(), alert's |window|()'s isKeyWindow(), wx, wy, ww, wh, sx, sy, sw, sh} as list
+end run`;
+  const result=execFileSync('/usr/bin/osascript',['-e',source,'Sign in','Message',JSON.stringify({...spec,placement,bounds:undefined})],{encoding:'utf8',timeout:10000}).trim().split(', ').map(v=>v==='true'?true:v==='false'?false:Number(v));
+  assert.equal(result[0],placement==='side');assert.equal(result[1],false);assert.equal(result[2],false);
+  if(placement==='side'){const [,,,x,y,w,h,sx,sy,sw,sh]=result;assert.equal(x,sx+sw-w-16);assert.equal(y,sy+sh-h-16);}
+ }
+ const sidePath=MAC_ALERT.slice(MAC_ALERT.indexOf('on runSide('),MAC_ALERT.indexOf('end runSide'));
+ assert.doesNotMatch(sidePath,/activateIgnoringOtherApps|makeKey|runModal/);
+});
 test('every macOS form compiles as AppleScript without showing a window',{skip:process.platform!=='darwin'},async t=>{
  const {execFileSync}=await import('node:child_process'),fs=await import('node:fs'),path=await import('node:path'),{temp}=await import('./support.mjs'),dir=temp(t),scripts=[];
  for(const form of ['ask','grant','done','watch','fieldless','entry','fields','chooser']){
@@ -103,7 +122,7 @@ test('native failures and malformed replies refuse instead of becoming Cancel',a
 
 test('the native accessory constructs with links and fields without displaying a window',{skip:process.platform!=='darwin'},async()=>{
  const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
- const end=MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:");assert.ok(end>0);
+ const end=MAC_ALERT.indexOf("  -- Present the window only after construction.");assert.ok(end>0);
  const source=MAC_ALERT.slice(0,end)+"  return alert's |window|()'s isVisible() as boolean\nend run";
  assert.doesNotMatch(source,/activateIgnoringOtherApps|runModal\(\)/);
  const spec={fields:[{label:'Application type',value:'Desktop app'},{label:'Name',value:'my app'}],buttons:[{id:'allowed',label:'Create'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
@@ -112,7 +131,7 @@ test('the native accessory constructs with links and fields without displaying a
 
 test('native reply encoding preserves values and distinguishes every outcome without displaying a window',{skip:process.platform!=='darwin'},async()=>{
  const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
- const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:"));
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  -- Present the window only after construction."));
  const spec={fields:[{label:'Name',value:'quoted "value" | text'}],buttons:[{id:'allowed',label:'Allow'},{id:'proposed',label:'Use proposed'},{id:'cancel',label:'Cancel'}],seconds:600,deliberate:true};
  for(const [answer,age,expired,status,choice]of [[1000,2,false,'accepted','allowed'],[1001,2,false,'accepted','proposed'],[1002,2,false,'cancel'],[1000,0,false,'too-fast'],[-1001,2,true,'timeout']]){
   const source=prefix+`  return my replyFor(${answer}, buttons, fields, (current application's NSDate's timeIntervalSinceReferenceDate()) - ${age}, spec, ${expired})\nend run`;
@@ -129,7 +148,7 @@ test('native content keeps the question separate and replaces URL pairs with fri
 test('the native alert uses native question text, friendly and email links, small body type and a default blue action without showing a window',{skip:process.platform!=='darwin'},async()=>{
  const {MAC_ALERT}=await import('../lib/mac-alert.mjs'),{execFileSync}=await import('node:child_process');
  const message='Create a Desktop client?\n\nAccount: owner@example.invalid\n\nRead the policy\nhttps://example.invalid/policy',content=alertContent(message);
- const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  theApp's activateIgnoringOtherApps:"));
+ const prefix=MAC_ALERT.slice(0,MAC_ALERT.indexOf("  -- Present the window only after construction."));
  const source=prefix+`  set checks to current application's NSMutableDictionary's dictionary()
   checks's setObject:(alert's informativeText()) forKey:"question"
   checks's setObject:(attributed's |string|()) forKey:"body"

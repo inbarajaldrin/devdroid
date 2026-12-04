@@ -44,11 +44,11 @@ async function keyboardIdle({platform,execute,clock}) {
 }
 
 // Native replies carry only the person's button and optional text, never an executable answer.
-async function promptWindow(title,message,{value,fields,label='Answer',accept,alternative,decline='Cancel',platform,execute,signal,seconds=WAIT_SECONDS,deliberate=true}){
+async function promptWindow(title,message,{value,fields,label='Answer',accept,alternative,decline='Cancel',platform,execute,signal,seconds=WAIT_SECONDS,deliberate=true,placement,bounds}){
   try{
     if(platform==='darwin'){
       const nativeFields=fields||(value===undefined?[]:[{label,value:String(value)}]);
-      const result=await macAlert(title,message,{fields:nativeFields,buttons:[...(deliberate?[{id:'allowed',label:accept}]:[]),...(alternative?[{id:'proposed',label:'Use proposed'}]:[]),{id:'cancel',label:decline}],seconds,deliberate,execute,signal});
+      const result=await macAlert(title,message,{fields:nativeFields,buttons:[...(deliberate?[{id:'allowed',label:accept}]:[]),...(alternative?[{id:'proposed',label:'Use proposed'}]:[]),{id:'cancel',label:decline}],seconds,deliberate,placement,bounds,execute,signal});
       if(result.status==='too-fast')return {allowed:true,tooFast:true};
       if(result.status==='timeout')return {allowed:false,timeout:true};
       if(result.status!=='accepted')return {allowed:false};
@@ -93,11 +93,11 @@ export async function promptOnScreen(title,message,{value,fields,label,accept='A
 
 // A step the person takes themselves (signing in): one window that waits for Done, or Cancel, for up to 20 minutes.
 const DONE_SECONDS = 1200;
-export async function doneOnScreen(title, message, { platform = process.platform, env = process.env, execute = run, signal, watching = false } = {}) {
+export async function doneOnScreen(title, message, { platform = process.platform, env = process.env, execute = run, signal, watching = false, placement = 'center', bounds } = {}) {
   canAskOnScreen({ platform, env });
   if (platform === 'darwin') {
     try {
-      const result=await deliberateWindow(title,message,{accept:watching?'Cancel':'Done',platform,execute,signal,seconds:DONE_SECONDS,deliberate:!watching,clock:systemClock,...(watching?{decline:'Cancel'}:{})});
+      const result=await deliberateWindow(title,message,{accept:watching?'Cancel':'Done',platform,execute,signal,seconds:DONE_SECONDS,deliberate:!watching,placement,bounds,clock:systemClock,...(watching?{decline:'Cancel'}:{})});
       return watching?(result.timeout?'no-answer':'cancel'):result.allowed?'done':result.timeout?'no-answer':'cancel';
     }catch(e){if(signal?.aborted)return 'finished';throw e;}
   }

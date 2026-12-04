@@ -3,7 +3,30 @@
 // and clicks Done, and Chrome closes cleanly so the sign-in is saved. The login's own browser then starts as usual
 // and the sign-in is checked and recorded exactly as after any hand-off.
 import { launchChrome, requireMacDesktop } from '../browser/launch.mjs';
-import { insist, local, Refusal } from './core.mjs';
+import { insist, local, Refusal, run } from './core.mjs';
+
+// Read only window metadata: no Chrome scripting, control port or Accessibility permission.
+const MAC_WINDOW = `ObjC.import('CoreGraphics');
+function run(argv) {
+  const windows = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(17, 0)) || [];
+  const w = windows.find(w => w.kCGWindowOwnerPID === Number(argv[0]) && w.kCGWindowLayer === 0 && w.kCGWindowAlpha > 0 && w.kCGWindowBounds.Width > 100 && w.kCGWindowBounds.Height > 100);
+  return JSON.stringify(w ? {x:w.kCGWindowBounds.X,y:w.kCGWindowBounds.Y,width:w.kCGWindowBounds.Width,height:w.kCGWindowBounds.Height} : null);
+}`;
+export async function waitForPlainWindow(pid, { platform = process.platform, execute = run, now = Date.now, sleep = ms => new Promise(r => setTimeout(r, ms)), signal } = {}) {
+  const end = now() + 15000;
+  while (now() < end && !signal?.aborted) {
+    try {
+      const { stdout } = await execute(platform === 'darwin' ? 'osascript' : 'wmctrl', platform === 'darwin' ? ['-l', 'JavaScript', '-e', MAC_WINDOW, String(pid)] : ['-lpG'], { timeout: Math.min(1000, end - now()), signal });
+      if (platform === 'darwin') { const bounds = JSON.parse(stdout); if (bounds) return bounds; }
+      else {
+        const row = stdout.split('\n').map(s => s.trim().split(/\s+/)).find(cols => Number(cols[2]) === pid);
+        if (row) return { x: Number(row[3]), y: Number(row[4]), width: Number(row[5]), height: Number(row[6]) };
+      }
+    } catch { /* Window metadata may be unavailable; the deadline still releases the prompt. */ }
+    if (now() < end && !signal?.aborted) await sleep(Math.min(250, end - now()));
+  }
+  return null;
+}
 
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function exited(pid, ms, sleep) { for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (!alive(pid)) return true; return !alive(pid); }
@@ -24,6 +47,7 @@ export async function openPlain(file, name, a, site, d = {}) {
     pid: async () => (await import('../browser/ext-bridge.mjs')).profilePid(a.bridge.profileDir),
     launch: async (bin, args) => (await launchChrome(bin, args, { pid: () => deps.pid() })).pid,
     raise: async pid => { if (process.platform === 'darwin') await (await import('../browser/desktop.mjs')).macRaise({ pid, title: '' }); },
+    window: pid => waitForPlainWindow(pid, { sleep }),
     ask: async (title, message, options) => (await import('./approval.mjs')).doneOnScreen(title, message, options),
     check: async () => (await import('../scripts/sign-in.mjs')).main(['--accounts', file, 'check', name, '--site', key]),
     enroll: async () => (await import('./sign-in.mjs')).enroll(file, name, key),
@@ -46,7 +70,7 @@ export async function openPlain(file, name, a, site, d = {}) {
   const guard = deps.guard || await import('./cookie-guard.mjs'), snap = guard.snapshot(a.bridge.profileDir);
   const pid = await deps.launch(await deps.binary(), plainArgs(a.bridge.profileDir, s.signInUrl));
   insist(pid, 'PLAIN_CHROME_FAILED', 'Google Chrome did not start');
-  await sleep(snap.count ? 2500 : 1500);
+  const bounds = await deps.window(pid);
   const why = guard.lost(a.bridge.profileDir, snap);
   if (why) {
     try { process.kill(pid, 'SIGTERM'); } catch {}
@@ -61,9 +85,9 @@ export async function openPlain(file, name, a, site, d = {}) {
   const stop = new AbortController();
   const message = watch
     ? `Sign in to ${host} in the Chrome window that just opened.\n\nNothing to click: this closes by itself once you are signed in (Chrome saves a new sign-in within about half a minute). Click Cancel only to stop.`
-    : `Sign in to ${host} in the Chrome window that just opened.\n\nClick Done only when you are back on ${host} and it shows you signed in (your picture or name). The window then closes by itself within about half a minute, once the sign-in is saved.`;
+    : `Sign in to ${host} in the Chrome window.\n\nThen click Done here when you are back on ${host} and it shows you signed in (your picture or name). Chrome closes within about half a minute, once the sign-in is saved.`;
   try {
-    const asked = deps.ask(`Sign in: ${host}`, message, { signal: stop.signal, watching: watch });
+    const asked = deps.ask(`Sign in: ${host}`, message, { signal: stop.signal, watching: watch, placement: 'side', bounds });
     // Once this login's sign-in cookies are known, their arrival in the profile is the signal; closing Chrome counts too.
     const noticed = !watch ? new Promise(() => {}) : (async () => {
       while (!stop.signal.aborted) {

@@ -1,12 +1,12 @@
 import './environment.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';
-import { openPlain, plainArgs } from '../lib/plain.mjs';
+import { openPlain, plainArgs, waitForPlainWindow } from '../lib/plain.mjs';
 import { machineId } from '../lib/core.mjs';
 import { main } from '../scripts/sign-in.mjs';
 import { config } from './support.mjs';
 const login=()=>({machine:{id:machineId(),exclusive:true,ssh:null},bridge:{profileDir:'/tmp/profile-x',port:19399},primary:'tube',sites:{tube:{signInUrl:'https://www.example.test/signin',identity:{kind:'generic',url:'https://www.example.test/',expected:{}}}}});
 const fakes=(answer,signedIn=true)=>{const calls=[];let running=true;return {calls,deps:{preflight:async()=>{},readCookies:()=>[],recordCookies:async()=>{},sleep:async()=>{},binary:async()=>'/fake/chrome',pid:async()=>running?42:null,stop:async()=>{calls.push('stop');running=false;},
-  launch:(bin,args)=>{calls.push(['launch',bin,args]);return 999999;},raise:async()=>{},ask:async()=>{calls.push('ask');return answer;},
+  launch:(bin,args)=>{calls.push(['launch',bin,args]);return 999999;},window:async()=>null,raise:async()=>{},ask:async()=>{calls.push('ask');return answer;},
   check:async()=>{calls.push('check');return {status:signedIn?'signed-in':'signed-out'};},enroll:async()=>{calls.push('enroll');return {expected:{marker:'Avery Example'}};}}};};
 
 test('plain Chrome gets the profile and the sign-in page, and none of the control flags',()=>{
@@ -14,6 +14,18 @@ test('plain Chrome gets the profile and the sign-in page, and none of the contro
   assert.deepEqual(args.filter(a=>/remote-debugging|extension-debugging|remote-allow-origins|no-startup-window/.test(a)),[]);
   assert.equal(args[0],'--user-data-dir=/p');assert.equal(args.at(-1),'https://x.test/');
   assert.ok(args.includes('--disable-extensions'));
+});
+test('Done uses side placement only after the launched Chrome window shows, with a bounded fallback',async()=>{
+  for (const visible of [true,false]) {
+    const f=fakes('cancel'),bounds={x:1200,y:24,width:1000,height:800};let time=0,probes=0,shown=false;
+    f.deps.window=pid=>waitForPlainWindow(pid,{platform:'darwin',now:()=>time,sleep:async ms=>{time+=ms;},execute:async(bin,args)=>{
+      assert.equal(bin,'osascript');assert.equal(args.at(-1),'999999');probes++;
+      shown=visible&&probes>=3;return {stdout:JSON.stringify(shown?bounds:null)};
+    }});
+    f.deps.ask=async(title,message,options)=>{assert.equal(shown,visible);assert.equal(options.placement,'side');assert.deepEqual(options.bounds,visible?bounds:null);assert.match(message,/Then click Done here when you are back/);return 'cancel';};
+    await openPlain('accounts.json','tube-login',login(),undefined,f.deps);
+    assert.equal(time,visible?500:15000);
+  }
 });
 test('the first sign-in hand-off opens plain Chrome by default without starting a controlled bridge',async t=>{
   const {file,a}=config(t),f=fakes('done');
