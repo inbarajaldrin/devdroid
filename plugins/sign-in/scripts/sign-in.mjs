@@ -55,16 +55,16 @@ export function parse(argv){
   const args=[...argv];let file,onHolder=false;
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
-    machine:[0,[]],migrate:[0,['registry','identities','sites-from']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],'review-needed':[0,[]],
+    machine:[0,[]],migrate:[0,['registry','identities','sites-from','login']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],'review-needed':[0,[]],
     check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
-    create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site','session','cookie-names']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
+    create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin','shared']],carry:[1,['to','source-browser','offline']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site','session','cookie-names']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
     'runtime-stop':[0,[]],'runtime-start':[0,[]],
   };
   const definition=definitions[cmd]||siteCLI.definition(cmd,args);insist(definition,'USAGE',HELP);const [count,allowed]=definition,values=[],options={};let rest=[];
   while(args.length){const item=args.shift();if(item==='--'){insist(['drive','run','ask'].includes(cmd)||siteCLI.takesRest(cmd),'USAGE','This command does not take trailing arguments');rest=args.splice(0);break;}
-    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','inspect-only','plain','controlled','remove','finish'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
+    if(item.startsWith('--')){const key=item.slice(2);insist(allowed.includes(key)&&!Object.hasOwn(options,key),'USAGE','Unknown or duplicate option');if(['approve','inspect-only','plain','controlled','remove','finish','shared','offline'].includes(key))options[key]=true;else{const v=args.shift();insist(v&&!v.startsWith('--'),'USAGE','Option needs a value');options[key]=v;}}
     else values.push(item);
   }
   insist(count===-1?values.length<=1:values.length===count,'USAGE',HELP);
@@ -86,7 +86,7 @@ async function dispatch(argv,dependencies={}){
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
   if(cmd==='machine')return {id:machineId(),note:'Stable platform identifier; hostnames are labels only'};
   if(cmd==='runtime-stop'||cmd==='runtime-start')return dependencies.runtimeControl?dependencies.runtimeControl(cmd,file):(await import('../lib/setup.mjs')).controlRuntime(cmd,file);
-  if(cmd==='migrate'){insist(o.registry,'USAGE','Supply --registry');return migrate(file,o.registry,{identitiesFile:o.identities,sitesFile:o['sites-from']});}
+  if(cmd==='migrate'){insist(o.registry,'USAGE','Supply --registry');return migrate(file,o.registry,{identitiesFile:o.identities,sitesFile:o['sites-from'],login:o.login});}
   if(cmd==='setup'||cmd==='doctor'){
     if(cmd==='setup')return siteCLI.setup(file,o,human);
     return (await import('../lib/setup.mjs')).doctor(file);
@@ -103,7 +103,7 @@ async function dispatch(argv,dependencies={}){
     return {ruling:name,record:await remember(file,name,value)};
   });
   if(cmd==='create'){insist(o.from,'USAGE','Supply --from');return create(file,name,read(path.resolve(o.from)));}
-  if(cmd==='add-site')return addSite(file,name,o.site,o.origin);
+  if(cmd==='add-site')return addSite(file,name,o.site,o.origin,{shared:o.shared});
   if(cmd==='split')return splitAccount(file,name,{keep:o.keep,names:o.names?read(path.resolve(o.names)):{}});
   // The receiving end of carry --to: the carried state arrives on stdin over ssh, never as an argument.
   if(cmd==='carry-in'){const carry=await import('../lib/carry.mjs');return carry.receive(file,name,await carry.readPayload());}
@@ -120,7 +120,10 @@ async function dispatch(argv,dependencies={}){
   if(cmd==='site-skill')return (await import('../lib/site-skills.mjs')).makeSiteSkill(file,name,a,o.site,{...dependencies.siteSkill,...(o.harness?{harness:o.harness}:{})});
   if(siteCLI.handles(cmd))return siteCLI.dispatch({cmd,file,name,route,options:o,rest,data,a},human);
   if(cmd==='cookies'){if(!local(a.machine))return (await import('../lib/core.mjs')).remote(a,['cookies',name,...(o.site?['--site',o.site]:[]),'--to',o.to]);return (await import('../lib/export-cookies.mjs')).exportCookies(file,name,a,o);}
-  if(cmd==='carry'){const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a);}
+  if(cmd==='carry'){
+    insist(!o.to||!o['source-browser']&&!o.offline,'USAGE','Use --source-browser and --offline only for a local carry');
+    const carry=await import('../lib/carry.mjs');return o.to?carry.carryTo(file,name,a,o.to):carry.carryHere(file,name,a,{sourceBrowser:o['source-browser'],offline:o.offline});
+  }
   if(cmd==='check'||cmd==='observe'){
     if(cmd==='check'&&!local(a.machine)){drivable(a);return (await import('../lib/core.mjs')).remote(a,['check',name,'--site',o.site||a.primary]);}
     try{return await check(file,name,a,o.site,{observe:cmd==='observe'});}

@@ -441,6 +441,10 @@ Single-site records keep their profiles and commands. If an existing account
 contains multiple sites, `list` and `accounts-upgrade` show the split choice.
 Nothing splits automatically:
 
+A person may keep several sites in one login, such as a shared `jobs` profile. Record another origin explicitly with `add-site jobs --site employer --origin https://employer.example.org --shared`. Without `--shared`, an existing login still refuses. The new site gets no assumed identity or grants; check or review each site's identity separately using `--site`. Its existing profile, primary site, grants and identity evidence stay intact. A split is optional; never suggest that it is required for a shared login the person chose.
+
+To import one existing ext-bridge login while preserving other sign-in accounts, use `migrate --registry /absolute/registry.json --sites-from /absolute/sites.json --login jobs`. Use the explicit sites mapping shape above, listing every employer and SSO origin whose page storage should carry. The import records the original absolute profile path and alias lineage, preserves other accounts and rulings, and refuses name/profile/port conflicts before saving. It copies no profile and changes no browser configuration. Imported identities require fresh evidence. An imported nonempty profile cannot start Google Chrome until an explicit carry has settled its browser state.
+
 ```sh
 node <plugin>/scripts/sign-in.mjs split old-login --keep example
 ```
@@ -480,6 +484,14 @@ serves itself for each origin, so no site is contacted.
 node <plugin>/scripts/sign-in.mjs carry LOGIN
 node <plugin>/scripts/sign-in.mjs carry LOGIN --to SSH_ALIAS
 ```
+
+For an ext-bridge profile whose Chrome for Testing is installed elsewhere, first finish its active work and settle ownership with its live caller, then explicitly choose:
+
+```sh
+node <plugin>/scripts/sign-in.mjs carry jobs --source-browser /absolute/path/to/Chrome-for-Testing --offline
+```
+
+`--source-browser` names the installed executable that can read that profile's encrypted state. It is trusted executable configuration, like `OPENCLI_BIN`. `--offline` skips the signed-in check after carrying, so neither the transfer nor its verification contacts a website. The result records `check: {passed: false, unverified: true}`. Authorize a later `check jobs --site SITE` for each employer separately. Neither an update nor a workspace selection authorizes a carry. An imported live profile stays blocked until explicit carry; do not start it to inspect it first. The user must decide when its existing caller may stop using Chrome for Testing. The usual automatic first-open carry applies to sign-in's own profiles.
 
 Without `--to`, the one-time Chrome for Testing carry runs, or runs again after it
 failed. It happens on its own the first time Google Chrome starts a profile Chrome

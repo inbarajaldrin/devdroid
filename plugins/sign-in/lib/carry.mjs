@@ -278,6 +278,8 @@ export async function carryFromTesting(name, a, decision, dependencies = {}) {
 // Called before Google Chrome first starts a login's profile. Never stops the launch.
 export async function firstOpen(name, a, dependencies = {}) {
   const d = { legacy: legacyBrowsers(), ...dependencies }, profileDir = a.bridge.profileDir;
+  insist(!a.bridge.migrated||readMarker(profileDir)||!fs.existsSync(path.join(profileDir,'Default')),
+    'CARRY_REQUIRED','This imported profile needs an explicit carry before Google Chrome opens it; finish its existing browser work and choose carry LOGIN --source-browser CFT_EXECUTABLE --offline');
   try {
     const decision = firstOpenDecision(profileDir, d);
     if (decision.action === 'none') return null;
@@ -303,6 +305,12 @@ async function verifyLogin(file, name, d) {
 export async function carryHere(file, name, a, dependencies = {}) {
   const d = { legacy: legacyBrowsers(), ...dependencies };
   insist(local(a.machine), 'WRONG_MACHINE', 'Carry a login on the machine that holds it');
+  if(d.sourceBrowser){
+    insist(path.isAbsolute(d.sourceBrowser)&&(d.canRun||executable)(d.sourceBrowser),'CARRY_SOURCE_BROWSER','Supply the absolute installed Chrome for Testing executable');
+    const version=lastVersion(a.bridge.profileDir);
+    insist(/^\d+(\.\d+){3}$/.test(version||''),'CARRY_SOURCE_BROWSER','The source profile must record its browser version');
+    d.legacy=[{version,binary:d.sourceBrowser}];
+  }
   await stopped(file, name, a, d);
   const result = await locked(path.join(HOME, 'locks', a.bridge.name), async () => {
     const decision = firstOpenDecision(a.bridge.profileDir, d), pending = decision.marker?.pending;
@@ -312,7 +320,7 @@ export async function carryHere(file, name, a, dependencies = {}) {
     if (decision.action === 'mark') mark(a.bridge.profileDir, {});
     return { status: decision.marker?.carried ? 'already-carried' : 'nothing-to-carry' };
   });
-  return { login: name, ...result, ...(result.status === 'carried' ? { check: await verifyLogin(file, name, d) } : {}) };
+  return { login: name, ...result, ...(result.status === 'carried' ? { check: d.offline?{passed:false,unverified:true}:await verifyLogin(file, name, d) } : {}) };
 }
 export function validHost(host) { return typeof host === 'string' && /^[a-zA-Z0-9_@.:-]+$/.test(host) && !host.startsWith('-'); }
 // The machine sign-in already reaches for remote logins under this ssh alias, with its installed CLI.

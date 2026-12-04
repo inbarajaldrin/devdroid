@@ -120,3 +120,23 @@ def test_opencli_version_has_only_the_sign_in_pin():
     assert "opencli" not in json.loads((CODE / "dependencies.json").read_text())["runtime"]
     runtime_script = (CODE / "scripts/browser-runtime.mjs").read_text()
     assert "pins.opencli.version" in runtime_script
+
+
+@pytest.mark.parametrize("site", ["employer-one", "employer-two"])
+def test_shared_jobs_login_uses_each_sites_own_proof(tmp_path, monkeypatch, site):
+    from integrations import OpenCLIBrowser
+    entry = tmp_path / "sign-in.mjs"
+    entry.write_text("// fixture")
+    monkeypatch.setenv("SIGN_IN_SCRIPT", str(entry))
+    settings = {"account": "jobs", "live_browser_writes": "Enabled"}
+    calls = []
+    def runner(argv):
+        calls.append(argv)
+        if argv[1].endswith("browser-runtime.mjs"):
+            return json.dumps({"ok": True, "data": {"binary": "/fixture/opencli", "version": "2.0.3"}})
+        return json.dumps({"ok": True, "data": {"account": "jobs", "site": site, "status": "signed-in", "contextId": "shared-context"}})
+    browser = OpenCLIBrowser(settings, root=tmp_path, runner=runner)
+    assert browser._proof("jobs", site) == "shared-context"
+    assert calls[-1][2:] == ["check", "jobs", "--site", site]
+    with pytest.raises(Refused, match="signed-in proof"):
+        browser._proof("jobs", "uncovered-site")
