@@ -307,12 +307,19 @@ def verify_ask(checkout, commit, reconcile=False):
     if 'skills/ask/scripts/ask.py' not in expected:
         raise ValueError('deployed commit has no session-tools ask provider')
     providers = []
+    locations = []
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get('installPath'), str):
             continue
         location = Path(entry['installPath'])
         if not location.is_absolute() or entry.get('gitCommitSha', commit) != commit:
             continue
+        locations.append(location)
+    # A directory marketplace loads its plugins in place, so the running /ask is the checkout's own copy.
+    known = json.loads((registry.parent / 'known_marketplaces.json').read_text()) if (registry.parent / 'known_marketplaces.json').exists() else {}
+    if entries and known.get('devdroid', {}).get('source', {}).get('source') == 'directory':
+        locations.append(checkout / 'plugins' / 'session-tools')
+    for location in locations:
         try:
             matches = True
             for name, (mode, oid) in expected.items():
