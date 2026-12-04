@@ -1180,7 +1180,7 @@ class Engine {
     const list=await agents.roster(this.agentHosts(),this.config.host,this.agentExecute,this.ask?.script,{agentAsleepHours:this.config.agentAsleepHours,now:this.now(),recent});
     this.agentCache={at:this.now(),list};return list;
   }
-  // The chat trigger calls its target and tags also call their agents, once per agent. Configured names
+  // Tags add their agents once each to the routes selected by the chat rule. Configured names
   // keep the rule's access checks; only the user may call arbitrary roster names. Swipes and commands win.
   async addressed(m, decision, trustedRelay) {
     // With two numbers in one chat, both engines see the message; only the main number's engine answers @name.

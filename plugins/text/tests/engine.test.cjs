@@ -251,11 +251,12 @@ test('project-group notifications follow the chosen stamped style; userChat cann
 });
 test('restart catch-up uses installation boundary and message keys for out-of-order input',async t=>{
   const f=fixture(t,{answerMode:'answer',triggers:{every:true}});const initial=f.engine.state.firstSeenAt;
-  await f.receive({id:'newer',timestamp:initial+10});await f.receive({id:'concurrent-older',timestamp:initial+5});assert.equal(f.asks.length,2);
+  const message=m=>f.message({text:'hello',...m});
+  await f.engine.receive(message({id:'newer',timestamp:initial+10}));await f.engine.receive(message({id:'concurrent-older',timestamp:initial+5}));assert.equal(f.asks.length,2);
   const restarted=new Engine(f.options);
-  await restarted.receive(f.message({id:'unhandled-backlog',timestamp:initial+5}));assert.equal(f.asks.length,3);
-  assert.equal((await restarted.receive(f.message({id:'newer',timestamp:initial+10}))).duplicate,true);
-  await restarted.receive(f.message({id:'after-downtime',timestamp:initial+20}));assert.equal(f.asks.length,4);
+  await restarted.receive(message({id:'unhandled-backlog',timestamp:initial+5}));assert.equal(f.asks.length,3);
+  assert.equal((await restarted.receive(message({id:'newer',timestamp:initial+10}))).duplicate,true);
+  await restarted.receive(message({id:'after-downtime',timestamp:initial+20}));assert.equal(f.asks.length,4);
 });
 module.exports={fixture,target};
 test('with a notice chat, the engine posts its notices there and accepts approvals there, never in the owner chat',async t=>{

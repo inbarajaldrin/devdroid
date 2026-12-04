@@ -60,6 +60,10 @@ through `/ask`. Older unnamed stopped agents stay off the roster. Resume failure
 are held with a reason through ordinary delivery handling. An unmatched @tag from the user gets
 a short notice in their own chat, or the notice chat for shared conversations; matched
 agents still receive the message. Saved wake words and configured names count as matches.
+In chats that wake an agent on every message, agent tags reach only the tagged agents.
+The chat's target receives the message only when tagged, including by a keyword such
+as @ai. Without an agent tag, messages keep waking the target. If no tag matches,
+nobody receives the message.
 Shortened display names have their full @name below the table for routing. A failed
 project group creation needs inspection and group-resolve when its receipt is unknown.
 If the group receipt is already saved, fix rule synchronization and confirm the same
