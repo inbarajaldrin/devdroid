@@ -1,4 +1,8 @@
 """Submission remains at most once across crashes and tab loss."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy, json, os, subprocess, sys, hashlib
 from pathlib import Path
 import pytest, yaml

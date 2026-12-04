@@ -1,4 +1,8 @@
 """Role-specific providers/models, installed model discovery, migration and both public entrances."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import subprocess
 import sys

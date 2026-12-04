@@ -1,11 +1,11 @@
 # Shared pytest setup for workspace/tools tests.
+if __package__:
+    from . import environment
+else:
+    import environment
 import importlib
 import os
-import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'test-support'))
-import isolated_home
 
 import pytest
 

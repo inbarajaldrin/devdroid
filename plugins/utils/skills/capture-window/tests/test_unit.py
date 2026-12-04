@@ -1,4 +1,7 @@
-import environment
+if __package__:
+    from . import environment
+else:
+    import environment
 import importlib.util
 from pathlib import Path
 import unittest

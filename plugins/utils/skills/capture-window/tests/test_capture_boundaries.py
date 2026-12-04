@@ -1,5 +1,8 @@
 """Capture policies and failure boundaries using fake tools and settings."""
-import environment
+if __package__:
+    from . import environment
+else:
+    import environment
 import contextlib
 import io
 import json

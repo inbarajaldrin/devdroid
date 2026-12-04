@@ -1,4 +1,8 @@
 """Saved-thread delivery through the CLI entrance, using a fake app-server only."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import io
 import tempfile

@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 from pathlib import Path

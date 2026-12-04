@@ -1,5 +1,9 @@
 # Tests for ask.py — the Questions inbox: store, answer validation, the comment-keeping profile.yml edit,
 # and each applies_to effect on a scratch copy (never the live data).
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 import os

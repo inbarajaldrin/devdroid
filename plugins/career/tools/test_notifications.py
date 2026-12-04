@@ -1,4 +1,8 @@
 """Selected WhatsApp destinations use /text permissions and keep failures visible."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 
 import pytest

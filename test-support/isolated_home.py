@@ -1,4 +1,4 @@
-"""Collection-time HOME isolation and an audit guard for real user state."""
+"""Import-time HOME isolation and an audit guard for real user state."""
 import atexit
 import json
 import os

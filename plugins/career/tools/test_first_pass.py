@@ -1,4 +1,8 @@
 """Resume-derived facts, scoped evidence and individual questions, on invented local applications."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 
 import pytest

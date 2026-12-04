@@ -1,4 +1,8 @@
 """Searchable application controls on an invented, isolated page; never a public form write."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import pytest
 import yaml
 

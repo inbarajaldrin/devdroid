@@ -1,4 +1,8 @@
 """The discovery contract runs only against fake providers and temporary homes."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import os
 from pathlib import Path

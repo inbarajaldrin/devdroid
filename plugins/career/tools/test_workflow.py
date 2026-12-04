@@ -1,4 +1,8 @@
 """The real workflow against fake browser, /sign-in, /text and capable agents."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import copy
 import http.client
 import json

@@ -1,4 +1,8 @@
 """The /ask distribution reopens sessions without any transfer skill installed."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import shutil
 import subprocess

@@ -1,4 +1,8 @@
 """Exercise the complete website in the isolated loopback browser fixture."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import json
 import time
 

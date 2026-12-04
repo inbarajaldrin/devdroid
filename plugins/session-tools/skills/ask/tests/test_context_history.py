@@ -1,4 +1,8 @@
 """Synthetic transcripts only: context inspection never delivers or opens a socket."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import io
 import json
 from contextlib import redirect_stdout

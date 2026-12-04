@@ -1,4 +1,8 @@
 """Transfer boundary tests use temporary Codex homes; never the user's sessions."""
+if __package__:
+    from . import environment
+else:
+    import environment
 import base64
 import fcntl
 import importlib.util
