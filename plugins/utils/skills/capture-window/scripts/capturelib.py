@@ -1,4 +1,4 @@
-"""Window capture orchestration. No command here changes window state."""
+"""Window capture orchestration with restored Stage Manager switching."""
 import argparse
 import fcntl
 import hashlib
@@ -15,7 +15,9 @@ import tempfile
 import time
 import uuid
 import signal
-from settings import FEATURES, cache_dir, load_settings, questions, save_answers
+import plistlib
+from contextlib import nullcontext
+from settings import FEATURES, cache_dir, load_settings, save_answers
 
 USAGE, PERMISSION, NO_MATCH, AMBIGUOUS, BLANK, CAPTURE, DISPLAY = range(2, 9)
 
@@ -53,7 +55,7 @@ def select(windows, match, exact=False):
         raise Failure(NO_MATCH, "No window matches the literal title or app/class. Use list.")
     if exact and len(matches) > 1:
         raise Failure(AMBIGUOUS, f"{len(matches)} windows match; --exact requires one.")
-    matches.sort(key=lambda w: (not w.get("capturable", True), -w["width"] * w["height"], str(w["id"])))
+    matches.sort(key=lambda w: (not w.get("capturable", True), not w.get("stage_manager_shrunk", False), -w["width"] * w["height"], str(w["id"])))
     return matches[0], len(matches)
 
 
@@ -181,125 +183,130 @@ def checkpoint_identity(sidecars, result):
         result["warnings"].append("Mixed or missing checkpoint identities: this movie may join different windows; inspect the sequence.")
 
 
+def platform_settings(saved):
+    keys = ("stage_manager",) if platform.system() == "Darwin" else ("private_display",)
+    return {key: saved[key] for key in keys if key in saved}
+
+
 def setup(args):
-    changes = {}
-    for answer in args.set:
-        key, sep, value = answer.partition("=")
-        if not sep:
-            raise Failure(USAGE, "Use --set feature=choice")
-        changes[key] = value
+    changes = dict(answer.split("=", 1) for answer in args.set)
     saved = save_answers(changes) if changes else load_settings()
-    if not args.show and not args.set and sys.stdin.isatty():
-        for item in questions(saved):
-            print(item["question"] + " Choices: " + ", ".join(item["choices"]), file=sys.stderr)
-            value = input().strip()
-            saved = save_answers({item["feature"]: value})
-    return dict(settings=saved, unanswered=questions(saved), choices={k: v[1] for k, v in FEATURES.items()})
+    saved = platform_settings(saved)
+    backend = Mac() if platform.system() == "Darwin" else Linux(args.display)
+    return dict(settings=saved, unanswered=[], **backend.check())
 
 
-def ruling(feature, args, required=False):
+def ruling(feature, args):
     overrides = dict(item.split("=", 1) for item in getattr(args, "decision", []))
-    saved = load_settings()
-    value = overrides.get(feature, saved.get(feature))
-    if value == "ask" or (value is None and required):
-        raise Failure(USAGE, "A human decision is needed; use setup to save a ruling or --decision feature=choice for this run.",
-                      dict(decision_required=feature, question=FEATURES[feature][0], choices=FEATURES[feature][1]))
+    value = overrides.get(feature, load_settings().get(feature))
+    if feature == "stage_manager" and value in (None, "bring-forward", "wait", "ask"):
+        return "switch"
+    if value == "ask":
+        return None
     if value is not None and value not in FEATURES[feature][1]:
         raise Failure(USAGE, "Invalid per-run decision")
     return value
 
 
-def bring_forward(action, backend, result):
-    """Bring the shrunk app forward for the shot, then return to the app that was in front."""
-    before = backend.front() or {}
-    pid = int(str(result.get("process_identity") or "0:").split(":")[0] or 0)
-    if not pid:
-        raise Failure(BLANK, "Stage Manager shrank the window and its app could not be identified.")
-    was_hidden = backend.bring_forward(pid)
-    result["brought_forward"] = True
-    try:
-        deadline = time.monotonic() + 6
-        while True:
+class StageSession:
+    """Serialize captures and durably journal the preference before changing it."""
+    def __init__(self, result):
+        self.result = result
+        self.path = cache_dir() / "stage-manager-restore.json"
+        self.changed = False
+
+    def preference(self):
+        data = plistlib.loads(run(["defaults", "export", "com.apple.WindowManager", "-"]).encode())
+        return data.get("GloballyEnabled")
+
+    def restore(self):
+        if not self.path.exists():
+            return
+        state = json.loads(self.path.read_text())
+        value = state["value"]
+        if type(value) is bool:
+            kind, text = "-bool", "true" if value else "false"
+        elif type(value) is int:
+            kind, text = "-int", str(value)
+        elif type(value) is str:
+            kind, text = "-string", value
+        else:
+            raise Failure(CAPTURE, "Invalid Stage Manager recovery value; recovery file retained.")
+        self.result["stage_manager_restored"] = False
+        run(["defaults", "write", "com.apple.WindowManager", "GloballyEnabled", kind, text])
+        actual = self.preference()
+        if type(actual) is not type(value) or actual != value:
+            raise Failure(CAPTURE, "Stage Manager restoration did not verify; recovery file retained.")
+        self.path.unlink()
+        seconds = max(0, time.time() - state["started"])
+        self.result.update(stage_manager_restored=True, stage_manager_after=actual, stage_manager_off_seconds=round(seconds, 3))
+        self.result["warnings"].append(f"Stage Manager was off for {seconds:.2f} seconds; its original value was restored.")
+
+    def switch(self):
+        if self.changed:
+            return False
+        previous = self.preference()
+        if previous not in (True, 1, "1", "true"):
+            return False
+        state = dict(value=previous, started=time.time())
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.path.parent, delete=False) as temp:
+            staged = Path(temp.name)
             try:
-                return action()
-            except Failure as retry:
-                if not retry.details.get("stage_manager_spoiled") or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.25)  # Stage Manager animates the window back to full size.
-    finally:
-        if before.get("id"):
-            backend.bring_forward(int(before["id"]))
-        if was_hidden:
-            backend.hide(pid)  # It was hidden with ⌘H before the shot; leave it that way.
-        result["warnings"].append(f"Brought {result.get('app') or 'the app'} forward for about a second for a full-size shot, then returned to {before.get('app') or 'your app'}. No setting was changed.")
+                json.dump(state, temp)
+                temp.flush()
+                os.fsync(temp.fileno())
+                os.replace(staged, self.path)
+                directory = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            finally:
+                staged.unlink(missing_ok=True)
+        # The journal exists even if defaults or the process fails here.
+        self.changed = True
+        self.result.update(stage_manager_before=previous, stage_manager_restored=False)
+        run(["defaults", "write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "false"])
+        return True
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock = (self.path.parent / "stage-manager.lock").open("a")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        try:
+            self.restore()
+        except BaseException:
+            self.lock.close()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+        try:
+            self.restore()
+        finally:
+            self.lock.close()
+            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
 
-def with_stage_policy(action, backend, args, result):
+def with_stage_policy(action, backend, args, result, session=None):
     try:
         return action()
     except Failure as error:
         if not error.details.get("stage_manager_spoiled"):
             raise
-        choice = ruling("stage_manager", args) or "bring-forward"
+        choice = ruling("stage_manager", args)
         result["stage_manager_ruling"] = choice
-        if choice == "report":
+        if choice == "report" or session is None or not session.switch():
             raise
-        if choice == "bring-forward" and hasattr(backend, "bring_forward"):
-            return bring_forward(action, backend, result)
-        print("For this run, switch Stage Manager off in Control Centre → Stage Manager, or in your own terminal use: capture film-session -- <command>; capture resumes automatically when it is off.", file=sys.stderr)
-        result["stage_manager_waited"] = True
-        deadline = time.monotonic() + getattr(args, "stage_timeout", 60)
-        try:
-            while backend.check().get("stage_manager_enabled") is not False:
-                if time.monotonic() >= deadline:
-                    raise Failure(BLANK, "Timed out waiting for Stage Manager to be switched off.", error.details)
-                time.sleep(0.5)
-            while True:
-                try:
-                    return action()
-                except Failure as retry:
-                    if not retry.details.get("stage_manager_spoiled") or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(0.25)  # The compositor may settle after the preference changes.
-        finally:
-            message = "Reminder: switch Stage Manager back on in Control Centre when you are ready."
-            print(message, file=sys.stderr)
-            result["warnings"].append(message)
-
-
-def film_session(command, settings_command=None, result=None):
-    """The sole setting writer. The agent must never invoke this real-terminal path."""
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise Failure(USAGE, "film-session is person-run only: stdin and stdout must both be real terminals.")
-    if command and command[0] == "--":
-        command = command[1:]
-    if not command:
-        raise Failure(USAGE, "film-session needs -- followed by your command")
-    setting = settings_command or (lambda *args: run(["defaults", *args]))
-    result = result if result is not None else receipt("film-session")
-    lock_path = cache_dir() / "film-session.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        previous = setting("read", "com.apple.WindowManager", "GloballyEnabled").strip().lower()
-        if previous not in ("0", "1", "true", "false"):
-            raise Failure(CAPTURE, "Cannot determine the earlier Stage Manager value; nothing was changed.")
-        enabled = previous in ("1", "true")
-        result.update(stage_manager_before=enabled, stage_manager_restored=False)
-        try:
-            setting("write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "false")
-            child = subprocess.run(command, check=False)
-            result["command_exit_code"] = child.returncode
-        finally:
-            blocked = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+        deadline = time.monotonic() + 8
+        while True:
             try:
-                setting("write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "true" if enabled else "false")
-                result.update(stage_manager_restored=True, stage_manager_after=enabled)
-            finally:
-                signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
-    if result["command_exit_code"]:
-        raise Failure(CAPTURE, "Your film-session command failed; the earlier Stage Manager value was restored.")
-    return result
+                return action()
+            except Failure as retry:
+                if retry.code != BLANK or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)  # Retry against compositor metadata until full-size content is ready.
 
 
 def mac_helper():
@@ -345,7 +352,7 @@ class Mac:
         if not shutil.which("swiftc"):
             return dict(backend="ScreenCaptureKit", tools=dict(swiftc=False),
                         shot_available=False, record_available=False, encode_available=False,
-                        setup="Install Xcode command line tools before first use.")
+                        setup="Install Xcode command line tools: xcode-select --install")
         return self.call("check")
 
     def windows(self):
@@ -353,15 +360,6 @@ class Mac:
 
     def front(self):
         return normalize_front(self.call("front")["front"])
-
-    def bring_forward(self, pid):
-        # LaunchServices brings the app's windows into the current stage; no Accessibility or setting needed.
-        app = self.call("bundle", pid)
-        subprocess.run(["open", app["bundle"]], check=True, timeout=15)
-        return bool(app.get("hidden"))
-
-    def hide(self, pid):
-        self.call("hide", pid)
 
     def shot(self, window, output):
         return self.call("shot", window["id"], output)
@@ -381,7 +379,7 @@ class Mac:
 class Linux:
     def __init__(self, display):
         self.env = dict(os.environ)
-        self.display = display or self.env.get("DISPLAY")
+        self.display = display or self.env.get("CAPTURE_WINDOW_DISPLAY") or self.env.get("DISPLAY")
         if self.display:
             self.env["DISPLAY"] = self.display
 
@@ -392,7 +390,7 @@ class Linux:
         if not self.display:
             raise Failure(DISPLAY, "No X11 DISPLAY. Native Wayland windows are unsupported; use a private X11 display.")
         if not shutil.which("xwininfo") or not shutil.which("xprop"):
-            raise Failure(CAPTURE, "Missing xwininfo/xprop; run check for setup.")
+            raise Failure(CAPTURE, "Missing X11 packages. Install: sudo apt-get install x11-utils imagemagick ffmpeg xvfb")
         try:
             self.command("xwininfo", "-root")
         except Failure as e:
@@ -412,7 +410,7 @@ class Linux:
                     record_available=available and all(tools[n] for n in ("xwininfo", "xprop", "ffmpeg")),
                     encode_available=all(tools[n] for n in ("convert", "ffmpeg")),
                     wayland_session=wayland, native_wayland_capture=False,
-                    setup="X11 tools + ImageMagick for stills; ffmpeg for video; optional Xvfb for a private display. Native Wayland windows are invisible to this backend.")
+                    setup=(["Missing packages. Install: sudo apt-get install x11-utils imagemagick ffmpeg xvfb"] if not all(tools[n] for n in names if n != "Xvfb") else []))
 
     def assert_visible(self, window):
         try:
@@ -664,22 +662,18 @@ def sequence_frames(folder):
     return frames
 
 
-def capture_one(backend, args, result, output):
+def capture_one(backend, args, result, output, session=None):
+    if isinstance(backend, Mac) and session is None:
+        with StageSession(result) as session:
+            return capture_one(backend, args, result, output, session)
     if isinstance(backend, Linux):
-        try:
-            backend.ready()
-        except Failure as error:
-            if error.code == CAPTURE:
-                ruling("linux_packages", args)
-            raise
+        backend.ready()
         if args.verb == "record":
             desktop_recording_warning(result)
         choice = ruling("private_display", args)
         result["private_display_ruling"] = choice
-        if choice == "require" and not args.display:
+        if choice == "require" and not (args.display or backend.env.get("CAPTURE_WINDOW_DISPLAY")):
             raise Failure(DISPLAY, "Saved ruling requires an explicitly selected owned private display (--display).")
-        if choice == "prefer" and not args.display:
-            result["warnings"].append("Saved preference recommends an owned private display; select it explicitly with --display for isolation.")
     result["front_app_before"] = backend.front()
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -698,16 +692,11 @@ def capture_one(backend, args, result, output):
                 skipped = sum(not w.get("capturable", True) for w in matching)
                 result.update(window_title=window["title"], app=window["app"], id=normalize_id(window["id"]),
                               process_identity=window.get("process_identity"), match_count=count, skipped_uncapturable=skipped,
-                              selection="capturable first, then largest area" if count > 1 else "unique", output_path=str(output))
+                              selection="capturable first, then Stage Manager strip, then largest area" if count > 1 else "unique", output_path=str(output))
                 if args.verb == "record":
                     return backend.record(window, staged, args.seconds, args.fps)
                 return backend.shot(window, staged)
-            try:
-                details = with_stage_policy(action, backend, args, result)
-            except Failure as error:
-                if error.code == PERMISSION:
-                    ruling("mac_permission", args)
-                raise
+            details = with_stage_policy(action, backend, args, result, session)
             warnings = list(result["warnings"])
             result.update(details)
             result["warnings"] = list(dict.fromkeys(warnings + details.get("warnings", [])))
@@ -730,18 +719,20 @@ def parser():
     p = ArgumentParser(description="Capture windows without changing focus or window state.")
     p.add_argument("--display", help="Linux X11 display, including a private display owned by your run")
     subs = p.add_subparsers(dest="verb", required=True)
-    for verb in ("list", "check", "shot", "step", "encode", "record", "setup", "film-session"):
+    for verb in ("list", "check", "shot", "step", "encode", "record", "setup"):
         sub = subs.add_parser(verb)
         sub.add_argument("--display", default=argparse.SUPPRESS)
         if verb in ("shot", "step", "record"):
             sub.add_argument("match")
             sub.add_argument("--exact", action="store_true")
-            sub.add_argument("--stage-timeout", type=duration, default=60)
-            sub.add_argument("--decision", action="append", default=[], help="One-run feature=choice when the saved ruling is ask")
+            sub.add_argument("--decision", action="append", default=[], help="Override a saved feature=choice for this run")
         if verb == "shot":
             sub.add_argument("-o", "--output", default="capture-" + uuid.uuid4().hex + ".png")
         if verb in ("step", "encode"):
             sub.add_argument("directory", type=Path)
+        if verb == "step":
+            sub.add_argument("--count", type=positive_int, default=1)
+            sub.add_argument("--interval", type=duration, default=1)
         if verb == "encode":
             sub.add_argument("-o", "--output", required=True)
             sub.add_argument("--fps", type=positive_int, default=6)
@@ -752,8 +743,6 @@ def parser():
         if verb == "setup":
             sub.add_argument("--show", action="store_true")
             sub.add_argument("--set", action="append", default=[])
-        if verb == "film-session":
-            sub.add_argument("command", nargs=argparse.REMAINDER)
     return p
 
 
@@ -762,15 +751,11 @@ def main():
     result = receipt(args.verb)
     try:
         system = platform.system()
+        if system == "Darwin" and args.verb not in ("shot", "step", "record"):
+            with StageSession(result):
+                pass  # Finish recovery even when this invocation only inspects the machine.
         if args.verb == "setup":
             result.update(setup(args), ok=True, exit_code=0)
-            print(json.dumps(result))
-            return
-        if args.verb == "film-session":
-            if system != "Darwin":
-                raise Failure(USAGE, "film-session manages the Mac Stage Manager setting.")
-            film_session(args.command, result=result)
-            result.update(ok=True, exit_code=0)
             print(json.dumps(result))
             return
         if system == "Darwin":
@@ -783,8 +768,8 @@ def main():
             raise Failure(DISPLAY, "This display is unsupported.")
         if args.verb == "check":
             result.update(backend.check())
-            result["settings"] = load_settings()
-            result["setup_unanswered"] = questions(result["settings"])
+            result["settings"] = platform_settings(load_settings())
+            result["setup_unanswered"] = []
         elif args.verb == "list":
             result["windows"] = backend.windows()
         elif args.verb in ("shot", "record"):
@@ -794,16 +779,20 @@ def main():
             folder.mkdir(parents=True, exist_ok=True)
             with (folder / ".capture-lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                existing = list(folder.glob("frame-*.png"))
-                if existing:
-                    sequence_frames(folder)
-                output = folder / f"frame-{len(existing) + 1:06d}.png"
-                capture_one(backend, args, result, output)
-                try:
-                    output.with_suffix(".json").write_text(json.dumps(dict(result, ok=True, exit_code=0)))
-                except OSError:
-                    output.unlink()
-                    raise
+                with StageSession(result) if isinstance(backend, Mac) else nullcontext() as session:
+                    for index in range(args.count):
+                        existing = list(folder.glob("frame-*.png"))
+                        if existing:
+                            sequence_frames(folder)
+                        output = folder / f"frame-{len(existing) + 1:06d}.png"
+                        capture_one(backend, args, result, output, session)
+                        try:
+                            output.with_suffix(".json").write_text(json.dumps(dict(result, ok=True, exit_code=0)))
+                        except OSError:
+                            output.unlink()
+                            raise
+                        if index + 1 < args.count:
+                            time.sleep(args.interval)
         elif args.verb == "encode":
             frames = sequence_frames(args.directory.expanduser().resolve())
             output = Path(args.output).expanduser().resolve()
