@@ -94,7 +94,7 @@ Install in this order, keeping only the picked plugins and what they need; a plu
 5. apple-docs, windows-docs
 6. career
 
-text needs session-tools; career needs sign-in and session-tools. When a pick needs a plugin the user didn't pick, say so in one line, for example: "text needs session-tools, so I'll add it too." Leave career's Apple docs dependency for its later setup, so onboarding installs only the docs plugins the user picked.
+text needs session-tools; career needs sign-in and session-tools. When a pick needs a plugin the user didn't pick, say so in one line, for example: "text needs session-tools, so I'll add it too." Name every plugin as you install it, the core included, for example: "Installing devdroid (it keeps your plugins updated), session-tools, sign-in, text and apple-docs…" Leave career's Apple docs dependency for its later setup, so onboarding installs only the docs plugins the user picked.
 
 Register `inbarajaldrin/devdroid` with `claude plugin marketplace add` or `codex plugin marketplace add`; install each `<plugin>@devdroid` with `claude plugin install` or `codex plugin add`.
 

@@ -42,42 +42,6 @@ codex plugin add dev-tools@devdroid
 codex plugin add utils@devdroid
 ```
 
-## Updates
-
-From 1.0.0 onward, a daily background check announces new releases in the terminal.
-Run `/devdroid:update` in Claude Code, or `$devdroid:update` in Codex CLI (also in
-`/skills` under devdroid). It shows release notes, asks you to confirm, updates
-installed plugins and runtimes, and checks their health. Runtimes you have not
-set up are skipped. Finish with `/reload-plugins` in Claude Code, or restart
-Codex and review changed hooks in `/hooks`.
-
-If you installed the earlier unnumbered release, get the core once by hand.
-In your shell, for Claude Code:
-
-```sh
-claude plugin marketplace update devdroid
-claude plugin install devdroid@devdroid
-claude plugin update devdroid@devdroid
-```
-
-Run `/reload-plugins`, then `/devdroid:update` to update your other installed
-plugins and runtimes. For Codex:
-
-```sh
-codex plugin marketplace upgrade devdroid
-codex plugin add devdroid@devdroid
-```
-
-Restart Codex, trust the core's hook in `/hooks`, then run `$devdroid:update`.
-You can also enable Claude Code's own auto-update for devdroid in `/plugin` →
-**Marketplaces**. It follows the configured marketplace ref; the built-in updater
-advances release-tag pins and upgrades installed runtimes.
-
-To turn off notices set `DEVDROID_NO_UPDATE_CHECK=1`, or set `checkUpdates` to
-`false` in `~/.config/devdroid/settings.json`. See [update settings](plugins/devdroid/README.md)
-for private trial repositories, pre-release opt-in, and branch/tag selection.
-Release notes live in [CHANGELOG.md](CHANGELOG.md).
-
 ## Plugins and their skills
 
 **session-tools**: useful agent tools for orchestration across sessions and machines
