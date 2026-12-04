@@ -906,5 +906,26 @@ class BranchTests(unittest.TestCase):
         self.assertEqual(move.shared_prefix(a, a), 3)
 
 
+
+class RepoReportTests(unittest.TestCase):
+    def test_repo_state_and_tracked_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = lambda *a, cwd=d: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                                                   cwd=cwd, check=True, capture_output=True)
+            run("init", "-q", "-b", "main")
+            Path(d, "code.py").write_text("x" * 100)
+            run("add", "."); run("commit", "-qm", "init")
+            Path(d, "code.py").write_text("y" * 120)            # modified
+            Path(d, "data.bin").write_text("z" * 5000)          # untracked data
+            wt = os.path.join(d, "wt")
+            run("worktree", "add", "-q", wt)
+            Path(wt, "new.txt").write_text("n")
+            state = move.repo_state(d)
+            self.assertEqual((state["branch"], state["modified"], state["untracked"]), ("main", 1, 2))
+            self.assertEqual([(Path(w["path"]).name, w["modified"], w["untracked"]) for w in state["worktrees"]],
+                             [("wt", 0, 1)])
+            self.assertEqual(move.tracked_bytes(d), 120)
+
+
 if __name__ == "__main__":
     unittest.main()

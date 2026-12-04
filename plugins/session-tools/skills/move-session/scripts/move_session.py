@@ -671,6 +671,90 @@ def write_clusters(writes, base):
             for k, n in sorted(clusters.items(), key=lambda kv: -kv[1]) if k != "/"]
 
 
+# Commands the session started in the background run as its child processes (Claude runs each tool
+# command through a shell that sources ~/.claude/shell-snapshots/...). They end when the session is
+# stopped for a move; only ones started with setsid/nohup outlive it (host_services lists those).
+LIVE_COMMANDS_PY = r"""
+import glob, json, os, subprocess, sys
+pid = None
+for f in glob.glob(os.path.expanduser("~/.claude/sessions/*.json")):
+    try:
+        row = json.load(open(f))
+        if row.get("sessionId") == sys.argv[1]:
+            os.kill(int(row["pid"]), 0)
+            pid = int(row["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+rows = {}
+if pid:
+    for line in subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,args="], capture_output=True, text=True).stdout.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit():
+            rows[int(parts[0])] = (int(parts[1]), parts[2], parts[3])
+children = {}
+for child, (parent, _, _) in rows.items():
+    children.setdefault(parent, []).append(child)
+# The command that is asking (and everything beside it in its shell) is not one to report.
+caller, mine = int(sys.argv[2]) if len(sys.argv) > 2 else 0, set()
+while caller in rows and caller not in mine:
+    mine.add(caller)
+    caller = rows[caller][0]
+found, stack = [], [(pid, False)] if pid else []
+while stack:
+    node, in_tool = stack.pop()
+    for child in children.get(node, []):
+        if child in mine:
+            continue
+        args = rows[child][2]
+        tool = in_tool or "shell-snapshots" in args
+        if tool and "shell-snapshots" not in args:
+            found.append({"pid": child, "running_for": rows[child][1], "command": args[:200]})
+        stack.append((child, tool))
+print(json.dumps(found))
+"""
+
+
+def live_commands(session_id, host=None):
+    """Commands the session started that are still running as its children: they stop with it."""
+    argv = ["python3", "-c", LIVE_COMMANDS_PY, session_id, "0" if host else str(os.getpid())]
+    if host:
+        out = ssh(host, " ".join(shlex.quote(a) for a in argv), check=False)
+    else:
+        out = subprocess.run([sys.executable] + argv[1:], capture_output=True, text=True).stdout
+    try:
+        return json.loads(out or "[]")
+    except ValueError:
+        return []
+
+
+def repo_state(root):
+    """A repo's branch, uncommitted and untracked counts, and its worktrees with theirs: what git can and
+    cannot carry (uncommitted edits travel as a patch, untracked files are copied)."""
+    def count(path):
+        lines = git(path, None, "status", "--porcelain", "--untracked-files=normal", check=False)[1].splitlines()
+        return sum(1 for l in lines if not l.startswith("??")), sum(1 for l in lines if l.startswith("??"))
+    modified, untracked = count(root)
+    trees = []
+    for block in git(root, None, "worktree", "list", "--porcelain", check=False)[1].split("\n\n"):
+        path = next((l[len("worktree "):] for l in block.splitlines() if l.startswith("worktree ")), None)
+        if path and os.path.normpath(path) != os.path.normpath(root) and os.path.isdir(path):
+            m, u = count(path)
+            trees.append({"path": path, "modified": m, "untracked": u})
+    return {"root": root, "branch": git(root, None, "rev-parse", "--abbrev-ref", "HEAD", check=False)[1].strip(),
+            "modified": modified, "untracked": untracked, "worktrees": trees}
+
+
+def tracked_bytes(root):
+    """Bytes in files git tracks (the part git carries cheaply)."""
+    total = 0
+    for name in git(root, None, "ls-files", "-z", check=False)[1].split("\0"):
+        try:
+            total += os.lstat(os.path.join(root, name)).st_size if name else 0
+        except OSError:
+            continue
+    return total
+
+
 def plan(source, context=None):
     """Analyze session work. Other transcript adapters supply normalized tools in context."""
     path = Path(context["path"]) if context else source_path(source)
@@ -757,6 +841,17 @@ def plan(source, context=None):
     }
     if workspace:
         report["workspace_files"], report["workspace_bytes"] = tree_size(workspace)
+    # What git carries and what it cannot, per repo the move might take (workspace, carry candidates).
+    roots = [r for r in dict.fromkeys([workspace] + list(proposal.get("carry") or [])) if r and is_repo(r)]
+    report["repos"] = [repo_state(r) for r in roots]
+    if workspace and workspace in roots:
+        report["workspace_tracked_bytes"] = tracked_bytes(workspace)
+        report["workspace_untracked_bytes"] = max(0, report["workspace_bytes"] - report["workspace_tracked_bytes"])
+        # Scripts naming this machine's home folder break on a host whose user differs.
+        named = git(workspace, None, "grep", "-l", "-I", "-F", str(Path.home()) + "/", check=False)[1].splitlines()
+        report["files_naming_this_home"] = {"home": str(Path.home()), "count": len(named), "first": named[:10]}
+    if not context:
+        report["live_commands"] = live_commands(sid)
     return report
 
 
@@ -1376,6 +1471,9 @@ def move_out(source, host, workspace=None, to_dir=None, start=True, after_exit=0
         name_before = None
     name_before = name_before or session_name(sid, [])  # the registry entry goes with the process
     if stop:
+        ending = live_commands(sid)
+        if ending:
+            left["commands_stopped"] = [c["command"] for c in ending]
         held = hold_for_subagents(sid, subagents, tell=notify, destination=host)
         left.update(held)
         if held and not held.get("subagents_cut_off"):

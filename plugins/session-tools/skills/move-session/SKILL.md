@@ -164,6 +164,16 @@ with the user:
   `worktrees <id> --bring` retrieves worktrees from its recorded host. It adds worktree folders
   to that repo, so ask first.
 
+- `live_commands` lists commands the session started that are still running as its children (a
+  run driver, a long build). They stop when the session is stopped for the move (`commands_stopped`
+  in the result names them); only ones started with setsid/nohup outlive it. Ask before moving.
+- `repos` gives each repo the move would take: branch, uncommitted and untracked counts, and its
+  worktrees with theirs. Uncommitted edits travel as a patch, applied only onto the same commit;
+  untracked files are copied. `workspace_tracked_bytes` / `workspace_untracked_bytes` split the size:
+  a workspace that is mostly untracked data copies slowly, so prefer a clone already on the host and
+  `--cwd`. `files_naming_this_home` lists tracked files that hard-code this machine's home folder,
+  which break where the user name differs.
+
 Put the decision for each session in one table for the user, then move them.
 
 ## Out
