@@ -1,5 +1,6 @@
 const { insist } = require('./errors.cjs');
 const { tagOK } = require('./agents.cjs');
+const {validateSchedule} = require('./schedules.cjs');
 const MODES = ['answer', 'draft', 'listen', 'tell-me'];
 const bare = jid => String(jid || '').replace(/:\d+(?=@)/, '').toLowerCase();
 const hostOK = host => typeof host === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(host);
@@ -51,8 +52,15 @@ function validate(bundle) {
     for (const [name, target] of Object.entries(r.named || {})) {
       insist(tagOK(name) && targetOK(target), 'INVALID_TARGET', 'Named agent must have a valid name and target');
     }
-    for (const [name, c] of Object.entries(r.commands || {})) {
+    insist(r.schedules === undefined || r.schedules && typeof r.schedules === 'object' && !Array.isArray(r.schedules), 'INVALID_SCHEDULE', 'schedules maps names to scheduled commands');
+    for (const [name, c] of Object.entries(r.schedules || {})) {
+      insist(/^[a-zA-Z][\w-]{0,63}$/.test(name), 'INVALID_SCHEDULE', 'Give each schedule a short stable name');
+      validateSchedule(c);
+    }
+    for (const name of Object.keys(r.commands || {})) {
       insist(/^\/[a-zA-Z][\w-]*$/.test(name) && name !== '/help', 'INVALID_COMMAND', 'Command must be /name; /help is reserved');
+    }
+    for (const c of [...Object.values(r.commands || {}), ...Object.values(r.schedules || {})]) {
       insist(hostOK(c.host) && ['script', 'instruction'].includes(c.type), 'INVALID_COMMAND', 'Command needs type and host');
       insist(c.allow === undefined || Array.isArray(c.allow) && c.allow.every(j => /@(s\.whatsapp\.net|lid)$/.test(j)), 'INVALID_COMMAND', 'Command allow must list person JIDs');
       insist(c.type === 'script' ? Array.isArray(c.argv) && c.argv.length > 0 && c.argv.every(x => typeof x === 'string') && c.argv[0].startsWith('/') : typeof c.text === 'string' && !!c.text.trim() && c.host === r.target.host,
@@ -75,7 +83,7 @@ function canonicalRules(config,bundle){
 }
 function validateWiring(config,bundle){
   const hosts=new Set([config.host,...(config.machines || []),...(config.proxyReceivers || []),config.linkedVia].filter(Boolean));
-  for(const rule of bundle.rules)for(const host of [rule.target.host,...Object.values(rule.named || {}).map(t=>t.host),...Object.values(rule.commands || {}).map(c=>c.host),rule.controlHost].filter(Boolean))insist(hosts.has(host),'UNKNOWN_RULE_HOST','A rule targets an unconfigured machine: '+host);
+  for(const rule of bundle.rules)for(const host of [rule.target.host,...Object.values(rule.named || {}).map(t=>t.host),...Object.values(rule.commands || {}).map(c=>c.host),...Object.values(rule.schedules || {}).map(c=>c.host),rule.controlHost].filter(Boolean))insist(hosts.has(host),'UNKNOWN_RULE_HOST','A rule targets an unconfigured machine: '+host);
   return canonicalRules(config,bundle);
 }
 // A chat where only the user reads what devdroid says: their own chat, their notice chat, or a private rule with nobody else allowed.
@@ -184,6 +192,8 @@ function ownerHelp(rule, { approvals = false, names = {} } = {}) {
   lines.push('Swipe-reply to an agent’s message to answer that exact session.');
   lines.push('/rename new name, in a swipe-reply or after @name, renames that agent.');
   lines.push('Commands: ' + ['/help', ...Object.keys(rule?.commands || {})].join(', ') + '.');
+  for (const [name,s] of Object.entries(rule?.schedules || {})) lines.push('Schedule '+name+': '+(s.paused?'paused; ':'active; ')+(s.when.daily?'daily at '+s.when.daily+(s.when.weekdays?' on weekdays '+s.when.weekdays.join(', '):''):'every '+s.when.everyMinutes+' minutes')+'; '+(s.timeZone || 'configured local time zone')+'; on '+s.host+'.');
+  if (Object.keys(rule?.schedules || {}).length) lines.push('Ask /text to list, pause, resume or remove schedules through rules-get and rules-set.');
   if (approvals) lines.push('Approvals: swipe-reply send, confirm or discard to a draft or proposal; allow, ask or deny to a permission question; resend to a held message.');
   return lines.join('\n');
 }

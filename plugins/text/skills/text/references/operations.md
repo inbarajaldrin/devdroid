@@ -147,6 +147,91 @@ instructions. Role changes and briefing age still require fresh instructions. If
 compaction removes context after inspection, use the delivery's reply ID and mode
 with the answering procedure in this skill.
 
+# Scheduled commands
+
+Offer this for “my day every morning at 4”, “birthdays at 9”, or a script that
+checks for meeting reminders every five minutes. The engine's existing service
+runs the schedule; no additional launchd or systemd job is needed. Ask which
+machine, local time zone and header to use. Prefer a script for a repeatable check
+that needs no agent. An instruction schedule deliberately wakes the chat's target.
+
+Read the chosen account's saved bundle through the ordinary entrance:
+
+~~~sh
+node text/scripts/text.cjs request <<'JSON'
+{"cmd":"rules-get"}
+JSON
+~~~
+
+Keep the complete returned `bundle`, including permissions and other rules. Add
+`schedules` beside `commands` in the intended chat's rule. For example, these
+entries run a morning agenda and a meeting-reminder check:
+
+~~~json
+"schedules": {
+  "agenda": {
+    "type":"script", "host":"local",
+    "argv":["/usr/bin/python3","/home/you/.devdroid/text/agenda.py"],
+    "when":{"daily":"04:00"}, "timeZone":"America/Phoenix",
+    "header":{"text":"My day"}
+  },
+  "meeting-pings": {
+    "type":"script", "host":"local",
+    "argv":["/usr/bin/python3","/home/you/.devdroid/text/meeting-pings.py"],
+    "when":{"everyMinutes":5}, "timeZone":"America/Phoenix",
+    "header":"none"
+  }
+}
+~~~
+
+Use the actual configured host and absolute executable and script paths on that
+machine; argv never expands `~` or shell expressions. Store scripts and their state
+under the user's `~/.devdroid/text/`. Make agenda.py read Google Calendar through
+the user's configured `gws` login and print one agenda to stdout. It prints the
+message rather than sending it itself, so the engine applies its chosen header.
+The meeting-pings.py script checks timed events for reminders 60 and 15 minutes
+before they start. Keep a durable record keyed by calendar, event occurrence,
+start time and reminder offset so each reminder prints once; ignore all-day
+events and print nothing when nothing is due. Define with the user how late a
+reminder is still useful. Read scripts and permissions before changing an existing
+setup; never create a second sender for a reminder already being sent elsewhere.
+
+The scheduler supplies timing and delivery, not Calendar access or event deduplication.
+Check the scripts locally before saving the schedule. Successful stdout is the
+message; stderr is diagnostic only, and an empty stdout sends nothing. A non-zero
+exit or timeout holds the failure and reports its reason once to the notice chat.
+Use the existing failure tools to inspect and repair it. Future due times continue.
+
+For birthdays at 9, add a script entry with `"when":{"daily":"09:00"}`. To limit
+the agenda to Monday through Friday, use
+`"when":{"daily":"04:00","weekdays":[1,2,3,4,5]}`. For an agent task, use
+`"type":"instruction","host":"local","text":"Prepare my day from my saved notes."`
+in place of type/argv; host must match the chat's target.
+
+Save a literal JSON file containing `{"cmd":"rules-set","bundle":...}` with the
+complete edited bundle, then pass it to `node text/scripts/text.cjs request < request.json`.
+Follow the usual rule-change approval; local requests cannot confirm for the user.
+For another machine/account, use the existing `--via HOST --account ACCOUNT` options.
+Rules synchronize through the existing rules path, and each schedule runs only on
+its named host. An offline machine waits until its engine and transport return.
+
+`rules-get` lists the schedules. To pause or resume one, save its entry with
+`"paused":true` or false. To remove it, delete that named entry and save the bundle.
+Private `/help` also lists the schedules and status, without waking an agent.
+The chat's saved answer mode and header permissions still apply: draft holds the
+message, listen retains it privately, and tell-me only posts a due notice without
+running a command.
+
+Daily times use the explicit IANA zone; without it, the engine saves config.timeZone
+or its machine's local zone at registration. Specify the user's zone on a remote
+machine. The saved zone survives travel and restarts. Repeated clock times fire
+once at the first occurrence; skipped times run at the first available minute.
+The engine checks every 30 seconds when connected. Missed runs collapse to one
+late run on wake, including after a pause; intervals keep their cadence. Newly
+added or edited commands start at the next future time. A crash during execution
+holds uncertain work for inspection and never automatically reruns it.
+See the [rule format](rules.md) for all settings.
+
 # JSON entrance and approval
 
 `text.cjs request` reads one JSON object on stdin. Every request needs `cmd`.

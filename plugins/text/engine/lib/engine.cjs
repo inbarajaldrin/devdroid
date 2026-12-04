@@ -79,7 +79,7 @@ const terminal = value => !value.pending?.length && ['sent','accepted','discarde
 const requestRefusal=e=>e instanceof Refusal && (/^(INVALID_|UNKNOWN_)/.test(e.code) || ['CONFIRM_REQUIRED','CONTEXT_ONLY','EXTERNAL_MEDIA_DISABLED','ALREADY_RESPONDED','DRAFT_REQUIRED','RESEND_ALREADY_RELEASED','RESEND_REQUIRED','ACCEPTANCE_UNKNOWN','RULE_CHANGED','RULE_EXPIRED','ALIASES_UNRESOLVED','CHAT_UNRESOLVED','MESSAGE_REQUIRED','TARGET_REQUIRED','HOME_CAPACITY','INSPECTION_REQUIRED','HELD_MESSAGE_EXISTS','ACCOUNT_CONFLICT','AMBIGUOUS_DELIVERY','NOT_YOUR_DELIVERY'].includes(e.code));
 const postKey=op=>digest([op.args[0],op.args[1],op.args[2] || null,op.args[3] ? {...op.args[3],source:undefined} : null,op.args[4]]);
 // What wakes which agent does not change where an answer may go, so editing it keeps work in flight.
-const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined}):digest(rule);
+const answerRule=rule=>rule?digest({...rule,named:undefined,triggers:undefined,commands:undefined,schedules:undefined}):digest(rule);
 // Binding a saved return address preserves the caller's identity for held-request deduplication.
 const savedRequestKey=Symbol('saved request identity');
 const requestKey=req=>req[savedRequestKey] || digest([req.cmd,req.chat,req.deliveryId,req.message,req.replyTo,req.style,req.media?{...req.media,source:undefined}:null,req.confirmed,req.target,...(req.header?[req.header]:[])]);
@@ -122,6 +122,7 @@ class Engine {
       insist(result.ok && result.publicKey, 'RELAY_KEY', 'Peer engine key is unavailable');
       return result.publicKey;
     } });
+    this.syncSchedules();
     this.save();
     this.retryQueue = createExternalQueue({ file: path.join(path.dirname(stateFile), 'retry.json'),
       deliver: async (route, message) => {
@@ -192,7 +193,7 @@ class Engine {
     const mine=new Set([...this.config.owners||[],...this.config.linkedJids||[]].map(bare));
     for(const {after} of changes){
       if(!after)continue;
-      if(!after.private||after.allow?.length||after.commands)return false;
+      if(!after.private||after.allow?.length||after.commands||after.schedules)return false;
       try{const {participants=[]}=await this.wa.members(after.chat);
         if(!participants.length||!participants.every(p=>[p.id,p.lid,p.phoneNumber].some(jid=>jid&&mine.has(bare(jid)))))return false;
       }catch{return false;}
@@ -257,6 +258,7 @@ class Engine {
   noticeChat(chat) { return this.privateChat(chat) ? chat : this.config.noticeChat || this.config.ownerChat; }
   ownerSpace(chat) { return chat === this.config.ownerChat || chat === this.noticeChat() || this.privateChat(chat); }
   failureChat(f) {
+    if (f.schedule) return null;
     if (f.chat) return f.chat;
     try { const held = JSON.parse(fs.readFileSync(f.file, 'utf8')); return held.operation?.args?.[0] || held.message?.chat || null; } catch { return null; }
   }
@@ -373,7 +375,7 @@ class Engine {
         if (p.kind === 'rules-commit') {
           if (this.state.transactions[p.data.id] === 'committed') return { ok: true };
           insist(this.state.prepared?.id === p.data.id, 'RULE_CONFLICT', 'No matching prepared rule update');
-          write(this.rulesFile, this.state.prepared.bundle);
+          write(this.rulesFile, this.state.prepared.bundle); this.syncSchedules();
           this.state.transactions[p.data.id] = 'committed'; delete this.state.prepared; this.save(); this.kickDeferred(); return { ok: true };
         }
         if (p.kind === 'rules-abort') {
@@ -464,6 +466,8 @@ class Engine {
       }
       case 'rules-set': {
         validate(req.bundle);
+        const hosts = new Set([this.config.host,...this.peers()]);
+        for(const r of req.bundle.rules)for(const s of Object.values(r.schedules || {}))insist(hosts.has(s.host),'UNKNOWN_RULE_HOST','A schedule targets an unconfigured machine: '+s.host);
         const requestDigest=digest(req.bundle), pending=Object.values(this.state.proposals).find(p=>p.type==='rules' && p.status==='held' && p.data.requestDigest===requestDigest);
         if(pending)return {ok:true,held:true,proposalId:pending.id};
         const before = this.rules();
@@ -718,7 +722,8 @@ class Engine {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); write(file, operation);
     const f = { id, file, message: String(message || '[attachment or control message]').slice(0,20000), error: { code: error.code || 'DELIVERY_FAILED', message: error.message },
       status: transient(error) ? 'retrying' : 'held', acceptance:error.notDelivered === true ? 'not-delivered' : 'unknown', ts: this.now() };
-    const d = operation.kind === 'delivery' ? this.state.deliveries[operation.id] || operation.delivery : null;
+    const d = operation.kind === 'delivery' ? this.state.deliveries[operation.id] || operation.delivery : operation.kind === 'post' ? this.state.deliveries[operation.args[5]?.deliveryId] : null;
+    if(d?.schedule){f.schedule=d.schedule;f.status='held';}
     f.chat = operation.kind === 'post' ? operation.args[0] : d?.chat;
     f.replyTo = operation.kind === 'post' ? operation.args[2] : d?.replyTo;
     f.deliveryId = d?.id;
@@ -800,9 +805,7 @@ class Engine {
       this.state.deliveries[d.id] = d;
       if (d.command?.type === 'script') {
         insist(d.output!==undefined || !['accepted','context'].includes(d.status),'SCRIPT_OUTPUT_MISSING','The completed script has no retained output; inspect its logs before repairing this held item');
-        if(d.output===undefined){d.output=await this.pool.run(() => this.runScript(d.command.argv,d.args));d.status='accepted';this.save();}
-        if(d.responseReceipt || d.mode==='listen')return {ok:true};
-        d.responded=false;return this.response(d,d.output);
+        return this.scriptDelivery(d);
       }
       if (['accepted','context'].includes(d.status)) return d.receipt;
       return this.dispatch(d,op.requested);
@@ -1102,7 +1105,7 @@ class Engine {
       proposal.status = 'committing'; this.save();
     }
     for (const host of proposal.ready || [])try{await this.relay(host,'rules-commit',{id:tx.id});}catch(e){if(!proposal.pending.includes(host))proposal.pending.push(host);}
-    write(this.rulesFile, tx.bundle); this.state.transactions[tx.id] = 'committed';
+    write(this.rulesFile, tx.bundle); this.syncSchedules(); this.state.transactions[tx.id] = 'committed';
     delete this.state.prepared; proposal.status = 'sent'; this.save(); this.kickDeferred();
     await this.post(this.noticeChat(), this.config.aiPrefix + (notice || 'Rules saved on available machines. Shared posts follow the saved permissions.')+(proposal.pending.length?' Pending: '+proposal.pending.join(', ')+'.':''), null);
     return { ok: true,pending:proposal.pending };
@@ -1153,7 +1156,7 @@ class Engine {
     } else {
       const result = await this.forward(tx.coordinator, { cmd: 'rules-status', id: tx.id });
       insist(result.ok && ['committed','held','discarded'].includes(result.status), 'RULE_RECOVERY_PENDING', 'Waiting for the coordinator’s recorded decision');
-      if (result.status === 'committed') { write(this.rulesFile, tx.bundle); this.state.transactions[tx.id] = 'committed'; }
+      if (result.status === 'committed') { write(this.rulesFile, tx.bundle); this.syncSchedules(); this.state.transactions[tx.id] = 'committed'; }
       delete this.state.prepared; this.save(); this.kickDeferred();
     }
   }
@@ -1406,7 +1409,7 @@ class Engine {
   async watchSessions(read = require('./watch.cjs')) {
     let changed = false;
     for (const d of Object.values(this.state.deliveries)) {
-      if (!d.own || d.responded || d.target?.agent !== 'claude' || !['accepted', 'queued'].includes(d.status) || this.now() - (d.ts || 0) > 2 * 86400000) continue;
+      if (d.command?.type === 'script' || !d.own || d.responded || d.target?.agent !== 'claude' || !['accepted', 'queued'].includes(d.status) || this.now() - (d.ts || 0) > 2 * 86400000) continue;
       if (!d.readOwed && d.takenAt) continue;
       const id = d.receipt?.sessionId || d.target.id, state = id && read.sessionState(id);
       if (!state) continue;
@@ -1610,13 +1613,13 @@ class Engine {
         } catch (e) {const error=new Refusal('MEDIA_INTAKE_FAILED',m.media.kind+' could not be downloaded: '+e.message);error.notDelivered=true;throw error;}
       }
       let info = {};
-      d.target = await this.currentAgent(d.target, info);
+      if(command?.type !== 'script') d.target = await this.currentAgent(d.target, info);
       const hit = sent?.chat === m.chat ? sent : null;
       const body = quoteBody({hit, quotedText:m.quotedText});
       const probe = hit && body.complete && sameTarget(hit.target,d.target) ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), text:body.text} : undefined;
       // Every delivery checks compaction; only a complete quote requests a context scan.
-      if (this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe, this.briefingAnchor(d.target))); } catch { /* Unknown history needs the full quote and briefing. */ }
-      d.target = await this.currentAgent(d.target, info);
+      if (command?.type !== 'script' && this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe, this.briefingAnchor(d.target))); } catch { /* Unknown history needs the full quote and briefing. */ }
+      if(command?.type !== 'script') d.target = await this.currentAgent(d.target, info);
       const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
         inContext: hit ? info.quoteInContext : false });
       const text = command?.type === 'instruction' ? 'Arguments: '+decision.args : m.text;
@@ -1630,8 +1633,7 @@ class Engine {
       const context=this.failureContext.getStore();
       if(context){write(context.file,{kind:'delivery',id:d.id,delivery:d,inputKey:d.inputKey});context.deliveryId=d.id;d.failureId=context.id;this.save();}
       if (command?.type === 'script') {
-        const output = await this.pool.run(() => this.runScript(command.argv, decision.args, ...(command.timeoutSeconds ? [{ timeoutSeconds: command.timeoutSeconds }] : [])));
-        d.output=output;d.status = 'accepted';this.save(); if (d.mode !== 'listen') await this.response(d, ...scriptReply(command, output));
+        await this.scriptDelivery(d);
       } else await this.dispatch(d);
       if(d.mode==='listen' && !d.listenNotice){
         const key='listen:'+m.chat;
@@ -1779,6 +1781,55 @@ class Engine {
     });});
     this.targets.set(key,work);
     try{await work;}catch(e){for(const item of batch)item.reject(e);}finally{if(this.targets.get(key)===work)this.targets.delete(key);}
+  }
+  async scriptDelivery(d) {
+    if(d.output === undefined) {
+      d.output = await this.pool.run(() => this.runScript(d.command.argv, d.args, ...(d.command.timeoutSeconds ? [{timeoutSeconds:d.command.timeoutSeconds}] : [])));
+      this.save();
+    }
+    if(d.responseReceipt || d.mode === 'listen' || !String(d.output || '').trim()) {d.status='accepted';this.save();return {ok:true};}
+    d.responded = false;
+    const result = await this.response(d, ...scriptReply(d.command, d.output));
+    d.status = 'accepted'; this.save(); return result;
+  }
+  syncSchedules() {
+    const {nextDue} = require('./schedules.cjs'), saved = this.state.schedules ||= {}, active = new Set();
+    for(const rule of this.rules().rules)for(const [name,s] of Object.entries(rule.schedules || {})) {
+      if(s.host !== this.config.host)continue;
+      const key = JSON.stringify([rule.chat,name]); active.add(key);
+      const revision = digest({...s,paused:undefined});
+      if(saved[key]?.revision === revision)continue;
+      const zone = s.timeZone || this.config.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+      saved[key] = {revision,zone,next:nextDue(s,this.now(),zone)};
+    }
+    for(const key of Object.keys(saved))if(!active.has(key))delete saved[key];
+  }
+  async runSchedules() {
+    this.syncSchedules(); this.save();
+    if(this.state.prepared)return;
+    const {nextDue} = require('./schedules.cjs');
+    for(const rule of this.rules().rules)for(const [name,s] of Object.entries(rule.schedules || {})) {
+      if(s.host !== this.config.host || s.paused)continue;
+      const slot = this.state.schedules[JSON.stringify([rule.chat,name])];
+      if(slot.next > this.now())continue;
+      const due = slot.next;
+      // Advance and retain the delivery together before any command can run.
+      slot.next = s.when.everyMinutes
+        ? due + (Math.floor((this.now()-due)/(s.when.everyMinutes*60000))+1)*s.when.everyMinutes*60000
+        : nextDue(s,this.now(),slot.zone);
+      const d = {id:randomUUID(),schedule:name,target:rule.target,mode:rule.answerMode || 'answer',own:true,chat:rule.chat,
+        rule,style:rule.style || 'plain',command:s,args:'',status:'dispatching',ts:this.now(),
+        content:{sender:'scheduled command',body:'Schedule '+name+', due '+timing.time(due,{timeZone:slot.zone})+'.',marker:randomUUID().replaceAll('-','')}};
+      d.prompt = this.deliveryPrompt(d);
+      this.state.deliveries[d.id] = d; this.save();
+      try {
+        if(d.mode === 'tell-me') {await this.notice({},d.content.body);d.status='context';this.save();}
+        else if(s.type === 'script')await this.scriptDelivery(d);else await this.dispatch(d);
+      } catch(e) {
+        d.status = 'failed'; this.save();
+        if(!e.held)await this.fail({kind:'delivery',id:d.id,delivery:d},e,d.content.body);
+      }
+    }
   }
   async response(d, message, media) {
     insist(String(message || '').trim() || media,'MESSAGE_REQUIRED','A response needs text or an attachment');
@@ -1934,6 +1985,7 @@ class Engine {
     }
     this.kickDeferred();
     if(this.wa.status){try{if(!(await this.wa.status()).ready)return;}catch{return;}}
+    await this.runSchedules();
     await this.timerNotices();
     return this.retryQueue.drain();
   }
