@@ -110,9 +110,15 @@ Read each installed skill’s setup instructions, carry forward the saved answer
 
 For sign-in, use `setup --sites none --google yes` for yes, `setup --sites none --google no` for no, or `setup --sites none --google ask` for later; follow its Google setup for browser steps only on yes.
 
-- **text**: QR scan(s), check (agent texts you from the second number or in Message yourself; you reply once). No notice group, no name or documents question in setup.
+- **text**, in this order:
+  1. Scan the QR code(s) in WhatsApp → Linked devices.
+  2. Check: the agent texts you, from the second number or in your "Message yourself" chat. You reply once, and it answers.
+
+  Decided automatically, nothing asked: your chat is where agents reach you. Notices stay in the chat where something happened, or come to your chat when other people's chats are involved. On a Linux machine, /text keeps running after you log out.
+
+  Optional, anytime: a personal agent, commands on any chat, a notice group, which chats an agent answers, and other machines.
 - **sign-in**: install and check; Google browser steps if chosen now; KDE focus rule automatic, GNOME extension asked once.
-- **Codex**: approve devdroid’s hooks once in `/hooks`.
+- **Codex**: "Codex needs one extra step that only you can do: approving devdroid's hooks once in Codex's `/hooks` screen, so the update notice can show."
 - **career**: to be set up with you later.
 - **session-tools, apple-docs, windows-docs, dev-tools, utils, devdroid**: no setup questions. Say so in one line, naming only what the user picked, for example: "session-tools, sign-in and docs need no setup."
 
@@ -229,29 +235,33 @@ Leave "send an email" out of item 1 when Google is not set up. For item 4, ask w
 
 ### docs
 
-Open with only the installed docs skills (both lines only when both are installed):
+Open with only the installed docs skills:
 
-> It helps your agents build from current official documentation:
+> It helps your agents build for Apple platforms from Apple's current documentation:
 > - **`/apple-docs`:** apps for iPhone, iPad, Mac, Apple Watch, Apple TV and Vision Pro; checking which features your supported versions have; packaging, signing and notarizing Mac apps; Safari extensions, new or ported from Chrome or Firefox.
-> - **`/windows-docs`:** Windows apps, tools and installers.
 >
 > Want to build something with it? About ten minutes. I'll make a small, real app, and you try it.
+
+With windows-docs installed, show only `/windows-docs` ("Windows apps, tools and installers") and build a Windows app; both lines only for someone who installed both.
 
 > What should we build?
 > 1. **A camera app:** live camera with something useful on top, like reading text it sees, or a fun filter.
 > 2. **A small game:** something you can play right away.
+> 3. **An app of your choice:** tell me what you'd like.
 
-Check the machine first. On a Mac:
+**What happens** (check the machine first):
 
-1. Build one app that runs on both Mac and iPhone, and run it on the Mac first. The camera app uses the Mac's camera after one **Allow**; the game is just played. No Simulator.
-2. Ask: "Want it on your phone?" On yes, ask only for what's missing, each needed once:
-   - plug in the iPhone, unlock it, and tap **Trust**;
+1. **It builds one app that runs on both Mac and iPhone,** and runs it on your Mac first. The camera app uses your Mac's camera after you click **Allow** once; the game you just play.
+2. **"Want it on your phone?"** On yes, it asks only for what's missing. Each of these is needed once:
+   - plug in your iPhone, unlock it, and tap **Trust**;
    - turn on **Developer Mode** (Settings → Privacy & Security; the phone restarts);
-   - sign in with an Apple ID in Xcode. A free account works, but the app then stops opening after 7 days until it's installed again;
+   - sign in with your Apple ID in Xcode. A free account works, but the app then stops opening after 7 days until it's installed again;
    - allow the camera when the app first opens.
 
-   Then install it; it opens on the phone.
+   Then it installs the app, and it opens on your phone.
 
-Without Xcode, build the Mac app without it (see apple-docs' guide for a SwiftPM app), and offer the phone with: "That needs Xcode, a large download from the App Store. Want to install it?" On Windows, build a Windows app and run it there.
+*Without Xcode:* the Mac app is built without it (apple-docs' guide for a SwiftPM app). The phone is offered with a note: "That needs Xcode, a large download from the App Store. Want to install it?"
 
-Along the way, show which current documentation pages you used and how you checked that each feature exists on the user's system version.
+*On Windows:* a Windows app, run right there.
+
+**Along the way,** the agent shows which current documentation pages it used, and how it checked that each feature exists on your system version.
