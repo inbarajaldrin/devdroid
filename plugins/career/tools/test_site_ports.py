@@ -22,6 +22,19 @@ from test_site_public_search import install_library_interpreter
 FIXTURES=Path(__file__).parent/'fixtures'
 
 
+def test_artifact_validation_is_reusable_without_historical_source_or_retirement(public_runtime):
+    from site_port_protocol import validate_port_artifacts
+    files={'data.js':"import {cli} from '@jackwener/opencli/registry';cli({site:'fixture',name:'data',browser:false,access:'read',func:async()=>({})});",
+           'helper.py':'raise AssertionError("COMPILE_ONLY")\n'}
+    commands={'detail':dict(site='fixture',name='data',browser=False,access='read')}
+    assert validate_port_artifacts(files,commands=commands)==files
+    assert validate_port_artifacts({'helper.py':files['helper.py']})=={'helper.py':files['helper.py']}
+    for changed in ({'data.js':files['data.js']+"\nimport './missing.mjs';"},
+                    {'helper.py':'def broken(:pass'}, {'note.md':'\ud800'}):
+        with pytest.raises(Refused) as error:validate_port_artifacts(changed,commands=commands)
+        assert error.value.code=='ADAPTER_PORT_FORMAT'
+
+
 def test_converted_saved_file_variant_routes_through_protected_or_owned_browser(tmp_path,public_runtime):
     source=tmp_path/'source';source.mkdir()
     original=Path(__file__).resolve().parents[1]/'fixtures/stored-files/linkedin_page.py'

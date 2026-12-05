@@ -35,6 +35,51 @@ def _module(name):
     return name
 
 
+def validate_port_artifacts(artifacts, *, commands=None):
+    """Validate emitted text and optional CLI declarations without executing it.
+
+    Migration provenance and symbol retirement are validated separately.
+    Supplying commands also requires their complete static JavaScript closure.
+    """
+    if not isinstance(artifacts,dict):
+        raise Refused('ADAPTER_PORT_FORMAT','Port artifacts must be a text file map.')
+    files={}
+    for name,text in artifacts.items():
+        path=Path(name) if isinstance(name,str) else None
+        if (path is None or path.is_absolute() or not path.parts or any(part in ('.','..') for part in path.parts) or
+                not isinstance(text,str) or '\0' in text):
+            raise Refused('ADAPTER_PORT_FORMAT','Port files must be UTF-8 text at adapter-relative paths.')
+        try:text.encode('utf-8')
+        except UnicodeEncodeError as error:raise Refused('ADAPTER_PORT_FORMAT','Port files must be UTF-8 text.') from error
+        if path.suffix=='.py':
+            try:compile(text,name,'exec')
+            except SyntaxError as error:raise Refused('ADAPTER_PORT_FORMAT','A generated Python helper does not compile.') from error
+        files[name]=text
+    if commands is not None:
+        if (not isinstance(commands,dict) or any(not isinstance(spec,dict) or
+                not {'site','name','browser','access'}<=set(spec) for spec in commands.values())):
+            raise Refused('ADAPTER_PORT_FORMAT','Artifact commands need exact CLI declaration metadata.')
+        declarations=[]
+        for name,text in files.items():
+            if Path(name).suffix not in ('.js','.mjs'):continue
+            declarations.extend(javascript_knowledge(text,'commands'))
+            parsed=javascript_knowledge(text,'imports')
+            if parsed['dynamic']:
+                raise Refused('ADAPTER_PORT_FORMAT','Browser port dependencies must be static adapter-local imports.')
+            for dependency in parsed['imports']:
+                if dependency.startswith('.'):
+                    path=Path(name).parent/dependency
+                    if any(part=='..' for part in path.parts) or str(path) not in files:
+                        raise Refused('ADAPTER_PORT_FORMAT','A browser port dependency is missing from its emitted files.')
+                elif not dependency.startswith(('@jackwener/opencli/','node:')):
+                    raise Refused('ADAPTER_PORT_FORMAT','A browser port dependency is not an OpenCLI or standard library import.')
+        for spec in commands.values():
+            matching=[row for row in declarations if row.get('site')==spec['site'] and row.get('name')==spec['name']]
+            if len(matching)!=1 or any(matching[0].get(key)!=spec.get(key) for key in ('domain','browser','access')):
+                raise Refused('ADAPTER_PORT_FORMAT','Browser port metadata must match exactly one emitted CLI declaration.')
+    return files
+
+
 def _prepare_port(source,site,variant,rendered,*,browser=False):
     """Return checked files/metadata; publication remains the caller's transaction."""
     identifier(site);identifier(variant)
@@ -71,35 +116,7 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
     if not browser:identifier(command.get('name'))
     if not rendered['files']:
         raise Refused('ADAPTER_PORT_FORMAT','An executable port must publish its command files.')
-    files={}
-    for name,text in rendered['files'].items():
-        path=Path(name) if isinstance(name,str) else None
-        if (path is None or path.is_absolute() or not path.parts or any(part in ('.','..') for part in path.parts) or
-                not isinstance(text,str) or '\0' in text):
-            raise Refused('ADAPTER_PORT_FORMAT','Port files must be UTF-8 text at adapter-relative paths.')
-        if path.suffix=='.py':
-            try:compile(text,name,'exec')
-            except SyntaxError as error:raise Refused('ADAPTER_PORT_FORMAT','A generated Python helper does not compile.') from error
-        files[name]=text
-    if browser:
-        declarations=[]
-        for name,text in files.items():
-            if Path(name).suffix not in ('.js','.mjs'):continue
-            declarations.extend(javascript_knowledge(text,'commands'))
-            parsed=javascript_knowledge(text,'imports')
-            if parsed['dynamic']:
-                raise Refused('ADAPTER_PORT_FORMAT','Browser port dependencies must be static adapter-local imports.')
-            for dependency in parsed['imports']:
-                if dependency.startswith('.'):
-                    path=Path(name).parent/dependency
-                    if any(part=='..' for part in path.parts) or str(path) not in files:
-                        raise Refused('ADAPTER_PORT_FORMAT','A browser port dependency is missing from its emitted files.')
-                elif not dependency.startswith(('@jackwener/opencli/','node:')):
-                    raise Refused('ADAPTER_PORT_FORMAT','A browser port dependency is not an OpenCLI or standard library import.')
-        for spec in commands.values():
-            matching=[row for row in declarations if row.get('site')==spec['site'] and row.get('name')==spec['name']]
-            if len(matching)!=1 or any(matching[0].get(key)!=spec[key] for key in ('domain','browser','access')):
-                raise Refused('ADAPTER_PORT_FORMAT','Browser port metadata must match exactly one emitted CLI declaration.')
+    files=validate_port_artifacts(rendered['files'],commands=commands if browser else None)
     source_files={}
     modules=rendered.get('source_modules')
     if not isinstance(modules,list) or not modules:
