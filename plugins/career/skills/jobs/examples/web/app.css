@@ -767,3 +767,9 @@ dialog:has(.dlg.editor) { width: min(720px, calc(100vw - 32px)); }
 .dlg.editor > * + * { margin-top: 10px; }
 .ed-ticks { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
 .ed-tick { display: flex; gap: 8px; align-items: center; }
+
+.daily-review { min-width: 0; }
+.daily-application { margin: 18px 0; padding-top: 12px; border-top: 1px solid var(--sep); }
+.daily-field { margin: 12px 0; }
+.daily-review pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; }
+.daily-review details { margin: 12px 0; }

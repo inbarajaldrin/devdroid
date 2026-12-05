@@ -926,6 +926,51 @@
     return open.find((x) => items.indexOf(x) > i) || open[0] || null;
   }
 
+  function dailyReviewPanel(ids) {
+    const panel = h('section', { class: 'card daily-review', 'aria-label': 'Daily application review' });
+    const load = h('button', { type: 'button', class: 'btn' }, 'Review daily applications');
+    load.addEventListener('click', async () => {
+      load.disabled = true;
+      try {
+        const shown = await api('/daily/preview', { method: 'POST', body: { ids } });
+        const entries = shown.items.map(item => h('article', { class: 'daily-application' },
+          h('h3', null, `${item.record.company}: ${item.record.title}`),
+          h('p', { class: 'small' }, `Fill digest: ${item.fill_digest}`),
+          item.preview.submission_terms ? h('pre', null, typeof item.preview.submission_terms === 'string' ? item.preview.submission_terms : JSON.stringify(item.preview.submission_terms, null, 2)) : null,
+          ...(item.preview.warnings || []).map(warning => h('p', { class: 'error' }, warning)),
+          ...item.preview.boxes.map(box => h('div', { class: 'daily-field' },
+            h('strong', null, box.label || box.name), h('pre', null, String(box.value == null ? '' : box.value)),
+            box.upload_sha256 ? h('p', { class: 'small' }, `Attachment SHA-256: ${box.upload_sha256}`) : null,
+            box.human_completed ? h('p', null, 'Personal action completed in the application form') : null,
+            ...(box.flags || []).map(flag => h('p', { class: 'error' }, flag.message || flag.text || JSON.stringify(flag))))),
+          ...item.holds.map(hold => h('p', { class: 'error' }, hold)),
+          h('details', null, h('summary', null, 'Complete form data and review'),
+            h('pre', null, JSON.stringify({ fill: item.fill, review: item.review, gate: item.gate }, null, 2)))));
+        const approve = h('button', { type: 'button', class: 'btn primary', disabled: !shown.items.length || shown.items.some(i => i.holds.length) },
+          `Approve ${shown.items.length} applications as previewed`);
+        approve.addEventListener('click', async () => {
+          approve.disabled = true;
+          try {
+            const result = await api('/daily/approve', { method: 'POST', body: {
+              items: shown.items.map(i => ({ id: i.id, seen: i.seen })), batch_digest: shown.batch_digest, by: BY } });
+            panel.replaceChildren(h('p', null, `Approved ${result.approved.length} applications as previewed.`));
+          } catch (error) {
+            panel.replaceChildren(h('p', { class: 'error', role: 'alert' }, error.message), load);
+            load.disabled = false;
+          }
+        });
+        panel.replaceChildren(h('h2', null, 'Review every application'),
+          h('p', null, 'Your approval covers exactly the answers, attachments and completed consent boxes displayed here.'),
+          ...entries, approve);
+      } catch (error) {
+        panel.replaceChildren(h('p', { class: 'error', role: 'alert' }, error.message), load);
+        load.disabled = false;
+      }
+    });
+    panel.append(load);
+    return panel;
+  }
+
   function renderToday(pane) {
     const state = loadState('batch', 'the batch');
     if (state) return pane.replaceChildren(state);
@@ -934,6 +979,7 @@
     const out = [];
     const acts = readyList(S.postings);
     if (acts.length) {
+      out.push(dailyReviewPanel(acts.map(p => p.id)));
       const n = (a) => acts.filter((p) => a.includes(ACTION_OF(p))).length;
       const parts = [[n(['submit']), 'ready to submit'], [n(['answer']), 'need your answer'], [n(['hold']), 'on hold']]
         .filter(([k]) => k).map(([k, t]) => `${k} ${t}`);

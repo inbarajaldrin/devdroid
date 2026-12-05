@@ -553,6 +553,16 @@ class Handler(BaseHTTPRequestHandler):
                         except Refused:
                             pass  # No install link until a reachable HTTPS origin is configured.
                 return self._json(200, out)
+            if parts == ["daily"]:
+                import daily
+                ids = qs.get('ids', [None])[0]
+                return self._json(200, daily.preview(self.store.workflow(), ids.split(',') if ids else None))
+            if parts == ["intake"]:
+                import intake
+                return self._json(200, intake.status(self.store.workflow()))
+            if parts == ["mail"]:
+                import mail
+                return self._json(200, mail.status(self.store.workflow().root))
             if parts == ["batch"]:
                 return self._json(200, self.store.workflow().batch())
             if parts == ["notifications"]:
@@ -661,6 +671,28 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if parts in (["daily", "preview"], ["daily", "approve"], ["intake"], ["intake", "channels"], ["mail", "poll"]):
+            try:
+                body = self._read_body()
+                if not isinstance(body, dict):
+                    return self._error(400, 'Supply a JSON object')
+                workflow = self.store.workflow()
+                if parts[0] == 'daily':
+                    import daily
+                    result = (daily.preview(workflow, body.get('ids')) if parts[1] == 'preview' else
+                              daily.approve(workflow, body.get('items'), body.get('batch_digest'), by=body.get('by', 'web')))
+                elif parts[0] == 'intake':
+                    import intake
+                    result = (intake.configure(workflow, body.get('channel'), enabled=body.get('enabled'), quota=body.get('quota'))
+                              if len(parts) == 2 else intake.add(workflow, body.get('url'), channel=body.get('channel', 'forwarded')))
+                else:
+                    import mail
+                    result = mail.poll(workflow.root)
+                return self._json(200, result)
+            except Refused as error:
+                return self._json(409, dict(code=error.code, error=str(error)))
+            except (ValueError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
         if len(parts) == 5 and parts[0] == 'postings' and parts[2] == 'review' and parts[4] in ('approve','edit','comment'):
             try:
                 from presentation import box_key, box_seen, review
