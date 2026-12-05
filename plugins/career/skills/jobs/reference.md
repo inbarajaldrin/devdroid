@@ -101,3 +101,31 @@ Use `career.py pick ID approved`, `fill ID`, `apply-edits ID`, `approve-submit I
 The local HTTP API and clients share this workflow. `GET /postings`, `/questions`, `/answers`, `/notifications`, `/settings`, `/models`, `/batch` and `/stamp` expose workspace state. Posting actions use `POST /postings/ID/ACTION`. Questions and chat save events before delivery; `questions.py pending --all` lists unread events. Your API token stays in `.private/` and is never included in public links.
 
 After a scan, run `tools/posting_guard.py records --write` on new records. Your agent writes `summary_ai` and sourced `company_info` from guarded text, then curates the ordered Today batch with `career.py batch`. Selection is not approval. `index.py` queries known records; `urgency.py` updates urgency from your settings. Keep deployment configuration, signing identity and paired device in the workspace, and activate only the services you request.
+
+
+## Daily review, forwarded links and mail replies
+
+The Today web screen offers **Review daily applications** for prepared forms. It shows each answer, attachment hash, completed consent box, terms and exact fill digest. One personal tap approves precisely those previews through the existing box and submit gates. Warnings, pending edits, unresolved application comments and open or unread coordinator questions hold the list. Changed material, answers, boxes or fills require a new preview; stale requests save no decisions. The approval entrance makes no browser writes, submissions, notifications or coordinator calls. It does not complete consent or other personal actions.
+
+```sh
+python3 tools/career.py --home /path/to/workspace daily preview job-one job-two > /path/to/workspace/daily-preview.json
+python3 tools/career.py --home /path/to/workspace daily approve --preview-file /path/to/workspace/daily-preview.json
+```
+
+Terminal approval requires the person to type yes. Without ids, preview selects ready applications from the saved batch. HTTP uses authenticated `GET /daily` (optional `?ids=job-one,job-two`) or `POST /daily/preview {ids:[...]}`, followed by `POST /daily/approve {items:[{id,seen}],batch_digest,by:"web"}`. The response contains the complete fill, review and client preview for each application. Use the returned digests unchanged.
+
+Each intake channel defaults off and has an independent setting in `settings.json`: `intake_channels.CHANNEL = {"enabled":false,"quota":null}`. Quotas report accepted links today; they never enable a channel, create a goal, authorize a fill or submit, or stop/expand a search. Forwarded links need a live public HTTPS destination. Credentials, unsafe redirects and dead links refuse. Known posting URLs, normalized tracking variants and saved application variants deduplicate. New records are explicitly untrusted, with company and role left unknown until reviewed.
+
+```sh
+python3 tools/career.py --home /path/to/workspace intake configure forwarded --enabled yes --quota 5
+python3 tools/career.py --home /path/to/workspace intake add https://careers.example.org/job/123 --channel forwarded
+python3 tools/career.py --home /path/to/workspace intake status
+```
+
+HTTP equivalents are `GET /intake`, `POST /intake/channels {channel,enabled,quota}` and `POST /intake {url,channel}`. Saved answers keep their existing `GET /answers` and `POST /answers/ID` entrances. Matching meaning and scope control reuse across forms; country facts stay in their country, differing polarity stays distinct, and Ask me every time persists. Answer changes revoke existing approvals and require form read-back again.
+
+Read-only mail polling defaults off. To select an already connected sign-in account explicitly, set `mail = {"enabled":true,"account":"ACCOUNT","query":"in:inbox","max_pages":10}` in workspace settings. `career.py mail poll` calls only sign-in's documented `google read ACCOUNT --service gmail -- users messages list|get --params JSON` route, fetching metadata headers, never bodies or attachments. It does not send, label or mark read. `career.py mail status` and authenticated `GET /mail` show durable observations; `POST /mail/poll {}` requests a read.
+
+A known application's `submission.mail = {"account":"ACCOUNT","thread_id":"GMAIL_THREAD_ID","message_ids":["<known-outbound-message-id>"]}` supplies exact reply references. Save these only from the person's known application correspondence. Subject, sender and public job data never establish personal identity or a match. Sent/draft messages do not match. One matching application is recorded as matched; zero or several remain visibly uncertain or ambiguous. No application status is inferred or changed. `data/mail.json` retains the account/query contract, page cursor, seen message ids, observations and failures. Changing account or query refuses until that saved cursor is reviewed. Failed partial reads preserve the cursor and observations without duplicating events on resume.
+
+Agent adapters use `daily.preview(workflow, ids=None)`, `daily.holds(workflow, pid)`, `intake.add(workflow, url, *, fetcher=None, channel="forwarded")` and `mail.poll(root, *, runner=None)`. A scheduled submit must refuse nonempty daily holds and still use the workflow's exact personal approval and guarded submission entrance. A scheduler never calls `daily.approve`. Tests inject liveness fetchers and sign-in runners; they do not read a real mailbox or employer page.

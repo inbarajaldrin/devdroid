@@ -29,6 +29,22 @@ def main(argv=None):
         command.add_argument("id")
         if action == "approve-submit":
             command.add_argument("--digest", dest="fill_digest", required=True)
+    command = commands.add_parser("daily", help="Preview or personally approve an exact bounded daily list")
+    daily = command.add_subparsers(dest="operation", required=True)
+    daily.add_parser("preview").add_argument("ids", nargs="*")
+    daily.add_parser("approve").add_argument("--preview-file", type=Path, required=True)
+    command = commands.add_parser("intake", help="Manage independent opt-in link intake channels")
+    intake = command.add_subparsers(dest="operation", required=True)
+    intake.add_parser("status")
+    item = intake.add_parser("add")
+    item.add_argument("url")
+    item.add_argument("--channel", default="forwarded")
+    item = intake.add_parser("configure")
+    item.add_argument("channel")
+    item.add_argument("--enabled", choices=("yes", "no"), required=True)
+    item.add_argument("--quota", type=int)
+    command = commands.add_parser("mail", help="Read-only Gmail reply observations")
+    command.add_argument("operation", choices=("poll", "status"))
     command = commands.add_parser("pick")
     command.add_argument("id")
     command.add_argument("decision", choices=("approved", "skipped"))
@@ -88,6 +104,27 @@ def main(argv=None):
     from workflow import Workflow
     from questions import AskError
     workflow = Workflow(root)
+    if action in ("daily", "intake", "mail"):
+        operation = args.pop("operation")
+        if action == "daily":
+            import daily
+            if operation == "preview":
+                result = daily.preview(workflow, args["ids"] or None)
+            else:
+                shown = json.loads(args["preview_file"].read_text())
+                if not sys.stdin.isatty() or input("Type yes to approve every exact displayed application: ") != "yes":
+                    raise Refused("PERSON_APPROVAL", "Approve the daily list in the app or type yes in a terminal.")
+                result = daily.approve(workflow, shown.get("items"), shown.get("batch_digest"), by="terminal-person")
+        elif action == "intake":
+            import intake
+            if operation == "configure":
+                args["enabled"] = args["enabled"] == "yes"
+            result = getattr(intake, operation)(workflow, **args)
+        else:
+            import mail
+            result = getattr(mail, operation)(workflow.root)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
     if action == "batch" and "why_file" in args:
         from batch import cli_items
         args["items"] = cli_items(args.pop("ids"), args.pop("why_file"))
