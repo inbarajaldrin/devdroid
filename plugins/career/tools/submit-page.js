@@ -54,6 +54,7 @@
       const el=resolve(field);
       if (!el.isConnected || !elements.has(el) || el.disabled || el.matches(':disabled') || dom.closest(el,'[inert],[aria-disabled=true]')) return refuse();
       if (!same(row.write,field.write) || !same(row.compare,field.compare)) return refuse();
+      if (!same(row.choice_identity,field.choice_identity) || !same(earlier.choice_identity,field.choice_identity)) return refuse();
       const nativeType=el.tagName==='TEXTAREA'?'textarea':el.tagName==='SELECT'?'select':el.type;
       if (el.matches('input,select,textarea') && ['fill','type','select','check','uncheck'].includes(field.write?.command) && nativeType!==field.type) return refuse();
       for (const part of field.write?.parts || []) {

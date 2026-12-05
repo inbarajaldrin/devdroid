@@ -1,0 +1,75 @@
+"""Learned DOM relationships use core prompt actions and the final digest guard."""
+import copy
+from pathlib import Path
+
+import pytest
+
+from runtime import Refused, write_json
+from test_form_reader import reader
+from test_native_choice_actions import attached
+
+
+SCRIPT = '''(hashFiles,catalog,core,helpers) => {
+  const root=document.querySelector('#prompt'),search=document.querySelector('#search'),popup=document.querySelector('#popup');
+  const visible=el=>!!el && !el.hidden && !!el.getClientRects().length;
+  const selector=el=>'#'+el.id;
+  const result=helpers.prompt({root,search,popup,visible,selector,
+    label:el=>el.getAttribute('aria-label') || el.textContent.trim(),
+    chips:[...root.querySelectorAll('[data-automation-id=selectedItem]')].map((element,i)=>{
+      element.id ||= 'chip-'+i;return {element,key:element.dataset.key};}),
+    options:[...popup.querySelectorAll('[data-automation-id=promptLeafNode]')].map(element=>({element,key:element.dataset.key,kind:element.dataset.kind,
+      non_submitting:true,evidence:'Fixture-owned handler changes this prompt without submitting.'})),
+    path:JSON.parse(root.dataset.path),commit:{command:'keys',key:'Enter',search_selector:'#search',non_submitting:true,evidence:'Fixture-owned Enter handler selects one chip.'}});
+  const handled=new Set(result.handled.map(selector));
+  const reasons=new Set(core.unknown.filter(item=>handled.has(item.selector)).map(item=>item.reason));
+  return {...core,fields:[...core.fields.filter(field=>!handled.has(field.selector)),result.field],
+    unreadable:core.unreadable.filter(reason=>!reasons.has(reason)),
+    handled_selectors:result.handled.map(el=>({selector:selector(el),field:result.field.name}))};
+}'''
+
+
+def prepared(reader, tmp_path, monkeypatch):
+    reader((Path(__file__).with_name('fixtures') / 'recorded-prompt.html').read_text())
+    script = tmp_path / 'recipes/prompt.js'
+    script.parent.mkdir()
+    script.write_text(SCRIPT)
+    write_json(tmp_path / 'data/active.json', {'posting_id':'job-one'})
+    write_json(tmp_path / 'data/postings/job-one.json', {'company':'Fixture','page_script':'recipes/prompt.js'})
+    return attached(reader, tmp_path, monkeypatch)
+
+
+def test_public_prompt_cascade_keeps_chip_identity_in_guarded_review(reader, tmp_path, monkeypatch):
+    browser = prepared(reader, tmp_path, monkeypatch)
+    options = browser.search_choices('Field of Study', 'Robotics')
+    assert options[0]['kind'] == 'branch'
+    browser.prompt_action('Field of Study', 'option', options[0])
+    leaf = next(f for f in browser.read()['fields'] if f['name']=='Field of Study')['choice']['live'][0]
+    browser.prompt_action('Field of Study', 'option', leaf)
+    assert browser.fill('Field of Study', 'Robotics', 'combobox') == {'choice_identity':[{'key':'robotics','label':'Robotics'}]}
+    page = browser.read()
+    rows = [{**field,'options':field.get('options',[]),'missing':False,'human_completed':False} for field in page['fields']]
+    approved = (rows,None,page['url'],page)
+    assert browser.preflight_submit('Submit application', approved)['career_preflight']
+    reader.command('eval', 'document.querySelector("[data-automation-id=selectedItem]").dataset.key="different-identity";true')
+    with pytest.raises(Refused):
+        browser.preflight_submit('Submit application', approved)
+    assert reader.command('eval', 'window.submits') == 0
+
+
+def test_public_prompt_enter_commit_reads_back_exact_chip(reader, tmp_path, monkeypatch):
+    browser = prepared(reader, tmp_path, monkeypatch)
+    browser.search_choices('Field of Study', 'Robotics')
+    browser.prompt_action('Field of Study','commit',{'key':'robotics','label':'Robotics'})
+    assert next(f for f in browser.read()['fields'] if f['name']=='Field of Study')['value']=='Robotics'
+    assert reader.command('eval','window.submits') == 0
+
+
+def test_workflow_verification_binds_chip_key_even_when_visible_label_is_unchanged():
+    from workflow import Workflow
+    row={'name':'Study','type':'combobox','required':False,'value':'Robotics','options':[],
+         'write':{'command':'inspect-prompt'},'compare':{'mode':'exact'},'choice_identity':[{'key':'one','label':'Robotics'}]}
+    field=copy.deepcopy(row)
+    field['choice_identity'][0]['key']='two'
+    with pytest.raises(Refused) as error:
+        Workflow.verify(None,[row],{'Study':field})
+    assert error.value.code=='READBACK_MISMATCH'

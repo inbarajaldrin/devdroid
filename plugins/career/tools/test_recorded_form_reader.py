@@ -22,7 +22,7 @@ def test_recorded_lever_labels_exclude_hidden_status_and_option_text(reader):
         'How did you hear about this internship? ✱',
     ]
     upload = fields[1]
-    assert upload['type'] == 'file' and upload['upload_native']
+    assert upload['type'] == 'file' and upload['upload_native'] and upload['required']
     assert upload['write'] == {'command': 'upload'}
     gender = fields[2]
     assert gender['options'] == ['Select ...', 'Male', 'Female', 'Decline to self-identify']

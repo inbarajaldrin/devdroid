@@ -416,10 +416,11 @@ class OpenCLIBrowser:
                 raise Refused('PAGE_SCRIPT', 'Choose a readable page script inside your workspace.')
             script = path.read_text().strip().removesuffix(';')
         rules = json.dumps(read_json(self.root / 'field-rules.json', {}))
+        prompt_reader = Path(__file__).with_name('prompt-page.js').read_text().strip()
         source = """(async (hashFiles=true, catalog={}, workspaceReader=PAGE_SCRIPT) => {
           const core=await BASE(hashFiles,catalog,STOPS);
           const sameSelector=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-          const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core)) : core;
+          const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core),{prompt:PROMPT_READER}) : core;
           if (!page || !Array.isArray(page.fields)) throw new Error('Workspace reader must return named fields');
           const handled=page.handled_selectors || [];
           const has=selector=>handled.some(item=>sameSelector(item.selector,selector) && page.fields.some(f=>f.name===item.field));
@@ -453,7 +454,7 @@ class OpenCLIBrowser:
           }
           return page;
         })"""
-        source = source.replace('BASE', base).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/human-stops.json', [])))
+        source = source.replace('BASE', base).replace('PROMPT_READER', prompt_reader).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/human-stops.json', [])))
         return source
 
     def _remember_stops(self, page):
@@ -496,7 +497,7 @@ class OpenCLIBrowser:
         field = self._field(name)
         choice = field.get('choice', {})
         from field_policy import personal_control
-        if (personal_control(field) or (field.get('write') or {}).get('command') != 'inspect-choice' or
+        if (personal_control(field) or (field.get('write') or {}).get('command') not in ('inspect-choice', 'inspect-prompt') or
                 not choice.get('requires_search') or not choice.get('search_selector')):
             raise Refused('FIELD_CONTRACT', 'Choose an observed, non-personal searchable field.')
         selector = field['selector']
@@ -630,7 +631,8 @@ class OpenCLIBrowser:
         page["identity_verified"] = not self.state.get('guest_probe')
         from workflow import personal_control
         humans = [f for f in page.get("fields", []) if personal_control(f)]
-        scope = {"url":page["url"], "step":page.get("step"), "fields":[{k:f.get(k) for k in ("name","selector","type","options","required")} for f in humans]}
+        scope = {"url":page["url"], "step":page.get("step"), "submission_terms":page.get('submission_terms'),
+                 "fields":[{k:f.get(k) for k in ("name","selector","type","options","required","visible_name","section","context")} for f in humans]}
         self.pending_human = scope if humans else None
         confirmed = any((q.get("applies_to") or {}).get("human_scope") == scope and q.get("status") == "answered" and
                         q.get("answer") == "Confirmed"
@@ -691,6 +693,7 @@ class OpenCLIBrowser:
             if kind == 'file':
                 if actual.get('value') != receipt['name'] or actual.get('sha256') != receipt['sha256']:
                     raise Refused('UPLOAD_RECEIPT', 'The core reader could not verify the root-scoped attachment.')
+                return {'name':receipt['name'], 'sha256':receipt['sha256']}
             elif not compare_value(actual.get('value'), receipt['value'], field.get('compare')):
                 raise Refused('READBACK_MISMATCH', 'The core reader could not verify the root-scoped value.')
             return receipt
@@ -729,7 +732,11 @@ class OpenCLIBrowser:
         if not isinstance(action, dict):
             raise Refused('FIELD_CONTRACT', 'The field must state its write action.')
         command = action.get('command')
-        if command == 'inspect-choice':
+        if command == 'inspect-prompt':
+            if field.get('value') != value or field.get('choice', {}).get('search'):
+                raise Refused('PROMPT_SELECTION_REQUIRED', 'Inspect and choose exact prompt leaves before rebuilding this fill.')
+            return {'choice_identity':field['choice_identity']}
+        elif command == 'inspect-choice':
             if value == '' and not field.get('required') and field.get('choice', {}).get('clear_selector'):
                 self._command('click',field['choice']['clear_selector'])
             else:
@@ -781,6 +788,14 @@ class OpenCLIBrowser:
         if len(candidates) != 1:
             raise Refused('REPEATER_CONTRACT', 'Choose exactly one observed sub-entry section.')
         return act_repeater(self, candidates[0], action, entry=entry)
+
+    def prompt_action(self, name, operation, selection):
+        from prompt_fields import choose_prompt_option, commit_prompt_search
+        field = self._field(name)
+        handlers = {'option':choose_prompt_option, 'commit':commit_prompt_search}
+        if operation not in handlers:
+            raise Refused('PROMPT_CONTRACT', 'Choose one exact observed prompt option or search commit.')
+        return handlers[operation](self, field, selection)
 
     def _click(self, key, name):
         page = self.read(); self._safe(page)
@@ -841,7 +856,7 @@ class OpenCLIBrowser:
         if name != (contract.get("submit_control") or {}).get("name"):
             raise Refused("SUBMIT_CONTROL", "The approved submit control changed.")
         # Only comparison data enters page context; local paths and evidence stay on disk.
-        keys=("name","field_name","type","required","options","context","human_completed","missing","upload_name","upload_sha256","write","compare")
+        keys=("name","field_name","type","required","options","context","human_completed","missing","upload_name","upload_sha256","write","compare","choice_identity")
         comparisons=[{**{key:row[key] for key in keys if key in row},"value":row["value"] if not upload_field(row) else ""} for row in rows]
         control_contract={key:contract.get(key) for key in ("heading","submit_control","submission_terms")}
         payload = {"rows":comparisons,"url":url,"contract":control_contract,"handle":self.state["handle"]}

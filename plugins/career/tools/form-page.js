@@ -22,7 +22,18 @@
     };
     return el?read(el).replace(/\s+/g,' ').trim():'';
   };
-  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ').trim() || questionLabel(el) || el.getAttribute('placeholder') || el.name || text(el);
+  const outerLabels=el=>{
+    const labels=[];let ambiguous=false;
+    for(let scope=dom.root(el);scope.host;scope=dom.root(scope.host)){
+      const host=scope.host,parent=dom.root(host);
+      const found=Array.from(parent.querySelectorAll('label')).filter(label=>visible(label) &&
+        (host.id && label.htmlFor===host.id || dom.contains(label,host)) && labelText(label));
+      if(found.length && dom.all('input,select,textarea',host).filter(input=>input.type!=='hidden').length!==1)ambiguous=true;
+      labels.push(...found);
+    }
+    return {labels:[...new Set(labels)],ambiguous};
+  };
+  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ').trim() || outerLabels(el).labels.map(labelText).join(' ') || questionLabel(el) || el.getAttribute('placeholder') || el.name || text(el);
   const selector=el=>{
     if(dom.root(el)!==document)return dom.locator(el);
     if(el.id && dom.all('#'+CSS.escape(el.id)).length===1)return '#'+CSS.escape(el.id);
@@ -36,12 +47,12 @@
   const belongs=el=>!dom.closest(el,'footer,nav') && (!formOf(el) || formOf(el)===activeForm);
   const formKey=el=>formOf(el)?selector(formOf(el)):null;
   const questionLabel=(el,group=[el])=>{
-    for(let node=el;node?.parentElement && node.parentElement!==formOf(el) && node.parentElement!==document.body;node=node.parentElement){
-      const container=node.parentElement;
+    for(let node=el;dom.parent(node) && dom.parent(node)!==formOf(el) && dom.parent(node)!==document.body;node=dom.parent(node)){
+      const container=dom.parent(node);
       // A question owns one native field or one complete named choice group.
-      const controls=Array.from(container.querySelectorAll('input,select,textarea')).filter(c=>c.type!=='hidden');
+      const controls=dom.all('input,select,textarea',container).filter(c=>c.type!=='hidden');
       if(controls.some(c=>!group.includes(c)))break;
-      if(!group.every(c=>container.contains(c)))continue;
+      if(!group.every(c=>dom.contains(container,c)))continue;
       const labels=Array.from(container.querySelectorAll('label')).filter(label=>visible(label) && !label.querySelector('input,select,textarea') && !group.some(control=>Array.from(control.labels || []).includes(label)));
       if(labels.length===1 && labelText(labels[0]))return labelText(labels[0]);
       const previous=node.previousElementSibling;
@@ -53,9 +64,9 @@
   };
   const precedingContext=el=>{
     const parts=[];
-    for(let node=el.closest('label') || el;node && node!==formOf(el) && node!==document.body;node=node.parentElement){
+    for(let node=dom.closest(el,'label') || el;node && node!==formOf(el) && node!==document.body;node=dom.parent(node)){
       const previous=node.previousElementSibling;
-      if(previous && !previous.matches('input,select,textarea') && !previous.querySelector('input,select,textarea,button'))parts.push(text(previous));
+      if(previous && visible(previous) && !previous.matches('input,select,textarea') && !dom.all('input,select,textarea,button',previous).length)parts.push(text(previous));
     }
     return parts.join(' ');
   };
@@ -180,9 +191,12 @@
     if(el.getAttribute('role')==='combobox' && el.tagName!=='SELECT' && !shell)unread(el,'Unread combobox: '+name(el));
     if(el.tagName==='SELECT' && el.multiple)unread(el,'Unread multiple selection: '+name(el));
     const legend=dom.closest(el,'fieldset')?.querySelector('legend');
-    const associated=Array.from(el.labels || []).map(labelText).join(' ').trim();
+    const outer=outerLabels(el);
+    const associated=[...new Set([...Array.from(el.labels || []),...outer.labels].map(labelText).filter(Boolean))].join(' ').trim();
+    if(outer.ambiguous)unread(el,'Ambiguous outer component label: '+associated);
     const inferred=associated?'':questionLabel(el);
     let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
+    field.required ||= /[✱*]\s*$/.test(field.visible_name || field.name);
     if(field.human_only && type!=='checkbox')field.value='';
     if(shell){
       const list=choiceList(el),key=selector(el),label=field.name,rawSearch=el.value || '';
@@ -220,7 +234,7 @@
       const groupName=el.closest('[role=radiogroup]');
       const question=text(legend) || (groupName && name(groupName)) || questionLabel(el,group);
       if(!question || group.some(r=>!name(r)) || new Set(group.map(name)).size!==group.length)unread(el,'Ambiguous radio question: '+el.name);
-      field={...field,name:question || el.name,visible_name:question || '',context:question || '',options:group.map(name),option_selectors:Object.fromEntries(group.map(r=>[name(r),selector(r)])),value:group.some(r=>r.checked)?name(group.find(r=>r.checked)):'',required:group.some(r=>r.required)};
+      field={...field,name:question || el.name,visible_name:question || '',context:question || '',options:group.map(name),option_selectors:Object.fromEntries(group.map(r=>[name(r),selector(r)])),value:group.some(r=>r.checked)?name(group.find(r=>r.checked)):'',required:group.some(r=>r.required) || /[✱*]\s*$/.test(question)};
       field.write={command:'check',option:true};
     }else if(type==='select'){
       field.options=Array.from(el.options).map(text);field.value=el.value?text(el.selectedOptions[0]):'';field.write={command:'select'};

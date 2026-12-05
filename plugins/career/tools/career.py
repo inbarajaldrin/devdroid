@@ -36,6 +36,11 @@ def main(argv=None):
     command.add_argument('id')
     command.add_argument('name')
     command.add_argument('--query', required=True)
+    for action in ('prompt-option', 'prompt-commit'):
+        command = commands.add_parser(action, help='Act on an exact observed prompt choice before approval')
+        command.add_argument('id')
+        command.add_argument('name')
+        command.add_argument('--selection-file', type=Path, required=True)
     command = commands.add_parser('entry', help='Act on one observed bounded sub-entry')
     command.add_argument('id')
     command.add_argument('name')
@@ -150,6 +155,8 @@ def main(argv=None):
     if "learning_file" in args:
         path = args.pop("learning_file")
         args["learning"] = json.loads(path.read_text()) if path else {}
+    if 'selection_file' in args:
+        args['selection'] = json.loads(args.pop('selection_file').read_text())
     if action == "gate":
         missing = workflow.gate(pid)
         result = {"allowed": not missing, "missing": missing}

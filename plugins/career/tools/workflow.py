@@ -297,7 +297,7 @@ class Workflow:
                 self.deliver_chat(message)
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
-        application_action = action in ("fill", "park", "resume-approved", "search-choice", "entry", "apply-edits", "submit", "confirm", "release", "recipe")
+        application_action = action in ("fill", "park", "resume-approved", "search-choice", "entry", "prompt-option", "prompt-commit", "apply-edits", "submit", "confirm", "release", "recipe")
         lock_root = self.root / ".application" if application_action else self.root
         with locked(lock_root, blocking=False):
             self.settings = read_json(self.root / "settings.json", {})
@@ -306,6 +306,7 @@ class Workflow:
                 return {"ok": True}
             handlers = {"pick": self.pick, "fill": self.start, "park": self.park, "resume-approved": self.resume_approved, "box": self.box,
                         "search-choice": self.search_choice, "entry": self.entry,
+                        "prompt-option": self.prompt_option, "prompt-commit": self.prompt_commit,
                         "apply-edits": self.apply_edits, "approve-submit": self.approve,
                         "submit": self.submit, "confirm": self.confirm, "release": self.release,
                         "recipe": self.recipe, "resolve-uncertain": self.resolve_uncertain}
@@ -406,6 +407,18 @@ class Workflow:
             raise Refused('APPROVAL_ACTIVE', 'Change sub-entries before personal submission approval or any attempt.')
         self.active(rec['id'])
         return self.browser.repeater(name, operation, entry=entry)
+
+    def prompt_option(self, rec, name, selection):
+        return self.prompt_action(rec, name, 'option', selection)
+
+    def prompt_commit(self, rec, name, selection):
+        return self.prompt_action(rec, name, 'commit', selection)
+
+    def prompt_action(self, rec, name, operation, selection):
+        if rec.get('submission', {}).get('attempted_at') or rec.get('ruling', {}).get('approved_at'):
+            raise Refused('APPROVAL_ACTIVE', 'Change prompt choices before personal submission approval or any attempt.')
+        self.active(rec['id'])
+        return self.browser.prompt_action(name, operation, selection)
 
     def page(self, page, url, *, prefix=None, allow_empty=False):
         if isinstance(page, dict) and page.get("unreadable"):
@@ -862,6 +875,8 @@ class Workflow:
                    **{key:field.get(key) for key in ("write","compare","scope","meaning","profile_key","disposition","resume","subject")},
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence, **({"draft_note": draft_note} if draft_note else {}),
                    "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing" or field.get("disposition") == "ask")}
+            if 'choice_identity' in field:
+                row['choice_identity'] = copy.deepcopy(field['choice_identity'])
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
             elif prior_plan and prior_plan.get('draft_contract'):row['draft_contract'] = prior_plan['draft_contract']
             row["step_id"] = self.step(page)["id"]
@@ -1176,7 +1191,7 @@ class Workflow:
     @staticmethod
     def approval_content(fill):
         return {**{key:fill.get(key) for key in ("url","account","site","proof_site","country","material_digest","review_min_words","complete","submission_terms","submit_control")},
-                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","step_id","write","compare","scope","meaning","profile_key","disposition")} for row in fill["rows"]],
+                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","step_id","write","compare","scope","meaning","profile_key","disposition","choice_identity")} for row in fill["rows"]],
                 "steps":[{key:step.get(key) for key in ("id","url","prefix","heading","next_control","submit_control","submission_terms")} for step in fill.get("steps",[])]}
 
     @staticmethod
@@ -1304,6 +1319,7 @@ class Workflow:
             expected = row.get("upload_name", row["value"]) if upload_field(row) else row["value"]
             if (field.get("value") != expected or field.get("type", "text") != row["type"] or
                     field.get("write") != row.get("write") or field.get("compare") != row.get("compare") or
+                    field.get('choice_identity') != row.get('choice_identity') or
                     field.get("options", []) != row["options"] or bool(field.get("required")) != row["required"] or field.get("context", "") != row.get("context", "") or
                     (upload_field(row) and field.get("sha256") != row.get("upload_sha256"))):
                 raise Refused("READBACK_MISMATCH", f"The page does not match the approved value or definition of {row['name']}.")

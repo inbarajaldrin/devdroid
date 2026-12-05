@@ -112,6 +112,8 @@ def test_core_shadow_fields_upload_and_composite_date_readback(reader, tmp_path,
     file = tmp_path / 'fixture.pdf'
     file.write_bytes(b'%PDF-1.0\nfixture bytes\x00\xff')
     receipt = browser.fill('Resume', str(file), 'file')
+    import hashlib
+    assert receipt == {'name':file.name, 'sha256':hashlib.sha256(file.read_bytes()).hexdigest()}
     fields = {f['name']:f for f in browser.read()['fields']}
     assert fields['Full Name']['value'] == 'Fictional Applicant'
     assert fields['From']['value'] == '2024-02'
@@ -203,3 +205,35 @@ def test_identically_named_radio_groups_in_separate_roots_stay_independent(reade
     browser.fill('Question 1', 'Yes', 'radio')
     browser.fill('Question 2', 'No', 'radio')
     assert [f['value'] for f in browser.read()['fields']] == ['Yes', 'No']
+
+
+def test_outer_shadow_label_keeps_visible_consent_and_benign_names(reader):
+    page=reader('''<h1>Application</h1><form><label for=agreement>I agree to the terms and consent to data processing</label><demo-answer id=agreement></demo-answer><button>Submit application</button></form>
+      <script>document.querySelector('demo-answer').attachShadow({mode:'open'}).innerHTML='<input type=checkbox aria-label=Response checked required>';</script>''')
+    assert page['fields'][0]['human_only']
+    assert any('labels disagree' in reason for reason in page['unreadable'])
+    with pytest.raises(Refused):OpenCLIBrowser._safe(page)
+    page=reader('''<form><label for=name>Full name</label><demo-answer id=name></demo-answer></form>
+      <script>document.querySelector('demo-answer').attachShadow({mode:'open'}).innerHTML='<input>';</script>''')
+    assert page['fields'][0]['name']=='Full name' and not page['fields'][0]['human_only']
+    assert not page['unreadable']
+
+
+def test_human_confirmation_expires_with_legal_context(reader, tmp_path, monkeypatch):
+    from runtime import write_json
+    reader('<h1>Application</h1><form><fieldset><legend>Consent to process contact details</legend><label>I agree<input type=checkbox checked required></label></fieldset><button>Submit application</button></form>')
+    with pytest.raises(Refused):
+        attached(reader,tmp_path,monkeypatch)
+    browser=OpenCLIBrowser({'live_browser_writes':'Enabled','account':'synthetic'},root=tmp_path,runner=reader.runner)
+    browser.state={'context':'fixture-context','handle':'owned-choice','account':'synthetic','site':'example','origin':reader.url,'tab':'unused'}
+    # Reuse the owned session receipt, including its exact live tab identity.
+    from runtime import read_json
+    browser.state=read_json(browser._path('owned-choice'))
+    with pytest.raises(Refused):browser.read()
+    previous=browser.pending_human
+    write_json(tmp_path/'data/questions/confirmed.json',{'status':'answered','answer':'Confirmed','applies_to':{'human_scope':previous}})
+    assert browser.read()['fields'][0]['human_completed']
+    assert browser.read()['fields'][0]['human_completed']
+    reader.command('eval','document.querySelector("legend").textContent="Consent to binding arbitration and background check";true')
+    with pytest.raises(Refused):browser.read()
+    assert browser.pending_human != previous
