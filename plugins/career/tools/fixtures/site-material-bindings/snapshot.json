@@ -1,0 +1,28 @@
+{
+  "profile": {
+    "work_history": [
+      {
+        "cv_source": "old/exp-current.tex",
+        "leave_empty": true,
+        "description": "Must stay empty"
+      },
+      {
+        "cv_source": "elsewhere/exp-early.tex",
+        "description": "  Profile wording.\nKeep this line.  "
+      },
+      "not an entry"
+    ]
+  },
+  "material": {
+    "texts": {
+      "cv/flavors/driver.tex": "% \\\\input{../common/exp-commented}\n\\input{../common/exp-early}\n\\input{../common/../common/exp-current.tex}\n\\input{../common/exp-unknown}\n\\input{../common/exp-missing} % explicitly absent from the complete inventory\n\\input{../common/skills-1p}\n\\input{../common/exp-early.old}\n",
+      "cv/common/exp-current.tex": "\\entry{Research~Engineer}{March 2024 - Present}\nExample \\& Sons\\\\\nFixture Project\\\\\n\\begin{expbullets}\n\\item Built \\href{https://docs.example.invalid}{exact tooling}, 17\\% faster. % ignored comment\n\\item Retained \\emph{human} wording.\n\\end{expbullets}\n\\begin{subentries}\n\\entry{First subproject}{}\n\\begin{bullets}\n\\item Shipped a unit.\n\\item Still \\textbf{exact}.\n\\end{bullets}\n\\end{subentries}\n",
+      "cv/common/exp-early.tex": "\\entry{Engineering Intern}{January 2021 - February 2022}\nFixture Company\\\\\n\\begin{bullets}\n\\item Designed a fixture.\n\\end{bullets}\n",
+      "cv/common/exp-unknown.tex": "\\entry{Undated Role}{Oddmonth 2032 - now}\nAnother Employer\\\\\n\\begin{expbullets}\n\\item Kept without invented dates.\n\\end{expbullets}\n",
+      "cv/common/skills-1p.tex": "\\item[\\textbf{Engineering}] \\textbf{ROS 2}, context outside bold, \\textbf{Gazebo}\n\\item \\textbf{Tools} Python, C++ and SQL, Planning (A, B), R\\&D.\n\\item \\textbf{Repeat} python, SQL, Rust.\n\\item[\\textbf{All tools}] Docker and Git, Linux.\n",
+      "cv/common/skills-core.tex": "\\item \\textbf{Fallback} Ansible and Shell, Python.\n"
+    },
+    "driver": "cv/flavors/driver.tex",
+    "complete": true
+  }
+}
