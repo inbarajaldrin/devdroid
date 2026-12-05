@@ -64,6 +64,28 @@ function publishInstallation(root,work){
   try{fs.mkdirSync(lock,{mode:0o700});}catch(e){insist(e.code!=='EEXIST','INSTALL_BUSY','Another installation owns '+lock+'; retry after it finishes, or inspect an interrupted installation before removing its lock');throw e;}
   try{return work();}finally{fs.rmdirSync(lock);}
 }
+// Count file bytes without following links, including links inside a backup.
+function backupBytes(file){
+  const stat=fs.lstatSync(file);
+  if(stat.isSymbolicLink())return 0;
+  return stat.isDirectory()?fs.readdirSync(file).reduce((sum,name)=>sum+backupBytes(path.join(file,name)),0):stat.isFile()?stat.size:0;
+}
+function pruneBackups(directory,keepBackup){
+  const report={count:0,bytes:0};
+  const backups=fs.readdirSync(directory,{withFileTypes:true})
+    .filter(e=>e.isDirectory() && /^runtime-backup-[0-9]+$/.test(e.name))
+    .map(e=>({name:e.name,time:BigInt(e.name.slice('runtime-backup-'.length))}))
+    .sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:a.name.localeCompare(b.name));
+  const keep=new Set(backups.slice(0,3).map(e=>e.name));
+  if(keepBackup)keep.add(path.basename(keepBackup));
+  for(const {name} of backups){
+    if(keep.has(name))continue;
+    const file=path.join(directory,name);
+    try{const bytes=backupBytes(file);fs.rmSync(file,{recursive:true});report.count++;report.bytes+=bytes;}
+    catch(e){(report.errors||=[]).push({name,error:e.message});}
+  }
+  return report;
+}
 async function install({ directory, config, bundle, execute = run, env = process.env, upgrade = false, migration, platform = process.platform }) {
   services.definition({directory,platform});
   if (migration) {
@@ -118,7 +140,10 @@ async function install({ directory, config, bundle, execute = run, env = process
       return {backup,service:services.stage({directory,account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript}})};
     });
     if(upgrade){try{service.interactive=await services.makeInteractive({directory,account,platform,linger:config.linger,env:{...env,ASK_SCRIPT:askScript},execute});}catch(e){service.interactive={changed:false,error:e.message};}}
-    return { ok: true, directory, backup, service, serviceInstalled: false, linked: false };
+    const pruned=env.TEXT_DEFER_BACKUP_PRUNE==='1' || service.interactive?.error
+      ? {count:0,bytes:0,deferred:true}
+      : publishInstallation(runtimeRoot,()=>pruneBackups(directory,backup));
+    return { ok: true, directory, backup, pruned, service, serviceInstalled: false, linked: false };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 async function doctor({ directory, roundTripId, call = request, forward = remote, execute = run, platform = process.platform, env = process.env, rulesTimeoutMs = 2000, rulesBudgetMs = 5000 }) {
@@ -348,14 +373,14 @@ async function discover(execute = run,{env=process.env,selected=[]}={}) {
   return { hosts: checked };
 }
 async function main() {
-  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: validate --config FILE --rules FILE\nunlink-stale [--directory DIR] [--account NAME] [--confirmed] (log out this relaying machine\'s old, unused WhatsApp device)\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
+  if(process.argv.length===3 && process.argv[2]==='--help'){console.log('text setup: prune-backups [--directory DIR] [--account NAME] [--keep-backup PATH] (after a healthy update)\nvalidate --config FILE --rules FILE\nunlink-stale [--directory DIR] [--account NAME] [--confirmed] (log out this relaying machine\'s old, unused WhatsApp device)\ninstall --config FILE (--rules FILE | --migration FILE) [--upgrade] [--host HOST]\ndoctor [--round-trip ID] | resume-point | repair | discover [--host HOST] | convert --source FILE --host HOST --output FILE | sync-rules --host HOST | link --phone-stdin [--host HOST]\nUse --directory DIR for local runtime operations; remote setup uses its default destination. --account NAME selects an account.\nSee skills/text/references/operations.md for config format, optional conversion inputs and the user-present live round.');return;}
   const [cmd, ...args] = process.argv.slice(2), flags = {};
   for (let i = 0; i < args.length; i++) {
     if (['--upgrade','--phone-stdin','--window','--confirmed'].includes(args[i])) {insist(!flags[args[i]],'SETUP_OPTION','Repeated option'); flags[args[i]] = true; continue; }
     insist(args[i]!=='--phone','PHONE_STDIN_REQUIRED','Use --phone-stdin so phone digits never appear in process listings');
-    insist(['--directory', '--account', '--config', '--rules', '--source', '--output', '--host', '--round-trip', '--env', '--plist', '--sent-index', '--migration'].includes(args[i]) && args[i + 1] && !flags[args[i]], 'SETUP_OPTION', 'Unknown, repeated or missing setup option'); flags[args[i]] = args[++i];
+    insist(['--keep-backup', '--directory', '--account', '--config', '--rules', '--source', '--output', '--host', '--round-trip', '--env', '--plist', '--sent-index', '--migration'].includes(args[i]) && args[i + 1] && !flags[args[i]], 'SETUP_OPTION', 'Unknown, repeated or missing setup option'); flags[args[i]] = args[++i];
   }
-  const options = { 'unlink-stale':['--directory','--confirmed'], validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
+  const options = { 'prune-backups':['--directory','--keep-backup'], 'unlink-stale':['--directory','--confirmed'], validate:['--config','--rules','--directory'], install: ['--directory', '--host','--config', '--rules', '--upgrade', '--migration'], doctor: ['--directory', '--round-trip'], 'resume-point':['--directory'], repair: ['--directory', '--round-trip'], discover: ['--host'], convert: ['--source', '--output', '--host', '--env', '--plist', '--sent-index'], 'sync-rules': ['--directory', '--rules', '--host'], link: ['--directory', '--host', '--phone-stdin', '--window'] };
   insist(options[cmd], 'SETUP_COMMAND', 'Use validate, install, doctor, repair, resume-point, discover, convert, sync-rules, link or unlink-stale');
   for (const flag of Object.keys(flags)) insist(flag === '--account' || options[cmd].includes(flag), 'OPTION_NOT_APPLICABLE', `${flag} does not apply to ${cmd}`);
   insist(!(['link','install'].includes(cmd) && flags['--host'] && flags['--directory']), 'REMOTE_DIRECTORY_UNSUPPORTED', 'Remote setup uses the host’s installed default runtime');
@@ -363,7 +388,11 @@ async function main() {
   const installed = read(path.join(installedDirectory, 'config.json'), {});
   const directory = runtimeDirectory(flags['--directory'] || process.env.TEXT_HOME, flags['--account'] || process.env.TEXT_ACCOUNT || installed.account || 'main', installedDirectory);
   let result;
-  if (cmd === 'install') result = await (flags['--host']?installRemote:install)({ directory,host:flags['--host'], config: { ...read(flags['--config'], null), account: flags['--account'] || process.env.TEXT_ACCOUNT || 'main' }, bundle: flags['--rules'] ? read(flags['--rules'], null) : undefined, upgrade: flags['--upgrade'], migration: flags['--migration'] ? read(flags['--migration'], null) : undefined });
+  if(cmd==='prune-backups') {
+    const root=(flags['--account'] || 'main')==='main'?directory:path.resolve(directory,'../..');
+    result={ok:true,pruned:publishInstallation(root,()=>pruneBackups(directory,flags['--keep-backup']))};
+  }
+  else if (cmd === 'install') result = await (flags['--host']?installRemote:install)({ directory,host:flags['--host'], config: { ...read(flags['--config'], null), account: flags['--account'] || process.env.TEXT_ACCOUNT || 'main' }, bundle: flags['--rules'] ? read(flags['--rules'], null) : undefined, upgrade: flags['--upgrade'], migration: flags['--migration'] ? read(flags['--migration'], null) : undefined });
   else if(cmd==='validate'){insist(flags['--config']&&flags['--rules'],'VALIDATE_ARGUMENT','validate needs --config and --rules');const config=configOK(read(flags['--config'],null));result={ok:true,bundle:require('../engine/lib/rules.cjs').validateWiring(config,validate(read(flags['--rules'],null)))};}
   else if (cmd === 'unlink-stale') result=await unlinkStale({directory,confirmed:!!flags['--confirmed']});
   else if (cmd === 'resume-point') result=await resumePoint({directory});

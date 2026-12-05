@@ -162,13 +162,14 @@ async function migrateDocs(provider,{env,platform,latest,completed}){
     completed.push(host+':removed '+old.id);
   }
 }
-async function runtimeCommand(runtime,command,providers,env){
+async function runtimeCommand(runtime,command,providers,env,extra=[]){
   const root=sourceFor(providers,runtime.kind);
   if(!root)throw Error(`Installed ${runtime.kind} runtime has no installed plugin; install that plugin before updating.`);
   if(runtime.kind==='text'){
     const args=[path.join(root,'scripts/setup.cjs'),command,'--directory',runtime.base,'--account',runtime.account];
     if(command==='install')args.push('--upgrade','--config',path.join(runtime.root,'config.json'),'--rules',path.join(runtime.root,'rules.json'));
-    return run('node',args,{env,json:true,timeout:command==='install'?600000:30000});
+    args.push(...extra);
+    return run('node',args,{env:command==='install'?{...env,TEXT_DEFER_BACKUP_PRUNE:'1'}:env,json:true,timeout:command==='install'?600000:30000});
   }
   return run('node',[path.join(root,'scripts/sign-in.mjs'),command],{env,json:true,timeout:command==='setup'?600000:30000});
 }
@@ -194,6 +195,7 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
   const dirs=locations(env);fs.mkdirSync(dirs.cache,{recursive:true,mode:0o700});
   const lock=path.join(dirs.cache,'update.lock');
   try{fs.mkdirSync(lock);}catch{throw Error('Another devdroid update is running. If interrupted, inspect '+lock+' and backups before removing the lock.');}
+  const textInstalls=[],pruned=[];
   const options={env,platform},backups=[],stopped=[],completed=[],doctors=[],skipped=[];
   let backup,providers;
   const reload='Claude Code: run /reload-plugins. Codex: restart the session and review changed hooks in /hooks.';
@@ -232,7 +234,8 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
     for(const runtime of installedRuntimes)backups.push(backupRuntime(runtime,path.join(backup,runtime.kind+(runtime.account?'-'+runtime.account:'')),env,platform));
     if(backups.length)write(path.join(backup,'receipt.json'),{installed:plan.installed,latest:plan.latest,backups});
     for(const runtime of installedRuntimes){
-      await runtimeCommand(runtime,runtime.kind==='text'?'install':'setup',providers,env);
+      const result=await runtimeCommand(runtime,runtime.kind==='text'?'install':'setup',providers,env);
+      if(runtime.kind==='text')textInstalls.push({runtime,backup:result.backup});
       await start(runtime,providers,options);doctors.push({plugin:runtime.kind,account:runtime.account,result:await health(runtime,providers,env)});
     }
     const career=sourceFor(providers,'career');
@@ -248,7 +251,12 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
     const migrationReport=signInMigrations?.length?{signInMigrations}:{};
     write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped,signInReview,...migrationReport});
     fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
-    return {ok:true,message:signInMigrations?.length?`Updated to v${plan.latest}; ${signInMigrations.length} login extension migrations need attention. See signInMigrations; those logins remain blocked`:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,...migrationReport};
+    // Cleanup follows publication and every health check. Cleanup failures must not roll back a healthy release.
+    for(const {runtime,backup:keep} of textInstalls){
+      try{pruned.push({account:runtime.account,...await runtimeCommand(runtime,'prune-backups',providers,env,keep?['--keep-backup',keep]:[])});}
+      catch(error){pruned.push({account:runtime.account,error:redact(error.message,env)});}
+    }
+    return {ok:true,pruned,message:signInMigrations?.length?`Updated to v${plan.latest}; ${signInMigrations.length} login extension migrations need attention. See signInMigrations; those logins remain blocked`:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,...migrationReport};
   }catch(error){
     const rollbackErrors=[];
     for(const saved of [...backups].reverse()){

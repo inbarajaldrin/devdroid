@@ -592,6 +592,14 @@ resolves literal dependencies without executing user code, and stages dependency
 separately. Healthy dependency patches and custom service settings are preserved; macOS
 plists without ProcessType gain Interactive, and the matching installed job is reloaded.
 
+Successful installs prune only direct account-local directories named
+`runtime-backup-<digits>`, keeping the three newest numeric timestamps and always
+protecting the backup just created (so an unusual clock can leave four).
+Setup returns `pruned.count` and `pruned.bytes` (regular file bytes; links are not
+followed), plus any cleanup errors. Failed staging or service reloads do not prune.
+Core updates defer pruning until all health checks and update publication succeed;
+their separate rollback copies remain untouched. Each account is pruned separately.
+
 Installing the sole secondary account records its name as `othersAccount` in the
 main config on that machine. Installing main after secondary does the same. An
 explicit saved choice is preserved; with several secondary accounts and no choice,

@@ -59,8 +59,9 @@ else if(bin==='codex'&&args[1]==='remove'){
 else if(bin==='node'){
  const script=args[0],command=args[1];
  if(script.endsWith('setup.cjs')&&command==='install'){
+  if(process.env.TEXT_DEFER_BACKUP_PRUNE!=='1'){console.error('cleanup must wait for health');process.exit(1);}
   const base=args[args.indexOf('--directory')+1],account=args[args.indexOf('--account')+1],dir=account==='main'?base:path.join(base,'accounts',account);put(path.join(dir,'runtime/marker'),'new text '+account);put(path.join(dir,'source-manifest.json'),{new:true});
-  if(process.env.FAIL_AT==='text-'+account){console.error('upgrade failed for '+account);process.exit(1);}output({ok:true});
+  if(process.env.FAIL_AT==='text-'+account){console.error('upgrade failed for '+account);process.exit(1);}output({ok:true,backup:path.join(dir,'runtime-backup-100')});
  }else if(script.endsWith('sign-in.mjs')&&command==='setup'){put(path.join(process.env.SIGN_IN_HOME,'runtime/marker'),'new browser');put(path.join(process.env.SIGN_IN_HOME,'opencli/marker'),'new cli');put(path.join(process.env.SIGN_IN_HOME,'install.json'),{new:true});output({ok:true,data:{healthy:true}});}
  else if(command==='review-needed')output({ok:true,data:fs.existsSync(path.join(home,'review-needed.json'))?read('review-needed.json'):{count:0,logins:[]}});
  else if(command==='doctor'&&process.env.DOCTOR_BAD==='1'&&!script.includes('runtime/'))output({ok:false,issues:[{code:'BAD_HEALTH',error:'fake health failure'}],next:'run repair'});
@@ -90,6 +91,10 @@ test('success updates both hosts, disabled plugins, every installed account and 
   assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'runtime/marker'),'utf8'),'new text main');assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'runtime/marker'),'utf8'),'new browser');assert.equal(JSON.parse(fs.readFileSync(path.join(f.env.TEXT_HOME,'auth/creds.json'))).secret,'preserve');assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'profiles/person/marker'),'utf8'),'preserve login');
   assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'accounts/personal/runtime/marker'),'utf8'),'new text personal');assert.equal(fs.existsSync(path.join(f.env.TEXT_HOME,'accounts/personal/accounts')),false);
   assert.match(fs.readFileSync(path.join(f.env.CODEX_HOME,'config.toml'),'utf8'),/^# keep this comment\n\[plugins\."apple-docs@devdroid"\]\nenabled = false\n/);
+  const cleanup=calls.filter(c=>c.bin==='node'&&c.args[1]==='prune-backups');
+  assert.equal(cleanup.length,2);
+  assert.ok(cleanup.every(c=>c.args.includes('--keep-backup')&&c.args.at(-1).endsWith('runtime-backup-100')));
+  assert.ok(cleanup.every(c=>calls.indexOf(c)>calls.findLastIndex(x=>x.args.includes('doctor')||x.args[0]?.endsWith('doctor.py'))));
   assert.ok(result.backup);assert.match(result.reload,/reload-plugins/);assert.match(result.reload,/restart/i);
   assert.deepEqual(result.signInReview,{count:0,logins:[]});assert.equal(result.signInReview.prompt,undefined);
 });
@@ -167,7 +172,7 @@ test('runtimes absent are skipped without installing or starting them',async t=>
  assert.deepEqual(result.signInReview,{count:0,logins:[]});
 });
 test('a failed doctor rolls back and gives its diagnosis and fix',async t=>{
- const f=fixture(t),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');f.env.DOCTOR_BAD='1';const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'darwin'});assert.equal(result.ok,false);assert.match(result.error,/BAD_HEALTH|fake health failure/);assert.match(result.error,/repair/);assert.ok(f.calls().some(c=>c.bin==='launchctl'));assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'runtime/marker'),'utf8'),'old text main');
+ const f=fixture(t),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');f.env.DOCTOR_BAD='1';const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'darwin'});assert.equal(result.ok,false);assert.ok(!f.calls().some(c=>c.args[1]==='prune-backups'));assert.match(result.error,/BAD_HEALTH|fake health failure/);assert.match(result.error,/repair/);assert.ok(f.calls().some(c=>c.bin==='launchctl'));assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'runtime/marker'),'utf8'),'old text main');
 });
 test('an explicit branch is kept through planning and provider refresh',async t=>{
  const f=fixture(t,{runtimes:false}),{planUpdate,applyUpdate}=await import('../scripts/update.mjs');f.env.DEVDROID_UPDATE_CHANNEL='prerelease';f.env.DEVDROID_UPDATE_REF='test-release';
