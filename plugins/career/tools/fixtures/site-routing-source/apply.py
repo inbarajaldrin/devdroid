@@ -87,3 +87,15 @@ def required_gaps(defined: list[dict], rows: list[dict]) -> list[str]:
     return out
 
 raise RuntimeError("Original source must never execute")
+
+def apply_url(url: str) -> str:
+    u = (url or '').split('#')[0]
+    ats = detect_ats(u)
+    if ats == 'ashby' and (not re.search('/application/?(\\?|$)', u)):
+        base, _, q = u.partition('?')
+        return base.rstrip('/') + '/application' + (f'?{q}' if q else '')
+    if ats == 'lever' and (not re.search('/apply/?(\\?|$)', u)):
+        return u.split('?')[0].rstrip('/') + '/apply'
+    if ats == 'workday':
+        return re.sub('(myworkday(?:jobs|site)\\.com)/[a-z]{2}-[A-Z]{2}/', '\\1/en-US/', u, count=1)
+    return u

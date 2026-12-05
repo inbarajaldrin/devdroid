@@ -16,7 +16,7 @@ BUILTINS = {'str', 'int', 'float', 'bool', 'list', 'dict', 'set', 'tuple', 'len'
             'IndexError', 'Exception', 'RuntimeError', 'StopIteration'}
 METHODS = {'get', 'items', 'keys', 'values', 'append', 'extend', 'add', 'update', 'setdefault', 'pop',
            'copy', 'strip', 'lstrip', 'rstrip', 'lower', 'upper', 'casefold', 'title', 'capitalize',
-           'split', 'rsplit', 'splitlines', 'join', 'replace', 'startswith', 'endswith', 'find', 'rfind',
+           'split', 'rsplit', 'splitlines', 'partition', 'join', 'replace', 'startswith', 'endswith', 'find', 'rfind',
            'count', 'index', 'isdigit', 'isalpha', 'isalnum', 'isspace', 'removeprefix', 'removesuffix',
            'format', 'format_map', 'sort', 'reverse', 'discard', 'difference', 'intersection', 'union',
            'match', 'fullmatch', 'search', 'sub', 'findall', 'finditer', 'group', 'groups', 'groupdict',

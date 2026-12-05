@@ -87,6 +87,14 @@ def test_shared_site_routing_and_required_field_helpers_execute_in_user_adapter(
     target='https://jobs.lever.co/example/fixture'
     assert helper('form_url',{'rec':{'url':'https://www.linkedin.com/jobs/view/123','posting':{'apply_url':target}}})==target
     assert helper('required_gaps',{'defined':[{'key':'one','label':'Required','required':True}], 'rows':[]})==['Required: not in the fill']
+    for url,wanted in [
+        ('https://jobs.ashbyhq.com/example/id?x=1#section','https://jobs.ashbyhq.com/example/id/application?x=1'),
+        ('https://jobs.ashbyhq.com/example/id/application?x=1','https://jobs.ashbyhq.com/example/id/application?x=1'),
+        ('https://jobs.lever.co/example/id?x=1','https://jobs.lever.co/example/id/apply'),
+        ('https://example.myworkdayjobs.com/fr-FR/External/job/id','https://example.myworkdayjobs.com/en-US/External/job/id'),
+        ('https://careers.example.invalid/job#section','https://careers.example.invalid/job'),
+        (None,'')]:
+        assert helper('apply_url',{'url':url})==wanted
     assert not api.describe('application-routing')['registration_needs']
 
 
