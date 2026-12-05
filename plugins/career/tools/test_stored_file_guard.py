@@ -4,12 +4,15 @@ if __package__:
 else:
     import environment
 
+import hashlib
 import json
 
 import pytest
 
 from root_actions import root_source
 from runtime import CODE
+from site_adapter_import import Source
+from site_stored_files import render_stored_files
 from test_form_reader import reader
 
 
@@ -140,3 +143,50 @@ def test_missing_or_throwing_dom_dependency_is_false(reader):
 @pytest.mark.parametrize('value', [False, True, None, 0])
 def test_optional_auth_metadata_requires_exact_false(reader, key, value):
     check(reader, 'observed['+json.dumps(key)+']='+json.dumps(value)+';', expected=value is False)
+
+
+@pytest.fixture(scope='module')
+def rendered_observer():
+    return render_stored_files(Source(CODE / 'fixtures/stored-files'), 'linkedin')
+
+
+def test_descriptor_and_emitted_runtime_share_the_exact_observer(rendered_observer):
+    descriptor = rendered_observer['observer_descriptor']
+    source = descriptor['observer']['source']
+    assert descriptor['observer']['sha256'] == hashlib.sha256(source.encode()).hexdigest()
+    body = {key:value for key,value in descriptor.items() if key != 'sha256'}
+    assert descriptor['sha256'] == hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    assert rendered_observer['files']['stored-file-observer.json'] == json.dumps(descriptor, sort_keys=True, separators=(',', ':'))+'\n'
+    assert 'const readCards = '+source+';\n' in rendered_observer['files']['stored-file-runtime.mjs']
+
+
+SHARED_CASES = [
+    ('label', '', '', True),
+    ('native-radio', "node('#chosen-radio').style.display='';", '', True),
+    ('no-form', "const form=node('#owned-form');form.replaceWith(...form.childNodes);", '', True),
+    ('fresh-name-changed', '', "node('#chosen-card .filename').textContent='Changed.pdf';", False),
+    ('fresh-date-changed', '', "node('#chosen-card .when').textContent='Yesterday';", False),
+    ('no-final-radio-reference', '', "document.querySelectorAll('#apply-dialog input,#apply-dialog label').forEach(element=>element.remove());", False),
+    ('role-without-native-control', '', "const originalRadio=node('#chosen-radio'),role=document.createElement('span');role.id=originalRadio.id;role.setAttribute('role','radio');role.setAttribute('aria-checked','true');originalRadio.replaceWith(role);", False),
+    ('no-observable-asset-id', '', "node('#chosen-card').removeAttribute('data-file-id');", False),
+    ('fresh-selection-changed', '', "node('#old-radio').checked=true;", False),
+    ('hidden-list', '', "const more=document.createElement('button');more.textContent='Show more resumes';node('#apply-dialog').append(more);", False),
+]
+
+
+@pytest.mark.parametrize('name,initial,change,expected', SHARED_CASES, ids=[case[0] for case in SHARED_CASES])
+def test_guard_consumes_the_shared_observer_full_same_dom_result(reader, rendered_observer, name, initial, change, expected):
+    descriptor = rendered_observer['observer_descriptor']
+    setup = '''
+      const dom=(ROOT)(document), clone=value=>structuredClone(value);
+      const node=selector=>document.querySelector(selector);
+      const readSavedCards=(OBSERVER), config=CONFIG;
+      INITIAL
+      const firstObservation=readSavedCards('dialog',config,dom), selectedCard=firstObservation.cards.find(card=>card.selected);
+      let approved={scope:firstObservation.scope,url:firstObservation.url,surface:clone(firstObservation.surface),
+        asset:{id:selectedCard.id,name:selectedCard.name,when:selectedCard.when},ref:clone(selectedCard.ref),
+        control:clone(selectedCard.control.locator),container:clone(selectedCard.container)};
+      CHANGE
+      const observed=readSavedCards('dialog',config,dom);
+    '''.replace('ROOT', root_source()).replace('OBSERVER', descriptor['observer']['source']).replace('CONFIG', json.dumps(descriptor['config'])).replace('INITIAL', initial).replace('CHANGE', change)
+    check(reader, expected=expected, setup=setup)
