@@ -78,7 +78,7 @@ def test_native_read_and_final_guard_dependency_change_invalidates_binding(contr
     assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
 
 
-@pytest.mark.parametrize('name',['stored_files.py','stored_file_browser.py','stored-file-guard.js'])
+@pytest.mark.parametrize('name',['stored_files.py','stored_file_browser.py','stored-file-guard.js','stored-file-page.js'])
 def test_optional_stored_file_helper_appearance_invalidates_browser_proof(contract,name):
     code,check=contract;proof=fixture_proof(check,evidence())
     assert check['core_contract']['files'][name] is None

@@ -17,7 +17,7 @@ from runtime import CODE, Refused
 READERS=('form-page.js','site-state.js','structured-page.js','prompt-page.js',
          'reader_source.py','root_actions.py','submit-page.js')
 COMMON_HELPERS=('runtime.py','field_policy.py','structured_fields.py','prompt_fields.py','current_requests.py')
-_STORED=('stored_files.py','stored_file_browser.py','stored-file-guard.js')
+_STORED=('stored_files.py','stored_file_browser.py','stored-file-guard.js','stored-file-page.js')
 FACILITY_HELPERS={'workflow':('integrations.py','entry_plans.py','site_adapters.py',*_STORED),
                   'integrations':('workflow.py','site_adapters.py',*_STORED)}
 OPERABLE={'reader-normalized','owned-context','native-readback','final-guard','unaccounted-controls-preserved'}
