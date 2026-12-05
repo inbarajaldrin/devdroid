@@ -97,7 +97,7 @@ class SiteAdapters:
                 selected = identifier(selected)
                 if selected in group:
                     layers.append((kind + '/' + selected, group[selected]))
-        commands, notes, versions, reader, field_rules, login, capabilities = {}, [], [], None, [], site, {}
+        commands, notes, versions, reader, field_rules, login, capabilities, searches = {}, [], [], None, [], site, {}, []
         for name, layer in layers:
             if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
                     isinstance(layer.get('version'), bool) or layer['version'] < 1 or
@@ -131,6 +131,14 @@ class SiteAdapters:
                 except OSError as error:
                     raise Refused('ADAPTER_NOTES', 'A declared adapter notes file could not be read.') from error
             versions.append(dict(layer=name, version=layer['version']))
+            if 'searches' in layer:
+                try:
+                    queries=json.loads(inside(directory,layer['searches']).read_text())
+                except (OSError,ValueError) as error:
+                    raise Refused('ADAPTER_SEARCHES','Cannot read saved platform searches.') from error
+                if not isinstance(queries,list) or any(not isinstance(query,str) for query in queries):
+                    raise Refused('ADAPTER_SEARCHES','Saved platform searches must be query strings.')
+                searches.extend(dict(layer=name,query=query,arguments=[query]) for query in queries)
             if 'field_rules' in layer:
                 path = inside(directory, layer['field_rules'])
                 try:
@@ -173,7 +181,7 @@ class SiteAdapters:
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
             entry['required_for'].append(operation)
         return dict(site=site, login=login, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes,
-                    reader=reader, field_rules=field_rules, domains=domains, registration_needs=list(needs.values()),capabilities=capabilities)
+                    reader=reader, field_rules=field_rules, domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches)
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
         if command not in COMMANDS:

@@ -220,3 +220,48 @@ def test_source_literal_host_constrains_observed_company_subdomain_binding(tmp_p
     assert receipt['complete'] and len(receipt['limitations'])==1
     assert receipt['resolved_base_bindings'][0]['domains']==['www.careers.example.invalid']
     assert receipt['proposed_site_mapping']['Recorded']['domain_evidence'][0]['field']=='careers_url'
+
+
+def test_named_settings_feed_ownership_moves_without_resetting_general_choices(tmp_path,public_runtime):
+    config={'companies':[{'name':'Owned','enabled':True}],
+        'settings':{'resume':'resume/current.pdf','scan':{'page_size':50},
+            'feed_recipes':{'Owned':{'url':'https://feed.example.invalid/jobs','items':'jobs','fields':{'title':'title','url':'url'}}}}}
+    receipt=convert_companies(config,tmp_path/'clis')
+    assert receipt['complete'] and receipt['settings']=={'resume':'resume/current.pdf','scan':{'page_size':50}}
+    assert config['settings']['feed_recipes']['Owned']
+    result,_=public_search(SiteAdapters(tmp_path/'clis'),'owned','owned',tmp_path,
+        {'jobs':[{'title':'Fixture','url':'https://jobs.example.invalid/role'}]})
+    assert result['result']['data'][0]['title']=='Fixture'
+
+
+def test_platform_search_queries_notes_and_capabilities_move_under_opencli(company_source,tmp_path,public_runtime):
+    from site_adapter_import import convert
+    clis=tmp_path/'clis'
+    convert(Path(__file__).parent/'fixtures/search-import-source',clis)
+    (company_source/'platforms.yml').write_text('''platforms:
+  - name: LinkedIn
+    method: bridge-adapter
+    saved_searches: [robotics intern, simulation intern]
+    anonymous: python-jobspy
+    notes: Preserve observed search caution.
+  - name: Manual Board
+    method: browser
+    notes: Visit the board for discovery.
+cadence:
+  platforms: every 3 days
+''')
+    receipt=convert_companies({'companies':[]},clis,source_root=company_source)
+    assert not receipt['complete'] and len(receipt['platform_mapping'])==2
+    assert receipt['pending']==[{'source':'platforms','index':0,'name':'LinkedIn','adapter':'linkedin',
+        'code':'ADAPTER_PLATFORM_PORT_REQUIRED','reason':'The configured anonymous backend needs its own executable adapter port','field':'anonymous'}]
+    assert receipt['platform_settings']['cadence']=={'platforms':'every 3 days'}
+    api=SiteAdapters(clis);knowledge=api.describe('linkedin')
+    assert [row['arguments'] for row in knowledge['searches']]==[['robotics intern'],['simulation intern']]
+    assert any('observed search caution' in note['text'] for note in knowledge['notes'])
+    assert receipt['platform_mapping'][0]['registration_needs']==[{'account':'jobs','site':'linkedin',
+        'domains':['www.linkedin.com'],'required_for':['search']}]
+    assert receipt['source_files']['platforms.yml']
+    assert receipt['platform_mapping'][1]['limitations'][0]['code']=='ADAPTER_SEARCH_UNSUPPORTED'
+    assert not receipt['platform_mapping'][1]['registration_needs']
+    request=api.invoke('linkedin','search',knowledge['searches'][0]['arguments'],execute=lambda request,**kwargs:request)['result']
+    assert request['arguments']==['robotics intern'] and request['knowledge']['notes']

@@ -19,7 +19,9 @@ from site_adapter_import import Source, _copy_js, _extension, _javascript, _page
 SITE_KEYS={'ats','board','workday','careers_url','sign_in_site','feed','feed_recipe','feed_recipes','page_script',
            'search','search_arguments','search_config','searches','note','notes'}
 SETTINGS_KEYS={'feed','feed_recipe','feed_recipes','page_script','page_scripts','recipes','adapters',
-               'site_adapters','search_arguments','search_config','platforms'}
+               'site_adapters','search_arguments','search_config','searches','platforms'}
+COMPANY_SETTINGS={'feed_recipes':'feed_recipe','page_scripts':'page_script','search_arguments':'search_arguments',
+                  'search_config':'search_config','searches':'searches'}
 
 
 def _slug(value):
@@ -75,10 +77,10 @@ def _application_domain(adapter,value,company,hosts):
                          for host,platforms in hosts.items()) else None
 
 
-def _binding_proposal(adapter,company,index,companies,postings,hosts):
+def _binding_proposal(adapter,company,index,companies,postings,hosts,source_company=None):
     evidence=[]
     for path,sha,rows in companies:
-        if index>=len(rows) or rows[index]!=company:continue
+        if index>=len(rows) or rows[index]!=(source_company if source_company is not None else company):continue
         for field,value in (('careers_url',company.get('careers_url')),('workday.host',(company.get('workday') or {}).get('host'))):
             if not isinstance(value,str):continue
             domain=_application_domain(adapter,value,company,hosts)
@@ -89,6 +91,17 @@ def _binding_proposal(adapter,company,index,companies,postings,hosts):
         if domain:evidence.append(dict(record,company_index=index,domain=domain))
     domains=sorted({item['domain'] for item in evidence})
     return domains,evidence
+
+
+def _platform_document(root,source_files):
+    if root is None:return {}
+    file=next((p for p in (root/'platforms.yml',root/'platforms.yaml',root/'platforms.json') if p.is_file()),None)
+    if file is None:return {}
+    raw=file.read_bytes();source_files[str(file.relative_to(root))]=digest(raw)
+    value=json.loads(raw) if file.suffix=='.json' else yaml.safe_load(raw)
+    if not isinstance(value,dict) or not isinstance(value.get('platforms',[]),list):
+        raise Refused('ADAPTER_PLATFORM_FORMAT','Platform source settings need a platforms list.')
+    return value
 
 
 def _source_file(root,relative,source_files):
@@ -143,7 +156,7 @@ def _search_module(login,domain,configuration,recipe,knowledge,company_key):
     workday_max=int(knowledge.get('WORKDAY_MAX_PAGES','15')) if knowledge else 15
     return prefix+'cli({...'+json.dumps(metadata)+''',func:async(args)=>{
       const {readFeed}=await import(args['feed-core']);
-      if(configuration.search_capability==='unsupported')throw Object.assign(Error('This target had no automated search; use its preserved manual channel and notes'),{code:'ADAPTER_SEARCH_UNSUPPORTED'});
+      if(configuration.search_capability==='unsupported')throw Object.assign(Error('This source needs its preserved manual channel or an executable port; inspect its notes'),{code:configuration.search_error||'ADAPTER_SEARCH_UNSUPPORTED'});
       const options={root:fileURLToPath(new URL('./companies/COMPANY/',import.meta.url)),settings:JSON.parse(args['feed-settings'])};
       if(recipe)return await readFeed(recipe,options);
       const api=typeof detectApi==='function'?detectApi(configuration):null;
@@ -187,6 +200,7 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         raise Refused('ADAPTER_COMPANY_FORMAT','Templates and site mappings must be objects.')
     result=copy.deepcopy(config);settings=result.pop('settings',None)
     source_files={};knowledge=_feed_knowledge(root,source_files)
+    platform_document=_platform_document(root,source_files)
     pending=[];limitations=[];mapping=[];output={};manifests={};used={};resolved=[];binding_pending=[];proposed={}
     company_observations,posting_observations=_observations(root)
     tools=None
@@ -227,6 +241,15 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         if not isinstance(company,dict) or not isinstance(company.get('name'),str) or not company['name'].strip():
             raise Refused('ADAPTER_COMPANY_FORMAT','Every company needs its original nonempty name.')
         original=copy.deepcopy(company);name=company['name'];key=_slug(name)
+        if isinstance(settings,dict):
+            for setting,field in COMPANY_SETTINGS.items():
+                values=settings.get(setting)
+                if not isinstance(values,dict) or name not in values:continue
+                owned=values.pop(name)
+                if field in original and original[field]!=owned:
+                    raise Refused('ADAPTER_COMPANY_CONFLICT','Company and settings contain different site configuration.')
+                original[field]=copy.deepcopy(owned)
+                if not values:settings.pop(setting)
         if key in used and used[key]!=name:key=key[:43]+'-'+digest(name.encode())[:8]
         if key in used:
             raise Refused('ADAPTER_COMPANY_CONFLICT','Duplicate companies need distinct explicit adapter_company mappings.')
@@ -332,7 +355,7 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
                      if spec.get('transport','sign-in')!='public' and spec.get('browser') is not False}
         domain_evidence=[]
         if explicit is None and (browser_ops or page_file and page_file.is_file()):
-            app_domains,domain_evidence=_binding_proposal(adapter,original,index,company_observations,posting_observations,hosts)
+            app_domains,domain_evidence=_binding_proposal(adapter,original,index,company_observations,posting_observations,hosts,source_company=company)
             if app_domains:
                 proposed[name]=dict(adapter=adapter,login=login,adapter_company=layer_key,command_site=namespace,
                     domains=app_domains,domain_evidence=domain_evidence)
@@ -386,6 +409,50 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
             command_site=namespace,source_sha256=source_hash,registration_needs=[],binding_pending=[row for row in row_pending if row.get('code')=='ADAPTER_DOMAIN_UNBOUND'],pending=row_pending,limitations=row_limitations,capabilities=layer['capabilities'],
             files=[path for path in output if path.startswith(relative) or path==adapter+'/company-'+layer_key+'.js']))
 
+    platform_mapping=[]
+    for index,platform in enumerate(platform_document.get('platforms',[])):
+        if not isinstance(platform,dict) or not isinstance(platform.get('name'),str):
+            raise Refused('ADAPTER_PLATFORM_FORMAT','Every source platform needs its name.')
+        name=platform['name'];hint=site_mapping.get(name,{})
+        if isinstance(hint,str):hint={'login':hint}
+        if not isinstance(hint,dict):raise Refused('ADAPTER_PLATFORM_FORMAT','A platform site mapping must be an object or login name.')
+        adapter=identifier(hint.get('adapter') or platform.get('adapter') or _slug(name.split('(')[0].strip()))
+        base=manifest(adapter);layer=base['platform'];login=identifier(hint.get('login') or adapter)
+        layer['login']=login
+        queries=platform.get('saved_searches',[])
+        if not isinstance(queries,list) or any(not isinstance(query,str) for query in queries):
+            raise Refused('ADAPTER_PLATFORM_FORMAT','Saved platform searches must be query strings.')
+        put(adapter+'/search-source.json',json.dumps(platform,ensure_ascii=False,indent=2)+'\n')
+        put(adapter+'/saved-searches.json',json.dumps(queries,ensure_ascii=False,indent=2)+'\n')
+        layer['searches']='saved-searches.json'
+        notes='# '+name+'\n\n'+str(platform.get('notes') or '')+'\n'
+        layer.setdefault('notes',[])
+        if 'SEARCH-NOTES.md' not in layer['notes']:layer['notes'].append('SEARCH-NOTES.md')
+        row_pending=[];row_limitations=[];available='search' in layer.get('commands',{})
+        if not available:
+            item=dict(source='platforms',index=index,name=name,adapter=adapter,
+                code='ADAPTER_PLATFORM_PORT_REQUIRED' if platform.get('method')=='bridge-adapter' else 'ADAPTER_SEARCH_UNSUPPORTED',
+                reason='Configured adapter search needs an executable port' if platform.get('method')=='bridge-adapter' else 'This discovery source had no automated adapter search',blocking=platform.get('method')=='bridge-adapter')
+            (row_pending if item['blocking'] else row_limitations).append(item)
+            put(adapter+'/search-unsupported.js',_search_module(adapter,None,
+                {'search_capability':'unsupported','search_error':item['code']},None,None,'source'))
+            layer.setdefault('commands',{})['search']=dict(name='search',site=adapter,browser=False,transport='public',feed_core=True,
+                help='This source has no automated search command; inspect its preserved source notes and capability receipt.')
+        if platform.get('anonymous'):
+            row_pending.append(dict(source='platforms',index=index,name=name,adapter=adapter,
+                code='ADAPTER_PLATFORM_PORT_REQUIRED',reason='The configured anonymous backend needs its own executable adapter port',field='anonymous'))
+        capabilities={'search':{'status':'implemented' if available else 'pending' if row_pending else 'unsupported'}}
+        if platform.get('anonymous'):capabilities['anonymous']={'status':'pending','source_backend':platform['anonymous']}
+        layer.setdefault('capabilities',{}).update(capabilities)
+        if row_limitations:notes+='\nDiscovery is manual; its source settings and saved queries remain available.\n'
+        if row_pending:notes+='\nSome configured search behavior still needs an executable port; inspect the migration receipt.\n'
+        put(adapter+'/SEARCH-NOTES.md',notes)
+        put(adapter+'/package.json','{"type":"module","private":true}\n')
+        pending.extend(row_pending);limitations.extend(row_limitations)
+        platform_mapping.append(dict(index=index,name=name,adapter=adapter,login=login,searches=queries,
+            source_sha256=digest(json.dumps(platform,sort_keys=True,ensure_ascii=False).encode()),
+            pending=row_pending,limitations=row_limitations,capabilities=capabilities,registration_needs=[]))
+
     if isinstance(result.get('title_filter_fulltime'),dict):result['title_filter_fulltime'].pop('workday_search',None)
     if settings is not None:
         if not isinstance(settings,dict):raise Refused('ADAPTER_COMPANY_FORMAT','Legacy settings must be an object.')
@@ -418,6 +485,14 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
             check=dict(index=row['index'],name=row['name'],adapter=row['adapter'],adapter_company=row['adapter_company'],
                 code='ADAPTER_DOMAIN_UNBOUND',reason='An inherited browser operation has no declared domain',required_for=[op for need in unknown for op in need['required_for']])
             binding_pending.append(check);pending.append(check);row['binding_pending'].append(check);row['pending'].append(check)
+    for row in platform_mapping:
+        knowledge=api.describe(row['adapter'])
+        row['registration_needs']=knowledge['registration_needs']
+        if any(not need['domains'] for need in row['registration_needs']):
+            check=dict(source='platforms',index=row['index'],name=row['name'],adapter=row['adapter'],
+                code='ADAPTER_DOMAIN_UNBOUND',reason='A platform browser operation has no declared application origin')
+            pending.append(check);row['pending'].append(check)
     return dict(version=1,opencli=OPENCLI_VERSION,companies=result,settings=settings,company_mapping=mapping,
+        platform_mapping=platform_mapping,platform_settings={'cadence':platform_document.get('cadence',{})},
         resolved_base_bindings=resolved,binding_pending=binding_pending,proposed_site_mapping=proposed,
         source_files=source_files,files={path:digest(text.encode()) for path,text in sorted(output.items())},pending=pending,limitations=limitations,complete=not pending)

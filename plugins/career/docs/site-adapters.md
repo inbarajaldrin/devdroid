@@ -197,3 +197,20 @@ The shared `feed_runtime.mjs` exports `htmlToText(html)`,
 its existing one-argument entrance by supplying its workspace and settings.
 Company adapters receive the installed shared module URL through `feed_core`,
 keeping site mappings in the adapter and generic pagination in the core.
+
+The company converter also reads `source_root/platforms.yml` (or YAML/JSON
+equivalents). It moves each platform's technical settings, saved searches and
+notes into that adapter. `describe().searches` contains the query and its argv
+for the platform search command, so callers use the ordinary owned entrance.
+The receipt adds `platform_mapping` with exact registration needs, capabilities,
+limitations and blocking ports; `platform_settings.cadence` retains general
+source scheduling choices for the updater. A configured anonymous backend
+without an executable replacement stays blocking. Manual discovery sources
+remain visible without invented endpoints or parsers.
+
+Settings maps `feed_recipes`, `page_scripts`, `search_arguments`, `search_config`
+and `searches` with an exact company-name key move into that company's layer.
+Conflicting company/settings definitions refuse. Unowned structured settings
+remain blocking; boolean and named general choices stay in cleaned settings.
+The updater applies the returned settings as a source-to-clean diff, preserving
+paths it has already normalized.
