@@ -100,7 +100,7 @@ class Browser:
             self.persist()
             return {"name": Path(value).name, "sha256": hashlib.sha256(Path(value).read_bytes()).hexdigest()}
 
-    def submit(self, name, approved=None):
+    def submit(self, name, approved=None, context=None):
         self.clicks.append(name)
         self.confirmation = True
         self.persist()

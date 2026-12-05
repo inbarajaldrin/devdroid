@@ -151,14 +151,14 @@ class Workflow:
 
     def fill(self, pid):
         fill = read_json(self.adir(pid) / "form_fill.json")
-        if self.harness and fill is not None and (not isinstance(fill, dict) or fill.get('posting_id') != pid or
+        if fill is not None and (not isinstance(fill, dict) or fill.get('posting_id') != pid or
                 not isinstance(fill.get('rows'), list) or any(not isinstance(row, dict) or not row.get('name') for row in fill['rows'])):
             raise Refused('HARNESS_REVIEW_REQUIRED', 'This harness fill needs a fresh /jobs fill and personal review; archive the old fill and review first. Never retry an uncertain submit.')
         return fill
 
     def review(self, pid):
         review = read_json(self.adir(pid) / "review.json", {"boxes": []})
-        if self.harness and (not isinstance(review, dict) or not isinstance(review.get('boxes'), list) or
+        if (not isinstance(review, dict) or not isinstance(review.get('boxes'), list) or
                 (review['boxes'] and (not review.get('fill_digest') or
                  any(not isinstance(box, dict) or not box.get('name') for box in review['boxes'])))):
             raise Refused('HARNESS_REVIEW_REQUIRED', 'This harness review needs a fresh /jobs fill and personal review; archive the old fill and review first. Saved approvals do not transfer.')
@@ -1529,8 +1529,19 @@ class Workflow:
         self.save(rec)
         return rec
 
-    def submit(self, rec):
+    def submit_context(self, pid, request_id):
+        from current_requests import CurrentRequests
+        snapshot = CurrentRequests.snapshot(self, pid)
+        return {'current_request_id':request_id, 'posting_id':pid,
+                **{key:snapshot[key] for key in ('fill_digest','review_digest','material_digest')},
+                'browser':{key:(getattr(self.browser,'state',None) or {}).get(key)
+                           for key in ('handle','tab','account','site','context')}}
+
+    def submit(self, rec, current_request_id=None):
+        from current_requests import CurrentRequests
+        requests = CurrentRequests(self.root)
         pid = rec["id"]
+        requests.validate(self, current_request_id, pid)
         if self.duplicate_application(rec):
             raise Refused("DUPLICATE_APPLICATION", "This application or a known variant was already attempted.")
         try:
@@ -1564,7 +1575,8 @@ class Workflow:
         last = fill["steps"][-1]
         approved = (copy.deepcopy(last["rows"]), last.get("prefix"), last["url"], last)
         if hasattr(self.browser, "preflight_submit"):
-            self.browser.preflight_submit(control["name"], approved=approved)
+            self.browser.preflight_submit(control["name"], approved=approved,
+                                          context=self.submit_context(pid, current_request_id))
         # Persist before the irreversible call. A crash or ambiguous result never permits a second click.
         with locked(self.root):
             rec = self.record(pid)
@@ -1573,15 +1585,20 @@ class Workflow:
             missing = self.gate(pid)
             if missing or rec.get("ruling", {}).get("submit_digest") != digest(fill):
                 raise Refused("GATE", "; ".join(missing) or "The person changed the application approval.")
-            rec["submission"] = {"attempted_at": now()}
+            requests.claim(self, current_request_id, pid)
+            rec["submission"] = {"attempted_at": now(), "current_request_id":current_request_id}
             write_json(self.adir(pid) / "submit-intent.json", rec["submission"])
             rec["status"] = "submission_unconfirmed"
             self.save(rec)
         try:
             last = fill["steps"][-1]
-            self.browser.submit(control["name"], approved=(copy.deepcopy(last["rows"]), last.get("prefix"), last["url"], last))
-            return self.confirm(rec)
-        except Refused:
+            self.browser.submit(control["name"], approved=(copy.deepcopy(last["rows"]), last.get("prefix"), last["url"], last),
+                                context=self.submit_context(pid, current_request_id))
+            confirmed = self.confirm(rec)
+            requests.finish(current_request_id, pid, state='completed')
+            return confirmed
+        except BaseException:
+            requests.finish(current_request_id, pid, state='uncertain', reason='Intent recorded; inspect the existing attempt.')
             self.receipt(f"Sending is unconfirmed: {rec['title']} at {rec['company']}. Intent is not proof of sending or non-sending. Inspect the existing tab. If you verify nothing was sent, you may submit manually and run confirm. Resolve the outcome in the app before releasing it.")
             raise
 

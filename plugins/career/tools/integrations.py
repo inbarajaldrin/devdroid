@@ -935,18 +935,37 @@ class OpenCLIBrowser:
         context = self._proof(self.state["account"], self.state["site"])
         if context != self.state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed before submission.")
-    def preflight_submit(self, name, approved=None):
-        return self._submission_guard(name, approved, dry_run=True)
+    def preflight_submit(self, name, approved=None, context=None):
+        return self._submission_guard(name, approved, dry_run=True, context=context)
 
-    def submit(self, name, approved=None):
-        return self._submission_guard(name, approved, dry_run=False)
+    def submit(self, name, approved=None, context=None):
+        return self._submission_guard(name, approved, dry_run=False, context=context)
 
-    def _submission_guard(self, name, approved, *, dry_run):
+    def _submission_guard(self, name, approved, *, dry_run, context=None):
+        from current_requests import CurrentRequests
+        from workflow import Workflow
+        if not isinstance(context, dict):
+            raise Refused('CURRENT_REQUEST_REQUIRED', 'Only the current exact application request can submit.')
+        pid, request_id = context.get('posting_id'), context.get('current_request_id')
+        if not pid or (self.state or {}).get('posting_id') != pid:
+            raise Refused('APPLICATION_CONTEXT', 'The request must own this application browser context.')
+        owner = Workflow(self.root, browser=self, posting_id=pid)
+        requests = CurrentRequests(self.root)
+        requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
+        if context != owner.submit_context(pid, request_id):
+            raise Refused('STALE_REQUEST', 'The authorized browser, answers, review or material changed.')
+        if not dry_run:
+            intent = read_json(owner.adir(pid) / 'submit-intent.json', {})
+            if intent.get('current_request_id') != request_id or not intent.get('attempted_at'):
+                raise Refused('CURRENT_REQUEST_REQUIRED', 'The engine must record this exact attempt before submission.')
         if self.state and self.state.get('guest_probe'):
             raise Refused('PROBE_ONLY', 'Guest probes can fill and inspect; submission is disabled.')
         if approved is None:
             raise Refused("GATE", "Submission requires the approved rows, not just a button name.")
         rows, prefix, url, contract = approved
+        saved = owner.fill(pid)['steps'][-1]
+        if (rows, prefix, url, contract) != (saved['rows'], saved.get('prefix'), saved['url'], saved):
+            raise Refused('STALE_REQUEST', 'The guarded comparison must use the exact current application rows and terms.')
         if dry_run and any((row.get('write') or {}).get('command')=='inspect-choice' for row in rows):
             self.read(refresh_choices=True)
         if name != (contract.get("submit_control") or {}).get("name"):
