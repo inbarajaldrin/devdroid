@@ -1672,7 +1672,7 @@ class Workflow:
     def approval_content(fill):
         return {**{key:fill.get(key) for key in ("url","account","site","proof_site","country","material_digest","review_min_words","complete","submission_terms","submit_control")},
                 **({'schema':{'digest':fill['schema']['digest'],'coverage':fill['schema']['coverage']}} if fill.get('schema') else {}),
-                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","step_id","write","compare","scope","meaning","profile_key","disposition","choice_identity","schema_key","schema_required","schema_binding")} for row in fill["rows"]],
+                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","file_link","material_role","step_id","write","compare","scope","meaning","profile_key","disposition","choice_identity","schema_key","schema_required","schema_binding")} for row in fill["rows"]],
                 "steps":[{key:step.get(key) for key in ("id","url","prefix","heading","next_control","submit_control","submission_terms")} for step in fill.get("steps",[])]}
 
     @staticmethod
