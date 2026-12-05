@@ -153,6 +153,22 @@ def _verify(tree, expansion):
 
 
 RUNNER = '''
+def reuse_entries(entries):
+    if not isinstance(entries, list):
+        raise ContextError('reuse_answers')
+    normalized = []
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get('question'), str) or 'answer' not in item:
+            raise ContextError('reuse_answers entries need question and answer')
+        entry = dict(item)
+        entry.setdefault('key', BINDINGS['mask_company'](entry['question'], entry.get('company')))
+        # These describe supplied data only; absent actor/date/path evidence stays unknown.
+        entry.setdefault('how', 'core snapshot reuse_answers' + (' (status: ' + str(entry['status']) + ')' if entry.get('status') else ''))
+        entry.setdefault('at', entry.get('date') or '')
+        entry.setdefault('folder', None)
+        normalized.append(entry)
+    return normalized
+
 def resolve_field(snapshot, arguments):
     from types import SimpleNamespace
     field = arguments.get('field')
@@ -245,6 +261,9 @@ def run(payload):
     snapshot = payload.get('context')
     if not isinstance(snapshot, dict):
         raise ContextError('context')
+    snapshot = dict(snapshot)
+    if 'reuse_answers' in snapshot and 'mask_company' in BINDINGS:
+        snapshot['reuse_answers'] = reuse_entries(snapshot['reuse_answers'])
     __SNAPSHOT_NAME__ = snapshot
     required('profile', dict)
     arguments = payload.get('arguments', {})
@@ -326,6 +345,8 @@ def render_answer_bindings(source, site):
     for operation in operations:
         expansion.reference(root, operation)
     bindings = {'choose': ast.unparse(expansion.reference('apply', 'choose_option'))}
+    if site in ('bamboohr', 'smartrecruiters'):
+        bindings['mask_company'] = ast.unparse(expansion.reference('answers_index', 'mask_company'))
     field_rules = []
     if site == 'bamboohr':
         bindings.update(specs=ast.unparse(expansion.reference(root, 'SPECS')),

@@ -258,3 +258,57 @@ def test_bound_answers_through_public_opencli(programs, snapshot, tmp_path, brow
     assert reply.returncode == 0, reply.stderr
     result = json.loads(reply.stdout)['result']
     assert result['value'] == expected if isinstance(result, dict) else result[0] == expected
+
+
+def test_canonical_reuse_entries_use_exact_company_mask_without_fabricating_provenance(programs, snapshot):
+    question = 'Which editor does Fixture Corp prefer?'
+    snapshot['company'] = 'Another Corp'
+    snapshot['reuse_answers'] = [dict(question=question, answer='Vim', company='Fixture Corp',
+                                      role='Example role', type='other', status='approved')]
+    original = deepcopy(snapshot)
+    result = data(programs, 'smartrecruiters', 'answer', snapshot,
+                  dict(q='Which editor does Another Corp prefer?', widget='text', options=[]))
+    assert result['value'] == 'Vim'
+    assert result['reused']['question'] == question
+    assert result['reused']['at'] == '' and result['reused']['folder'] is None
+    assert 'core snapshot reuse_answers (status: approved)' in result['source']
+    assert 'approved by' not in result['source']
+    assert snapshot == original
+    snapshot['reuse_answers'][0]['date'] = '2031-02-03'
+    result = data(programs, 'bamboohr', 'date_available', snapshot,
+                  dict(f={'label':'Which editor does Another Corp prefer?','widget':'text','options':[]}))
+    assert result['value'] == 'Vim' and result['reused']['at'] == '2031-02-03'
+
+
+def test_rich_legacy_reuse_provenance_is_preserved(programs, snapshot):
+    question = 'Which editor do you prefer?'
+    entry = dict(question=question, key=question.lower(), answer='Vim', company='Older Corp',
+                 how='supplied legacy provenance', at='2030-03-04', folder='applications/older')
+    snapshot['reuse_answers'] = [entry]
+    result = data(programs, 'smartrecruiters', 'answer', snapshot, dict(q=question,widget='text',options=[]))
+    assert result['reused'] == {key:entry[key] for key in ('question','company','at','folder')}
+    assert 'supplied legacy provenance' in result['source']
+
+
+def test_public_wrapper_accepts_actual_workflow_earlier_answers(programs, snapshot, tmp_path, browser_dependencies):
+    from test_workflow import make_system
+    workflow = make_system(tmp_path)
+    question = 'Which editor do you prefer?'
+    answer = 'I prefer Vim for editing Python and documentation because its keyboard workflow is familiar and lets me make precise changes while keeping my attention on the current task.'
+    workflow.add_earlier_answer('job-one', question, answer, 'web')
+    entries = workflow.earlier_answers()
+    assert entries and set(entries[0]) == {'question','answer','company','role','type','status'}
+    assert not {'key','how','at','folder'} & set(entries[0])
+    snapshot.update(profile=workflow.profile(), reuse_answers=entries)
+    root, _ = programs['smartrecruiters']
+    clis = tmp_path / 'public-clis'; shutil.copytree(root, clis / 'smartrecruiters')
+    args = dict(helper='resolve-field', context=json.dumps(snapshot),
+                input=json.dumps({'field':{'name':question,'type':'text'}}))
+    runner = Path(__file__).parent / 'testing/opencli_site_adapters.mjs'
+    reply = subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'smartrecruiters','bound-answers',json.dumps(args)],
+                           text=True,capture_output=True,timeout=30)
+    assert reply.returncode == 0, reply.stderr
+    result = json.loads(reply.stdout)['result']
+    assert result['matched'] is True and result['value'] == answer
+    assert 'core snapshot reuse_answers (status: approved)' in result['source']
+    assert not workflow.browser.opened and not workflow.browser.clicks
