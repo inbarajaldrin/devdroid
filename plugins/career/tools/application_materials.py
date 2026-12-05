@@ -1,0 +1,338 @@
+"""Prepare explicitly selected application files; never fills, approves or submits.
+
+prepare(workflow, rec, *, choices=None, run=None) returns a JSON receipt. choices
+defaults to settings.application_materials (an optional object):
+  resume/portfolio/cover_letter: {mode: ready|generate, source?, recipe?,
+                                instructions?, evidence?: {sha256, policy_digest}}
+  recipes: {name: {source_format: text, executable_sha256, dependencies: {path: sha},
+                  argv: [absolute_executable, ...{source}...{output}...],
+                  timeout_seconds: 1..120, output_name: filename.pdf}}
+  policies: {role: {enabled: bool, distinct_from: [resume|resume_pdf|resume_source],
+                   reject_names: [case-insensitive filename], source?: JSON}}
+
+Policies are explicit user/source data, not immutable portfolio restrictions.
+The old portfolio rule is expressible with all three distinct_from references
+and its exact CV submission filename. No legacy source is imported or retired.
+Record materials.evidence[role] may carry a prior receipt file's sha256 and
+policy_digest. Historical files do not prove a newly selected generation policy.
+
+Literal UTF-8 text is the only generation input format supported here. A fixed,
+explicitly pinned renderer treats it as data. TeX, code and unknown formats hold
+until a suitable declared toolchain is supported; generated commands never run.
+The receipt proves file bytes and preparation steps, not factual correctness,
+document quality, upload success, personal approval or submission authority.
+"""
+from __future__ import annotations
+
+import copy
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import string
+import subprocess
+import uuid
+
+from answer_fields import draft_supported
+from roles import RoleCatalog
+from runtime import Refused, assert_writable, read_json, slug, write_json, write_text
+
+ROLES = ('resume', 'portfolio', 'cover_letter')
+MAX_BYTES = 32 * 1024 * 1024
+
+
+def _digest(value):
+    def scalar(value):
+        if isinstance(value, (datetime.date, datetime.datetime)):
+            return value.isoformat()
+        raise Refused('MATERIAL_CONTEXT', 'Material context must contain JSON data or date scalars.')
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+                                    allow_nan=False, default=scalar).encode()).hexdigest()
+
+
+def _object(value, label):
+    if not isinstance(value, dict):
+        raise Refused('MATERIAL_CONFIG', label + ' must be an object.')
+    return value
+
+
+def _source(root, value):
+    if not isinstance(value, str) or not value or '\0' in value:
+        raise Refused('MATERIAL_SOURCE_REQUIRED', 'Choose an existing source file explicitly.')
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = root / ('data/' + value if value.startswith('applications/') else value)
+    return path.resolve()
+
+
+def _bytes(path):
+    if not path.is_file() or not 0 < path.stat().st_size <= MAX_BYTES:
+        raise Refused('MATERIAL_SOURCE_REQUIRED', 'Choose a nonempty regular file of at most 32 MiB.')
+    return path.read_bytes()
+
+
+def _sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _pdf(data):
+    if not data.startswith(b'%PDF-') or not data.rstrip().endswith(b'%%EOF'):
+        raise Refused('MATERIAL_PDF', 'The chosen file has no complete PDF envelope.')
+
+
+def _strategy(root, settings):
+    saved = _object(read_json(root / 'resume/selection.json', {}), 'resume/selection.json')
+    policy = _object(settings.get('resume_strategy', {}), 'resume_strategy')
+    name = settings.get('resume_mode') or policy.get('strategy') or saved.get('strategy')
+    for other in (policy.get('strategy'), saved.get('strategy')):
+        if other and name != other:
+            raise Refused('MATERIAL_STRATEGY_CONFLICT', 'The saved CV strategy choices disagree; confirm the current choice.')
+    instructions = policy.get('instructions', saved.get('instructions', ''))
+    if not isinstance(instructions, str):
+        raise Refused('MATERIAL_CONFIG', 'CV instructions must be text.')
+    flags = {key:policy.get(key, saved.get(key, False)) for key in ('update_resume','convert_latex')}
+    if any(type(value) is not bool for value in flags.values()):
+        raise Refused('MATERIAL_CONFIG', 'CV update and conversion choices must be boolean.')
+    return dict(name=name, instructions=instructions, **flags,
+                source_selection={key:saved[key] for key in ('path','sha256','sha') if key in saved})
+
+
+def _constraints(root, role, selected, rec, all_files, policy):
+    if not policy:
+        return
+    policy = _object(policy, 'Material policy')
+    if type(policy.get('enabled')) is not bool:
+        raise Refused('MATERIAL_POLICY', 'Explicitly enable or disable the selected source policy.')
+    if not policy['enabled']:
+        return
+    references, names = policy.get('distinct_from', []), policy.get('reject_names', [])
+    if (not isinstance(references, list) or any(ref not in ('resume', 'resume_pdf', 'resume_source') for ref in references)
+            or not isinstance(names, list) or any(not isinstance(name, str) for name in names)):
+        raise Refused('MATERIAL_POLICY', 'Use explicit material references and excluded filenames.')
+    for ref in references:
+        value = all_files.get('resume') if ref == 'resume' else (rec.get('materials') or {}).get(ref)
+        if value:
+            other = _source(root, value)
+            if other.is_file() and selected == other:
+                raise Refused('MATERIAL_POLICY', role + ' conflicts with a source-owned distinct-file rule.')
+    if selected.name.casefold() in {name.casefold() for name in names}:
+        raise Refused('MATERIAL_POLICY', role + ' has a filename excluded by the selected source policy.')
+
+
+def _recipe(config):
+    recipe = copy.deepcopy(_object(config, 'Build recipe'))
+    if recipe.get('source_format') != 'text':
+        raise Refused('MATERIAL_TOOLCHAIN_UNSUPPORTED', 'Choose a supported literal-text renderer; this source format is not executable here.')
+    argv, timeout, output = recipe.get('argv'), recipe.get('timeout_seconds'), recipe.get('output_name')
+    if (not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or '\0' in arg for arg in argv)
+            or type(timeout) is not int or not 1 <= timeout <= 120
+            or not isinstance(output, str) or Path(output).name != output or not output.endswith('.pdf')):
+        raise Refused('MATERIAL_TOOLCHAIN', 'Declare argv, a 1–120 second timeout and a plain PDF output filename.')
+    executable = Path(argv[0])
+    if (not executable.is_absolute() or not executable.is_file() or not os.access(executable, os.X_OK)
+            or executable.name.lower() in ('sh', 'bash', 'zsh', 'fish', 'cmd', 'powershell')):
+        raise Refused('MATERIAL_TOOLCHAIN', 'Choose an absolute renderer executable, not a shell.')
+    if any(arg.lower().split('=', 1)[0] in ('-c', '-e', '-m', '--eval', '--shell-escape', '-shell-escape', '--enable-write18')
+           or arg.startswith(('-c', '-e')) and len(arg) > 2 for arg in argv[1:]):
+        raise Refused('MATERIAL_TOOLCHAIN', 'A renderer recipe cannot evaluate commands or enable shell escape.')
+    pins = dict(_object(recipe.get('dependencies', {}), 'Toolchain dependencies'))
+    pins[str(executable)] = recipe.get('executable_sha256')
+    if re.fullmatch(r'python(?:\d+(?:\.\d+)*)?|node|ruby|perl|lua|luajit', executable.name.lower()):
+        if len(argv) < 2 or argv[1] not in recipe.get('dependencies', {}) or argv[1] == str(executable):
+            raise Refused('MATERIAL_TOOLCHAIN', 'An interpreter needs a separately pinned static renderer script, never generated input as its program.')
+    for path, expected in pins.items():
+        if (not isinstance(path, str) or not Path(path).is_absolute() or not isinstance(expected, str)
+                or not re.fullmatch(r'[0-9a-f]{64}', expected) or _sha(_bytes(Path(path))) != expected):
+            raise Refused('MATERIAL_TOOLCHAIN_CHANGED', 'A declared renderer or dependency is missing or differs from its chosen bytes.')
+    fields = []
+    try:
+        for arg in argv:
+            for literal, field, spec, conversion in string.Formatter().parse(arg):
+                if field is not None:
+                    if field not in ('source', 'output', 'workdir') or spec or conversion:
+                        raise ValueError()
+                    fields.append(field)
+    except ValueError as error:
+        raise Refused('MATERIAL_TOOLCHAIN', 'Only literal source, output and workdir argv placeholders are supported.') from error
+    if 'source' not in fields or not {'output', 'workdir'}.intersection(fields):
+        raise Refused('MATERIAL_TOOLCHAIN', 'The recipe must consume its source and declare its output location.')
+    return recipe
+
+
+def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
+    root = Path(workflow.root).resolve()
+    recipe = _recipe(recipe)  # Refuse missing tools before starting a drafter.
+    if role == 'resume' and (strategy['name'] == 'latex' or strategy['convert_latex']):
+        raise Refused('MATERIAL_TOOLCHAIN_UNSUPPORTED', 'The chosen LaTeX conversion needs its own declared safe toolchain; literal-text rendering does not perform it.')
+    source = _source(root, choice.get('source'))
+    raw = _bytes(source)
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise Refused('MATERIAL_SOURCE_TEXT', 'Supply extracted UTF-8 source text; no implicit PDF extraction is performed.') from error
+    selected = RoleCatalog(root).get('drafter', require_ready=True)
+    material = workflow.material(rec)
+    material = dict(material, resume=text)
+    context = dict(material, operation='application-material', material_role=role, strategy=strategy,
+                   instructions=choice.get('instructions', ''), source={'text':text, 'format':'text', 'sha256':_sha(raw)},
+                   output_contract={'value':'Complete literal UTF-8 document text, never code or commands.',
+                                    'evidence':['Exact personal excerpts supporting the document.']})
+    context['material'] = {'complete':True, 'texts':{'source.txt':text},
+                           'files':{'source.txt':{'sha256':_sha(raw)}}}
+    draft = workflow.agents.task('drafter', context)
+    after = RoleCatalog(root).get('drafter', require_ready=True)
+    if _digest(selected) != _digest(after):
+        raise Refused('MATERIAL_ROLE_CHANGED', 'Drafter choices changed during preparation.')
+    if (not isinstance(draft, dict) or not isinstance(draft.get('value'), str) or not draft['value'].strip()
+            or len(draft['value'].encode()) > MAX_BYTES or not draft_supported(draft, material, {'name':role})):
+        raise Refused('MATERIAL_DRAFT', 'The drafter returned no supported document text and personal evidence.')
+    _recipe(recipe)  # A drafter cannot replace a pinned renderer or dependency.
+    write_text(work / 'source.txt', draft['value'])
+    output = work / recipe['output_name']
+    values = {'source':str(work / 'source.txt'), 'output':str(output), 'workdir':str(work)}
+    argv = [arg.format_map(values) for arg in recipe['argv']]
+    with (work / 'build.log').open('wb') as log:
+        try:
+            result = run(argv, cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                         timeout=recipe['timeout_seconds'], check=False,
+                         env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONNOUSERSITE='1'))
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Refused('MATERIAL_BUILD', 'The chosen renderer did not finish; its private attempt is retained.') from error
+    if result.returncode or output.is_symlink() or not output.is_file():
+        raise Refused('MATERIAL_BUILD', 'The chosen renderer produced no successful regular PDF.')
+    data = _bytes(output)
+    _pdf(data)
+    if source.read_bytes() != raw:
+        raise Refused('MATERIAL_SOURCE_CHANGED', 'Source material changed during preparation.')
+    return output, dict(source_path=str(source), source_sha256=_sha(raw), draft_sha256=_sha(draft['value'].encode()),
+                        draft_evidence=copy.deepcopy(draft.get('claims', draft.get('evidence'))),
+                        role={key:selected[key] for key in ('name','app','model','reasoning_effort')},
+                        role_prompt_sha256=_sha(selected['prompt'].encode()), recipe=recipe,
+                        build_argv=argv, content_review_required=True)
+
+
+def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
+    fingerprint = dict(role=role, strategy=strategy if role=='resume' else None,
+        choice={k:v for k,v in choice.items() if k!='evidence'}, policy=policy,
+        target={k:rec.get(k) for k in ('id','company','title','posting')})
+    if choice.get('mode') == 'generate':
+        source = _source(Path(workflow.root).resolve(), choice.get('source'))
+        facts = {k:v for k,v in workflow.material(rec).items() if k != 'posting'}
+        fingerprint['generation'] = dict(source_sha256=_sha(_bytes(source)), facts=facts,
+            recipe=config.get('recipes', {}).get(choice.get('recipe')), drafter=RoleCatalog(workflow.root).get('drafter'))
+    return _digest(fingerprint)
+
+
+def prepare(workflow, rec, *, choices=None, run=None):
+    """Stage exact per-application bytes or return explicit holds; no record mutation."""
+    root = Path(workflow.root).resolve()
+    assert_writable(root)
+    rec = copy.deepcopy(rec)
+    pid = slug(rec.get('id'))
+    settings = read_json(root / 'settings.json', workflow.settings)
+    config = copy.deepcopy(_object(settings.get('application_materials', {}) if choices is None else choices, 'Material choices'))
+    try:
+        json.dumps(config, allow_nan=False)
+    except (TypeError, ValueError) as error:
+        raise Refused('MATERIAL_CONFIG', 'Material choices must be finite JSON data.') from error
+    for name in ('recipes','policies'):
+        _object(config.get(name, {}), name)
+    material = copy.deepcopy(_object(rec.get('materials', {}), 'Record materials'))
+    adir = Path(workflow.adir(pid)).resolve()
+    if not adir.is_relative_to(root / 'data/applications'):
+        raise Refused('MATERIAL_PATH', 'Preparation belongs inside this workspace application directory.')
+    parent = adir / 'materials'
+    if parent.is_symlink() or not parent.resolve().is_relative_to(adir):
+        raise Refused('MATERIAL_PATH', 'Material staging cannot follow links outside the application.')
+    directory = parent / uuid.uuid4().hex
+    directory.mkdir(parents=True, mode=0o700)
+    receipt = dict(version=1, posting_id=pid, state='held', directory=str(directory), files={}, holds=[], choices=config)
+    try:
+        strategy = _strategy(root, settings)
+    except Refused as error:
+        receipt['holds'].append(dict(role='resume', code=error.code, message=str(error)))
+        strategy = None
+    receipt['strategy'] = strategy
+    selected = {role:material.get(role+'_pdf') for role in ROLES}
+    for role in ROLES:
+        choice = copy.deepcopy(_object(config.get(role, {}), role+' choice'))
+        policy = config.get('policies', {}).get(role)
+        try:
+            policy_digest = _policy_digest(workflow, rec, role, strategy, choice, policy, config)
+            if not selected[role]:
+                selected[role] = choice.get('source') if choice.get('mode') == 'ready' else None
+                if role == 'resume' and not selected[role]:
+                    selected[role] = settings.get('resume_pdf')
+            if choice.get('mode') not in (None, 'ready', 'generate'):
+                raise Refused('MATERIAL_CHOICE', 'Choose ready or generate explicitly.')
+            if role == 'resume' and (not strategy or not isinstance(strategy['name'], str) or not strategy['name'].strip()):
+                raise Refused('MATERIAL_STRATEGY_REQUIRED', 'Confirm the CV strategy before preparing its file.')
+            needs_work = choice.get('mode') == 'generate' or bool(choice.get('instructions')) or (role == 'resume' and
+                (strategy['name'] != 'as-is' or strategy['instructions'] or strategy['update_resume'] or strategy['convert_latex']))
+            path = _source(root, selected[role]) if selected[role] else None
+            evidence = choice.get('evidence') or (material.get('evidence') or {}).get(role, {})
+            proven = path and isinstance(evidence, dict) and evidence.get('policy_digest') == policy_digest and evidence.get('sha256') == _sha(_bytes(path))
+            if not path and not choice and role != 'resume':
+                continue
+            work = directory / role
+            work.mkdir(mode=0o700)
+            mode, details = 'ready', {}
+            if needs_work and not proven:
+                if choice.get('mode') != 'generate':
+                    raise Refused('MATERIAL_POLICY_UNPROVEN', 'This file has no evidence for the current strategy/instructions; choose a generation recipe or matching preparation evidence.')
+                recipes = _object(config.get('recipes', {}), 'Material recipes')
+                recipe = recipes.get(choice.get('recipe'))
+                if not isinstance(recipe, dict):
+                    raise Refused('MATERIAL_RECIPE_REQUIRED', 'Choose an explicit source and build recipe for this material.')
+                path, details = _generate(workflow, rec, role, choice, recipe, strategy, work, run or subprocess.run)
+                mode = 'generated'
+            if path is None:
+                raise Refused('MATERIAL_SOURCE_REQUIRED', 'Choose the file for this application material.')
+            _constraints(root, role, path, rec, selected, policy)
+            data = _bytes(path)
+            if _policy_digest(workflow, rec, role, strategy, choice, policy, config) != policy_digest:
+                raise Refused('MATERIAL_POLICY_CHANGED', 'Material inputs or selected preparation policy changed during the operation.')
+            selection = (strategy or {}).get('source_selection', {}) if role == 'resume' else {}
+            expected = selection.get('sha256', selection.get('sha'))
+            if selection.get('path') and expected and path == _source(root, selection['path']) and _sha(data) != expected:
+                raise Refused('MATERIAL_SOURCE_CHANGED', 'The saved resume selection no longer matches its chosen bytes.')
+            _pdf(data)
+            staged = work / path.name
+            if staged != path:
+                if staged.exists():
+                    raise Refused('MATERIAL_COLLISION', 'A preparation artifact already occupies the selected filename.')
+                staged.write_bytes(data)
+            receipt['files'][role] = dict(path=str(staged), name=staged.name, sha256=_sha(data), policy_digest=policy_digest,
+                mode=mode, source_path=str(path), source_sha256=_sha(data), policy=copy.deepcopy(policy))
+            receipt['files'][role].update(details)
+            selected[role] = str(path)
+        except (Refused, OSError) as error:
+            receipt['holds'].append(dict(role=role, code=getattr(error, 'code', 'MATERIAL_IO'), message=str(error)))
+    current = read_json(root / 'settings.json', workflow.settings)
+    try:
+        changed = _strategy(root, current) != strategy
+        if changed or choices is None and current.get('application_materials', {}) != config:
+            receipt['holds'].append(dict(role='resume', code='MATERIAL_POLICY_CHANGED',
+                                        message='Material choices changed during preparation; prepare the current choices again.'))
+    except Refused as error:
+        receipt['holds'].append(dict(role='resume', code=error.code, message=str(error)))
+    receipt['state'] = 'held' if receipt['holds'] else 'ready'
+    write_json(directory / 'receipt.json', receipt)
+    return receipt
+
+
+def choose(receipt, field_role):
+    """Select by explicit semantic role, never by site or a guessed field label."""
+    if field_role not in ROLES:
+        raise Refused('MATERIAL_ROLE', 'Choose resume, portfolio or cover_letter explicitly.')
+    if receipt.get('version') != 1 or receipt.get('state') != 'ready':
+        raise Refused('MATERIALS_HELD', 'Resolve the material preparation holds before choosing upload bytes.')
+    entry = receipt.get('files', {}).get(field_role)
+    if not isinstance(entry, dict):
+        raise Refused('MATERIAL_SOURCE_REQUIRED', 'No file was selected for '+field_role+'.')
+    path = Path(entry['path'])
+    if path.is_symlink() or not path.resolve().is_relative_to(Path(receipt['directory']).resolve()) or _sha(_bytes(path)) != entry.get('sha256'):
+        raise Refused('MATERIAL_CHANGED', 'Prepared material bytes changed; prepare and review them again.')
+    return copy.deepcopy(entry)

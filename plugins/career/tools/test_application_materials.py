@@ -1,0 +1,254 @@
+"""Public material preparation uses disposable files and declared fixture CLIs only."""
+import environment
+import copy
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from application_materials import prepare, choose
+import integrations
+from integrations import Agents, run as dependency_run
+from runtime import Refused, read_json, write_json
+
+FIXTURES = Path(__file__).parent / 'fixtures/application-materials'
+TEXT = 'I built a robot simulation using confirmed project evidence.'
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def case(tmp_path):
+    root = tmp_path / 'workspace'
+    (root / 'resume').mkdir(parents=True)
+    (root / 'data/applications/job-one').mkdir(parents=True)
+    (root / 'resume/source.txt').write_text(TEXT)
+    paths = {}
+    for role in ('resume','portfolio','cover_letter'):
+        path = root / 'resume' / (role+'.pdf')
+        path.write_bytes(b'%PDF-1.4\n'+role.encode()+b'\n%%EOF\n')
+        paths[role] = path
+    settings = {'resume_mode':'as-is','resume_pdf':str(paths['resume'])}
+    write_json(root/'settings.json', settings)
+    write_json(root/'resume/selection.json', {'strategy':'as-is','instructions':'','update_resume':False,'convert_latex':False,
+                                              'path':str(paths['resume']), 'sha256':sha(paths['resume'])})
+    rec = {'id':'job-one','company':'Fixture company','title':'Robot developer',
+           'materials':{role+'_pdf':str(path) for role,path in paths.items()}}
+    workflow = SimpleNamespace(root=root, settings=settings, adir=lambda pid:root/'data/applications'/pid,
+                               agents=SimpleNamespace(task=lambda *args:pytest.fail('Ready files must not start an agent')),
+                               material=lambda record:{'profile':{},'resume':TEXT,'posting':record})
+    return workflow, rec, paths
+
+
+def generate_choices(workflow, tmp_path):
+    root = workflow.root
+    tool = tmp_path / 'fixture renderer.py'
+    agent = tmp_path / 'fixture drafter.py'
+    shutil.copyfile(FIXTURES/'render.py', tool)
+    shutil.copyfile(FIXTURES/'drafter.py', agent)
+    executable = Path(sys.executable).resolve()
+    settings = read_json(root/'settings.json')
+    settings.update(resume_mode='per-application', resume_strategy={'strategy':'per-application','instructions':'Preserve confirmed facts.'},
+        roles={'drafter':{'app':'fixture','model':'fixture-model','reasoning_effort':'high'}},
+        agent_commands={'fixture':{'argv':[str(executable),str(agent),'--model','{model}','--effort','{reasoning_effort}']}})
+    write_json(root/'settings.json', settings)
+    write_json(root/'resume/selection.json', {'strategy':'per-application','instructions':'Preserve confirmed facts.'})
+    workflow.agents = Agents(settings, root=root)
+    return {'resume':{'mode':'generate','source':'resume/source.txt','recipe':'chosen'}, 'recipes':{'chosen':{
+        'source_format':'text','argv':[str(executable),str(tool),'--source','{source}','--output','{output}'],
+        'executable_sha256':sha(executable),'dependencies':{str(tool):sha(tool)},'timeout_seconds':10,'output_name':'chosen.pdf'}}}, agent, tool
+
+
+def test_ready_record_roles_choose_exact_bytes_and_preserve_source_and_record(case):
+    workflow, rec, paths = case
+    original, files = copy.deepcopy(rec), {key:path.read_bytes() for key,path in paths.items()}
+    # Per-application PDF wins over a different selected global PDF.
+    settings = read_json(workflow.root/'settings.json')
+    settings['resume_pdf'] = str(paths['portfolio'])
+    write_json(workflow.root/'settings.json', settings)
+    receipt = prepare(workflow, rec)
+    assert receipt['state'] == 'ready' and set(receipt['files']) == set(paths)
+    for role, source in paths.items():
+        chosen = choose(receipt, role)
+        assert Path(chosen['path']).read_bytes() == files[role] and chosen['sha256'] == sha(source)
+        assert chosen['mode'] == 'ready' and chosen['source_path'] == str(source)
+        assert source.read_bytes() == files[role]
+    assert rec == original and read_json(Path(receipt['directory'])/'receipt.json') == receipt
+
+
+def test_canonical_as_is_global_selection_works_without_new_settings_gate(case):
+    workflow, rec, paths = case
+    rec['materials'] = {}
+    receipt = prepare(workflow, rec)
+    assert receipt['state'] == 'ready' and choose(receipt,'resume')['sha256'] == sha(paths['resume'])
+    with pytest.raises(Refused):choose(receipt,'portfolio')
+
+
+@pytest.mark.parametrize('mode,flags', [('custom',{}),('per-role',{}),('latex',{}),('as-is',{'update_resume':True}),
+                                     ('as-is',{'convert_latex':True}),('as-is',{'instructions':'Rewrite the selected CV.'})])
+def test_policy_change_cannot_quietly_reuse_historical_ready_pdf(case, mode, flags):
+    workflow, rec, paths = case
+    settings = read_json(workflow.root/'settings.json')
+    settings.update(resume_mode=mode,resume_strategy={'strategy':mode,**flags})
+    write_json(workflow.root/'settings.json', settings)
+    write_json(workflow.root/'resume/selection.json', {'strategy':mode,**flags})
+    receipt = prepare(workflow, rec)
+    assert receipt['state'] == 'held' and any(h['code']=='MATERIAL_POLICY_UNPROVEN' for h in receipt['holds'])
+    with pytest.raises(Refused):choose(receipt,'resume')
+
+
+@pytest.mark.parametrize('reference', ['resume','resume_pdf','resume_source','name'])
+def test_source_owned_portfolio_exclusions_can_be_explicitly_overridden(case, reference):
+    workflow, rec, paths = case
+    selected = paths['resume'] if reference in ('resume','resume_pdf') else paths['portfolio']
+    rec['materials']['portfolio_pdf'] = str(selected)
+    if reference == 'resume_source':rec['materials']['resume_source'] = str(selected)
+    policy = {'enabled':True,'distinct_from':['resume','resume_pdf','resume_source'],
+              'reject_names':[selected.name.upper()] if reference == 'name' else [], 'source':{'kind':'fixture legacy portfolio rule'}}
+    choices = {'policies':{'portfolio':policy}}
+    receipt = prepare(workflow, rec, choices=choices)
+    assert receipt['state'] == 'held' and any(h['role']=='portfolio' and h['code']=='MATERIAL_POLICY' for h in receipt['holds'])
+    choices['policies']['portfolio']['enabled'] = False
+    receipt = prepare(workflow, rec, choices=choices)
+    assert receipt['state'] == 'ready' and choose(receipt,'portfolio')['sha256'] == sha(selected)
+
+
+def test_configured_drafter_and_declared_renderer_generate_real_pdf_with_evidence(case, tmp_path, monkeypatch):
+    workflow, rec, paths = case
+    choices, agent, renderer = generate_choices(workflow,tmp_path)
+    originals = {path:path.read_bytes() for path in [*paths.values(),workflow.root/'resume/source.txt']}
+    calls = []
+    def execute(argv, **kwargs):
+        assert argv[1] == str(agent)
+        calls.append(argv)
+        return dependency_run(argv, **kwargs)
+    monkeypatch.setattr(integrations,'run',execute)
+    receipt = prepare(workflow,rec,choices=choices)
+    assert receipt['state'] == 'ready', receipt['holds']
+    entry = choose(receipt,'resume')
+    assert entry['mode'] == 'generated' and entry['content_review_required']
+    assert entry['role'] == {'name':'drafter','app':'fixture','model':'fixture-model','reasoning_effort':'high'}
+    assert calls[0][-4:] == ['--model','fixture-model','--effort','high']
+    data = Path(entry['path']).read_bytes()
+    assert data.startswith(b'%PDF-1.4') and b'/Type /Page' in data and b'Robot developer' in data
+    assert entry['source_sha256'] == sha(workflow.root/'resume/source.txt')
+    assert entry['draft_evidence'] == [TEXT] and all(path.read_bytes()==raw for path,raw in originals.items())
+    assert choose(receipt,'portfolio')['sha256'] == sha(paths['portfolio'])
+    # Matching current-policy evidence permits its already-generated file, without another model turn.
+    rec['materials']['resume_pdf'] = entry['path']
+    rec['materials']['evidence'] = {'resume':{'sha256':entry['sha256'],'policy_digest':entry['policy_digest']}}
+    reused = prepare(workflow,rec,choices=choices)
+    assert reused['state'] == 'ready' and choose(reused,'resume')['mode'] == 'ready' and len(calls)==1
+    (workflow.root/'resume/source.txt').write_text(TEXT+' Additional confirmed work.')
+    rebuilt = prepare(workflow,rec,choices=choices)
+    assert rebuilt['state']=='ready' and choose(rebuilt,'resume')['mode']=='generated' and len(calls)==2
+    settings=read_json(workflow.root/'settings.json');settings['resume_strategy']['instructions']='Different confirmed instructions.'
+    write_json(workflow.root/'settings.json',settings)
+    choices['resume'].pop('mode')
+    held = prepare(workflow,rec,choices=choices)
+    assert held['state']=='held' and len(calls)==2
+
+
+@pytest.mark.parametrize('missing', ['recipe','model','effort','renderer','latex','shell','source-code'])
+def test_generation_dependencies_hold_before_model_or_old_pdf_reuse(case,tmp_path,monkeypatch,missing):
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    monkeypatch.setattr(integrations,'run',lambda *a,**kw:pytest.fail('An incomplete preparation cannot run a model'))
+    if missing=='recipe':choices['recipes'].clear()
+    if missing in ('model','effort'):
+        settings=read_json(workflow.root/'settings.json');settings['roles']['drafter'].pop('model' if missing=='model' else 'reasoning_effort')
+        write_json(workflow.root/'settings.json',settings)
+    if missing=='renderer':renderer.write_text('# modified renderer\n')
+    if missing=='latex':choices['recipes']['chosen']['source_format']='latex'
+    if missing=='shell':choices['recipes']['chosen']['argv'].append('--shell-escape')
+    if missing=='source-code':choices['recipes']['chosen']['argv']=[str(Path(sys.executable).resolve()),'{source}','{output}']
+    receipt=prepare(workflow,rec,choices=choices)
+    assert receipt['state']=='held' and 'resume' not in receipt['files']
+    with pytest.raises(Refused):choose(receipt,'resume')
+
+
+def test_prepared_file_tamper_and_implicit_field_guess_are_refused(case):
+    workflow,rec,paths=case
+    receipt=prepare(workflow,rec)
+    with pytest.raises(Refused) as error:choose(receipt,'Upload your CV')
+    assert error.value.code=='MATERIAL_ROLE'
+    Path(receipt['files']['resume']['path']).write_bytes(b'changed')
+    with pytest.raises(Refused) as error:choose(receipt,'resume')
+    assert error.value.code=='MATERIAL_CHANGED'
+
+
+def test_staging_symlink_cannot_write_outside_application(case,tmp_path):
+    workflow,rec,paths=case
+    outside=tmp_path/'outside';outside.mkdir()
+    (workflow.adir(rec['id'])/'materials').symlink_to(outside,target_is_directory=True)
+    with pytest.raises(Refused) as error:prepare(workflow,rec)
+    assert error.value.code=='MATERIAL_PATH' and not list(outside.iterdir())
+
+
+def test_changed_saved_resume_bytes_need_a_new_explicit_selection(case):
+    workflow,rec,paths=case
+    paths['resume'].write_bytes(b'%PDF-1.4\nchanged chosen bytes\n%%EOF\n')
+    receipt=prepare(workflow,rec)
+    assert receipt['state']=='held' and any(h['code']=='MATERIAL_SOURCE_CHANGED' for h in receipt['holds'])
+
+
+def test_missing_or_conflicting_strategy_is_an_explicit_hold(case):
+    workflow,rec,paths=case
+    write_json(workflow.root/'settings.json',{'resume_mode':'custom'})
+    receipt=prepare(workflow,rec)
+    assert receipt['state']=='held' and any(h['code']=='MATERIAL_STRATEGY_CONFLICT' for h in receipt['holds'])
+    write_json(workflow.root/'settings.json',{})
+    write_json(workflow.root/'resume/selection.json',{})
+    receipt=prepare(workflow,rec)
+    assert receipt['state']=='held' and any(h['code']=='MATERIAL_STRATEGY_REQUIRED' for h in receipt['holds'])
+
+
+def test_explicit_source_policy_from_settings_is_data_and_remains_unchanged(case):
+    workflow,rec,paths=case
+    config={'policies':{'portfolio':{'enabled':True,'distinct_from':['resume','resume_pdf','resume_source'],
+                                    'reject_names':['UNRELATED.pdf'],'source':{'owner':'fixture source choice'}}}}
+    settings=read_json(workflow.root/'settings.json');settings['application_materials']=config
+    write_json(workflow.root/'settings.json',settings)
+    receipt=prepare(workflow,rec)
+    assert receipt['state']=='ready' and receipt['choices']==config
+    assert choose(receipt,'portfolio')['policy']==config['policies']['portfolio']
+    assert read_json(workflow.root/'settings.json')==settings
+
+
+@pytest.mark.parametrize('failure', ['timeout','no-output','invalid-pdf'])
+def test_renderer_failure_retains_attempt_and_never_falls_back(case,tmp_path,monkeypatch,failure):
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    original=paths['resume'].read_bytes()
+    monkeypatch.setattr(integrations,'run',dependency_run)
+    def run(argv,**kwargs):
+        assert kwargs['timeout']==10 and 'shell' not in kwargs
+        if failure=='timeout':raise subprocess.TimeoutExpired(argv,10)
+        if failure=='invalid-pdf':Path(argv[-1]).write_bytes(b'not a PDF')
+        return SimpleNamespace(returncode=0)
+    receipt=prepare(workflow,rec,choices=choices,run=run)
+    assert receipt['state']=='held' and 'resume' not in receipt['files']
+    assert paths['resume'].read_bytes()==original
+    assert (Path(receipt['directory'])/'resume/source.txt').is_file()
+    with pytest.raises(Refused):choose(receipt,'resume')
+
+
+def test_policy_change_during_build_cannot_publish_a_ready_receipt(case,tmp_path,monkeypatch):
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    monkeypatch.setattr(integrations,'run',dependency_run)
+    def run(argv,**kwargs):
+        settings=read_json(workflow.root/'settings.json')
+        settings['resume_strategy']['instructions']='New confirmed instructions while rendering.'
+        write_json(workflow.root/'settings.json',settings)
+        return subprocess.run(argv,**kwargs)
+    receipt=prepare(workflow,rec,choices=choices,run=run)
+    assert receipt['state']=='held' and any(h['code']=='MATERIAL_POLICY_CHANGED' for h in receipt['holds'])
+    with pytest.raises(Refused):choose(receipt,'resume')
