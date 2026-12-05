@@ -568,7 +568,7 @@ class Workflow:
             elif saved is not None:raise Refused('FORM_CHANGED','The configured application definition changed; rebuild the reviewed fill.')
         return schema
 
-    def active(self, pid, *, inspect_choices=True):
+    def _active_identity(self, pid):
         if self.posting_id and self.posting_id != pid:
             raise Refused('APPLICATION_CONTEXT', 'This worker owns a different application.')
         self._operation_pid = pid
@@ -580,12 +580,35 @@ class Workflow:
         settings = read_json(self.root / "settings.json", {})
         if state.get("account") != settings.get("account") or state.get("site") != rec.get("site") or state.get("proof_site", rec.get("site")) != self.proof_site(rec) or state.get("url") != ((rec.get("posting") or {}).get("apply_url") or rec.get("url")):
             raise Refused("IDENTITY_OR_PAGE", "The chosen account or employer changed; release this form before opening another context.")
+        return state
+
+    def active(self, pid, *, inspect_choices=True):
+        state = self._active_identity(pid)
         if inspect_choices:
             self.browser.bind(state["handle"])
         elif isinstance(self.browser, OpenCLIBrowser):
             self.browser.bind(state["handle"], inspect_choices=False)
         else:
             raise Refused('DISMISS_OWNED_BROWSER_REQUIRED', 'Use the owned native browser for observational dismissal binding.')
+
+    def observe(self, pid):
+        """Preserve the native unknown inventory and existing Questions without actions."""
+        state = self._active_identity(pid)
+        if not isinstance(self.browser, OpenCLIBrowser):
+            raise Refused('NATIVE_OBSERVATION_REQUIRED', 'Observe through the owned native application browser.')
+        def check(*args, **kwargs):
+            if self._active_identity(pid) != state:
+                raise Refused('IDENTITY_OR_PAGE', 'The application identity changed during native observation.')
+        self.browser._bind_identity(state['handle'])
+        owned = self.browser.state
+        if (owned.get('posting_id') != pid or owned.get('account') != state['account']
+                or owned.get('site') != state.get('proof_site', state['site']) or owned.get('origin') != state['url']):
+            raise Refused('IDENTITY_OR_PAGE', 'The native browser lease does not belong to this application identity.')
+        check()
+        view, _ = self.browser._lease_view(check)
+        page = view.observe(state['handle'])
+        check()
+        return page
 
     def search_choice(self, rec, name, query):
         if rec.get('submission', {}).get('attempted_at') or rec.get('ruling', {}).get('approved_at'):

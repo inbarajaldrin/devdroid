@@ -1,0 +1,14 @@
+<!doctype html><title>Owned company observation fixture</title>
+<h1>Fixture application</h1>
+<form id="application">
+<label for="email">Email</label><input id="email" type="email" value="synthetic@example.invalid">
+<div id="unknown" role="slider" tabindex="0" aria-label="Unimplemented source widget">Custom answer</div>
+<button id="submit" type="submit">Submit application</button>
+</form>
+<dialog id="notice" open aria-modal="true">Unknown source notice <button id="notice-close" type="button">Close</button></dialog>
+<script>
+window.fixtureClicks=0; window.fixtureInputs=0; window.fixtureSubmits=0;
+document.addEventListener('click',()=>window.fixtureClicks++);
+document.addEventListener('input',()=>window.fixtureInputs++);
+document.querySelector('form').addEventListener('submit',event=>{event.preventDefault();window.fixtureSubmits++;});
+</script>

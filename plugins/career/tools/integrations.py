@@ -848,7 +848,7 @@ class OpenCLIBrowser:
                 raise Refused('FORM_NOT_READY', 'The application remained empty, busy or changing; no form action was attempted.')
             time.sleep(self.timing('poll_seconds'))
 
-    def bind(self, handle, *, inspect_choices=True):
+    def _bind_identity(self, handle):
         self._allowed()
         state = read_json(self._path(handle))
         if not state:
@@ -857,11 +857,59 @@ class OpenCLIBrowser:
             raise Refused('PROBE_ONLY', 'A guest probe cannot attach as a signed-in application.')
         if state.get('purpose','application')!='application':
             raise Refused('SURFACE_READER_REQUIRED','Use the account-asset facade for its recorded surface lease.')
+        previous = deepcopy(self.state)
         context = self._proof(state["account"], state["site"], state["origin"])
-        if context != state["context"]:
+        if context != state["context"] or read_json(self._path(handle)) != state or self.state != previous:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed; do not attach the old application to another account.")
         self.state = state
+
+    def bind(self, handle, *, inspect_choices=True):
+        self._bind_identity(handle)
         self.read(inspect_choices=inspect_choices)  # Validate the exact saved tab; never choose another one.
+
+    def observe(self, handle=None):
+        """Read native unknown/blocked facts without interacting or relaxing writers."""
+        from dismiss_controls import observer_source
+        from field_policy import credential_control
+        from reader_source import native_reader_source
+        self._bind_identity(handle or (self.state or {}).get('handle'))
+        captured = deepcopy(self.state)
+        private = read_json(self._path(captured['handle']))
+        def check(*args, **kwargs):
+            if self.state != captured or read_json(self._path(captured['handle'])) != private:
+                raise Refused('IDENTITY_OR_PAGE', 'The private application lease changed during observation.')
+        view, _ = self._lease_view(check)
+        origin = urlsplit(captured['origin'])
+        def location():
+            value = view._command('eval', 'location.href')
+            actual = urlsplit(value) if isinstance(value, str) else None
+            if not actual or actual.scheme != 'https' or (actual.scheme, actual.netloc) != (origin.scheme, origin.netloc):
+                raise Refused('IDENTITY_OR_PAGE', 'Observation left the owned application origin.')
+            return value
+        def credentials():
+            proof = view._command('eval', observer_source() + '(' + json.dumps(dict(
+                surface_selector=':not(*)', control_selector=':not(*)', blocking_selectors=[])) + ')')
+            if not isinstance(proof, dict) or not isinstance(proof.get('fields'), list):
+                raise Refused('BROWSER_PROTOCOL', 'Native credential observation returned no fields.')
+            if any(not isinstance(field, dict) or credential_control(field) for field in proof['fields']):
+                raise Refused('SENSITIVE_FIELD', 'Authentication controls require the person before observation.')
+        before = location()
+        credentials()
+        page = view._command('eval', native_reader_source() + '(false,{})')
+        credentials()
+        after = location()
+        if (not isinstance(page, dict) or page.get('url') != before or after != before
+                or not isinstance(page.get('fields'), list)):
+            raise Refused('IDENTITY_OR_PAGE', 'The native observation moved or returned an incomplete page.')
+        if page.get('challenge') or page.get('signed_out'):
+            raise Refused('HUMAN_SIGN_IN', 'The person must handle the challenge or sign-in before observation.')
+        if any(not isinstance(field, dict) or credential_control(field)
+               for field in [*page['fields'], *page.get('safety_fields', [])]):
+            raise Refused('SENSITIVE_FIELD', 'Authentication evidence prevents exposing the native observation.')
+        if view._proof(captured['account'], captured['site'], after) != captured['context']:
+            raise Refused('IDENTITY_OR_PAGE', 'The owned context changed during observation.')
+        check()
+        return page
 
     def _reader(self):
         from dismiss_controls import observer_source

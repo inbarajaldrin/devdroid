@@ -58,7 +58,7 @@ class CompanyWork:
         rec = read_json(path)
         if not isinstance(rec, dict) or rec.get('id') != pid:
             raise Refused('NOT_FOUND', 'No owned application record.')
-        from workspace import company as company_for, proof_site
+        from workspace import company as company_for
         company = company_for(self.root, rec)
         identity = company.get('id') or company.get('key') or rec.get('company')
         site = company.get('adapter') or rec.get('adapter') or rec.get('site')
@@ -66,9 +66,7 @@ class CompanyWork:
             raise Refused('COMPANY_SCOPE', 'The application needs an explicit company and adapter site.')
         # Adapter code may change as the company agent learns; identity does not.
         revision = fingerprint({'company':identity, 'name':rec.get('company'),
-            'account':read_json(self.root/'settings.json',{}).get('account'), 'site':site,
-            'login':proof_site(self.root, rec),
-            'company_layer':company.get('adapter_company') or rec.get('adapter_company')})
+            'identity_revision':company.get('identity_revision')})
         return dict(id=pid, company_key=identity, company_revision=revision, site=site)
 
     def _attempt(self, dispatch_id, nonce):
@@ -184,6 +182,145 @@ class CompanyWork:
             if final.get('verified') and final['state'] != 'uncertain':
                 close_company(self.root, scope)
             return final
+
+    def _tool_scope(self, dispatch_id):
+        scope = self.workers.scope(dispatch_id)
+        self.reservation(scope)
+        self.requests.selection(scope['current_request_id'], scope['application_id'], intent=scope['action'])
+        workflow = self.workflow(scope['application_id'])
+        if Path(workflow.root).resolve() != self.root or workflow.posting_id != scope['application_id']:
+            raise Refused('APPLICATION_CONTEXT', 'This tool owns one workspace and application.')
+        return scope, workflow
+
+    def observe(self, dispatch_id):
+        """Expose native unknown facts only while this exact assignment is active."""
+        with locked(self._attempt(dispatch_id, 'initial').parent, blocking=False):
+            scope, workflow = self._tool_scope(dispatch_id)
+            page = workflow.observe(scope['application_id'])
+            if self._tool_scope(dispatch_id)[0] != scope:
+                raise Refused('COMPANY_SCOPE', 'The company scope changed during observation.')
+            return dict(scope=scope, observation=page)
+
+    def _learning_meta(self, scope, workflow):
+        from site_adapters import SiteAdapters, identifier
+        rec = workflow.record(scope['application_id'])
+        company = workflow.company(rec)
+        adapters = SiteAdapters()
+        site = identifier(company.get('adapter') or rec.get('adapter') or rec.get('site'))
+        if site != scope['site']:
+            raise Refused('COMPANY_LEARNING_SCOPE', 'Learning must use this application’s owned adapter namespace.')
+        layers = ['platform']
+        if company.get('adapter_company'):
+            layers.append('companies/' + identifier(company['adapter_company']))
+        if rec.get('adapter_application'):
+            layers.append('applications/' + identifier(rec['adapter_application']))
+        return dict(clis=str(adapters.root.resolve()), site=site, layers=layers)
+
+    def _learning_capture(self, scope, workflow):
+        from urllib.parse import urlsplit
+        page = workflow.observe(scope['application_id'])
+        self._tool_scope(scope['dispatch_id'])
+        state = deepcopy(workflow.browser.state)
+        private = read_json(workflow.browser._path(state['handle']))
+        origin = urlsplit(state['origin'])
+        actual = urlsplit(page['url'])
+        if (origin.scheme, origin.netloc) != (actual.scheme, actual.netloc) or actual.scheme != 'https':
+            raise Refused('IDENTITY_OR_PAGE', 'Learning left the owned application origin.')
+        return dict(meta=self._learning_meta(scope, workflow), url=page['url'], origin=actual.scheme+'://'+actual.netloc,
+                    browser=state, private=private, application=deepcopy(workflow.active_state(scope['application_id'])))
+
+    def _learning_check(self, scope, workflow, captured):
+        private = workflow.browser._path(captured['browser']['handle'])
+        if (self._tool_scope(scope['dispatch_id'])[0] != scope
+                or workflow.active_state(scope['application_id']) != captured['application']
+                or read_json(private) != captured['private'] or self._learning_meta(scope, workflow) != captured['meta']
+                or self._learning_capture(scope, workflow) != captured):
+            raise Refused('COMPANY_LEARNING_STALE', 'The owned application, local capture or learning target changed.')
+
+    def _learning_path(self, dispatch_id, digest, *, outcome=False):
+        if not isinstance(digest, str) or len(digest) != 64 or any(char not in '0123456789abcdef' for char in digest):
+            raise Refused('COMPANY_LEARNING_PLAN', 'Use the exact saved learning plan digest.')
+        return self._path(dispatch_id, 'learning', digest+('.outcome' if outcome else '')+'.json')
+
+    def _learning_saved(self, dispatch_id, plan):
+        if not isinstance(plan, dict):
+            raise Refused('COMPANY_LEARNING_PLAN', 'Use the exact previewed learning plan.')
+        saved = read_json(self._learning_path(dispatch_id, plan.get('digest')))
+        scope = self.workers.receipt(dispatch_id)['scope']
+        if (not isinstance(saved, dict) or saved.get('version') != 1 or saved.get('scope') != scope
+                or saved.get('plan') != plan or saved.get('capture', {}).get('meta', {}).get('site') != plan.get('site')):
+            raise Refused('COMPANY_LEARNING_PLAN', 'This plan was not captured for the exact company assignment.')
+        return saved
+
+    def learning_preview(self, dispatch_id, layer, edit, *, expected_revision):
+        """Preview local source/notes without granting actions or inventing layer keys."""
+        import adapter_learning
+        from urllib.parse import urlsplit
+        with locked(self._attempt(dispatch_id, 'initial').parent, blocking=False):
+            scope, workflow = self._tool_scope(dispatch_id)
+            captured = self._learning_capture(scope, workflow)
+            meta = captured['meta']
+            if layer not in meta['layers']:
+                raise Refused('COMPANY_LEARNING_SCOPE', 'Choose platform or this record’s exact configured company/application layer.')
+            patch = edit.get('layer') if isinstance(edit, dict) else None
+            commands = patch.get('commands', {}) if isinstance(patch, dict) else {}
+            if isinstance(commands, dict) and any(isinstance(command, dict) and command.get('browser') is True
+                    and command.get('domain') != urlsplit(captured['origin']).hostname for command in commands.values()):
+                raise Refused('COMPANY_LEARNING_SCOPE', 'Browser command domains must match the current owned origin.')
+            plan = adapter_learning.preview(meta['clis'], meta['site'], layer, edit, expected_revision=expected_revision)
+            self._learning_check(scope, workflow, captured)
+            path = self._learning_path(dispatch_id, plan['digest'])
+            previous = read_json(path)
+            saved = dict(version=1, scope=deepcopy(scope), plan=plan, capture=captured)
+            if previous is not None and previous != saved:
+                raise Refused('COMPANY_LEARNING_STALE', 'Inspect the earlier captured preview instead of rebinding it.')
+            if previous is None:
+                write_json(path, saved)
+            return plan
+
+    def learning_publish(self, dispatch_id, plan):
+        """Commit one exact preview in its freshly checked opaque owned context."""
+        import adapter_learning
+        plan = deepcopy(plan)
+        with locked(self._attempt(dispatch_id, 'initial').parent, blocking=False):
+            saved = self._learning_saved(dispatch_id, plan)
+            scope, workflow = self._tool_scope(dispatch_id)
+            captured = saved['capture']
+            outcome = self._learning_path(dispatch_id, plan['digest'], outcome=True)
+            prior = read_json(outcome)
+            if prior is not None:
+                raise Refused('COMPANY_LEARNING_RECONCILE', 'Inspect the previous publication outcome; never replay a commit.')
+            self._learning_check(scope, workflow, captured)
+            opaque = object()
+            def execute(context, commit):
+                if context is not opaque:
+                    raise Refused('COMPANY_LEARNING_SCOPE', 'The publication callback lost its opaque owned context.')
+                self._learning_check(scope, workflow, captured)
+                receipt = commit()
+                evidence = dict(version=1, scope=scope, plan_digest=plan['digest'], receipt=receipt, state='committed')
+                write_json(outcome, evidence)
+                try:
+                    self._learning_check(scope, workflow, captured)
+                except Exception as error:
+                    evidence.update(state='uncertain', error={'code':error.code if isinstance(error, Refused) else 'COMPANY_LEARNING_STALE'})
+                    write_json(outcome, evidence)
+                    raise Refused('COMPANY_LEARNING_UNCERTAIN', 'Publication committed before an ownership change; inspect the retained actual receipt without replaying.') from error
+                return receipt
+            return adapter_learning.publish(captured['meta']['clis'], plan, context=opaque, execute=execute)
+
+    def learning_inspect(self, dispatch_id, plan):
+        """Reconcile one saved local plan even after uncertainty/closure; no browser IO."""
+        import adapter_learning
+        from site_adapters import SiteAdapters
+        plan = deepcopy(plan)
+        saved = self._learning_saved(dispatch_id, plan)
+        scope = saved['scope']
+        owned = self.owned(scope['current_request_id'], scope['application_id'], scope['action'])
+        if owned['company_key'] != scope['company_key'] or str(SiteAdapters().root.resolve()) != saved['capture']['meta']['clis']:
+            raise Refused('COMPANY_LEARNING_SCOPE', 'The saved plan no longer belongs to this owned company and adapter root.')
+        result = adapter_learning.inspect(saved['capture']['meta']['clis'], plan)
+        evidence = read_json(self._learning_path(dispatch_id, plan['digest'], outcome=True))
+        return dict(result, publication=deepcopy(evidence))
 
     def reservation(self, scope):
         rows = [row for row in company_reservations(self.root) if row['scope']['dispatch_id'] == scope['dispatch_id']]
