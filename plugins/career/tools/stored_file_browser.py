@@ -51,6 +51,8 @@ class StoredFileBrowser:
     independently of the descriptor contents. Scope binds this facade to one
     observed URL and surface. Reuse an upload receipt via a new facade when the
     engine intentionally navigates from account settings to an application.
+    The validated descriptor names the adapter platform; the captured browser
+    site is its registered sign-in key and remains the receipt/proof identity.
     """
     KEYS = ('handle', 'tab', 'account', 'site', 'context')
 
@@ -67,11 +69,12 @@ class StoredFileBrowser:
             _hold('DESCRIPTOR', 'The installed observer exceeds the supported source bound.')
         state = browser.state
         if (not isinstance(state, dict) or any(not isinstance(state.get(k), str) or not state[k] for k in self.KEYS) or
-                state['site'] != descriptor['site'] or state.get('guest_probe') or
+                state.get('guest_probe') or
                 _origin(state.get('origin')) != descriptor['origin']):
             _hold('CONTEXT_CHANGED', 'The descriptor does not belong to the existing owned browser context.')
         self.browser, self.descriptor, self.scope = browser, descriptor, scope
         self._descriptor_digest = expected_sha256
+        self._adapter_site = descriptor['site']
         self._owned = {key: state[key] for key in self.KEYS}
         self._url, self._surface = None, None
         # Borrow the same lease with an immutable state copy. A parent state race
@@ -103,7 +106,7 @@ class StoredFileBrowser:
     def _expression(self):
         from site_adapters import validate_observer_descriptor
         try:
-            validate_observer_descriptor(self.descriptor, self._descriptor_digest, site=self._owned['site'])
+            validate_observer_descriptor(self.descriptor, self._descriptor_digest, site=self._adapter_site)
         except Refused:
             _hold('DESCRIPTOR', 'The installed observer descriptor changed after validation.')
         return ('(' + self.descriptor['observer']['source'] + ')(' + json.dumps(self.scope) + ',' +

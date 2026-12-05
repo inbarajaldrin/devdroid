@@ -136,6 +136,19 @@ def test_fresh_proof_uses_actual_owned_url_and_keeps_handle_tab(owned, rendered)
     assert not boundary.writes
 
 
+def test_registered_alias_is_proved_independently_of_adapter_namespace(owned, rendered):
+    browser, boundary = owned
+    browser.state['site'] = 'personal-linkedin'
+    actor = facade(browser, rendered)
+    assert actor.descriptor['site'] == 'linkedin'
+    assert actor.context() == dict(site='personal-linkedin', account='synthetic', proof='fixture-context')
+    proofs = [argv for argv in boundary.calls if '--action' in argv]
+    assert proofs and all(argv[argv.index('--site')+1] == 'personal-linkedin' for argv in proofs)
+    browser.state['site'] = 'different-linkedin'
+    with pytest.raises(Refused) as error: actor.observe()
+    assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED' and not boundary.writes
+
+
 def test_descriptor_cannot_be_replaced_after_validation(owned, rendered):
     browser, boundary = owned
     actor = facade(browser, rendered)
@@ -244,7 +257,8 @@ def intercepted(reader, tmp_path, browser_dependencies):
         process.stdout.close(); process.stderr.close()
 
 
-def test_actual_owned_chrome_facade_upload_select_binding_and_stale_target_hold(reader, intercepted, tmp_path, monkeypatch, rendered):
+@pytest.mark.parametrize('registered_site', ['linkedin', 'personal-linkedin'])
+def test_actual_owned_chrome_facade_upload_select_binding_and_stale_target_hold(reader, intercepted, tmp_path, monkeypatch, rendered, registered_site):
     entry = tmp_path / 'sign-in.mjs'; entry.write_text('// Isolated runtime/context boundary')
     monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
     calls = []; mutate_target = None
@@ -257,10 +271,11 @@ def test_actual_owned_chrome_facade_upload_select_binding_and_stale_target_hold(
         return reader.runner(argv)
     browser = OpenCLIBrowser(dict(live_browser_writes='Enabled', account='synthetic',
         timing=dict(settle_stable_seconds=0.01, poll_seconds=0.01)), root=tmp_path, runner=runner)
-    browser.open(URL, 'synthetic', 'linkedin', 'owned-files')
+    browser.open(URL, 'synthetic', registered_site, 'owned-files')
     original = {key: browser.state[key] for key in StoredFileBrowser.KEYS}
     account = facade(browser, rendered, scope='account')
     context = account.context(); store = StoredFiles(tmp_path / 'career')
+    assert context['site'] == registered_site and account.descriptor['site'] == 'linkedin'
     path = tmp_path / 'CV.pdf'; path.write_bytes((FIXTURES / 'sample.pdf').read_bytes())
     uploaded = store.ensure(path, context, account)
     assert uploaded['material']['sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
@@ -301,6 +316,14 @@ def test_actual_owned_chrome_facade_upload_select_binding_and_stale_target_hold(
         if argv[0] != 'node':
             assert argv[1:6] == ['--profile', original['context'], 'browser', '--session', original['handle']]
             if '--tab' in argv: assert argv[argv.index('--tab')+1] == original['tab']
+    browser.state['site'] = 'different-registered-site'
+    with pytest.raises(Refused) as error: dialog.observe()
+    assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED'
+    other = facade(browser, rendered)
+    with pytest.raises(Refused) as error: store.choose(path, other.context(), other)
+    assert error.value.code == 'STORED_FILE_REUPLOAD_REQUIRED'
+    assert reader.command('eval', 'window.fixtureWrites') == writes
+    browser.state['site'] = registered_site
     reader.command('eval', "document.querySelector('dialog').id='different-dialog';true")
     with pytest.raises(Refused) as error: dialog.observe()
     assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED'
