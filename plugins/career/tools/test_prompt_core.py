@@ -7,6 +7,7 @@ import pytest
 from runtime import Refused, write_json
 from test_form_reader import reader
 from test_native_choice_actions import attached
+from test_workflow import system
 
 
 SCRIPT = '''(hashFiles,catalog,core,helpers) => {
@@ -73,3 +74,32 @@ def test_workflow_verification_binds_chip_key_even_when_visible_label_is_unchang
     with pytest.raises(Refused) as error:
         Workflow.verify(None,[row],{'Study':field})
     assert error.value.code=='READBACK_MISMATCH'
+
+
+def test_workflow_prompt_actions_hold_personally_approved_contexts(system, monkeypatch):
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    selection={'label':'Robotics','key':'robotics'}
+    calls=[]
+    monkeypatch.setattr(system.browser,'prompt_action',lambda *args:calls.append(args) or {'observed':True},raising=False)
+    assert system.dispatch('prompt-option','job-one',name='Study',selection=selection)=={'observed':True}
+    assert system.dispatch('prompt-commit','job-one',name='Study',selection=selection)=={'observed':True}
+    rec=system.record('job-one');rec['ruling']['approved_at']='fixture-personal-approval';system.save(rec)
+    with pytest.raises(Refused) as error:system.dispatch('prompt-option','job-one',name='Study',selection=selection)
+    assert error.value.code=='APPROVAL_ACTIVE'
+    assert calls==[('Study','option',selection),('Study','commit',selection)]
+
+
+def test_prompt_cli_reads_one_exact_selection_file(tmp_path, monkeypatch):
+    import json
+    import career
+    import workflow
+    calls=[]
+    class Entrance:
+        def __init__(self, root):assert root==tmp_path
+        def dispatch(self, action, pid, **body):calls.append((action,pid,body));return {'ok':True}
+    monkeypatch.setattr(workflow,'Workflow',Entrance)
+    selection={'label':'Robotics','key':'robotics'}
+    file=tmp_path/'selection.json';file.write_text(json.dumps(selection))
+    assert career.main(['--home',str(tmp_path),'prompt-option','job-one','Study','--selection-file',str(file)])==0
+    assert calls==[('prompt-option','job-one',{'name':'Study','selection':selection})]
