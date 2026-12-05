@@ -13,8 +13,11 @@ not prevent another eligible site from taking a free slot.
 
 The workspace's `.private/worker-slots/` contains scheduling metadata and kernel
 locks. An active worker holds its slot file open and exclusively locked through
-its callback. Unlocked slots are reusable regardless of old metadata. Process
-exit releases capacity, including after a crash; it does not replay the interrupted
+its callback. Unlocked slots are reusable regardless of old metadata. Capacity
+is released when the last owning descriptor closes, including after a crash.
+Slots are not inherited across exec. A callback that forks without exec can
+retain capacity until its descendant closes the inherited descriptor; the queue
+does not free a potentially running descendant's slot. Release does not replay the interrupted
 application. Existing request receipts still determine whether that application
 needs inspection. Slot files must not be removed while workers are running.
 

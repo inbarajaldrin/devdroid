@@ -17,10 +17,12 @@ from runtime import Refused, assert_writable, locked
 
 
 class _Admission:
-    """Workspace slots held by kernel locks, released even when a process exits.
+    """Workspace slots held until the last owning descriptor closes.
 
     Slot metadata describes a currently locked owner only. Unlocked slots are
     reusable; their old metadata is never evidence that a worker is running.
+    Exec does not inherit slots. A callback's fork-only descendant can retain
+    its inherited descriptor until it exits, conservatively retaining capacity.
     """
     def __init__(self, root, count, per_site):
         root = Path(root).resolve()
