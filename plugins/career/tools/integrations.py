@@ -294,7 +294,7 @@ class Agents:
 
 
 class OpenCLIBrowser:
-    """Career owns writes on the context proven by /sign-in; off until personally enabled."""
+    """Career owns the proven context; sign-in supplies each site's write grant."""
     def __init__(self, settings, *, root=HOME, runner=None):
         self.settings, self.root = settings, Path(root)
         self.runner = runner or (lambda argv: run(argv, structured_errors=True, env={"OPENCLI_BROWSER_IDLE_TIMEOUT":str(self.timing("browser_idle_seconds"))}))
@@ -309,8 +309,10 @@ class OpenCLIBrowser:
         from runtime import assert_writable
         assert_writable(self.root)
         current = read_json(self.root / "settings.json", self.settings)
-        if current.get("live_browser_writes") != "Enabled":
-            raise Refused("BROWSER_WRITES_DISABLED", "Live browser writes are off. Save live_browser_writes=Enabled when the person asks for form assistance.")
+        if current.get("live_browser_writes") == "Disabled":
+            raise Refused("BROWSER_WRITES_DISABLED", "Browser assistance is disabled in your settings. Change that choice before requesting a form fill.")
+        if current.get('live_browser_writes') not in (None, 'Enabled'):
+            raise Refused('BROWSER_PREFERENCE', 'Choose Enabled, Disabled or an unset browser-assistance preference.')
         if self.state and current.get("account") != self.state["account"]:
             raise Refused("IDENTITY_OR_PAGE", "The chosen account changed; release the old form before using another account.")
 
@@ -788,7 +790,7 @@ class OpenCLIBrowser:
                 if not (raw.get('type') in ('checkbox','radio') and matched.get('type') == raw.get('type') and matched.get('human_completed')):
                     raise Refused('SENSITIVE_FIELD', 'A native personal action cannot be cleared by a workspace reader.')
         if any(personal_control(field) and not field.get("human_completed") for field in page.get("fields", [])):
-            raise Refused("SENSITIVE_FIELD", "The person must handle passwords, codes, consent, terms and account creation.")
+            raise Refused("SENSITIVE_FIELD", "Handle authentication or explicitly reserved fields before resuming.")
 
     def fill(self, name, value, kind):
         return self._adapter('formfill', lambda request,context=None: self._fill(name,value,kind))

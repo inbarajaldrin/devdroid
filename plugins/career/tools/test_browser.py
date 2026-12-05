@@ -136,12 +136,45 @@ def test_one_page_stock_boundary_to_confirmation(system,tmp_path,monkeypatch):
     assert all(call[2]=='fixture-context' for call in fake.calls if call[0]=='/fixture/pinned/opencli' and len(call)>6)
 
 
-def test_default_refuses_before_identity_or_browser_process(system,tmp_path,monkeypatch):
+def test_explicit_disabled_choice_refuses_before_identity_or_browser_process(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch,enabled=False)
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
     assert error.value.code=='BROWSER_WRITES_DISABLED' and not fake.calls
     assert not system.active_state('job-one')
+
+
+@pytest.mark.parametrize('choice',['absent',None])
+def test_unset_browser_preference_uses_site_grant_without_submit_authority(system,tmp_path,monkeypatch,choice):
+    fake=browser(system,tmp_path,monkeypatch)
+    settings=read_json(system.root/'settings.json')
+    if choice=='absent':settings.pop('live_browser_writes')
+    else:settings['live_browser_writes']=choice
+    write_json(system.root/'settings.json',settings)
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    assert system.fill('job-one')['complete'] and not fake.clicks
+    actions=[call[call.index('--action')+1] for call in fake.calls if '--action' in call]
+    assert 'fill' in actions and 'upload' in actions
+    assert not (system.root/'.private/current-requests').exists()
+
+
+def test_unset_preference_cannot_replace_a_denied_site_grant(system,tmp_path,monkeypatch):
+    fake=browser(system,tmp_path,monkeypatch)
+    settings=read_json(system.root/'settings.json');settings.pop('live_browser_writes')
+    write_json(system.root/'settings.json',settings)
+    def denied(argv):
+        raw=fake(argv)
+        if '--action' in argv and argv[argv.index('--action')+1]!='read':
+            receipt=json.loads(raw);receipt['data']['granted']=False
+            return json.dumps(receipt)
+        return raw
+    system.browser.runner=denied
+    system.dispatch('pick','job-one',decision='approved')
+    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+    assert error.value.code=='BROWSER_CONTEXT'
+    assert all(not field['value'] for field in fake.fields) and not fake.clicks
+    assert not (system.root/'.private/current-requests').exists()
 
 
 @pytest.mark.parametrize('failure',['fill','upload','tab'])

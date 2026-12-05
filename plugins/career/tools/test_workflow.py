@@ -453,6 +453,8 @@ def test_chat_holds_application_and_retains_offline_message(system, api):
 
 def test_real_sign_in_is_not_bypassed(system, monkeypatch):
     calls = []
+    settings=read_json(system.root/'settings.json');settings['live_browser_writes']='Disabled'
+    write_json(system.root/'settings.json',settings)
     monkeypatch.setattr(integrations, "run", lambda *args, **kwargs: calls.append(args))
     system.browser = integrations.OpenCLIBrowser(system.settings, root=system.root)
     system.dispatch("pick", "job-one", decision="approved")

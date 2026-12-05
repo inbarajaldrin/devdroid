@@ -2,7 +2,7 @@
   "coordinator": null,
   "resume_mode": null,
   "review_min_words": 25,
-  "live_browser_writes": "Disabled",
+  "live_browser_writes": null,
   "scheduled_scans": "Disabled",
   "application_assistance": "Enabled",
   "notifications": null,
