@@ -107,7 +107,8 @@ def reader(tmp_path_factory,browser_dependencies):
             counter+=1;pages['/case'+str(counter)]='<!doctype html><title>Fixture</title>'+html
             read.url=f'https://127.0.0.1:{server.server_port}/case{counter}'
             command('open',read.url)
-            read.source=Path(__file__).with_name('form-page.js').read_text()
+            from reader_source import native_reader_source
+            read.source=native_reader_source()+'()'
             if extension:
                 read.source='(async () => {const core=await '+read.source+'; return await ('+extension+')(true,{},core);})()'
             return command('eval',read.source)
@@ -236,8 +237,8 @@ def test_guarded_submit_checks_real_dom_values_and_refuses_expression_replay(rea
     field=page['fields'][0]
     row={key:field.get(key) for key in ('name','type','required','value','context','write','compare')};row['options']=[]
     payload={'rows':[row],'url':page['url'],'contract':page,'handle':'owned-guard-test','nonce':'synthetic-local-nonce'}
-    source=Path(__file__).with_name('form-page.js').read_text().strip()[:-2]
-    expression=Path(__file__).with_name('submit-page.js').read_text().replace('__READER__',source).replace('__APPROVED__',json.dumps(payload))
+    from reader_source import native_reader_source, submit_source
+    expression=submit_source(native_reader_source(),payload)
     reader.command('eval',"document.querySelector('#email').value='changed@example.net'")
     assert reader.command('eval',expression)=={'career_submit':False,'code':'FORM_CHANGED'}
     assert reader.command('eval','window.fixtureClicks || 0')==0

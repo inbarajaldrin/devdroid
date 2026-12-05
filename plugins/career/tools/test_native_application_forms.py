@@ -27,7 +27,8 @@ def test_tall_document_keeps_fields_above_and_below_viewport(reader):
     assert reader.command('eval','document.documentElement.scrollHeight > innerHeight*3')
     assert len(page['fields'])==20
     reader.command('eval','scrollTo(0,document.documentElement.scrollHeight); true')
-    after=reader.command('eval',Path(__file__).with_name('form-page.js').read_text())
+    from reader_source import native_reader_source
+    after=reader.command('eval',native_reader_source()+'()')
     assert [f['name'] for f in after['fields']]==[f['name'] for f in page['fields']]
 
 @pytest.mark.parametrize('button',['<button aria-label="Next">Submit application</button>','<button name="Next">Send it</button>'])

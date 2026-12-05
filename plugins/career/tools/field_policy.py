@@ -3,7 +3,7 @@ import re
 
 ACTION = re.compile(r'\b(?:agree(?:ment)?|accept(?:ance)?|acknowledge(?:ment)?|certif(?:y|ication)|authori[sz]e|sign|consent|attest|swear|affirm)\b', re.I)
 REQUEST = re.compile(r'\b(?:i|hereby|please|you|your|by typing|sign here|sign below)\b', re.I)
-LEGAL_OBJECT = re.compile(r'\b(?:terms|privacy|policy|disclosure|declaration|background check|processing|signature|certification|above|true)\b', re.I)
+LEGAL_OBJECT = re.compile(r'\b(?:terms|privacy|policy|disclosure|declaration|background check|processing|signature|certification|selection criteria|export control|above|true)\b', re.I)
 
 
 def action_text(text, *, context=False, choice=False):

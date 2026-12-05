@@ -297,7 +297,7 @@ class Workflow:
                 self.deliver_chat(message)
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
-        application_action = action in ("fill", "park", "resume-approved", "apply-edits", "submit", "confirm", "release", "recipe")
+        application_action = action in ("fill", "park", "resume-approved", "search-choice", "entry", "apply-edits", "submit", "confirm", "release", "recipe")
         lock_root = self.root / ".application" if application_action else self.root
         with locked(lock_root, blocking=False):
             self.settings = read_json(self.root / "settings.json", {})
@@ -305,6 +305,7 @@ class Workflow:
                 self.tracker()
                 return {"ok": True}
             handlers = {"pick": self.pick, "fill": self.start, "park": self.park, "resume-approved": self.resume_approved, "box": self.box,
+                        "search-choice": self.search_choice, "entry": self.entry,
                         "apply-edits": self.apply_edits, "approve-submit": self.approve,
                         "submit": self.submit, "confirm": self.confirm, "release": self.release,
                         "recipe": self.recipe, "resolve-uncertain": self.resolve_uncertain}
@@ -393,6 +394,18 @@ class Workflow:
         if state.get("account") != settings.get("account") or state.get("site") != rec.get("site") or state.get("proof_site", rec.get("site")) != self.proof_site(rec) or state.get("url") != ((rec.get("posting") or {}).get("apply_url") or rec.get("url")):
             raise Refused("IDENTITY_OR_PAGE", "The chosen account or employer changed; release this form before opening another context.")
         self.browser.bind(state["handle"])
+
+    def search_choice(self, rec, name, query):
+        if rec.get('submission', {}).get('attempted_at') or rec.get('ruling', {}).get('approved_at'):
+            raise Refused('APPROVAL_ACTIVE', 'Search choices before personal submission approval or any attempt.')
+        self.active(rec['id'])
+        return self.browser.search_choices(name, query)
+
+    def entry(self, rec, name, operation, entry=None):
+        if rec.get('submission', {}).get('attempted_at') or rec.get('ruling', {}).get('approved_at'):
+            raise Refused('APPROVAL_ACTIVE', 'Change sub-entries before personal submission approval or any attempt.')
+        self.active(rec['id'])
+        return self.browser.repeater(name, operation, entry=entry)
 
     def page(self, page, url, *, prefix=None, allow_empty=False):
         if isinstance(page, dict) and page.get("unreadable"):

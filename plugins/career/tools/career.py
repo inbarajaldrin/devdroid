@@ -32,6 +32,15 @@ def main(argv=None):
         if action == 'resume-approved':
             command.add_argument('--fill-digest', required=True)
             command.add_argument('--review-digest', required=True)
+    command = commands.add_parser('search-choice', help='Inspect choices for a current form search buffer')
+    command.add_argument('id')
+    command.add_argument('name')
+    command.add_argument('--query', required=True)
+    command = commands.add_parser('entry', help='Act on one observed bounded sub-entry')
+    command.add_argument('id')
+    command.add_argument('name')
+    command.add_argument('--action', dest='entry_action', choices=('add', 'save'), required=True)
+    command.add_argument('--entry')
     command = commands.add_parser("daily", help="Preview or personally approve an exact bounded daily list")
     daily = command.add_subparsers(dest="operation", required=True)
     daily.add_parser("preview").add_argument("ids", nargs="*")
@@ -84,6 +93,8 @@ def main(argv=None):
     args = vars(parser.parse_args(argv))
     root = args.pop("home")
     action, pid = args.pop("action"), args.pop("id", None)
+    if action == 'entry':
+        args['operation'] = args.pop('entry_action')
     if action == "list":
         from workspace import Workspace
         print(json.dumps(Workspace(root).listing(**args), indent=2, ensure_ascii=False))

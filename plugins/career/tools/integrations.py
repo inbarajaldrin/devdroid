@@ -394,7 +394,8 @@ class OpenCLIBrowser:
 
     def _reader(self):
         """Workspace readers return data; native safety observations remain authoritative."""
-        base = (CODE / 'tools/form-page.js').read_text().strip()[:-2]
+        from reader_source import native_reader_source
+        base = native_reader_source(CODE / 'tools/form-page.js')
         current = read_json(self.root / 'data/active.json', {})
         rec = read_json(self.root / 'data/postings' / (current.get('posting_id', '') + '.json'), {})
         selected = rec.get('page_script')
@@ -412,15 +413,16 @@ class OpenCLIBrowser:
             script = path.read_text().strip().removesuffix(';')
         rules = json.dumps(read_json(self.root / 'field-rules.json', {}))
         source = """(async (hashFiles=true, catalog={}, workspaceReader=PAGE_SCRIPT) => {
-          const core=await BASE(hashFiles);
+          const core=await BASE(hashFiles,catalog);
+          const sameSelector=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
           const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core)) : core;
           if (!page || !Array.isArray(page.fields)) throw new Error('Workspace reader must return named fields');
           const handled=page.handled_selectors || [];
-          const has=selector=>handled.some(item=>item.selector===selector && page.fields.some(f=>f.name===item.field));
+          const has=selector=>handled.some(item=>sameSelector(item.selector,selector) && page.fields.some(f=>f.name===item.field));
           if (page!==core) {
             page.unreadable=[...(page.unreadable || []),...(core.unknown || []).filter(item=>!has(item.selector)).map(item=>item.reason)];
             page.unreadable.push(...(core.unreadable || []).filter(reason=>!(core.unknown || []).some(item=>item.reason===reason)));
-            for(const field of core.fields) if(!page.fields.some(f=>f.selector===field.selector) && !has(field.selector))page.unreadable.push('Workspace reader omitted: '+field.name);
+            for(const field of core.fields) if(!page.fields.some(f=>sameSelector(f.selector,field.selector)) && !has(field.selector))page.unreadable.push('Workspace reader omitted: '+field.name);
           }
           page.url=core.url;
           page.ready=core.ready;
@@ -431,11 +433,11 @@ class OpenCLIBrowser:
           page.submission_terms=[...new Set([core.submission_terms,page.submission_terms].filter(Boolean))].join('\\n');
           for(const key of ['challenge','signed_out','blocked','account_creation'])page[key]=!!(core[key] || page[key]);
           for(const field of page.fields) {
-            const raw=core.fields.find(f=>f.selector===field.selector);
+            const raw=core.fields.find(f=>sameSelector(f.selector,field.selector));
             if(raw?.human_only)field.human_only=true;
             const rule=RULES[field.name] || {};
             for(const key of ['scope','meaning','profile_key','disposition','resume','subject','value_map'])if(rule[key]!==undefined)field[key]=rule[key];
-            field.human_only ||= rule.human_only===true || STOPS.includes(field.name) || STOPS.includes(raw?.name) || STOPS.includes('selector:'+new URL(core.url).origin+'|'+field.selector);
+            field.human_only ||= rule.human_only===true || STOPS.includes(field.name) || STOPS.includes(raw?.name) || STOPS.includes('selector:'+new URL(core.url).origin+'|'+(typeof field.selector==='string'?field.selector:JSON.stringify(field.selector)));
           }
           for(const key of ['next_control','previous_control','apply_control']) {
             const control=page[key];
@@ -458,7 +460,8 @@ class OpenCLIBrowser:
             previous = list(stops)
             for field in page.get('fields', []):
                 raw = next((f for f in page.get('safety_fields',[]) if f.get('selector')==field.get('selector')), {})
-                identity = 'selector:'+urlsplit(page['url']).scheme+'://'+urlsplit(page['url']).netloc+'|'+str(field.get('selector'))
+                selector = field.get('selector')
+                identity = 'selector:'+urlsplit(page['url']).scheme+'://'+urlsplit(page['url']).netloc+'|'+(selector if isinstance(selector, str) else json.dumps(selector,sort_keys=True,separators=(',',':')))
                 keys = [field['name'], raw.get('name'), identity]
                 stopped = personal_control(field) or any(key in stops for key in keys if key)
                 if stopped:
@@ -474,10 +477,65 @@ class OpenCLIBrowser:
         self._remember_stops(page)
         return page
 
+    def _choice_page_safe(self, page, selector):
+        """A known selected key may need its menu read before its label can be resolved."""
+        pending = next((f for f in page.get('fields', []) if f.get('selector') == selector), {})
+        if pending.get('choice', {}).get('selected_key') and not pending['choice'].get('inspected'):
+            unresolved = 'Unread selected dropdown identity: ' + pending['name']
+            page = dict(page, unreadable=[reason for reason in page.get('unreadable', []) if reason != unresolved])
+        self._safe(page)
+
+    def search_choices(self, name, query):
+        """Inspect results for a search buffer; selection remains an independent exact-label action."""
+        if not isinstance(query, str) or not query.strip() or len(query) > 200 or any(ord(c) < 32 for c in query):
+            raise Refused('CHOICE_QUERY', 'Use a nonempty search query of at most 200 characters.')
+        field = self._field(name)
+        choice = field.get('choice', {})
+        from field_policy import personal_control
+        if (personal_control(field) or (field.get('write') or {}).get('command') != 'inspect-choice' or
+                not choice.get('requires_search') or not choice.get('search_selector')):
+            raise Refused('FIELD_CONTRACT', 'Choose an observed, non-personal searchable field.')
+        selector = field['selector']
+        self._command('fill', choice['search_selector'], query)
+        deadline = time.monotonic() + self.timing('choice_seconds')
+        previous, quiet_since = None, None
+        while True:
+            page = self._raw_read()
+            if page.get('url') != self.state.get('choice_url'):
+                raise Refused('IDENTITY_OR_PAGE', 'The page moved while searching its choices.')
+            self._choice_page_safe(page, selector)
+            current = next((f for f in page.get('fields', []) if f.get('selector') == selector), None)
+            if not current or current['name'] != name or current.get('choice', {}).get('search') != query:
+                raise Refused('FORM_CHANGED', 'The search field or its buffer changed.')
+            state = current['choice']
+            options = state.get('live', [])
+            labels = [option.get('label') for option in options]
+            if any(not label for label in labels) or len(set(labels)) != len(labels):
+                raise Refused('FORM_UNREADABLE', 'Search choices must have unique visible labels.')
+            observed = json.dumps(options, sort_keys=True)
+            instant = time.monotonic()
+            if state.get('ready') and not state.get('loading') and options:
+                if observed != previous:
+                    quiet_since = instant
+                elif quiet_since is not None and instant - quiet_since >= self.timing('choice_stable_seconds'):
+                    self.state.setdefault('choice_catalog', {})[selector] = {'label':choice['label'], 'query':query, 'options':options}
+                    write_json(self._path(self.state['handle']), self.state)
+                    return options
+            else:
+                quiet_since = None
+            previous = observed
+            if instant >= deadline:
+                raise Refused('CHOICE_SEARCH_REQUIRED', 'No stable selectable search results appeared; refine the query.')
+            time.sleep(self.timing('poll_seconds'))
+
     def _inspect_choice(self, field, *, choose=None):
         """Inspect the rendered list with stock clicks/keys; a search buffer is never an answer."""
         selector = field['selector']
-        if field['choice']['search']:
+        query = field['choice'].get('search', '')
+        cached = self.state.get('choice_catalog', {}).get(selector, {})
+        if field['choice'].get('requires_search') and choose is not None and not cached.get('query'):
+            raise Refused('CHOICE_SEARCH_REQUIRED', 'Search this field, then choose one exact observed result: ' + field['name'])
+        if query and not (choose is not None and field['choice'].get('requires_search') and cached.get('query') == query):
             raise Refused('FORM_UNREADABLE', 'Finish or clear the active dropdown search before resuming: '+field['name'])
         before = field['value']
         if not field['choice']['expanded']:
@@ -491,11 +549,13 @@ class OpenCLIBrowser:
                 page = self._raw_read()
                 if page.get('url') != self.state.get('choice_url'):
                     raise Refused('IDENTITY_OR_PAGE','The application moved while inspecting its options.')
-                self._safe(page)
+                self._choice_page_safe(page, selector)
                 current = next((f for f in page['fields'] if f.get('selector') == selector),None)
                 if not current or (current.get('write') or {}).get('command') != 'inspect-choice' or current['name'] != field['name']:
                     raise Refused('FORM_CHANGED','The dropdown changed during inspection.')
                 choice = current['choice']
+                if query and choice.get('search') != query:
+                    raise Refused('FORM_CHANGED', 'The dropdown search changed during selection.')
                 for option in choice['live']:
                     label = option['label']
                     if not label or label in options and options[label] != option:
@@ -517,7 +577,7 @@ class OpenCLIBrowser:
                 raise Refused('FORM_UNREADABLE','Dropdown options did not finish loading: '+field['name'])
             if not options:
                 raise Refused('FORM_UNREADABLE','The dropdown reported no selectable options: '+field['name'])
-            self.state.setdefault('choice_catalog',{})[selector] = {'label':field['choice']['label'],'options':list(options.values())}
+            self.state.setdefault('choice_catalog',{})[selector] = {'label':field['choice']['label'],'options':list(options.values()), **({'query':cached['query']} if cached.get('query') else {})}
             self._safe(self._raw_read())  # Apply the human-action policy to the newly inspected options too.
             if choose is not None:
                 if choose not in options:
@@ -552,8 +612,8 @@ class OpenCLIBrowser:
                 self.state.update(choice_url=page['url'],choice_catalog={})
                 page = self._raw_read()
             for field in page.get('fields',[]):
-                if field.get('choice') and (refresh_choices or not field['choice']['inspected']):
-                    self._safe(page)
+                if field.get('choice') and not field['choice'].get('requires_search') and (refresh_choices or not field['choice']['inspected']):
+                    self._choice_page_safe(page, field['selector'])
                     self._inspect_choice(field)
             page = self._raw_read() if any(f.get('choice') for f in page.get('fields',[])) else page
         if transition:
@@ -616,6 +676,23 @@ class OpenCLIBrowser:
         if personal_control(field):
             raise Refused("SENSITIVE_FIELD", "The agent never writes a personal action, including a completed consent box.")
         selector = field["selector"]
+        if isinstance(selector, dict):
+            from root_actions import write_root_field
+            receipt = write_root_field(self, field, value, kind)
+            actual = self._field(name)
+            keys = ('name', 'type', 'selector', 'required', 'write', 'compare', 'options', 'context')
+            if any(actual.get(key) != field.get(key) for key in keys):
+                raise Refused('FIELD_CONTRACT', 'The root-scoped field changed during its write.')
+            from field_policy import compare_value
+            if kind == 'file':
+                if actual.get('value') != receipt['name'] or actual.get('sha256') != receipt['sha256']:
+                    raise Refused('UPLOAD_RECEIPT', 'The core reader could not verify the root-scoped attachment.')
+            elif not compare_value(actual.get('value'), receipt['value'], field.get('compare')):
+                raise Refused('READBACK_MISMATCH', 'The core reader could not verify the root-scoped value.')
+            return receipt
+        if (field.get('write') or {}).get('command') == 'date-parts':
+            from structured_fields import write_date_parts
+            return write_date_parts(self, field, value)
         if (field.get("write") or {}).get("command") == "upload":
             path = Path(value).expanduser().resolve()
             before = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -653,6 +730,13 @@ class OpenCLIBrowser:
                 self._command('click',field['choice']['clear_selector'])
             else:
                 self._inspect_choice(field, choose=value)
+        elif command == 'choose-option':
+            if kind != 'radio' or value not in field.get('options', []):
+                raise Refused('OPTION_MISMATCH', 'Choose one exact observed answer button.')
+            target = field.get('option_selectors', {}).get(value)
+            if not isinstance(target, str):
+                raise Refused('FIELD_CONTRACT', 'The answer button needs its observed selector.')
+            self._command('click', target)
         elif command == 'toggle-options':
             from field_policy import multiselect_value
             chosen = multiselect_value(value, field.get('options', []))
@@ -685,6 +769,14 @@ class OpenCLIBrowser:
         if actual.get('write') != field.get('write') or actual.get('compare') != field.get('compare') or not compare_value(actual.get('value'), value, field.get('compare')):
             raise Refused('READBACK_MISMATCH', 'The named field did not retain the chosen value and contract.')
 
+
+    def repeater(self, name, action, *, entry=None):
+        from structured_fields import act_repeater
+        page = self.read()
+        candidates = [r for r in page.get('repeaters', []) if r.get('name') == name]
+        if len(candidates) != 1:
+            raise Refused('REPEATER_CONTRACT', 'Choose exactly one observed sub-entry section.')
+        return act_repeater(self, candidates[0], action, entry=entry)
 
     def _click(self, key, name):
         page = self.read(); self._safe(page)
@@ -753,7 +845,8 @@ class OpenCLIBrowser:
         payload["dry_run"] = dry_run
         catalog = json.dumps(self.state.get('choice_catalog',{}))
         reader = '(hashFiles => '+self._reader()+'(hashFiles,'+catalog+'))'
-        expression = (CODE / "tools/submit-page.js").read_text().replace("__READER__", reader).replace("__APPROVED__", json.dumps(payload,ensure_ascii=False))
+        from reader_source import submit_source
+        expression = submit_source(reader, payload, CODE / 'tools/submit-page.js')
         receipt = self._command("eval", expression)
         if dry_run and isinstance(receipt, dict) and receipt.get("career_preflight") is True and receipt.get("nonce") == payload["nonce"]:
             return receipt

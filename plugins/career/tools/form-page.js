@@ -1,7 +1,9 @@
 (async (hashFiles = true, choiceCatalog = {}) => {
+  const dom=(__DOM_ROOTS__)(document);
+  const ref=(el,id)=>dom.root(el).getElementById(id);
   const visible = el => {
-    if (!el || !el.getClientRects().length || el.closest('details:not([open])')) return false;
-    for (let node=el;node;node=node.parentElement) {
+    if (!el || !el.getClientRects().length || dom.closest(el,'details:not([open]),[inert],[aria-hidden=true]')) return false;
+    for (let node=el;node;node=dom.parent(node)) {
       const style=getComputedStyle(node);
       if (style.visibility==='hidden' || style.display==='none' || Number(style.opacity)===0) return false;
     }
@@ -20,17 +22,18 @@
     };
     return el?read(el).replace(/\s+/g,' ').trim():'';
   };
-  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ').trim() || questionLabel(el) || el.getAttribute('placeholder') || el.name || text(el);
+  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ').trim() || questionLabel(el) || el.getAttribute('placeholder') || el.name || text(el);
   const selector=el=>{
-    if(el.id && document.querySelectorAll('#'+CSS.escape(el.id)).length===1)return '#'+CSS.escape(el.id);
+    if(dom.root(el)!==document)return dom.locator(el);
+    if(el.id && dom.all('#'+CSS.escape(el.id)).length===1)return '#'+CSS.escape(el.id);
     const parts=[];
     while(el && el.nodeType===1){const tag=el.tagName.toLowerCase(),peers=el.parentElement?Array.from(el.parentElement.children).filter(p=>p.tagName===el.tagName):[el];parts.unshift(`${tag}:nth-of-type(${peers.indexOf(el)+1})`);el=el.parentElement;}
     return parts.join(' > ');
   };
-  const formOf=el=>el.form || el.closest('form');
-  const forms=Array.from(document.forms).filter(el=>visible(el) && !el.closest('footer,nav'));
+  const formOf=el=>el.form || dom.closest(el,'form');
+  const forms=dom.all('form').filter(el=>visible(el) && !dom.closest(el,'footer,nav'));
   const activeForm=forms.length===1?forms[0]:null;
-  const belongs=el=>!el.closest('footer,nav') && (!formOf(el) || formOf(el)===activeForm);
+  const belongs=el=>!dom.closest(el,'footer,nav') && (!formOf(el) || formOf(el)===activeForm);
   const formKey=el=>formOf(el)?selector(formOf(el)):null;
   const questionLabel=(el,group=[el])=>{
     for(let node=el;node?.parentElement && node.parentElement!==formOf(el) && node.parentElement!==document.body;node=node.parentElement){
@@ -57,7 +60,7 @@
     return parts.join(' ');
   };
   const choiceVisible=el=>visible(el) || Array.from(el.labels || []).some(visible);
-  const nativeUpload=el=>el.type==='file' && formOf(el)===activeForm && !el.disabled && !el.parentElement.closest('[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
+  const nativeUpload=el=>el.type==='file' && formOf(el)===activeForm && !el.disabled && !dom.closest(dom.parent(el),'[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
   const adjacentQuestion=el=>{
     for(let container=el.parentElement;container && container!==formOf(el) && container!==document.body;container=container.parentElement){
       const inputs=Array.from(container.querySelectorAll('input,select,textarea')).filter(input=>input.type!=='hidden');
@@ -84,10 +87,10 @@
   const choiceList=el=>{
     const ids=(el.getAttribute('aria-controls') || '').trim().split(/\s+/);
     if(ids.length!==1 || !ids[0])return null;
-    const list=document.getElementById(ids[0]);
+    const list=ref(el,ids[0]);
     return list?.getAttribute('role')==='listbox' && belongs(list) ? list : null;
   };
-  const ownedMenus=new Set(Array.from(document.querySelectorAll('input[role=combobox]')).filter(el=>belongs(el) && visible(el) && (selectShell(el) || adjacentAutocomplete(el))).map(choiceList).filter(Boolean));
+  const ownedMenus=new Set(Array.from(dom.all('input[role=combobox]')).filter(el=>belongs(el) && visible(el) && (selectShell(el) || adjacentAutocomplete(el))).map(choiceList).filter(Boolean));
   const captchaStorage=el=>{
     if(!el.matches('textarea[name="g-recaptcha-response"]') || el.required || el.autofocus || el.labels?.length || ['aria-label','aria-labelledby','placeholder','role','contenteditable'].some(attribute=>el.hasAttribute(attribute)))return false;
     if(el.id && !/^g-recaptcha-response(?:-\d+)?$/.test(el.id))return false;
@@ -105,6 +108,15 @@
   };
   const widgetHelper=el=>{
     if(humanAction.test([name(el),questionLabel(el),precedingContext(el)].join(' ')))return false;
+    // An optional resume parser is a separate opt-in tool, never an application answer.
+    if(el.matches('input[type=file][tabindex="-1"]') && !el.required && !name(el) && !el.files?.length){
+      const panel=el.parentElement;
+      const headings=Array.from(panel?.querySelectorAll('h1,h2,h3,h4,[role=heading]') || []).filter(visible);
+      const uploads=Array.from(panel?.querySelectorAll('button') || []).filter(visible);
+      if(panel?.getAttribute('role')==='presentation' && panel.querySelectorAll('input,select,textarea').length===1 &&
+        headings.length===1 && /^autofill from (?:your )?resum[eé]$/i.test(text(headings[0])) &&
+        uploads.length===1 && /^upload file$/i.test(text(uploads[0])))return true;
+    }
     // A hidden validity proxy belongs to its sole labelled combobox, not another answer.
     if(el.matches('input[aria-hidden=true][required][tabindex="-1"]') && !visible(el) && !name(el)){
       const primary=el.parentElement.querySelectorAll('input[role=combobox][aria-required=true]');
@@ -112,21 +124,27 @@
     }
     // A collapsed, explicitly owned list search is a buffer inside an inactive popup.
     if(el.matches('input[type=search][role=combobox][aria-controls]') && !visible(el)){
-      const popup=el.closest('[role=dialog][id]'),list=document.getElementById(el.getAttribute('aria-controls'));
+      const popup=el.closest('[role=dialog][id]'),list=ref(el,el.getAttribute('aria-controls'));
       if(popup && !visible(popup) && list?.getAttribute('role')==='listbox' && popup.contains(list) &&
-        Array.from(document.querySelectorAll('[aria-controls][aria-expanded=false]')).some(control=>visible(control) && control.getAttribute('aria-controls')===popup.id))return true;
+        Array.from(dom.all('[aria-controls][aria-expanded=false]')).some(control=>visible(control) && control.getAttribute('aria-controls')===popup.id))return true;
     }
     return false;
   };
   const unreadable=[],unknown=[],fields=[],radios=new Set(),groups=new Set();
+  const structured=(__STRUCTURED_FIELDS__)({queryAll:dom.all,visible,selector,label:name,
+    humanOnly:el=>el.type==='password' || humanAction.test([name(el),precedingContext(el)].join(' '))});
+  const dateParts=new Set(structured.handled.filter(belongs));
+  for(const field of structured.fields)if(dateParts.size && field.write.parts.every(part=>{
+    try{return dateParts.has(dom.resolve(part.selector));}catch{return false;}
+  }))fields.push(field);
   let responseChallenge=false;
   const unread=(el,reason)=>{unreadable.push(reason);unknown.push({selector:selector(el),reason});};
   const checkboxGroup=el=>{
     if(el.type!=='checkbox' || !el.name)return null;
-    const group=Array.from(document.querySelectorAll('input[type=checkbox]')).filter(r=>r.name===el.name && r.form===el.form && !r.disabled && choiceVisible(r));
+    const group=Array.from(dom.all('input[type=checkbox]')).filter(r=>r.name===el.name && r.form===el.form && !r.disabled && choiceVisible(r));
     if(group.length<2)return null;
     let container=el.parentElement;while(container && !group.every(r=>container.contains(r)))container=container.parentElement;
-    const label=Array.from(document.querySelectorAll('label')).find(l=>[el.name,el.name.replace(/\[\]$/,'')].includes(l.htmlFor) && !group.some(r=>Array.from(r.labels || []).includes(l))) || container?.querySelector('legend,[role=heading]');
+    const label=Array.from(dom.all('label')).find(l=>[el.name,el.name.replace(/\[\]$/,'')].includes(l.htmlFor) && !group.some(r=>Array.from(r.labels || []).includes(l))) || container?.querySelector('legend,[role=heading]');
     const options=group.map(name);
     return label && text(label) && options.every(Boolean) && new Set(options).size===options.length?{group,label,container,options}:null;
   };
@@ -138,14 +156,14 @@
     if(new Set(options.map(option=>option.toLowerCase())).size!==2 || !options.every(option=>/^(yes|no)$/i.test(option)))return null;
     const question=adjacentQuestion(el);
     if(!question)return null;
-    const explicit=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ');
+    const explicit=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ');
     if(explicit && explicit.toLowerCase()!==question.name.toLowerCase())return null;
     return {container,buttons,options,question};
   };
-  const buttonAnswers=new Map(Array.from(document.querySelectorAll('input[type=checkbox]')).filter(belongs).map(el=>[el,buttonAnswer(el)]).filter(([,answer])=>answer));
+  const buttonAnswers=new Map(Array.from(dom.all('input[type=checkbox]')).filter(belongs).map(el=>[el,buttonAnswer(el)]).filter(([,answer])=>answer));
   const ownedButtons=new Set(Array.from(buttonAnswers.values()).flatMap(answer=>answer.buttons));
-  for(const el of document.querySelectorAll('input,select,textarea')){
-    if(!belongs(el))continue;
+  for(const el of dom.all('input,select,textarea')){
+    if(!belongs(el) || dateParts.has(el))continue;
     if(el.matches('textarea[name="g-recaptcha-response"]')){
       if(!captchaStorage(el)){unread(el,'Unread CAPTCHA response control: '+name(el));responseChallenge ||= visible(el);}
       continue;
@@ -153,17 +171,17 @@
     if(widgetHelper(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
     const multi=checkboxGroup(el),answer=buttonAnswers.get(el);
     if(!visible(el) && !nativeUpload(el) && !answer && !(multi && choiceVisible(el))){
-      if(!el.parentElement.closest('[hidden],[aria-hidden=true]') || el.closest('details:not([open])'))unread(el,'Unread native field: '+name(el));
+      if(!dom.closest(dom.parent(el),'[hidden],[aria-hidden=true]') || dom.closest(el,'details:not([open])'))unread(el,'Unread native field: '+name(el));
       continue;
     }
     const type=el.tagName==='TEXTAREA'?'textarea':el.tagName==='SELECT'?'select':el.type || 'text';
     const nativeShell=selectShell(el),autocomplete=nativeShell?null:adjacentAutocomplete(el),shell=nativeShell || autocomplete?.container;
     if(el.getAttribute('role')==='combobox' && el.tagName!=='SELECT' && !shell)unread(el,'Unread combobox: '+name(el));
     if(el.tagName==='SELECT' && el.multiple)unread(el,'Unread multiple selection: '+name(el));
-    const legend=el.closest('fieldset')?.querySelector('legend');
+    const legend=dom.closest(el,'fieldset')?.querySelector('legend');
     const associated=Array.from(el.labels || []).map(labelText).join(' ').trim();
     const inferred=associated?'':questionLabel(el);
-    let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
+    let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
     if(field.human_only && type!=='checkbox')field.value='';
     if(shell){
       const list=choiceList(el),key=selector(el),label=field.name,rawSearch=el.value || '';
@@ -197,7 +215,7 @@
       field.write={command:'toggle-options'};
     }else if(type==='radio'){
       const key=formKey(el)+':'+el.name;if(radios.has(key))continue;radios.add(key);
-      const group=Array.from(document.querySelectorAll('input[type=radio]')).filter(r=>r.name===el.name && r.form===el.form && choiceVisible(r));
+      const group=Array.from(dom.all('input[type=radio]')).filter(r=>r.name===el.name && r.form===el.form && choiceVisible(r));
       const groupName=el.closest('[role=radiogroup]');
       const question=text(legend) || (groupName && name(groupName)) || questionLabel(el,group);
       if(!question || group.some(r=>!name(r)) || new Set(group.map(name)).size!==group.length)unread(el,'Ambiguous radio question: '+el.name);
@@ -212,32 +230,39 @@
     else field.write={command:['date','month','number','time','datetime-local','week','color','range'].includes(type)?'type':'fill'};
     field.compare={mode:type==='tel'?'digits':'exact'};
     field.context+=' '+precedingContext(answer?answer.question.container:autocomplete?autocomplete.question.container:shell || el);
-    const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim();
+    const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim();
     if(accessible && field.visible_name && accessible.replace(/[\s*]+/g,' ').trim().toLowerCase()!==field.visible_name.replace(/[\s*]+/g,' ').trim().toLowerCase())unread(el,'Visible and accessible labels disagree: '+field.visible_name);
     field.human_only ||= humanAction.test([field.name,field.visible_name,field.context].join(' '));
     fields.push(field);
   }
-  for(const el of document.querySelectorAll('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){
+  for(const el of dom.all('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){
     if(belongs(el) && visible(el) && !ownedMenus.has(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea') && (el.tagName==='IFRAME' || el.isContentEditable || !el.hasAttribute('contenteditable')))unread(el,'Unread widget: '+name(el));
   }
-  for(const el of document.querySelectorAll('[aria-pressed]'))if(belongs(el) && visible(el) && !ownedButtons.has(el))unread(el,'Unread button answer: '+name(el));
-  for(const el of (activeForm || document.body).querySelectorAll('*'))if(belongs(el) && visible(el) && (el.shadowRoot?.querySelector('input,select,textarea,button,[role=combobox],[role=listbox],[contenteditable=true]') || el.tagName.includes('-') && el.matches('[tabindex]:not([tabindex="-1"]),[role=button]')))unread(el,'Custom or shadow control requires a workspace reader');
+  for(const el of dom.all('[aria-pressed]'))if(belongs(el) && visible(el) && !ownedButtons.has(el))unread(el,'Unread button answer: '+name(el));
+  for(const el of dom.all('*',activeForm || document.body))if(belongs(el) && visible(el) && el.tagName.includes('-') && el.matches('[tabindex]:not([tabindex="-1"]),[role=button]') && !dom.all('input,select,textarea,button,[role=combobox],[role=listbox],[contenteditable=true]',el).length)unread(el,'Custom or shadow control requires a workspace reader');
   const repeated=new Set(fields.filter(field=>fields.filter(other=>other.name===field.name).length>1).map(field=>field.name));
   for(const field of fields)if(repeated.has(field.name) && field.section)field.name=field.section+' / '+field.name;
-  const controls=Array.from(document.querySelectorAll('button,input[type=submit],a[href]')).filter(el=>visible(el) && belongs(el)).map(el=>{
+  const controls=Array.from(dom.all('button,input[type=submit],a[href]')).filter(el=>visible(el) && belongs(el)).map(el=>{
     const label=el.tagName==='INPUT'?el.value || '':text(el);
-    const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || label;
+    const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || label;
     return {name:label || accessible,visible_name:label,accessible_name:accessible,selector:selector(el),form:formKey(el),enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true',tag:el.tagName.toLowerCase(),in_form:!!formOf(el),href:el.href || null,blocking:!!el.closest('dialog,[aria-modal=true],[role=alertdialog]')};
   });
   for(const c of controls)if(c.visible_name && c.visible_name.toLowerCase()!==c.accessible_name.toLowerCase())unreadable.push('Visible and accessible control names disagree');
-  const body=document.body?.innerText || '',heading=text(Array.from(document.querySelectorAll('h1,h2,legend,[aria-current=step]')).find(visible)) || document.title || 'Application';
+  const body=document.body?.innerText || '',heading=text(Array.from(dom.all('h1,h2,legend,[aria-current=step]')).find(visible)) || document.title || 'Application';
   const agreement=value=>/\bby\s+(?:submitting|applying|clicking|selecting|sending|continuing)\b/i.test(value) && /\b(?:agree|accept|consent|acknowledge|authori[sz]e|certif(?:y|ication)|terms|privacy|arbitration|policy)\b/i.test(value);
-  const submission_terms=Array.from(document.querySelectorAll('p,small,div,span,label,section')).filter(el=>visible(el) && !el.closest('footer,nav') && agreement(text(el)) && !Array.from(el.children).some(c=>agreement(text(c)))).map(text).filter((v,i,a)=>a.indexOf(v)===i).join('\n');
-  const errors=Array.from(document.querySelectorAll('[aria-invalid=true]')).filter(visible).map(text).filter(Boolean);
+  const submission_terms=Array.from(dom.all('p,small,div,span,label,section')).filter(el=>visible(el) && !dom.closest(el,'footer,nav') && agreement(text(el)) && !Array.from(el.children).some(c=>agreement(text(c)))).map(text).filter((v,i,a)=>a.indexOf(v)===i).join('\n');
+  const errors=[...new Set([
+    ...dom.all('[aria-invalid=true]').filter(el=>belongs(el) && visible(el)).map(el=>
+      (el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '').split(/\s+/)
+        .map(id=>id && ref(el,id)).filter(node=>node && visible(node)).map(text).filter(Boolean).join(' ') || text(el) || 'Invalid field: '+name(el)),
+    ...dom.all('[role=alert],[aria-live=assertive]').filter(el=>belongs(el) && visible(el) && formOf(el)===activeForm).map(text)
+  ].filter(Boolean))];
+  const blockingModal=dom.all('dialog,[aria-modal=true]').filter(visible).some(modal=>!activeForm || !dom.contains(modal,activeForm));
   const candidates=controls.filter(c=>c.tag!=='a');
-  return {url:location.href,text:body,fields,controls,errors,confirmation:null,ready:document.readyState==='complete',busy:Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar]')).some(visible),blocked:Array.from(document.querySelectorAll('dialog,[aria-modal=true]')).some(visible),heading,submission_terms,
+  const namedFinal=candidates.filter(c=>/^(?:submit|send)(?: (?:my|your|this))? application$/i.test(c.name));
+  return {url:location.href,text:body,fields,controls,errors,repeaters:structured.repeaters,confirmation:null,ready:document.readyState==='complete',busy:Array.from(dom.all('[aria-busy=true],[role=progressbar]')).some(visible),blocked:blockingModal,heading,submission_terms,
     unreadable:forms.length>1?unreadable.concat('Choose the application form explicitly'):unreadable,unknown,
-    account_creation:Array.from(document.querySelectorAll('h1,h2,form legend')).some(el=>visible(el) && !el.closest('footer,nav') && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
-    challenge:responseChallenge || /verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(document.querySelectorAll('iframe')).some(el=>visible(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
-    signed_out:fields.some(f=>f.type==='password'),step:{id:location.pathname+location.search+'#'+heading,label:heading},next_control:null,previous_control:null,apply_control:null,submit_control:candidates.length===1?candidates[0]:null};
+    account_creation:Array.from(dom.all('h1,h2,form legend')).some(el=>visible(el) && !dom.closest(el,'footer,nav') && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
+    challenge:responseChallenge || /verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(dom.all('iframe')).some(el=>visible(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
+    signed_out:fields.some(f=>f.type==='password'),step:{id:location.pathname+location.search+'#'+heading,label:heading},next_control:null,previous_control:null,apply_control:null,submit_control:namedFinal.length===1?namedFinal[0]:candidates.length===1?candidates[0]:null};
 })()

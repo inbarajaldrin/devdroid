@@ -22,31 +22,24 @@ RECORDED = (HERE / 'fixtures/recorded-structured-fields.html').read_text()
 
 
 def adapter(proofs=None, stopped=None):
-    """Test composition only; production reader/submit integration belongs to core."""
+    """Use the native reader; inject only fixture-owned stops and reviewed proofs."""
+    from reader_source import native_reader_source
     return '''(async () => {
       const core=await CORE;
-      const all=(css,scope=document)=>Array.from(scope.querySelectorAll(css));
-      const visible=el=>{for(let n=el;n;n=n.parentElement){const s=getComputedStyle(n);if(s.display==='none' || s.visibility==='hidden' || Number(s.opacity)===0)return false;}return !!el.getClientRects().length;};
-      const selector=el=>el.id?'#'+CSS.escape(el.id):core.fields.find(f=>document.querySelector(f.selector)===el)?.selector;
-      const label=el=>el.getAttribute('aria-label') || Array.from(el.labels || []).map(l=>l.textContent).join(' ').trim() || el.textContent.trim();
-      const discovered=(DISCOVER)({queryAll:all,visible,selector,label,humanOnly:el=>STOPS.includes(el.id)});
-      const consumed=new Set(discovered.handled);
-      for(const field of discovered.fields){
-        const parts=field.write.parts.map(p=>core.fields.find(f=>f.selector===p.selector));
-        field.human_only ||= parts.some(p=>p?.human_only);
+      for(const field of core.fields){
+        if(field.write?.command==='date-parts')field.human_only ||= field.write.parts.some(part=>{
+          const el=document.querySelector(part.selector);return el && STOPS.includes(el.id);
+        });
       }
-      for(const repeater of discovered.repeaters){
+      for(const repeater of core.repeaters){
         for(const control of [repeater.add_control,...repeater.entries.map(e=>e.save_control)].filter(Boolean)){
           const proof=PROOFS[control.selector];
           if(proof)Object.assign(control,proof);
         }
       }
-      const fields=[...core.fields.filter(f=>!consumed.has(document.querySelector(f.selector))),...discovered.fields];
-      const repeated=new Set(fields.filter(f=>fields.filter(other=>f.name===other.name).length>1).map(f=>f.name));
-      for(const field of fields)if(repeated.has(field.name) && field.section)field.name=field.section+' / '+field.name;
-      return {...core,safety_fields:core.fields,fields,repeaters:discovered.repeaters,
-        handled_selectors:discovered.handled.map(selector)};
-    })'''.replace('CORE', (HERE / 'form-page.js').read_text().strip()).replace('DISCOVER', DISCOVER).replace('STOPS', json.dumps(stopped or [])).replace('PROOFS', json.dumps(proofs or {}))
+      return {...core,safety_fields:core.fields,
+        handled_selectors:core.fields.flatMap(field=>field.write?.command==='date-parts'?field.write.parts.map(part=>part.selector):[])};
+    })'''.replace('CORE', native_reader_source()+'()').replace('STOPS', json.dumps(stopped or [])).replace('PROOFS', json.dumps(proofs or {}))
 
 
 def read_structured(reader, html, **kwargs):

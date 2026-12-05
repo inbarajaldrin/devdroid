@@ -20,6 +20,9 @@ def main(argv=None):
     commands.add_parser('read')
     commands.add_parser('close')
     commands.add_parser('capture')
+    command = commands.add_parser('search-choice')
+    command.add_argument('name')
+    command.add_argument('--query', required=True)
     command = commands.add_parser('fill')
     command.add_argument('name')
     command.add_argument('--value-file', required=True, type=Path)
@@ -43,7 +46,9 @@ def main(argv=None):
         result = browser.open_guest(args.url, args.account, accounts, args.handle)
     else:
         result = browser.bind_guest(args.handle)
-        if args.action == 'fill':
+        if args.action == 'search-choice':
+            result = browser.search_choices(args.name, args.query)
+        elif args.action == 'fill':
             browser.fill(args.name, args.value_file.read_text(), args.kind)
             result = browser.read(transition=True)
         elif args.action == 'close':
