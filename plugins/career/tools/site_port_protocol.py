@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 from runtime import Refused
-from site_adapters import identifier, validate_observer_descriptor
+from site_adapters import identifier, validate_observer_descriptor, validate_stored_file_binding
 
 
 def javascript_knowledge(text,mode):
@@ -123,7 +123,11 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
             raise Refused('ADAPTER_PORT_PROOF','A port symbol differs from its tested source fingerprint.')
         if module+'.py' not in source_files:
             raise Refused('ADAPTER_PORT_PROOF','A port proof must include its raw source dependency.')
-        exact[module+'.py',node.name]=dict(proof)
+        if 'subset' in proof:
+            if not isinstance(proof['subset'],str) or not proof['subset'].strip():
+                raise Refused('ADAPTER_PORT_PROOF','Partial symbol evidence must name its proved subset.')
+        else:
+            exact[module+'.py',node.name]=dict(proof)
     replacements={}
     for name,symbols in rendered.get('replacements',{}).items():
         path=_module(name)+'.py'
@@ -145,11 +149,14 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
                 any(spec['domain']!=observer['domain'] for spec in commands.values())):
             raise Refused('ADAPTER_PORT_FORMAT','The observer artifact and declared browser domains must match its validated descriptor.')
         observer_spec=dict(path=artifact,sha256=hashes[artifact])
+    binding=validate_stored_file_binding(rendered.get('stored_file_binding'),observer)
+    if binding is not None and not browser:
+        raise Refused('ADAPTER_PORT_FORMAT','Saved-file role data belongs to an observed browser port.')
     return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command) if command else None,commands=commands,notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
         field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),source_files=source_files,proof=proofs,
         entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
-        observer_descriptor=observer,observer_spec=observer_spec,
+        observer_descriptor=observer,observer_spec=observer_spec,stored_file_binding=binding,
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)
 
 

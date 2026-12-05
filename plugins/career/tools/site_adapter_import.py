@@ -525,6 +525,9 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         if port['observer_spec']:
             state['observer_descriptor']=port['observer_spec']
             state['companies'][variant]['observer_descriptor']=port['observer_spec']
+        if port['stored_file_binding']:
+            state['stored_file_binding']=port['stored_file_binding']
+            state['companies'][variant]['stored_file_binding']=port['stored_file_binding']
         capability=dict(status='partial' if port['commands'] else 'implemented',company=variant,
             dependencies=port['dependencies'])
         if port['commands']:capability['operations']=list(commands)
@@ -579,7 +582,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
             platform=dict(version=1, commands=state['commands'], notes=['NOTES.md',*state.get('extra_notes',[])],capabilities=state.get('capabilities',{}),
-                **{key:state[key] for key in ('field_resolver','entry_resolver','schema_resolver','observer_descriptor') if state.get(key)},
+                **{key:state[key] for key in ('field_resolver','entry_resolver','schema_resolver','observer_descriptor','stored_file_binding') if state.get(key)},
                 **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
     # Validate every target before writing any output; staging is the updater's transaction.

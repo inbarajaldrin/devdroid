@@ -32,11 +32,18 @@ def test_converted_saved_file_variant_routes_through_protected_or_owned_browser(
     assert knowledge['registration_needs']==[dict(account='jobs',site='linkedin',domains=['www.linkedin.com'],required_for=['form','formfill'])]
     assert knowledge['capabilities']['stored_files']['status']=='partial'
     descriptor=knowledge['observer_descriptor'];artifact='linkedin/stored-file-observer.json'
+    binding=dict(version=1,enabled=True,material_role='resume',name='Resume',observer_sha256=descriptor['observer']['sha256'])
+    manifest=json.loads((clis/'linkedin/career.json').read_text())
+    assert manifest['platform']['stored_file_binding']==manifest['companies']['stored-files']['stored_file_binding']==binding
+    assert knowledge['stored_file_binding']==binding
+    assert api.describe('linkedin')['stored_file_binding']==binding
     assert descriptor['site']=='linkedin' and descriptor['domain']=='www.linkedin.com'
     assert knowledge['observer_file']['sha256']==receipt['files'][artifact]
     assert api.describe('linkedin')['observer_descriptor']==descriptor
     port=next(port for port in receipt['ports'] if port['variant']=='stored-files')
     assert set(port['commands'])=={'form','formfill'} and port['command'] is None
+    assert port['stored_file_binding']==binding
+    assert any(proof.get('symbol')=='choose_resume' and proof.get('subset') for proof in port['proof'])
     assert port['source_files']['linkedin_page.py']==hashlib.sha256(before).hexdigest()
     assert set(port['replacements']['linkedin_page.py'])=={'load_registry','save_registry','_sha','select_card'}
     assert any(set(row.get('definitions',[]))=={'ensure_account_resume','choose_resume'} for row in receipt['pending'])
@@ -68,7 +75,7 @@ def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_pa
     original=Source(source);rendered=render_stored_files(original,'linkedin')
     with pytest.raises(Refused) as error:prepare_port(original,'linkedin','stored-files',rendered)
     assert error.value.code=='ADAPTER_PORT_FORMAT'
-    for change in ('submit','public','domain','proof','mixed','wrong-domain','name','missing-file','missing-runtime','observer-hash','observer-file'):
+    for change in ('submit','public','domain','proof','mixed','wrong-domain','name','missing-file','missing-runtime','observer-hash','observer-file','binding-hash','binding-role','binding-extra','binding-no-observer','subset-retirement'):
         modified=deepcopy(rendered)
         if change=='submit':modified['commands']['submit']=modified['commands']['formfill']
         if change=='public':modified['commands']['formfill']['transport']='public'
@@ -81,7 +88,13 @@ def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_pa
         if change=='missing-runtime':modified['files'].pop('stored-file-runtime.mjs')
         if change=='observer-hash':modified['observer_descriptor']['observer']['sha256']='0'*64
         if change=='observer-file':modified['files'].pop('stored-file-observer.json')
-        with pytest.raises(Refused):prepare_browser_port(original,'linkedin','stored-files',modified)
+        if change=='binding-hash':modified['stored_file_binding']['observer_sha256']='0'*64
+        if change=='binding-role':modified['stored_file_binding']['material_role']='guessed'
+        if change=='binding-extra':modified['stored_file_binding']['grant']=True
+        if change=='binding-no-observer':modified.pop('observer_descriptor')
+        if change=='subset-retirement':modified['replacements']['linkedin_page.py'].append('choose_resume')
+        with pytest.raises(Refused) as error:prepare_browser_port(original,'linkedin','stored-files',modified)
+        if change=='subset-retirement':assert error.value.code=='ADAPTER_PORT_PROOF'
 
 
 def test_shared_site_routing_and_required_field_helpers_execute_in_user_adapter(tmp_path,public_runtime):
@@ -162,8 +175,11 @@ def test_converted_answer_resolver_uses_hashed_files_and_actual_public_command(t
     resolver=knowledge['field_resolver']
     assert resolver['company']=='answer-bindings' and resolver['arguments']==['--helper','resolve-field']
     assert not knowledge['registration_needs']
+    native=dict(name='Date Available',id='FabricTextField-12',selector='#date-available',type='text',options=[])
+    snapshot.update(fields=[native],step_fields=[dict(fid='date-available',label='Date Available',widget='text',required=False,
+        refs={'input':{'sel':'#date-available','nth':None}})])
     result=api.invoke('bamboohr','detail',[*resolver['arguments'],'--context',json.dumps(snapshot),'--input',json.dumps({
-        'field':{'name':'Date Available','id':'FabricTextField-12','type':'text','options':[]}})],company=resolver['company'])
+        'field':native})],company=resolver['company'])
     assert result['result']['data']['matched'] and result['result']['data']['value']=='05/01/2032'
     assert not any(row['source']=='apply_bamboohr.py' and 'date_available' in row.get('definitions',[]) for row in receipt['pending'])
     proof=next(port for port in receipt['ports'] if port['site']=='bamboohr')
@@ -186,9 +202,10 @@ def test_converted_linkedin_resolver_preserves_source_closure_and_bound_native_i
     assert not knowledge['registration_needs']
     row=dict(fid='text|First name#0',label='First name',widget='text',required=True,value='',
         refs={'input':{'sel':'#first-name','nth':None}},options=[])
-    snapshot.update(step_fields=[row],step_labels=['First name'],channel='linkedin')
+    native=dict(name='First name',type='text',selector='#first-name')
+    snapshot.update(fields=[native],step_fields=[row],step_labels=['First name'],channel='linkedin')
     result=api.invoke('linkedin','detail',[*resolver['arguments'],'--context',json.dumps(snapshot),
-        '--input',json.dumps({'field':{'name':'First name','type':'text','selector':'#first-name'}})],company=resolver['company'])
+        '--input',json.dumps({'field':native})],company=resolver['company'])
     assert result['result']['data']['matched'] and result['result']['data']['value']==snapshot['profile']['name']['first_name']
     port=next(port for port in receipt['ports'] if port['site']=='linkedin' and port['variant']=='answer-bindings')
     assert set(port['source_files'])=={'answers_index.py','apply.py','apply_linkedin.py','apply_workday.py','custom_apply.py'}
