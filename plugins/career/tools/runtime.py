@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import argparse
 import fcntl
 import json
 import os
@@ -116,15 +117,22 @@ def company_url(url):
 
 def harness_root(path):
     """Recognize either the Career folder or a path inside its live harness."""
-    path = Path(path).expanduser().resolve()
+    path = Path(path).expanduser().absolute()
     for parent in (path, *path.parents):
         if (parent / "harness/data/postings").is_dir():
-            return parent
+            return parent.resolve()
+    resolved = path.resolve()
+    if resolved != path:
+        for parent in (resolved, *resolved.parents):
+            if (parent / 'harness/data/postings').is_dir():
+                return parent
     return None
 
 
 def assert_writable(path):
     root = harness_root(path)
+    if root and not Path(path).expanduser().resolve().is_relative_to(root):
+        raise Refused('WORKSPACE_PATH', 'Workspace writes must not follow links outside the selected folder.')
     if root and not writer_enabled(root):
         raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs until its explicit switch-over action.")
 
@@ -153,3 +161,29 @@ def material_root(root):
             raise Refused('WORKSPACE_ROOT', 'Choose the Career folder or its harness folder.')
         return harness / 'harness'
     return root
+
+
+def main(argv=None):
+    """Public storage-policy entrance for callers outside Python."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--require-writer', type=Path, nargs='?', const=HOME)
+    mode.add_argument('--workspace-paths', type=Path, nargs='?', const=HOME)
+    args = parser.parse_args(argv)
+    target = args.require_writer if args.require_writer is not None else args.workspace_paths
+    if args.require_writer is not None:
+        assert_writable(target)
+    harness = harness_root(target)
+    workspace = material_root(harness or target)
+    print(json.dumps({'ok': True, 'workspace': str(workspace),
+                      'applications': str(harness / 'applications' if harness else workspace / 'data/applications')}))
+    return 0
+
+
+if __name__ == '__main__':
+    import sys
+    try:
+        sys.exit(main())
+    except Refused as error:
+        print(json.dumps({'ok': False, 'code': error.code, 'error': str(error)}), file=sys.stderr)
+        sys.exit(1)

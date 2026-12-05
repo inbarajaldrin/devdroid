@@ -87,6 +87,7 @@ def tailscale_ipv4() -> str | None:
 
 
 def load_or_create_token() -> str:
+    assert_writable(TOKEN_PATH)
     TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if TOKEN_PATH.exists():
         tok = TOKEN_PATH.read_text().strip()
@@ -109,6 +110,7 @@ PHONE_CODE_PATH = TOKEN_PATH.parent / "phone_pair_code.json"
 
 
 def _write_private(path: Path, data: dict) -> None:
+    assert_writable(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:

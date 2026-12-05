@@ -31,9 +31,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from runtime import HOME  # noqa: E402  the person's workspace, never the installed plugin
+from runtime import HOME, assert_writable, material_root, write_json
 
-POSTINGS = Path(os.environ.get("WORKSPACE_POSTINGS_DIR") or HOME / "data" / "postings")
+POSTINGS = Path(os.environ.get("WORKSPACE_POSTINGS_DIR") or material_root(HOME) / "data" / "postings")
 _spec = importlib.util.spec_from_file_location(
     "ai_job_search_posting_guard", HERE / "vendor" / "ai_job_search" / "tools" / "posting_guard.py")
 upstream = importlib.util.module_from_spec(_spec)
@@ -63,9 +63,7 @@ def write_guard(path: Path, guard: dict) -> None:
     rec.setdefault("posting", {})["guard"] = guard
     rec.setdefault("history", []).append(
         {"at": guard["checked_at"], "event": f"posting_guard: {guard['verdict']}"})
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(rec, indent=2, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
+    write_json(path, rec)
 
 
 def cell(s) -> str:
@@ -73,6 +71,8 @@ def cell(s) -> str:
 
 
 def cmd_records(args) -> int:
+    if args.write:
+        assert_writable(POSTINGS)
     paths = sorted(POSTINGS.glob("*.json"))
     if args.id:
         paths = [p for p in paths if p.stem in set(args.id)]

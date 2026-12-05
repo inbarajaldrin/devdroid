@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from runtime import HOME, Refused, read_json, write_json
+from runtime import HOME, Refused, assert_writable, read_json, write_json
 from urllib.parse import urlsplit
 
 OTA_DIR = HOME / "data" / "ota"
@@ -32,6 +32,7 @@ def load_or_create_token(path: Path = TOKEN_PATH) -> str:
             return t
     except FileNotFoundError:
         pass
+    assert_writable(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     t = secrets.token_urlsafe(24)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -115,6 +116,7 @@ border-radius:12px;font-size:18px}}ol{{color:#3a3a3c;padding-left:20px}}li{{marg
 
 
 def publish(ipa: Path, version: str, build: str, bundle_id: str, ota_dir: Path = OTA_DIR) -> dict:
+    assert_writable(ota_dir)
     if not all(isinstance(v, str) and v.strip() for v in (version, build, bundle_id)):
         raise ValueError("version, build and bundle_id are required")
     ota_dir.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from runtime import Refused, write_text
+from runtime import Refused, assert_writable, write_text
 
 
 def convert(config, templates=None):
@@ -46,6 +46,7 @@ def convert(config, templates=None):
 
 def upgrade(path, templates=None):
     path = Path(path)
+    assert_writable(path)
     before = path.read_text()
     config = yaml.safe_load(before) or {}
     after = convert(config, templates)

@@ -7,6 +7,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 case "${1:-}" in
   on)
     : "${CAREER_HOME:?Choose the owned workspace}"
+    "${CAREER_PYTHON:-python3}" "$ROOT/tools/runtime.py" --require-writer "$CAREER_HOME" >/dev/null
     "${CAREER_PYTHON:-python3}" - "$CAREER_HOME" <<'PY'
 import json, sys
 from pathlib import Path
