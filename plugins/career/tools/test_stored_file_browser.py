@@ -330,6 +330,70 @@ def test_actual_owned_chrome_facade_upload_select_binding_and_stale_target_hold(
     assert not reader.posts
 
 
+@pytest.mark.parametrize('drift', ['explicit-null', 'ancestor-null', 'explicit-owned', 'nested-owned', 'upload-owner'])
+def test_native_form_owner_drift_after_target_denies_before_write(reader, intercepted, tmp_path, monkeypatch, rendered, drift):
+    entry = tmp_path / 'sign-in.mjs'; entry.write_text('// Isolated context fixture')
+    monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
+    active = False
+    def runner(argv):
+        expected = 'upload' if drift == 'upload-owner' else 'click'
+        if argv[0] != 'node' and argv[6] == expected and active:
+            reader.command('eval', '''(mode=>{const f=document.createElement('form');f.id='other-application';
+              const input=document.querySelector(mode==='upload-owner'?'#resume-upload-button':'#uploaded-radio');
+              if(mode.startsWith('explicit')||mode==='upload-owner'){document.body.append(f);input.setAttribute('form',f.id);}
+              else {const card=input.closest('[data-file-id]');card.before(f);f.append(card);}
+              return true;})(''' + json.dumps(drift) + ')')
+        return reader.runner(argv)
+    browser = OpenCLIBrowser(dict(live_browser_writes='Enabled', account='synthetic',
+        timing=dict(settle_stable_seconds=0.01, poll_seconds=0.01)), root=tmp_path, runner=runner)
+    browser.open(URL, 'synthetic', 'linkedin', 'owned-files')
+    account = facade(browser, rendered, scope='account')
+    context = account.context(); store = StoredFiles(tmp_path / 'career')
+    path = tmp_path / 'CV.pdf'; path.write_bytes((FIXTURES / 'sample.pdf').read_bytes())
+    if drift == 'upload-owner':
+        active = True
+        with pytest.raises(Refused): store.ensure(path, context, account)
+        assert reader.command('eval', 'window.fixtureWrites') == []
+        assert reader.command('eval', "document.querySelector('#resume-upload-button').files.length") == 0
+        assert not store.path.exists()
+        return
+    store.ensure(path, context, account)
+    reader.command('eval', '''(mode=>{const dialog=document.querySelector('dialog'),card=document.querySelector('#uploaded-radio').closest('[data-file-id]');
+      dialog.id='owned-dialog';card.id='owned-card';
+      if(mode.endsWith('owned')){const f=document.createElement('form');f.id='owned-application';dialog.before(f);f.append(dialog);}
+      return true;})(''' + json.dumps(drift) + ')')
+    dialog = facade(browser, rendered)
+    assert (dialog.observe()['surface']['form'] is not None) == drift.endswith('owned')
+    active = True
+    with pytest.raises(Refused): store.choose(path, context, dialog)
+    assert reader.command('eval', 'window.fixtureWrites') == ['upload:CV.pdf']
+    assert reader.command('eval', "document.querySelector('#uploaded-radio').checked") is False
+    assert not reader.posts
+
+
+def test_actual_implicit_owned_form_remains_selectable(reader, intercepted, tmp_path, monkeypatch, rendered):
+    entry = tmp_path / 'sign-in.mjs'; entry.write_text('// Isolated context fixture')
+    monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
+    browser = OpenCLIBrowser(dict(live_browser_writes='Enabled', account='synthetic',
+        timing=dict(settle_stable_seconds=0.01, poll_seconds=0.01)), root=tmp_path, runner=reader.runner)
+    browser.open(URL, 'synthetic', 'linkedin', 'owned-files')
+    account = facade(browser, rendered, scope='account'); context = account.context()
+    store = StoredFiles(tmp_path / 'career'); path = tmp_path / 'CV.pdf'; path.write_bytes((FIXTURES / 'sample.pdf').read_bytes())
+    store.ensure(path, context, account)
+    reader.command('eval', '''(()=>{const dialog=document.querySelector('dialog'),form=document.createElement('form');
+      form.id='owned-application';dialog.before(form);form.append(dialog);return true;})()''')
+    dialog = facade(browser, rendered)
+    chosen = store.choose(path, context, dialog)
+    assert dialog.selection_binding(chosen)['surface']['form'] == locator('form#owned-application')
+    assert store.verify_selection(chosen, path, context, dialog)['id'] == chosen['id']
+    assert reader.command('eval', 'window.fixtureWrites') == ['upload:CV.pdf', 'select:uploaded-radio']
+    reader.command('eval', "document.querySelector('#uploaded-radio').setAttribute('form','owned-application');true")
+    with pytest.raises(Refused) as error: dialog.selection_binding(chosen)
+    assert error.value.code == 'STORED_FILE_FORM_ASSOCIATION_UNSUPPORTED'
+    assert reader.command('eval', 'window.fixtureWrites') == ['upload:CV.pdf', 'select:uploaded-radio']
+    assert not reader.posts
+
+
 _INTERCEPT = r'''
 import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';
 const [pkg,endpoint,target,html]=process.argv.slice(2);

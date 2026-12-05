@@ -53,6 +53,8 @@ class StoredFileBrowser:
     engine intentionally navigates from account settings to an application.
     The validated descriptor names the adapter platform; the captured browser
     site is its registered sign-in key and remains the receipt/proof identity.
+    Native actions support implicit form ownership. Explicit input form
+    attributes require a stronger native association primitive and are held.
     """
     KEYS = ('handle', 'tab', 'account', 'site', 'context')
 
@@ -165,6 +167,8 @@ class StoredFileBrowser:
         """Read exact native facts and build a typed selector for the stock kernel."""
         payload = dict(surface=observed['surface'], url=observed['url'], upload=observed.get('upload'), card=card)
         result = self._command('eval', '(' + _TARGET + ')((' + root_source() + ')(document),' + json.dumps(payload) + ')')
+        if isinstance(result, dict) and result.get('unsupported') == 'explicit-form':
+            _hold('FORM_ASSOCIATION_UNSUPPORTED', 'Native saved-file actions require implicit form ownership; explicit form attributes are unsupported.')
         if not isinstance(result, dict) or not isinstance(result.get('selector'), str):
             _hold('CARD_CHANGED', 'The exact native control, asset owner or surface changed before the action.')
         return result
@@ -247,21 +251,27 @@ _TARGET = r'''(dom,p)=>{try{
     return ':is('+locator.selector+')';
   };
   const prefix=selector(p.surface.locator);
+  // Recheck association during the stock kernel's actual target resolution.
+  // Attribute-based form ownership is refused, including explicit null forms.
+  const association=form===null?':not([form]):not(form input)':
+    ':not([form]):is(form'+selector(p.surface.form)+' input):not(form'+selector(p.surface.form)+' form input)';
   if(!p.card){
     if(!p.upload||p.upload.type!=='file')return null;
     const input=dom.resolve(p.upload.locator);
+    if(input.hasAttribute('form'))return {unsupported:'explicit-form'};
     if(input.tagName!=='INPUT'||input.type!=='file'||input.disabled||!dom.contains(surface,input)||!owns(input))return null;
-    return {selector:prefix+' '+selector(p.upload.locator)+'[type="file"]:not(:disabled)'};
+    return {selector:prefix+' input'+selector(p.upload.locator)+'[type="file"]:not(:disabled)'+association};
   }
   const c=p.card;if(c.control?.tag!=='input'||c.control.type!=='radio'||!c.ref||!['label','input'].includes(c.ref.tag))return null;
   const radio=dom.resolve(c.control.locator),container=dom.resolve(c.container),ref=dom.resolve(c.ref.selector);
+  if(radio.hasAttribute('form'))return {unsupported:'explicit-form'};
   if(!radio.isConnected||!container.isConnected||!ref.isConnected||radio.tagName!=='INPUT'||radio.type!=='radio'||radio.disabled||radio.checked!==c.selected||
     container.getAttribute('data-file-id')!==c.id||!dom.contains(surface,container)||!dom.contains(container,radio)||
     !dom.contains(container,ref)||dom.root(surface)!==dom.root(radio)||dom.root(radio)!==dom.root(ref)||!owns(radio))return null;
   if(c.ref.tag==='label'?(ref.tagName!=='LABEL'||ref.control!==radio||!radio.id):ref!==radio)return null;
   const owner=prefix+' '+selector(c.container)+'[data-file-id='+JSON.stringify(c.id)+']'+
-    ':has(input'+selector(c.control.locator)+'[type="radio"]:not(:disabled)) ';
-  return {selector:owner+(c.ref.tag==='label'?'label':'input')+':is('+c.ref.selector+')'+(c.ref.tag==='label'?'[for='+JSON.stringify(radio.id)+']':'[type="radio"]')+':not(:disabled)'};
+    ':has(input'+selector(c.control.locator)+'[type="radio"]:not(:disabled)'+association+') ';
+  return {selector:owner+(c.ref.tag==='label'?'label':'input')+':is('+c.ref.selector+')'+(c.ref.tag==='label'?'[for='+JSON.stringify(radio.id)+']':'[type="radio"]'+association)+':not(:disabled)'};
 }catch{return null;}}'''
 
 _NATIVE_FILE = r'''async(dom,locator)=>{try{
