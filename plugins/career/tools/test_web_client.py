@@ -12,7 +12,7 @@ from test_workflow import api, system, ready, seed
 
 
 def test_pay_uses_normalized_currency_and_workspace_conversion_labels(reader):
-    web = CODE / 'skills/jobs/examples/web'
+    web = CODE / 'base/web'
     postings = []
     cases = [('EUR', 'hour', [40, 55], [40000, 55000], 'EUR 40-55/hr · ≈EUR 40K-55K/yr'),
              ('CAD', 'year', [40, 55], [40000, 55000], '≈CAD 40-55/hr · CAD 40K-55K/yr'),
@@ -58,7 +58,7 @@ def test_pay_uses_normalized_currency_and_workspace_conversion_labels(reader):
 
 
 def test_job_inbox_detail_and_questions_render_without_feature_dependencies(reader):
-    web = CODE / 'skills/jobs/examples/web'
+    web = CODE / 'base/web'
     posting = {'id':'synthetic-role', 'company':'Example Company', 'title':'Test engineer',
                'status':'new', 'url':'https://careers.example.org/role'}
     boot = """
@@ -251,8 +251,8 @@ def test_floating_chat_unread_attachment_keyboard_delivery_and_no_old_page(reade
         evaluate("document.querySelector('#chat-close').click();location.hash='#/inbox';true")
         wait("document.querySelector('.tabs [data-tab=inbox]').getAttribute('aria-current')==='page'")
         assert evaluate("!document.querySelector('#chat-fab').hidden")
-        assert not (CODE/'skills/jobs/examples/web/chat.html').exists()
-        assert not (CODE/'skills/jobs/examples/web/chat.js').exists()
+        assert not (CODE/'base/web/chat.html').exists()
+        assert not (CODE/'base/web/chat.js').exists()
     finally:
         reader.command('open','about:blank')
         server.shutdown();server.server_close();thread.join()

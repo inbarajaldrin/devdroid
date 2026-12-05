@@ -1,0 +1,10 @@
+{
+  "api_version": 1,
+  "id": "my-workspace",
+  "label": "My workspace",
+  "tabs": [{"id": "notes", "label": "Notes", "text": "My job search notes"}],
+  "panels": [{"id": "daily-note", "label": "Daily note", "text": "Check the role location", "tab": "today"}],
+  "columns": [{"id": "location", "label": "Location", "field": "location"}],
+  "actions": [{"id": "preview", "label": "Preview", "href": "#/preview/{id}"}],
+  "grouping": {"field": "company"}
+}

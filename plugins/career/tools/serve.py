@@ -36,9 +36,8 @@ DEFAULT_POSTINGS = WORKSPACE_ROOT / "data" / "postings"
 CAREER_ROOT = harness_root(WORKSPACE_ROOT) or WORKSPACE_ROOT
 DEFAULT_APPLICATIONS = CAREER_ROOT / "applications" if harness_root(WORKSPACE_ROOT) else WORKSPACE_ROOT / "data/applications"
 TOKEN_PATH = Path(os.environ.get("CAREER_TOKEN_PATH", WORKSPACE_ROOT / ".private" / "api_token"))
-EXAMPLES = CODE / "skills/jobs/examples"
-LINK_PAGE = (CODE / "app" if (CODE / "app").is_dir() else EXAMPLES / "app") / "link/index.html"
-WEB_ROOT = CODE / "web" if (CODE / "web").is_dir() else EXAMPLES / "web"
+from screens import WEB as WEB_ROOT, SHELL
+LINK_PAGE = SHELL / "link/index.html"
 WEB_ASSET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.(html|css|js|svg|png|ico|webmanifest)$")
 WEB_API_PREFIX = "/web/api"
 API_PREFIX = "/api"                              # the iOS app's API mount (Funnel :8443/api -> loopback /api)
@@ -522,6 +521,15 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in u.path.split("/") if p]
         qs = urllib.parse.parse_qs(u.query)
         try:
+            if parts == ["screens"]:
+                import screens
+                return self._json(200, screens.manifest(self.store.workflow().root, qs.get('client', ['web'])[0]))
+            if parts == ["mods"]:
+                import mods
+                return self._json(200, mods.load(self.store.workflow().root, qs.get('client', ['web'])[0]))
+            if parts == ["screens", "readiness"]:
+                import screens
+                return self._json(200, screens.readiness(self.store.workflow().root))
             if parts == ["health"]:
                 return self._json(200, {"ok": True, "postings": len(self.store.list()), "version": "1",
                                         "questions_open": len(ask.list_q(self.qpaths, "open"))})
