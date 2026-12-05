@@ -511,6 +511,7 @@ class Handler(BaseHTTPRequestHandler):
         web = self._web_route(self.path)
         if web == "asset":
             return self._serve_web_asset(urllib.parse.urlsplit(self.path).path)
+        self._followup_origin = 'web' if web == 'api' else 'phone'
         if web == "api":
             self._strip_web_api()
         elif self._is_api_prefixed(self.path):
@@ -524,13 +525,18 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in u.path.split("/") if p]
         qs = urllib.parse.parse_qs(u.query)
         try:
+            if len(parts) == 3 and parts[0] == 'followups':
+                from followups import Followups
+                method = {'plans': 'plan', 'requests': 'status', 'assessments': 'assessment_request'}.get(parts[1])
+                if method is not None:
+                    return self._json(200, getattr(Followups(self.files_root), method)(parts[2]))
             if parts == ['onboarding']:
                 import onboarding
                 return self._json(200,onboarding.plan(self.files_root))
             if parts == ['onboarding','proposal']:
                 import onboarding_apply
                 return self._json(200,onboarding_apply.proposal(self.files_root,
-                    expected_revision=int(qs.get('revision',['-1'])[0]),steps=qs.get('step')))
+                    expected_revision=int(qs.get('revision',['-1'])[0]),steps=qs.get('step'),by=self._followup_origin))
             if parts == ['roles']:
                 from roles import RoleCatalog
                 return self._json(200,RoleCatalog(self.files_root).catalog())
@@ -681,6 +687,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if urllib.parse.urlsplit(self.path).path == "/web/open":
             return self._web_open()
+        # Preserve the authenticated client mount before normalizing the API path.
+        # A payload cannot promote an agent/terminal label into a person origin.
+        self._followup_origin = 'web' if self._web_route(self.path) == 'api' else 'phone'
         if self._web_route(self.path) == "api":
             self._strip_web_api()
         elif self._is_api_prefixed(self.path):
@@ -707,6 +716,35 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if parts and parts[0] == 'followups':
+            try:
+                from followups import Followups
+                body = self._read_body()
+                by = self._followup_origin
+                if body.pop('by', by) != by:
+                    raise Refused('CURRENT_REQUEST_REQUIRED', 'The followup caller must match the authenticated web or phone mount.')
+                followup = Followups(self.files_root)
+                if len(parts) == 4 and parts[1] == 'requests' and parts[3] in ('execute', 'cancel'):
+                    if body:
+                        return self._error(400, 'This action accepts only the named request ID.')
+                    result = (followup.execute(parts[2]) if parts[3] == 'execute' else
+                              followup.cancel(parts[2], by=by))
+                elif len(parts) == 2:
+                    method = {'read': 'read_message', 'record': 'record_message', 'draft': 'draft_reply',
+                              'preview-reply': 'preview_reply', 'preview-calendar': 'preview_calendar',
+                              'request': 'request', 'create-calendar': 'create_calendar', 'assessment': 'assessment'}.get(parts[1])
+                    if method is None:
+                        return self._error(404, 'Unknown followup action')
+                    if parts[1] in ('request', 'assessment'):
+                        body['by'] = by
+                    result = getattr(followup, method)(**body)
+                else:
+                    return self._error(404, 'Unknown followup action')
+                return self._json(200, result)
+            except Refused as error:
+                return self._json(409, dict(code=error.code, error=str(error)))
+            except (OSError, ValueError, TypeError):
+                return self._error(400, 'Supply the documented followup arguments as a JSON object.')
         if len(parts)==2 and parts[0]=='onboarding':
             try:
                 body=self._read_body()
@@ -715,6 +753,10 @@ class Handler(BaseHTTPRequestHandler):
                 operation=parts[1]
                 revision=body.get('revision')
                 if type(revision) is not int: raise Refused('ONBOARDING_STALE','Supply the displayed setup revision.')
+                if operation in ('configure', 'review-mode', 'learning-window'):
+                    by = self._followup_origin
+                    if body.get('by', by) != by:
+                        raise Refused('PERSON_APPROVAL', 'The configuration caller must match the authenticated web or phone mount.')
                 if operation=='answer':
                     result=onboarding.answer(self.files_root,body.get('step_id'),body.get('values'),expected_revision=revision)
                 elif operation in ('review-mode','learning-window'):
@@ -723,11 +765,11 @@ class Handler(BaseHTTPRequestHandler):
                                     requested_by_user=True,expected_revision=revision)
                     import onboarding_apply
                     result['configuration']=onboarding_apply.configure(self.files_root,expected_revision=result['revision'],
-                        by=body.get('by','web'),steps=['review_mode' if operation=='review-mode' else 'learning_window'])
+                        by=by,steps=['review_mode' if operation=='review-mode' else 'learning_window'])
                 elif operation=='configure':
                     import onboarding_apply
                     if not body.get('digest'): raise Refused('ONBOARDING_STALE','Preview configuration changes before applying them.')
-                    result=onboarding_apply.configure(self.files_root,expected_revision=revision,by=body.get('by','web'),
+                    result=onboarding_apply.configure(self.files_root,expected_revision=revision,by=by,
                                                        expected_digest=body['digest'],steps=body.get('steps'))
                 else: return self._error(404,'Unknown setup action')
                 return self._json(200,result)
@@ -1035,6 +1077,7 @@ class LinkPageHandler(Handler):
         web = self._web_route(self.path)
         if web == "asset":
             return self._serve_web_asset(urllib.parse.urlsplit(self.path).path)
+        self._followup_origin = 'web' if web == 'api' else 'phone'
         if web == "api":
             self._strip_web_api()
             return self._api_get()
@@ -1044,6 +1087,7 @@ class LinkPageHandler(Handler):
         return self._error(404, "not found")
 
     def do_POST(self):
+        self._followup_origin = 'web' if self._web_route(self.path) == 'api' else 'phone'
         if self._web_route(self.path) == "api":
             self._strip_web_api()
             return self._api_post()

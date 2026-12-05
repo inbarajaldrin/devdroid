@@ -107,6 +107,18 @@ def main(argv=None, *, action_dispatcher=None):
     accept.add_argument("--old-contract", required=True)
     accept.add_argument("--account", required=True)
     accept.add_argument("--query", required=True)
+    command = commands.add_parser('followups', help='Preview mail followups and execute exact issued requests')
+    followups = command.add_subparsers(dest='operation', required=True)
+    for operation in ('read', 'record', 'draft', 'preview-reply', 'preview-calendar', 'assessment'):
+        followups.add_parser(operation).add_argument('--input-file', type=Path, required=True)
+    for operation in ('plan', 'create-calendar', 'request'):
+        selected = followups.add_parser(operation)
+        selected.add_argument('plan_id')
+        if operation == 'request':
+            selected.add_argument('--digest', dest='displayed_digest', required=True)
+            selected.add_argument('--request-nonce', required=True)
+    for operation in ('execute', 'status', 'cancel', 'assessment-request'):
+        followups.add_parser(operation).add_argument('request_id')
     command = commands.add_parser("pick")
     command.add_argument("id")
     command.add_argument("decision", choices=("approved", "skipped"))
@@ -168,6 +180,32 @@ def main(argv=None, *, action_dispatcher=None):
         args['result'] = json.loads(selected.read_text()) if selected else None
         print(json.dumps(run(root, **args),indent=2,ensure_ascii=False))
         return 0
+    if action == 'followups':
+        from followups import Followups
+        followup = Followups(root)
+        operation = args.pop('operation')
+        try:
+            if 'input_file' in args:
+                args = json.loads(args['input_file'].read_text())
+                if not isinstance(args, dict):
+                    raise Refused('FOLLOWUP_INPUT', 'Supply a JSON object of explicit followup data.')
+            if 'by' in args:
+                raise Refused('CURRENT_REQUEST_REQUIRED', 'A JSON file cannot assert a personal caller.')
+            if operation in ('request', 'cancel', 'assessment'):
+                shown = (followup.plan(args['plan_id']) if operation == 'request' else
+                         followup.status(args['request_id']) if operation == 'cancel' else args)
+                print(json.dumps(shown, indent=2, ensure_ascii=False), file=sys.stderr)
+                if not sys.stdin.isatty() or input('Type yes to personally request this exact followup action: ') != 'yes':
+                    raise Refused('CURRENT_REQUEST_REQUIRED', 'Use the app or personally confirm this displayed followup in a terminal.')
+                args['by'] = 'terminal-person'
+            method = {'read': 'read_message', 'record': 'record_message', 'draft': 'draft_reply',
+                      'preview-reply': 'preview_reply', 'preview-calendar': 'preview_calendar',
+                      'create-calendar': 'create_calendar', 'assessment-request': 'assessment_request'}.get(operation, operation)
+            result = getattr(followup, method)(**args)
+        except (OSError, ValueError, TypeError) as error:
+            raise Refused('FOLLOWUP_INPUT', 'Supply the documented followup arguments and a readable JSON input file.') from error
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
     if action == 'roles':
         from roles import RoleCatalog
         catalog=RoleCatalog(root)
@@ -197,7 +235,7 @@ def main(argv=None, *, action_dispatcher=None):
             result=onboarding.set_learning_window(root,args['window'],requested_by_user=True,expected_revision=revision)
         else:
             import onboarding_apply
-            result=(onboarding_apply.proposal(root,expected_revision=revision,steps=args['steps']) if operation=='proposal' else
+            result=(onboarding_apply.proposal(root,expected_revision=revision,steps=args['steps'],by='terminal-person') if operation=='proposal' else
                     onboarding_apply.configure(root,expected_revision=revision,steps=args['steps'],
                         expected_digest=args['digest'],by='terminal-person'))
         if operation in ('review-mode','learning-window'):
