@@ -1192,24 +1192,45 @@ class Engine {
     if(!isOwner(m,this.config))return null;
     const callTags=['none','deliver'].includes(decision.kind) && decision.trigger!=='swipe-reply';
     const rule=this.rules().rules.find(r=>r.chat===m.chat);
-    let unknownTags=[],unknownTagReasons=[];
+    let unknownTags=[],unknownTagNotices=[];
     let targets=trustedRelay && Array.isArray(m.ownerAddresses) && m.ownerAddresses.every(targetOK) ? m.ownerAddresses : trustedRelay && targetOK(m.ownerAddress) ? [m.ownerAddress] : null;
     if(!targets){
       const words=agentTags(m);
       if(!words.length)return null;
       const {agents:roster}=await this.agentList();
-      targets=callTags?[...new Set(words.map(word=>agents.resolve(roster,word)).filter(Boolean))].map(a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name})):[];
-      // Saved names and wake words already have routes; unmatched tags must be visible to the user.
-      const known=new Set([...words.filter(word=>agents.resolve(roster,word)),...Object.keys(rule?.named || {}).map(n=>n.toLowerCase()),
-        ...(rule?.triggers?.keywords || []).flatMap(agents.tags)]);
-      unknownTags=[...new Set(words.filter(w=>!known.has(w)))];
-      unknownTagReasons=unknownTags.map(word=>agents.resolveReason(roster,word)).filter(Boolean);
+      const liveTarget=a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name});
+      const names=[...roster.map(a=>({name:a.handle,target:liveTarget(a),callable:agents.resolve(roster,a.handle)===a})),
+        ...Object.entries(rule?.named || {}).map(([name,target])=>({name:name.toLowerCase(),target,callable:true})),
+        ...(rule?.triggers?.keywords || []).flatMap(keyword=>agents.tags(keyword).map(name=>({name,target:rule.target,callable:true})))];
+      targets=[];
+      for(const word of new Set(words)){
+        const exact=names.filter(n=>n.name===word),resolved=agents.resolve(roster,word);
+        const reason=agents.resolveReason(roster,word);
+        // Exact configured and roster names win together; only then try a whole path segment.
+        const candidates=exact.length?exact:resolved?[{name:word,target:liveTarget(resolved),callable:true}]:reason?[]:names.filter(n=>n.name.startsWith(word+'/'));
+        const distinct=candidates.filter((n,i)=>candidates.findIndex(other=>sameTarget(other.target,n.target))===i);
+        // Existing exact routes can intentionally call more than one configured/roster agent.
+        if(exact.some(n=>n.callable)){
+          if(callTags && resolved)targets.push(liveTarget(resolved));
+          continue;
+        }
+        if(!exact.length && distinct.length===1 && candidates.some(n=>n.callable)){
+          if(callTags)targets.push(distinct[0].target);
+          continue;
+        }
+        unknownTags.push(word);
+        const nearby=candidates.length?candidates:names.filter(n=>n.name.split('/')[0]===word.split('/')[0] || n.name.startsWith(word) || word.startsWith(n.name));
+        const allNames=[...new Set(nearby.map(n=>n.name))],listed=allNames.slice(0,8).map(name=>'@'+name).join(', ')+(allNames.length>8?', …':'');
+        unknownTagNotices.push(distinct.length>1
+          ? '@'+word+' matches several agents: '+listed+'. Tag one of them.'
+          : '@'+word+': No agent has that name.'+(listed?' Closest names: '+listed+'. Tag one of them.':'')+(reason?' '+reason:''));
+      }
       m.ownerAddresses=targets;
     }
-    if(!callTags || !targets.length)return unknownTags.length?{...decision,unknownTags,unknownTagReasons}:null;
-    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,unknownTags,unknownTagReasons,targets:[...(decision.targets || [decision.target]),...targets]};
+    if(!callTags || !targets.length)return unknownTags.length?{...decision,unknownTags,unknownTagNotices}:null;
+    if(decision.kind==='deliver' && decision.trigger!=='owner-context')return {...decision,unknownTags,unknownTagNotices,targets:[...(decision.targets || [decision.target]),...targets]};
     const target=targets[0];
-    return {kind:'deliver',target,targets,unknownTags,unknownTagReasons,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
+    return {kind:'deliver',target,targets,unknownTags,unknownTagNotices,rule,host:target.host,trigger:'@'+(target.name || target.id),own:true,mode:rule?.answerMode || 'answer',style:rule?.style || 'stamped'};
   }
   // The user sees that an agent picked up their message. From another number, read ticks show it. When the user
   // and the agent share one account, their own messages can never show read ticks, so the message gets a ✅ instead.
@@ -1534,7 +1555,7 @@ class Engine {
       const operations=calls.map(call=>accepted?new Promise((resolve,reject)=>{
         const work=this.routeInput(m,call,key,replay,resolve);pending.push(work);work.then(resolve,reject);
       }):this.routeInput(m,call,key,replay));
-      if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+'Unknown agent tag: '+decision.unknownTags.map(t=>'@'+t).join(', ')+'. Use /list to find an agent.'+(decision.unknownTagReasons?.length?' '+decision.unknownTagReasons.join(' '):'')).then(()=>null));
+      if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+decision.unknownTagNotices.join('\n')).then(()=>null));
       const outcomes=await Promise.allSettled(operations);
       for(const outcome of outcomes)if(outcome.status==='fulfilled'){if(outcome.value)results.push(outcome.value);}else errors.push(outcome.reason);
       if(errors.length)throw errors[0];

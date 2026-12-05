@@ -68,6 +68,8 @@ tag, the chat's triggers work as usual. Configured @names and unique roster @nam
 count; WhatsApp mentions of people keep their usual behavior. Each agent receives
 the message once. For example, in a chat that wakes plan47 on every message,
 `@plan29 status` reaches only plan29; `@plan47 @plan29 status` reaches both.
+For the user's tags, including swipe-replies, `@plan29` also reaches `@plan29/co-coordinator` when exactly one roster or configured agent has that path-segment prefix; an exact name always wins.
+If several agents fit, the notice lists their full tags; if none fit, it lists nearby names when available (at most eight), and that tag delivers to nobody.
 In keyword-only chats, `@ai` still calls the target and other agent tags call their agents.
 Each delivery follows the chat's saved answer mode and
 permissions and answers with that agent's normal name or label. Chat commands and
