@@ -55,7 +55,8 @@ def enqueue(root, url, channel='forwarded'):
     """Save an explicitly forwarded link; this does not enable or run its channel."""
     from intake import safe_url
     from workflow import digest
-    root = Path(root).expanduser().resolve()
+    from runtime import material_root
+    root = material_root(root)
     url, channel = safe_url(url), slug(channel)
     key = digest([channel, url])
     with locked(root / '.forwarded-links', blocking=False):

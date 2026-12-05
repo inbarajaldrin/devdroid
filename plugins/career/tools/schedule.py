@@ -3,13 +3,12 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
 
-from runtime import HOME, Refused, locked, now, read_json, write_json
+from runtime import CODE, HOME, Refused, locked, material_root, read_json, write_json
 
 
 def tick(root=HOME, run=subprocess.run, instant=None, daily=None):
-    root = Path(root).expanduser().resolve()
+    root = material_root(root)
     instant = instant or datetime.now(timezone.utc)
     with locked(root / ".schedule", blocking=False):
         path = root / "data/schedule.json"
@@ -22,7 +21,7 @@ def tick(root=HOME, run=subprocess.run, instant=None, daily=None):
         if config.get('enabled'):
             tasks.append(('daily', None))
         if settings.get("scheduled_scans") == "Enabled" and not (config.get('enabled') and config.get('scan')):
-            tasks.append(('jobs', ["node", str(root / "tools/scan.mjs")]))
+            tasks.append(('jobs', ["node", str(CODE / "tools/scan.mjs")]))
         for name, command in tasks:
             interval = 86400
             if state.get(name, {}).get("failed_at"):

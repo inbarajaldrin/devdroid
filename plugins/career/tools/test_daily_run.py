@@ -448,3 +448,90 @@ def test_batch_preparation_and_resume_respect_activated_harness_artifact_layout(
     assert result['steps'][-1]['result']['submitted'] == ['job-two', 'job-one']
     assert all(workflow.record(pid)['status'] == 'applied' and workflow.adir(pid) == path for pid, path in saved.items())
     assert not (root / 'harness/data/applications').exists()
+
+
+@pytest.fixture
+def selected_harness(tmp_path, monkeypatch):
+    import runtime
+    from test_existing_workspace import harness as harness_fixture
+    root = harness_fixture.__wrapped__(tmp_path)
+    monkeypatch.setattr(runtime, 'WRITER_CONFIG', tmp_path / 'private/writers.json')
+    return root
+
+
+@pytest.mark.parametrize('material_input', [False, True], ids=['Career-root', 'harness-root'])
+def test_enqueue_and_scheduled_intake_share_normalized_harness_state(selected_harness, tmp_path, monkeypatch, capsys, material_input):
+    import intake
+    from test_harness_writer import activate
+    root = selected_harness
+    activate(root, tmp_path)
+    material = root / 'harness'
+    selected, alternate = (material, root) if material_input else (root, material)
+    settings = dict(scheduled_scans='Disabled', daily_run=dict(enabled=True, gather=True, intake=True,
+                    scan=False, mail=False, prepare=False, submit=False),
+                    intake_channels={'forwarded': {'enabled': True, 'quota': None}})
+    write_json(material / 'settings.json', settings)
+    settings_bytes = (material / 'settings.json').read_bytes()
+    monkeypatch.setattr(intake, 'check_link', lambda url: dict(url=url, status=200))
+    assert daily_run.main(['--home', str(selected), 'enqueue', 'https://fixture.example.org/root-alias']) == 0
+    capsys.readouterr()
+    row = daily_run.enqueue(alternate, 'https://fixture.example.org/root-alias')
+    assert len(read_json(material / 'data/forwarded-links.json')) == 1
+    state = tick(selected, instant=AT)
+    assert state['daily']['completed_at'] == AT.isoformat()
+    assert tick(alternate, instant=AT + timedelta(hours=1)) == state
+    assert read_json(material / 'data/forwarded-links.json')[0]['id'] == row['id']
+    assert read_json(material / 'data/forwarded-links.json')[0]['state'] == 'completed'
+    assert read_json(material / 'data/daily-run.json')['completed_at'] == AT.isoformat()
+    assert len(read_json(material / 'data/intake.json')) == 1
+    assert (material / '.forwarded-links/.workflow.lock').is_file()
+    assert (material / '.schedule/.workflow.lock').is_file()
+    assert (material / 'settings.json').read_bytes() == settings_bytes
+    assert all(not (root / name).exists() for name in ('data', 'settings.json', '.forwarded-links', '.schedule', '.daily-run'))
+
+
+@pytest.mark.parametrize('material_input', [False, True], ids=['Career-root', 'harness-root'])
+def test_standalone_scan_uses_plugin_code_and_normalized_shared_retry_state(selected_harness, tmp_path, material_input):
+    from runtime import CODE
+    from test_harness_writer import activate
+    root = selected_harness
+    activate(root, tmp_path)
+    material = root / 'harness'
+    selected, alternate = (material, root) if material_input else (root, material)
+    write_json(material / 'settings.json', {'scheduled_scans': 'Enabled'})
+    settings_bytes = (material / 'settings.json').read_bytes()
+    calls = []
+    def run(argv, **kwargs):
+        assert argv == ['node', str(CODE / 'tools/scan.mjs')]
+        assert kwargs['cwd'] == material and kwargs['env']['CAREER_HOME'] == str(material)
+        assert kwargs['check'] is False and kwargs['timeout'] == 300
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 1 if len(calls) == 1 else 0)
+    with pytest.raises(Refused) as error:
+        tick(selected, run=run, instant=AT)
+    assert error.value.code == 'SCAN_FAILED'
+    state = read_json(material / 'data/schedule.json')
+    assert state['jobs']['failed_at'] == AT.isoformat() and not state['jobs'].get('completed_at')
+    tick(alternate, run=run, instant=AT + timedelta(minutes=59))
+    assert len(calls) == 1
+    tick(alternate, run=run, instant=AT + timedelta(hours=1))
+    state = read_json(material / 'data/schedule.json')
+    assert state['jobs']['completed_at'] == (AT + timedelta(hours=1)).isoformat()
+    assert not state['jobs'].get('failed_at') and len(calls) == 2
+    assert (material / 'settings.json').read_bytes() == settings_bytes
+    assert all(not (root / name).exists() for name in ('data', 'settings.json', '.schedule', 'tools'))
+
+
+@pytest.mark.parametrize('material_input', [False, True], ids=['Career-root', 'harness-root'])
+def test_queue_and_scheduler_normalization_preserves_harness_read_only_guard(selected_harness, material_input):
+    from test_existing_workspace import snapshot
+    root = selected_harness
+    selected = root / 'harness' if material_input else root
+    before = snapshot(root)
+    for action in (lambda: daily_run.enqueue(selected, 'https://fixture.example.org/link'),
+                   lambda: tick(selected, instant=AT)):
+        with pytest.raises(Refused) as error:
+            action()
+        assert error.value.code == 'WORKSPACE_READ_ONLY'
+    assert snapshot(root) == before
+    assert all(not (root / name).exists() for name in ('data', 'settings.json', '.forwarded-links', '.schedule'))

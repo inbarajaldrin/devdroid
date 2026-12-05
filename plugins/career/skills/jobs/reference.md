@@ -271,8 +271,9 @@ the independent standalone scan; `daily_run.scan: false` alone would leave it
 eligible. This fragment enables no service and grants no application approval.
 Queue only explicitly forwarded links with `daily_run.py --home WORKSPACE
 enqueue HTTPS_URL --channel forwarded`, then use `daily_run.py --home WORKSPACE
-run` for a requested run. For an activated harness, use its `harness/` material
-folder as `WORKSPACE` for these commands and as `CAREER_HOME` for the scheduler.
+run` for a requested run. For an activated harness, both the outer Career folder
+and its `harness/` folder work as `WORKSPACE` or the scheduler's `CAREER_HOME`;
+both resolve settings, locks, queued links and run state inside `harness/`.
 
 For a separate, explicitly enabled application-preparation workflow, the public
 sequence is `career.py pick A approved`, `career.py fill A`, `career.py park A`,
