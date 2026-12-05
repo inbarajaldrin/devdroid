@@ -26,6 +26,9 @@ class OpenCLI:
 
     def __call__(self,argv):
         self.calls.append(argv)
+        from testing.signin_display import response
+        display = response(argv, 'demo', self.site, self.context)
+        if display is not None:return display
         from test_workflow import field_contract
         for field in self.fields:field_contract(field)
         if argv[0]=='node' and argv[1].endswith('browser-runtime.mjs'):

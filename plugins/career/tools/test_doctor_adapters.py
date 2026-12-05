@@ -21,6 +21,7 @@ class HealthFixture:
         self.root = root
         self.calls = []
         self.proof_changes = {}
+        self.last_context = ('jobs', 'fixture')
 
     def adapter(self, name, *, commands=None, capabilities=None, companies=None, reader=None):
         directory = Path.home() / '.opencli/clis' / name
@@ -39,6 +40,10 @@ class HealthFixture:
 
     def run(self, argv, **kwargs):
         self.calls.append(argv)
+        from testing.signin_display import response
+        display = response(argv, *self.last_context, 'fixture-context')
+        if display is not None:
+            return subprocess.CompletedProcess(argv, 0, stdout=display, stderr='')
         if argv == ['node', '--version']:
             output = 'v22.0.0'
         elif argv[1].endswith('browser-runtime.mjs'):
@@ -46,6 +51,7 @@ class HealthFixture:
             output = json.dumps(dict(ok=True))
         elif 'context' in argv:
             site = argv[argv.index('--site') + 1]
+            self.last_context = (argv[3], site)
             url = urlsplit(argv[argv.index('--url') + 1])
             proof = dict(account=argv[3], site=site, status='browser-context', contextId='fixture-context',
                          origin=url.scheme + '://' + url.netloc, action='read')

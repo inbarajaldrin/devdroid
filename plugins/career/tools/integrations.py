@@ -343,7 +343,11 @@ class OpenCLIBrowser:
             receipt = json.loads(self.runner(["node", path, "context", account, "--site", site,
                                                "--url", url, "--action", action]))
             proof = receipt.get("data") if isinstance(receipt, dict) and receipt.get("ok") is True else None
-        except (Refused, ValueError) as error:
+        except Refused as error:
+            if error.code in ('CHROME_NO_DISPLAY', 'CHROME_HEADLESS_FALLBACK'):
+                raise
+            raise Refused("BROWSER_CONTEXT", "Prove the chosen jobs browser and site grant through /sign-in.") from error
+        except ValueError as error:
             raise Refused("BROWSER_CONTEXT", "Prove the chosen jobs browser and site grant through /sign-in.") from error
         parsed = urlsplit(url)
         resource = parsed.scheme+'://'+parsed.netloc+(parsed.path or '/')
@@ -353,7 +357,37 @@ class OpenCLIBrowser:
                 (action != 'read' and proof.get('granted') is not True) or
                 not isinstance(proof.get("contextId"), str) or not proof["contextId"].strip()):
             raise Refused("BROWSER_CONTEXT", "/sign-in must prove this owned browser, exact origin and requested site action.")
+        if action != 'read':
+            self._display_status(account, site, context=proof['contextId'])
         return proof["contextId"]
+
+    def _display_status(self, account, site=None, *, context=None):
+        from browser_display import diagnostic, notice
+        state = deepcopy(self.state)
+        entry = script('SIGN_IN_SCRIPT', 'scripts/sign-in.mjs', '.devdroid/browser/runtime/scripts/sign-in.mjs')
+        result = diagnostic(self.runner, entry, account, site=site, context=context)
+        if self.state != state:
+            raise Refused('IDENTITY_OR_PAGE', 'The owned browser changed during its display diagnostic.')
+        if context is not None:
+            self.last_display = deepcopy(result)
+            if result['display']['mode'] == 'no-display':
+                raise Refused('CHROME_NO_DISPLAY', notice(result))
+        return result
+
+    def account_display(self):
+        """Report the configured account holder without opening or binding a tab."""
+        account = read_json(self.root / 'settings.json', self.settings).get('account')
+        if not isinstance(account, str) or not account.strip():
+            return {'status': 'not-configured'}
+        return self._display_status(account)
+
+    def display_diagnostic(self):
+        """Require usable display evidence for this exact active browser lease."""
+        self._allowed()
+        if not isinstance(self.state, dict) or any(not isinstance(self.state.get(key), str) or not self.state[key]
+                for key in ('account', 'site', 'context')):
+            raise Refused('NO_ACTIVE_FORM', 'Attach the owned application before checking its display.')
+        return self._display_status(self.state['account'], self.state['site'], context=self.state['context'])
 
     def authorize_write(self, *, upload=False):
         if self.state is None:
@@ -404,6 +438,7 @@ class OpenCLIBrowser:
         context = self._proof(account, site, url)
         if expected_context is not None and context!=expected_context:
             raise Refused('IDENTITY_OR_PAGE','The owned browser context changed before opening the surface.')
+        self._display_status(account, site, context=context)
         self.state = {"context":context, "handle":handle, "account":account, "site":site, "origin":url,
                       'posting_id':getattr(self,'posting_id',None),'purpose':purpose,**deepcopy(lease_metadata or {})}
         result = self._command('tab','new',initial_url or url,target=False) if new_tab else self._command("open", url, target=False)

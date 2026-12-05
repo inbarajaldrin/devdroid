@@ -21,6 +21,9 @@ class Boundary:
 
     def __call__(self,argv):
         self.calls.append(argv)
+        from testing.signin_display import response
+        display = response(argv, 'jobs', 'fixture', self.context)
+        if display is not None:return display
         if argv[0]=='node':
             if argv[1].endswith('browser-runtime.mjs'):data=dict(binary='/fixture/opencli',version='2.0.3')
             else:

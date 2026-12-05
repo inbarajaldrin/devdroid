@@ -239,6 +239,20 @@ def inspect(root=HOME, *, offline=False, run=None):
                                 proof.get('origin')==parsed.scheme+'://'+parsed.netloc and proof.get('action')=='read' and
                                 isinstance(proof.get('contextId'),str) and bool(proof['contextId'].strip()))
                             check('sign-in context',ok,detail)
+                            if ok:
+                                from browser_display import diagnostic, notice
+                                def display_command(argv):
+                                    result = command(argv)
+                                    if result.returncode:
+                                        raise Refused('CHROME_DISPLAY_UNAVAILABLE', 'Sign-in refused its read-only display diagnostic.')
+                                    return result.stdout
+                                try:
+                                    display = diagnostic(display_command, entry, account, site=login, context=proof['contextId'])
+                                    mode = display['display']['mode']
+                                    check('browser display', mode != 'no-display', notice(display) or mode,
+                                          code=display['display'].get('code'), display=display)
+                                except Refused as error:
+                                    check('browser display', False, str(error), code=error.code)
                         except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
                             check('sign-in context',False,detail+' '+str(error),code=getattr(error,'code','CONTEXT_UNVERIFIED'))
     except (Refused, OSError, ValueError, subprocess.TimeoutExpired) as error:
@@ -256,8 +270,9 @@ def inspect(root=HOME, *, offline=False, run=None):
     for row in readiness(root, settings, run=run):
         check(row["check"], row["ok"], row["detail"])
     contexts = [row for row in rows if row["check"] == "sign-in context"]
+    displays = [row for row in rows if row['check'] == 'browser display']
     return {"ok": all(row["ok"] for row in rows), "checks": rows,
-            "live_verified": not offline and not metadata_only and bool(contexts) and all(row["ok"] for row in contexts)}
+            "live_verified": not offline and not metadata_only and bool(contexts) and all(row["ok"] for row in [*contexts, *displays])}
 
 
 if __name__ == "__main__":

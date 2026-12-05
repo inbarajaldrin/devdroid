@@ -53,15 +53,20 @@ class ProcessBoundary:
         self.scope, self.upload = 'dialog', None
         self.fields = []
         self.after_proof = None
+        self.account, self.site = 'synthetic', 'personal-linkedin'
 
     def __call__(self, argv):
         self.calls.append(argv)
+        from testing.signin_display import response
+        display = response(argv, self.account, self.site, self.context_id)
+        if display is not None:return display
         if argv[0] == 'node':
             if argv[1].endswith('browser-runtime.mjs'):
                 if self.after_runtime: self.after_runtime()
                 data = dict(binary='/fixture/opencli', version='2.0.3')
             else:
                 assert argv[2] == 'context'
+                self.account, self.site = argv[3], argv[5]
                 url = urlsplit(argv[argv.index('--url') + 1]); action = argv[argv.index('--action') + 1]
                 data = dict(account=argv[3], site=argv[5], status='browser-context', contextId=self.context_id,
                     action=action, origin=url.scheme+'://'+url.netloc,

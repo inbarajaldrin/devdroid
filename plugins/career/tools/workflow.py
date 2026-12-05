@@ -1157,9 +1157,20 @@ class Workflow:
         known = [url] + [step["url"] for step in journal.get("steps", [])]
         if not self.posting_destination(url, page.get("url", "")):
             raise Refused("WRONG_APPLICATION", "The saved tab left the application and its observed steps.")
-        result = self._journey(rec, page, url, account, input_digest)
+        try:
+            observe_display = getattr(self.browser, 'display_diagnostic', None)
+            if callable(observe_display):
+                observe_display()
+            result = self._journey(rec, page, url, account, input_digest)
+        finally:
+            display = getattr(self.browser, 'last_display', None)
+            if isinstance(display, dict):
+                write_json(self.adir(pid) / 'browser-display.json', display)
         if approved is not None and (digest(self.fill(pid)), digest(self.review(pid))) != tuple(approved):
             raise Refused('FORM_CHANGED', 'The restored application differs from the approved preview; review it again.')
+        if isinstance(display, dict):
+            from browser_display import notice
+            return dict(result, browser_display=display, browser_notice=notice(display))
         return result
 
     def _fill_page(self, rec, page, url, prefix, *, schema=None):

@@ -380,11 +380,19 @@ def remind(workflow, config):
     since = previous.get('at')
     events = summary(workflow.root, since=since)
     result = dict(day=day, at=config['_instant'], today=today, mail=events, state='attempting')
+    if config.get('_browser_display') is not None:
+        result['browser_display'] = config['_browser_display']
     # Persist before publication: an uncertain send must never cause an automatic replay.
     write_json(path, result)
     text = f"Today: {len(today['items'])} roles; {len(events)} mail updates."
     if events:
         text += ' ' + '; '.join(f"{event['category']}: {event.get('subject', '')}" for event in events)
+    from browser_display import notice
+    display_notice = notice(config.get('_browser_display'))
+    if display_notice:
+        text += ' ' + display_notice
+    elif (config.get('_browser_display') or {}).get('status') == 'unverified':
+        text += ' Jobs browser display is unverified; inspect sign-in on its holder.'
     result['notification'] = workflow.receipt(text, kind='daily-summary')
     from orchestration import Orchestrator
     result['coordinator'] = Orchestrator(workflow.root, agents=workflow.agents).event(
@@ -406,6 +414,19 @@ def scan(workflow, config):
 def adapters():
     return dict(gather=gather, intake=intake_links, scan=scan, filter=filter_postings,
                 curate=curate, mail=read_mail, remind=remind)
+
+
+def browser_display(workflow):
+    """Daily diagnostics never launch a browser or confer application authority."""
+    observe = getattr(workflow.browser, 'account_display', None)
+    if not callable(observe):
+        return None
+    try:
+        return observe()
+    except Refused as error:
+        codes = {'CHROME_NO_DISPLAY', 'CHROME_DISPLAY_RECEIPT',
+                 'CHROME_DISPLAY_CONTEXT', 'CHROME_DISPLAY_ACCOUNT'}
+        return dict(status='unverified', code=error.code if error.code in codes else 'CHROME_DISPLAY_UNAVAILABLE')
 
 
 def run_daily(root=HOME, *, workflow=None, steps=None, instant=None):
@@ -441,8 +462,12 @@ def run_daily(root=HOME, *, workflow=None, steps=None, instant=None):
     path = root / 'data/daily-run.json'
     with locked(root / '.daily-run', blocking=False):
         state = read_json(path, {})
-        previous = {key: state[key] for key in ('attempted_at', 'completed_at', 'failed_at', 'steps', 'error') if key in state}
+        previous = {key: state[key] for key in ('attempted_at', 'completed_at', 'failed_at', 'steps', 'error', 'browser_display') if key in state}
         state = dict(state, attempted_at=at, steps=[], history=[*state.get('history', []), previous] if previous else [])
+        display = browser_display(workflow)
+        state.pop('browser_display', None)
+        if display is not None:
+            state['browser_display'] = config['_browser_display'] = display
         state.pop('error', None)
         write_json(path, state)
         for name in STAGES:

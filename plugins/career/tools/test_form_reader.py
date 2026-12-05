@@ -114,12 +114,17 @@ def reader(tmp_path_factory,browser_dependencies):
             if extension:
                 read.source='(async () => {const core=await '+read.source+'; return await ('+extension+')(true,{},core);})()'
             return command('eval',read.source)
+        last_context = dict(account='synthetic', site='example')
         def runner(argv):
             from runtime import Refused
+            from testing.signin_display import response
+            display = response(argv, last_context['account'], last_context['site'], 'fixture-context')
+            if display is not None:return display
             if argv[0]=='node' and argv[1].endswith('browser-runtime.mjs'):
                 return json.dumps({'ok':True,'data':{'binary':'/fixture/pinned/opencli','version':'2.0.3'}})
             if argv[0]=='node':
                 assert argv[2]=='context'
+                last_context.update(account=argv[3], site=argv[5])
                 from urllib.parse import urlsplit
                 parsed=urlsplit(argv[argv.index('--url')+1]);action=argv[argv.index('--action')+1]
                 return json.dumps({'ok':True,'data':{'account':argv[3],'site':argv[5],

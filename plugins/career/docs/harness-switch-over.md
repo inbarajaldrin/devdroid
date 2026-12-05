@@ -39,8 +39,9 @@ replace its neutral defaults, web base and phone shell.
 
 ## Release integration prerequisite
 
-- [ ] Before Aldrin's switch-over, rebase the Career integration onto the reviewed
-  `signin-keystore` work and reconcile its sign-in changes.
+- [ ] Before Aldrin's switch-over, reconcile the Career integration with reviewed
+  `dev` containing `signin-keystore`, including its sign-in changes and regenerated
+  runtime checksums.
 
 That branch
 owns controlled-browser display provisioning and Linux saved-sign-in protection.
@@ -49,6 +50,25 @@ native grant/request protections during reconciliation. Career's browser
 delegation and diagnostic handling must follow sign-in's receipts; Career does
 not provision a separate display or browser. Display validation belongs to
 sign-in's checklist.
+
+Career reads sign-in's public `list` and `display LOGIN --site SITE` entrances;
+neither diagnostic opens a browser. It matches the account, registered site,
+holder and active context before using display evidence. It never infers the
+holder's display from the client machine's `DISPLAY` variable. Sign-in supplies
+the real or owned virtual display and controls its launch and saved-sign-in
+protection choices.
+
+Scheduled runs retain the account diagnostic in `data/daily-run.json` and their
+daily summary. A stopped browser is reported with no active display evidence;
+the diagnostic does not start it. A headless fallback is reported with
+`CHROME_HEADLESS_FALLBACK` and the possibility of additional human checks. An
+matching active-context `CHROME_NO_DISPLAY` receipt refuses navigation or the next
+fill/upload before its native command. Filling also retains `browser-display.json` with the
+application and returns the diagnostic to its caller. These reports confer no
+site grant, sign-in claim or submission authority and are separate from the
+approved application content. Disposable probes retain their isolated headless
+setup. Reconciliation of overlapping sign-in files is performed by the devdroid
+merge owner before joint validation.
 
 ## Preview and confirm once
 
