@@ -203,13 +203,19 @@ if __name__=='__main__':
 '''
 
 
-def _bindings_match(tree):
+def _helper_bindings(tree):
     """The virtual path replacement requires the original static global bindings."""
-    controlled={'re','Path','HERE','HARNESS','CAREER','FLAVORS','SUBMIT_PERSON','SUBMIT_KINDS'}
+    globals_={'re','Path','HERE','HARNESS','CAREER','FLAVORS','SUBMIT_PERSON','SUBMIT_KINDS'}
+    controlled=globals_|set(_HASHES)
     class Bindings(ast.NodeVisitor):
         def __init__(self):self.counts={name:0 for name in controlled}
         def bind(self,name):
             if name in self.counts:self.counts[name]+=1
+        def unknown(self):
+            for name in controlled:self.bind(name)
+        def namespace(self,node):
+            return (isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and
+                    node.func.id in ('globals','locals','vars') and not node.args and not node.keywords)
         def visit_Name(self,node):
             if isinstance(node.ctx,(ast.Store,ast.Del)):self.bind(node.id)
         def visit_Import(self,node):
@@ -230,16 +236,27 @@ def _bindings_match(tree):
         def visit_Attribute(self,node):
             if isinstance(node.ctx,(ast.Store,ast.Del)) and isinstance(node.value,ast.Name):self.bind(node.value.id)
             self.generic_visit(node)
-        visit_Subscript=visit_Attribute
+        def visit_Subscript(self,node):
+            if isinstance(node.ctx,(ast.Store,ast.Del)) and self.namespace(node.value):
+                if isinstance(node.slice,ast.Constant) and isinstance(node.slice.value,str):self.bind(node.slice.value)
+                else:self.unknown()
+            else:self.visit_Attribute(node)
         def visit_Call(self,node):
-            if isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name) and node.func.attr in _MUTATING:
-                self.bind(node.func.value.id)
+            if isinstance(node.func,ast.Attribute) and node.func.attr in _MUTATING:
+                if isinstance(node.func.value,ast.Name):self.bind(node.func.value.id)
+                elif self.namespace(node.func.value):self.unknown()
+            elif isinstance(node.func,ast.Name):
+                if node.func.id in ('eval','exec','globals','locals','vars'):self.unknown()
+                if node.func.id in ('setattr','delattr') and node.args:
+                    if isinstance(node.args[0],ast.Name):self.bind(node.args[0].id)
+                    if len(node.args)>1 and isinstance(node.args[1],ast.Constant):self.bind(node.args[1].value)
             self.generic_visit(node)
     bindings=Bindings();bindings.visit(tree)
-    return (all(value==1 for value in bindings.counts.values()) and
+    globals_match=(all(bindings.counts[name]==1 for name in globals_) and
         any(isinstance(node,ast.Import) and any(name.name=='re' and name.asname is None for name in node.names) for node in tree.body) and
         any(isinstance(node,ast.ImportFrom) and node.module=='pathlib' and not node.level and
             any(name.name=='Path' and name.asname is None for name in node.names) for node in tree.body))
+    return {name for name in _HASHES if globals_match and bindings.counts[name]==1}
 
 
 def render_material_policy(source, site='application-routing'):
@@ -247,8 +264,9 @@ def render_material_policy(source, site='application-routing'):
     tree=source.module('apply')['tree']
     nodes={node.name:node for node in tree.body if isinstance(node,ast.FunctionDef)}
     values=source.module('apply')['values']
-    recognized={name for name,expected in _HASHES.items() if name in nodes and _fingerprint(nodes[name])==expected}
-    layout=_bindings_match(tree) and all(name in values and ast.dump(values[name])==ast.dump(ast.parse(text,mode='eval').body)
+    bound=_helper_bindings(tree)
+    recognized={name for name,expected in _HASHES.items() if name in bound and name in nodes and _fingerprint(nodes[name])==expected}
+    layout=all(name in values and ast.dump(values[name])==ast.dump(ast.parse(text,mode='eval').body)
                for name,text in [('HERE','Path(__file__).resolve().parent'),('HARNESS','HERE.parent'),
                                  ('CAREER','HARNESS.parent'),('FLAVORS',"CAREER / 'base' / 'cv' / 'flavors'")])
     try:
@@ -267,7 +285,7 @@ def render_material_policy(source, site='application-routing'):
         source_sha256=hashlib.sha256(ast.unparse(nodes['pick_resume' if kind=='resume' else 'portfolio_pdf']).encode()).hexdigest()) for kind in operations}
     program='from __future__ import annotations\n'+_RUNTIME+'\n'
     program+='SUBMIT_PERSON = '+repr(person)+'\nSUBMIT_KINDS = '+repr(kinds)+'\nOPERATIONS = '+repr(operations)+'\nSOURCES = '+repr(sources)+'\n'
-    program+='\n\n'.join(ast.unparse(node) for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in selected)+'\n'+_DISPATCH
+    program+='\n\n'.join(ast.unparse(nodes[name]) for name in sorted(selected))+'\n'+_DISPATCH
     metadata=dict(site=site,name='material-policy',browser=False,access='read',description=_DESCRIPTION)
     js="import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\n"
     js+='cli({...'+json.dumps(metadata)+",args:[{name:'helper',default:'select-material'},{name:'input',default:'{}'},{name:'context',default:'{}'}],func:async(args)=>{\n"

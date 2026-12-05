@@ -235,3 +235,51 @@ def test_absent_original_operation_does_not_invent_a_lost_feature(source):
     rendered=render_material_policy(Source(source.root))
     assert rendered['material_resolver']['operations']==['resume']
     assert not rendered['pending'] and not rendered['replacements']
+
+
+@pytest.mark.parametrize('symbol,affected',[
+    ('resolve_path',{'resume','portfolio'}),('submission_name',{'resume','portfolio'}),
+    ('pick_resume',{'resume'}),('portfolio_pdf',{'portfolio'}),
+])
+@pytest.mark.parametrize('binding', ['assignment','import','delete','duplicate-before','duplicate-after','default-walrus','class','async'])
+def test_helper_symbol_has_one_recognized_binding_before_any_node_is_emitted(source,symbol,affected,binding):
+    path=source.root/'apply.py';text=path.read_text()
+    statements={
+        'assignment':symbol+' = None',
+        'import':'from unexecuted_other_module import helper as '+symbol,
+        'delete':'del '+symbol,
+        'duplicate-before':'def '+symbol+'(value=open("/fixture/UNOBSERVED_FILE_MUST_NOT_OPEN")):\n    return None',
+        'duplicate-after':'def '+symbol+'(*args,**kwargs):\n    return None',
+        'default-walrus':'def unrelated(value=('+symbol+' := None)):\n    pass',
+        'class':'class '+symbol+':\n    pass',
+        'async':'async def '+symbol+'(*args):\n    return None',
+    }
+    path.write_text(statements[binding]+'\n'+text if binding=='duplicate-before' else text+'\n'+statements[binding]+'\n')
+    rendered=render_material_policy(Source(source.root))
+    operations=set(rendered.get('material_resolver',{}).get('operations',[]))
+    assert operations=={'resume','portfolio'}-affected
+    program=rendered.get('files',{}).get('material-policy.py','')
+    assert 'UNOBSERVED_FILE_MUST_NOT_OPEN' not in program
+    generated=ast.parse(program)
+    assert not any(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==symbol for node in generated.body)
+
+
+def test_every_selected_helper_is_emitted_exactly_once_from_its_verified_node(source):
+    rendered=render_material_policy(source)
+    nodes=[node for node in ast.parse(rendered['files']['material-policy.py']).body if isinstance(node,ast.FunctionDef)]
+    names={proof['symbol'] for proof in rendered['proof']}
+    assert all(sum(node.name==name for node in nodes)==1 for name in names)
+
+
+@pytest.mark.parametrize('binding,affected',[
+    ("globals()['pick_resume'] = None",{'resume'}),
+    ("locals()['portfolio_pdf'] = None",{'portfolio'}),
+    ("globals().update({'resolve_path': None})",{'resume','portfolio'}),
+    ("del globals()['submission_name']",{'resume','portfolio'}),
+    ("setattr(pick_resume,'__code__',(lambda *args:None).__code__)",{'resume'}),
+    ("exec('pick_resume = None')",{'resume','portfolio'}),
+])
+def test_module_namespace_or_function_mutation_cannot_supply_unverified_helper_code(source,binding,affected):
+    path=source.root/'apply.py';path.write_text(path.read_text()+'\n'+binding+'\n')
+    rendered=render_material_policy(Source(source.root))
+    assert not set(rendered.get('material_resolver',{}).get('operations',[]))&affected

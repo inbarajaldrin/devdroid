@@ -7,6 +7,9 @@ and a JSON dispatcher. They never import the fixture or access a host path.
 The source's `re`, `Path`, naming constants and root assignments must retain
 their recognized static bindings. Shadowing or mutating them withholds the data
 policy. An absent original operation is not an invented migration failure.
+Each selected helper also needs one unmodified binding. Reassignments, imports,
+deletion, duplicates and namespace mutation withhold the affected closure;
+emission selects exactly one verified node, including its defaults.
 
 `material-policy --helper select-material --input JSON --context JSON` accepts a
 legacy record and a complete admitted filesystem snapshot. Roots are virtual
