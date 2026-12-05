@@ -10,9 +10,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from runtime import CODE, HOME, PERSON_BY, Refused, locked, now, read_json, slug, write_json
+from runtime import CODE, HOME, Refused, locked, now, read_json, slug, write_json
 
-STAGES = ('gather', 'intake', 'scan', 'mail', 'prepare', 'submit')
+STAGES = ('gather', 'intake', 'scan', 'filter', 'curate', 'mail', 'remind')
 
 
 def configuration(root):
@@ -23,19 +23,16 @@ def configuration(root):
     for key in ('enabled', *STAGES):
         if key in config and not isinstance(config[key], bool):
             raise Refused('BAD_DAILY_SETTING', f'daily_run.{key} must be true or false.')
+    from schedule import cadence
+    cadence(config)
+    if config.get('curate') and ('target' not in config or
+            config['target'] is not None and (type(config['target']) is not int or config['target'] < 0)):
+        raise Refused('DAILY_TARGET', 'Choose a daily target explicitly, or null for no target.')
     return config
 
 
 def records(workflow):
     return [workflow.record(path.stem) for path in sorted((workflow.root / 'data/postings').glob('*.json'))]
-
-
-def personally_approved(workflow, rec):
-    from workflow import digest
-    ruling = rec.get('ruling') or {}
-    fill = workflow.fill(rec['id'])
-    return bool(fill and ruling.get('submit_approved_at') and ruling.get('submit_approved_by') in PERSON_BY and
-                ruling.get('submit_digest') == digest(fill) == workflow.review(rec['id']).get('fill_digest'))
 
 
 def forwarded_queue(root):
@@ -71,12 +68,33 @@ def enqueue(root, url, channel='forwarded'):
 
 
 def gather(workflow, config):
-    """Gather explicit queued links and channel accounting, without inventing goals."""
+    """Find links through the configured role and retain independent intake accounting."""
     from intake import status
+    role = run_role(workflow, config, 'gather', records(workflow),
+                    {'links': [{'url': 'public HTTPS posting URL', 'channel': 'enabled intake channel'}]})
+    for result in role['results']:
+        links = result.get('links')
+        if not isinstance(links, list) or any(not isinstance(link, dict) for link in links):
+            raise Refused('RUN_AGENT_PROTOCOL', 'Gather must return links with URLs and intake channels.')
+        for link in links:
+            enqueue(workflow.root, link.get('url'), link.get('channel', 'search'))
     with locked(workflow.root / '.forwarded-links', blocking=False):
         rows = forwarded_queue(workflow.root)
         return dict(pending=[dict(id=row['id'], url=row['url'], channel=row['channel'])
-                             for row in rows if row['state'] != 'completed'], intake=status(workflow))
+                             for row in rows if row['state'] != 'completed'], intake=status(workflow), role=role)
+
+
+def run_role(workflow, config, stage, candidates, output_contract):
+    """Use the same configured role entrance as every other agent-driven operation."""
+    from orchestration import Orchestrator
+    result = Orchestrator(workflow.root, settings=read_json(workflow.root / 'settings.json', {})).run_role(
+        'run-agent', dict(stage=stage, target=config.get('target'), candidates=candidates,
+                          output_contract=output_contract))
+    if (not isinstance(result, dict) or result.get('state') not in ('completed', 'disabled')
+            or not isinstance(result.get('results'), list)
+            or any(not isinstance(row, dict) or row.get('ok') is False or row.get('error') for row in result['results'])):
+        raise Refused('RUN_AGENT_PROTOCOL', 'The run agent returned no completed or disabled stage receipt.')
+    return result
 
 
 def intake_links(workflow, config):
@@ -107,108 +125,126 @@ def intake_links(workflow, config):
 
 def read_mail(workflow, config):
     from mail import poll
+    from schedule import mail_due
     settings = read_json(workflow.root / 'settings.json', {}).get('mail', {})
     if not isinstance(settings, dict) or settings.get('enabled') is not True:
         raise Refused('MAIL_CONFIG', 'Enable the explicit read-only mail route before scheduling mail.')
-    result = poll(workflow.root)
+    from mail import status
+    instant = datetime.fromisoformat(config['_instant'])
+    state = status(workflow.root)
+    if not mail_due(settings, state, instant):
+        return dict(state='not_due', events=[])
+    result = poll(workflow.root, instant=instant)
     if result.get('state') != 'complete':
         raise Refused('MAIL_INCOMPLETE', 'Mail has remaining pages; its saved cursor will resume on the next run.')
     return result
 
 
-def prepare(workflow, config):
-    """Prepare forms sequentially, parking only complete unapproved contexts."""
-    workflow.settings = read_json(workflow.root / 'settings.json', {})
-    active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
-    candidates = [rec for rec in records(workflow) if rec.get('kind', 'job') == 'job' and
-                  (rec['id'] == active or rec.get('status') in ('approved', 'ready') and
-                   (rec.get('ruling') or {}).get('decision') == 'approved')]
-    candidates.sort(key=lambda rec: rec['id'] != active)
-    filled = None
-    prepared = []
-    fill_error = None
-    for index, candidate in enumerate(candidates):
-        target = workflow.record(candidate['id'])
-        active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
-        if active and active != target['id']:
-            break
-        if (target.get('submission') or {}).get('attempted_at'):
-            break
-        try:
-            if not personally_approved(workflow, target) and (target.get('status') != 'ready' or not workflow.fill(target['id'])):
-                workflow.dispatch('fill', target['id'])
-                filled = target['id']
-                prepared.append(filled)
-            remaining = any(rec.get('status') != 'ready' or not workflow.fill(rec['id']) for rec in candidates[index + 1:])
-            if (remaining and read_json(workflow.root / 'data/active.json', {}).get('posting_id') == target['id'] and
-                    not personally_approved(workflow, workflow.record(target['id']))):
-                workflow.dispatch('park', target['id'])
-        except Refused as error:
-            fill_error = error
-            break
-    from daily import preview
-    shown = preview(workflow, ids=[rec['id'] for rec in candidates])
-    result = dict(shown, filled=filled, prepared=prepared, active=read_json(workflow.root / 'data/active.json', {}).get('posting_id'))
-    if fill_error:
-        result['error'] = dict(code=fill_error.code, error=str(fill_error))
-    write_json(workflow.root / 'data/daily-list.json', result)
-    if fill_error:
-        raise fill_error
+def eligible_postings(workflow):
+    """Return currently open candidates and the reasons other records are excluded."""
+    from index import norm_url
+    rows = records(workflow)
+    attempted = set()
+    for rec in rows:
+        if (rec.get('submission') or {}).get('attempted_at') or rec.get('applied_at') or rec.get('status') in ('applied', 'interview', 'rejected', 'offer'):
+            attempted.update(workflow.application_keys(rec))
+    selected, excluded, seen = [], [], set()
+    for rec in rows:
+        keys = workflow.application_keys(rec)
+        reason = None
+        if rec.get('kind', 'job') != 'job':
+            reason = 'not a job'
+        elif rec.get('status') in ('closed', 'variant', 'skipped', 'applied', 'interview', 'rejected', 'offer') or rec.get('closed') is True:
+            reason = 'closed or outside the open pipeline'
+        elif (rec.get('submission') or {}).get('attempted_at') or rec.get('applied_at') or keys & attempted:
+            reason = 'application already attempted'
+        elif keys & seen:
+            reason = 'duplicate'
+        elif rec.get('relevance') is False:
+            reason = 'marked irrelevant'
+        if reason:
+            excluded.append(dict(id=rec['id'], reason=reason))
+        else:
+            seen.update(keys or {norm_url(rec.get('url', ''))})
+            selected.append(rec['id'])
+    return selected, excluded
+
+
+def filter_postings(workflow, config):
+    """Remove closed, attempted and duplicate jobs; preserve user relevance judgments."""
+    selected, excluded = eligible_postings(workflow)
+    role = run_role(workflow, config, 'filter', [workflow.record(pid) for pid in selected], {'ids': ['relevant candidate ids']})
+    if role['state'] != 'disabled':
+        relevant = []
+        for result in role['results']:
+            ids = result.get('ids')
+            if not isinstance(ids, list) or any(not isinstance(pid, str) or pid not in selected for pid in ids):
+                raise Refused('RUN_AGENT_PROTOCOL', 'Filter must return ids from the supplied open candidates.')
+            relevant.extend(ids)
+        excluded.extend(dict(id=pid, reason='run agent relevance judgment') for pid in selected if pid not in relevant)
+        selected = list(dict.fromkeys(relevant))
+    result = dict(ids=selected, excluded=excluded, at=config['_instant'], role=role)
+    write_json(workflow.root / 'data/daily-candidates.json', result)
     return result
 
 
-def submit(workflow, config):
-    """Only existing personal approval can enter the core submit guard."""
-    from workflow import digest
-    workflow.settings = read_json(workflow.root / 'settings.json', {})
-    active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
-    submitted, waiting = [], []
-    candidates = records(workflow)
-    candidates.sort(key=lambda rec: rec['id'] != active)
-    approved = {rec['id']: (digest(workflow.fill(rec['id'])), digest(workflow.review(rec['id'])))
-                for rec in candidates if rec.get('status') == 'ready' and personally_approved(workflow, rec)}
-    for candidate in candidates:
-        rec = workflow.record(candidate['id'])
-        pid = rec['id']
-        if rec.get('status') != 'ready' or (rec.get('submission') or {}).get('attempted_at'):
-            continue
-        if pid not in approved or not personally_approved(workflow, rec):
-            waiting.append(dict(id=pid, reasons=['personal approval of the current fill is required']))
-            continue
-        if (digest(workflow.fill(pid)), digest(workflow.review(pid))) != approved[pid]:
-            waiting.append(dict(id=pid, reasons=['the approved context changed during this run; review it again']))
-            continue
-        active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
-        if active and active != pid:
-            waiting.append(dict(id=pid, reasons=['another application owns the active form']))
-            continue
-        from daily import preview
-        shown = preview(workflow, ids=[pid])['items'][0]
-        reasons = [*shown['holds'], *shown['gate']]
-        if reasons:
-            waiting.append(dict(id=pid, reasons=reasons))
-            continue
-        if active != pid:
-            try:
-                workflow.dispatch('resume-approved', pid, fill_digest=approved[pid][0], review_digest=approved[pid][1])
-            except Refused as error:
-                if error.code not in ('STALE_APPROVAL', 'FORM_CHANGED', 'READBACK_MISMATCH', 'GATE', 'MATERIAL_CHANGED',
-                                      'IDENTITY_OR_PAGE', 'FORM_BUSY', 'MISSING_FACT', 'SENSITIVE_FIELD', 'HUMAN_ACCOUNT',
-                                      'HUMAN_SIGN_IN', 'STEP_CONTROL', 'FIELD_CONTRACT'):
-                    raise
-                waiting.append(dict(id=pid, reasons=[error.code + ': ' + str(error)]))
-                continue
-            # Restoration may discover a new warning or coordinator message.
-            shown = preview(workflow, ids=[pid])['items'][0]
-            if shown['holds'] or shown['gate']:
-                waiting.append(dict(id=pid, reasons=[*shown['holds'], *shown['gate']]))
-                continue
-        # The core entrance rechecks identity, live read-back, approval and intent
-        # before its only guarded click. Confirmation frees the next slot.
-        workflow.dispatch('submit', pid)
-        submitted.append(pid)
-        active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
-    return dict(submitted=submitted, waiting=waiting)
+def curate(workflow, config):
+    """The curator returns ranked summaries; only open candidates can reach Today."""
+    candidates = read_json(workflow.root / 'data/daily-candidates.json', {})
+    if candidates.get('at') != config['_instant']:
+        raise Refused('DAILY_FILTER_REQUIRED', 'Run the filter stage before curating Today.')
+    ids = candidates.get('ids', [])
+    role = run_role(workflow, config, 'curate', [workflow.record(pid) for pid in ids],
+                    {'items': [{'id': 'candidate id', 'summary': 'role summary', 'company_info': 'company context'}]})
+    if role['state'] == 'disabled':
+        return dict(state='disabled', items=[], role=role)
+    items, seen = [], set()
+    for result in role['results']:
+        rows = result.get('items')
+        if (not isinstance(rows, list) or any(not isinstance(item, dict) or item.get('id') not in ids
+                or not isinstance(item.get('summary'), str) or not isinstance(item.get('company_info'), (str, dict)) for item in rows)
+                or len({item['id'] for item in rows}) != len(rows)):
+            raise Refused('CURATOR_PROTOCOL', 'Curation must return unique candidate ids with summaries and company info.')
+        for item in rows:
+            if item['id'] not in seen:
+                items.append(item)
+                seen.add(item['id'])
+    # Workers may have applied or the source may have closed during the role call.
+    eligible, _ = eligible_postings(workflow)
+    changed = [dict(id=item['id'], reason='candidate changed during curation') for item in items if item['id'] not in eligible]
+    items = [item for item in items if item['id'] in eligible]
+    if config['target'] is not None:
+        items = items[:config['target']]
+    result = dict(at=config['_instant'], target=config['target'], role=role, excluded=changed,
+                  items=[dict(item, rank=rank) for rank, item in enumerate(items, 1)])
+    write_json(workflow.root / 'data/today.json', result)
+    return result
+
+
+def remind(workflow, config):
+    """Save one summary per local day; publish only through the chosen notification route."""
+    from mail import summary
+    from schedule import cadence
+    from zoneinfo import ZoneInfo
+    instant = datetime.fromisoformat(config['_instant'])
+    day = instant.astimezone(ZoneInfo(cadence(config)['timezone'])).date().isoformat()
+    path = workflow.root / 'data/daily-summary.json'
+    previous = read_json(path, {})
+    if previous.get('day') == day:
+        return dict(state='already_recorded', day=day)
+    today = read_json(workflow.root / 'data/today.json', dict(items=[]))
+    since = previous.get('at')
+    events = summary(workflow.root, since=since)
+    result = dict(day=day, at=config['_instant'], today=today, mail=events, state='attempting')
+    # Persist before publication: an uncertain send must never cause an automatic replay.
+    write_json(path, result)
+    text = f"Today: {len(today['items'])} roles; {len(events)} mail updates."
+    if events:
+        text += ' ' + '; '.join(f"{event['category']}: {event.get('subject', '')}" for event in events)
+    result['notification'] = workflow.receipt(text, kind='daily-summary')
+    result['state'] = 'recorded'
+    write_json(path, result)
+    return result
 
 
 def scan(workflow, config):
@@ -221,13 +257,15 @@ def scan(workflow, config):
 
 
 def adapters():
-    return dict(gather=gather, intake=intake_links, scan=scan, mail=read_mail, prepare=prepare, submit=submit)
+    return dict(gather=gather, intake=intake_links, scan=scan, filter=filter_postings,
+                curate=curate, mail=read_mail, remind=remind)
 
 
 def run_daily(root=HOME, *, workflow=None, steps=None, instant=None):
     """Fixed order; callbacks accept (workflow, config), and return JSON data or refuse.
 
-    Injection replaces an adapter, never stage ordering, consent or core guards.
+    Callbacks may find, filter, curate, read mail and remind; none authorizes applying.
+    Legacy prepare/submit settings have no corresponding stage or adapter.
     Each attempted stage and its error remain durable. Failed/uncertain runs never
     move completed_at; the next invocation starts again with current workspace state.
     """
@@ -248,7 +286,11 @@ def run_daily(root=HOME, *, workflow=None, steps=None, instant=None):
         if set(steps) - set(STAGES) or any(not callable(step) for step in steps.values()):
             raise Refused('BAD_DAILY_STEP', 'Inject callable adapters for fixed daily stages only.')
         runner.update(steps)
-    at = (instant or datetime.now(timezone.utc)).isoformat()
+    instant = instant or datetime.now(timezone.utc)
+    if instant.tzinfo is None:
+        raise Refused('SCHEDULE_TIME', 'Use a timezone-aware daily instant.')
+    at = instant.isoformat()
+    config = dict(config, _instant=at)
     path = root / 'data/daily-run.json'
     with locked(root / '.daily-run', blocking=False):
         state = read_json(path, {})
@@ -257,7 +299,7 @@ def run_daily(root=HOME, *, workflow=None, steps=None, instant=None):
         state.pop('error', None)
         write_json(path, state)
         for name in STAGES:
-            enabled = config.get(name, name in ('prepare', 'submit'))
+            enabled = config.get(name, False)
             row = dict(name=name, state='running' if enabled else 'disabled')
             state['steps'].append(row)
             write_json(path, state)

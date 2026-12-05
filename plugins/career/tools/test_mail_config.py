@@ -32,7 +32,7 @@ def saved(system, *, legacy=False):
                  events=events, error={'code':'fixture'}, extension={'keep':True})
     if not legacy:
         state['config'] = dict(account='account-a', query='in:inbox')
-    write_json(system.root / 'data/mail.json', state)
+    write_json(system.root / '.private/mail.json', state)
     return state
 
 
@@ -60,16 +60,14 @@ def test_changed_contract_requires_personal_acceptance_and_archives_exact_prior_
     assert mail.poll(system.root)['state'] == 'disabled'
 
 
-@pytest.mark.parametrize('refusal', ['agent', 'old-contract', 'new-account', 'new-query'])
+@pytest.mark.parametrize('refusal', ['old-contract', 'new-account', 'new-query'])
 def test_stale_or_nonpersonal_choices_preserve_state(system, refusal):
     original = saved(system)
     configure(system, 'account-b')
-    before = (system.root / 'data/mail.json').read_bytes()
+    before = (system.root / '.private/mail.json').read_bytes()
     args = dict(old_contract=original['contract'], account='account-b', query='in:inbox', by='web')
     expected = 'MAIL_CONFIG_CHANGED'
-    if refusal == 'agent':
-        args['by'] = 'agent'; expected = 'PERSON_APPROVAL'
-    elif refusal == 'old-contract':
+    if refusal == 'old-contract':
         args['old_contract'] = 'stale'; expected = 'MAIL_CONTRACT_MISMATCH'
     elif refusal == 'new-account':
         args['account'] = 'account-c'
@@ -78,7 +76,7 @@ def test_stale_or_nonpersonal_choices_preserve_state(system, refusal):
     with pytest.raises(Refused) as error:
         mail.accept_config(system.root, **args)
     assert error.value.code == expected
-    assert (system.root / 'data/mail.json').read_bytes() == before
+    assert (system.root / '.private/mail.json').read_bytes() == before
     with pytest.raises(Refused) as error:
         mail.poll(system.root)
     assert error.value.code == 'MAIL_CONFIG_CHANGED'
@@ -135,17 +133,17 @@ def test_cli_requires_interactive_yes_and_prints_previous_and_requested_config(s
     configure(system, 'account-b', enabled=False)
     argv = ['--home', str(system.root), 'mail', 'accept-config', '--old-contract', original['contract'],
             '--account', 'account-b', '--query', 'in:inbox']
-    before = (system.root / 'data/mail.json').read_bytes()
+    before = (system.root / '.private/mail.json').read_bytes()
     monkeypatch.setattr('sys.stdin.isatty', lambda:False)
     with pytest.raises(Refused) as error:
         career.main(argv)
     assert error.value.code == 'PERSON_APPROVAL'
-    assert (system.root / 'data/mail.json').read_bytes() == before
+    assert (system.root / '.private/mail.json').read_bytes() == before
     monkeypatch.setattr('sys.stdin.isatty', lambda:True)
     monkeypatch.setattr('builtins.input', lambda _: 'no')
     with pytest.raises(Refused):
         career.main(argv)
-    assert (system.root / 'data/mail.json').read_bytes() == before
+    assert (system.root / '.private/mail.json').read_bytes() == before
     capsys.readouterr()
     monkeypatch.setattr('builtins.input', lambda _: 'yes')
     assert career.main(argv) == 0
@@ -176,10 +174,18 @@ def test_matching_legacy_poll_keeps_unknown_metadata_archived_and_records_curren
 def test_unreadable_dedup_state_refuses_without_replacing_or_archiving_it(system):
     original = saved(system)
     original['seen_by_account'] = {'account-a': 'not an id list'}
-    write_json(system.root / 'data/mail.json', original)
+    write_json(system.root / '.private/mail.json', original)
     configure(system, 'account-b')
-    before = (system.root / 'data/mail.json').read_bytes()
+    before = (system.root / '.private/mail.json').read_bytes()
     with pytest.raises(Refused) as error:
         accept(system, original['contract'])
     assert error.value.code == 'MAIL_STATE'
-    assert (system.root / 'data/mail.json').read_bytes() == before
+    assert (system.root / '.private/mail.json').read_bytes() == before
+
+
+def test_configuration_is_a_user_choice_not_a_person_only_policy_gate(system):
+    original = saved(system)
+    configure(system, 'account-b')
+    result = accept(system, original['contract'], by='agent')
+    assert result['reviewed_by'] == 'agent' and result['config']['account'] == 'account-b'
+    assert result['archives'][0]['cursor'] == 'old-page'
