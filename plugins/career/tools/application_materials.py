@@ -21,6 +21,8 @@ explicitly pinned renderer treats it as data. TeX, code and unknown formats hold
 until a suitable declared toolchain is supported; generated commands never run.
 The receipt proves file bytes and preparation steps, not factual correctness,
 document quality, upload success, personal approval or submission authority.
+Attempt directories retain logs. Final files live at immutable role/policy/byte
+addresses under materials/prepared; repeated preparation preserves upload paths.
 """
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ from pathlib import Path
 import re
 import string
 import subprocess
+import tempfile
 import uuid
 
 from answer_fields import draft_supported
@@ -214,15 +217,50 @@ def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
 
 
 def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
+    posting = rec.get('posting') or {}
+    proof_site = workflow.proof_site(rec) if callable(getattr(workflow, 'proof_site', None)) else rec.get('proof_site', rec.get('login', rec.get('site')))
     fingerprint = dict(role=role, strategy=strategy if role=='resume' else None,
         choice={k:v for k,v in choice.items() if k!='evidence'}, policy=policy,
-        target={k:rec.get(k) for k in ('id','company','title','posting')})
+        target={**{k:rec.get(k) for k in ('id','company','title','posting','site','job_key','application_id')},
+                'url':posting.get('apply_url') or rec.get('url'), 'proof_site':proof_site})
     if choice.get('mode') == 'generate':
         source = _source(Path(workflow.root).resolve(), choice.get('source'))
         facts = {k:v for k,v in workflow.material(rec).items() if k != 'posting'}
         fingerprint['generation'] = dict(source_sha256=_sha(_bytes(source)), facts=facts,
             recipe=config.get('recipes', {}).get(choice.get('recipe')), drafter=RoleCatalog(workflow.root).get('drafter'))
     return _digest(fingerprint)
+
+
+def _publish(parent, attempt, role, policy_digest, name, data):
+    """Publish without replacing a prior object, including a concurrent publisher."""
+    base = parent / 'prepared'
+    if any(part.is_symlink() for part in (parent, *parent.parents)):
+        raise Refused('MATERIAL_COLLISION', 'Prepared material directories cannot traverse symbolic links.')
+    target = base / role / policy_digest / _sha(data) / name
+    for directory in (base, base/role, base/role/policy_digest, target.parent):
+        if directory.is_symlink() or directory.exists() and not directory.is_dir():
+            raise Refused('MATERIAL_COLLISION', 'An immutable material destination is not a regular directory.')
+        directory.mkdir(exist_ok=True, mode=0o700)
+    def verify():
+        if target.is_symlink() or not target.is_file() or target.stat().st_size != len(data) or target.read_bytes() != data:
+            raise Refused('MATERIAL_COLLISION', 'Existing prepared bytes differ; retain and reconcile the collision.')
+    if target.exists() or target.is_symlink():
+        verify()
+        return target
+    fd, temporary = tempfile.mkstemp(dir=attempt, prefix='.publish-')
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            pass  # A concurrent publisher must have written exactly these bytes.
+        verify()
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return target
 
 
 def prepare(workflow, rec, *, choices=None, run=None):
@@ -248,7 +286,8 @@ def prepare(workflow, rec, *, choices=None, run=None):
         raise Refused('MATERIAL_PATH', 'Material staging cannot follow links outside the application.')
     directory = parent / uuid.uuid4().hex
     directory.mkdir(parents=True, mode=0o700)
-    receipt = dict(version=1, posting_id=pid, state='held', directory=str(directory), files={}, holds=[], choices=config)
+    receipt = dict(version=1, posting_id=pid, state='held', directory=str(directory),
+                   prepared_directory=str(parent/'prepared'), files={}, holds=[], choices=config)
     try:
         strategy = _strategy(root, settings)
     except Refused as error:
@@ -299,11 +338,7 @@ def prepare(workflow, rec, *, choices=None, run=None):
             if selection.get('path') and expected and path == _source(root, selection['path']) and _sha(data) != expected:
                 raise Refused('MATERIAL_SOURCE_CHANGED', 'The saved resume selection no longer matches its chosen bytes.')
             _pdf(data)
-            staged = work / path.name
-            if staged != path:
-                if staged.exists():
-                    raise Refused('MATERIAL_COLLISION', 'A preparation artifact already occupies the selected filename.')
-                staged.write_bytes(data)
+            staged = _publish(parent, work, role, policy_digest, path.name, data)
             receipt['files'][role] = dict(path=str(staged), name=staged.name, sha256=_sha(data), policy_digest=policy_digest,
                 mode=mode, source_path=str(path), source_sha256=_sha(data), policy=copy.deepcopy(policy))
             receipt['files'][role].update(details)
@@ -333,6 +368,8 @@ def choose(receipt, field_role):
     if not isinstance(entry, dict):
         raise Refused('MATERIAL_SOURCE_REQUIRED', 'No file was selected for '+field_role+'.')
     path = Path(entry['path'])
-    if path.is_symlink() or not path.resolve().is_relative_to(Path(receipt['directory']).resolve()) or _sha(_bytes(path)) != entry.get('sha256'):
+    base = Path(receipt.get('prepared_directory', receipt['directory']))
+    if (any(part.is_symlink() for part in (path, *path.parents)) or
+            not path.resolve().is_relative_to(base.resolve()) or _sha(_bytes(path)) != entry.get('sha256')):
         raise Refused('MATERIAL_CHANGED', 'Prepared material bytes changed; prepare and review them again.')
     return copy.deepcopy(entry)

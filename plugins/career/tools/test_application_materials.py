@@ -146,6 +146,7 @@ def test_configured_drafter_and_declared_renderer_generate_real_pdf_with_evidenc
     rec['materials']['evidence'] = {'resume':{'sha256':entry['sha256'],'policy_digest':entry['policy_digest']}}
     reused = prepare(workflow,rec,choices=choices)
     assert reused['state'] == 'ready' and choose(reused,'resume')['mode'] == 'ready' and len(calls)==1
+    assert choose(reused,'resume')['path'] == entry['path']
     (workflow.root/'resume/source.txt').write_text(TEXT+' Additional confirmed work.')
     rebuilt = prepare(workflow,rec,choices=choices)
     assert rebuilt['state']=='ready' and choose(rebuilt,'resume')['mode']=='generated' and len(calls)==2
@@ -252,3 +253,102 @@ def test_policy_change_during_build_cannot_publish_a_ready_receipt(case,tmp_path
     receipt=prepare(workflow,rec,choices=choices,run=run)
     assert receipt['state']=='held' and any(h['code']=='MATERIAL_POLICY_CHANGED' for h in receipt['holds'])
     with pytest.raises(Refused):choose(receipt,'resume')
+
+
+def test_repeated_ready_materials_reuse_immutable_paths_and_copied_receipts(case):
+    workflow,rec,paths=case
+    first=prepare(workflow,rec)
+    second=prepare(workflow,rec)
+    assert first['directory'] != second['directory']
+    for role in paths:
+        assert choose(first,role)['path']==choose(second,role)['path']
+    copied=json.loads(json.dumps(first))
+    copied['directory']='/unrelated/planning/receipt-copy'
+    assert choose(copied,'resume')['path']==choose(first,'resume')['path']
+    assert (Path(first['directory'])/'receipt.json').is_file()
+    assert (Path(second['directory'])/'receipt.json').is_file()
+
+
+@pytest.mark.parametrize('collision', ['bytes','symlink','directory'])
+def test_immutable_path_collisions_hold_without_overwriting(case,collision):
+    workflow,rec,paths=case
+    first=prepare(workflow,rec)
+    entry=choose(first,'resume')
+    target=Path(entry['path'])
+    if collision=='bytes':target.write_bytes(b'collision retained')
+    else:
+        target.unlink()
+        if collision=='symlink':target.symlink_to(paths['resume'])
+        else:target.mkdir()
+    original=paths['resume'].read_bytes()
+    second=prepare(workflow,rec)
+    assert second['state']=='held' and any(h['code']=='MATERIAL_COLLISION' for h in second['holds'])
+    assert paths['resume'].read_bytes()==original
+    if collision=='bytes':assert target.read_bytes()==b'collision retained'
+    elif collision=='symlink':assert target.is_symlink()
+    else:assert target.is_dir()
+
+
+@pytest.mark.parametrize('identity', ['url','apply_url','site','proof_site','job_key'])
+def test_changed_application_identity_requires_new_generated_evidence(case,tmp_path,monkeypatch,identity):
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    rec.update(url='https://jobs.example.invalid/original',site='original-site',proof_site='original-login',job_key='original-key')
+    monkeypatch.setattr(integrations,'run',dependency_run)
+    first=prepare(workflow,rec,choices=choices)
+    entry=choose(first,'resume')
+    rec['materials']['resume_pdf']=entry['path']
+    rec['materials']['evidence']={'resume':{'sha256':entry['sha256'],'policy_digest':entry['policy_digest']}}
+    if identity=='apply_url':rec['posting']={'apply_url':'https://jobs.example.invalid/new-application'}
+    else:rec[identity]='https://jobs.example.invalid/new-target' if identity=='url' else 'changed-identity'
+    second=prepare(workflow,rec,choices=choices)
+    assert second['state']=='ready',second['holds']
+    current=choose(second,'resume')
+    assert current['mode']=='generated' and current['policy_digest']!=entry['policy_digest'] and current['path']!=entry['path']
+    assert Path(entry['path']).is_file()
+
+
+def test_prepare_persist_prepare_and_actual_core_fill_keep_chosen_path(tmp_path):
+    from test_workflow import make_system
+    flow=make_system(tmp_path)
+    settings=read_json(tmp_path/'settings.json');settings['resume_mode']='as-is'
+    write_json(tmp_path/'settings.json',settings)
+    flow.settings=settings
+    rec=flow.record('job-one')
+    rec['materials']={'resume_pdf':str(tmp_path/'resume.pdf')}
+    first=prepare(flow,rec)
+    selected=choose(first,'resume')
+    rec['materials'].update(resume_pdf=selected['path'],evidence={'resume':{'sha256':selected['sha256'],'policy_digest':selected['policy_digest']}})
+    flow.save(rec)
+    before=flow.material_digest(rec)
+    second=prepare(flow,flow.record('job-one'))
+    assert choose(second,'resume')['path']==selected['path']
+    assert flow.material_digest(flow.record('job-one'))==before
+    flow.dispatch('pick','job-one',decision='approved',by='web')
+    flow.dispatch('fill','job-one')
+    row=next(row for row in flow.fill('job-one')['rows'] if row['type']=='file')
+    assert row['value']==selected['path'] and row['upload_sha256']==selected['sha256']
+    approved=flow.approval_content(flow.fill('job-one'))
+    assert next(row for row in approved['rows'] if row['type']=='file')['value']==selected['path']
+    assert any(value==selected['path'] for name,value,kind in flow.browser.writes if kind=='file')
+    assert not flow.browser.clicks
+
+
+def test_concurrent_preparations_publish_one_identical_immutable_file(case,monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import application_materials
+    workflow,rec,paths=case
+    link=application_materials.os.link
+    barrier=threading.Barrier(2)
+    def race(source,target):
+        barrier.wait(timeout=5)
+        return link(source,target)
+    monkeypatch.setattr(application_materials.os,'link',race)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures=[pool.submit(prepare,workflow,rec) for _ in range(2)]
+        first,second=[future.result(timeout=10) for future in futures]
+    assert first['state']==second['state']=='ready'
+    for role in paths:
+        assert choose(first,role)['path']==choose(second,role)['path']
+        assert Path(choose(first,role)['path']).read_bytes()==paths[role].read_bytes()
