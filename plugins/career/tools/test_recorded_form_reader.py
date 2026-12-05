@@ -243,3 +243,44 @@ def test_adjacent_autocomplete_requires_one_question_and_explicit_selection(read
     reader(html.replace('Where are you currently based?', '<label>Different question</label>'))
     page = reader.command('eval', reader.source)
     assert any('Unread combobox' in reason for reason in page['unreadable'])
+
+
+def test_recorded_hidden_captcha_storage_never_reads_value_or_clears_challenge(reader):
+    page = reader((RECORDED / 'figure-captcha-storage.html').read_text())
+    assert page['fields'] == []
+    assert page['challenge']
+    assert not any('g-recaptcha-response' in reason for reason in page['unreadable'])
+    reader.command('eval', '''Object.defineProperty(document.querySelector('textarea'), 'value', {
+      get(){throw new Error('CAPTCHA response value must not be read');}
+    })''')
+    page = reader.command('eval', reader.source)
+    assert page['fields'] == [] and page['challenge']
+    # An inactive integration is still evidence of storage ownership, not a challenge.
+    reader.command('eval', 'document.querySelector("iframe").hidden=true')
+    page = reader.command('eval', reader.source)
+    assert not page['challenge'] and not page['unreadable'] and page['fields'] == []
+    reader.command('eval', 'document.querySelector("iframe").remove()')
+    assert reader.command('eval', reader.source)['unreadable']
+
+
+@pytest.mark.parametrize('change', [
+    'document.querySelector("iframe").remove()',
+    'document.querySelector("iframe").src="https://recaptcha.net.example.org/recaptcha/enterprise/anchor"',
+    'document.querySelector("textarea").setAttribute("aria-label","Verification code")',
+    'document.querySelector("textarea").setAttribute("required","")',
+])
+def test_response_storage_shape_cannot_hide_unrelated_or_personal_fields(reader, change):
+    reader((RECORDED / 'figure-captcha-storage.html').read_text())
+    reader.command('eval', change)
+    assert reader.command('eval', reader.source)['unreadable']
+
+
+def test_hidden_captcha_storage_does_not_hide_visible_challenges_or_unrelated_inputs(reader):
+    reader((RECORDED / 'figure-captcha-storage.html').read_text())
+    reader.command('eval', 'document.querySelector("iframe").hidden=true;document.body.insertAdjacentHTML("beforeend", "<input aria-label=Unrelated style=display:none>")')
+    assert any('Unrelated' in reason for reason in reader.command('eval', reader.source)['unreadable'])
+    reader.command('eval', 'document.body.insertAdjacentHTML("beforeend", "<iframe title=\\"Security Check\\" src=about:blank></iframe>")')
+    assert reader.command('eval', reader.source)['challenge']
+    reader.command('eval', 'document.querySelectorAll("iframe").forEach(frame=>frame.hidden=true);document.querySelector("textarea").style.display="block"')
+    page = reader.command('eval', reader.source)
+    assert page['challenge'] and any('Unread CAPTCHA response control' in reason for reason in page['unreadable'])

@@ -88,6 +88,21 @@
     return list?.getAttribute('role')==='listbox' && belongs(list) ? list : null;
   };
   const ownedMenus=new Set(Array.from(document.querySelectorAll('input[role=combobox]')).filter(el=>belongs(el) && visible(el) && (selectShell(el) || adjacentAutocomplete(el))).map(choiceList).filter(Boolean));
+  const captchaStorage=el=>{
+    if(!el.matches('textarea[name="g-recaptcha-response"]') || el.required || el.autofocus || el.labels?.length || ['aria-label','aria-labelledby','placeholder','role','contenteditable'].some(attribute=>el.hasAttribute(attribute)))return false;
+    if(el.id && !/^g-recaptcha-response(?:-\d+)?$/.test(el.id))return false;
+    let hidden=false;
+    for(let node=el;node;node=node.parentElement)if(node.hidden || getComputedStyle(node).display==='none'){hidden=true;break;}
+    if(!hidden)return false;
+    const container=el.parentElement;
+    if(!container || container===document.body || container.querySelectorAll('input,select,textarea').length!==1)return false;
+    return Array.from(container.querySelectorAll('iframe[src]')).some(frame=>{
+      try{
+        const url=new URL(frame.getAttribute('src'),location.href);
+        return url.protocol==='https:' && /^(?:www\.)?(?:google\.com|recaptcha\.net)$/.test(url.hostname) && /^\/recaptcha\/(?:api2|enterprise)\/(?:anchor|bframe)(?:\/|$)/.test(url.pathname);
+      }catch{return false;}
+    });
+  };
   const widgetHelper=el=>{
     if(humanAction.test([name(el),questionLabel(el),precedingContext(el)].join(' ')))return false;
     // A hidden validity proxy belongs to its sole labelled combobox, not another answer.
@@ -104,6 +119,7 @@
     return false;
   };
   const unreadable=[],unknown=[],fields=[],radios=new Set(),groups=new Set();
+  let responseChallenge=false;
   const unread=(el,reason)=>{unreadable.push(reason);unknown.push({selector:selector(el),reason});};
   const checkboxGroup=el=>{
     if(el.type!=='checkbox' || !el.name)return null;
@@ -129,7 +145,12 @@
   const buttonAnswers=new Map(Array.from(document.querySelectorAll('input[type=checkbox]')).filter(belongs).map(el=>[el,buttonAnswer(el)]).filter(([,answer])=>answer));
   const ownedButtons=new Set(Array.from(buttonAnswers.values()).flatMap(answer=>answer.buttons));
   for(const el of document.querySelectorAll('input,select,textarea')){
-    if(!belongs(el) || widgetHelper(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
+    if(!belongs(el))continue;
+    if(el.matches('textarea[name="g-recaptcha-response"]')){
+      if(!captchaStorage(el)){unread(el,'Unread CAPTCHA response control: '+name(el));responseChallenge ||= visible(el);}
+      continue;
+    }
+    if(widgetHelper(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
     const multi=checkboxGroup(el),answer=buttonAnswers.get(el);
     if(!visible(el) && !nativeUpload(el) && !answer && !(multi && choiceVisible(el))){
       if(!el.parentElement.closest('[hidden],[aria-hidden=true]') || el.closest('details:not([open])'))unread(el,'Unread native field: '+name(el));
@@ -217,6 +238,6 @@
   return {url:location.href,text:body,fields,controls,errors,confirmation:null,ready:document.readyState==='complete',busy:Array.from(document.querySelectorAll('[aria-busy=true],[role=progressbar]')).some(visible),blocked:Array.from(document.querySelectorAll('dialog,[aria-modal=true]')).some(visible),heading,submission_terms,
     unreadable:forms.length>1?unreadable.concat('Choose the application form explicitly'):unreadable,unknown,
     account_creation:Array.from(document.querySelectorAll('h1,h2,form legend')).some(el=>visible(el) && !el.closest('footer,nav') && /create (?:your |an? )?(?:candidate |careers? )?(?:account|profile)|\bsign\s*up\b|\bregister(?: to apply)?\b/i.test(text(el))),
-    challenge:/verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(document.querySelectorAll('iframe')).some(el=>visible(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
+    challenge:responseChallenge || /verify (?:that )?you are human|security (?:challenge|check)|device check|solve (?:the |this )?captcha/i.test(body) || Array.from(document.querySelectorAll('iframe')).some(el=>visible(el) && /captcha|challenge|verification|(?:device|security) check/i.test(el.title+' '+el.getAttribute('aria-label')+' '+el.getAttribute('src'))),
     signed_out:fields.some(f=>f.type==='password'),step:{id:location.pathname+location.search+'#'+heading,label:heading},next_control:null,previous_control:null,apply_control:null,submit_control:candidates.length===1?candidates[0]:null};
 })()
