@@ -115,3 +115,34 @@ test('user adapter tab controls follow drive origin and upload grants without a 
   await protectedPage(raw,{...options,permission:async action=>action==='upload'}).setFileInput(['part.step']);
   assert.equal(uploaded,1);
 });
+
+test('stock check and upload entry methods refuse before native writes and recheck nested actions',async()=>{
+  let current='read',upload=false,clicked=0,uploaded=0,started=0;
+  const raw={goto:async()=>{},evaluate:async code=>code==='location.href'?'https://portal.example.invalid/form':
+      code.startsWith('JSON.stringify')?'[]':'true',
+    click:async()=>clicked++,setFileInput:async()=>uploaded++,
+    setChecked:async function(selector){started++;current='read';return this.click(selector);},
+    setFileInputBySelector:async function(files,selector){return this.setFileInput(files,selector);},
+    uploadFiles:async function(selector,files){started++;upload=false;return this.setFileInputBySelector(files,selector);}};
+  const page=protectedPage(raw,{origin:'https://portal.example.invalid',mode:async()=>current,
+    observe:async()=>{},build:x=>x,userCode:true,permission:async action=>action==='upload'&&upload});
+  await assert.rejects(page.setChecked('#resume',true),{code:'GRANT_REQUIRED'});
+  await assert.rejects(page.uploadFiles('#file',['fixture.pdf']),{code:'GRANT_REQUIRED'});
+  assert.equal(started,0);assert.equal(clicked,0);assert.equal(uploaded,0);
+  current='fill';await assert.rejects(page.setChecked('#resume',true),{code:'GRANT_REQUIRED'});
+  upload=true;await assert.rejects(page.uploadFiles('#file',['fixture.pdf']),{code:'GRANT_REQUIRED'});
+  assert.equal(started,2);assert.equal(clicked,0);assert.equal(uploaded,0);
+  upload=true;await page.setFileInputBySelector(['fixture.pdf'],'#file');assert.equal(uploaded,1);
+});
+
+test('authentication observation refuses stock native actions before they start',async()=>{
+  let writes=0;
+  const raw={goto:async()=>{},evaluate:async()=> 'https://portal.example.invalid/form',
+    setChecked:async()=>writes++,uploadFiles:async()=>writes++};
+  const page=protectedPage(raw,{origin:'https://portal.example.invalid',mode:async()=>'fill',
+    observe:async()=>{throw Object.assign(Error('person needed'),{code:'PERSON_ONLY'});},
+    build:x=>x,userCode:true,permission:async()=>true});
+  await assert.rejects(page.setChecked('#code',true),{code:'PERSON_ONLY'});
+  await assert.rejects(page.uploadFiles('#file',['fixture.pdf']),{code:'PERSON_ONLY'});
+  assert.equal(writes,0);
+});

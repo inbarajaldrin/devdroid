@@ -6,7 +6,7 @@
   "accounts.example.json": "324a4d757c71daad0b58262a0290ea25e30e55cf5d799a68726fb187fa52464d",
   "adapters/manifest.json": "4cbf8a7d65528e5b99b8abdddb42c250136654968b3987d55e1c365e7d2e1d4d",
   "browser/adapter-request.mjs": "09f88752d883ebd94b7ed090d88666fd71e8d6e23f3ca4a187030c576752e925",
-  "browser/adapter-runner.mjs": "28a675f5d403ce9c26aef054e85225ea498424691bc230404fe4d8ce62b4914a",
+  "browser/adapter-runner.mjs": "746c0f5ea65e899aa83f582c02da02ce674994d694afad4b6f6009031c891904",
   "browser/auth-input.mjs": "0afa1d8ac7f52a88929a20d84d5ae5fe8f169893e09f8052c5b926a894a4db05",
   "browser/desktop.mjs": "9718aad9db14769ead3028c6aa31bb51e93f09f8e6c685330725c7ec28ba1fe3",
   "browser/ext-bridge.mjs": "5496ee41ce383de88e43b859e24705039fc543435bb42f270b63b67632081ba0",

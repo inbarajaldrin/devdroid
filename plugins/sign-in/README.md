@@ -33,6 +33,11 @@ grant, and submitting still needs the person's current request. Adapters for
 unrecorded generic sites use this ownership proof; sites with recorded account
 evidence retain their account check.
 
+Stock `setChecked` follows the native fill grant boundary. `uploadFiles` and
+its native file setter require upload permission for the current site path;
+that permission is rechecked at the setter. Browser ownership, origin and
+authentication observations are checked around these operations.
+
 An adapter can use `page.request(path, {method: 'GET', headers:
 {'x-restli-protocol-version': '2.0.0'}, csrfCookie: {name: 'JSESSIONID',
 header: 'csrf-token', stripQuotes: true}})` for an authenticated read. Sign-in

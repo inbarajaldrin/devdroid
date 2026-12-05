@@ -47,7 +47,29 @@ export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate
     insist(!result.error,'ADAPTER_EVALUATION','Adapter page evaluation failed: '+redactSecrets(result.error));
     return result.result;
   };
-  return new Proxy(raw,{get(target,k){
+  const uploadNative=async work=>{
+    await location();await observe(evaluate);
+    const here=await location();
+    insist(await permission('upload',here.href),'GRANT_REQUIRED','Upload needs the person’s standing grant for this part of the site');
+    try{return await work();}finally{await location();await observe(evaluate);}
+  };
+  let page;
+  const nativeView=new Proxy(raw,{get(target,key){
+    if(key==='evaluate'||key==='evaluateOnce')return evalGuard;
+    if(key==='evaluateWithArgs')return (code,args)=>{
+      const declarations=Object.entries(args).map(([name,value])=>{
+        insist(/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name),'ADAPTER_ARGS','Native helper argument names must be identifiers');
+        return 'const '+name+'='+JSON.stringify(value)+';';
+      }).join('\n');
+      return evalGuard('(async()=>{'+declarations+'\nreturn await ('+code+');})()');
+    };
+    if(key==='click')return page.click;
+    if(key==='setFileInput'&&typeof target[key]==='function')return (...args)=>uploadNative(()=>target[key](...args));
+    if(key==='cdp'&&typeof target[key]==='function')return (command,...args)=>command==='DOM.setFileInputFiles'?
+      uploadNative(()=>target[key](command,...args)):target[key](command,...args);
+    return Reflect.get(target,key);
+  }});
+  page=new Proxy(raw,{get(target,k){
     if(k==='evaluate'||k==='evaluateOnce')return evalGuard;
     if(k==='request')return async(input,options)=>{
       await location();await observe(evaluate);
@@ -59,7 +81,7 @@ export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate
     if(userCode&&k==='newTab')return async(url=origin)=>{onOrigin(url,origin);const id=await raw.newTab(url);raw.setActivePage(id);await location();await observe(evaluate);return id;};
     if(userCode&&(k==='selectTab'||k==='setActivePage'))return async id=>{await raw.selectTab(id);await location();await observe(evaluate);};
     if(userCode&&k==='closeTab')return raw.closeTab.bind(raw);
-    if(userCode&&k==='setFileInput')return async(...args)=>{const here=await location();insist(await permission('upload',here.href),'GRANT_REQUIRED','Upload needs the person’s standing grant for this part of the site');return raw.setFileInput(...args);};
+    if(userCode&&k==='setFileInput')return (...args)=>uploadNative(()=>raw.setFileInput(...args));
     if(userCode&&k==='evaluateInFrame')return async(code,index)=>{
       const frames=await raw.frames(),frame=frames.find(f=>f.index===index);
       onOrigin(frame?.url,origin);
@@ -72,13 +94,15 @@ export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate
     if(['getCookies','cdp','evaluateInFrame','newTab','setActivePage','selectTab','closeTab','setFileInput'].includes(k))return ()=>{throw new Refusal('ADAPTER_BOUNDARY','Use drive for browser control outside the adapter page');};
     const value=Reflect.get(target,k);
     if(typeof value!=='function')return value;
+    if(['uploadFiles','setFileInputBySelector'].includes(k))return (...args)=>uploadNative(()=>value.apply(nativeView,args));
     // Inherited semantic actions use this.evaluate, so they pass the same guard as page scripts.
-    if(['click','clickWithQuads','insertText','pressKey','typeText','fillText','check','uncheck','selectOption','drag'].includes(k))return async(...args)=>{
-      await location();const m=await mode();insist(m==='fill','GRANT_REQUIRED','This page action needs the person’s standing grant');
-      await evaluate(arm(m));try{return await value.apply(target,args);}finally{await location();await observe(evaluate);const b=JSON.parse(await evaluate(report));insist(!b.length,'PERSON_ONLY','Password and code fields belong to the person');}
+    if(['click','clickWithQuads','insertText','pressKey','typeText','fillText','check','uncheck','setChecked','selectOption','drag'].includes(k))return async(...args)=>{
+      await location();await observe(evaluate);const m=await mode();insist(m==='fill','GRANT_REQUIRED','This page action needs the person’s standing grant');
+      await evaluate(arm(m));try{return await value.apply(k==='setChecked'?nativeView:target,args);}finally{await location();await observe(evaluate);const b=JSON.parse(await evaluate(report));insist(!b.length,'PERSON_ONLY','Password and code fields belong to the person');}
     };
     return value.bind(new Proxy(target,{get(t,key){if(key==='evaluate'||key==='evaluateOnce')return evalGuard;return Reflect.get(t,key);}}));
   }});
+  return page;
 }
 export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,judge,readRequest},work,{module:moduleLoader=opencliModule,cdp=browserCDP}={}){
   const {BrowserBridge}=await moduleLoader('browser/bridge'),{buildEvaluateExpression}=await moduleLoader('browser/utils');
