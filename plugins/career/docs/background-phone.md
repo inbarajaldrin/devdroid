@@ -30,7 +30,23 @@ The topic must exactly match that existing prefix plus `.careerapp`. `production
 
 The owner-only `.private/apns.json` requires exactly `team_id`, `key_id` and an absolute `private_key_path`. Team must match `apple_team_id`; key/team IDs have Apple's ten-character format. The selected existing `.p8` must be an owner-only P-256 private key. No credential discovery, provisioning or Apple account changes run here. Node's built-in crypto/http2 implementation needs no additional package.
 
-`base/app/push-contract.json` declares the later build integration. The reviewed build owner must explicitly pass `CAREER_APNS_ENVIRONMENT=development|production` and `CODE_SIGN_ENTITLEMENTS=Resources/Push.entitlements`, using the same existing app/team identity and push-enabled provisioning. `Info.plist` and the entitlement both refer to that explicit environment. No environment is defaulted and no `UIBackgroundModes` entry is added. App building, installing, signing, provisioning and deployment are separate reviewed cutover steps.
+`base/app/push-contract.json` declares the build integration consumed by `tools/build_app.py`. An enabled push build requires explicit `phone_push.environment` and a topic matching the existing app identity. The builder validates the declared contract and substitutes the chosen environment into scratch copies of `Info.plist` and the entitlement. It passes `CAREER_APNS_ENVIRONMENT=development|production` and `CODE_SIGN_ENTITLEMENTS=Resources/Push.entitlements` to the archive command, retaining the existing team, bundle prefix and export team. Installed source templates stay unchanged. Missing/disabled push config selects no push entitlement; both ambient push settings are removed from the command environment. No environment is defaulted and no `UIBackgroundModes` entry is added. A provider `.p8` is not needed to plan or compile the shell. App building, installing, signing, provisioning and deployment are separate reviewed cutover steps.
+
+### Read-only build plan and receipts
+
+`build_app.plan(root)` reads the selected configuration and published build without changing files or running tools. It returns `{version:1,configuration,build_configuration_hash,requires_build}`. Configuration contains `version`, `shell_hash`, `apple_team_id`, `bundle_id` and `phone_push`. Enabled push data includes the environment, declared build setting names and entitlement path, plus raw contract/entitlement SHA-256 digests; disabled data is exactly `{enabled:false}`. The configuration hash covers these selected inputs. Delivery kind/sound changes do not rebuild the shell.
+
+The same plan drives build reuse. Published OTA metadata receives `build_configuration_hash`; a different team, bundle, environment, selected artifact or native source requires another reviewed build. A legacy receipt missing that hash requires one reviewed build to establish it. Missing and explicitly disabled phone preferences share the same nonpush configuration. Unsupported contracts/templates hold before Xcode, and an archive's bundle/environment mismatch holds before export/publication. Failed builds retain their reserved build numbers.
+
+`shell_hash` retains its source-only meaning and remains compatible with existing OTA/installer receipts. The configuration digest records selected build data, not an installed entitlement, actual provisioning, APNs connectivity or OS delivery. A new published build still requires its own installer receipt. Rebuild/health consumers can use `plan(root).requires_build` alongside the existing source/build installation checks; wiring that into health routes belongs to the host. Existing `screens.readiness` alone checks source and installed build, so it cannot detect a settings-only configuration change before the replacement is built. No health route or installer is changed by this integration.
+
+The focused command-capture fixtures run with injected Xcode processes only:
+
+```sh
+/tmp/career-day-test-venv/bin/python -m pytest -q plugins/career/tools/test_build_app.py --tb=short
+```
+
+They inspect the real generated argv, scratch substitutions, source-template preservation, identity/export options, legacy/configuration invalidation and compatibility with installer receipts. They do not run Xcode, provision, install or contact Apple. The existing export/signing policy is preserved; a later actual cutover must inspect the resulting signed entitlements and provisioning profile before claiming either APNs environment works on a phone.
 
 ## Enrollment and navigation
 
@@ -69,3 +85,4 @@ Native tests compile and run the shared Swift models and actual registration hel
 - [Sending notification requests to APNs](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns): HTTP/2 headers, environment, priority and response semantics.
 - [Establishing a token-based connection to APNs](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns): ES256 authentication and token lifetime.
 - [UNUserNotificationCenterDelegate](https://developer.apple.com/documentation/usernotifications/unusernotificationcenterdelegate): notification presentation and user-response handling.
+- [Build settings reference](https://developer.apple.com/documentation/xcode/build-settings-reference): `CODE_SIGN_ENTITLEMENTS` selects the entitlement file; `DEVELOPMENT_TEAM` selects the existing signing team.
