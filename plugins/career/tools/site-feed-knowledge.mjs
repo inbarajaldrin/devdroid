@@ -27,10 +27,17 @@ if(mode==='imports'){
     for(const property of object.properties){
       if(property.type==='SpreadElement'){
         if(property.argument.type==='ObjectExpression')properties(property.argument,command);
-        else for(const key of Object.keys(command))delete command[key];
+        else {for(const key of Object.keys(command))delete command[key];command.aliases=null;}
         continue;
       }
+      if(property.computed){for(const key of Object.keys(command))delete command[key];command.aliases=null;continue;}
       const key=property.key?.name||property.key?.value;
+      if(key==='aliases'){
+        const value=property.value;
+        command.aliases=value?.type==='ArrayExpression'&&value.elements.every(item=>item?.type==='Literal'&&typeof item.value==='string')?
+          value.elements.map(item=>item.value):null;
+        continue;
+      }
       if(['site','name','domain','browser','access','description'].includes(key)&&property.type==='Property'&&!property.computed){
         const value=literal(property.value);
         if(value!==undefined)command[key]=value;else delete command[key];

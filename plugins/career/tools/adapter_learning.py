@@ -115,6 +115,10 @@ def _candidate_path(value):
 def _site(clis, site):
     identifier(site)
     root = Path(clis).resolve()
+    # Stock getCliManifestPath(root) selects this cache instead of scanning shims.
+    cache = root.parent / 'cli-manifest.json'
+    if cache.exists() or cache.is_symlink():
+        _fail('DISCOVERY_CACHE', 'OpenCLI has a compiled discovery manifest; reconcile it through its owner before learning publication.')
     directory = root / site
     if directory.is_symlink() or not directory.is_dir():
         _fail('PATH', 'Learning requires an installed regular site directory.')
@@ -352,10 +356,22 @@ def preview(clis, site, layer, edit, *, expected_revision):
     for name, text in files.items():
         if Path(name).suffix in ('.js', '.mjs'):
             declarations.extend(javascript_knowledge(text, 'commands'))
+    if any('aliases' in row for row in declarations):
+        _fail('COMMAND', 'Learned CLI declarations cannot add aliases or unknown metadata keys.')
     existing = []
     for name, raw in current['files'].items():
         if Path(name).suffix in ('.js', '.mjs'):
             existing.extend(javascript_knowledge(raw.decode(), 'commands'))
+    existing_keys = set()
+    if commands:
+        for row in existing:
+            if not isinstance(row.get('site'), str) or not isinstance(row.get('name'), str):
+                _fail('COMMAND', 'The installed command keyspace needs static namespace and name metadata.')
+            aliases = row.get('aliases', [])
+            if not isinstance(aliases, list) or any(not isinstance(alias, str) for alias in aliases):
+                _fail('COMMAND', 'The installed alias keyspace is not statically known.')
+            existing_keys.add((row['site'], row['name']))
+            existing_keys.update((row['site'], alias.strip()) for alias in aliases if alias.strip())
     names = set()
     for operation, spec in commands.items():
         if (not isinstance(spec, dict) or spec.get('site') != site or type(spec.get('browser')) is not bool or
@@ -369,7 +385,7 @@ def preview(clis, site, layer, edit, *, expected_revision):
             _fail('COMMAND', 'Browser commands require their explicit HTTPS hostname.')
         identifier(spec.get('name'))
         identity = (site, spec['name'])
-        if identity in names or any((row.get('site'), row.get('name')) == identity for row in existing):
+        if identity in names or identity in existing_keys:
             _fail('COMMAND', 'Learning commands need new unique names; installed command files are immutable.')
         names.add(identity)
         if any(row.get('site') == site and row.get('name') == spec['name'] and row.get('description') != spec['help'] for row in declarations):

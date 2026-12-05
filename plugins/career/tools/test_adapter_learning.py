@@ -402,3 +402,49 @@ def test_tampered_generation_content_index_is_not_source_evidence(installed,publ
     value=json.loads(index.read_text());value['files']['command.js']='0'*64;index.write_text(json.dumps(value))
     with pytest.raises(Refused) as error:learning.revision(installed,'example')
     assert error.value.code=='ADAPTER_LEARNING_SOURCE'
+
+
+@pytest.mark.parametrize('phase',['preview','publish','inspect'])
+def test_stock_compiled_manifest_cannot_hide_a_successful_learning_publication(installed,public_runtime,phase):
+    cache=installed.parent/'cli-manifest.json'
+    cached=[dict(site='example',name='old-detail',browser=False,access='read',description='Help old-detail',modulePath='example/old.js')]
+    if phase!='preview':plan=prepare(installed)
+    if phase=='inspect':learning.publish(installed,plan,context=ENGINE_CONTEXT,execute=owned)
+    cache.write_text(json.dumps(cached))
+    before={p.relative_to(installed):p.read_bytes() for p in installed.rglob('*') if p.is_file()}
+    with pytest.raises(Refused) as error:
+        if phase=='preview':prepare(installed)
+        elif phase=='publish':learning.publish(installed,plan,context=ENGINE_CONTEXT,execute=owned)
+        else:learning.inspect(installed,plan)
+    assert error.value.code=='ADAPTER_LEARNING_DISCOVERY_CACHE'
+    assert json.loads(cache.read_text())==cached
+    assert {p.relative_to(installed):p.read_bytes() for p in installed.rglob('*') if p.is_file()}==before
+
+
+def test_unselected_layer_cannot_register_an_alias_over_the_platform_command(installed,public_runtime):
+    patch=edit()
+    patch['files']['command.js']=patch['files']['command.js'].replace('"name": "learned-detail",',
+        '"name": "learned-detail", "aliases": ["old-detail"],')
+    patch['files']['command.js']="await new Promise(resolve=>setTimeout(resolve,50));\n"+patch['files']['command.js']
+    before=learning.revision(installed,'example')
+    with pytest.raises(Refused) as error:prepare(installed,patch,layer='companies/fixture-company')
+    assert error.value.code=='ADAPTER_LEARNING_COMMAND'
+    assert learning.revision(installed,'example')==before
+    api=SiteAdapters(installed,runner=dependency_run)
+    assert api.describe('example')['commands']['detail']['name']=='old-detail'
+    assert api.invoke('example','detail')['result']==dict(ok=True,data={'old':True})
+
+
+def test_new_canonical_command_cannot_take_an_installed_alias_key(installed,public_runtime):
+    path=installed/'example/old.js'
+    path.write_text(path.read_text().replace('"name": "old-detail",','"name": "old-detail", "aliases": ["  existing-alias  "],'))
+    with pytest.raises(Refused) as error:prepare(installed,edit('existing-alias'))
+    assert error.value.code=='ADAPTER_LEARNING_COMMAND'
+
+
+@pytest.mark.parametrize('property_', ['...unknownMetadata,','[unknownKey]: ["old-detail"],','aliases: aliasesFromCode(),'])
+def test_unknown_alias_or_computed_metadata_cannot_claim_static_command_uniqueness(installed,public_runtime,property_):
+    patch=edit()
+    patch['files']['command.js']=patch['files']['command.js'].replace('cli({...','cli({'+property_+'...')
+    with pytest.raises(Refused) as error:prepare(installed,patch)
+    assert error.value.code=='ADAPTER_LEARNING_COMMAND'
