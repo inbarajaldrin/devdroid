@@ -1,0 +1,253 @@
+"""Original answer branches rendered as public OpenCLI data adapters; isolated snapshots only."""
+import environment
+import ast
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from runtime import Refused
+from site_adapter_import import Source
+from site_answer_bindings import render_answer_bindings
+
+FIXTURE = Path(__file__).parent / 'fixtures/site-answer-bindings'
+
+
+@pytest.fixture(scope='module')
+def programs(tmp_path_factory):
+    directory = tmp_path_factory.mktemp('bound-answer-programs')
+    source = Source(FIXTURE)
+    result = {}
+    for site in ('bamboohr', 'smartrecruiters', 'workday'):
+        rendered = render_answer_bindings(source, site)
+        root = directory / site; root.mkdir()
+        for name, text in rendered['files'].items():
+            (root / name).write_text(text)
+        result[site] = root, rendered
+    return result
+
+
+@pytest.fixture
+def snapshot():
+    return dict(profile={
+        'name': {'first_name': 'Casey', 'last_name': 'Example'},
+        'contact': {'email': 'fixture@example.invalid', 'phone': '+1 555 123 4567', 'phone_national': '5551234567'},
+        'location': {'country': 'US', 'city': 'Riverton'},
+        'answers': {'start_availability': 'May 2032 (flexible)', 'gpa': '3.8', 'degree_level': 'PhD (in progress)',
+                    'expected_graduation': 'December 2033', 'years_experience': '5'},
+        'education': [{'school': 'Example University', 'degree': 'Master of Science', 'in_progress': False, 'gpa': '3.8', 'gpa_scale': '4'},
+                      {'school': 'Current University', 'degree': 'PhD', 'field': 'Robotics', 'in_progress': True}],
+        'work_history': [{'title': 'Research Engineer', 'employer': 'Example Labs, Inc.'}],
+        'tool_years': {'Python': '4'}},
+        answers={}, reuse_answers=[], fields=[], state={}, company='Fixture Corp', rules=[], posting_text='', found_on=None)
+
+
+def call(programs, site, operation, context, arguments=None):
+    root, _ = programs[site]
+    reply = subprocess.run([sys.executable, '-I', str(root / 'bound-answers.py')],
+        input=json.dumps(dict(operation=operation, context=context, arguments=arguments or {})),
+        text=True, capture_output=True, timeout=15)
+    payload = json.loads(reply.stdout)
+    return reply, payload
+
+
+def data(programs, site, operation, context, arguments=None):
+    reply, payload = call(programs, site, operation, context, arguments)
+    assert reply.returncode == 0 and payload['ok'] is True, payload
+    return payload['data']
+
+
+def test_source_is_ast_only_and_receipts_hash_exact_original_symbols(programs):
+    for site, (_, rendered) in programs.items():
+        assert rendered['pending'] == []
+        assert rendered['command']['name'] == 'bound-answers' and rendered['command']['public_core']
+        assert rendered['command']['browser'] is False and rendered['command']['transport'] == 'public'
+        assert rendered['field_resolver']['arguments'] == ['--helper', 'resolve-field']
+        for proof in rendered['proof']:
+            tree = ast.parse((FIXTURE / proof['source']).read_text())
+            original = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == proof['symbol'])
+            assert proof['source_sha256'] == hashlib.sha256(ast.unparse(original).encode()).hexdigest()
+            assert proof['status'] == 'verified' and proof['proof']
+        code = rendered['files']['bound-answers.py']
+        assert 'Original source fixture must never execute' not in code
+        assert '.read_text(' not in code and '.short_answers(' not in code and 'import apply ' not in code
+        assert 'import custom_apply' not in code and 'import answers_index' not in code
+
+
+def test_all_original_decision_and_fallback_branches_are_retained(programs):
+    controls = (ast.If, ast.IfExp, ast.For, ast.While, ast.Try, ast.ExceptHandler, ast.Return)
+    for _, (_, rendered) in programs.items():
+        compiled = ast.parse(rendered['files']['bound-answers.py'])
+        for module, names in rendered['replacements'].items():
+            original = ast.parse((FIXTURE / module).read_text())
+            for name in names:
+                before = next(n for n in original.body if isinstance(n, ast.FunctionDef) and n.name == name)
+                after = next(n for n in compiled.body if isinstance(n, ast.FunctionDef) and n.name == name)
+                assert [type(n) for n in ast.walk(before) if isinstance(n, controls)] == [type(n) for n in ast.walk(after) if isinstance(n, controls)]
+
+
+def test_bamboo_date_and_nondate_fallback_are_both_ported(programs, snapshot):
+    answer = data(programs, 'bamboohr', 'date_available', snapshot,
+                  {'f': {'label': 'Date Available', 'widget': 'text', 'options': []}})
+    assert answer['value'] == '05/01/2032' and answer['profile_key'] == 'answers.start_availability'
+    snapshot['answers']['Preferred editor'] = 'Vim'
+    fallback = data(programs, 'bamboohr', 'date_available', snapshot,
+                    {'f': {'label': 'Preferred editor', 'widget': 'text', 'options': []}})
+    assert fallback['value'] == 'Vim' and fallback['source'] == 'answers file'
+    snapshot['profile']['answers']['start_availability'] = 'Flexible'
+    missing = data(programs, 'bamboohr', 'date_available', snapshot,
+                   {'f': {'label': 'Date Available', 'widget': 'text'}})
+    assert missing == {'needs': 'answers.start_availability names no month and year'}
+
+
+@pytest.mark.parametrize('question,options,expected', [
+    ('What is your GPA?', ['3.0 - 3.4', '3.5 - 4.0'], '3.5 - 4.0'),
+    ('Class standing', ['Freshman', 'Sophomore', 'Junior', 'Senior', 'Other'], 'Other'),
+    ('Current degree', ['Graduate Student', 'Bachelor'], 'PhD (in progress)'),
+    ('Have you completed a doctoral degree?', ['Yes', 'No'], 'No'),
+    ('Are you currently enrolled in a Bachelor degree in Biomedical Engineering?', ['Yes', 'No'], 'No'),
+])
+def test_smart_special_branches(programs, snapshot, question, options, expected):
+    answer = data(programs, 'smartrecruiters', 'answer', snapshot, dict(q=question, widget='radio', options=options))
+    assert answer['value'] == expected
+
+
+def test_fallbacks_preserve_rules_reuse_and_sensitive_branches(programs, snapshot):
+    snapshot['rules'] = [dict(match=['curious'], answer='Yes', confirm=False, note='Explicit fixture rule')]
+    result = data(programs, 'smartrecruiters', 'answer', snapshot, dict(q='Are you curious?', widget='radio', options=['Yes', 'No']))
+    assert result['value'] == 'Yes' and result['source'].startswith('screening_rules.yaml:')
+    question = 'Which editor do you prefer?'
+    snapshot['reuse_answers'] = [dict(question=question, key=question.lower(), answer='Vim', company='Earlier Corp',
+        at='2031-01-02', folder='applications/earlier', how='approved by the person')]
+    result = data(programs, 'smartrecruiters', 'answer', snapshot, dict(q=question, widget='text', options=[]))
+    assert result['value'] == 'Vim' and result['reused']['company'] == 'Earlier Corp'
+    result = data(programs, 'smartrecruiters', 'answer', snapshot, dict(q='Are you a U.S. citizen?', widget='radio', options=['Yes', 'No']))
+    assert 'needs' in result and not result.get('reused')
+    result = data(programs, 'smartrecruiters', 'answer', snapshot,
+        dict(q='Application verification please select Option C', widget='radio', options=['A', 'B', 'C']))
+    assert result['needs'].startswith('never auto-filled')
+
+
+def test_mm_yy_season_salary_and_tool_years_fallbacks(programs, snapshot):
+    snapshot['answers']['Expected graduation date (MM/YY)'] = 'December 2033'
+    args = dict(q='Expected graduation date (MM/YY)', widget='text', options=[])
+    assert data(programs, 'smartrecruiters', 'answer', snapshot, args)['value'] == '12/33'
+    args = dict(q='Expected graduation date', widget='radio', options=['Fall/Winter 2033', 'Spring/Summer 2033'])
+    assert data(programs, 'smartrecruiters', 'answer', snapshot, args)['value'] == 'Fall/Winter 2033'
+    args = dict(q='Desired salary', widget='select', options=['$10 - $20/hour', '$40 - $60/hour'])
+    assert data(programs, 'smartrecruiters', 'answer', snapshot, args)['value'] == '$40 - $60/hour'
+    args = dict(q='How many years of work experience do you have with Python?', widget='text', options=[])
+    assert data(programs, 'smartrecruiters', 'answer', snapshot, args)['value'] == '4'
+
+
+def test_confirmation_and_profile_empty_rule_fallbacks(programs, snapshot):
+    answer = data(programs, 'smartrecruiters', 'answer', snapshot,
+        dict(q='Privacy notice', widget='select', options=['I have read and acknowledge the privacy notice']))
+    assert answer['confirm'] is True
+    snapshot['rules'] = [dict(match=['internship', 'duration'], answer='12 weeks', confirm=False, note='Explicit fixture rule')]
+    answer = data(programs, 'smartrecruiters', 'answer', snapshot,
+        dict(q='What is the internship duration?', widget='text', options=[]))
+    assert answer['value'] == '12 weeks' and answer['source'].startswith('screening_rules.yaml:')
+
+
+@pytest.mark.parametrize('label,value,expected', [
+    ('Phone number', '(555) 123-4567', 'contact.phone_national'),
+    ('Alternate phone number', '(555) 123-4567', None),
+    ('Job title', 'Research Engineer', 'work_history.0.title'),
+    ('Company Name', 'Example Labs', 'work_history.0.employer'),
+    ('School', 'Example University', 'education.0.school'),
+    ('End date', 'Present', 'work_history'),
+    ('A new unsourced field', 'An unknown value', None),
+])
+def test_workday_prefill_source_complete_matching_branches(programs, snapshot, label, value, expected):
+    result = data(programs, 'workday', 'prefill_source', snapshot, dict(label=label, value=value))
+    assert result is None if expected is None else result[0] == expected
+
+
+def test_workday_material_derived_education_and_information_remain_pure(programs, snapshot):
+    result = data(programs, 'workday', 'education_entries', snapshot)
+    assert result[0]['school'] == 'Example University' and result[0]['degree'] == 'Master of Science'
+    specs = data(programs, 'workday', 'my_information_specs', snapshot)
+    assert next(item for item in specs if item['key'] == 'first_name')['value'] == 'Casey'
+    assert next(item for item in specs if item['key'] == 'phone_type')['confirm'] is True
+
+
+@pytest.mark.parametrize('site,operation,arguments,missing', [
+    ('bamboohr', 'date_available', {'f':{'label':'Date Available','widget':'text'}}, 'profile'),
+    ('smartrecruiters', 'answer', {'q':'Which editor do you prefer?','widget':'text','options':[]}, 'reuse_answers'),
+    ('smartrecruiters', 'answer', {'q':'Which editor do you prefer?','widget':'text','options':[]}, 'answers'),
+    ('workday', 'prefill_source', {'label':'Phone','value':'5551234567'}, 'profile'),
+])
+def test_missing_required_snapshot_never_falls_back_to_original_disk(programs, snapshot, site, operation, arguments, missing):
+    snapshot.pop(missing)
+    reply, result = call(programs, site, operation, snapshot, arguments)
+    assert reply.returncode == 2 and result['code'] == 'ADAPTER_CONTEXT_REQUIRED', result
+
+
+def test_resolve_field_preserves_fixed_specs_computed_dates_and_exact_site_options(programs, snapshot):
+    def resolve(site, field): return data(programs, site, 'resolve-field', snapshot, {'field': field})
+    result = resolve('bamboohr', dict(name='First name', id='firstName', type='text'))
+    assert result == dict(matched=True, value='Casey', meaning='name.first_name', source='profile: name.first_name')
+    result = resolve('bamboohr', dict(name='Date Available', id='FabricTextField-42', type='text'))
+    assert result['matched'] and result['value'] == '05/01/2032' and result['meaning'] == 'answers.start_availability'
+    result = resolve('bamboohr', dict(name='Highest Education Obtained', type='select', options=['PhD', 'Master of Science', 'Bachelor']))
+    assert result['value'] == 'Master of Science'
+    result = resolve('smartrecruiters', dict(name='Current degree', type='select', options=['Graduate Student', 'Bachelor']))
+    assert result['value'] == 'Graduate Student'
+    result = resolve('bamboohr', dict(name='Country', type='select', options=['United States (US)', 'US Virgin Islands']))
+    assert result['matched'] and result['missing'] and 'value' not in result
+    result = resolve('workday', dict(name='Email Address', aid='formField-emailAddress', type='email'))
+    assert result['value'] == 'fixture@example.invalid'
+    result = resolve('workday', dict(name='Job title', type='text', value='Research Engineer'))
+    assert result['value'] == 'Research Engineer' and result['meaning'] == 'work_history.0.title'
+
+
+def test_unknown_and_missing_fields_do_not_invent_values(programs, snapshot):
+    result = data(programs, 'smartrecruiters', 'resolve-field', snapshot,
+                  {'field':dict(name='A unique unexplained question', type='text')})
+    assert result['matched'] is False and result['missing'] and 'value' not in result
+    snapshot['profile']['answers']['start_availability'] = None
+    result = data(programs, 'bamboohr', 'resolve-field', snapshot,
+                  {'field':dict(name='Date Available', id='FabricTextField-1', type='text')})
+    assert result['matched'] is True and result['missing'] and 'value' not in result
+
+
+def test_new_source_branch_is_preserved_and_unsafe_late_branch_is_refused(tmp_path):
+    source = tmp_path / 'source'; shutil.copytree(FIXTURE, source)
+    file = source / 'apply_bamboohr.py'; tree = ast.parse(file.read_text())
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'date_available')
+    function.body.insert(1, ast.parse("if f['label'] == 'new branch': return {'value':'retained'}").body[0])
+    file.write_text(ast.unparse(ast.fix_missing_locations(tree)))
+    rendered = render_answer_bindings(Source(source), 'bamboohr')
+    program = tmp_path / 'new.py'; program.write_text(rendered['files']['bound-answers.py'])
+    reply = subprocess.run([sys.executable, '-I', str(program)], input=json.dumps(dict(context={'profile':{}},
+        operation='date_available', arguments={'f':{'label':'new branch'}})), capture_output=True, text=True, check=True)
+    assert json.loads(reply.stdout)['data']['value'] == 'retained'
+    function.body.append(ast.parse("if f['label'] == 'unsafe branch': return open('/tmp/never-touch').read()").body[0])
+    file.write_text(ast.unparse(ast.fix_missing_locations(tree)))
+    with pytest.raises(Refused) as error: render_answer_bindings(Source(source), 'bamboohr')
+    assert error.value.code == 'ADAPTER_ANSWER_UNSAFE'
+
+
+@pytest.mark.parametrize('site,operation,input_,expected', [
+    ('bamboohr', 'date_available', {'f':{'label':'Date Available','widget':'text'}}, '05/01/2032'),
+    ('smartrecruiters', 'answer', {'q':'What is your GPA?','widget':'radio','options':['3.5 - 4.0']}, '3.5 - 4.0'),
+    ('workday', 'prefill_source', {'label':'Job title','value':'Research Engineer'}, 'work_history.0.title'),
+    ('bamboohr', 'resolve-field', {'field':{'name':'Date Available','id':'FabricTextField-9','type':'text'}}, '05/01/2032'),
+])
+def test_bound_answers_through_public_opencli(programs, snapshot, tmp_path, browser_dependencies, site, operation, input_, expected):
+    root, rendered = programs[site]
+    clis = tmp_path / 'clis'; shutil.copytree(root, clis / site)
+    runner = Path(__file__).parent / 'testing/opencli_site_adapters.mjs'
+    args = dict(context=json.dumps(snapshot), input=json.dumps(input_))
+    args['helper' if operation == 'resolve-field' else 'operation'] = operation
+    reply = subprocess.run(['node', str(runner), browser_dependencies['opencli'], str(clis), site, 'bound-answers', json.dumps(args)],
+        text=True, capture_output=True, timeout=30)
+    assert reply.returncode == 0, reply.stderr
+    result = json.loads(reply.stdout)['result']
+    assert result['value'] == expected if isinstance(result, dict) else result[0] == expected

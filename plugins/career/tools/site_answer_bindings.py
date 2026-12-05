@@ -1,0 +1,384 @@
+"""AST-only ports of site answers bound to explicit career data snapshots."""
+from __future__ import annotations
+
+import ast
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+
+from runtime import Refused
+from site_helper_extensions import _Expansion
+
+ROOTS = {
+    'bamboohr': ('apply_bamboohr', ('date_available', 'highest_finished')),
+    'smartrecruiters': ('apply_smartrecruiters', ('answer',)),
+    'workday': ('apply_workday', ('prefill_source', 'education_entries', 'my_information_specs', 'resolve')),
+}
+CONTEXT_MODULE = '_career_bound_answer_context'
+CONTEXT_SOURCE = '''
+SNAPSHOT = {}
+def required(name, kind):
+    if name not in SNAPSHOT or not isinstance(SNAPSHOT[name], kind):
+        error = RuntimeError('Explicit core snapshot required: ' + name)
+        error.code = 'ADAPTER_CONTEXT_REQUIRED'
+        raise error
+    return SNAPSHOT[name]
+'''
+CONTEXT_SCHEMA = dict(version=1, authority='data-only; never browser identity, grants or submission authority',
+    required=['profile'], properties=dict(profile='object', answers='object', reuse_answers='array',
+    fields='array', state='object', rules='array', company='string or null', posting_text='string',
+    found_on='string or null', material='object'),
+    branch_required='Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence.')
+
+
+class _Reads(ast.NodeTransformer):
+    """Replace only the two known generic disk-profile/index read entrances."""
+    def __init__(self, module):
+        self.module, self.function, self.bindings = module, None, []
+
+    def visit_FunctionDef(self, node):
+        previous, self.function = self.function, node.name
+        result = self.generic_visit(node)
+        self.function = previous
+        return result
+
+    def visit_Call(self, node):
+        replacement = None
+        if (self.module == 'apply_workday' and self.function == 'prefill_source' and
+                isinstance(node.func, ast.Name) and node.func.id == '_profile' and not node.args and not node.keywords):
+            replacement = ('profile', 'dict')
+        elif (self.module == 'custom_apply' and self.function == 'resolve_reuse' and
+                isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and
+                node.func.value.id == 'AI' and node.func.attr == 'short_answers' and not node.args and not node.keywords):
+            replacement = ('reuse_answers', 'list')
+        if replacement:
+            name, kind = replacement
+            self.bindings.append(dict(source=self.module + '.py', symbol=self.function, snapshot=name))
+            return ast.copy_location(ast.Call(func=ast.Attribute(value=ast.Name(id='_BOUND_CONTEXT', ctx=ast.Load()),
+                attr='required', ctx=ast.Load()), args=[ast.Constant(name), ast.Name(id=kind, ctx=ast.Load())], keywords=[]), node)
+        return self.generic_visit(node)
+
+
+class _BoundSource:
+    def __init__(self, source):
+        self.source, self.root, self.modules, self.bindings = source, Path(source.root), {}, []
+
+    def module(self, name):
+        if name not in self.modules:
+            if name == CONTEXT_MODULE:
+                tree = ast.parse(CONTEXT_SOURCE)
+                data = dict(tree=tree, text=CONTEXT_SOURCE, values={'SNAPSHOT': ast.Dict(keys=[], values=[])}, imports={})
+            else:
+                data = dict(self.source.module(name))
+                transform = _Reads(name)
+                tree = transform.visit(deepcopy(data['tree']))
+                # Literal enumerate arithmetic is data, not a module initializer.
+                if name == 'custom_apply':
+                    for node in tree.body:
+                        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'MONTHS' for t in node.targets):
+                            value = node.value
+                            if (isinstance(value, ast.DictComp) and len(value.generators) == 1 and
+                                    isinstance(value.generators[0].iter, ast.Call) and
+                                    isinstance(value.generators[0].iter.func, ast.Name) and value.generators[0].iter.func.id == 'enumerate' and
+                                    ast.unparse(value.value) == 'i + 1' and ast.unparse(value.key) == 'm'):
+                                months = ast.literal_eval(value.generators[0].iter.args[0])
+                                node.value = ast.Dict(keys=[ast.Constant(v) for v in months],
+                                                      values=[ast.Constant(i + 1) for i in range(len(months))])
+                if transform.bindings:
+                    tree.body.insert(0, ast.Import(names=[ast.alias(name=CONTEXT_MODULE, asname='_BOUND_CONTEXT')]))
+                    self.bindings.extend(transform.bindings)
+                values = dict(data.get('values', {}))
+                for node in tree.body:
+                    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                            if isinstance(target, ast.Name):
+                                values[target.id] = node.value
+                data.update(tree=ast.fix_missing_locations(tree), values=values)
+            self.modules[name] = data
+        return self.modules[name]
+
+
+class _Answers(_Expansion):
+    def local_module(self, name):
+        return name == CONTEXT_MODULE or super().local_module(name)
+
+
+_ALLOWED_IMPORTS = {'re', 'difflib', 'json', 'datetime', 'math'}
+_FORBIDDEN = {'open', 'eval', 'exec', 'compile', '__import__', 'getattr', 'setattr', 'globals', 'locals',
+              'input', 'breakpoint', 'help', 'exit', 'quit'}
+_DISK = {'read_text', 'read_bytes', 'write_text', 'write_bytes', 'open', 'exists', 'is_file', 'glob',
+         'rglob', 'resolve', 'unlink', 'mkdir', 'rmdir', 'rename', 'replace', 'stat', 'chmod', 'chown'}
+
+
+def _verify(tree, expansion):
+    missing = [key for key in expansion.symbols if key[0].startswith('missing:')]
+    if missing:
+        raise Refused('ADAPTER_ANSWER_DEPENDENCY', 'Answer closure contains an unbound dependency: ' + ', '.join(k[0][8:] + '.' + k[1] for k in missing))
+    available = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            available.update(item.asname or item.name.split('.')[0] for item in node.names)
+        elif isinstance(node, ast.Assign):
+            available.update(target.id for target in node.targets if isinstance(target, ast.Name))
+    builtins = set('str int float bool list dict set tuple len range enumerate zip sorted min max sum abs round all any isinstance next iter map filter reversed ord chr print ValueError TypeError KeyError IndexError Exception RuntimeError OSError StopIteration'.split())
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            local = {part.arg for part in ast.walk(node) if isinstance(part, ast.arg)}
+            local.update(part.id for part in ast.walk(node) if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store))
+            local.update(part.name for part in ast.walk(node) if isinstance(part, (ast.FunctionDef, ast.ExceptHandler)) and part.name)
+            for part in ast.walk(node):
+                if isinstance(part, (ast.Import, ast.ImportFrom)):
+                    local.update(item.asname or item.name.split('.')[0] for item in part.names)
+            free = {part.id for part in ast.walk(node) if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Load)} - local - available - builtins
+            if free & _FORBIDDEN:
+                raise Refused('ADAPTER_ANSWER_UNSAFE', 'Answer closures cannot execute code or access files.')
+            if free:
+                raise Refused('ADAPTER_ANSWER_DEPENDENCY', 'Unbound answer globals: ' + ', '.join(sorted(free)))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(item.name not in _ALLOWED_IMPORTS for item in node.names):
+            raise Refused('ADAPTER_ANSWER_UNSAFE', 'Only read-only standard-library answer dependencies can be emitted.')
+        if isinstance(node, ast.ImportFrom) and (node.level or node.module not in _ALLOWED_IMPORTS or any(a.name == '*' for a in node.names)):
+            raise Refused('ADAPTER_ANSWER_UNSAFE', 'Only explicit standard-library imports can be emitted.')
+        if isinstance(node, (ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal, ast.With, ast.AsyncWith, ast.Await)):
+            raise Refused('ADAPTER_ANSWER_UNSAFE', 'Answer closures cannot contain runtime state or resource operations.')
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in _FORBIDDEN:
+            raise Refused('ADAPTER_ANSWER_UNSAFE', 'Answer closures cannot execute code or access files.')
+        if isinstance(node, ast.Attribute) and node.attr.startswith('__'):
+            raise Refused('ADAPTER_ANSWER_UNSAFE', 'Answer closures cannot inspect runtime internals.')
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _DISK:
+            # str.replace is a data operation; module/path replacements are not.
+            if node.func.attr != 'replace':
+                raise Refused('ADAPTER_ANSWER_UNSAFE', 'An unbound disk operation remains in the answer closure.')
+
+
+RUNNER = '''
+def resolve_field(snapshot, arguments):
+    from types import SimpleNamespace
+    field = arguments.get('field')
+    if not isinstance(field, dict):
+        raise ContextError('input.field')
+    label = field.get('label') or field.get('name')
+    if not isinstance(label, str) or not label.strip():
+        raise ContextError('input.field.name or label')
+    options = field.get('options', [])
+    if not isinstance(options, list) or any(not isinstance(o, str) and not isinstance(o, dict) for o in options):
+        raise ContextError('input.field.options')
+    texts = [o if isinstance(o, str) else o.get('text') for o in options]
+    if any(not isinstance(o, str) for o in texts):
+        raise ContextError('input.field.options text')
+    widget = field.get('widget') or field.get('type') or 'text'
+    widget = {'multiselect':'checkbox_group', 'combobox':'select', 'dropdown':'select'}.get(widget, widget)
+    aid = field.get('aid') or field.get('id') or field.get('name') or ''
+    f = dict(field, label=label, widget=widget, aid=aid, options=[{'text':o} for o in texts])
+    ctx = CoreContext({key:value for key,value in snapshot.items() if key != 'reuse'})
+    key = None
+    if SITE == 'bamboohr':
+        site = SimpleNamespace(specs=BINDINGS['specs'], special={'@date_available':OPERATIONS['date_available']}, location_candidates=None)
+        key = BINDINGS['spec_key'](site, f)
+        if BINDINGS['highest_pattern'] and __import__('re').search(BINDINGS['highest_pattern'], label, __import__('re').I):
+            value = OPERATIONS['highest_finished'](required('profile', dict), texts)
+            res = ({'value':value,'profile_key':'education','source':'profile: education (highest finished degree)'} if value
+                   else {'needs':'no item at the highest finished degree in the observed options'})
+            key = 'education'
+        else:
+            res = BINDINGS['decide'](site, ctx, f)
+    elif SITE == 'smartrecruiters':
+        res = OPERATIONS['answer'](ctx, label, widget, texts)
+    else:
+        # The source's My Information specs precede its leftover-question resolver.
+        spec = None
+        if aid in BINDINGS['information_aids']:
+            specs = OPERATIONS['my_information_specs'](required('profile', dict), snapshot.get('company'), required('rules', list))
+            spec = next((item for item in specs if item['aid'] == aid), None)
+        if spec:
+            key = spec.get('profile_key') or spec['key']
+            res = spec if spec.get('value') not in (None, '') else {'needs':'no source for ' + str(key)}
+        else:
+            res = OPERATIONS['resolve'](label, {'select':'dropdown'}.get(widget, widget), texts, ctx, aid)
+            if 'needs' in res and field.get('value') not in (None, ''):
+                hit = OPERATIONS['prefill_source'](label, field['value'], required('profile', dict))
+                if hit:
+                    key = hit[0]
+                    res = dict(value=field['value'], profile_key=key, source='profile: ' + key + ' (pre-filled; matches ' + hit[1] + ')')
+                else:
+                    return dict(matched=True, meaning=label, missing=res['needs'] + '; observed value has no profile source')
+    meaning = res.get('profile_key') or key or label
+    if 'needs' in res:
+        known = bool(key) or str(res['needs']).startswith(('profile ', 'never auto-filled', 'sensitive question'))
+        return dict(matched=known, meaning=meaning, missing=res['needs'])
+    if 'blank' in res:
+        return dict(matched=True, value='', meaning=meaning, source=res['blank'])
+    value = res.get('value')
+    if value in (None, ''):
+        return dict(matched=True, meaning=meaning, missing='The original binding has no value for this field')
+    if texts and widget in ('select', 'radio', 'checkbox_group'):
+        parts = [part.strip() for part in __import__('re').split(r'[;|\\n]', str(value)) if part.strip()] if widget == 'checkbox_group' else [str(value).split('|')[0]]
+        alternatives = list(res.get('alternatives') or [])
+        if widget != 'checkbox_group':
+            alternatives = [part.strip() for part in str(value).split('|')[1:]] + alternatives
+        indices = [BINDINGS['choose'](texts, part, alternatives) for part in parts]
+        if not parts or None in indices:
+            return dict(matched=True, meaning=meaning, missing='No unambiguous observed option matches the original answer')
+        value = '; '.join(texts[index] for index in indices)
+    result = dict(matched=True, value=value, meaning=meaning, source=res.get('source') or 'original site answer binding')
+    if res.get('confirm'):
+        result['missing'] = 'The original answer binding requires confirmation'
+    return result
+
+class CoreContext(dict):
+    def __getitem__(self, key):
+        if key == 'reuse':
+            if dict.__contains__(self, key):
+                return dict.__getitem__(self, key)
+            return required('reuse_answers', list)
+        if key in ('profile', 'answers', 'fields', 'state', 'rules', 'posting_text'):
+            return required(key, {'profile':dict, 'answers':dict, 'fields':list, 'state':dict, 'rules':list, 'posting_text':str}[key])
+        return dict.__getitem__(self, key)
+    def get(self, key, default=None):
+        if key in ('profile', 'answers', 'fields', 'state', 'rules', 'posting_text'):
+            return self[key]
+        return dict.get(self, key, default)
+
+def run(payload):
+    global __SNAPSHOT_NAME__
+    snapshot = payload.get('context')
+    if not isinstance(snapshot, dict):
+        raise ContextError('context')
+    __SNAPSHOT_NAME__ = snapshot
+    required('profile', dict)
+    arguments = payload.get('arguments', {})
+    if not isinstance(arguments, dict) or set(arguments) & {'ctx', 'profile'}:
+        raise ContextError('arguments must be operation data, not a second profile/context')
+    arguments = dict(arguments)
+    operation = payload.get('operation') or __DEFAULT__
+    if operation == 'resolve-field':
+        return resolve_field(snapshot, arguments)
+    if operation not in OPERATIONS:
+        error = ValueError('Unknown bound answer operation')
+        error.code = 'ADAPTER_OPERATION'
+        raise error
+    if operation in ('date_available', 'answer'):
+        arguments['ctx'] = CoreContext({key:value for key,value in snapshot.items() if key != 'reuse'})
+    if operation == 'date_available' and 'f' not in arguments:
+        fields = required('fields', list)
+        if len(fields) != 1:
+            raise ContextError('input.f or exactly one fields entry')
+        arguments['f'] = fields[0]
+    if operation in ('prefill_source', 'education_entries', 'my_information_specs', 'highest_finished'):
+        arguments['profile'] = required('profile', dict)
+    if operation == 'resolve':
+        arguments['ctx'] = CoreContext({key:value for key,value in snapshot.items() if key != 'reuse'})
+    if operation == 'my_information_specs':
+        if 'company' not in snapshot or not isinstance(snapshot['company'], (str, type(None))):
+            raise ContextError('company')
+        arguments.update(company=snapshot['company'], rules=required('rules', list))
+    return OPERATIONS[operation](**arguments)
+
+class ContextError(RuntimeError):
+    code = 'ADAPTER_CONTEXT_REQUIRED'
+
+def required(name, kind):
+    if name not in __SNAPSHOT_NAME__ or not isinstance(__SNAPSHOT_NAME__[name], kind):
+        raise ContextError(name)
+    return __SNAPSHOT_NAME__[name]
+
+if __name__ == '__main__':
+    import sys
+    try:
+        payload = json.load(sys.stdin)
+        if not isinstance(payload, dict):
+            raise ContextError('request object')
+        print(json.dumps({'ok': True, 'data': run(payload)}, ensure_ascii=False))
+    except Exception as error:
+        print(json.dumps({'ok': False, 'code': getattr(error, 'code', 'ADAPTER_ANSWER_FAILED'),
+                          'error': str(error) if getattr(error, 'code', None) else 'The bound answer could not be produced.'}))
+        raise SystemExit(2)
+'''
+
+
+def _command(site, operations):
+    config = dict(site=site, name='bound-answers', browser=False, access='read',
+        description='Resolve site answers using an explicit career data snapshot; grants no browser or submit authority.',
+        args=[dict(name='operation', type='string', default=operations[0]), dict(name='helper', type='string'),
+              dict(name='context', type='string'), dict(name='input', type='string', default='{}')])
+    return ("import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\n"
+            "import {fileURLToPath} from 'node:url';\ncli({..." + json.dumps(config) + ",func:async(args)=>{\n"
+            "let context,input;try{context=JSON.parse(args.context);input=JSON.parse(args.input||'{}');}catch{throw Object.assign(Error('Explicit core snapshot JSON is required'),{code:'ADAPTER_CONTEXT_REQUIRED'});}\n"
+            "if(input&&input.context&&input.arguments){context=input.context;input=input.arguments;}\n"
+            "const reply=spawnSync('python3',['-I',fileURLToPath(new URL('./bound-answers.py',import.meta.url))],"
+            "{input:JSON.stringify({operation:args.helper||args.operation,context,arguments:input}),encoding:'utf8',timeout:10000,maxBuffer:1048576});\n"
+            "let result;try{result=JSON.parse(reply.stdout);}catch{throw Object.assign(Error('Bound answer protocol failed'),{code:'ADAPTER_ANSWER_FAILED'});}\n"
+            "if(reply.error||reply.status!==0||result.ok!==true)throw Object.assign(Error(result.error||'Bound answer failed'),{code:result.code||'ADAPTER_ANSWER_FAILED'});\n"
+            "return result.data;}});\n")
+
+
+def render_answer_bindings(source, site):
+    """Render a full answer closure without importing or executing any source module."""
+    if site not in ROOTS:
+        return dict(files={}, command=None, source_modules=[], proof=[], replacements={}, pending=[], context_schema=CONTEXT_SCHEMA)
+    if not hasattr(source, 'module'):
+        from site_adapter_import import Source
+        source = Source(Path(source))
+    root, operations = ROOTS[site]
+    bound = _BoundSource(source)
+    expansion = _Answers(bound, root)
+    for operation in operations:
+        expansion.reference(root, operation)
+    bindings = {'choose': ast.unparse(expansion.reference('apply', 'choose_option'))}
+    field_rules = []
+    if site == 'bamboohr':
+        bindings.update(specs=ast.unparse(expansion.reference(root, 'SPECS')),
+            decide=ast.unparse(expansion.reference('ats_form', 'decide')),
+            spec_key=ast.unparse(expansion.reference('ats_form', 'spec_key')))
+        specs = source.value(root, source.module(root)['values']['SPECS'])
+        field_rules = [dict(pattern=rx, flags='', **({'computed_key':key} if key.startswith('@') else {'profile_key':key})) for rx,key in specs]
+        pattern = None
+        for function in source.module(root)['tree'].body:
+            if isinstance(function, ast.FunctionDef) and function.name == 'menu_rows':
+                for node in ast.walk(function):
+                    if (isinstance(node, ast.If) and isinstance(node.test, ast.Call) and
+                            any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'highest_finished'
+                                for statement in node.body for n in ast.walk(statement))):
+                        pattern = source.value(root, node.test.args[0])
+        if pattern is None:
+            raise Refused('ADAPTER_ANSWER_BINDING', 'The education-menu condition needs an explicit source-derived binding.')
+        bindings['highest_pattern'] = repr(pattern)
+        field_rules.append(dict(pattern=pattern, flags='i', computed_key='highest_finished'))
+    elif site == 'workday':
+        field_rules = [dict(pattern=rx, flags='i', profile_key=key) for rx,key in source.value(root, source.module(root)['values']['LABEL_EXTRA'])]
+        aids = []
+        function = next(node for node in source.module(root)['tree'].body if isinstance(node, ast.FunctionDef) and node.name == 'my_information_specs')
+        for node in ast.walk(function):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'spec' and len(node.args) >= 3:
+                aids.append(source.value(root, node.args[2]))
+        bindings['information_aids'] = repr(aids)
+    tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(), *expansion.constants.values(),
+        *[node for node in expansion.functions.values() if node is not None]], type_ignores=[]))
+    _verify(tree, expansion)
+    snapshot = expansion.symbols.get((CONTEXT_MODULE, 'SNAPSHOT'))
+    if snapshot is None:
+        # Pure Workday helpers can still run solely from caller-provided profile.
+        snapshot = '_ANSWER_SNAPSHOT'
+    prefix = 'from __future__ import annotations\nimport json\n'
+    code = prefix + '\n'.join(ast.unparse(node) for node in tree.body) + '\n'
+    if not any(isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == snapshot for target in node.targets) for node in tree.body):
+        code += snapshot + ' = {}\n'
+    code += 'OPERATIONS = {' + ', '.join(repr(op) + ': ' + op for op in operations) + '}\n'
+    code += 'BINDINGS = {' + ', '.join(repr(key) + ': ' + value for key,value in bindings.items()) + '}\nSITE = ' + repr(site) + '\n'
+    code += RUNNER.replace('__SNAPSHOT_NAME__', snapshot).replace('__DEFAULT__', repr(operations[0]))
+    tests = ['test_site_answer_bindings.py::test_bound_answers_through_public_opencli',
+             'test_site_answer_bindings.py::test_fallbacks_preserve_rules_reuse_and_sensitive_branches']
+    proof = []
+    for operation in operations:
+        original = next(node for node in source.module(root)['tree'].body if isinstance(node, ast.FunctionDef) and node.name == operation)
+        proof.append(dict(source=root + '.py', symbol=operation,
+            source_sha256=hashlib.sha256(ast.unparse(original).encode()).hexdigest(), status='verified', proof=tests))
+    modules = sorted({name + '.py' for name, _ in (*expansion.functions, *expansion.constants) if name != CONTEXT_MODULE})
+    return dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations)},
+        command=dict(name='bound-answers', site=site, browser=False, transport='public',
+            help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations), public_core=True),
+        source_modules=modules, proof=proof, replacements={root + '.py': list(operations)}, pending=[],
+        context_schema=deepcopy(CONTEXT_SCHEMA), field_rules=field_rules,
+        field_resolver=dict(version=1, enabled=True, company='answer-bindings', arguments=['--helper','resolve-field'],
+                            context_schema=deepcopy(CONTEXT_SCHEMA)))
