@@ -259,6 +259,28 @@ They cannot authorize browser operations or submission. Missing branch data
 raises `ADAPTER_CONTEXT_REQUIRED`. Preserved user adapter holds and confirmation
 preferences remain optional user knowledge, separate from the core Q6 line.
 
+An enabled `schema_resolver` uses the same hashed-file contract and selects
+`company: "source-read"` with `arguments: ["--helper", "core-schema"]`. Invoke it
+with `--input` JSON containing the current `url` and optional explicit
+`record_url`, Greenhouse `board`, or observed `page_fields`; there is no
+`--context`. Results distinguish an available definition (including an empty
+list) from unavailable or unsupported definitions (`fields: null`). Definition
+fields contain keys, labels, required flags and option labels, never native
+selectors or write authority. `api_only` is null without page coverage, or the
+full unmatched definitions when coverage is supplied. Optional merged page data
+preserves native values and locators; appended unknown fields do not establish
+native readability.
+
+Greenhouse company layers copy the complete schema descriptor and bind only
+`input_defaults.board` from the configured literal string. Empty strings and
+whitespace are preserved; absent or null configuration supplies no board key.
+Other types refuse before company publication. The company's adapter-owned
+`source.json` retains the configuration, and `company_mapping` includes
+`schema_resolver_binding: {path, sha256, field: "board", value}` identifying those
+exact staged bytes. No board is derived from a feed API hostname or personal
+technology focus. Callable schema reads alone do not retire the source's
+high-level prefill or definition-blocker workflow.
+
 Static readers without an employer host are emitted as hashed, engine-only
 templates with `binding_templates` evidence and first-application context
 requirements. They do not invent registrations or run directly. Browser
