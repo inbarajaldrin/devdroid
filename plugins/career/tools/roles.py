@@ -125,12 +125,16 @@ class RoleCatalog:
         return value
 
     def catalog(self):
-        rows=[]
+        rows, current, overridden = [], {}, set()
         for name in self.names():
             resolved=self.get(name)
             source=self._load(name)
+            current[name] = source['default_digest']
+            if source['overridden']:
+                overridden.add(name)
             rows.append({**resolved,'editable_settings':source['editable_settings'],'source_prompt':source['prompt']})
-        return {'roles':rows,'notices':self.default_notices(), 'defaults_token':self.defaults_token()}
+        return {'roles':rows,'notices':self._notices(self._previous_defaults(), current, overridden),
+                'defaults_token':self._defaults_token(current)}
 
     def _defaults_path(self):
         path = self.root / '.private/role-defaults.json'
@@ -142,7 +146,11 @@ class RoleCatalog:
         return {name: self._load(name)['default_digest'] for name in self.names()}
 
     def defaults_token(self):
-        return hashlib.sha256(json.dumps(self.default_digests(), sort_keys=True,
+        return self._defaults_token(self.default_digests())
+
+    @staticmethod
+    def _defaults_token(current):
+        return hashlib.sha256(json.dumps(current, sort_keys=True,
             separators=(',', ':')).encode()).hexdigest()
 
     def _previous_defaults(self):
@@ -170,18 +178,23 @@ class RoleCatalog:
 
     def default_notices(self):
         previous = self._previous_defaults()
+        current = self.default_digests()
+        return self._notices(previous, current)
+
+    def _notices(self, previous, current, overridden=None):
         return [{'role': name, 'code': 'ROLE_DEFAULT_CHANGED',
                  'message': 'The shipped default changed; your role override was kept.'}
-                for name in self.names() if (row := self._load(name))['overridden']
-                and name in previous and previous[name] != row['default_digest']]
+                for name in current if (name in overridden if overridden is not None else self._load(name)['overridden'])
+                and name in previous and previous[name] != current[name]]
 
     def acknowledge_defaults(self, *, seen=None):
         """Record inspected defaults without changing any user role file."""
         with locked(self.root):
-            if seen is not None and seen != self.defaults_token():
+            current = self.default_digests()
+            if seen is not None and seen != self._defaults_token(current):
                 raise Refused('ROLE_DEFAULTS_CHANGED', 'Reload the role defaults before acknowledging their changes.')
-            notices = self.default_notices()
-            write_json(self._defaults_path(), self.default_digests())
+            notices = self._notices(self._previous_defaults(), current)
+            write_json(self._defaults_path(), current)
             return notices
 
     def save(self, name, settings, prompt):

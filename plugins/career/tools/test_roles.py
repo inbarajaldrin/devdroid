@@ -111,6 +111,26 @@ def test_readonly_catalog_does_not_establish_or_advance_baseline(tmp_path):
     assert (tmp_path / '.private/role-defaults.json').read_bytes() == before
 
 
+def test_plugin_change_after_ack_token_capture_remains_unacknowledged(tmp_path, monkeypatch):
+    defaults = tmp_path / 'plugin-defaults'
+    shutil.copytree(DEFAULTS, defaults)
+    catalog = RoleCatalog(tmp_path, defaults=defaults)
+    catalog.configure('reviewer', selected(), confirmed=True, prompt='Personal review')
+    reviewer = defaults / 'reviewer.md'
+    reviewer.write_text(reviewer.read_text() + '\nInspected guidance B\n')
+    inspected = catalog.default_digests()
+    seen = catalog.defaults_token()
+    original = catalog._defaults_token
+    def token_then_change(current):
+        token = original(current)
+        reviewer.write_text(reviewer.read_text() + '\nUnseen guidance C\n')
+        return token
+    monkeypatch.setattr(catalog, '_defaults_token', token_then_change)
+    assert catalog.acknowledge_defaults(seen=seen)[0]['role'] == 'reviewer'
+    assert read_json(tmp_path / '.private/role-defaults.json') == inspected
+    assert catalog.default_notices()[0]['role'] == 'reviewer'
+
+
 @pytest.mark.parametrize('state', [None, [], {'reviewer':False}, {'reviewer':'bad'}])
 def test_malformed_default_history_is_preserved(tmp_path, state):
     path = tmp_path / '.private/role-defaults.json'
