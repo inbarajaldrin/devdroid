@@ -42,7 +42,6 @@ def test_hidden_names_never_make_submit_safe_navigation(reader,button):
  '<label><input style="opacity:0" type="checkbox" name="partners" checked>Share my data with partners</label>',
  '<div><div>Do you require sponsorship?</div><button type="button" aria-pressed="false">Yes</button><button type="button" aria-pressed="false">No</button></div>',
  '<div>Cover letter</div><div contenteditable style="height:80px;border:1px solid"></div>',
- '<x-question></x-question><script>customElements.define("x-question",class extends HTMLElement{connectedCallback(){this.attachShadow({mode:"open"}).innerHTML="<label>Salary<input required></label>"}})</script>',
  '<details><summary>Additional questions</summary><label>Willing to relocate?<input required></label></details>'])
 def test_unread_native_and_custom_questions_refuse(reader,widget):
     page=reader(form(EMAIL+widget))

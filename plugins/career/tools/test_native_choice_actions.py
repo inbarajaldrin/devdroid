@@ -182,3 +182,12 @@ def test_entry_cli_preserves_dispatch_action_and_bounded_operation(tmp_path, mon
     monkeypatch.setattr(workflow, 'Workflow', Entrance)
     assert career.main(['--home',str(tmp_path),'entry','job-one','Education','--action','add']) == 0
     assert calls == [('entry','job-one',{'name':'Education','operation':'add','entry':None})]
+
+
+def test_composite_grouping_retains_a_previously_stopped_native_part(reader, tmp_path, monkeypatch):
+    from runtime import write_json
+    reader('<h1>Application</h1><form><fieldset><legend>From</legend><input id=month aria-label=Month placeholder=MM><input id=year aria-label=Year placeholder=YYYY></fieldset><button>Submit application</button></form>')
+    write_json(tmp_path / '.private/human-stops.json', ['Month'])
+    with pytest.raises(Refused) as error:
+        attached(reader, tmp_path, monkeypatch)
+    assert error.value.code == 'SENSITIVE_FIELD'

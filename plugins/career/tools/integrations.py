@@ -413,7 +413,7 @@ class OpenCLIBrowser:
             script = path.read_text().strip().removesuffix(';')
         rules = json.dumps(read_json(self.root / 'field-rules.json', {}))
         source = """(async (hashFiles=true, catalog={}, workspaceReader=PAGE_SCRIPT) => {
-          const core=await BASE(hashFiles,catalog);
+          const core=await BASE(hashFiles,catalog,STOPS);
           const sameSelector=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
           const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core)) : core;
           if (!page || !Array.isArray(page.fields)) throw new Error('Workspace reader must return named fields');

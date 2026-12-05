@@ -1,4 +1,4 @@
-(async (hashFiles = true, choiceCatalog = {}) => {
+(async (hashFiles = true, choiceCatalog = {}, humanStops = []) => {
   const dom=(__DOM_ROOTS__)(document);
   const ref=(el,id)=>dom.root(el).getElementById(id);
   const visible = el => {
@@ -132,7 +132,8 @@
   };
   const unreadable=[],unknown=[],fields=[],radios=new Set(),groups=new Set();
   const structured=(__STRUCTURED_FIELDS__)({queryAll:dom.all,visible,selector,label:name,
-    humanOnly:el=>el.type==='password' || humanAction.test([name(el),precedingContext(el)].join(' '))});
+    humanOnly:el=>el.type==='password' || humanAction.test([name(el),precedingContext(el)].join(' ')) ||
+      humanStops.includes(name(el)) || humanStops.includes('selector:'+location.origin+'|'+(typeof selector(el)==='string'?selector(el):JSON.stringify(selector(el))))});
   const dateParts=new Set(structured.handled.filter(belongs));
   for(const field of structured.fields)if(dateParts.size && field.write.parts.every(part=>{
     try{return dateParts.has(dom.resolve(part.selector));}catch{return false;}

@@ -185,7 +185,8 @@ def test_light_dom_reader_keeps_existing_submit_behavior_with_root_composition(r
     page=reader('''<h1>Application</h1><form onsubmit="event.preventDefault();document.body.dataset.clicks=String(Number(document.body.dataset.clicks||0)+1)"><label>Email<input type="email" value="example@example.test" required></label><button>Submit application</button></form>''')
     rows=[{**field,'options':field.get('options',[]),'missing':False,'human_completed':False} for field in page['fields']]
     approved={'rows':rows,'url':page['url'],'contract':page,'handle':'light-'+reader.url.rsplit('/',1)[-1],'nonce':'synthetic-light-nonce'}
-    source=Path(__file__).with_name('form-page.js').read_text().strip()[:-2].replace('__DOM_ROOTS__',root_source())
+    from reader_source import native_reader_source
+    source=native_reader_source()
     assert reader.command('eval',submit_source(approved,source))['career_submit'] is True
     assert clicks(reader)==1
     assert reader.command('eval',submit_source(approved,source))['code']=='ALREADY_ATTEMPTED'
