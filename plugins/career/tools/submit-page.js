@@ -1,6 +1,7 @@
 (async () => {
   const careerApproved = __APPROVED__;
   const readForm = __READER__;
+  const dom = (__DOM_ROOTS__)(document);
   const same = (a,b) => {
     if (a === b) return true;
     if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
@@ -8,56 +9,120 @@
     return keys.length===other.length && keys.every((key,index)=>key===other[index] && same(a[key],b[key]));
   };
   const refuse = (code='FORM_CHANGED') => ({career_submit:false,code});
-  const initialControl=document.querySelector(careerApproved.contract.submit_control.selector);
-  if (!initialControl) return refuse();
-  initialControl.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
-  const files=new Map(Array.from(document.querySelectorAll('input[type=file]')).map(el=>[el,el.files?.[0]]));
-  const hashed=await readForm(true);
-  const page=await readForm(false);
-  if (page.url!==careerApproved.url || page.unreadable.length || page.challenge || page.signed_out || page.blocked || page.account_creation || page.confirmation) return refuse();
-  for (const raw of page.safety_fields || []) {
-    if (raw.human_only && !(raw.type==='checkbox' && page.fields.some(f=>f.selector===raw.selector && f.human_completed && f.type==='checkbox')))return refuse();
-  }
-  const personalAction=/\b(?:create|register|sign\s*up|enroll|consent|terms|agree|accept|acknowledge|certify|signature|password|verification|captcha)\b/i;
-  if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && personalAction.test(c.name+' '+c.visible_name)))return refuse();
-  const invalid=Array.from(initialControl.form?.querySelectorAll('input:invalid,select:invalid,textarea:invalid') || []).filter(el=>!
-    page.fields.some(f=>f.type==='multiselect' && f.value && Object.values(f.option_selectors).some(s=>document.querySelector(s)===el)));
-  if (page.errors.length || invalid.length) return refuse('FORM_ERRORS');
-  const contract=careerApproved.contract;
-  if (!same(page.submit_control,contract.submit_control) || page.heading!==contract.heading || page.submission_terms!==(contract.submission_terms || '')) return refuse();
-  if (page.fields.length!==careerApproved.rows.length) return refuse();
-  const hashes=new Map(hashed.fields.map(field=>[field.name,field.sha256]));
-  const uploadIds=new Map(hashed.fields.map(field=>[field.name,field.upload_id]));
-  for (const field of page.fields) {
-    const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
-    if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
-    if (field.human_only && !(row.human_completed && field.type==='checkbox' && (!field.required || field.value==='Yes'))) return refuse();
-    const el=document.querySelector(field.selector);
-    if (!el || el.disabled) return refuse();
-    if (!same(row.write,field.write) || !same(row.compare,field.compare)) return refuse();
-    let value=field.value;
-    if (field.write?.command==='upload') {
-      value=field.value;
-      if (field.upload_pending || (field.upload_native!==false && el.files?.[0]!==files.get(el)) ||
-          uploadIds.get(field.name)!==field.upload_id || hashes.get(field.name)!==row.upload_sha256) return refuse();
-    }
-    if (value!==(field.write?.command==='upload' ? row.upload_name || '' : row.value)) return refuse();
-  }
-  const el=document.querySelector(page.submit_control.selector);
-  if (el!==initialControl || !page.submit_control.enabled || el.matches(':disabled')) return refuse();
-  const rect=el.getBoundingClientRect(), hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2);
-  if (hit!==el && !el.contains(hit)) return refuse('SUBMIT_OBSCURED');
-  const key='career:submit:'+careerApproved.handle;
+  const locator = field => field.locator || field.selector;
+  const resolve = field => dom.resolve(locator(field));
+  const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
+  const formOf = el => el.form || dom.closest(el,'form');
+  const digest = async file => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).map(b=>b.toString(16).padStart(2,'0')).join('');
   try {
-    if (sessionStorage.getItem(key)) return {career_submit:false,code:'ALREADY_ATTEMPTED'};
-    const probe=key+':probe:'+careerApproved.nonce;
-    sessionStorage.setItem(probe,careerApproved.nonce);
-    if (sessionStorage.getItem(probe)!==careerApproved.nonce) return refuse('SUBMIT_STORAGE');
-    sessionStorage.removeItem(probe);
-    if (careerApproved.dry_run) return {career_preflight:true,nonce:careerApproved.nonce};
-    sessionStorage.setItem(key,careerApproved.nonce);
-  } catch {return {career_submit:false,code:'SUBMIT_STORAGE'};}
-  // One DOM click, with no native-click fallback or retry. Intent is already durable on disk.
-  el.click();
-  return {career_submit:true,clicked:true,click_method:'guarded-dom',nonce:careerApproved.nonce};
+    const initialControl=resolve(careerApproved.contract.submit_control);
+    initialControl.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+    const elements=new Set(dom.all('*'));
+    const nativeControls=new Set(Array.from(elements).filter(el=>el.matches('input,select,textarea')));
+    const files=new Map(Array.from(nativeControls).filter(el=>el.matches('input[type=file]')).map(el=>[el,Array.from(el.files || [])]));
+    const hashed=await readForm(true);
+    const nativeHashes=new Map();
+    for (const field of hashed.fields) if (field.write?.command==='upload') {
+      const el=resolve(field), selected=files.get(el);
+      if (selected?.length) {
+        if (selected.length!==1) return refuse();
+        nativeHashes.set(el,await digest(selected[0]));
+      }
+    }
+    const page=await readForm(false);
+    if (page.url!==careerApproved.url || page.unreadable.length || page.challenge || page.signed_out || page.blocked || page.account_creation || page.confirmation) return refuse();
+    for (const raw of page.safety_fields || []) {
+      if (raw.human_only && !(raw.type==='checkbox' && page.fields.some(f=>same(locator(f),locator(raw)) && f.human_completed && f.type==='checkbox')))return refuse();
+    }
+    const personalAction=/\b(?:create|register|sign\s*up|enroll|consent|terms|agree|accept|acknowledge|certify|signature|password|verification|captcha)\b/i;
+    if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && personalAction.test(c.name+' '+c.visible_name)))return refuse();
+    const activeForm=formOf(initialControl);
+    const invalid=activeForm ? dom.all('input:invalid,select:invalid,textarea:invalid').filter(el=>formOf(el)===activeForm && !
+      page.fields.some(f=>f.type==='multiselect' && f.value && Object.values(f.option_selectors).some(s=>dom.resolve(s)===el))) : [];
+    if (page.errors.length || invalid.length) return refuse('FORM_ERRORS');
+    const contract=careerApproved.contract;
+    if (!same(page.submit_control,contract.submit_control) || page.heading!==contract.heading || page.submission_terms!==(contract.submission_terms || '')) return refuse();
+    if (page.fields.length!==careerApproved.rows.length) return refuse();
+    const hashes=new Map(hashed.fields.map(field=>[field.name,field.sha256]));
+    const uploadIds=new Map(hashed.fields.map(field=>[field.name,field.upload_id]));
+    for (const field of page.fields) {
+      const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
+      const earlier=hashed.fields.find(other=>other.name===field.name);
+      if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
+      if (!earlier || !same(locator(earlier),locator(field)) || !same(earlier.option_selectors,field.option_selectors)) return refuse();
+      if (field.human_only && !(row.human_completed && field.type==='checkbox' && (!field.required || field.value==='Yes'))) return refuse();
+      const el=resolve(field);
+      if (!el.isConnected || !elements.has(el) || el.disabled || el.matches(':disabled') || dom.closest(el,'[inert],[aria-disabled=true]')) return refuse();
+      if (!same(row.write,field.write) || !same(row.compare,field.compare)) return refuse();
+      const nativeType=el.tagName==='TEXTAREA'?'textarea':el.tagName==='SELECT'?'select':el.type;
+      if (el.matches('input,select,textarea') && ['fill','type','select','check','uncheck'].includes(field.write?.command) && nativeType!==field.type) return refuse();
+      for (const part of field.write?.parts || []) {
+        const member=dom.resolve(part.selector);
+        if (!nativeControls.has(member) || !dom.contains(el,member) || member.disabled || member.matches(':disabled') || dom.closest(member,'[inert],[aria-disabled=true]')) return refuse();
+      }
+      let value=field.value;
+      if (field.write?.command==='upload') {
+        if (field.upload_pending || uploadIds.get(field.name)!==field.upload_id || hashes.get(field.name)!==row.upload_sha256) return refuse();
+        const native=el.matches('input[type=file]'), selected=files.get(el);
+        if (field.upload_native!==false && !native) return refuse();
+        if (native && (!selected || selected.length>1 || el.files.length!==selected.length ||
+            Array.from(el.files).some((file,index)=>file!==selected[index]) || nativeHashes.get(el)!==row.upload_sha256 ||
+            (el.files[0]?.name || '')!==(row.upload_name || ''))) return refuse();
+      } else if (['check','toggle-options'].includes(field.write?.command) && (field.type==='radio' || field.type==='multiselect')) {
+        const type=field.type==='radio'?'radio':'checkbox';
+        const options=Object.entries(field.option_selectors || {}).map(([label,path])=>({label,el:dom.resolve(path)}));
+        if (!options.length || new Set(options.map(option=>option.el)).size!==options.length || !options.some(option=>option.el===el)) return refuse();
+        if (options.some(option=>!option.el.matches(`input[type=${type}]`) || !nativeControls.has(option.el) || option.el.checked && option.el.matches(':disabled'))) return refuse();
+        const group=dom.all(`input[type=${type}]`).filter(other=>dom.root(other)===dom.root(el) && other.form===el.form && other.name===el.name);
+        if (!el.name || group.length!==options.length || group.some(other=>!options.some(option=>option.el===other))) return refuse();
+        if (!same(options.map(option=>option.label),field.options)) return refuse();
+        value=options.filter(option=>option.el.checked).map(option=>option.label).join('; ');
+        if (value!==field.value) return refuse();
+      } else if (el.matches('select') && field.type==='select') {
+        if (el.multiple || !same(Array.from(el.options).map(text),field.options)) return refuse();
+        if (el.value && (el.selectedOptions[0]?.disabled || el.selectedOptions[0]?.parentElement?.disabled)) return refuse();
+        value=el.value?text(el.selectedOptions[0]):'';
+        if (value!==field.value) return refuse();
+      } else if (el.matches('input[type=checkbox]') && field.type==='checkbox') {
+        value=el.checked?'Yes':'No';
+        if (value!==field.value) return refuse();
+      } else if (el.matches('input,textarea') && ['fill','type'].includes(field.write?.command)) {
+        value=el.value;
+        if (value!==field.value) return refuse();
+      } else if (field.write?.command==='choose-option') {
+        const options=Object.entries(field.option_selectors || {}).map(([label,path])=>({label,el:dom.resolve(path)}));
+        if (!same(options.map(option=>option.label),field.options) || options.some(option=>!elements.has(option.el) || !dom.contains(el,option.el))) return refuse();
+        const chosen=options.find(option=>option.label===value);
+        if (value && (!chosen || chosen.el.disabled || chosen.el.matches(':disabled') || dom.closest(chosen.el,'[inert],[aria-disabled=true]'))) return refuse();
+      }
+      if (value!==(field.write?.command==='upload' ? row.upload_name || '' : row.value)) return refuse();
+    }
+    const el=resolve(page.submit_control);
+    if (el!==initialControl || !page.submit_control.enabled || el.matches(':disabled') || dom.closest(el,'[inert],[aria-disabled=true]')) return refuse();
+    const currentControls=dom.all('input,select,textarea');
+    if (currentControls.length!==nativeControls.size || currentControls.some(control=>!nativeControls.has(control))) return refuse();
+    const rect=el.getBoundingClientRect(), x=rect.left+rect.width/2, y=rect.top+rect.height/2;
+    let hit=document.elementFromPoint(x,y);
+    const visited=new Set();
+    while (hit?.shadowRoot && !visited.has(hit)) {
+      visited.add(hit);
+      const inner=hit.shadowRoot.elementFromPoint(x,y);
+      if (!inner || inner===hit) break;
+      hit=inner;
+    }
+    if (!rect.width || !rect.height || hit!==el && !dom.contains(el,hit)) return refuse('SUBMIT_OBSCURED');
+    const key='career:submit:'+careerApproved.handle;
+    try {
+      if (sessionStorage.getItem(key)) return {career_submit:false,code:'ALREADY_ATTEMPTED'};
+      const probe=key+':probe:'+careerApproved.nonce;
+      sessionStorage.setItem(probe,careerApproved.nonce);
+      if (sessionStorage.getItem(probe)!==careerApproved.nonce) return refuse('SUBMIT_STORAGE');
+      sessionStorage.removeItem(probe);
+      if (careerApproved.dry_run) return {career_preflight:true,nonce:careerApproved.nonce};
+      sessionStorage.setItem(key,careerApproved.nonce);
+    } catch {return {career_submit:false,code:'SUBMIT_STORAGE'};}
+    // One DOM click, with no native-click fallback or retry. Intent is already durable on disk.
+    el.click();
+    return {career_submit:true,clicked:true,click_method:'guarded-dom',nonce:careerApproved.nonce};
+  } catch {return refuse();}
 })()
