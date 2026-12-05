@@ -1,6 +1,8 @@
 Career site knowledge lives in the user's OpenCLI directories, `~/.opencli/clis/<site>/`.
 OpenCLI 2.0.3 loads JavaScript commands importing `cli` from
 `@jackwener/opencli/registry`. Career ships no employer adapters.
+The runtime reads its required version from sign-in's `browser/versions.json`,
+using the source sibling or installed sign-in entrance; career keeps no second pin.
 
 Each site's `career.json` uses this versioned interface:
 
@@ -108,3 +110,24 @@ or install anything into the real OpenCLI home. The updater owns staging,
 confirmation, backups, installation and rollback.
 Call `site_adapter_import.assert_complete(receipt)` before switch-over; it raises
 `ADAPTER_PORT_REQUIRED` for unresolved source behavior.
+
+`source.dependencies` hashes the local Python import closure as well as direct
+entry files. Conversion verifies those inputs again before writing staged output.
+`core_replacements` records source symbols, source digests, semantic targets and
+representative fixture tests for retired workflow and browser APIs. It does not
+make an obsolete API callable. Source-specific computed values remain pending
+until their adapter helpers exist. `field_rules` preserves static site pattern
+and profile-key mappings; all layers' rules are included in `describe()` knowledge.
+
+`code_complete` describes executable conversion; `complete` additionally requires
+the site's browser bindings to be proved. `binding_checks` keeps each pending
+visible read/fill/guard proof distinct from a shared facility's presence. The
+switch-over owner records `status: "verified"` only after the corresponding
+visible fixture/live evidence succeeds, then uses the result returned by
+`assert_complete()`. Unproved bindings raise `ADAPTER_BINDING_UNPROVEN`.
+
+The recognized LinkedIn search rewrite replaces its private cookie/fetch pair
+with sign-in's protected `page.request()` GET. Search filters, pagination and
+result parsing remain in the adapter. `rewrites` records this transformation and
+its source digest. An edited, unrecognized private-cookie block refuses with
+`ADAPTER_REWRITE_REQUIRED`; raw-cookie access is never enabled.

@@ -15,6 +15,8 @@ from pathlib import Path
 from runtime import Refused
 from site_adapters import OPENCLI_VERSION, identifier, inside
 from site_helper_port import port_helpers
+from site_core_replacements import replacement
+from site_adapter_rewrites import protected_csrf_get
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -34,23 +36,36 @@ def _sources(root):
 
 def plan_import(source_tools):
     root = Path(source_tools).resolve()
+    if not root.is_dir():
+        raise Refused('ADAPTER_SOURCE', 'Choose an existing source tools directory.')
     files = []
     for file in _sources(root):
         relative = str(file.relative_to(root))
         inside(root, relative)
         files.append(dict(path=relative, sha256=digest(file.read_bytes()), kind='opencli' if file.suffix == '.js' else 'python'))
-    return dict(version=1, opencli=OPENCLI_VERSION, files=files)
+    source=Source(root)
+    dependencies=set()
+    for row in files:
+        if row['kind']=='python':
+            dependencies.update(source.closure(Path(row['path']).stem))
+    entries={row['path'] for row in files}
+    return dict(version=1, opencli=OPENCLI_VERSION, files=files,
+        dependencies=[dict(path=name,sha256=digest(inside(root,name).read_bytes()),kind='python-dependency') for name in sorted(dependencies-entries)])
 
 
 class Source:
-    def __init__(self, root):
-        self.root, self.modules, self.stack = root, {}, set()
+    def __init__(self, root, expected=None):
+        self.root, self.modules, self.stack, self.expected = root, {}, set(), expected or {}
 
     def module(self, name):
-        identifier(name.replace('_', '-'))
+        if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*',name):
+            raise Refused('ADAPTER_DEPENDENCY','Local Python dependencies must use module names.')
         if name not in self.modules:
             file = inside(self.root, name + '.py')
-            text = file.read_text()
+            raw = file.read_bytes()
+            if name+'.py' in self.expected and digest(raw)!=self.expected[name+'.py']:
+                raise Refused('ADAPTER_SOURCE_CHANGED','Source changed after the conversion plan was recorded.')
+            text = raw.decode()
             try:
                 tree = ast.parse(text)
             except SyntaxError as error:
@@ -87,6 +102,14 @@ class Source:
             return self.constant(module, node.id)
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             return self.value(module, node.left) + self.value(module, node.right)
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return [self.value(module, item) for item in node.elts]
+        if isinstance(node, ast.Dict):
+            return {self.value(module,key):self.value(module,value) for key,value in zip(node.keys,node.values)}
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == 're' and node.func.attr == 'compile' and node.args:
+            pattern = self.value(module, node.args[0])
+            flags = ast.unparse(node.args[1]) if len(node.args)>1 else ''
+            return dict(pattern=pattern, flags=''.join(flag for token,flag in (('I','i'),('M','m'),('S','s')) if re.search(r'\b'+token+r'\b',flags)))
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
             imported = self.module(module)['imports'][node.value.id]
             return self.constant(imported, node.attr)
@@ -139,7 +162,7 @@ def _page_parts(source, module):
     return '', None, scripts
 
 
-def _page_program(source, module):
+def _page_program(source, module, rules=None):
     prelude, state, scripts = _page_parts(source, module)
     if not state:
         return None
@@ -152,7 +175,7 @@ def _page_program(source, module):
     field_call = '('+fields+')()' if fields and ARROW.match(fields) else 'Array.isArray(state) ? state : []'
     site = module.removesuffix('_page').replace('_','-')
     return ('(() => {' + prelude + '\nconst state = (' + state + ')();\n'
-            'return {platform:'+json.dumps(site)+',state,fields:'+field_call+'};})')
+            'return {platform:'+json.dumps(site)+',state,fields:'+field_call+',rules:'+json.dumps(rules or [])+'};})')
 
 
 def _extension(observation):
@@ -200,9 +223,11 @@ cli({site,name:'submit',domain,browser:true,access:'write',navigateBefore:false,
 
 
 def assert_complete(receipt):
-    if not receipt.get('complete') or receipt.get('pending'):
+    if receipt.get('pending'):
         raise Refused('ADAPTER_PORT_REQUIRED', 'Site helpers still require executable replacements; migration must not switch over.')
-    return receipt
+    if any(check.get('status')!='verified' for check in receipt.get('binding_checks',[])):
+        raise Refused('ADAPTER_BINDING_UNPROVEN', 'A replaced browser facility still needs visible read, fill and guard proof for its site binding.')
+    return dict(receipt, complete=True)
 
 
 def _data_command(site, domain, command, module, helpers):
@@ -234,8 +259,8 @@ def convert(source_tools, destination_clis, *, domains=None):
     if not isinstance(domains, dict) or any(not isinstance(value, str) or not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+', value) for value in domains.values()):
         raise Refused('ADAPTER_DOMAIN', 'Supply verified site hostnames without schemes, ports or paths.')
     plan = plan_import(root)
-    source = Source(root)
-    output, sites, pending, replacements = {}, {}, [], {}
+    source = Source(root,{row['path']:row['sha256'] for row in plan['files']+plan['dependencies']})
+    output, sites, pending, replacements, bindings, rewrites = {}, {}, [], {}, [], {}
 
     def put(site, relative, text):
         identifier(site)
@@ -257,6 +282,43 @@ def convert(source_tools, destination_clis, *, domains=None):
             state['commands'].setdefault('detail', dict(name='data-'+stem, help='Site data helpers: '+', '.join(ported['helpers'])))
         return ported
 
+    def core_symbols(module, nodes):
+        mapped = {}
+        for node in nodes:
+            spec = replacement(module, node)
+            if spec:
+                mapped[node.name] = spec
+                if spec['binding'] == 'requires-visible-proof':
+                    bindings.append(dict(source=module+'.py', symbol=node.name, source_sha256=spec['source_sha256'],
+                        site=module.removesuffix('_page').replace('_','-'), facility=spec['target'], status='requires-visible-proof', proof=spec['proof']))
+        if mapped:
+            replacements.setdefault(module+'.py',{}).update(mapped)
+        return set(mapped)
+
+    def field_rules(module, site):
+        values=source.module(module)['values']
+        node=values.get('SPECS')
+        if not isinstance(node,(ast.List,ast.Tuple)):
+            return
+        rules=[]
+        for index,item in enumerate(node.elts):
+            try:
+                row=source.value(module,item)
+                pattern=row.get('label') if isinstance(row,dict) else row[0]
+                key=row.get('key') if isinstance(row,dict) else row[1]
+                note=row.get('note') if isinstance(row,dict) else row[2] if len(row)>2 else None
+                flags='i'
+                if isinstance(pattern,dict):
+                    pattern,flags=pattern['pattern'],pattern['flags']
+                if not isinstance(pattern,str) or key is not None and not isinstance(key,str):
+                    raise ValueError('Unresolved rule')
+                rules.append(dict(pattern=pattern,flags=flags,profile_key=key,note=note))
+            except (ValueError,KeyError,TypeError,IndexError,FileNotFoundError):
+                pending.append(dict(site=site,source=module+'.py',reason='Field binding needs an executable port',definitions=['SPECS['+str(index)+']']))
+        sites[site].setdefault('field_rules',[]).extend(rules)
+        if rules:
+            put(site,'field-rules.json',json.dumps(sites[site]['field_rules'],ensure_ascii=False,indent=2)+'\n')
+
     for row in plan['files']:
         relative = Path(row['path'])
         if row['kind'] == 'opencli':
@@ -265,7 +327,7 @@ def convert(source_tools, destination_clis, *, domains=None):
             site = identifier(relative.parts[1])
             text = inside(root, str(relative)).read_text()
             # Preserve local module layout and its complete static JS import closure.
-            _copy_js(root / 'opencli_adapters' / site, relative.relative_to(Path('opencli_adapters') / site), site, put)
+            _copy_js(root / 'opencli_adapters' / site, relative.relative_to(Path('opencli_adapters') / site), site, put, rewrites=rewrites)
             sites.setdefault(site, dict(commands={}, sources=[]))['sources'].append(row['path'])
             for command in re.findall(r'\bname\s*:\s*[\'"]([a-z][a-z0-9-]*)[\'"]', text):
                 canonical = 'detail' if command == 'job' else command
@@ -300,28 +362,33 @@ def convert(source_tools, destination_clis, *, domains=None):
                     pending.append(dict(site=site, source=row['path'], reason='Missing verified domain'))
             replacements[row['path']] = dict(READ_JS='reader_source.native_reader_source',
                 browser='integrations.OpenCLIBrowser', application_state='workflow.Workflow')
-            other = [n.name for n in source.module(module)['tree'].body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name not in ('parse_greenhouse','ashby_fields')]
+            nodes = [n for n in source.module(module)['tree'].body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+            mapped = core_symbols(module,nodes)
+            other = [n.name for n in nodes if n.name not in ('parse_greenhouse','ashby_fields') and n.name not in mapped]
             if other:
                 pending.append(dict(site='shared', source=row['path'], reason='Verify remaining helpers against shared core replacements', definitions=other))
             continue
         site = identifier(module.removeprefix('apply_').removesuffix('_page').replace('_', '-'))
         state = sites.setdefault(site, dict(commands={}, sources=[]))
         state['sources'].append(row['path'])
+        field_rules(module,site)
         doc = ast.get_docstring(source.module(module)['tree']) or ''
         if doc:
             state.setdefault('cautions', []).append(_redact_paths(doc, root)[:1500])
         closure = source.closure(module)
+        state.setdefault('dependencies',[]).extend(name for name in closure if name not in state.get('dependencies',[]))
         evidence = {name: _redact_paths(text, root) for name, text in closure.items()}
         put(site, 'migration/' + module + '.json', json.dumps(dict(version=1, entry=relative.name, modules=evidence), ensure_ascii=False, indent=2) + '\n')
         definitions = [n.name for n in source.module(module)['tree'].body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
         ported = port_data(site, module)
-        unresolved = [name for name in definitions if name not in ported['helpers']]
+        mapped = core_symbols(module,source.module(module)['tree'].body)
+        unresolved = [name for name in definitions if name not in ported['helpers'] and name not in mapped]
         if unresolved:
             pending.append(dict(site=site, source=row['path'], reason='Python helpers require a port onto the shared career engine', definitions=unresolved))
         if ported['helpers'] and not domains.get(site):
             pending.append(dict(site=site, source=row['path'], reason='Missing verified domain for site data helpers', definitions=ported['helpers']))
         if module.endswith('_page'):
-            program = _page_program(source, module)
+            program = _page_program(source, module, state.get('field_rules'))
             domain = domains.get(site)
             if program and domain:
                 if not isinstance(domain, str) or not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+', domain):
@@ -348,11 +415,18 @@ def convert(source_tools, destination_clis, *, domains=None):
             notes += '\nData helpers: ' + '; '.join(name+': '+', '.join(helpers) for name, helpers in state['data_helpers'].items())+'\n'
         if state.get('cautions'):
             notes += '\n'+ '\n\n'.join(state['cautions'])+'\n'
+        if state.get('field_rules'):
+            notes += '\nField binding rules are in field-rules.json. Computed @keys require their named site helper; never guess a personal value.\n'
+        if any(name.startswith(site+'/') for name in rewrites):
+            notes += '\nAuthenticated search reads use sign-in’s protected same-origin GET request. The request token remains inside sign-in; filters and pagination stay in the site command.\n'
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
-            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'], **({'reader': state['reader']} if 'reader' in state else {})), companies={}, applications={}), indent=2) + '\n')
+            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'], **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies={}, applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
     # Validate every target before writing any output; staging is the updater's transaction.
+    for row in plan['files']+plan['dependencies']:
+        if digest(inside(root,row['path']).read_bytes())!=row['sha256']:
+            raise Refused('ADAPTER_SOURCE_CHANGED','Source or a local dependency changed during conversion; no output was written.')
     for relative in output:
         if (destination / relative).exists():
             raise Refused('ADAPTER_EXISTS', 'An adapter file already exists; preserve user changes and choose an empty staging directory.')
@@ -361,12 +435,13 @@ def convert(source_tools, destination_clis, *, domains=None):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
     mapping = {row['path']: [name for name in sorted(output) if name.split('/')[0] in
-               [site for site, state in sites.items() if row['path'] in state['sources']]] for row in plan['files']}
-    return dict(version=1, opencli=OPENCLI_VERSION, source=plan, sites=sites, mapping=mapping, core_replacements=replacements, pending=pending, complete=not pending,
+               [site for site, state in sites.items() if row['path'] in state['sources'] or row['path'] in state.get('dependencies',[])]] for row in plan['files']+plan['dependencies']}
+    return dict(version=1, opencli=OPENCLI_VERSION, source=plan, sites=sites, mapping=mapping, core_replacements=replacements,
+                binding_checks=bindings, rewrites=rewrites, pending=pending, code_complete=not pending, complete=not pending and not bindings,
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})
 
 
-def _copy_js(base, relative, site, put, seen=None):
+def _copy_js(base, relative, site, put, seen=None, rewrites=None):
     seen = set() if seen is None else seen
     path = inside(base, str(relative))
     key = str(path.relative_to(base.resolve()))
@@ -374,6 +449,14 @@ def _copy_js(base, relative, site, put, seen=None):
         return
     seen.add(key)
     text = path.read_text()
+    if 'page.getCookies(' in text:
+        if site!='linkedin' or key!='search.js':
+            raise Refused('ADAPTER_PRIVATE_BROWSER','Port private browser calls to a protected site request before migration.')
+        before=digest(text.encode())
+        text=protected_csrf_get(text)
+        if rewrites is not None:
+            rewrites[site+'/'+key]=dict(operation='protected-csrf-get-v1',source_sha256=before,
+                proof=['test_site_search_adapters.py::test_linkedin_search_uses_protected_get_without_cookie_exposure'])
     text = _redact_paths(text, base.parent.parent)
     text = text.replace('/opt/homebrew/lib/node_modules/@jackwener/opencli', '@jackwener/opencli')
     # Package exports remain OpenCLI's public imports; relative imports stay site-local.
@@ -387,7 +470,7 @@ def _copy_js(base, relative, site, put, seen=None):
     for imported in imports:
         if imported.startswith('.'):
             dependency = inside(base, str(Path(key).parent / imported))
-            _copy_js(base, dependency.relative_to(base.resolve()), site, put, seen)
+            _copy_js(base, dependency.relative_to(base.resolve()), site, put, seen, rewrites=rewrites)
         elif not imported.startswith('@jackwener/opencli/') and not imported.startswith('node:'):
             raise Refused('ADAPTER_DEPENDENCY', 'Declare and port non-OpenCLI package dependencies before converting this site.')
     put(site, key, text)

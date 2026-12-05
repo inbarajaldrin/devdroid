@@ -137,6 +137,8 @@ def test_converter_maps_hashes_preserves_closure_and_refuses_overwrite(source, t
     assert receipt['complete'] is False
     assert receipt['pending']
     assert receipt['mapping']['example_page.py']
+    assert any(row['path']=='helper.py' for row in receipt['source']['dependencies'])
+    assert receipt['mapping']['helper.py']
     for relative, expected in receipt['files'].items():
         assert hashlib.sha256((destination / relative).read_bytes()).hexdigest() == expected
     closure = json.loads((destination / 'example/migration/apply_example.json').read_text())
@@ -157,6 +159,69 @@ def test_missing_domain_is_pending_and_local_js_escape_refuses(source, tmp_path)
         convert(source, tmp_path / 'second')
     assert error.value.code == 'ADAPTER_PATH'
     assert not (tmp_path / 'second').exists()
+
+
+def test_source_change_during_conversion_writes_no_output(source,tmp_path,monkeypatch):
+    import site_adapter_import
+    original=site_adapter_import._page_program
+    def changed(*args,**kwargs):
+        result=original(*args,**kwargs)
+        (source/'helper.py').write_text('def name(url):\n    return "changed"\n')
+        return result
+    monkeypatch.setattr(site_adapter_import,'_page_program',changed)
+    with pytest.raises(Refused) as error:
+        convert(source,tmp_path/'output',domains={'example':'careers.example.invalid'})
+    assert error.value.code=='ADAPTER_SOURCE_CHANGED'
+    assert not (tmp_path/'output').exists()
+
+
+def test_core_replacement_records_semantics_without_claiming_a_site_binding_proof(tmp_path):
+    from site_adapter_import import assert_complete
+    source=tmp_path/'source';source.mkdir()
+    (source/'workday_page.py').write_text('STATE="() => ({step: \\"Review\\"})"\nclass Page:\n    pass\ndef set_text(page,field,value):\n    page.fill(field,value)\n')
+    receipt=convert(source,tmp_path/'output',domains={'workday':'careers.example.invalid'})
+    assert receipt['code_complete'] and not receipt['complete'] and not receipt['pending']
+    assert receipt['core_replacements']['workday_page.py']['set_text']['target']=='integrations.OpenCLIBrowser.fill'
+    check=receipt['binding_checks'][0]
+    assert check['source_sha256'] and check['proof'] and check['status']=='requires-visible-proof'
+    with pytest.raises(Refused) as error:assert_complete(receipt)
+    assert error.value.code=='ADAPTER_BINDING_UNPROVEN'
+
+
+def test_static_field_binding_knowledge_is_loaded_and_supplied_with_observations(source,tmp_path):
+    file=source/'apply_example.py'
+    file.write_text('SPECS=[(r"^name$","name.full_name"),(r"^custom$","@computed","User-specific helper")]\n')
+    destination=tmp_path/'output'
+    receipt=convert(source,destination,domains={'example':'careers.example.invalid'})
+    api=SiteAdapters(destination,normalizer=FIXTURE_NORMALIZER)
+    knowledge=api.describe('example')
+    assert knowledge['field_rules'][0]['profile_key']=='name.full_name'
+    assert knowledge['field_rules'][1]['profile_key']=='@computed'
+    assert 'name.full_name' in knowledge['reader']['source']
+    assert 'field-rules.json' in receipt['sites']['example']['commands']['form']['help'] or (destination/'example/field-rules.json').is_file()
+
+
+def test_normalizer_composition_uses_exact_shared_core_helpers():
+    from site_adapters import compose_normalizer
+    from root_actions import root_source
+    source=compose_normalizer('((core, observation)=>({core, observation,structured:__STRUCTURED_FIELDS__,prompt:__PROMPT_READER__,roots:__DOM_ROOTS__}))')
+    assert '__STRUCTURED_FIELDS__' not in source and '__PROMPT_READER__' not in source and '__DOM_ROOTS__' not in source
+    assert root_source() in source
+
+
+def test_opencli_version_comes_from_sign_in_source_or_installed_runtime(tmp_path,monkeypatch):
+    import integrations
+    from runtime import CODE
+    from site_adapters import OPENCLI_VERSION,opencli_version
+    assert OPENCLI_VERSION==json.loads((CODE.parent/'sign-in/browser/versions.json').read_text())['opencli']['version']
+    installed=tmp_path/'runtime';(installed/'scripts').mkdir(parents=True);(installed/'browser').mkdir()
+    entry=installed/'scripts/sign-in.mjs';entry.write_text('// fixture entrance')
+    pin=installed/'browser/versions.json';pin.write_text(json.dumps({'opencli':{'version':'7.8.9'}}))
+    monkeypatch.setattr(integrations,'script',lambda *args:str(entry))
+    assert opencli_version(tmp_path/'career')=='7.8.9'
+    pin.write_text('{}')
+    with pytest.raises(Refused) as error:opencli_version(tmp_path/'career')
+    assert error.value.code=='ADAPTER_OPENCLI_PIN'
 
 
 def test_generated_adapters_load_and_invoke_through_pinned_opencli(source, tmp_path, reader, browser_dependencies):

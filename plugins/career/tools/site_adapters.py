@@ -10,10 +10,25 @@ import hashlib
 import re
 from pathlib import Path
 
-from runtime import Refused
+from runtime import CODE, Refused
 
 COMMANDS = ('search', 'detail', 'form', 'formfill', 'submit')
-OPENCLI_VERSION = '2.0.3'
+def opencli_version(code=None):
+    pin = Path(code or CODE).parent / 'sign-in/browser/versions.json'
+    if not pin.is_file():
+        from integrations import script
+        entry = Path(script('SIGN_IN_SCRIPT','scripts/sign-in.mjs','.devdroid/browser/runtime/scripts/sign-in.mjs'))
+        pin = entry.parent.parent / 'browser/versions.json'
+    try:
+        version = json.loads(pin.read_text())['opencli']['version']
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Refused('ADAPTER_OPENCLI_PIN','Read the OpenCLI version from the installed sign-in runtime pin.') from error
+    if not isinstance(version,str) or not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?',version):
+        raise Refused('ADAPTER_OPENCLI_PIN','The sign-in OpenCLI version pin is invalid.')
+    return version
+
+
+OPENCLI_VERSION = opencli_version()
 
 
 def normalizer_source():
@@ -82,7 +97,7 @@ class SiteAdapters:
                 selected = identifier(selected)
                 if selected in group:
                     layers.append((kind + '/' + selected, group[selected]))
-        commands, notes, versions, reader = {}, [], [], None
+        commands, notes, versions, reader, field_rules = {}, [], [], None, []
         for name, layer in layers:
             if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
                     isinstance(layer.get('version'), bool) or layer['version'] < 1 or
@@ -104,6 +119,16 @@ class SiteAdapters:
                 except OSError as error:
                     raise Refused('ADAPTER_NOTES', 'A declared adapter notes file could not be read.') from error
             versions.append(dict(layer=name, version=layer['version']))
+            if 'field_rules' in layer:
+                path = inside(directory, layer['field_rules'])
+                try:
+                    rules = json.loads(path.read_text())
+                except (OSError, ValueError) as error:
+                    raise Refused('ADAPTER_RULES', 'Cannot read the adapter field bindings.') from error
+                if not isinstance(rules, list) or any(not isinstance(rule,dict) or not isinstance(rule.get('pattern'),str) or
+                    rule.get('profile_key') is not None and not isinstance(rule['profile_key'],str) for rule in rules):
+                    raise Refused('ADAPTER_RULES', 'Adapter field bindings must be a list of pattern and profile-key objects.')
+                field_rules.extend(rules)
             if 'reader' in layer:
                 spec = layer['reader']
                 if not isinstance(spec, dict) or not isinstance(spec.get('sha256'), str):
@@ -127,7 +152,7 @@ class SiteAdapters:
         # NOTES.md is automatic even for adapters whose manifest omits it.
         if (directory / 'NOTES.md').exists() and not any(n['path'] == 'NOTES.md' for n in notes):
             notes.insert(0, dict(layer='platform', path='NOTES.md', text=inside(directory, 'NOTES.md').read_text()))
-        return dict(site=site, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes, reader=reader)
+        return dict(site=site, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes, reader=reader, field_rules=field_rules)
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
         if command not in COMMANDS:
