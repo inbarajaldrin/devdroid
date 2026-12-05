@@ -14,8 +14,10 @@ from pathlib import Path
 from runtime import CODE, Refused
 
 READERS=('form-page.js','site-state.js','structured-page.js','prompt-page.js',
-         'reader_source.py','root_actions.py')
+         'reader_source.py','root_actions.py','submit-page.js')
 COMMON_HELPERS=('runtime.py','field_policy.py','structured_fields.py','prompt_fields.py','current_requests.py')
+FACILITY_HELPERS={'workflow':('integrations.py','entry_plans.py','site_adapters.py'),
+                  'integrations':('workflow.py','site_adapters.py')}
 OPERABLE={'reader-normalized','owned-context','native-readback','final-guard','unaccounted-controls-preserved'}
 REFUSAL={'reader-normalized','owned-context','safe-refusal-no-write','unreadable-preserved'}
 CONTRACT_KEYS=('source','symbol','source_sha256','source_file_sha256','reader_sha256','facility','expected_effects','core_contract')
@@ -41,7 +43,7 @@ def core_contract(facility,code=None):
     if not module.isidentifier():
         raise Refused('ADAPTER_BINDING_FORMAT','A binding facility must name a core Python module.')
     required=set(READERS)|{module+'.py'}
-    names=sorted(required|set(COMMON_HELPERS)|({'integrations.py','entry_plans.py'} if module=='workflow' else set()))
+    names=sorted(required|set(COMMON_HELPERS)|set(FACILITY_HELPERS.get(module,())))
     try:
         files={name:_sha((directory/name).read_bytes()) if (directory/name).is_file() else None for name in names}
         if any(files[name] is None for name in required):raise FileNotFoundError()

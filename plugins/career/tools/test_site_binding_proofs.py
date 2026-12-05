@@ -71,6 +71,13 @@ def test_workflow_contract_tracks_entry_planner_and_browser_integration(contract
     assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
 
 
+@pytest.mark.parametrize('name',['workflow.py','site_adapters.py','submit-page.js'])
+def test_native_read_and_final_guard_dependency_change_invalidates_binding(contract,name):
+    code,check=contract;proof=fixture_proof(check,evidence())
+    (code/'tools'/name).write_text('# changed called reader or final guard dependency\n')
+    assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
+
+
 def test_safe_refusal_records_deferred_readability_without_claiming_operation(contract):
     code,check=contract;proof=fixture_proof(check,evidence('refuses-unreadable-state'))
     result=apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]

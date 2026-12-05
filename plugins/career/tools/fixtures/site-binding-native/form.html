@@ -1,0 +1,5 @@
+<h1 data-automation-id="jobPostingHeader">Fixture application</h1>
+<form id="application" onsubmit="event.preventDefault();window.finalClicks++">
+<div data-automation-id="formField-legalName"><label for="legal-name">Legal name</label><input id="legal-name" required></div>
+<button type="submit">Submit application</button></form>
+<script>window.finalClicks=0;window.nativeWrites=0;document.querySelector('input').addEventListener('input',()=>window.nativeWrites++);</script>
