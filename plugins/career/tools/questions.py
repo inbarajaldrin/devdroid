@@ -527,7 +527,7 @@ def deliver_new(paths: Paths, qid: str) -> list[str]:
     settings = read_json(paths.profile.parent / "settings.json", {})
     for e in todo:
         try:
-            Agents(settings).message(event_line(q, e))
+            Agents(settings,root=paths.profile.parent).message(event_line(q, e))
             results[e["n"]] = (True, "")
         except Refused as error:
             results[e["n"]] = (False, error.code + ": " + str(error))

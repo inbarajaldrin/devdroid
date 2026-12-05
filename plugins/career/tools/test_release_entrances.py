@@ -29,3 +29,35 @@ def test_six_roles_are_available_through_both_public_entrances(system,api,capsys
     assert career.main(['--home',str(system.root),'roles'])==0
     assert json.loads(capsys.readouterr().out)==result
     assert not (system.root/'.private/agent-runs').exists()
+
+
+def test_explicit_http_configuration_applies_only_the_reviewed_proposal(system,api):
+    plan=api('GET','/onboarding')[1]
+    answer=values('intake_resume')|{'resume':str(system.root/'resume.txt'),'update_resume':False}
+    status,answered=api('POST','/onboarding/answer',dict(revision=plan['revision'],step_id='intake_resume',values=answer))
+    assert status==200
+    original=read_json(system.root/'settings.json')
+    status,proposed=api('GET','/onboarding/proposal?revision='+str(answered['revision']))
+    assert status==200 and proposed['changes']
+    assert read_json(system.root/'settings.json')==original
+    status,result=api('POST','/onboarding/configure',dict(revision=answered['revision'],digest='changed'))
+    assert status==409 and read_json(system.root/'settings.json')==original
+    status,result=api('POST','/onboarding/configure',dict(revision=answered['revision'],digest=proposed['digest']))
+    assert status==200 and result['ok'] and result['submission_authority'] is False
+    selected=read_json(system.root/'settings.json')['resume']
+    from pathlib import Path
+    assert Path(selected).is_relative_to(system.root/'resume')
+    assert Path(selected).read_bytes()==(system.root/'resume.txt').read_bytes()
+    assert system.browser.clicks==[] and system.agents.tasks==[]
+
+
+def test_daily_reminder_reopens_named_coordinator_without_submission_authority(system):
+    from daily_run import remind
+    from datetime import datetime,timezone
+    result=remind(system,{'_instant':datetime(2026,12,4,7,tzinfo=timezone.utc).isoformat()})
+    assert result['coordinator']['state']=='queued'
+    assert not (system.root/'.private/current-requests').exists()
+    assert not system.browser.writes and not system.browser.clicks
+    before=len(system.agents.messages)
+    assert remind(system,{'_instant':datetime(2026,12,4,7,tzinfo=timezone.utc).isoformat()})['state']=='already_recorded'
+    assert len(system.agents.messages)==before

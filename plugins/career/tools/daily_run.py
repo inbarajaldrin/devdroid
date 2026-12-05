@@ -244,6 +244,9 @@ def remind(workflow, config):
     if events:
         text += ' ' + '; '.join(f"{event['category']}: {event.get('subject', '')}" for event in events)
     result['notification'] = workflow.receipt(text, kind='daily-summary')
+    from orchestration import Orchestrator
+    result['coordinator'] = Orchestrator(workflow.root, agents=workflow.agents).event(
+        'daily-summary',{'day':day,'summary':'data/daily-summary.json','today_count':len(today['items'])})
     result['state'] = 'recorded'
     write_json(path, result)
     return result
