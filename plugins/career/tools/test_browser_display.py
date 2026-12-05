@@ -188,6 +188,75 @@ def test_account_report_does_not_replace_active_lease_display_evidence(system, t
     assert system.browser.last_display == evidence
 
 
+def test_changed_granted_context_cannot_replace_active_display_evidence(system, tmp_path, monkeypatch):
+    fake = browser(system, tmp_path, monkeypatch)
+    system.browser.open('https://careers.example.org/job/1', 'demo', fake.site, 'career-job-one')
+    evidence = deepcopy(system.browser.last_display)
+    fake.context = 'different-context'
+    with pytest.raises(Refused) as error:
+        system.browser.authorize_write()
+    assert error.value.code == 'BROWSER_CONTEXT'
+    assert system.browser.last_display == evidence
+
+
+def test_no_display_prevents_submit_with_unchanged_filled_fields(system, tmp_path, monkeypatch):
+    from test_workflow import current_request
+    fake = browser(system, tmp_path, monkeypatch)
+    system.dispatch('pick', 'job-one', decision='approved')
+    system.dispatch('fill', 'job-one')
+    system.dispatch('box', 'job-one', name='Why this role?', decision='approve', by='phone')
+    system.dispatch('approve-submit', 'job-one', by='phone', fill_digest=system.review('job-one')['fill_digest'])
+    request = current_request(system)
+    system.browser.runner = no_display(fake)
+    with pytest.raises(Refused) as error:
+        system.dispatch('submit', 'job-one', current_request_id=request)
+    assert error.value.code == 'CHROME_NO_DISPLAY'
+    assert fake.clicks == []
+    assert not (system.record('job-one').get('submission') or {}).get('attempted_at')
+
+
+def reviewed_request(system, tmp_path, monkeypatch):
+    from test_workflow import current_request
+    fake = browser(system, tmp_path, monkeypatch)
+    system.dispatch('pick', 'job-one', decision='approved')
+    system.dispatch('fill', 'job-one')
+    system.dispatch('box', 'job-one', name='Why this role?', decision='approve', by='phone')
+    system.dispatch('approve-submit', 'job-one', by='phone', fill_digest=system.review('job-one')['fill_digest'])
+    return fake, current_request(system)
+
+
+def test_final_runtime_display_loss_stops_before_final_eval_and_begin_action(system, tmp_path, monkeypatch):
+    from current_requests import CurrentRequests
+    fake, request = reviewed_request(system, tmp_path, monkeypatch)
+    lost = []
+    final_evals = []
+    def runner(argv):
+        attempted = bool((system.record('job-one').get('submission') or {}).get('attempted_at'))
+        if attempted and argv[0] == 'node' and argv[1].endswith('browser-runtime.mjs'):
+            lost.append(True)
+        if attempted and argv[0] != 'node' and argv[6] == 'eval':
+            final_evals.append(argv)
+        return no_display(fake)(argv) if lost else fake(argv)
+    system.browser.runner = runner
+    with pytest.raises(Refused) as error:
+        system.dispatch('submit', 'job-one', current_request_id=request)
+    assert error.value.code == 'CHROME_NO_DISPLAY' and lost
+    assert fake.clicks == [] and final_evals == []
+    entry = CurrentRequests(system.root).read(request)['applications']['job-one']
+    assert entry['state'] == 'uncertain' and not entry.get('execution_started_at')
+
+
+def test_final_display_check_does_not_replace_current_request_with_a_fill_grant(system, tmp_path, monkeypatch):
+    fake, request = reviewed_request(system, tmp_path, monkeypatch)
+    def runner(argv):
+        if argv[2:3] == ['context']:
+            assert argv[argv.index('--action') + 1] == 'read'
+        return fake(argv)
+    system.browser.runner = runner
+    assert system.dispatch('submit', 'job-one', current_request_id=request)['status'] == 'applied'
+    assert fake.clicks == ['Submit application']
+
+
 def test_sign_in_launch_display_refusal_keeps_its_typed_code(system, tmp_path, monkeypatch):
     fake = browser(system, tmp_path, monkeypatch)
     def runner(argv):
@@ -255,7 +324,8 @@ def test_daily_diagnostic_failure_is_reported_without_echoing_dependency_text(sy
 
 
 @pytest.mark.parametrize('failure', ['no-display', 'different-context'])
-def test_holder_display_receipt_blocks_real_stock_write_before_native_action(reader, tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize('operation', ['fill', 'preflight'])
+def test_holder_display_receipt_blocks_real_stock_write_before_native_action(reader, tmp_path, monkeypatch, failure, operation):
     from integrations import OpenCLIBrowser
     entry = tmp_path / 'sign-in.mjs'
     entry.write_text('// Injected public sign-in process boundary')
@@ -264,7 +334,7 @@ def test_holder_display_receipt_blocks_real_stock_write_before_native_action(rea
     settings = dict(account='synthetic', live_browser_writes='Enabled')
     write_json(tmp_path / 'settings.json', settings)
     process = OpenCLIBrowser(settings, root=tmp_path, runner=reader.runner)
-    process.open(reader.url, 'synthetic', 'example', 'owned-reader')
+    page = process.open(reader.url, 'synthetic', 'example', 'owned-reader')
     native = []
     def runner(argv):
         if argv[0] != 'node':
@@ -280,7 +350,12 @@ def test_holder_display_receipt_blocks_real_stock_write_before_native_action(rea
         return raw
     process.runner = runner
     with pytest.raises(Refused) as error:
-        process.fill('Email', 'chosen@example.test', 'email')
+        if operation == 'fill':
+            process.fill('Email', 'chosen@example.test', 'email')
+        else:
+            rows = [dict(field, options=field.get('options', []), missing=False, human_completed=False)
+                    for field in page['fields']]
+            process.preflight_submit(page['submit_control']['name'], approved=(rows, None, page['url'], page))
     assert error.value.code == ('CHROME_NO_DISPLAY' if failure == 'no-display' else 'CHROME_DISPLAY_CONTEXT')
     assert not native
     assert reader.command('eval', "document.querySelector('input').value") == ''

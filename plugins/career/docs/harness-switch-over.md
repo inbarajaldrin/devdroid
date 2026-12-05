@@ -67,7 +67,8 @@ the next fill/upload before its native command. Filling also retains
 `browser-display.json` with the application and returns the diagnostic to its
 caller. These reports confer no
 site grant, sign-in claim or submission authority and are separate from the
-approved application content. Disposable probes retain their isolated headless
+approved application content. Final sending checks the owned display again before
+dispatch; the person's current exact request remains its authority. Disposable probes retain their isolated headless
 setup. Reconciliation of overlapping sign-in files is performed by the devdroid
 merge owner before joint validation.
 

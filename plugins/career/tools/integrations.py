@@ -357,13 +357,14 @@ class OpenCLIBrowser:
                 (action != 'read' and proof.get('granted') is not True) or
                 not isinstance(proof.get("contextId"), str) or not proof["contextId"].strip()):
             raise Refused("BROWSER_CONTEXT", "/sign-in must prove this owned browser, exact origin and requested site action.")
-        if action != 'read':
-            self._display_status(account, site, context=proof['contextId'])
         return proof["contextId"]
 
     def _display_status(self, account, site=None, *, context=None):
         from browser_display import diagnostic, notice
         state = deepcopy(self.state)
+        if context is not None and state is not None and (
+                state.get('account') != account or state.get('site') != site or state.get('context') != context):
+            raise Refused('CHROME_DISPLAY_CONTEXT', 'Display evidence must belong to this active browser lease.')
         entry = script('SIGN_IN_SCRIPT', 'scripts/sign-in.mjs', '.devdroid/browser/runtime/scripts/sign-in.mjs')
         result = diagnostic(self.runner, entry, account, site=site, context=context)
         if self.state != state:
@@ -398,11 +399,15 @@ class OpenCLIBrowser:
             if self._guest_proof(self.state['account'], self.state['accounts']) != self.state['context']:
                 raise Refused('PROBE_PROFILE', 'The disposable probe context changed.')
             return
-        current = self._proof(self.state['account'], self.state['site'],
-                              self.state.get('choice_url') or self.state['origin'],
+        state = deepcopy(self.state)
+        current = self._proof(state['account'], state['site'],
+                              state.get('choice_url') or state['origin'],
                               action='upload' if upload else 'fill')
-        if current != self.state['context']:
+        if self.state != state:
+            raise Refused('IDENTITY_OR_PAGE', 'The owned browser changed during its site grant proof.')
+        if current != state['context']:
             raise Refused('BROWSER_CONTEXT', 'The granted browser differs from this application context.')
+        self.display_diagnostic()
 
     def _command(self, verb, *args, target=True):
         self._allowed()
@@ -1288,9 +1293,12 @@ class OpenCLIBrowser:
         raise Refused("STEP_CONTRACT", "The form did not return to its first step.")
 
     def prepare_submit(self):
-        context = self._proof(self.state["account"], self.state["site"], self.state.get("choice_url") or self.state["origin"])
-        if context != self.state["context"]:
+        state = deepcopy(self.state)
+        context = self._proof(state["account"], state["site"], state.get("choice_url") or state["origin"])
+        if self.state != state or context != state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed before submission.")
+        if not self.state.get('guest_probe'):
+            self.display_diagnostic()
     def preflight_submit(self, name, approved=None, context=None):
         return self._submission_guard(name, approved, dry_run=True, context=context)
 
@@ -1348,6 +1356,8 @@ class OpenCLIBrowser:
         def execute(request, *, context=None):
             def final_boundary(argv,*,stage,result=None):
                 if stage!='dispatch' or len(argv)<8 or argv[6]!='eval':return
+                if not view.state.get('guest_probe'):
+                    view.display_diagnostic()
                 if requests is not None:
                     requests.validate(owner,request_id,pid,state='pending' if dry_run else 'claimed')
                     missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
