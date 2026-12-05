@@ -1,8 +1,8 @@
 """Resumable career interview. Answers are proposals, never application authority.
 
 All adapters use plan/answer; neither starts a model, browser, service or submit.
-State lives in .private/onboarding.json. Runtime settings and profile changes use
-their normal public save entrances after the caller presents these decisions.
+State lives in .private/onboarding.json. A separate explicit
+onboarding_apply.configure call applies reviewed choices to runtime files.
 """
 from __future__ import annotations
 
@@ -104,6 +104,9 @@ def _load(path):
             or state.get('review_mode') not in ('two_tap', 'one_tap')
             or not isinstance(state.get('role_choices'), dict)):
         raise Refused('ONBOARDING_STATE', 'Unsupported or invalid onboarding state; restore it before continuing.')
+    for flag in ('review_mode_requested', 'learning_window_requested'):
+        if flag in state and type(state[flag]) is not bool:
+            raise Refused('ONBOARDING_STATE', 'Explicit preference request markers must be booleans.')
     for entry in state['learning']:
         if (not isinstance(entry, dict) or not isinstance(entry.get('application_id'), str)
                 or type(entry.get('needed_new_answers')) is not bool
@@ -198,7 +201,7 @@ def _validate(step, values):
             'optional_positive_integer': value is None or (type(value) is int and value > 0),
             'roles': True,
         }[kind]
-        if not valid or ('choices' in field and value not in field['choices']):
+        if not valid or ('choices' in field and value not in field['choices'] and not (step == 'cv_curation' and field['name'] == 'strategy')):
             raise Refused('ONBOARDING_ANSWER', 'Invalid answer for ' + field['name'] + '.')
         if kind == 'roles':
             _canonical_roles(value)
@@ -312,6 +315,7 @@ def set_review_mode(home, mode, *, requested_by_user, expected_revision=None):
         state = _load(path)
         _revision(state, expected_revision)
         state['review_mode'] = mode
+        state['review_mode_requested'] = True
         return _save(path, state)
 
 
@@ -324,6 +328,7 @@ def set_learning_window(home, window, *, requested_by_user, expected_revision=No
         state = _load(path)
         _revision(state, expected_revision)
         state['learning_window'] = window
+        state['learning_window_requested'] = True
         return _save(path, state)
 
 
