@@ -15,6 +15,7 @@ import yaml
 from runtime import Refused
 from site_adapters import OPENCLI_VERSION, SiteAdapters, identifier, inside, validate_manifest
 from site_adapter_import import Source, _copy_js, _extension, _javascript, _page_program, digest
+from site_dismiss_bindings import render_dismiss_controls
 
 SITE_KEYS={'ats','board','workday','careers_url','sign_in_site','feed','feed_recipe','feed_recipes','page_script',
            'search','search_arguments','search_config','searches','note','notes'}
@@ -364,7 +365,15 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
             source=Source(tools)
             observation=_page_program(source,module)
             if observation:
-                text=_extension(observation)+'\n'
+                dismiss=render_dismiss_controls(source,adapter)
+                text=_extension(observation,dismiss['reader_extension'])+'\n'
+                if dismiss['reader_extension']:
+                    notes=base['platform'].setdefault('notes',[])
+                    if not isinstance(notes,list):raise Refused('ADAPTER_COMPANY_FORMAT','Adapter notes must be an explicit list of local files.')
+                    for note,content in dismiss['files'].items():
+                        put(adapter+'/'+note,content)
+                        if note not in notes:notes.append(note)
+                    layer['capabilities']['cookie_dismiss']=dict(status='partial',policy=dismiss['policy'],native='button-type-button-only')
                 put(relative+'page-reader.js',text)
                 layer['reader']=dict(path='companies/'+layer_key+'/page-reader.js',sha256=digest(text.encode()),normalizer='site-state-v1')
                 put(adapter+'/company-'+layer_key+'-form.js',_javascript(namespace,app_domains[0],observation))

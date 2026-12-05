@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 
 import pytest
@@ -13,6 +14,7 @@ import field_policy
 from site_adapter_import import Source
 from site_dismiss_bindings import render_dismiss_controls
 from test_form_reader import reader
+from test_site_companies import company_source, public_runtime
 
 FIXTURES=Path(__file__).parent/'fixtures'
 
@@ -109,13 +111,22 @@ def test_changed_source_behavior_or_selector_is_not_misclassified(source,damage)
 
 
 @pytest.mark.skipif(not hasattr(field_policy,'credential_control'),reason='The native dismiss observer requires the current core credential policy boundary.')
-def test_converted_reader_uses_shared_native_observer_without_clicking(source,tmp_path,reader):
+def test_converted_reader_uses_shared_native_observer_without_clicking(source,tmp_path,reader,company_source,public_runtime):
     from dismiss_controls import observer_source
     from reader_source import native_reader_source
     from site_adapter_import import convert
     from site_adapters import SiteAdapters
-    site,original,symbol=source;clis=tmp_path/'clis';receipt=convert(original.root,clis)
-    api=SiteAdapters(clis);knowledge=api.describe(site)
+    from site_company_import import convert_companies
+    site,original,symbol=source;clis=tmp_path/'clis'
+    tools=company_source/'tools'
+    for file in original.root.glob('*.py'):shutil.copyfile(file,tools/file.name)
+    receipt=convert(tools,clis)
+    company=convert_companies({'companies':[dict(name='Cookie Fixture',ats=site,board='fixture',
+        careers_url='https://careers.example.invalid/apply')]},clis,source_root=company_source,
+        site_mapping={'Cookie Fixture':{'domains':['careers.example.invalid']}})
+    row=company['companies']['companies'][0]
+    api=SiteAdapters(clis);knowledge=api.describe(site,company=row['adapter_company'])
+    assert 'companies/'+row['adapter_company']+'/' in knowledge['reader']['path']
     assert knowledge['capabilities']['cookie_dismiss']['status']=='partial'
     assert any('Cookie policy data' in note['text'] for note in knowledge['notes'])
     assert not receipt['complete'] and any(symbol in row.get('definitions',[]) for row in receipt['pending'])
