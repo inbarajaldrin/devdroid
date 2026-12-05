@@ -15,6 +15,7 @@ from runtime import CODE, Refused
 
 READERS=('form-page.js','site-state.js','structured-page.js','prompt-page.js',
          'reader_source.py','root_actions.py')
+COMMON_HELPERS=('runtime.py','field_policy.py','structured_fields.py','prompt_fields.py','current_requests.py')
 OPERABLE={'reader-normalized','owned-context','native-readback','final-guard','unaccounted-controls-preserved'}
 REFUSAL={'reader-normalized','owned-context','safe-refusal-no-write','unreadable-preserved'}
 CONTRACT_KEYS=('source','symbol','source_sha256','source_file_sha256','reader_sha256','facility','expected_effects','core_contract')
@@ -39,8 +40,11 @@ def core_contract(facility,code=None):
     module=facility.split('.')[0]
     if not module.isidentifier():
         raise Refused('ADAPTER_BINDING_FORMAT','A binding facility must name a core Python module.')
-    names=sorted(set(READERS)|{module+'.py'})
-    try:files={name:_sha((directory/name).read_bytes()) for name in names}
+    required=set(READERS)|{module+'.py'}
+    names=sorted(required|set(COMMON_HELPERS)|({'integrations.py','entry_plans.py'} if module=='workflow' else set()))
+    try:
+        files={name:_sha((directory/name).read_bytes()) if (directory/name).is_file() else None for name in names}
+        if any(files[name] is None for name in required):raise FileNotFoundError()
     except OSError as error:raise Refused('ADAPTER_BINDING_CORE','A binding core dependency is unavailable.') from error
     return dict(version=1,files=files,sha256=_sha(_canonical(files)))
 

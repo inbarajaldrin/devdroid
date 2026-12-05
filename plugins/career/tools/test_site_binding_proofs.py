@@ -6,13 +6,13 @@ import hashlib
 import pytest
 
 from runtime import Refused
-from site_binding_proofs import READERS,OPERABLE,REFUSAL,apply_catalog,binding_contract,fixture_proof
+from site_binding_proofs import READERS,COMMON_HELPERS,OPERABLE,REFUSAL,apply_catalog,binding_contract,fixture_proof
 
 
 @pytest.fixture
 def contract(tmp_path):
     code=tmp_path/'code';tools=code/'tools';tools.mkdir(parents=True)
-    for name in (*READERS,'integrations.py'):(tools/name).write_text('// fixture contract bytes\n')
+    for name in (*READERS,*COMMON_HELPERS,'integrations.py'):(tools/name).write_text('// fixture contract bytes\n')
     check=binding_contract({'source':'example_page.py','symbol':'set_text','source_sha256':'a'*64,
         'facility':'integrations.OpenCLIBrowser.fill','expected_effects':[],'status':'requires-visible-proof'},
         source_file_sha256='b'*64,reader_sha256='c'*64,code=code)
@@ -46,6 +46,28 @@ def test_source_or_reader_contract_drift_never_reuses_proof(contract,key,value):
 def test_actual_core_byte_change_invalidates_even_precomputed_contract(contract):
     code,check=contract;proof=fixture_proof(check,evidence())
     (code/'tools/site-state.js').write_text('// changed normalized selector contract\n')
+    assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
+
+
+@pytest.mark.parametrize('name',COMMON_HELPERS)
+def test_actual_called_helper_change_invalidates_proof(contract,name):
+    code,check=contract;proof=fixture_proof(check,evidence())
+    (code/'tools'/name).write_text('// changed called helper\n')
+    assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
+
+
+def test_unrelated_ui_does_not_invalidate_browser_contract(contract):
+    code,check=contract;proof=fixture_proof(check,evidence())
+    (code/'tools/serve.py').write_text('# unrelated UI change\n')
+    assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='verified'
+
+
+def test_workflow_contract_tracks_entry_planner_and_browser_integration(contract):
+    code,base=contract
+    (code/'tools/workflow.py').write_text('# journey fixture\n')
+    (code/'tools/entry_plans.py').write_text('# planner fixture\n')
+    check=binding_contract(dict(base,facility='workflow.Workflow.dispatch'),source_file_sha256='b'*64,reader_sha256='c'*64,code=code)
+    proof=fixture_proof(check,evidence());(code/'tools/entry_plans.py').write_text('# changed planner\n')
     assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
 
 

@@ -287,6 +287,11 @@ owned-browser case, call `fixture_proof()` for that exact check after assertions
 and persist the returned record. Matcher unit tests alone publish no browser
 claims. Run `pytest tools/test_site_binding_proofs.py` for the matcher contract;
 run the referenced concrete browser fixtures before recording their evidence.
+Core contracts include the called runtime, field policy, structured/prompt
+writers and current-request helpers; workflow contracts also include browser
+integration and the entry planner. Optional older-core helper absence is
+recorded, so adding it changes the fingerprint. UI and documentation files are
+outside that dependency footprint.
 
 Workday's `material-bindings` detail variant exposes `material-data --helper OP
 --input JSON --context SNAPSHOT`. Material is an explicit complete inventory of
