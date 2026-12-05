@@ -34,6 +34,10 @@ CONTEXT_SCHEMA = dict(version=1, authority='data-only; never browser identity, g
     found_on='string or null', material='object', step_fields='array of actual observed source fields retaining fid, label, value, widget, required, pos and refs',
     step_labels='array of actual current step label strings', channel='explicit observed UI channel string or null'),
     branch_required='Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence.')
+COVERAGE_SCHEMA = dict(version=1,required=['fields','step_fields'],
+    authority='Current observation data only; no answer computation, browser or submission authority.',
+    properties=dict(fields='complete current native field inventory with exact selectors and observed IDs',
+                    step_fields='present current source observation array; [] means observed no source fields',state='optional observed state'))
 
 
 class _Reads(ast.NodeTransformer):
@@ -179,43 +183,136 @@ def reuse_entries(entries):
         normalized.append(entry)
     return normalized
 
-def linkedin_field(snapshot, field):
-    rows = required('step_fields', list)
-    if any(not isinstance(row, dict) or not isinstance(row.get('fid'), str) or not isinstance(row.get('label'), str) for row in rows):
-        raise ContextError('step_fields must retain actual observed source fid and label')
-    if len({row['fid'] for row in rows}) != len(rows):
-        raise ContextError('step_fields fid must be unique in the current observation')
-    def locator(value):
-        return isinstance(value, str) and bool(value) or isinstance(value, dict) and isinstance(value.get('selector'), str) and isinstance(value.get('roots'), list)
-    def exact(ref):
-        if not isinstance(ref, dict):
-            return ref if locator(ref) else None
-        if ref.get('nth') is not None or any(k in ref for k in ('id','root','root_path','root_id')):
-            return None
-        if locator(ref):
-            return ref
+def _locator(value):
+    return (isinstance(value,str) and bool(value.strip()) or isinstance(value,dict) and set(value)<= {'selector','roots'} and
+            isinstance(value.get('selector'),str) and bool(value['selector'].strip()) and isinstance(value.get('roots'),list) and
+            all(isinstance(root,str) and bool(root.strip()) for root in value['roots']))
+
+def _same_locator(a,b):
+    if not _locator(a) or not _locator(b):
+        return False
+    def identity(value):
+        return ([],value) if isinstance(value,str) else (value['roots'],value['selector'])
+    return identity(a)==identity(b)
+
+def _optional_observation(container,name,kind):
+    value=container.get(name)
+    if value is None:
+        return kind()
+    if not isinstance(value,kind):
+        raise ContextError('Observed '+name+' has an invalid shape')
+    return value
+
+def _exact_ref(ref):
+    if isinstance(ref,str) and _locator(ref):
+        return ref
+    if not isinstance(ref,dict) or ref.get('nth') is not None or any(k in ref for k in ('id','root','root_path','root_id')):
+        raise ContextError('Source references need exact current selectors and roots; nth or identity hints cannot certify ownership')
+    facts=_optional_observation(ref,'facts',dict)
+    if any(k in facts for k in ('root','roots','root_path','root_id')):
+        raise ContextError('Source reference root facts need an exact observed locator')
+    if _locator(ref):
+        return ref
+    value=ref.get('sel')
+    if isinstance(value,str) and value.strip():
         if 'roots' in ref:
-            return None
-        facts = ref.get('facts') or {}
-        if any(k in facts for k in ('root','roots','root_path','root_id')):
-            return None
-        return ref.get('sel') if locator(ref.get('sel')) else None
-    def same(a,b):
-        return locator(a) and locator(b) and json.dumps(a,sort_keys=True)==json.dumps(b,sort_keys=True)
+            if not isinstance(ref['roots'],list) or any(not isinstance(root,str) or not root.strip() for root in ref['roots']):
+                raise ContextError('Source roots must be an observed locator path')
+            return dict(selector=value,roots=ref['roots'])
+        return value
+    raise ContextError('Malformed source reference')
+
+def _native_anchors(field):
+    anchors=[field.get('selector')]
+    write,choice=_optional_observation(field,'write',dict),_optional_observation(field,'choice',dict)
+    parts,options=_optional_observation(write,'parts',list),_optional_observation(field,'options',list)
+    if any(not isinstance(p,dict) for p in parts):
+        raise ContextError('Native parts and options must be observed arrays')
+    anchors.extend(part.get('selector') for part in parts)
+    anchors.extend(choice.get(name) for name in ('search_selector','open_selector') if choice.get(name) is not None)
+    anchors.extend(option['selector'] for option in options if isinstance(option,dict) and 'selector' in option)
+    if any(not _locator(value) for value in anchors):
+        raise ContextError('Native fields need exact current control locators')
+    return anchors
+
+def _native_fid(snapshot,field):
+    if not isinstance(field,dict):
+        raise ContextError('input.field must be a current native observation')
     target = field.get('selector')
-    if not locator(target):
-        raise ContextError('resolve-field needs the exact current native selector; a source fid is data, not native ownership')
-    targets = [target, (field.get('choice') or {}).get('search_selector'), (field.get('choice') or {}).get('open_selector')]
-    candidates = []
+    if not _locator(target):
+        raise ContextError('Current native selector required; source fid alone cannot certify ownership')
+    native,rows=required('fields',list),required('step_fields',list)
+    if any(not isinstance(row,dict) for row in native+rows):
+        raise ContextError('Native and source inventories must contain objects')
+    anchors=[_native_anchors(item) for item in native]
+    current=[index for index,item in enumerate(native) if _same_locator(item.get('selector'),target)]
+    if len(current)!=1:
+        raise ContextError('Target needs one exact current native inventory entry')
+    target_index=current[0]
+    for key in ('id',):
+        if key in field and key in native[target_index] and field[key]!=native[target_index][key]:
+            raise ContextError('Target identity differs from the current native inventory')
+    candidates=[]
     for row in rows:
-        refs = list((row.get('refs') or {}).values())
-        refs.extend(option.get('ref') for option in row.get('options') or [] if isinstance(option,dict))
-        grounded = any(same(exact(ref),native) for ref in refs for native in targets)
-        if grounded:
+        if row.get('visible') is False:
+            continue
+        refs=_optional_observation(row,'refs',dict)
+        values=[value for value in refs.values() if value is not None]
+        if row.get('selector') is not None:
+            selector=row['selector']
+            if 'roots' in row:
+                if isinstance(selector,str):
+                    selector=dict(selector=selector,roots=row['roots'])
+                elif not isinstance(selector,dict) or selector.get('roots')!=row['roots']:
+                    raise ContextError('Source selector and root observations disagree')
+            values.append(selector)
+        options=_optional_observation(row,'options',list)
+        values.extend(option['ref'] for option in options if isinstance(option,dict) and option.get('ref') is not None)
+        owners=set()
+        if values:
+            exact=[_exact_ref(value) for value in values]
+            unresolved=False
+            for ref in exact:
+                found=[index for index,targets in enumerate(anchors) if any(_same_locator(ref,t) for t in targets)]
+                if len(found)>1:
+                    raise ContextError('A source reference identifies multiple native fields')
+                owners.update(found)
+                unresolved |= not found
+            if owners and (len(owners)>1 or unresolved):
+                raise ContextError('Source ownership is incomplete or spans different native fields')
+        else:
+            identity=row.get('id')
+            if not isinstance(identity,str) or not identity:
+                raise ContextError('Source row needs exact references or an observed native ID')
+            if any(name in row for name in ('root','root_id','root_path')):
+                raise ContextError('Source ID root needs an explicit observed roots path')
+            roots=row.get('roots',[])
+            if not isinstance(roots,list) or any(not isinstance(root,str) or not root.strip() for root in roots):
+                raise ContextError('Source ID roots must be an observed path')
+            possible=[index for index,item in enumerate(native) if item.get('id')==identity]
+            if 'roots' not in row and any(isinstance(native[index]['selector'],dict) and native[index]['selector']['roots'] for index in possible):
+                raise ContextError('An ID alone cannot select a shadow or frame root')
+            owners={index for index in possible if (native[index]['selector'].get('roots',[]) if isinstance(native[index]['selector'],dict) else [])==roots}
+            if len(owners)>1:
+                raise ContextError('Source ID and root do not identify one native field')
+        if target_index in owners:
             candidates.append(row)
-    if len(candidates) != 1 or field.get('fid') is not None and field['fid'] != candidates[0]['fid']:
-        raise ContextError('Current native field needs one exact observed LinkedIn source fid; labels or nth cannot establish ownership')
-    row = candidates[0]
+    if len(candidates)>1:
+        raise ContextError('Multiple source rows claim one current native field')
+    return candidates[0] if candidates else None
+
+def claims_field(snapshot,arguments):
+    return dict(version=1,claimed=_native_fid(snapshot,arguments.get('field')) is not None)
+
+def linkedin_field(snapshot, field):
+    rows=required('step_fields',list)
+    if any(not isinstance(row,dict) or not isinstance(row.get('fid'),str) or not isinstance(row.get('label'),str) for row in rows):
+        raise ContextError('step_fields must retain actual observed source fid and label')
+    if len({row['fid'] for row in rows})!=len(rows):
+        raise ContextError('step_fields fid must be unique in the current observation')
+    row=_native_fid(snapshot,field)
+    if row is None or field.get('fid') is not None and field['fid']!=row['fid']:
+        raise ContextError('Native field has no exact observed LinkedIn source fid')
     if not isinstance(row.get('widget'), str) or type(row.get('required')) is not bool:
         raise ContextError('step_fields must retain observed widget and required facts')
     return dict(field, fid=row['fid'], label=row['label'], widget=row['widget'], required=row['required'])
@@ -225,6 +322,8 @@ def resolve_field(snapshot, arguments):
     field = arguments.get('field')
     if not isinstance(field, dict):
         raise ContextError('input.field')
+    if _native_fid(snapshot,field) is None:
+        return dict(matched=False)
     label = field.get('label') or field.get('name')
     if not isinstance(label, str) or not label.strip():
         raise ContextError('input.field.name or label')
@@ -320,15 +419,17 @@ def run(payload):
     if not isinstance(snapshot, dict):
         raise ContextError('context')
     snapshot = dict(snapshot)
-    if 'reuse_answers' in snapshot and 'mask_company' in BINDINGS:
-        snapshot['reuse_answers'] = reuse_entries(snapshot['reuse_answers'])
     __SNAPSHOT_NAME__ = snapshot
-    required('profile', dict)
     arguments = payload.get('arguments', {})
     if not isinstance(arguments, dict) or set(arguments) & {'ctx', 'profile'}:
         raise ContextError('arguments must be operation data, not a second profile/context')
     arguments = dict(arguments)
     operation = payload.get('operation') or __DEFAULT__
+    if operation == 'claims-field':
+        return claims_field(snapshot,arguments)
+    if 'reuse_answers' in snapshot and 'mask_company' in BINDINGS:
+        snapshot['reuse_answers'] = reuse_entries(snapshot['reuse_answers'])
+    required('profile', dict)
     if operation == 'resolve-field':
         return resolve_field(snapshot, arguments)
     if operation not in OPERATIONS:
@@ -479,7 +580,7 @@ def render_answer_bindings(source, site):
         source_modules=modules, proof=proof, replacements={root + '.py': list(operations)}, pending=[],
         context_schema=deepcopy(CONTEXT_SCHEMA), field_rules=field_rules,
         field_resolver=dict(version=1, enabled=True, company='answer-bindings', arguments=['--helper','resolve-field'],
-                            context_schema=deepcopy(CONTEXT_SCHEMA)))
+                            context_schema=deepcopy(CONTEXT_SCHEMA),coverage=dict(version=1,arguments=['--helper','claims-field'],context_schema=deepcopy(COVERAGE_SCHEMA))))
     if site == 'linkedin':
         result['notes']=['BOUND_ANSWERS.md']
         result['files']['BOUND_ANSWERS.md']='''# LinkedIn answer data
@@ -503,6 +604,15 @@ generic matched/value/meaning/source/missing preview contract. Its source fid
 must be grounded by exact current selector references. Raw decide separately
 accepts the original source field. Labels, source fid alone and global nth references
 cannot invent ownership or a native path across roots.
+
+The nested field_resolver.coverage descriptor invokes --helper claims-field.
+With only fields and step_fields observations it returns {version:1,claimed:bool}
+before any source computation. A present empty source array means unclaimed;
+missing or ambiguous observations are typed ADAPTER_CONTEXT_REQUIRED failures.
+Native resolution uses the same identity matcher. A claimed field's missing
+answer inputs are failures, never converted to an unclaimed result. Coverage
+does not override a person's explicit mapping or answer; that precedence belongs
+to the caller. Source IDs never construct a selector or choose an unknown root.
 
 This computational port replaces only apply_linkedin.decide. It does not retire
 write or retry_format, nor claim that the core consumes query/strict typeahead

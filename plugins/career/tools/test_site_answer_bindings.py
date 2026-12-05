@@ -64,6 +64,15 @@ def data(programs, site, operation, context, arguments=None):
     return payload['data']
 
 
+def observe_native(snapshot,field):
+    """Declare an isolated current native/source observation for scalar decision cases."""
+    field.setdefault('selector','#fixture-native')
+    snapshot['fields']=[deepcopy(field)]
+    snapshot['step_fields']=[dict(fid='fixture-source',label=field.get('name')or field.get('label'),
+        widget=field.get('type','text'),required=bool(field.get('required')),refs={'input':{'sel':field['selector'],'nth':None}})]
+    return field
+
+
 def test_source_is_ast_only_and_receipts_hash_exact_original_symbols(programs):
     for site, (_, rendered) in programs.items():
         assert rendered['pending'] == []
@@ -192,7 +201,7 @@ def test_missing_required_snapshot_never_falls_back_to_original_disk(programs, s
 
 
 def test_resolve_field_preserves_fixed_specs_computed_dates_and_exact_site_options(programs, snapshot):
-    def resolve(site, field): return data(programs, site, 'resolve-field', snapshot, {'field': field})
+    def resolve(site, field): return data(programs, site, 'resolve-field', snapshot, {'field': observe_native(snapshot,field)})
     result = resolve('bamboohr', dict(name='First name', id='firstName', type='text'))
     assert result == dict(matched=True, value='Casey', meaning='name.first_name', source='profile: name.first_name')
     result = resolve('bamboohr', dict(name='Date Available', id='FabricTextField-42', type='text'))
@@ -211,11 +220,11 @@ def test_resolve_field_preserves_fixed_specs_computed_dates_and_exact_site_optio
 
 def test_unknown_and_missing_fields_do_not_invent_values(programs, snapshot):
     result = data(programs, 'smartrecruiters', 'resolve-field', snapshot,
-                  {'field':dict(name='A unique unexplained question', type='text')})
+                  {'field':observe_native(snapshot,dict(name='A unique unexplained question', type='text'))})
     assert result['matched'] is False and result['missing'] and 'value' not in result
     snapshot['profile']['answers']['start_availability'] = None
     result = data(programs, 'bamboohr', 'resolve-field', snapshot,
-                  {'field':dict(name='Date Available', id='FabricTextField-1', type='text')})
+                  {'field':observe_native(snapshot,dict(name='Date Available', id='FabricTextField-1', type='text'))})
     assert result['matched'] is True and result['missing'] and 'value' not in result
 
 
@@ -253,6 +262,7 @@ def test_bound_answers_through_public_opencli(programs, snapshot, tmp_path, brow
     root, rendered = programs[site]
     clis = tmp_path / 'clis'; shutil.copytree(root, clis / site)
     runner = Path(__file__).parent / 'testing/opencli_site_adapters.mjs'
+    if operation=='resolve-field':observe_native(snapshot,input_['field'])
     args = dict(context=json.dumps(snapshot), input=json.dumps(input_))
     args['helper' if operation == 'resolve-field' else 'operation'] = operation
     reply = subprocess.run(['node', str(runner), browser_dependencies['opencli'], str(clis), site, 'bound-answers', json.dumps(args)],
@@ -302,10 +312,11 @@ def test_public_wrapper_accepts_actual_workflow_earlier_answers(programs, snapsh
     assert entries and set(entries[0]) == {'question','answer','company','role','type','status'}
     assert not {'key','how','at','folder'} & set(entries[0])
     snapshot.update(profile=workflow.profile(), reuse_answers=entries)
+    native=observe_native(snapshot,{'name':question,'type':'text'})
     root, _ = programs['smartrecruiters']
     clis = tmp_path / 'public-clis'; shutil.copytree(root, clis / 'smartrecruiters')
     args = dict(helper='resolve-field', context=json.dumps(snapshot),
-                input=json.dumps({'field':{'name':question,'type':'text'}}))
+                input=json.dumps({'field':native}))
     runner = Path(__file__).parent / 'testing/opencli_site_adapters.mjs'
     reply = subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'smartrecruiters','bound-answers',json.dumps(args)],
                            text=True,capture_output=True,timeout=30)
@@ -320,6 +331,7 @@ def linkedin_observation(snapshot,label,widget='text',options=(),value='',requir
     field=dict(fid=widget+'|'+label+'#0',label=label,widget=widget,value=value,required=required,
                refs={'input':{'sel':'#observed-target','nth':None}},options=[{'text':text} for text in options])
     snapshot['step_fields']=[field];snapshot['step_labels']=[label]
+    snapshot['fields']=[dict(name=label,selector='#observed-target',id='observed-target',type=widget,required=required)]
     return field
 
 
@@ -486,6 +498,10 @@ def test_linkedin_public_command_uses_actual_workflow_and_observed_source_fid(pr
                  step_fields=page['site_fields'],step_labels=[f['label'] for f in page['site_fields']],channel='linkedin')
     root,_=programs['linkedin'];clis=tmp_path/'clis';shutil.copytree(root,clis/'linkedin')
     runner=Path(__file__).parent/'testing/opencli_site_adapters.mjs'
+    coverage_args=dict(helper='claims-field',context=json.dumps({'fields':page['fields'],'step_fields':page['site_fields']}),input=json.dumps({'field':native}))
+    claimed=subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'linkedin','bound-answers',json.dumps(coverage_args)],text=True,capture_output=True,timeout=30)
+    assert claimed.returncode==0,claimed.stderr
+    assert json.loads(claimed.stdout)['result']=={'version':1,'claimed':True}
     args=dict(helper='resolve-field',context=json.dumps(context),input=json.dumps({'field':native}))
     reply=subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'linkedin','bound-answers',json.dumps(args)],text=True,capture_output=True,timeout=30)
     assert reply.returncode==0,reply.stderr
@@ -500,3 +516,127 @@ def test_linkedin_public_command_uses_actual_workflow_and_observed_source_fid(pr
     assert raw['reused']['question']==question and raw['source'].startswith('answers index:')
     assert reader.command('eval','document.getElementById("editor").value')=='' and not reader.posts
     assert not workflow.browser.opened and not workflow.browser.clicks
+
+
+def coverage_observation():
+    field=dict(name='First name',id='native',selector='#native',type='text')
+    context=dict(fields=[deepcopy(field)],step_fields=[dict(fid='source-fid',label='First name',widget='text',required=True,
+        refs={'input':{'sel':'#native','nth':None}})])
+    return field,context
+
+
+@pytest.mark.parametrize('site',['bamboohr','smartrecruiters','workday','linkedin'])
+def test_all_resolvers_claim_exact_owned_fields_before_requiring_facts(programs,site):
+    field,context=coverage_observation()
+    rendered=programs[site][1]
+    coverage=rendered['field_resolver']['coverage']
+    assert coverage['version']==1 and coverage['arguments']==['--helper','claims-field']
+    assert set(coverage['context_schema']['required'])=={'fields','step_fields'}
+    assert data(programs,site,'claims-field',context,{'field':field})==dict(version=1,claimed=True)
+    reply,payload=call(programs,site,'resolve-field',context,{'field':field})
+    assert reply.returncode==2 and payload['code']=='ADAPTER_CONTEXT_REQUIRED'
+    unclaimed=dict(name='Unclaimed',id='outside',selector='#outside',type='text')
+    context['fields'].append(unclaimed)
+    assert data(programs,site,'claims-field',context,{'field':unclaimed})==dict(version=1,claimed=False)
+    context['step_fields']=[]
+    assert data(programs,site,'claims-field',context,{'field':field})['claimed'] is False
+    context.pop('step_fields')
+    assert call(programs,site,'claims-field',context,{'field':field})[1]['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+@pytest.mark.parametrize('site',['bamboohr','smartrecruiters','workday','linkedin'])
+def test_claims_never_execute_original_answer_functions_or_read_other_snapshot_data(programs,site,tmp_path):
+    _,rendered=programs[site]
+    program=tmp_path/'claim-only.py'
+    guard='''
+def forbidden_source_call(*args,**kwargs):
+    raise AssertionError('Coverage called source computation')
+OPERATIONS={name:forbidden_source_call for name in OPERATIONS}
+BINDINGS={name:forbidden_source_call if callable(value) else value for name,value in BINDINGS.items()}
+'''
+    program.write_text(rendered['files']['bound-answers.py'].replace("if __name__ == '__main__':",guard+"\nif __name__ == '__main__':"))
+    field,context=coverage_observation();context.update(profile=None,reuse_answers='not an answer inventory')
+    reply=subprocess.run([sys.executable,'-I',str(program)],input=json.dumps(dict(operation='claims-field',context=context,arguments={'field':field})),text=True,capture_output=True,timeout=15)
+    assert reply.returncode==0,reply.stdout
+    assert json.loads(reply.stdout)['data']==dict(version=1,claimed=True)
+
+
+@pytest.mark.parametrize('damage',['missing-native','missing-selector','stale-target','duplicate-native','duplicate-source','nth-reference','bad-reference','split-ownership'])
+def test_coverage_ambiguous_or_malformed_ownership_is_typed(programs,damage):
+    field,context=coverage_observation()
+    if damage=='missing-native':context.pop('fields')
+    if damage=='missing-selector':field.pop('selector');field['fid']='source-fid'
+    if damage=='stale-target':field['selector']='#stale'
+    if damage=='duplicate-native':context['fields'].append(deepcopy(field))
+    if damage=='duplicate-source':context['step_fields'].append(deepcopy(context['step_fields'][0]))
+    if damage=='nth-reference':context['step_fields'][0]['refs']['input']['nth']=0
+    if damage=='bad-reference':context['step_fields'][0]['refs']['input']={'facts':{'id':'native'}}
+    if damage=='split-ownership':
+        context['fields'].append(dict(selector='#different',id='different',type='text'))
+        context['step_fields'][0]['refs']['other']={'sel':'#different','nth':None}
+    reply,payload=call(programs,'linkedin','claims-field',context,{'field':field})
+    assert reply.returncode==2 and payload['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+@pytest.mark.parametrize('slot',['write','choice','parts','native-options','source-options','source-refs','ref-facts'])
+@pytest.mark.parametrize('invalid',[False,0,''])
+def test_coverage_rejects_explicit_malformed_optional_observations(programs,slot,invalid):
+    field,context=coverage_observation()
+    native=context['fields'][0];source=context['step_fields'][0]
+    if slot in ('write','choice'):native[slot]=invalid
+    if slot=='parts':native['write']={'parts':invalid}
+    if slot=='native-options':native['options']=invalid
+    if slot=='source-options':source['options']=invalid
+    if slot=='source-refs':source['refs']=invalid
+    if slot=='ref-facts':source['refs']['input']['facts']=invalid
+    reply,payload=call(programs,'linkedin','claims-field',context,{'field':field})
+    assert reply.returncode==2 and payload['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+def test_coverage_accepts_null_optional_containers_as_observed_absence(programs):
+    field,context=coverage_observation()
+    context['fields'][0].update(write=None,choice=None,options=None)
+    context['step_fields'][0]['options']=None
+    context['step_fields'][0]['refs']['input']['facts']=None
+    assert data(programs,'linkedin','claims-field',context,{'field':field})['claimed'] is True
+
+
+def test_smart_id_ownership_preserves_observed_root_and_never_builds_a_locator(programs):
+    field,context=coverage_observation()
+    context['step_fields']=[dict(id='native',label='First name',visible=True)]
+    assert data(programs,'smartrecruiters','claims-field',context,{'field':field})['claimed'] is True
+    roots=['#host']
+    field['selector']={'selector':'#native','roots':roots}
+    context['fields']=[deepcopy(field)]
+    assert call(programs,'smartrecruiters','claims-field',context,{'field':field})[1]['code']=='ADAPTER_CONTEXT_REQUIRED'
+    context['step_fields'][0]['roots']=deepcopy(roots)
+    assert data(programs,'smartrecruiters','claims-field',context,{'field':field})['claimed'] is True
+    context['fields'].append(dict(name='Other root',id='native',selector={'selector':'#native','roots':['#other']},type='text'))
+    assert data(programs,'smartrecruiters','claims-field',context,{'field':field})['claimed'] is True
+
+
+def test_coverage_root_references_use_actual_native_locator_shape(programs):
+    field,context=coverage_observation()
+    field['selector']={'selector':'input#native','roots':['section#host']}
+    context['fields']=[deepcopy(field)]
+    context['step_fields'][0]['refs']['input']={'selector':'input#native','roots':['section#host']}
+    assert data(programs,'linkedin','claims-field',context,{'field':field})['claimed'] is True
+    context['step_fields'][0]['refs']['input']['roots']=['section#other']
+    assert data(programs,'linkedin','claims-field',context,{'field':field})['claimed'] is False
+    context['step_fields'][0]['refs']['input']['roots']=[{'selector':'#host','kind':'shadow'}]
+    assert call(programs,'linkedin','claims-field',context,{'field':field})[1]['code']=='ADAPTER_CONTEXT_REQUIRED'
+    context['step_fields']=[dict(selector='input#native',roots=['section#host'])]
+    assert data(programs,'linkedin','claims-field',context,{'field':field})['claimed'] is True
+    context['step_fields'][0]['selector']={'selector':'input#native','roots':['section#wrong']}
+    assert call(programs,'linkedin','claims-field',context,{'field':field})[1]['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+@pytest.mark.parametrize('site',['bamboohr','smartrecruiters','workday','linkedin'])
+def test_coverage_helper_through_actual_public_opencli_without_profile(programs,site,tmp_path,browser_dependencies):
+    root,_=programs[site];clis=tmp_path/'clis';shutil.copytree(root,clis/site)
+    field,context=coverage_observation()
+    runner=Path(__file__).parent/'testing/opencli_site_adapters.mjs'
+    args=dict(helper='claims-field',context=json.dumps(context),input=json.dumps({'field':field}))
+    reply=subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),site,'bound-answers',json.dumps(args)],text=True,capture_output=True,timeout=30)
+    assert reply.returncode==0,reply.stderr
+    assert json.loads(reply.stdout)['result']==dict(version=1,claimed=True)
