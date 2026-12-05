@@ -162,6 +162,10 @@ def main(argv=None, *, action_dispatcher=None):
             result=(onboarding_apply.proposal(root,expected_revision=revision,steps=args['steps']) if operation=='proposal' else
                     onboarding_apply.configure(root,expected_revision=revision,steps=args['steps'],
                         expected_digest=args['digest'],by='terminal-person'))
+        if operation in ('review-mode','learning-window'):
+            import onboarding_apply
+            result['configuration']=onboarding_apply.configure(root,expected_revision=result['revision'],
+                by='terminal-person',steps=['review_mode' if operation=='review-mode' else 'learning_window'])
         print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     if action == "models":

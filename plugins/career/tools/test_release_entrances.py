@@ -19,6 +19,8 @@ def test_setup_read_and_answer_share_revision_across_http_and_cli(system,api,cap
     assert read_json(system.root/'settings.json')==before
     status,changed=api('POST','/onboarding/review-mode',{'mode':'one_tap','revision':answered['revision']})
     assert status==200 and changed['review_mode']=='one_tap'
+    assert read_json(system.root/'settings.json')['review_mode']=='one_tap'
+    assert changed['configuration']['applied_steps']==['review_mode']
     assert not (system.root/'.private/current-requests').exists()
 
 

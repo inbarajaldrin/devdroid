@@ -715,6 +715,9 @@ class Handler(BaseHTTPRequestHandler):
                     function=onboarding.set_review_mode if operation=='review-mode' else onboarding.set_learning_window
                     result=function(self.files_root,body.get('mode') if operation=='review-mode' else body.get('window'),
                                     requested_by_user=True,expected_revision=revision)
+                    import onboarding_apply
+                    result['configuration']=onboarding_apply.configure(self.files_root,expected_revision=result['revision'],
+                        by=body.get('by','web'),steps=['review_mode' if operation=='review-mode' else 'learning_window'])
                 elif operation=='configure':
                     import onboarding_apply
                     if not body.get('digest'): raise Refused('ONBOARDING_STALE','Preview configuration changes before applying them.')
