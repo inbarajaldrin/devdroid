@@ -518,6 +518,15 @@ def stored(rec,receipt):
     return receipt
 
 
+def prepared_record(rec,receipt):
+    stored(rec,receipt)
+    for role,entry in receipt['files'].items():
+        value={key:entry[key] for key in ('path','sha256','policy_digest','source_origin','source_path','source_sha256')}
+        if entry['mode']=='generated':value['generation']={'source_path':entry['source_path'],'source_sha256':entry['source_sha256']}
+        rec['materials'].setdefault('prepared',{})[role]=value
+    return receipt
+
+
 def snapshot(root):
     return {str(path.relative_to(root)):(path.stat().st_mode,sha(path) if path.is_file() else None)
             for path in root.rglob('*')}
@@ -663,3 +672,122 @@ def test_registered_company_site_is_stable_across_real_start_normalization(tmp_p
     with pytest.raises(Refused) as error:verify(flow,current,receipt)
     assert error.value.code=='MATERIAL_POLICY_CHANGED'
     assert not flow.browser.clicks
+
+
+@pytest.mark.parametrize('change', ['path','bytes','original-link'])
+def test_verify_derived_global_ready_source_follows_current_logical_choice(case,change):
+    workflow,rec,paths=case
+    rec['materials'].pop('resume_pdf')
+    receipt=prepared_record(rec,prepare(workflow,rec,roles=['resume']))
+    assert verify(workflow,rec,receipt)['resume']['sha256']==sha(paths['resume'])
+    if change=='path':
+        other=workflow.root/'resume/another-choice.pdf';other.write_bytes(paths['resume'].read_bytes())
+        settings=read_json(workflow.root/'settings.json');settings['resume_pdf']=str(other)
+        write_json(workflow.root/'settings.json',settings)
+    elif change=='bytes':paths['resume'].write_bytes(b'%PDF-1.4\nnew global source bytes\n%%EOF\n')
+    else:
+        other=workflow.root/'resume/replaced-source.pdf';other.write_bytes(paths['resume'].read_bytes())
+        paths['resume'].unlink();paths['resume'].symlink_to(other)
+    before=snapshot(workflow.root)
+    with pytest.raises(Refused) as error:verify(workflow,rec,receipt)
+    assert error.value.code=='MATERIAL_SOURCE_CHANGED' and snapshot(workflow.root)==before
+
+
+@pytest.mark.parametrize('origin', ['explicit','settings'])
+@pytest.mark.parametrize('change', ['bytes','resolved-path'])
+def test_verify_ready_choice_source_checks_bytes_and_resolved_path(case,origin,change):
+    workflow,rec,paths=case
+    rec['materials'].pop('cover_letter_pdf')
+    alias=workflow.root/'resume/selected-cover.pdf';alias.symlink_to(paths['cover_letter'])
+    choices={'cover_letter':{'mode':'ready','source':str(alias)}}
+    if origin=='settings':
+        settings=read_json(workflow.root/'settings.json');settings['application_materials']=choices
+        write_json(workflow.root/'settings.json',settings)
+    receipt=prepared_record(rec,prepare(workflow,rec,roles=['cover_letter'],choices=choices if origin=='explicit' else None))
+    assert verify(workflow,rec,receipt)['cover_letter']['sha256']==sha(paths['cover_letter'])
+    if change=='bytes':paths['cover_letter'].write_bytes(b'%PDF-1.4\nnew chosen source bytes\n%%EOF\n')
+    else:
+        other=workflow.root/'resume/other-cover.pdf';other.write_bytes(paths['cover_letter'].read_bytes())
+        alias.unlink();alias.symlink_to(other)
+    with pytest.raises(Refused) as error:verify(workflow,rec,receipt)
+    assert error.value.code=='MATERIAL_SOURCE_CHANGED'
+
+
+def test_explicit_record_prepared_source_still_overrides_changed_global_selection(case):
+    workflow,rec,paths=case
+    receipt=prepared_record(rec,prepare(workflow,rec,roles=['resume']))
+    settings=read_json(workflow.root/'settings.json');settings['resume_pdf']=str(paths['portfolio'])
+    write_json(workflow.root/'settings.json',settings)
+    assert verify(workflow,rec,receipt)['resume']['path']==receipt['files']['resume']['path']
+
+
+@pytest.mark.parametrize('reference', ['resume','resume_pdf','resume_source'])
+def test_source_policy_rejects_original_cv_after_resume_staging(case,reference):
+    workflow,rec,paths=case
+    first=prepared_record(rec,prepare(workflow,rec,roles=['resume']))
+    rec['materials']['portfolio_pdf']=str(paths['resume'])
+    if reference=='resume_source':rec['materials']['resume_source']=rec['materials']['resume_pdf']
+    choices={'policies':{'portfolio':{'enabled':True,'distinct_from':[reference],'reject_names':[]}}}
+    receipt=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert receipt['state']=='held' and any(h['code']=='MATERIAL_POLICY' for h in receipt['holds'])
+    choices['policies']['portfolio']['enabled']=False
+    allowed=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert allowed['state']=='ready'
+    assert choose(allowed,'portfolio')['sha256']==first['files']['resume']['sha256']
+
+
+def test_source_policy_preserves_logical_alias_across_new_policy_and_ready_copy(case):
+    workflow,rec,paths=case
+    rec['materials']['portfolio_pdf']=str(paths['resume'])
+    prepared_record(rec,prepare(workflow,rec))
+    # A changed disabled policy produces a new immutable address without losing R.
+    choices={'policies':{'portfolio':{'enabled':False,'distinct_from':['resume_pdf'],'reject_names':[]}}}
+    copied=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert copied['state']=='ready'
+    assert copied['files']['portfolio']['source_path']==str(paths['resume'])
+    assert copied['files']['portfolio']['selected_source_path']==rec['materials']['portfolio_pdf']
+    prepared_record(rec,copied)
+    choices['policies']['portfolio']['enabled']=True
+    held=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert held['state']=='held' and any(h['code']=='MATERIAL_POLICY' for h in held['holds'])
+
+
+def test_source_alias_requires_current_record_path_and_valid_byte_proof(case):
+    workflow,rec,paths=case
+    prepared_record(rec,prepare(workflow,rec,roles=['resume']))
+    rec['materials']['portfolio_pdf']=str(paths['resume'])
+    choices={'policies':{'portfolio':{'enabled':True,'distinct_from':['resume_pdf'],'reject_names':[]}}}
+    rec['materials']['evidence']['resume']['sha256']='0'*64
+    held=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert held['state']=='held' and any(h['code']=='MATERIAL_PROVENANCE' for h in held['holds'])
+    # A genuinely new explicit record selection does not inherit the old alias.
+    rec['materials']['resume_pdf']=str(paths['cover_letter'])
+    allowed=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert allowed['state']=='ready'
+
+
+def test_unrelated_equal_byte_files_do_not_invent_a_source_alias(case):
+    workflow,rec,paths=case
+    paths['portfolio'].write_bytes(paths['resume'].read_bytes())
+    choices={'policies':{'portfolio':{'enabled':True,'distinct_from':['resume_pdf'],'reject_names':[]}}}
+    receipt=prepare(workflow,rec,choices=choices,roles=['portfolio'])
+    assert receipt['state']=='ready' and choose(receipt,'portfolio')['sha256']==sha(paths['resume'])
+    assert paths['portfolio']!=paths['resume']
+
+
+def test_generation_input_is_not_a_ready_copy_alias_for_its_new_pdf(case,tmp_path,monkeypatch):
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    # This ASCII fixture PDF is read as literal text, never executed or parsed as code.
+    choices['resume']['source']=str(paths['portfolio'])
+    monkeypatch.setattr(integrations,'run',dependency_run)
+    prepared_record(rec,prepare(workflow,rec,roles=['resume'],choices=choices))
+    assert sha(rec['materials']['resume_pdf'])!=sha(paths['portfolio'])
+    choices['policies']={'portfolio':{'enabled':True,'distinct_from':['resume_pdf'],'reject_names':[]}}
+    allowed=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert allowed['state']=='ready'
+    # Explicitly excluding the source itself still retains the source-owned rule.
+    rec['materials']['resume_source']=str(paths['portfolio'])
+    choices['policies']['portfolio']['distinct_from'].append('resume_source')
+    held=prepare(workflow,rec,roles=['portfolio'],choices=choices)
+    assert held['state']=='held' and any(h['code']=='MATERIAL_POLICY' for h in held['holds'])

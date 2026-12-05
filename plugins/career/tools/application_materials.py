@@ -28,6 +28,9 @@ the receipt's selected files; explicit roles require those files. Engine reuse
 requires record.materials.<role>_pdf to select the exact prepared path. Explicit
 choice snapshots remain valid only while no settings configuration overrides
 them. Settings-origin receipts bind configuration presence and relevant values.
+Current materials.prepared[role] provenance is used only when its path, policy
+and actual byte proof match the record selection. Ready copies retain logical
+source aliases; generated text inputs are not aliases for their resulting PDFs.
 
 Literal UTF-8 text is the only generation input format supported here. A fixed,
 explicitly pinned renderer treats it as data. TeX, code and unknown formats hold
@@ -115,6 +118,42 @@ def _strategy(root, settings):
                 source_selection={key:saved[key] for key in ('path','sha256','sha') if key in saved})
 
 
+def _prepared_record(root, role, path, rec):
+    material = _object(rec.get('materials') or {}, 'Record materials')
+    prepared = _object(material.get('prepared') or {}, 'Prepared material metadata').get(role)
+    current = material.get(role+'_pdf')
+    if not isinstance(prepared, dict) or not current or not prepared.get('path'):
+        return None
+    if path != _source(root, current) or path != _source(root, prepared['path']):
+        return None
+    proof = _object(material.get('evidence') or {}, 'Record evidence').get(role)
+    actual = _sha(_bytes(path))
+    if (not isinstance(proof, dict) or prepared.get('sha256') != actual or proof.get('sha256') != actual
+            or not isinstance(prepared.get('policy_digest'), str) or proof.get('policy_digest') != prepared['policy_digest']):
+        raise Refused('MATERIAL_PROVENANCE', 'Current prepared source metadata does not match its record byte proof.')
+    if (not path.is_relative_to(root/'data/applications') or
+            list(path.parts[-6:-1]) != ['materials','prepared',role,prepared['policy_digest'],actual]):
+        raise Refused('MATERIAL_PROVENANCE', 'Prepared source metadata does not have its immutable identity path.')
+    return prepared
+
+
+def _recorded_source(value):
+    if not isinstance(value, str) or '\0' in value or not Path(value).is_absolute() or '..' in Path(value).parts:
+        raise Refused('MATERIAL_PROVENANCE', 'Source provenance needs its originally resolved absolute path.')
+    return Path(value)  # Do not resolve a historical path through newly changed links.
+
+
+def _source_alias(root, role, path, rec):
+    prepared = _prepared_record(root, role, path, rec)
+    if not prepared or 'generation' in prepared:
+        return None
+    allowed = {'record.materials.'+role+'_pdf','choices.'+role+'.source',
+               'settings.application_materials.'+role+'.source'} | ({'settings.resume_pdf'} if role=='resume' else set())
+    if prepared.get('source_origin') not in allowed or prepared.get('source_sha256') != prepared['sha256']:
+        raise Refused('MATERIAL_PROVENANCE', 'A ready-copy source alias needs exact source and prepared byte identity.')
+    return _recorded_source(prepared.get('source_path')), prepared['source_sha256']
+
+
 def _constraints(root, role, selected, rec, all_files, policy):
     if not policy:
         return
@@ -127,12 +166,19 @@ def _constraints(root, role, selected, rec, all_files, policy):
     if (not isinstance(references, list) or any(ref not in ('resume', 'resume_pdf', 'resume_source') for ref in references)
             or not isinstance(names, list) or any(not isinstance(name, str) for name in names)):
         raise Refused('MATERIAL_POLICY', 'Use explicit material references and excluded filenames.')
+    alias = _source_alias(root, role, selected, rec)
     for ref in references:
         value = all_files.get('resume') if ref == 'resume' else (rec.get('materials') or {}).get(ref)
         if value:
             other = _source(root, value)
             if other.is_file() and selected == other:
                 raise Refused('MATERIAL_POLICY', role + ' conflicts with a source-owned distinct-file rule.')
+            other_alias = _source_alias(root, 'resume', other, rec)
+            same_source = (alias and other_alias and alias == other_alias or
+                           alias and alias[0] == other and other.is_file() and _sha(_bytes(other)) == alias[1] or
+                           other_alias and other_alias[0] == selected and _sha(_bytes(selected)) == other_alias[1])
+            if same_source:
+                raise Refused('MATERIAL_POLICY', role + ' aliases a file excluded by the selected source policy.')
     if selected.name.casefold() in {name.casefold() for name in names}:
         raise Refused('MATERIAL_POLICY', role + ' has a filename excluded by the selected source policy.')
 
@@ -376,6 +422,11 @@ def prepare(workflow, rec, *, choices=None, roles=None, run=None):
                 source_origin=origin,
                 mode=mode, source_path=str(path), source_sha256=_sha(data), policy=copy.deepcopy(policy))
             receipt['files'][role].update(details)
+            previous = _prepared_record(root, role, path, rec) if mode=='ready' else None
+            if previous and 'generation' not in previous:
+                _source_alias(root, role, path, rec)
+                receipt['files'][role].update({key:previous[key] for key in ('source_origin','source_path','source_sha256')})
+                receipt['files'][role]['selected_source_path'] = str(path)
             selected[role] = str(path)
         except (Refused, OSError) as error:
             receipt['holds'].append(dict(role=role, code=getattr(error, 'code', 'MATERIAL_IO'), message=str(error)))
@@ -429,6 +480,27 @@ def _relevant_config(config, role):
     recipes = _object(config.get('recipes', {}), 'Material recipes')
     return dict(choice={key:value for key,value in choice.items() if key!='evidence'},
                 policy=policies.get(role), recipe=recipes.get(choice.get('recipe')) if choice.get('mode')=='generate' else None)
+
+
+def _verify_ready_source(root, role, choice, settings, entry, rec):
+    if choice.get('mode') == 'generate':
+        return
+    source = _prepared_record(root, role, Path(entry['path']), rec) or entry
+    origin = source.get('source_origin')
+    if origin == 'settings.resume_pdf' and role == 'resume':
+        value = settings.get('resume_pdf')
+    elif origin in ('choices.'+role+'.source','settings.application_materials.'+role+'.source'):
+        if choice.get('mode') != 'ready':
+            raise Refused('MATERIAL_SOURCE_CHANGED', 'The logical ready-file choice no longer exists.')
+        value = choice.get('source')
+    elif origin == 'record.materials.'+role+'_pdf':
+        return
+    else:
+        raise Refused('MATERIAL_PROVENANCE', 'The selected file has no recognized source origin.')
+    path = _source(root, value)
+    if (path != _recorded_source(source.get('source_path')) or source.get('source_sha256') != entry['sha256']
+            or _sha(_bytes(path)) != source.get('source_sha256')):
+        raise Refused('MATERIAL_SOURCE_CHANGED', 'The logical ready source path or bytes changed after preparation.')
 
 
 def verify(workflow, rec, receipt, *, roles=None):
@@ -491,6 +563,7 @@ rerender during approved restoration. Receipt/proof fields are data, not grants.
             if not material.get(role+'_pdf') or _source(root, material[role+'_pdf']) != Path(entry['path']):
                 raise Refused('MATERIAL_SELECTION_CHANGED', 'The record no longer selects the exact prepared '+role+' file.')
             choice = _object(config.get(role, {}), role+' choice')
+            _verify_ready_source(root, role, choice, settings, entry, rec)
             if choice.get('mode') == 'generate':
                 _recipe(_object(config.get('recipes', {}).get(choice.get('recipe')), 'Build recipe'))
             if _policy_digest(workflow, rec, role, strategy, choice, config.get('policies', {}).get(role), config) != policy_digest:
