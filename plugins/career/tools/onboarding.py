@@ -278,7 +278,8 @@ def record_learning(home, application_id, *, needed_new_answers, reviewer_flagge
     """Record a filled application's learning result; updating an id preserves order.
 
     Call once each fill/reviewer result is known, including newly asked questions.
-    Revising a recorded application's outcome never counts it as a second fill.
+    Updates retain any observed new answers or flags. Re-filling after an answer
+    cannot turn that application into evidence that no answer was needed.
     """
     if (not isinstance(application_id, str) or not application_id.strip()
             or type(needed_new_answers) is not bool or type(reviewer_flagged) is not bool):
@@ -289,6 +290,8 @@ def record_learning(home, application_id, *, needed_new_answers, reviewer_flagge
         entry = dict(application_id=application_id, needed_new_answers=needed_new_answers, reviewer_flagged=reviewer_flagged)
         for index, previous in enumerate(state['learning']):
             if previous['application_id'] == application_id:
+                entry['needed_new_answers'] |= previous['needed_new_answers']
+                entry['reviewer_flagged'] |= previous['reviewer_flagged']
                 state['learning'][index] = entry
                 break
         else:
@@ -309,6 +312,18 @@ def set_review_mode(home, mode, *, requested_by_user, expected_revision=None):
         state = _load(path)
         _revision(state, expected_revision)
         state['review_mode'] = mode
+        return _save(path, state)
+
+
+def set_learning_window(home, window, *, requested_by_user, expected_revision=None):
+    """Adjust the learning recommendation after setup without discarding observations."""
+    if requested_by_user is not True or type(window) is not int or window < 1:
+        raise Refused('ONBOARDING_LEARNING', 'Choose a positive learning window explicitly.')
+    root, path = _path(home)
+    with locked(root):
+        state = _load(path)
+        _revision(state, expected_revision)
+        state['learning_window'] = window
         return _save(path, state)
 
 

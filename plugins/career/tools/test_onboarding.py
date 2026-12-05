@@ -156,8 +156,10 @@ def test_learning_uses_unique_consecutive_fills_and_never_switches_automatically
     result = flow.record_learning(tmp_path, '9', needed_new_answers=False, reviewer_flagged=True)
     assert not result['offer_one_tap'] and result['clean_applications'] == 0
     result = flow.record_learning(tmp_path, '9', needed_new_answers=False, reviewer_flagged=False)
-    assert result['clean_applications'] == 10
+    assert result['clean_applications'] == 0  # A corrected flag still taught the agent something.
     flow.record_learning(tmp_path, 'new-question', needed_new_answers=True, reviewer_flagged=False)
+    result = flow.record_learning(tmp_path, 'new-question', needed_new_answers=False, reviewer_flagged=False)
+    assert result['clean_applications'] == 0  # Re-filling after an answer cannot erase it.
     for index in range(9):
         result = flow.record_learning(tmp_path, 'next-' + str(index), needed_new_answers=False, reviewer_flagged=False)
     assert not result['offer_one_tap']
@@ -179,6 +181,24 @@ def test_configurable_learning_and_explicit_early_switch(tmp_path):
     assert result['review_mode'] == 'one_tap' and not result['submission_authority']
     assert not result['offer_one_tap']
     assert flow.set_review_mode(other, 'two_tap', requested_by_user=True)['review_mode'] == 'two_tap'
+
+
+def test_learning_window_can_change_after_setup_preserving_observations(tmp_path):
+    advance(tmp_path, None, all_upfront=True)
+    for index in range(2):
+        flow.record_learning(tmp_path, str(index), needed_new_answers=False, reviewer_flagged=False)
+    result = flow.set_learning_window(tmp_path, 2, requested_by_user=True)
+    assert result['offer_one_tap'] and result['clean_applications'] == 2
+    result = flow.set_learning_window(tmp_path, 5, requested_by_user=True)
+    assert not result['offer_one_tap'] and result['clean_applications'] == 2
+    for value in (True, 0, -1, '10'):
+        with pytest.raises(Refused):
+            flow.set_learning_window(tmp_path, value, requested_by_user=True)
+    with pytest.raises(Refused):
+        flow.set_learning_window(tmp_path, 3, requested_by_user=False)
+    with pytest.raises(Refused) as caught:
+        flow.set_learning_window(tmp_path, 3, requested_by_user=True, expected_revision=0)
+    assert caught.value.code == 'ONBOARDING_STALE'
 
 
 @pytest.mark.parametrize('content', ['{', 'null', '[]', '{"version":99}', '{"version":1}'])
