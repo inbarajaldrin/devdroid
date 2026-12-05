@@ -1,17 +1,16 @@
 """Guarded-submit template on synthetic, loopback-only open-shadow DOM.
 
-Production composition replaces __DOM_ROOTS__, __READER__ and __APPROVED__.
-This test injects the same pure root source directly to exercise the standalone
-template independently of Python browser integration. The fixture reader exposes
+This test uses the shared production template composition with a fixture reader
+to exercise the guard independently of Python browser integration. The reader exposes
 actual native values through the guard's page contract; it contains no guard logic.
 """
 import hashlib
 import json
-from pathlib import Path
 
 import pytest
 
 from root_actions import root_source, write_root_field
+from reader_source import submit_source as compose_submit_source
 from test_form_reader import reader
 from test_root_actions import FixtureBrowser
 
@@ -77,10 +76,7 @@ def reader_source():
 
 
 def submit_source(approved, source=None):
-    return (Path(__file__).with_name('submit-page.js').read_text()
-            .replace('__DOM_ROOTS__',root_source())
-            .replace('__READER__',source or reader_source())
-            .replace('__APPROVED__',json.dumps(approved)))
+    return compose_submit_source(source or reader_source(), approved)
 
 
 def evaluate(reader, expression):
