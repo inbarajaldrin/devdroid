@@ -1,0 +1,158 @@
+# Company full agents (Q21/Q21a)
+
+`company_workers.CompanyWorkers` gives each **explicit owned company key** one
+persistent named full agent. All applications/roles at that company run
+sequentially in that session so learning persists. A shared ATS hostname never
+identifies a company. The parent supplies company identity and revision from the
+owned posting. A changed company, role, model, effort, prompt, context policy or
+workspace preference holds work for an explicit transition; the module never
+starts a replacement session silently.
+
+The guarded fill engine is an agent tool for known fields. The full agent handles
+unknown controls and questions and supplies user OpenCLI commands and notes for
+the same Q6 line and current-request final. It cannot verify its own completion,
+change authority, or publish adapter learning. Parent integration owns that tool,
+the Q6 projection, current-request final, scheduler, UI and publication policy.
+
+## Parent API
+
+```python
+workers = CompanyWorkers(
+    root,
+    validate_scope=validate_scope,
+    verify_result=verify_result,
+    journal=journal,
+    # agents=Agents(settings, root=root),  # optional dependency injection
+    # settings=settings,                 # fallback when settings.json is absent
+)
+receipt = workers.dispatch(application, current_request_id=request_id, action='fill')
+scope = workers.scope(receipt['scope']['dispatch_id'])
+# Parent executes its public guarded work entrance, then checks its actual receipt:
+final = workers.record_result(scope, result)
+```
+
+`validate_scope(request_id, application_id, action)` returns the current owned
+record with nonempty string `id`, `company_key`, `company_revision`, and explicit
+adapter `site`. It validates actual CurrentRequests membership and action and
+posting ownership. It must permit ownership validation after the guarded action
+finishes; it must not reject solely because the actual request completed.
+IDs are opaque and are preserved exactly. They are hashed only for local
+filenames, never stripped, slugged or parsed to infer company identity.
+
+`scope(dispatch_id)` revalidates the active scope and returns its exact saved
+fields: `dispatch_id`, `current_request_id`, `application_id`, `action`,
+`company_key`, `company_revision`, `site`, `selection`. Held, uncertain and closed
+scopes cannot launch guarded work. `receipt(dispatch_id)` reads saved evidence
+without sending input or replaying callbacks, including after a process restart.
+
+The agent receives this argument list, with the opaque dispatch ID as **one**
+final argument:
+
+```text
+[sys.executable, CODE/tools/career.py, '--home', ROOT, 'company-work', dispatch_id]
+```
+
+The parent implements `company-work`, looks up `scope(dispatch_id)`, revalidates
+the real request and posting immediately before its guarded work-item action,
+and records the result from the actual work receipt. Optional `tool_argv` accepts
+only the identical prefix; it cannot replace it with an unguarded command.
+
+`verify_result(scope, result)` checks actual parent-owned work evidence for that
+exact scope and returns that receipt with a terminal `state`: `filled`,
+`submitted`, `completed`, `held`, `cancelled`, or `uncertain`. Returning `True`, a
+model's completion claim, or an unverified result does not close work. The
+callback must validate receipt identity, request/action correspondence and actual
+completion; the sidecar cannot independently inspect the parent's work format.
+Results may carry `notes` and `opencli_commands` as untrusted suggestions. A result
+with different scope fields is refused. A verified duplicate result is read
+idempotently; a different duplicate is refused. Actual verified work can reconcile
+an uncertain transport acknowledgement without resending input.
+
+`journal(event)` receives persisted `dispatch`, `transport`, `accepted`,
+`delivery-failed` and `result` events with their exact `scope`. Transport events
+contain the original named transport event; result events include the input
+`result` and verified `work_receipt`. Parent projection writes notes and commands
+under the **same Q6 line** and the **current-request final**, preserving request
+and application attribution. An event is persisted before the callback; failed
+callback delivery holds the company and is not automatically replayed. All
+callbacks are synchronous and must not reenter CompanyWorkers: its journal gate
+is held while callbacks validate, verify or project an event.
+
+## Scheduling and recovery
+
+Q18 remains the parent's `WorkerQueue` admission: default three across the
+workspace, configurable count, default one per explicit adapter site shared
+across companies. This module creates no second capacity pool. The parent holds
+workspace/site admission through the actual verified result. **A queued /ask ACK
+does not release admission.** Poll `receipt(dispatch_id)` on checked receipt
+changes/cancellation; no polling path may redispatch. A receipt's `verified`
+field distinguishes a terminal actual work receipt from a transport hold.
+Cancellation stops new admission and cooperates with active work; it cannot
+synthesize completion or replay an uncertain action.
+
+A durable company active pointer rejects overlapping dispatches across threads,
+objects and processes (`COMPANY_BUSY`). The same request/application/action
+returns its original receipt. Lost ACK, missing/malformed evidence and interrupted
+startup retain ownership. An uncertain verified work receipt also retains the
+active pointer. A verified final result is journaled before the pointer clears.
+Callback failure, stale scope/preferences and journal corruption conservatively
+hold the company. No automatic retry, fresh agent, reset, cancellation grant or
+submission authority is created by this API. Recovery/explicit transition belongs
+to the parent after inspecting real state.
+
+Private files live under `.private/company-workers/`: companies, agents,
+dispatches, request indexes and session bindings. All paths and lock files refuse
+symlinks/traversal. Do not remove these files to clear busy work. A partial write
+can retain an active pointer without a full dispatch; inspection is required,
+never an assumed non-delivery. All workspace settings are fingerprinted
+conservatively, including scheduling preference changes.
+
+## Shared transport and context
+
+`Agents.named_message(message, *, role, identity, context_env=None, journal=None)`
+is the same `_message` path as the coordinator. `identity` is exactly
+`{'state_path': '.private/...json', 'name': 'chosen-name'}`. Named receipts include
+`ok`, `state`, `app`, `session`, `name`, `model`, `effort`, `reasoning_effort`,
+`acceptance` and role/context fingerprints. Legacy `message(message)` preserves
+its two-key receipt. Company names use the user's chosen role name as a base,
+with a stable company suffix to prevent ambiguous addresses.
+
+Named transport uses stock `/ask` with explicit model/effort and separate
+metadata/outcome files. Existing identities use exact session addressing. A
+known session is persisted before post-call errors, and journal callbacks receive
+`session-known`, `acceptance` or `unknown`, and `error` events. Custom message
+command templates cannot supply stock acceptance evidence and are refused for
+named workers. No `/ask` logic is cloned.
+
+[Q21a context evidence](company-worker-context.md) documents the verified native
+Claude setting. `context_configuration(selected_role)` is the public pure
+configuration validator. Parent explicit role configuration should call it
+before saving a candidate. Optional `model_context_tokens` records provider
+capacity evidence: known capacity below 400000 raises `ROLE_CONTEXT_CAPACITY`;
+unknown custom models retain `availability='unknown'` and keep the exact user
+model choice. No catalog inference or model change occurs.
+
+`requested_auto_compact_tokens` and `configured_auto_compact_tokens` describe the
+requested launch configuration. `effective_auto_compact_tokens=None` and
+`effective_availability='unobserved'` explicitly report that this sidecar has not
+observed a live session's effective setting. A known capacity reports supported
+capacity, not observed runtime enforcement. Active sessions cannot gain a new
+context policy just by receiving a message: changed context fingerprints hold.
+Codex gets no extra cap; named launches remove inherited Claude context overrides
+before applying the whitelisted Claude window. Output token limits are never
+used as context limits.
+
+## Fixture proof
+
+```sh
+.venv/bin/python -m pytest -q plugins/career/tools/test_company_workers.py \
+  plugins/career/tools/test_orchestration.py plugins/career/tools/test_worker_queue.py \
+  plugins/career/tools/test_work_requests.py plugins/career/tools/test_roles.py
+```
+
+The suite calls real CompanyWorkers and Agents code with the dependency runner
+replaced at the CLI boundary. Synthetic fixtures emulate stock `/ask` metadata,
+versioned acceptance, missing ACKs and failures. No real agent, account, network,
+Chrome or recruiter action runs in these tests. They verify the sidecar and shared
+transport, not the parent-owned public CLI/scheduler integration or live provider
+context capacity.

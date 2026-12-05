@@ -1,0 +1,25 @@
+{
+  "claude_accepted": {
+    "metadata": {"sessionId": "a1cb1bbd-1ad1-4d23-b76d-769397fad112", "name": "career-company-fixture", "status": "accepted"},
+    "outcome": {"version": 1, "kind": "accepted", "code": "ENQUEUED", "sessionId": "a1cb1bbd-1ad1-4d23-b76d-769397fad112", "name": "career-company-fixture", "status": "accepted"}
+  },
+  "claude_ack_lost": {
+    "metadata": {"sessionId": "a1cb1bbd-1ad1-4d23-b76d-769397fad112", "name": "career-company-fixture", "status": "started"},
+    "outcome": {"version": 1, "kind": "unknown", "code": "ACCEPTANCE_UNKNOWN", "sessionId": "a1cb1bbd-1ad1-4d23-b76d-769397fad112", "name": "career-company-fixture", "status": "started"},
+    "exit_code": 1
+  },
+  "codex_accepted": {
+    "metadata": {"threadId": "01a24804-0000-7000-8000-000000000001", "turnId": "01a24804-0000-7000-8000-000000000002", "status": "accepted"},
+    "outcome": {"version": 1, "kind": "accepted", "code": "TURN_ACCEPTED", "threadId": "01a24804-0000-7000-8000-000000000001", "turnId": "01a24804-0000-7000-8000-000000000002", "status": "accepted"}
+  },
+  "codex_ack_lost": {
+    "metadata": {"threadId": "01a24804-0000-7000-8000-000000000001", "turnId": null, "status": "started"},
+    "outcome": {"version": 1, "kind": "unknown", "code": "ACCEPTANCE_UNKNOWN", "threadId": "01a24804-0000-7000-8000-000000000001", "turnId": null, "status": "unknown"},
+    "exit_code": 1
+  },
+  "codex_busy": {
+    "metadata": {"threadId": "01a24804-0000-7000-8000-000000000001", "status": "queued", "code": "TARGET_BUSY"},
+    "outcome": {"version": 1, "kind": "not-delivered", "code": "TARGET_BUSY", "threadId": "01a24804-0000-7000-8000-000000000001"},
+    "exit_code": 75
+  }
+}
