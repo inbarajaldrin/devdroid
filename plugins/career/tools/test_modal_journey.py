@@ -56,3 +56,11 @@ def test_actual_fill_opens_only_a_proven_nonfinal_modal_button(tmp_path,monkeypa
     assert fill['complete'] and next(row for row in fill['rows'] if row['name']=='Email')['verified']
     assert reader.command('eval','[window.opens,window.finalClicks,document.querySelector("#application").open]')==[1,0,True]
     assert not reader.posts and not (tmp_path/'.private/current-requests').exists()
+
+
+def test_blocking_surface_inventory_distinguishes_the_application_dialog(reader):
+    application='<dialog open id="application"><form><label>Name<input name="name"></label><button>Submit application</button></form></dialog>'
+    page=reader(application)
+    assert page['blocked'] is False and page['blocking_surfaces']==[]
+    page=reader(application+'<div id="cookie" data-ui="cookie-consent" role="alertdialog">Cookie choices<button type="button">Decline</button></div>')
+    assert page['blocked'] is True and page['blocking_surfaces']==['#cookie']

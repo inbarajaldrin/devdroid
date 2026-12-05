@@ -522,6 +522,7 @@ class OpenCLIBrowser:
           page.url=core.url;
           page.ready=core.ready;
           page.busy=core.busy;
+          page.blocking_surfaces=core.blocking_surfaces;
           page.safety_fields=core.fields;
           page.safety_controls=core.controls || [];
           page.errors=[...new Set([...(core.errors || []),...(page.errors || [])])];
