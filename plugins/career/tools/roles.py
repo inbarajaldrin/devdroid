@@ -88,7 +88,7 @@ class RoleCatalog:
         configured = self.settings.get('roles', {})
         if not isinstance(configured, dict):
             raise Refused('ROLE_CONFIG', 'settings.roles must be an object.')
-        return sorted(set(ROLE_NAMES) | set(configured) | {p.stem for p in (self.root / 'roles').glob('*.md')})
+        return sorted(set(ROLE_NAMES) | set(configured) | set(self._proposed) | {p.stem for p in (self.root / 'roles').glob('*.md')})
 
     def _load(self, name):
         name = role_name(name)
@@ -127,7 +127,7 @@ class RoleCatalog:
             missing.append('prompt')
         return {**options, 'editable_settings':copy.deepcopy(options), 'name': name, 'session_name': options.get('session_name', options.get('name')), 'prompt': prompt, 'count': count,
                 'enabled': enabled and count > 0, 'missing': missing,
-                'complete': not missing, 'overridden': override.is_file() or bool(configured) or isinstance(old, dict) or name in self.settings.get('prompts', {}),
+                'complete': not missing, 'overridden': override.is_file() or name in self._proposed or bool(configured) or isinstance(old, dict) or name in self.settings.get('prompts', {}),
                 'default_digest': fingerprint(default) if default.is_file() else None}
 
     def get(self, name, *, require_ready=False):
@@ -147,6 +147,30 @@ class RoleCatalog:
             if not value['complete']:
                 raise Refused('ROLE_INCOMPLETE', 'Choose and confirm ' + ', '.join(value['missing']) + ' for ' + value['name'] + '.')
         return value
+
+    def staged(self, *, settings=None, overrides=None):
+        """Clone full settings and pending role files for pure normal resolution.
+
+        overrides maps role names to {settings: full_front_matter, prompt: text}.
+        Construction validates data shape, not role readiness or capacity, and
+        performs no writes, locks, model execution or environment changes.
+        """
+        candidate = copy.copy(self)
+        candidate.settings = copy.deepcopy(self.settings if settings is None else settings)
+        candidate._proposed = copy.deepcopy(self._proposed)
+        if (not isinstance(candidate.settings,dict) or not isinstance(candidate.settings.get('roles',{}),dict)
+                or not isinstance(candidate.settings.get('prompts',{}),dict)):
+            raise Refused('ROLE_CONFIG', 'Role settings and prompt mappings must be objects.')
+        if overrides is not None:
+            if not isinstance(overrides,dict):
+                raise Refused('ROLE_CONFIG', 'Supply pending role files as a mapping.')
+            for name, source in overrides.items():
+                role_name(name)
+                if (not isinstance(source,dict) or set(source)!={'settings','prompt'}
+                        or not isinstance(source['settings'],dict) or not isinstance(source['prompt'],str)):
+                    raise Refused('ROLE_CONFIG', 'A pending role file needs full front matter and prompt text.')
+                candidate._proposed[name] = (copy.deepcopy(source['settings']), source['prompt'])
+        return candidate
 
     def _worker_depends_on(self, changed):
         name, seen = 'worker', set()
@@ -180,21 +204,7 @@ class RoleCatalog:
             changed_roles = {role_name(name) for name in changed_roles}
             if not changed_roles:
                 return None
-        candidate = copy.copy(self)
-        candidate.settings = copy.deepcopy(self.settings if settings is None else settings)
-        candidate._proposed = copy.deepcopy(self._proposed)
-        if (not isinstance(candidate.settings,dict) or not isinstance(candidate.settings.get('roles',{}),dict)
-                or not isinstance(candidate.settings.get('prompts',{}),dict)):
-            raise Refused('ROLE_CONFIG', 'Role settings and prompt mappings must be objects.')
-        if overrides is not None:
-            if not isinstance(overrides,dict):
-                raise Refused('ROLE_CONFIG', 'Supply pending role files as a mapping.')
-            for name, source in overrides.items():
-                role_name(name)
-                if (not isinstance(source,dict) or set(source)!={'settings','prompt'}
-                        or not isinstance(source['settings'],dict) or not isinstance(source['prompt'],str)):
-                    raise Refused('ROLE_CONFIG', 'A pending role file needs full front matter and prompt text.')
-                candidate._proposed[name] = (copy.deepcopy(source['settings']), source['prompt'])
+        candidate = self.staged(settings=settings, overrides=overrides)
         if changed_roles is not None and not candidate._worker_depends_on(changed_roles):
             return None
         worker = candidate.get('worker')

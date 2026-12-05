@@ -67,6 +67,22 @@ retain their normal precedence over settings. The method clones the proposal;
 it does not mutate the catalog, input dictionaries or workspace, and acquires no
 lock. It can run under the caller's existing configuration lock.
 
+The same staging facility is available for any role:
+
+```python
+staged = RoleCatalog(home).staged(settings=complete_staged_settings,
+                                overrides=pending_role_files)
+drafter = staged.get('drafter', require_ready=True)
+```
+
+`staged` returns a deep independent catalog with the same normal role resolution,
+including pending merged-role targets, file precedence and prompts. Pending role
+files appear as overrides in that view. It does not validate worker capacity or
+other roles' readiness. The worker validator delegates to this facility, so a
+configuration transaction can use the same staged snapshot when checking its
+CV proposal's drafter choices and configured command digest. It must not validate
+only the current disk role and then apply different choices in that transaction.
+
 `changed_roles=None` checks the effective worker. A supplied collection limits the
 check to changes on its active dependency chain; an empty collection skips it.
 The result is context metadata or `None` when no capacity check applies. It never

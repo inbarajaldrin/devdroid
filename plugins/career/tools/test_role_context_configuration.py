@@ -182,3 +182,65 @@ def test_unrelated_edit_does_not_gain_validation_of_an_existing_worker_merge_cyc
     catalog=RoleCatalog(tmp_path)
     assert catalog.validate_worker_context(changed_roles=['reviewer']) is None
     with pytest.raises(Refused):catalog.validate_worker_context(changed_roles=['router'])
+
+
+def test_staged_clone_deep_copies_settings_and_pending_sources_without_effects(tmp_path):
+    settings={'roles':{'drafter':choices('codex')},'agent_commands':{'codex':{'argv':['chosen-cli','{model}']}}}
+    write_json(tmp_path/'settings.json',settings)
+    catalog=RoleCatalog(tmp_path)
+    overrides={'drafter':{'settings':choices('codex',tags=['keep']),'prompt':'Pending personal prompt'}}
+    before=snapshot(tmp_path);environment_before=dict(os.environ)
+    staged=catalog.staged(settings=settings,overrides=overrides)
+    second=staged.staged()
+    settings['roles']['drafter']['model']='Changed input only'
+    overrides['drafter']['settings']['tags'].append('Changed input only')
+    overrides['drafter']['prompt']='Changed input only'
+    second.settings['agent_commands']['codex']['argv'].append('Changed clone only')
+    second.get('drafter')['tags'].append('Changed second clone only')
+    assert staged.get('drafter')['model']=='user-chosen-model'
+    assert staged.get('drafter')['tags']==['keep'] and staged.get('drafter')['prompt']=='Pending personal prompt'
+    assert catalog.get('drafter')['prompt']!='Pending personal prompt'
+    assert catalog.settings['agent_commands']['codex']['argv']==['chosen-cli','{model}']
+    assert staged.settings['agent_commands']['codex']['argv']==['chosen-cli','{model}']
+    assert staged.root==catalog.root and staged.defaults==catalog.defaults
+    assert snapshot(tmp_path)==before and dict(os.environ)==environment_before
+
+
+def test_staged_drafter_resolves_pending_merged_target_with_real_file_precedence(tmp_path):
+    catalog=RoleCatalog(tmp_path)
+    catalog.save('drafter',choices('codex'),'Existing personal drafter prompt')
+    settings=copy.deepcopy(catalog.settings)
+    settings['roles']={'drafter':choices('claude',model='Settings model')}
+    overrides={'drafter':{'settings':{'merged_into':'new-writer'},'prompt':'Pending source prompt'},
+               'new-writer':{'settings':choices('claude',model='Pending writer model'),'prompt':'Pending target prompt'}}
+    before=snapshot(tmp_path)
+    assert catalog.staged(settings=settings).get('drafter')['app']=='codex'
+    staged=catalog.staged(settings=settings,overrides=overrides)
+    result=staged.get('drafter',require_ready=True)
+    assert (result['name'],result['requested_role'],result['merged_roles'])==('new-writer','drafter',['drafter'])
+    assert result['model']=='Pending writer model' and result['prompt']=='Pending target prompt' and result['overridden']
+    assert 'new-writer' in staged.names()
+    assert next(row for row in staged.catalog()['roles'] if row['requested_role']=='drafter')['source_prompt']=='Pending source prompt'
+    assert snapshot(tmp_path)==before
+
+
+def test_worker_context_validation_delegates_to_public_staged_resolution(tmp_path,monkeypatch):
+    catalog=RoleCatalog(tmp_path);calls=[];original=catalog.staged
+    def staged(**options):
+        calls.append(copy.deepcopy(options));return original(**options)
+    monkeypatch.setattr(catalog,'staged',staged)
+    settings={'roles':{'worker':choices(model_context_tokens=None)}}
+    before=snapshot(tmp_path)
+    result=catalog.validate_worker_context(settings=settings,changed_roles=['worker'])
+    assert calls==[{'settings':settings,'overrides':None}] and result['availability']=='unknown'
+    assert snapshot(tmp_path)==before
+
+
+def test_staging_arbitrary_roles_does_not_validate_worker_capacity(tmp_path):
+    settings={'roles':{'worker':choices(model_context_tokens=200000),'drafter':choices('codex')}}
+    before=snapshot(tmp_path)
+    staged=RoleCatalog(tmp_path).staged(settings=settings)
+    assert staged.get('drafter',require_ready=True)['model']=='user-chosen-model'
+    assert staged.get('worker')['model_context_tokens']==200000 and snapshot(tmp_path)==before
+    with pytest.raises(Refused) as error:staged.validate_worker_context()
+    assert error.value.code=='ROLE_CONTEXT_CAPACITY' and snapshot(tmp_path)==before
