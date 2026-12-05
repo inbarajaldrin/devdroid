@@ -20,7 +20,7 @@ def runtime(public_runtime):
     return public_runtime
 
 
-def installed(reader,tmp_path,monkeypatch,*,change='',enabled=True):
+def install_adapter(tmp_path,monkeypatch,*,change='',enabled=True):
     home=tmp_path/'home';monkeypatch.setattr(Path,'home',lambda:home)
     source=tmp_path/'source';source.mkdir()
     shutil.copyfile(CODE/'fixtures/stored-files/linkedin_page.py',source/'linkedin_page.py')
@@ -35,6 +35,11 @@ def installed(reader,tmp_path,monkeypatch,*,change='',enabled=True):
     manifest['platform']['reader']=dict(path='reader.js',sha256=hashlib.sha256(extension.encode()).hexdigest())
     manifest['platform']['stored_file_binding']['enabled']=enabled
     write_json(directory/'career.json',manifest)
+    return directory
+
+
+def installed(reader,tmp_path,monkeypatch,*,change='',enabled=True):
+    install_adapter(tmp_path,monkeypatch,change=change,enabled=enabled)
     html=(CODE/'tools/fixtures/stored-file-page.html').read_text()
     html=html.replace('<form id="application">\n  <dialog open id="application-dialog">',
         '<dialog open id="application-dialog">\n  <form id="application">').replace('  </dialog>\n</form>',
@@ -73,7 +78,7 @@ def test_installed_binding_composes_with_captured_linkedin_fields_without_byte_a
         return original(verb,*args,**kw)
     monkeypatch.setattr(browser,'_command',command)
     with pytest.raises(Refused) as error:browser._fill('Resume',str(tmp_path/'CV.pdf'),'file')
-    assert error.value.code=='STORED_FILE_PREPARATION_REQUIRED'
+    assert error.value.code=='MATERIAL_RECEIPT'
     assert reader.command('eval','window.fixtureClicks')==0
 
 

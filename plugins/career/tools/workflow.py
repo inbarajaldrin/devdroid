@@ -853,7 +853,7 @@ class Workflow:
         pdf = Path(selected).expanduser().resolve() if selected else None
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
-        from application_materials import _source,_target
+        from application_materials import _source,_target,_source_alias
         config=self.settings.get('application_materials',{})
         config_map=config if isinstance(config,dict) else {}
         materials=(rec or {}).get('materials') or {}
@@ -881,6 +881,9 @@ class Workflow:
             if origin=='settings.resume_pdf':logical_sources[role]=file_input(self.settings.get('resume_pdf'))
             elif origin in ('choices.'+role+'.source','settings.application_materials.'+role+'.source') and isinstance(choice,dict) and choice.get('mode')=='ready':
                 logical_sources[role]=file_input(choice.get('source'))
+            elif origin=='record.materials.'+role+'_pdf' and not prepared.get('generation'):
+                alias=_source_alias(self.root,role,Path(prepared['path']),rec)
+                if alias:logical_sources[role]=file_input(str(alias[0]))
         fingerprint['logical_sources']=logical_sources
         if any(isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='generate' for role in ('resume','portfolio','cover_letter')):
             from roles import RoleCatalog
@@ -1103,7 +1106,18 @@ class Workflow:
         write_json(self.active_path, {"posting_id": pid, "url": url, "account": account,
                                                      "site": rec["site"], "proof_site":proof_site, "handle": handle})
         self.restoring = approved is not None
-        if active.get("handle"):
+        from saved_file_fields import configuration,prepare_account
+        saved=configuration(self,rec)
+        if saved and saved[0]['material_role'] in self.material_roles(rec) and not all(
+                callable(getattr(self.browser,method,None)) for method in ('reservation_pending','reserve_application','bind_reserved_application','load_application')):
+            raise Refused('STORED_FILE_BINDING','This saved-file adapter needs an owned browser with the application reservation interface.')
+        if active.get('handle') and saved and self.browser.reservation_pending(handle):
+            if approved is not None:
+                raise Refused('FORM_CHANGED','An approved form cannot rebuild its pending account preparation.')
+            self.browser.bind_reserved_application(handle)
+            prepare_account(self,rec)
+            page=self.browser.load_application()
+        elif active.get("handle"):
             try:
                 self.browser.bind(handle)
                 page = self.browser.read()
@@ -1119,7 +1133,12 @@ class Workflow:
                     page = self.browser.open(url, account, proof_site, handle)
         else:
             try:
-                page = self.browser.open(url, account, proof_site, handle)
+                if approved is None and saved and saved[0]['material_role'] in self.material_roles(rec):
+                    self.browser.reserve_application(url,account,proof_site,handle)
+                    prepare_account(self,rec)
+                    page=self.browser.load_application()
+                else:
+                    page = self.browser.open(url, account, proof_site, handle)
             except Refused as error:
                 if error.code == "BROWSER_WRITES_DISABLED":
                     write_json(self.active_path, {})
@@ -1334,8 +1353,12 @@ class Workflow:
                     row["upload_name"] = Path(row["value"]).name
                     row["upload_sha256"] = hashlib.sha256(Path(row["value"]).read_bytes()).hexdigest()
                 receipt = self.browser.fill(row.get("field_name", row["name"]), row["value"], row["type"])
-                if upload_field(row) and receipt != {"name": row["upload_name"], "sha256": row["upload_sha256"]}:
-                    raise Refused("UPLOAD_RECEIPT", "The bridge must confirm the exact uploaded filename and bytes.")
+                if upload_field(row):
+                    if fields[row['name']].get('saved_file'):
+                        from saved_file_fields import verify_result
+                        row['stored_file']=verify_result(self,rec,row,receipt)
+                    elif receipt != {"name": row["upload_name"], "sha256": row["upload_sha256"]}:
+                        raise Refused("UPLOAD_RECEIPT", "The bridge must confirm the exact uploaded filename and bytes.")
                 if upload_field(row):
                     rel = self.artifact(pid, f"uploads/{row['upload_sha256'][:16]}-{row['upload_name']}")
                     target = self.adir(pid) / 'uploads' / Path(rel).name
@@ -2076,8 +2099,14 @@ class Workflow:
                     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != row.get("upload_sha256"):
                         raise Refused("READBACK_MISMATCH", "The approved resume bytes are no longer available.")
                 receipt = self.browser.fill(row.get("field_name", row["name"]), row["value"], row["type"])
-                if upload_field(row) and receipt != {"name":row["upload_name"], "sha256":row["upload_sha256"]}:
-                    raise Refused("UPLOAD_RECEIPT", "The restored upload differs from the approved bytes.")
+                if upload_field(row):
+                    if row.get('stored_file'):
+                        from saved_file_fields import verify_result,identity
+                        proof=verify_result(self,self.record(fill['posting_id']),row,receipt)
+                        if identity(proof)!=identity(row['stored_file']):
+                            raise Refused('FORM_CHANGED','The restored saved asset differs from its reviewed binding.')
+                    elif receipt != {"name":row["upload_name"], "sha256":row["upload_sha256"]}:
+                        raise Refused("UPLOAD_RECEIPT", "The restored upload differs from the approved bytes.")
                 page = self.browser.read()
                 if schema:page=schema.observe(page)
                 current = self.page(page, entry["url"], prefix=entry.get("prefix"), allow_empty=True)

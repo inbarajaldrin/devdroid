@@ -101,7 +101,8 @@ No command output supplied independently by a page or caller can mint a receipt.
 
 Only `load_registry`, `save_registry`, `_sha` and `select_card` have exact
 per-symbol replacement proofs. Whole `ensure_account_resume` and `choose_resume`
-effects remain pending, as do the parent integrations and final guard. The
+effects remain pending; the engine integration below covers the declared native
+account/dialog subset rather than retiring those whole routines. The
 commands run; the emitted result is not an archived copy of the harness.
 
 `site_adapter_import.convert` stages these commands in the `stored-files`
@@ -137,7 +138,8 @@ headless with its real OS HOME, a disposable profile, `--use-mock-keychain` and
 `--password-store=basic`. Node configuration stays in a temporary home. No real
 Career tools, profiles, logins, account carry, service, messages or submission
 requests are used. This proves local behavior; it does not prove live LinkedIn,
-real sign-in grants, parent integration or final submission authorization.
+real sign-in grants or live submission behavior. The engine integration tests
+exercise the additional local request and final-guard path described below.
 
 ## Application reservations
 
@@ -155,4 +157,47 @@ browser.load_application()
 
 Reservation creates one native `about:blank` tab while proving the intended HTTPS target and context separately. `bind_reserved_application(handle)` only reattaches its exact blank tab. Normal form reads, writes and `open` reject pending reservations. The explicit loader navigates that same tab once, then runs the ordinary form reader. Creation and navigation intents retain separate uncertainty states. This API cannot recover a lost navigation acknowledgement by loading again; retain the known tab and journal for inspection.
 
-The account-asset service and final submission guard must be connected by the engine before saved-file fields can be filled. The reader's file proxy currently refuses ordinary root-file writers and filename shortcuts. A filename, selected card, source observer or legacy registry does not establish uploaded bytes or submission authority.
+## Engine file binding
+
+For an enabled adapter and a selected document role, fresh fill reserves the
+application tab, prepares its account asset, closes only the confirmed account
+surface and then loads the application. A pending upload acknowledgement holds
+the reservation blank. Dialog selection never falls back to a late account
+upload or to a filename match.
+
+Ready-copy preparation may reuse its declared logical source path after both
+the original and per-application staged file have matching names, sizes and
+SHA-256 hashes. The native upload receipt retains that original path. The filled
+row separately records the exact staged file, receipt, observer hash and native
+selection binding. Generated document inputs are never treated as PDF aliases.
+
+The reader supplies an upload hash only after read-only registry/local-file
+validation and the same-DOM saved-file predicate accept the current selected
+native asset. The original raw safety inventory is retained. Before final
+submission, the engine freshly verifies the selection and both local files;
+the final DOM transaction checks the exact selected asset and native form again.
+A private captured lease fixes the final native route across runtime IO.
+
+Displayed application content names the document role, filename, bytes and
+prepared path. Internal native proof is retained in the full fill/review, and
+the request ledger freezes those full live digests when claiming the final
+action. Thus a requested proposal can acquire live upload evidence, while a
+claimed final action cannot swap that evidence afterward.
+
+A filename-only final review with no verifiable selected native attachment
+remains unsupported. Missing cards, changed identities and native form/lease
+drift hold. A filename, source observer or legacy registry cannot establish
+uploaded bytes or submission authority. Live immutable asset identity and the
+whole legacy account/chooser effects remain unproved.
+
+The fixture integration uses the installed source metadata and captured field
+reader, actual pinned native methods, a local account/app server and an explicit
+fixture confirmation signal. It covers preparation before the first application
+load, reuse across two prepared applications, one current-request final DOM
+click and selected-asset/source-byte changes before or during the final guard:
+
+```sh
+CAREER_TEST_OPENCLI=/tmp/career-adapter-opencli/node_modules/@jackwener/opencli \
+  /tmp/career-day-test-venv/bin/python -m pytest -q \
+  plugins/career/tools/test_saved_file_workflow.py
+```

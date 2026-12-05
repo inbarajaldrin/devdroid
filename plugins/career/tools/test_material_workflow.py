@@ -76,6 +76,22 @@ def test_explicit_record_source_provenance_survives_repeated_immutable_copy(sele
     assert prepared['source_origin']=='record.materials.resume_pdf' and prepared['source_path']==str(paths['resume'])
 
 
+def test_record_origin_logical_pdf_remains_in_current_material_fingerprint(selected):
+    system,paths=selected;rec=system.record('job-one')
+    rec['materials']['resume_pdf']=str(paths['resume']);system.save(rec)
+    system.dispatch('prepare-materials','job-one',roles=['resume'])
+    system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
+    rec=system.record('job-one');before=system.material_digest(rec)
+    from current_requests import CurrentRequests
+    requests=CurrentRequests(system.root)
+    request_id=requests.issue(system,[requests.snapshot(system,'job-one')],by='phone')['id']
+    prepared=Path(rec['materials']['resume_pdf']);unchanged=prepared.read_bytes()
+    paths['resume'].write_bytes(b'%PDF-1.4\nChanged original record source\n%%EOF\n')
+    assert prepared.read_bytes()==unchanged and system.material_digest(rec)!=before
+    with pytest.raises(Refused) as error:requests.validate(system,request_id,'job-one')
+    assert error.value.code=='STALE_REQUEST'
+
+
 @pytest.mark.parametrize('changed',['portfolio','cover_letter','strategy','target'])
 def test_current_material_digest_covers_all_selected_files_and_semantic_choices(selected,changed):
     system,paths=selected;rec=system.record('job-one');before=system.material_digest(rec)

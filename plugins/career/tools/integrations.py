@@ -493,6 +493,9 @@ class OpenCLIBrowser:
             raise Refused('APPLICATION_RESERVATION_CHANGED','The reserved tab left its blank preparation surface.')
         return deepcopy(self.state)
 
+    def reservation_pending(self,handle):
+        return read_json(self._path(handle),{}).get('purpose')=='application-pending'
+
     def load_application(self):
         """Navigate the reserved tab once; a lost reply cannot be retried here."""
         state=deepcopy(self.state)
@@ -554,6 +557,7 @@ class OpenCLIBrowser:
                     raise Refused('SURFACE_PARENT_CHANGED','The application lease changed during account-surface IO.')
             check()
             if observe_io:observe_io(argv,stage='dispatch')
+            check()
             result=runner(argv)
             if observe_io:observe_io(argv,stage='receipt',result=result)
             check()
@@ -726,6 +730,8 @@ class OpenCLIBrowser:
         script = knowledge['reader']['source'].strip().removesuffix(';') if knowledge and knowledge.get('reader') else None
         saved_binding = (knowledge or {}).get('stored_file_binding')
         saved_descriptor = (knowledge or {}).get('observer_descriptor') if saved_binding and saved_binding.get('enabled') else None
+        from saved_file_fields import attestations
+        saved_attestations = attestations(owner,rec,self)
         rules = json.dumps(read_json(owner.answer_path('labels.json'), {}))
         prompt_reader = Path(__file__).with_name('prompt-page.js').read_text().strip()
         from field_policy import HUMAN_SCOPE_FIELDS
@@ -777,6 +783,18 @@ class OpenCLIBrowser:
             const rule=RULES[field.name] || {};
             for(const key of ['scope','meaning','profile_key','disposition','resume','material_role','subject','value_map'])if(rule[key]!==undefined)field[key]=rule[key];
             field.human_only ||= rule.human_only===true || STOPS.includes(field.name) || STOPS.includes(raw?.name) || STOPS.includes('selector:'+new URL(core.url).origin+'|'+(typeof field.selector==='string'?field.selector:JSON.stringify(field.selector)));
+            if(field.saved_file) {
+              const proxy=core.fields.find(item=>sameSelector(item.selector,field.selector) && item.saved_file);
+              if(!proxy || field.material_role!==proxy.material_role)throw Object.assign(new Error('Changed saved-file semantic role'),{code:'STORED_FILE_PROJECTION'});
+              delete field.sha256;delete field.upload_id;
+              const current={name:field.name,selector:field.selector,material_role:field.material_role,observer_sha256:field.saved_file.observer_sha256};
+              const step={id:page.step?.id || 'application',label:page.step?.label ?? 'Application'};
+              const claims=__SAVED_ATTESTATIONS__.filter(item=>item.url===page.url && sameSelector(item.step,step) && sameSelector(item.field,current));
+              if(claims.length>1)throw Object.assign(new Error('Ambiguous owned file binding'),{code:'STORED_FILE_PROJECTION'});
+              if(claims.length && (__SAVED_GUARD__)(claims[0].dom,field.saved_file.observation,(__SAVED_ROOT__)(document))) {
+                field.sha256=claims[0].sha256;field.upload_id=claims[0].receipt_id;
+              }
+            }
           }
           for(const key of ['next_control','previous_control','apply_control']) {
             const control=page[key];
@@ -803,6 +821,8 @@ class OpenCLIBrowser:
         source = (source.replace('__SAVED_BINDING__',json.dumps(saved_binding))
             .replace('__SAVED_DESCRIPTOR__',json.dumps(saved_descriptor))
             .replace('__SAVED_ROOT__',root_source())
+            .replace('__SAVED_ATTESTATIONS__',json.dumps(saved_attestations))
+            .replace('__SAVED_GUARD__',(CODE/'tools/stored-file-guard.js').read_text().strip())
             .replace('__SAVED_OBSERVER__',(saved_descriptor or {}).get('observer',{}).get('source','null'))
             .replace('__SAVED_PROJECTION__',(CODE/'tools/stored-file-page.js').read_text().strip()))
         source = source.replace('CONFIRMED_SCOPES',json.dumps(confirmed_scopes)).replace('HUMAN_SCOPE_KEYS',json.dumps(HUMAN_SCOPE_FIELDS))
@@ -1056,7 +1076,11 @@ class OpenCLIBrowser:
         self.authorize_write(upload=kind == 'file')
         field = self._field(name)
         if field.get('saved_file'):
-            raise Refused('STORED_FILE_PREPARATION_REQUIRED','Verify the owned account asset and current application selection before filling this saved-file field.')
+            from workflow import Workflow
+            from saved_file_fields import fill
+            pid=self.state.get('posting_id') or getattr(self,'posting_id',None)
+            owner=Workflow(self.root,browser=self,posting_id=pid)
+            return fill(owner,owner.record(pid),self,field,value)
         if field.get("type", "text") != kind:
             raise Refused("FIELD_CONTRACT", "The field type changed before its write.")
         from workflow import personal_control
@@ -1256,6 +1280,8 @@ class OpenCLIBrowser:
             saved = owner.fill(pid)['steps'][-1]
             if (rows, prefix, url, contract) != (saved['rows'], saved.get('prefix'), saved['url'], saved):
                 raise Refused('STALE_REQUEST', 'The guarded comparison must use the exact current application rows and terms.')
+            from saved_file_fields import verify_rows
+            verify_rows(owner,owner.record(pid),self,owner.fill(pid)['rows'])
         if dry_run and any((row.get('write') or {}).get('command')=='inspect-choice' for row in rows):
             self.read(refresh_choices=True)
         if name != (contract.get("submit_control") or {}).get("name"):
@@ -1263,6 +1289,9 @@ class OpenCLIBrowser:
         # Only comparison data enters page context; local paths and evidence stay on disk.
         keys=("name","field_name","type","required","options","context","human_completed","missing","upload_name","upload_sha256","write","compare","choice_identity","schema_binding")
         comparisons=[{**{key:row[key] for key in keys if key in row},"value":row["value"] if not upload_field(row) else ""} for row in rows]
+        for row,comparison in zip(rows,comparisons):
+            if row.get('stored_file'):
+                comparison['stored_file']=dict(dom=row['stored_file']['dom'],receipt_id=row['stored_file']['receipt']['id'])
         control_contract={key:contract.get(key) for key in ("heading","submit_control","submission_terms")}
         payload = {"rows":comparisons,"url":url,"contract":control_contract,"handle":self.state["handle"]}
         payload["nonce"] = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
@@ -1272,14 +1301,23 @@ class OpenCLIBrowser:
         from reader_source import submit_source
         expression = submit_source(reader, payload, CODE / 'tools/submit-page.js')
         def execute(request, *, context=None):
+            def final_boundary(argv,*,stage,result=None):
+                if stage!='dispatch' or len(argv)<8 or argv[6]!='eval':return
+                if requests is not None:
+                    requests.validate(owner,request_id,pid,state='pending' if dry_run else 'claimed')
+                    missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
+                    if missing:raise Refused('GATE','; '.join(missing))
+                    if not dry_run:requests.begin_action(owner,request_id,pid,browser=lease)
+            view,lease=self._lease_view(final_boundary)
+            if context is not None and lease!=context['browser']:
+                raise Refused('STALE_REQUEST','The final native route differs from the current application request.')
             if requests is not None:
                 requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
                 owner.application_schema(owner.record(pid),url,saved=owner.fill(pid).get('schema'),compare=True)
                 requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
                 missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
                 if missing: raise Refused('GATE','; '.join(missing))
-                if not dry_run: requests.begin_action(owner,request_id,pid,browser=context['browser'])
-            return self._command('eval', expression)
+            return view._command('eval', expression)
         receipt = execute(None, context=context) if dry_run else self._adapter('submit', execute, context=context)
         if dry_run and isinstance(receipt, dict) and receipt.get("career_preflight") is True and receipt.get("nonce") == payload["nonce"]:
             return receipt
@@ -1313,3 +1351,4 @@ class OpenCLIBrowser:
         path=self._path(lease['handle'])
         view._command("tab", "close", lease['tab'])
         path.unlink(missing_ok=True)
+        self.state=None

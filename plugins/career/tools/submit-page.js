@@ -2,6 +2,7 @@
   const careerApproved = __APPROVED__;
   const readForm = __READER__;
   const dom = (__DOM_ROOTS__)(document);
+  const savedFileGuard = __SAVED_FILE_GUARD__;
   const same = (a,b) => {
     if (a === b) return true;
     if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
@@ -86,6 +87,10 @@
       let value=field.value;
       if (field.write?.command==='upload') {
         if (field.upload_pending || uploadIds.get(field.name)!==field.upload_id || hashes.get(field.name)!==row.upload_sha256) return refuse();
+        if (field.saved_file) {
+          if (!row.stored_file || row.stored_file.receipt_id!==field.upload_id ||
+              !savedFileGuard(row.stored_file.dom,field.saved_file.observation,dom))return refuse();
+        } else if(row.stored_file)return refuse();
         const native=el.matches('input[type=file]'), selected=files.get(el);
         if (field.upload_native!==false && !native) return refuse();
         if (native && (!selected || selected.length>1 || el.files.length!==selected.length ||

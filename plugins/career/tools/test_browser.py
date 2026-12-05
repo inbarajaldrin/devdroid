@@ -136,6 +136,28 @@ def test_one_page_stock_boundary_to_confirmation(system,tmp_path,monkeypatch):
     assert all(call[2]=='fixture-context' for call in fake.calls if call[0]=='/fixture/pinned/opencli' and len(call)>6)
 
 
+def test_final_runtime_io_cannot_retarget_the_claimed_request(system,tmp_path,monkeypatch):
+    from current_requests import CurrentRequests
+    fake=browser(system,tmp_path,monkeypatch)
+    system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
+    system.dispatch('box','job-one',name='Why this role?',decision='approve',by='phone')
+    system.dispatch('approve-submit','job-one',by='phone',fill_digest=system.review('job-one')['fill_digest'])
+    request_id=current_request(system);runner=system.browser.runner;foreign=[];changed=[]
+    def process(argv):
+        if argv[0]!='node' and '--tab' in argv and argv[argv.index('--tab')+1]=='other-identical-tab':
+            foreign.append(argv)
+            raise Refused('WRONG_NATIVE_ROUTE','An identical other page is still outside this request.')
+        result=runner(argv)
+        if (not changed and argv[0]=='node' and argv[1].endswith('browser-runtime.mjs') and
+                CurrentRequests(system.root).read(request_id)['applications']['job-one']['state']=='claimed'):
+            changed.append(True);system.browser.state['tab']='other-identical-tab'
+        return result
+    system.browser.runner=process
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=request_id)
+    assert changed and not foreign and not fake.clicks
+    assert not CurrentRequests(system.root).read(request_id)['applications']['job-one'].get('execution_started_at')
+
+
 def test_explicit_disabled_choice_refuses_before_identity_or_browser_process(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch,enabled=False)
     system.dispatch('pick','job-one',decision='approved')
