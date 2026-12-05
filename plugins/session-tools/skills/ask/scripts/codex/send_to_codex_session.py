@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from assignment import record as record_assignment
-from codex import turn_watch
+from codex import subprocess_env, turn_watch
 
 DEFAULT_SOCKET = Path.home() / ".codex/app-server-control/app-server-control.sock"
 CLIENT = {"name": "send_to_codex_session", "title": "Send to Codex Session", "version": "1.0.0"}
@@ -381,7 +381,8 @@ def resolve_thread_exact(client, threads, query):
 
 
 def envelope(message, sender=None):
-    sender = sender or os.environ.get("CODEX_THREAD_ID")
+    thread_id = os.environ.get('CODEX_THREAD_ID')
+    sender = sender or (turn_watch.saved_name(thread_id) if thread_id else None)
     if not sender:
         return message
     return (
@@ -810,7 +811,7 @@ def busy_threads(client):
 def restart_daemon():
     try:
         result = subprocess.run([resolve_codex_binary(), "app-server", "daemon", "restart"],
-                                capture_output=True, text=True, timeout=15)
+                                capture_output=True, text=True, timeout=15, env=subprocess_env())
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ProtocolError(f"{RESTART_COMMAND} failed; no message resent") from error
     if result.returncode:
@@ -910,6 +911,7 @@ def start_daemon():
             capture_output=True,
             text=True,
             timeout=15,
+            env=subprocess_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ProtocolError(f"could not start managed app-server: {error}") from error
