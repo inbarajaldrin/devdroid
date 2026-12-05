@@ -97,6 +97,22 @@ field distinguishes a terminal actual work receipt from a transport hold.
 Cancellation stops new admission and cooperates with active work; it cannot
 synthesize completion or replay an uncertain action.
 
+Worker `count` and `per_site`, including on a merged worker role, are admission
+settings. The legacy workspace `workers` and `same_site_workers` settings are
+also admission settings. Changing only these values preserves active scopes and
+the persistent company session. The parent retains its captured admission policy
+and applies changed limits after active owners finish; it stores that reservation
+policy outside the execution capability. No sidecar capacity barrier is added.
+
+`selection.choices.editable_settings` retains the captured role limits unchanged
+for each scope. New dispatches capture the new limits. Execution comparisons
+exclude only those worker-role limits, and `selection.preference_digest` hashes
+workspace settings after removing those worker admission fields and legacy
+aliases. Other roles' counts and all other preferences still participate. The
+named transport fingerprints model, app, effort, prompt and context rather than
+admission limits. The original scope must still be supplied exactly to
+`record_result`; scheduling changes never rewrite an active scope.
+
 A durable company active pointer rejects overlapping dispatches across threads,
 objects and processes (`COMPANY_BUSY`). The same request/application/action
 returns its original receipt. Lost ACK, missing/malformed evidence and interrupted
@@ -111,8 +127,9 @@ Private files live under `.private/company-workers/`: companies, agents,
 dispatches, request indexes and session bindings. All paths and lock files refuse
 symlinks/traversal. Do not remove these files to clear busy work. A partial write
 can retain an active pointer without a full dispatch; inspection is required,
-never an assumed non-delivery. All workspace settings are fingerprinted
-conservatively, including scheduling preference changes.
+never an assumed non-delivery. Workspace settings apart from worker admission
+limits are fingerprinted conservatively. Model, app, effort, prompt, context,
+company identity and other preference changes retain their stale holds.
 
 ## Shared transport and context
 

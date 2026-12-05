@@ -589,3 +589,113 @@ def test_late_ack_preserves_newer_active_dispatch_while_binding_same_session(tmp
     assert owner['active'] == second_id
     assert owner['session'] == h.cli.calls[0]['session'] == h.cli.calls[1]['session']
     assert len(h.cli.calls) == 2 and '--start' not in h.cli.calls[1]['argv']
+
+
+@pytest.mark.parametrize('app', ['claude', 'codex'])
+@pytest.mark.parametrize('phase', ['active', 'idle'])
+@pytest.mark.parametrize('limits', [{'count': 5}, {'per_site': 2}, {'count': 2, 'per_site': None}])
+def test_configured_parallelism_change_keeps_scope_policy_and_same_company_agent(tmp_path, monkeypatch, app, phase, limits):
+    h = Harness(tmp_path, monkeypatch, app)
+    first = h.dispatch()
+    before = deepcopy(first['scope']['selection'])
+    if phase == 'idle':
+        h.finish(first)
+    RoleCatalog(tmp_path).configure('worker', limits, confirmed=True)
+    if phase == 'active':
+        assert h.workers.scope(first['scope']['dispatch_id']) == first['scope']
+        h.finish(first)
+    assert h.workers.receipt(first['scope']['dispatch_id'])['scope']['selection'] == before
+    assert before['choices']['editable_settings']['count'] == 3
+    assert before['choices']['editable_settings']['per_site'] == 1
+    h.workers = h.instance()
+    second = h.dispatch('role-b')
+    assert second['state'] == 'queued'
+    captured = second['scope']['selection']['choices']['editable_settings']
+    assert all(captured[key] == value for key, value in limits.items())
+    assert len(h.cli.calls) == 2 and h.cli.calls[1]['session'] == h.cli.calls[0]['session']
+    assert '--start' not in h.cli.calls[1]['argv']
+
+
+@pytest.mark.parametrize('source', ['settings-role', 'legacy-role', 'legacy-workers', 'legacy-same-site'])
+def test_settings_parallelism_changes_allow_active_completion_and_same_session(tmp_path, monkeypatch, source):
+    h = Harness(tmp_path, monkeypatch)
+    first = h.dispatch()
+    settings = read_json(tmp_path / 'settings.json')
+    if source == 'settings-role':
+        settings['roles']['worker'].update(count=6, per_site=2)
+    elif source == 'legacy-role':
+        settings['worker'] = {'count': 6}
+    else:
+        settings['workers' if source == 'legacy-workers' else 'same_site_workers'] = 6
+    write_json(tmp_path / 'settings.json', settings)
+    assert h.workers.scope(first['scope']['dispatch_id']) == first['scope']
+    h.finish(first)
+    second = h.dispatch('role-b')
+    assert second['state'] == 'queued' and len(h.cli.calls) == 2
+    assert h.cli.calls[1]['session'] == h.cli.calls[0]['session']
+    assert '--start' not in h.cli.calls[1]['argv']
+
+
+@pytest.mark.parametrize('change', ['model', 'app', 'reasoning_effort', 'session_name', 'prompt', 'context', 'other-preference', 'other-role-count'])
+def test_parallelism_exception_does_not_hide_execution_or_other_preference_changes(tmp_path, monkeypatch, change):
+    h = Harness(tmp_path, monkeypatch)
+    first = h.dispatch()
+    options = {'count': 5, 'per_site': 2}
+    if change in ('model', 'app', 'reasoning_effort', 'session_name'):
+        options[change] = {'model': 'different-model', 'app': 'claude', 'reasoning_effort': 'low',
+                           'session_name': 'different-name'}[change]
+    elif change == 'context':
+        options['model_context_tokens'] = 1000000
+    prompt = 'A changed execution prompt.' if change == 'prompt' else None
+    RoleCatalog(tmp_path).configure('worker', options, confirmed=True, prompt=prompt)
+    if change in ('other-preference', 'other-role-count'):
+        settings = read_json(tmp_path / 'settings.json')
+        if change == 'other-preference':
+            settings['unrelated_preference'] = {'count': 42, 'per_site': 7}
+        else:
+            settings['roles']['reviewer'] = {'count': 2}
+        write_json(tmp_path / 'settings.json', settings)
+    refused('COMPANY_PREFERENCES_STALE', lambda: h.workers.scope(first['scope']['dispatch_id']))
+    refused('COMPANY_PREFERENCES_STALE', lambda: h.finish(first))
+    assert len(h.cli.calls) == 1 and not h.verifications
+
+
+def test_merged_worker_role_parallelism_changes_keep_same_session(tmp_path, monkeypatch):
+    h = Harness(tmp_path, monkeypatch)
+    RoleCatalog(tmp_path).save('worker', {'merged_into': 'company-runner'}, 'Use the selected company role.')
+    RoleCatalog(tmp_path).save('company-runner', dict(app='codex', model='explicit-fixture-model',
+        reasoning_effort='high', count=3, per_site=1), 'Persistent company role prompt.')
+    first = h.dispatch()
+    RoleCatalog(tmp_path).configure('company-runner', {'count': 7, 'per_site': 2}, confirmed=True)
+    assert h.workers.scope(first['scope']['dispatch_id']) == first['scope']
+    h.finish(first)
+    second = h.dispatch('role-b')
+    assert second['state'] == 'queued'
+    assert second['scope']['selection']['choices']['editable_settings']['count'] == 7
+    assert first['scope']['selection']['choices']['editable_settings']['count'] == 3
+    assert h.cli.calls[1]['session'] == h.cli.calls[0]['session'] and '--start' not in h.cli.calls[1]['argv']
+
+
+@pytest.mark.parametrize('app', ['claude', 'codex'])
+def test_named_transport_fingerprint_reuses_session_after_parallelism_only_edit(tmp_path, monkeypatch, app):
+    h = Harness(tmp_path, monkeypatch, app)
+    agents = Agents(h.settings, root=tmp_path)
+    identity = {'state_path': '.private/agents/scheduling.json', 'name': 'persistent-agent'}
+    context_env = {'CLAUDE_CODE_AUTO_COMPACT_WINDOW': '400000'} if app == 'claude' else {}
+    first = agents.named_message('first', role='worker', identity=identity, context_env=context_env)
+    RoleCatalog(tmp_path).configure('worker', {'count': 5, 'per_site': 2}, confirmed=True)
+    second = agents.named_message('second', role='worker', identity=identity, context_env=context_env)
+    assert first['session'] == second['session'] and second['ok']
+    assert len(h.cli.calls) == 2 and '--start' not in h.cli.calls[1]['argv']
+
+
+def test_scheduling_change_does_not_allow_rewriting_captured_result_scope(tmp_path, monkeypatch):
+    h = Harness(tmp_path, monkeypatch)
+    first = h.dispatch()
+    RoleCatalog(tmp_path).configure('worker', {'count': 5, 'per_site': 2}, confirmed=True)
+    altered = deepcopy(first['scope'])
+    altered['selection']['choices']['editable_settings'].update(count=5, per_site=2)
+    refused('COMPANY_SCOPE', lambda: h.workers.record_result(altered, {'completed': True}))
+    assert h.workers.scope(first['scope']['dispatch_id']) == first['scope']
+    assert h.finish(first)['state'] == 'completed'
+    assert len(h.cli.calls) == 1

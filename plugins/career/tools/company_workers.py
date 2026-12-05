@@ -24,6 +24,35 @@ def _text(value, code='COMPANY_SCOPE'):
     return value
 
 
+def _execution_settings(settings, role_names):
+    """Exclude worker admission limits, retaining every other preference."""
+    settings = deepcopy(settings)
+    for key in ('workers', 'same_site_workers'):
+        settings.pop(key, None)
+    roles = settings.get('roles', {})
+    for name in role_names:
+        for container in (settings, roles):
+            options = container.get(name)
+            if isinstance(options, dict):
+                for key in ('count', 'per_site'):
+                    options.pop(key, None)
+                if not options:
+                    container.pop(name)
+    if 'roles' in settings and not roles:
+        settings.pop('roles')
+    return settings
+
+
+def _same_execution(left, right):
+    """Selections retain their captured limits; those limits do not identify agents."""
+    def identity(selection):
+        selection = deepcopy(selection)
+        for key in ('count', 'per_site'):
+            selection['choices']['editable_settings'].pop(key, None)
+        return selection
+    return identity(left) == identity(right)
+
+
 def context_configuration(selected):
     """Validate explicit capacity at configuration time; unknown is not a claim.
 
@@ -124,7 +153,9 @@ class CompanyWorkers:
         choices = {key: deepcopy(selected.get(key)) for key in
                    ('requested_role', 'name', 'session_name', 'app', 'model', 'reasoning_effort',
                     'prompt', 'editable_settings', 'merged_roles')}
-        return dict(choices=choices, context=context, preference_digest=_digest(settings))
+        names = {'worker', selected['name'], *selected['merged_roles']}
+        return dict(choices=choices, context=context,
+                    preference_digest=_digest(_execution_settings(settings, names)))
 
     def _owned(self, request_id, application_id, action):
         for value in (request_id, application_id, action):
@@ -142,7 +173,7 @@ class CompanyWorkers:
         row = self._owned(scope['current_request_id'], scope['application_id'], scope['action'])
         if any(row[key] != scope[key] for key in ('company_key', 'company_revision', 'site')):
             raise Refused('COMPANY_SCOPE_STALE', 'Company ownership changed; inspect the existing agent and scope.')
-        if self._selection() != scope['selection']:
+        if not _same_execution(self._selection(), scope['selection']):
             raise Refused('COMPANY_PREFERENCES_STALE', 'Worker choices or preferences changed; explicitly transition the company agent.')
         return row
 
@@ -186,7 +217,8 @@ class CompanyWorkers:
                     raise Refused('COMPANY_JOURNAL', 'Company journal identity mismatch.')
                 if company.get('active'):
                     raise Refused('COMPANY_BUSY', 'This company has an active or uncertain dispatch; inspect its verified result.')
-                if company.get('company_revision') != row['company_revision'] or company.get('selection') != selection:
+                if (company.get('company_revision') != row['company_revision']
+                        or not _same_execution(company['selection'], selection)):
                     raise Refused('COMPANY_PREFERENCES_STALE', 'Company identity or preferences changed; explicitly transition this agent.')
             else:
                 suffix = _digest([str(self.root), key])[:20]
@@ -226,7 +258,7 @@ class CompanyWorkers:
                 if (not current or not owner or (owner.get('active') != dispatch_id and not verified_final)
                         or owner.get('company_key') != key
                         or owner.get('company_revision') != scope['company_revision']
-                        or owner.get('selection') != scope['selection']):
+                        or not _same_execution(owner['selection'], scope['selection'])):
                     raise Refused('COMPANY_SCOPE', 'The transport no longer owns this dispatch.')
                 session = event.get('session')
                 if session:
