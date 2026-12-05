@@ -5,6 +5,7 @@ else:
     import environment
 
 import copy
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
 
@@ -13,6 +14,7 @@ import pytest
 from current_requests import CurrentRequests
 from runtime import Refused, read_json, write_json
 from test_workflow import Agents, Browser, Text, make_system, seed
+from test_workflow import api, system
 from worker_queue import WorkerQueue
 from workflow import Workflow
 import work_requests
@@ -367,3 +369,37 @@ def test_disabling_reviewer_holds_does_not_authorize_changed_application_content
     write_json(workflow.root / '.private/current-requests' / (request_id + '.json'), request)
     result = execute(search, request_id)
     assert result['state'] == 'held' and not workflow.browser.clicks
+
+
+def test_http_today_request_executes_through_public_cli_and_real_queue(system, api, monkeypatch, capsys):
+    import career
+    import serve
+    import workflow as module
+    accepted = []
+    def delivery(event, payload, *, current_request_id):
+        assert event == 'apply-request' and payload['ids'] == ['job-one']
+        accepted.append(current_request_id)
+        return dict(ok=True, state='queued')
+    monkeypatch.setattr(serve.Handler, 'action_dispatcher', staticmethod(delivery))
+    status, request = api('POST', '/today/apply', dict(ids=['job-one'], by='web'))
+    assert status == 202 and request['request_id'] == accepted[0]
+    browsers = []
+    def browser(*args, **kwargs):
+        instance = Browser(); browsers.append(instance); return instance
+    monkeypatch.setattr(module, 'OpenCLIBrowser', browser)
+    monkeypatch.setattr(module, 'Agents', lambda *args, **kwargs: Agents())
+    fixture_destination = module.Text.destination
+    class FixtureText(Text):
+        def __init__(self, *args, **kwargs): super().__init__()
+        destination = staticmethod(fixture_destination)
+    monkeypatch.setattr(module, 'Text', FixtureText)
+    argv = ['--home', str(system.root), 'work-request', request['request_id']]
+    assert career.main(argv) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['request_id'] == request['request_id'] and result['state'] == 'completed'
+    assert result['applications'][0]['state'] == 'filled'
+    assert any(getattr(instance, 'posting_id', None) == 'job-one' and instance.opened for instance in browsers)
+    assert all(not instance.clicks for instance in browsers)
+    assert api('GET', '/postings/job-one')[1]['status'] == 'ready'
+    assert career.main(argv) == 0 and json.loads(capsys.readouterr().out) == result
+    assert sum(len(instance.opened) for instance in browsers) == 1

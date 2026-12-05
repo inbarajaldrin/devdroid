@@ -89,8 +89,9 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
                     target = question.get('posting_id') or (question.get('applies_to') or {}).get('posting_id')
                     if target == pid and (question.get('status') == 'open' or question.get('needs_reading')):
                         raise Refused('WORK_REQUEST_HOLD', 'A new question needs the person’s answer.')
-                policy = read_json(workflow.root / 'settings.json', {}).get('review_policy', {})
-                if policy.get('reviewer_flags', True) and any(flag.get('severity') in ('warn', 'block') and flag.get('source') != 'workflow'
+                from review_policy import configuration
+                policy = configuration(read_json(workflow.root / 'settings.json', {}))
+                if policy['reviewer_flags'] and any(flag.get('severity') in ('warn', 'block') and flag.get('source') != 'workflow'
                        for box in workflow.review(pid).get('boxes', []) for flag in box.get('flags', [])):
                     raise Refused('WORK_REQUEST_HOLD', 'The application reviewer raised a new flag.')
                 for box in workflow.review(pid).get('boxes', []):
