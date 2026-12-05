@@ -321,6 +321,7 @@ def test_changed_application_identity_requires_new_generated_evidence(case,tmp_p
     rec['materials']['evidence']={'resume':{'sha256':entry['sha256'],'policy_digest':entry['policy_digest']}}
     if identity=='apply_url':rec['posting']={'apply_url':'https://jobs.example.invalid/new-application'}
     else:rec[identity]='https://jobs.example.invalid/new-target' if identity=='url' else 'changed-identity'
+    if identity=='site':rec['proof_site']='changed-registered-site'
     second=prepare(workflow,rec,choices=choices)
     assert second['state']=='ready',second['holds']
     current=choose(second,'resume')
@@ -635,3 +636,30 @@ def test_verify_generated_proof_reads_current_inputs_without_reinvoking_tools(ca
     else:
         with pytest.raises(Refused):verify(workflow,rec,receipt,roles=['resume'])
     assert snapshot(workflow.root)==before
+
+
+def test_registered_company_site_is_stable_across_real_start_normalization(tmp_path):
+    from test_workflow import make_system
+    flow=make_system(tmp_path)
+    settings=read_json(tmp_path/'settings.json');settings['resume_mode']='as-is'
+    write_json(tmp_path/'settings.json',settings);flow.settings=settings
+    companies=tmp_path/'companies.yml'
+    companies.write_text('companies:\n  - name: Example Company\n    login: registered-employer\n')
+    rec=flow.record('job-one');rec['site']='workday'
+    rec['materials']={'resume_pdf':str(tmp_path/'resume.pdf')}
+    receipt=stored(rec,prepare(flow,rec,roles=['resume']))
+    flow.save(rec)
+    selected=verify(flow,rec,receipt)
+    policy=selected['resume']['policy_digest']
+    flow.dispatch('pick','job-one',decision='approved',by='web')
+    flow.dispatch('fill','job-one') # Workflow.start actually normalizes site/login.
+    current=flow.record('job-one')
+    assert current['site']==current['login']=='registered-employer'
+    assert flow.browser.opened[0][2]=='registered-employer'
+    assert verify(flow,current,receipt)['resume']['policy_digest']==policy
+    repeated=prepare(flow,current,roles=['resume'])
+    assert choose(repeated,'resume')['path']==selected['resume']['path']
+    companies.write_text('companies:\n  - name: Example Company\n    login: different-registered-employer\n')
+    with pytest.raises(Refused) as error:verify(flow,current,receipt)
+    assert error.value.code=='MATERIAL_POLICY_CHANGED'
+    assert not flow.browser.clicks

@@ -229,12 +229,13 @@ def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
 
 
 def _target(workflow, rec):
-    """One projection for both actual drafter input and preparation freshness."""
+    """One projection using the actual registered site before engine normalization."""
     posting = _object(rec.get('posting') or {}, 'Posting facts')
     proof_site = workflow.proof_site(rec) if callable(getattr(workflow, 'proof_site', None)) else rec.get('proof_site', rec.get('login', rec.get('site')))
     return {**{key:copy.deepcopy(rec.get(key)) for key in ('id','company','title','posting','site','job_key','application_id',
                 'description','company_info','summary_ai','location','country','department','employment_type','requirements')},
-            'url':posting.get('apply_url') or rec.get('url'), 'proof_site':proof_site}
+            'url':posting.get('apply_url') or rec.get('url'),
+            'site':proof_site or rec.get('site'), 'proof_site':proof_site}
 
 
 def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
