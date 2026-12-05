@@ -1,0 +1,154 @@
+"""Career knowledge and command routing for user-owned OpenCLI adapters.
+
+OpenCLI owns loading code; sign-in owns browser permissions. The workflow owns
+the exact current-request check and the final submission operation.
+"""
+from __future__ import annotations
+
+import json
+import hashlib
+import re
+from pathlib import Path
+
+from runtime import Refused
+
+COMMANDS = ('search', 'detail', 'form', 'formfill', 'submit')
+OPENCLI_VERSION = '2.0.3'
+
+
+def identifier(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', value):
+        raise Refused('ADAPTER_NAME', 'Use a site, layer or command name of lowercase letters, digits and hyphens.')
+    return value
+
+
+def inside(directory, relative):
+    if not isinstance(relative, str) or not relative or Path(relative).is_absolute():
+        raise Refused('ADAPTER_PATH', 'Adapter knowledge paths must be relative to the site directory.')
+    file = (directory / relative).resolve()
+    if not file.is_relative_to(directory.resolve()):
+        raise Refused('ADAPTER_PATH', 'Adapter knowledge must stay inside its site directory.')
+    return file
+
+
+class SiteAdapters:
+    """Read layered knowledge and invoke installed commands through sign-in.
+
+    ``execute`` receives a request dict including ``argv`` and ``knowledge``.
+    For submit it is mandatory: the workflow must validate its current request
+    and approved evidence there, immediately before executing the final action.
+    This module never accepts a grant or a boolean as submit authorization.
+    """
+
+    def __init__(self, root=None, runner=None):
+        self.root = Path(root) if root is not None else Path.home() / '.opencli/clis'
+        self.runner = runner
+
+    def describe(self, site, *, company=None, application=None):
+        site = identifier(site)
+        directory = self.root / site
+        if not directory.resolve().is_relative_to(self.root.resolve()):
+            raise Refused('ADAPTER_PATH', 'The site directory must stay inside the adapter root.')
+        try:
+            manifest = json.loads((directory / 'career.json').read_text())
+        except FileNotFoundError as error:
+            raise Refused('ADAPTER_MISSING', 'Create this site’s career.json beside its OpenCLI commands.') from error
+        except (ValueError, OSError) as error:
+            raise Refused('ADAPTER_FORMAT', 'Cannot read the adapter manifest.') from error
+        if (not isinstance(manifest, dict) or manifest.get('version') != 1 or
+                manifest.get('opencli') != OPENCLI_VERSION or manifest.get('site') != site):
+            raise Refused('ADAPTER_FORMAT', 'Use career adapter manifest version 1 and the pinned OpenCLI version.')
+        layers = [('platform', manifest.get('platform'))]
+        for kind, selected in (('companies', company), ('applications', application)):
+            group = manifest.get(kind, {})
+            if not isinstance(group, dict):
+                raise Refused('ADAPTER_FORMAT', 'Adapter layer collections must be objects.')
+            if selected is not None:
+                selected = identifier(selected)
+                if selected in group:
+                    layers.append((kind + '/' + selected, group[selected]))
+        commands, notes, versions, reader = {}, [], [], None
+        for name, layer in layers:
+            if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
+                    isinstance(layer.get('version'), bool) or layer['version'] < 1 or
+                    not isinstance(layer.get('commands', {}), dict)):
+                raise Refused('ADAPTER_FORMAT', 'Every knowledge layer needs a positive version and command map.')
+            for operation, command in layer.get('commands', {}).items():
+                if operation not in COMMANDS or not isinstance(command, dict):
+                    raise Refused('ADAPTER_FORMAT', 'Map supported career operations to OpenCLI commands.')
+                identifier(command.get('name'))
+                if not isinstance(command.get('help'), str) or not command['help'].strip():
+                    raise Refused('ADAPTER_FORMAT', 'Each command needs help text.')
+                commands[operation] = dict(command)
+            files = layer.get('notes', [])
+            if not isinstance(files, list):
+                raise Refused('ADAPTER_FORMAT', 'Layer notes must be a list of relative paths.')
+            for relative in files:
+                try:
+                    notes.append(dict(layer=name, path=relative, text=inside(directory, relative).read_text()))
+                except OSError as error:
+                    raise Refused('ADAPTER_NOTES', 'A declared adapter notes file could not be read.') from error
+            versions.append(dict(layer=name, version=layer['version']))
+            if 'reader' in layer:
+                spec = layer['reader']
+                if not isinstance(spec, dict) or not isinstance(spec.get('sha256'), str):
+                    raise Refused('ADAPTER_FORMAT', 'A reader requires a relative path and SHA-256 digest.')
+                path = inside(directory, spec.get('path'))
+                try:
+                    data = path.read_bytes()
+                except OSError as error:
+                    raise Refused('ADAPTER_READER', 'Cannot read the site reader.') from error
+                if hashlib.sha256(data).hexdigest() != spec['sha256']:
+                    raise Refused('ADAPTER_READER_CHANGED', 'The site reader differs from its manifest digest.')
+                reader = dict(path=str(path), sha256=spec['sha256'], source=data.decode())
+        # NOTES.md is automatic even for adapters whose manifest omits it.
+        if (directory / 'NOTES.md').exists() and not any(n['path'] == 'NOTES.md' for n in notes):
+            notes.insert(0, dict(layer='platform', path='NOTES.md', text=inside(directory, 'NOTES.md').read_text()))
+        return dict(site=site, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes, reader=reader)
+
+    def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
+        if command not in COMMANDS:
+            raise Refused('ADAPTER_COMMAND', 'Choose search, detail, form, formfill or submit.')
+        knowledge = self.describe(site, company=company, application=application)
+        selected = knowledge['commands'].get(command)
+        if not selected:
+            raise Refused('ADAPTER_COMMAND_MISSING', 'This adapter does not implement the requested operation.')
+        arguments = [] if arguments is None else arguments
+        if not isinstance(arguments, (list, tuple)) or any(not isinstance(v, str) or '\0' in v for v in arguments):
+            raise Refused('ADAPTER_ARGS', 'Pass OpenCLI arguments as a list of strings.')
+        # sign-in adapterArgs validates global routing flags again at its entrance.
+        reserved = ('profile', 'session', 'site-session', 'keep-tab', 'window', 'trace', 'format')
+        for value in arguments:
+            match = re.match(r'^--([a-z-]+)(?:=|$)', value)
+            if match and any(flag.startswith(match[1]) for flag in reserved):
+                raise Refused('ADAPTER_ARGS', 'The jobs login fixes browser routing and output options.')
+        arguments = list(arguments)
+        if selected.get('core_reader'):
+            from reader_source import native_reader_source
+            arguments.extend(['--core-reader', native_reader_source()])
+        request = dict(site=site, operation=command, command=selected['name'], arguments=list(arguments), reader=knowledge['reader'],
+                       argv=['run', 'jobs', '--site', site, '--', site, selected['name'], *arguments],
+                       knowledge=knowledge)
+        if command == 'submit':
+            valid = (isinstance(context, dict) and
+                     isinstance(context.get('current_request_id'), str) and
+                     re.fullmatch(r'[0-9a-f]{32}', context['current_request_id']) and
+                     isinstance(context.get('posting_id'), str) and bool(context['posting_id'].strip()) and
+                     all(isinstance(context.get(key), str) and re.fullmatch(r'[0-9a-f]{64}', context[key])
+                         for key in ('fill_digest', 'review_digest', 'material_digest')) and
+                     isinstance(context.get('browser'), dict) and
+                     all(isinstance(context['browser'].get(key), str) and context['browser'][key]
+                         for key in ('handle', 'tab', 'account', 'site', 'context')))
+            if execute is None or not valid:
+                raise Refused('CURRENT_REQUEST_REQUIRED', 'Submit requires the engine’s current request, exact digests and owned browser context.')
+        if execute is not None:
+            result = execute(request, context=context)
+        else:
+            from integrations import run, script
+            entry = script('SIGN_IN_SCRIPT', 'scripts/sign-in.mjs', '.devdroid/browser/runtime/scripts/sign-in.mjs')
+            raw = (self.runner or run)(['node', entry, *request['argv']], structured_errors=True)
+            try:
+                result = json.loads(raw)
+            except (ValueError, TypeError) as error:
+                raise Refused('ADAPTER_RECEIPT', 'The adapter returned no JSON receipt; inspect before retrying.') from error
+        return dict(result=result, knowledge=knowledge)

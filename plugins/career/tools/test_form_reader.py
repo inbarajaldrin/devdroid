@@ -130,6 +130,7 @@ def reader(tmp_path_factory,browser_dependencies):
         read.posts=posts
         read.base=f'https://127.0.0.1:{server.server_port}'
         read.command=command
+        read.env=env
         yield read
     finally:
         process.terminate()

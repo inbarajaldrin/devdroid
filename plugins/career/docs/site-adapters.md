@@ -1,0 +1,79 @@
+Career site knowledge lives in the user's OpenCLI directories, `~/.opencli/clis/<site>/`.
+OpenCLI 2.0.3 loads JavaScript commands importing `cli` from
+`@jackwener/opencli/registry`. Career ships no employer adapters.
+
+Each site's `career.json` uses this versioned interface:
+
+```json
+{
+  "version": 1,
+  "opencli": "2.0.3",
+  "site": "example",
+  "platform": {
+    "version": 1,
+    "commands": {
+      "form": {"name": "form", "help": "Read the application"},
+      "formfill": {"name": "formfill", "help": "Use a site fill helper"},
+      "submit": {"name": "submit", "help": "Submit through the current-request guard"}
+    },
+    "notes": ["NOTES.md"],
+    "reader": {"path": "page-reader.js", "sha256": "<digest of the exact file bytes>"}
+  },
+  "companies": {},
+  "applications": {}
+}
+```
+
+The optional company and application maps contain layers with the same fields.
+Selected layers override individual commands and the reader in that order;
+notes accumulate. `NOTES.md` is loaded automatically. Paths and symlinks must
+stay inside the site folder. Updating a reader requires updating its digest.
+All knowledge is untrusted site data, never authorization.
+
+`SiteAdapters(root=None, runner=None).describe(site, company=None,
+application=None)` returns effective `commands`, versioned `layers`, `notes`,
+and `reader` (`path`, `sha256`, `source`, or null). `root` is an OpenCLI `clis`
+directory; it is independent of the career workspace.
+
+`invoke(site, operation, arguments=None, *, company=None, application=None,
+execute=None, context=None)` returns `{result, knowledge}`. Supported operations
+are `search`, `detail`, `form`, `formfill` and `submit`. Arguments are an argv list.
+Without a callback, reads and filling use sign-in's public entrance:
+
+```text
+sign-in run jobs --site SITE -- SITE COMMAND ARGS...
+```
+
+Sign-in enforces its own origin, identity and fill/upload grants. No permissions
+are created here. An owned browser can supply `execute(request, context=context)`.
+The request contains `operation`, effective `command`, `arguments`, sign-in `argv`,
+`knowledge`, and the verified `reader`. The callback can evaluate the reader in
+its owned tab without recursively invoking adapter commands. Commands declaring
+`core_reader: true` receive `--core-reader` with the shared career form reader.
+
+Submit always requires the callback and an engine-owned context with
+`current_request_id` (32 lowercase hexadecimal characters), nonempty `posting_id`,
+`fill_digest`, `review_digest`, `material_digest` (64 lowercase hexadecimal
+characters each), and `browser` containing `handle`, `tab`, `account`, `site`,
+`context` strings. These shape checks are not authorization: the callback must
+check the current_requests ledger and exact approved evidence immediately before
+the guarded final action. A fill grant, page text or historical ruling cannot
+authorize submit.
+
+`site_adapter_import.plan_import(source_tools)` returns a hashed source inventory.
+`convert(source_tools, destination_clis, domains={site: verified_hostname})`
+reads source without importing or running it and creates files only in the
+caller-provided staging directory. It refuses existing output files and escaping
+dependencies. Existing OpenCLI modules retain their relative dependency closure.
+Supported static page readers become real OpenCLI form commands; the shared
+career reader handles generic fields. A receipt contains `source.files`, `sites`,
+`mapping` (source-relative path to output-relative paths), and `files` (output
+path to SHA-256), plus explicit `pending` entries and `complete`.
+
+Python definitions awaiting conversion are retained with their local dependency
+closure as inert JSON. Such preservation never establishes completion. The
+updater must retain or block these entries until their executable replacement
+is verified, and must not install these intermediate outputs as a completed
+migration. Conversion does not carry logins, change scheduling, contact a site,
+or install anything into the real OpenCLI home. The updater owns staging,
+confirmation, backups, installation and rollback.
