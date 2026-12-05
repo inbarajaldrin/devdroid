@@ -9,6 +9,7 @@
     return r.right+scrollX>0 && r.bottom+scrollY>0 && r.left+scrollX<Math.max(document.documentElement.scrollWidth,innerWidth);
   };
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
+  const humanAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|signature|consent|certification|declaration|agree|accept|acknowledge|certify|terms|verification|authentication)\b/i;
   const labelText=el=>{
     const read=node=>{
       if(node.nodeType===Node.TEXT_NODE)return node.textContent;
@@ -55,6 +56,21 @@
   };
   const choiceVisible=el=>visible(el) || Array.from(el.labels || []).some(visible);
   const nativeUpload=el=>el.type==='file' && formOf(el)===activeForm && !el.disabled && !el.parentElement.closest('[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
+  const widgetHelper=el=>{
+    if(humanAction.test([name(el),questionLabel(el),precedingContext(el)].join(' ')))return false;
+    // A hidden validity proxy belongs to its sole labelled combobox, not another answer.
+    if(el.matches('input[aria-hidden=true][required][tabindex="-1"]') && !visible(el) && !name(el)){
+      const primary=el.parentElement.querySelectorAll('input[role=combobox][aria-required=true]');
+      if(primary.length===1 && visible(primary[0]) && name(primary[0]) && Array.from(el.parentElement.querySelectorAll('input,select,textarea')).every(node=>node===el || node===primary[0]))return true;
+    }
+    // A collapsed, explicitly owned list search is a buffer inside an inactive popup.
+    if(el.matches('input[type=search][role=combobox][aria-controls]') && !visible(el)){
+      const popup=el.closest('[role=dialog][id]'),list=document.getElementById(el.getAttribute('aria-controls'));
+      if(popup && !visible(popup) && list?.getAttribute('role')==='listbox' && popup.contains(list) &&
+        Array.from(document.querySelectorAll('[aria-controls][aria-expanded=false]')).some(control=>visible(control) && control.getAttribute('aria-controls')===popup.id))return true;
+    }
+    return false;
+  };
   const unreadable=[],unknown=[],fields=[],radios=new Set(),groups=new Set();
   const unread=(el,reason)=>{unreadable.push(reason);unknown.push({selector:selector(el),reason});};
   const checkboxGroup=el=>{
@@ -67,7 +83,7 @@
     return label && text(label) && options.every(Boolean) && new Set(options).size===options.length?{group,label,container,options}:null;
   };
   for(const el of document.querySelectorAll('input,select,textarea')){
-    if(!belongs(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
+    if(!belongs(el) || widgetHelper(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
     const multi=checkboxGroup(el);
     if(!visible(el) && !nativeUpload(el) && !(multi && choiceVisible(el))){
       if(!el.parentElement.closest('[hidden],[aria-hidden=true]') || el.closest('details:not([open])'))unread(el,'Unread native field: '+name(el));
@@ -104,7 +120,7 @@
     field.context+=' '+precedingContext(el);
     const accessible=el.getAttribute('aria-label');
     if(accessible && field.visible_name && accessible.replace(/[\s*]+/g,' ').trim().toLowerCase()!==field.visible_name.replace(/[\s*]+/g,' ').trim().toLowerCase())unread(el,'Visible and accessible labels disagree: '+field.visible_name);
-    field.human_only ||= /\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|signature|consent|certification|declaration|agree|accept|acknowledge|certify|terms|verification|authentication)\b/i.test([field.name,field.visible_name,field.context].join(' '));
+    field.human_only ||= humanAction.test([field.name,field.visible_name,field.context].join(' '));
     fields.push(field);
   }
   for(const el of document.querySelectorAll('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){

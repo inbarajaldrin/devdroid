@@ -76,3 +76,23 @@ def test_native_ready_and_visible_busy_signals(reader):
     assert page['ready'] and not page['busy']
     reader.command('eval', 'document.body.insertAdjacentHTML("beforeend", "<div aria-busy=true>Loading</div>")')
     assert reader.command('eval', reader.source)['busy']
+
+
+def test_recorded_closed_choices_separate_owned_helpers_from_answers(reader):
+    page = reader((RECORDED / 'figure-closed-choices.html').read_text())
+    assert [f['name'] for f in page['fields']] == ['Country*', 'Location (City)*', 'Phone']
+    assert page['unreadable'] == ['Unread combobox: Country*', 'Unread combobox: Location (City)*']
+    # A named hidden fact beside the widget remains an unreadable field.
+    reader.command('eval', 'document.querySelector(".select-shell").insertAdjacentHTML("beforeend", "<input aria-label=Unaccounted style=opacity:0>")')
+    assert any('Unaccounted' in reason for reason in reader.command('eval', reader.source)['unreadable'])
+    # A rendered search is still an unsupported interaction until the popup is read.
+    reader.command('eval', 'document.querySelector("[role=dialog]").classList.remove("iti__hide")')
+    page = reader.command('eval', reader.source)
+    assert any(f['name'] == 'Search' for f in page['fields'])
+    assert any('Search' in reason for reason in page['unreadable'])
+
+
+def test_owned_helper_cannot_disguise_human_action_context(reader):
+    html = (RECORDED / 'figure-closed-choices.html').read_text()
+    page = reader(html.replace('aria-label="Search"', 'aria-label="Verification code"'))
+    assert any('Verification code' in reason for reason in page['unreadable'])
