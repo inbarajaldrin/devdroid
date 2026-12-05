@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from integrations import run, script
-from runtime import Refused, assert_writable, locked, now, read_json, write_json
+from runtime import PERSON_BY, Refused, assert_writable, locked, now, read_json, write_json
 from workflow import digest
 
 
@@ -45,23 +45,103 @@ def _match(message, records, account):
                 untrusted=True)
 
 
-def poll(root, *, runner=None):
-    root = Path(root).resolve()
-    assert_writable(root)
+def _config(root):
     config = read_json(root / 'settings.json', {}).get('mail', {})
-    if config.get('enabled') is not True:
-        return dict(state='disabled', events=[])
+    if not isinstance(config, dict):
+        raise Refused('MAIL_CONFIG', 'Mail settings must be an object.')
     account, query, limit = config.get('account'), config.get('query', 'in:inbox'), config.get('max_pages', 10)
     if (not isinstance(account, str) or not account.strip() or account.startswith('-')
             or not isinstance(query, str) or not query.strip() or type(limit) is not int or not 1 <= limit <= 100):
         raise Refused('MAIL_CONFIG', 'Choose an explicit sign-in account, Gmail query and 1-100 page limit.')
+    return dict(account=account, query=query), limit
+
+
+def _state(path, default):
+    try:
+        state = read_json(path, default)
+        if (not isinstance(state, dict) or not isinstance(state.get('seen'), list)
+                or any(not isinstance(mid, str) for mid in state['seen'])
+                or not isinstance(state.get('events'), list) or any(not isinstance(e, dict) for e in state['events'])
+                or not isinstance(state.get('archives', []), list)
+                or any(not isinstance(a, dict) for a in state.get('archives', []))
+                or not isinstance(state.get('seen_by_account', {}), dict)):
+            raise ValueError()
+        for account, ids in state.get('seen_by_account', {}).items():
+            if not isinstance(account, str) or not isinstance(ids, list) or any(not isinstance(mid, str) for mid in ids):
+                raise ValueError()
+        known = state.get('config')
+        if known is not None and (not isinstance(known, dict) or not isinstance(known.get('account'), str)
+                or not isinstance(known.get('query'), str) or digest([known['account'], known['query']]) != state.get('contract')):
+            raise ValueError()
+        return state
+    except (ValueError, TypeError) as error:
+        raise Refused('MAIL_STATE', 'The saved mail state is unreadable; preserve it for review.') from error
+
+
+def _seen_by_account(state):
+    scoped = {account: list(ids) for account, ids in state.get('seen_by_account', {}).items()}
+    known = state.get('config')
+    if known:
+        scoped.setdefault(known['account'], []).extend(state.get('seen', []))
+    for event in state.get('events', []):
+        account, mid = event.get('account'), event.get('message_id')
+        if isinstance(account, str) and isinstance(mid, str):
+            scoped.setdefault(account, []).append(mid)
+    return {account: list(dict.fromkeys(ids)) for account, ids in scoped.items()}
+
+
+def accept_config(root, *, old_contract, account, query, by):
+    """Personally adopt the displayed mailbox/query; archive its prior cursor without reading Google."""
+    if by not in PERSON_BY:
+        raise Refused('PERSON_APPROVAL', 'The person must accept the displayed mail configuration.')
+    root = Path(root).resolve()
+    assert_writable(root)
+    with locked(root, blocking=False), locked(root / '.mail', blocking=False):
+        requested, _ = _config(root)
+        if requested != dict(account=account, query=query):
+            raise Refused('MAIL_CONFIG_CHANGED', 'Mail settings changed after review. Review the current account and query again.')
+        path = root / 'data/mail.json'
+        state = _state(path, dict(contract=None, cursor=None, seen=[], events=[]))
+        if state.get('contract') != old_contract:
+            raise Refused('MAIL_CONTRACT_MISMATCH', 'The previous mail contract changed. Read mail status and choose again.')
+        scoped = _seen_by_account(state)
+        archived = {key: state.get(key) for key in ('contract', 'config', 'cursor', 'seen', 'last_polled_at', 'error', 'reviewed_at', 'reviewed_by')}
+        archived.update(archived_at=now(), accepted_by=by)
+        archives = list(state.get('archives', []))
+        archives.append(archived)
+        state.update(contract=digest([account, query]), config=requested, cursor=None,
+                     seen=list(scoped.get(account, [])), seen_by_account=scoped, archives=archives,
+                     reviewed_at=now(), reviewed_by=by, last_polled_at=None, error=None)
+        write_json(path, state)
+        return state
+
+
+def poll(root, *, runner=None):
+    root = Path(root).resolve()
+    assert_writable(root)
+    config = read_json(root / 'settings.json', {}).get('mail', {})
+    if not isinstance(config, dict):
+        raise Refused('MAIL_CONFIG', 'Mail settings must be an object.')
+    if config.get('enabled') is not True:
+        return dict(state='disabled', events=[])
+    selected, limit = _config(root)
+    account, query = selected['account'], selected['query']
     runner = runner or run
     contract = digest([account, query])
     with locked(root, blocking=False), locked(root / '.mail', blocking=False):
         path = root / 'data/mail.json'
-        state = read_json(path, dict(contract=contract, cursor=None, seen=[], events=[]))
+        state = _state(path, dict(contract=contract, config=selected, cursor=None, seen=[], events=[], seen_by_account={}))
         if state.get('contract') != contract:
-            raise Refused('MAIL_CONFIG_CHANGED', 'Review the saved mail cursor before changing account or query.')
+            raise Refused('MAIL_CONFIG_CHANGED', 'Review mail status and personally accept-config before changing account or query.')
+        if state.get('config') is None:
+            state.setdefault('archives', []).append(dict(contract=state['contract'], config=None,
+                cursor=state.get('cursor'), seen=list(state['seen']), error=state.get('error'),
+                last_polled_at=state.get('last_polled_at'), reason='legacy metadata unknown', archived_at=now()))
+            state['config'] = selected
+        scoped = _seen_by_account(state)
+        scoped.setdefault(account, []).extend(state['seen'])
+        state['seen_by_account'] = {key:list(dict.fromkeys(ids)) for key, ids in scoped.items()}
+        state['seen'] = list(state['seen_by_account'][account])
         records = [read_json(p) for p in sorted((root / 'data/postings').glob('*.json'))]
         records = [r for r in records if (r.get('submission') or {}).get('attempted_at')]
         observed = []
@@ -86,6 +166,7 @@ def poll(root, *, runner=None):
                     event = dict(_match(message, records, account), at=now(), account=account)
                     state['events'].append(event)
                     state['seen'].append(mid)
+                    state['seen_by_account'].setdefault(account, []).append(mid)
                     observed.append(event)
                     write_json(path, state)
                 cursor = page.get('nextPageToken')
@@ -103,4 +184,4 @@ def poll(root, *, runner=None):
 
 
 def status(root):
-    return read_json(Path(root) / 'data/mail.json', dict(cursor=None, seen=[], events=[]))
+    return _state(Path(root) / 'data/mail.json', dict(cursor=None, seen=[], events=[]))

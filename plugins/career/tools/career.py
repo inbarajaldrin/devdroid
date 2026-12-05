@@ -61,7 +61,13 @@ def main(argv=None):
     item.add_argument("--enabled", choices=("yes", "no"), required=True)
     item.add_argument("--quota", type=int)
     command = commands.add_parser("mail", help="Read-only Gmail reply observations")
-    command.add_argument("operation", choices=("poll", "status"))
+    mail_commands = command.add_subparsers(dest="operation", required=True)
+    mail_commands.add_parser("poll")
+    mail_commands.add_parser("status")
+    accept = mail_commands.add_parser("accept-config", help="Personally adopt changed mail settings and archive the previous cursor")
+    accept.add_argument("--old-contract", required=True)
+    accept.add_argument("--account", required=True)
+    accept.add_argument("--query", required=True)
     command = commands.add_parser("pick")
     command.add_argument("id")
     command.add_argument("decision", choices=("approved", "skipped"))
@@ -141,7 +147,15 @@ def main(argv=None):
             result = getattr(intake, operation)(workflow, **args)
         else:
             import mail
-            result = getattr(mail, operation)(workflow.root)
+            if operation == "accept-config":
+                previous = mail.status(workflow.root)
+                print(json.dumps(dict(previous={key:previous.get(key) for key in ("contract", "config", "cursor")},
+                                      requested=dict(account=args["account"], query=args["query"])), indent=2), file=sys.stderr)
+                if not sys.stdin.isatty() or input("Type yes to accept this mail configuration and archive its previous cursor: ") != "yes":
+                    raise Refused("PERSON_APPROVAL", "The person must review mail status and type yes in a terminal.")
+                result = mail.accept_config(workflow.root, **args, by="terminal-person")
+            else:
+                result = getattr(mail, operation)(workflow.root)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0
     if action == "batch" and "why_file" in args:
