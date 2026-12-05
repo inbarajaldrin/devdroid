@@ -51,6 +51,9 @@
 	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Automatic</string>
+	<!-- Supplied explicitly by reviewed signing/build configuration; empty means push is unavailable. -->
+	<key>CareerAPNSEnvironment</key>
+	<string>$(CAREER_APNS_ENVIRONMENT)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

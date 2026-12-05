@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "protocol": 1,
+  "routes": ["today", "questions", "applied"],
+  "environment_setting": "CAREER_APNS_ENVIRONMENT",
+  "environment_values": ["development", "production"],
+  "entitlements_setting": "CODE_SIGN_ENTITLEMENTS",
+  "entitlements_path": "Resources/Push.entitlements",
+  "apple_capability": "Push Notifications",
+  "uses_existing_settings": ["apple_team_id", "bundle_id_prefix"],
+  "bundle_identifier_template": "${BUNDLE_ID_PREFIX}.careerapp",
+  "background_modes": [],
+  "requires_reviewed_rebuild": true
+}

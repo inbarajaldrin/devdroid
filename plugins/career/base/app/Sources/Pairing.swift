@@ -34,11 +34,12 @@ enum PairingStore {
         return Pairing(host: host, token: token)
     }
 
-    /// Returns false when the Keychain refused the token (the host is still saved).
+    /// Keep the previous pairing intact when the Keychain refuses the new token.
     @discardableResult
     static func save(_ p: Pairing) -> Bool {
+        guard Keychain.write(service: service, account: account, value: p.token) == errSecSuccess else { return false }
         UserDefaults.standard.set(p.host, forKey: hostKey)
-        return Keychain.write(service: service, account: account, value: p.token) == errSecSuccess
+        return true
     }
 
     static func clear() {

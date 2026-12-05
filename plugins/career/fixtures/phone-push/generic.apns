@@ -1,0 +1,4 @@
+{
+  "aps": {"alert": {"title": "Career", "body": "Career has updates. Open the app to view them."}},
+  "career": {"version": 1, "route": "questions", "enrollment_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+}

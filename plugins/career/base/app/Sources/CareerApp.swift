@@ -4,6 +4,7 @@ import UserNotifications
 
 @main
 struct CareerApp: App {
+    @UIApplicationDelegateAdaptor(PhoneApplicationDelegate.self) private var applicationDelegate
     var body: some Scene { WindowGroup { ShellView() } }
 }
 
@@ -54,6 +55,8 @@ struct ShellView: View {
     @State private var busy = false
     @State private var fragment = "#/today"
     @State private var sharing = false
+    @StateObject private var notifications = PhoneNotifications.shared
+    @State private var notificationAlert = false
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -76,19 +79,25 @@ struct ShellView: View {
             }
             .navigationTitle("Career").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if ready {
+                if pairing != nil {
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        Button { sharing = true } label: { Image(systemName: "square.and.arrow.up") }
-                            .accessibilityLabel("Share app link")
+                        if ready {
+                            Button { sharing = true } label: { Image(systemName: "square.and.arrow.up") }
+                                .accessibilityLabel("Share app link")
+                        }
                         Menu {
                             Button("Enable notifications") {
-                                Task {
-                                    do { _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
-                                    catch { self.error = error.localizedDescription }
-                                }
+                                Task { await notifications.enable() }
                             }
                             Button("Pair another server") { ready = false }
-                            Button("Forget pairing", role: .destructive) { PairingStore.clear(); pairing = nil; ready = false }
+                            Button("Disable notifications") { Task { await notifications.disable() } }
+                            Button("Forget pairing", role: .destructive) {
+                                Task {
+                                    await notifications.disable()
+                                    PairingStore.clear(); pairing = nil; ready = false
+                                    notifications.attach(nil)
+                                }
+                            }
                         } label: { Image(systemName: "gearshape") }
                     }
                 }
@@ -99,12 +108,16 @@ struct ShellView: View {
         }
         .task { await connect() }
         .task(id: phase) {
-            // Native local reminders while active; scheduled reminders use the server's configured channels.
-            guard phase == .active else { return }
-            while !Task.isCancelled {
-                await notifyQuestions()
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-            }
+            if phase == .active { await notifications.refresh() }
+        }
+        .onChange(of: notifications.notice) { _, message in
+            if !message.isEmpty { notificationAlert = true }
+        }
+        .alert("Notifications", isPresented: $notificationAlert) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(notifications.notice) }
+        .onChange(of: notifications.pendingRoute) { _, route in
+            if ready, let route { fragment = route.fragment; notifications.consumeRoute() }
         }
         .onOpenURL { url in
             if url.host == "pair" { link = url.absoluteString; Task { await pair(link) } }
@@ -118,9 +131,15 @@ struct ShellView: View {
     }
 
     @MainActor private func connect() async {
+        notifications.attach(pairing)
         guard let pairing else { return }
         busy = true; defer { busy = false }
-        do { try await pairing.checkProtocol(); ready = true; error = "" }
+        do {
+            try await pairing.checkProtocol()
+            guard self.pairing == pairing else { return }
+            ready = true; error = ""
+            if let route = notifications.pendingRoute { fragment = route.fragment; notifications.consumeRoute() }
+        }
         catch { ready = false; self.error = error.localizedDescription }
     }
 
@@ -143,33 +162,14 @@ struct ShellView: View {
                   let token = doc["token"] as? String, !token.isEmpty else { throw ShellError.rejected }
             let saved = Pairing(host: host, token: token)
             try await saved.checkProtocol()
+            if pairing != nil { await notifications.disable() }
             guard PairingStore.save(saved) else { throw ShellError.keychain }
+            notifications.attach(saved)
             pairing = saved; ready = true; link = ""; error = ""
         } catch { self.error = error.localizedDescription }
     }
 
-    @MainActor private func notifyQuestions() async {
-        guard ready, let pairing else { return }
-        let center = UNUserNotificationCenter.current()
-        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
-        do {
-            let (data, response) = try await URLSession.shared.data(for: pairing.request("questions"))
-            if [401, 429].contains((response as? HTTPURLResponse)?.statusCode ?? 0) {
-                ready = false; error = ShellError.rejected.localizedDescription; return
-            }
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                  let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
-            let ids = rows.filter { $0["status"] as? String == "open" }.compactMap { $0["id"] as? String }
-            let key = "questions.notified." + pairing.host
-            let seen = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
-            if ids.contains(where: { !seen.contains($0) }) {
-                let content = UNMutableNotificationContent()
-                content.title = "Career"; content.body = "Your agent has questions for you."; content.sound = .default
-                try await center.add(UNNotificationRequest(identifier: "career.questions", content: content, trigger: nil))
-            }
-            UserDefaults.standard.set(ids, forKey: key)
-        } catch { /* A failed reminder does not prevent server-driven screens from loading. */ }
-    }
+
 }
 
 struct ServerWebView: UIViewRepresentable {
