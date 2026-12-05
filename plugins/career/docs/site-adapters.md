@@ -215,6 +215,14 @@ source scheduling choices for the updater. A configured anonymous backend
 without an executable replacement stays blocking. Manual discovery sources
 remain visible without invented endpoints or parsers.
 
+Each platform mapping carries `enabled` (an explicit source boolean, otherwise
+true by inclusion in the legacy scanned-platform document) and `channel`
+(the exact original `method`). Explicit disabled choices remain disabled.
+`describe().enabled` exposes the preserved source choice; current canonical
+`settings.sources` choices take precedence in the collector. The optional
+anonymous backend advertisement preserves availability, not an inferred choice
+to activate an additional search source.
+
 Settings maps `feed_recipes`, `page_scripts`, `search_arguments`, `search_config`
 and `searches` with an exact company-name key move into that company's layer.
 Conflicting company/settings definitions refuse. Unowned structured settings

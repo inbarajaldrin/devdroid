@@ -246,6 +246,7 @@ def test_platform_search_queries_notes_and_capabilities_move_under_opencli(compa
     notes: Preserve observed search caution.
   - name: Manual Board
     method: browser
+    enabled: false
     notes: Visit the board for discovery.
 cadence:
   platforms: every 3 days
@@ -263,5 +264,8 @@ cadence:
     assert receipt['source_files']['platforms.yml']
     assert receipt['platform_mapping'][1]['limitations'][0]['code']=='ADAPTER_SEARCH_UNSUPPORTED'
     assert not receipt['platform_mapping'][1]['registration_needs']
+    assert receipt['platform_mapping'][0]['enabled'] is True and receipt['platform_mapping'][0]['channel']=='bridge-adapter'
+    assert receipt['platform_mapping'][1]['enabled'] is False and receipt['platform_mapping'][1]['channel']=='browser'
+    assert api.describe('manual-board')['enabled'] is False
     request=api.invoke('linkedin','search',knowledge['searches'][0]['arguments'],execute=lambda request,**kwargs:request)['result']
     assert request['arguments']==['robotics intern'] and request['knowledge']['notes']

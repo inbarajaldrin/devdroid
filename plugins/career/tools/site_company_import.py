@@ -414,11 +414,15 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         if not isinstance(platform,dict) or not isinstance(platform.get('name'),str):
             raise Refused('ADAPTER_PLATFORM_FORMAT','Every source platform needs its name.')
         name=platform['name'];hint=site_mapping.get(name,{})
+        enabled=platform.get('enabled',True);channel=platform.get('method')
+        if not isinstance(enabled,bool) or not isinstance(channel,str) or not channel.strip():
+            raise Refused('ADAPTER_PLATFORM_FORMAT','Platform enabled must be boolean and its method must name the original source channel.')
         if isinstance(hint,str):hint={'login':hint}
         if not isinstance(hint,dict):raise Refused('ADAPTER_PLATFORM_FORMAT','A platform site mapping must be an object or login name.')
         adapter=identifier(hint.get('adapter') or platform.get('adapter') or _slug(name.split('(')[0].strip()))
         base=manifest(adapter);layer=base['platform'];login=identifier(hint.get('login') or adapter)
         layer['login']=login
+        layer['enabled']=enabled
         queries=platform.get('saved_searches',[])
         if not isinstance(queries,list) or any(not isinstance(query,str) for query in queries):
             raise Refused('ADAPTER_PLATFORM_FORMAT','Saved platform searches must be query strings.')
@@ -449,7 +453,7 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         put(adapter+'/SEARCH-NOTES.md',notes)
         put(adapter+'/package.json','{"type":"module","private":true}\n')
         pending.extend(row_pending);limitations.extend(row_limitations)
-        platform_mapping.append(dict(index=index,name=name,adapter=adapter,login=login,searches=queries,
+        platform_mapping.append(dict(index=index,name=name,adapter=adapter,login=login,enabled=enabled,channel=channel,searches=queries,
             source_sha256=digest(json.dumps(platform,sort_keys=True,ensure_ascii=False).encode()),
             pending=row_pending,limitations=row_limitations,capabilities=capabilities,registration_needs=[]))
 
