@@ -18,6 +18,15 @@ preparation leaves only immutable, unselected artifacts. inspect() reconciles a
 lost publication reply. rollback() prepares a new monotonically versioned layer
 from a durable publication receipt; it never deletes artifacts or restores an
 old approval/version. Runtime action permissions remain owned by sign-in.
+
+The source revision covers all regular user files, including requirements and
+generation content indexes, plus sign-in's current OpenCLI pin. Only .venv and
+node_modules directories are opaque. Their literal location/link metadata is
+historical preview inventory, never environment-byte or runtime verification.
+Manifest source references and static imports cannot enter those directories.
+Their actual executable dependencies still require the existing runtime checks
+at use. Other symlinks, hidden candidate paths and unresolved source imports
+are refused; no arbitrary folder is excluded from source freshness.
 """
 from __future__ import annotations
 
@@ -28,13 +37,15 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import secrets
 import stat
 import tempfile
 
 from runtime import Refused, assert_writable
-from site_adapters import SiteAdapters, identifier
+from site_adapters import SiteAdapters, identifier, opencli_version
+from site_adapter_import import _js_imports
 from site_port_protocol import javascript_knowledge, validate_port_artifacts
 
 
@@ -45,6 +56,7 @@ _AUTHORITY = {'current_request_id', 'fill_digest', 'review_digest', 'material_di
               'grant', 'standinggrant', 'standing_grant', 'approved_at', 'approved_by',
               'authority', 'account', 'contextId'}
 _OPERATIONS = {'search', 'detail', 'form', 'formfill', 'submit'}
+_RUNTIME_DIRS = {'.venv', 'node_modules'}
 
 
 def _fail(code, message):
@@ -83,6 +95,23 @@ def _path(value):
     return value
 
 
+def _source_path(value):
+    if (not isinstance(value, str) or not value or '\\' in value or '\0' in value or
+            PurePosixPath(value).is_absolute()):
+        _fail('PATH', 'Source references must stay inside the adapter.')
+    if _RUNTIME_DIRS.intersection(value.split('/')):
+        _fail('SOURCE', 'Adapter source cannot resolve inside an opaque installed runtime directory.')
+    return _path(posixpath.normpath(value))
+
+
+def _candidate_path(value):
+    _path(value)
+    _source_path(value)
+    if any(part.startswith('.') for part in PurePosixPath(value).parts) or value == 'generation.json':
+        _fail('PATH', 'Candidate files cannot replace hidden paths, runtimes or the generated content index.')
+    return value
+
+
 def _site(clis, site):
     identifier(site)
     root = Path(clis).resolve()
@@ -93,12 +122,18 @@ def _site(clis, site):
 
 
 def _files(directory):
-    files = {}
+    files, runtimes = {}, []
 
     def walk(fd, prefix=''):
         for name in sorted(os.listdir(fd)):
             relative = prefix + name
             mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            if name in _RUNTIME_DIRS:
+                if not (stat.S_ISDIR(mode) or stat.S_ISLNK(mode)):
+                    _fail('PATH', 'Opaque runtime paths must be directories or literal directory links.')
+                runtimes.append(dict(path=relative, kind='symlink' if stat.S_ISLNK(mode) else 'directory',
+                    link_target=os.readlink(name, dir_fd=fd) if stat.S_ISLNK(mode) else None))
+                continue
             if stat.S_ISDIR(mode):
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                 try:
@@ -114,7 +149,72 @@ def _files(directory):
 
     with _directory(directory) as fd:
         walk(fd)
-    return files
+    return files, runtimes
+
+
+def _source_checks(files):
+    """Resolve source references in the byte inventory, never in runtime trees."""
+    try:
+        manifest = json.loads(files['career.json'])
+    except (KeyError, ValueError) as error:
+        raise Refused('ADAPTER_LEARNING_SOURCE', 'The installed source manifest is unreadable.') from error
+    layers = [manifest.get('platform')]
+    selected = set()
+    for kind in ('companies', 'applications'):
+        group = manifest.get(kind, {})
+        if not isinstance(group, dict):
+            _fail('SOURCE', 'Layer collections must be source metadata objects.')
+        layers.extend(group.values())
+    for layer in layers:
+        if not isinstance(layer, dict):
+            _fail('SOURCE', 'A selected layer needs valid source metadata.')
+        references = list(layer.get('notes', [])) if isinstance(layer.get('notes', []), list) else []
+        references.extend(layer[key] for key in ('field_rules', 'searches') if isinstance(layer.get(key), str))
+        for key in ('reader', 'observer_descriptor'):
+            if isinstance(layer.get(key), dict) and 'path' in layer[key]:
+                references.append(layer[key]['path'])
+        for key in ('field_resolver', 'entry_resolver', 'schema_resolver'):
+            if isinstance(layer.get(key), dict) and isinstance(layer[key].get('files'), dict):
+                references.extend(layer[key]['files'])
+        for name in references:
+            name = _source_path(name)
+            if name not in files:
+                _fail('SOURCE', 'A manifest source dependency is absent from its byte inventory.')
+            selected.add(name)
+    roots = [name for name in files if '/' not in name and name.endswith('.js') and
+             not name.endswith(('.d.js', '.test.js'))]
+    queue, seen = [*roots, *selected], set()
+    while queue:
+        name = queue.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if Path(name).suffix not in ('.js', '.mjs'):
+            continue
+        for dependency in _js_imports(files[name].decode()):
+            path = _source_path(posixpath.join(posixpath.dirname(name), dependency))
+            if path not in files:
+                _fail('SOURCE', 'A static local import is absent from its byte inventory.')
+            queue.append(path)
+    for name, raw in files.items():
+        parts = PurePosixPath(name).parts
+        if len(parts) == 3 and parts[0] == 'revisions' and parts[-1] == 'generation.json':
+            try:
+                index = json.loads(raw)
+            except ValueError as error:
+                raise Refused('ADAPTER_LEARNING_SOURCE', 'The generation content index is unreadable.') from error
+            prefix = str(PurePosixPath(name).parent) + '/'
+            actual = {path[len(prefix):]: _sha(data) for path, data in files.items()
+                      if path.startswith(prefix) and path != name}
+            if (not isinstance(index, dict) or set(index) != {'version','kind','site','layer','files'} or
+                    type(index['version']) is not int or index['version'] != 1 or
+                    index['kind'] != 'adapter-learning-source' or index['site'] != manifest.get('site') or index['files'] != actual):
+                _fail('SOURCE', 'The generation differs from its exact source content index.')
+    return dict(entrypoints=sorted(roots), closure=sorted(seen),
+        requirements=sorted(name for name in files if Path(name).name == 'package.json' or
+                            Path(name).name.startswith('requirements') and name.endswith('.txt')),
+        generations=sorted(name for name in files if len(PurePosixPath(name).parts) == 3 and
+                           name.startswith('revisions/') and name.endswith('/generation.json')))
 
 
 @contextmanager
@@ -140,15 +240,18 @@ def _directory(path, *, create=False):
 
 def _state(clis, site):
     root, directory = _site(clis, site)
-    files = _files(directory)
-    knowledge = SiteAdapters(root).describe(site)
+    files, runtimes = _files(directory)
+    sources = _source_checks(files)
+    SiteAdapters(root).describe(site)
     hashes = {name: _sha(data) for name, data in files.items()}
-    return dict(files=files, hashes=hashes, runtime=knowledge['opencli'],
-                revision=_sha(_raw(dict(files=hashes, runtime=knowledge['opencli']))))
+    pin = opencli_version()
+    return dict(files=files, hashes=hashes, runtime=pin, runtime_inventory=runtimes,
+                source_cas=dict(version=1,files=hashes,runtime_pin=pin,**sources),
+                revision=_sha(_raw(dict(files=hashes, runtime=pin))))
 
 
 def revision(clis, site):
-    """Hash the whole installed site source, manifest and current runtime pin."""
+    """Hash non-runtime user files, the source manifest and the single tool pin."""
     return _state(clis, site)['revision']
 
 
@@ -202,6 +305,7 @@ def _prepare(clis, site, layer, current, manifest, additions, before_layer, kind
     hashes = {name: _sha(raw) for name, raw in additions.items()}
     manifest_bytes = _raw(manifest)
     combined = {**current['files'], **additions, 'career.json': manifest_bytes}
+    _source_checks(combined)
     combined_hashes = {name: _sha(raw) for name, raw in sorted(combined.items())}
     after = _sha(_raw(dict(files=combined_hashes, runtime=current['runtime'])))
     with tempfile.TemporaryDirectory(prefix='career-learning-preview-') as temporary:
@@ -214,6 +318,8 @@ def _prepare(clis, site, layer, current, manifest, additions, before_layer, kind
         knowledge = _selected(candidate.parent, site, layer)
     return _signed(dict(version=1, kind=kind, site=site, layer=layer, request=request,
         expected_revision=current['revision'], runtime=current['runtime'],
+        source_cas=current['source_cas'],
+        runtime_inventory=current['runtime_inventory'],
         before_files=current['hashes'], before_manifest=current['files']['career.json'].decode(),
         before_layer=before_layer, manifest=manifest,
         files={name: raw.decode() for name, raw in additions.items()}, file_hashes=hashes,
@@ -236,7 +342,7 @@ def preview(clis, site, layer, edit, *, expected_revision):
     patch = copy.deepcopy(edit['layer'])
     files = validate_port_artifacts(edit['files'])
     for name in files:
-        _path(name)
+        _candidate_path(name)
     if not files and not patch:
         _fail('FORMAT', 'Learning needs a concrete code or notes change.')
     commands = patch.get('commands', {})
@@ -280,9 +386,11 @@ def preview(clis, site, layer, edit, *, expected_revision):
         _fail('FORMAT', 'The existing layer needs a valid version.')
     generation = 'revisions/' + _sha(_raw(dict(expected_revision=expected_revision, layer=layer, edit=edit)))
     additions = {generation + '/' + name: text.encode() for name, text in files.items()}
+    additions[generation + '/generation.json'] = _raw(dict(version=1, kind='adapter-learning-source', site=site,
+        layer=layer, files={name:_sha(text.encode()) for name,text in files.items()}))
 
     def file_ref(name):
-        _path(name)
+        _candidate_path(name)
         if name not in files:
             _fail('PATH', 'Changed metadata may reference only supplied generation files.')
         return generation + '/' + name
@@ -410,6 +518,9 @@ def _revalidate(root, plan):
             target.parent.mkdir(parents=True)
             target.write_bytes(stored.read_bytes())
             checked = rollback(directory.parent, receipt, expected_revision=plan['expected_revision'])
+    # These are historical diagnostics, not a claim about the current environment.
+    checked['runtime_inventory'] = copy.deepcopy(plan['runtime_inventory'])
+    checked = _signed({key:value for key,value in checked.items() if key != 'digest'})
     if _raw(checked) != _raw(plan):
         _fail('PLAN', 'The publication differs from a freshly validated preview.')
 
