@@ -33,8 +33,9 @@ bytes refuse the old proposal; reload or preview again before applying.
 The interview can pause for a guided application. **Open Today** returns to the
 ordinary current-request flow. Saving a tour answer or applying configuration
 does not fill or submit an application. Later review-mode or learning-window
-choices are also explicit: save the requested preference, preview it, and
-Apply to update runtime settings.
+choices under **Review preferences** are explicit actions that immediately
+apply the chosen preference and show a configuration receipt. Interview
+review-policy answers still follow Save, Preview and Apply.
 
 ## Mod interface 1
 
@@ -80,6 +81,14 @@ the exact answers and attachments, then sends `POST /daily/submit` with
 return `202 {request_id, applications, state}`; the client displays the request
 state and refreshes application state through the ordinary API. These are
 current user actions; loading screens or mods sends no application action.
+
+In one-tap mode, selected applications without an answer plan show **Prepare
+answer preview**. Clicking it requests `POST /postings/<id>/propose` for each
+selected missing plan, then reloads Today to display the concrete answers.
+Preparation creates no current application request. **Apply and submit as
+previewed** is a separate action after reviewing those answers. If no observed
+form template matches, use a guided two-tap application first; new or unsupported
+questions still require review during the actual fill.
 
 The single application's `POST /postings/<id>/approve-submit` sends the displayed
 `fill_digest` and `seen` token and returns the same request receipt. CLI `submit`

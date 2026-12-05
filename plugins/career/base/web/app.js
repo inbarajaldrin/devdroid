@@ -1,5 +1,5 @@
 // Career web app: Today, Listings (the internal route and code still say inbox), posting detail, Questions,
-// Applied and Pair, for a laptop (or phone) browser.
+// Applied, Setup and Pair, for a laptop (or phone) browser.
 // The phone shell displays this same server-owned client.
 // Reference: icon paths "settings" and "rotate-cw" from Feather icons, https://github.com/feathericons/feather (MIT).
 //
@@ -99,7 +99,7 @@
     const selected = () => items.filter(({p}) => !S.batchOff.has(p.id)).map(({p}) => p.id);
     const button = h('button', {type: 'button', class: 'btn primary today-apply'}, `Apply to ${selected().length} selected applications`);
     const status = h('div'), plans = h('section', {class: 'today-plans'});
-    let shown = null, sequence = 0;
+    let shown = null, sequence = 0, preparing = false;
     function displayPreview(doc) {
       shown = doc && Array.isArray(doc.items) ? doc : null;
       const oneTap = shown?.mode === 'one_tap' && shown.items.length && shown.items.every(item => item.approved_content);
@@ -107,9 +107,27 @@
         h('h3', null, 'Proposed applications'),
         ...shown.items.map(item => h('article', null, h('h4', null, `${item.record.company}: ${item.record.title}`),
           item.approved_content ? h('pre', null, JSON.stringify(item.approved_content, null, 2)) :
-            h('p', null, 'Fill this application first, then review its answers before submitting.')))] : []));
+            h('p', null, 'Prepare an answer preview, or use a guided two-tap application to observe the form first.'))),
+        shown.items.some(item => !item.approved_content) ? h('button', {type: 'button', class: 'btn today-propose', disabled: preparing,
+          onclick: async event => {
+            if (preparing) return;
+            const pending = shown.items.filter(item => !item.approved_content).map(item => item.id);
+            preparing = true; button.disabled = true; event.currentTarget.disabled = true;
+            status.replaceChildren(h('p', {role: 'status'}, 'Preparing answer previews…'));
+            const results = [];
+            for (const id of pending) {
+              try {
+                const plan = await api('/postings/' + encodeURIComponent(id) + '/propose', {method: 'POST', body: {}});
+                results.push(h('p', null, plan.state === 'proposed' ? `${id}: answer preview prepared. Review the displayed answers before applying.` :
+                  `${id}: ${plan.reason || 'This application needs a form preview or answers.'} Use a guided two-tap application first; new or unsupported questions require review.`));
+              } catch (error) { results.push(h('p', {class: 'error', role: 'alert'}, `${id}: ${error.message}`)); }
+            }
+            preparing = false;
+            status.replaceChildren(...results);
+            await refreshSelection();
+          }}, 'Prepare answer preview') : null] : []).filter(Boolean));
       button.textContent = oneTap ? `Apply and submit ${selected().length} as previewed` : `Apply to ${selected().length} selected applications`;
-      button.disabled = !selected().length;
+      button.disabled = preparing || !selected().length;
     }
     async function refreshSelection() {
       const request = ++sequence, ids = selected();
@@ -121,13 +139,14 @@
       } catch (error) {
         if (request === sequence) {
           status.replaceChildren(h('p', {class: 'error', role: 'alert'}, error.message));
-          button.disabled = false;
+          button.disabled = preparing || !selected().length;
         }
       }
     }
     if (S.today && JSON.stringify(S.today.items.map(item => item.id)) === JSON.stringify(selected())) displayPreview(S.today);
     else refreshSelection();
     button.addEventListener('click', async () => {
+      if (preparing) return;
       button.disabled = true;
       try {
         S.request = await api('/today/apply', {method: 'POST', body: {ids: selected(), by: BY,
