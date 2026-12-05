@@ -103,7 +103,7 @@ class Workspace:
             raise Refused("WORKSPACE_QUERY", "Use --open with questions.")
         if kind in ("postings", "questions"):
             rows = self.records(kind)
-            return [row for row in rows if row.get("status") == "open"] if open_only else rows
+            return [row for row in rows if row.get("status") == "open" and not row.get("merged_into")] if open_only else rows
         if kind == "applications":
             postings = self.records("postings")
             if not self._safe(self.applications).is_dir():

@@ -169,3 +169,14 @@ def test_shared_jobs_login_uses_each_sites_own_proof(tmp_path, monkeypatch, site
     assert calls[-1][2:] == ["context", "jobs", "--site", site, "--url", "https://employer.invalid/apply", "--action", "read"]
     with pytest.raises(Refused, match="owned browser"):
         browser._proof("jobs", "uncovered-site", "https://employer.invalid/apply")
+
+
+def test_open_question_listing_excludes_retained_merged_threads(harness):
+    from workspace import Workspace
+    source=harness/'harness/data/questions/merged-thread.json'
+    source.write_text(json.dumps({'id':'merged-thread','status':'open','merged_into':'current-thread'}))
+    before=snapshot(harness)
+    workspace=Workspace(harness)
+    assert 'merged-thread' in {row['id']for row in workspace.listing('questions')}
+    assert 'merged-thread' not in {row['id']for row in workspace.listing('questions',open_only=True)}
+    assert snapshot(harness)==before
