@@ -1,5 +1,10 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {Engine}=require('../../engine/lib/engine.cjs'),{write}=require('../../engine/lib/store.cjs'),{nativeId}=require('../native-id.cjs');
+function inputCompletion(engine){
+  const receive=engine.receive.bind(engine),pending=[];
+  engine.receive=(...args)=>{const work=receive(...args);pending.push(work);return work;};
+  return ()=>Promise.allSettled(pending.splice(0));
+}
 function deliveryFixture(t,rule={}){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'text-delivery-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
   const target={kind:'live',agent:'claude',host:'local.invalid',id:'00000000-0000-4000-8000-000000000001',name:'fixture'};
@@ -37,4 +42,4 @@ function draftFixture(t, rule) {
   const owner=text=>receive({chat:'owner@lid',senders:['owner@lid'],text});
   return {e,options,dir,r,target,sends,asks,receive,owner};
 }
-module.exports={deliveryFixture,answerFixture,draftFixture};
+module.exports={deliveryFixture,answerFixture,draftFixture,inputCompletion};

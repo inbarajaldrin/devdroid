@@ -467,7 +467,12 @@ abandoned empty lock directory. Separately, config `machines` names the chosen
 `linkedVia` home and its `proxyReceivers`. Input enters at the home that owns the
 WhatsApp link, which delivers locally or forwards to its proxy receivers. The
 receiver's inbound check accepts only its configured home; discovery grants no
-reverse inbound authority. Adding a host to the shared inventory never adds it
+reverse inbound authority. A receiver acknowledges forwarded input once its message
+and attachment are durably retained, then continues inspection and agent hand-off;
+it holds and reports any later delivery failure itself. The 30-second peer timeout
+covers transfer and saving; outbound publish and reply relays still wait for
+WhatsApp's send acceptance.
+Adding a host to the shared inventory never adds it
 to WhatsApp discovery, rule replication or
 relay trust. `ownerChat` is the user's DM, and `owners` lists the
 user's resolved identities. Optional `noticeChat`, a private group, receives the engine's notices, drafts and approvals instead of `ownerChat`. The agent that answers `noticeChat` also hears of every held message, with its id and reason, and fixes it without being asked. A notice about one of the user's own private chats (`private:true`) stays in that chat; going to the user separately is for chats with other people. Linked machines take the same `noticeChat`; approvals typed there count like the user’s chat. `{"cmd":"group-create","subject":NAME}` makes a group that already contains the account the user reads (`ownerChat`); the sending account is the creator, so with two accounts the agent's number sends and the user's own number receives. `{"cmd":"group-add","chat":GROUP,"participant":OWNER_ID}` adds another of the user's own accounts, so two accounts can share one notice group; it refuses anyone else. `aiPrefix` labels plain messages, `devdroid — ` unless the user chooses other visible text. Optional `userChat` is
