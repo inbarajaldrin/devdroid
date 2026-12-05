@@ -9,7 +9,7 @@ from pathlib import Path
 import stat
 import uuid
 
-from runtime import Refused, assert_writable, locked, now, write_json
+from runtime import Refused, assert_writable, locked, now, write_json, write_text
 
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -28,7 +28,7 @@ def save_registry(channel, entry, path):
     with locked(path.parent):
         registry = load_registry(path)
         registry[channel] = entry
-        write_json(path, registry)
+        write_text(path, json.dumps(registry, indent=2) + '\n')
 
 
 def _sha(path):
@@ -48,10 +48,13 @@ def _context(value):
 
 def _material(path):
     path = Path(path).absolute()
-    if path.is_symlink() or not path.is_file():
-        _hold('MATERIAL', 'Use a regular local file with exact approved bytes.')
-    with path.open('rb') as stream:
-        data = stream.read(MAX_BYTES + 1)
+    try:
+        if path.is_symlink() or not path.is_file():
+            _hold('MATERIAL', 'Use a regular local file with exact approved bytes.')
+        with path.open('rb') as stream:
+            data = stream.read(MAX_BYTES + 1)
+    except OSError as error:
+        raise Refused('STORED_FILE_MATERIAL', 'The requested local file cannot be read.') from error
     if not data or len(data) > MAX_BYTES:
         _hold('MATERIAL', 'The file must contain between 1 byte and 32 MiB.')
     return dict(path=str(path), name=path.name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
@@ -118,6 +121,10 @@ class StoredFiles:
                 len(value['cards']) > 1000):
             _hold('OBSERVATION', 'The adapter did not return a bounded card observation.')
         value = deepcopy(value)
+        if value.get('scope') not in ('account', 'application', 'dialog'):
+            _hold('OBSERVATION', 'The adapter must name its observed account or application scope.')
+        if value.get('truncated'):
+            _hold('LIST_TRUNCATED', 'Expand the saved-file list explicitly before selecting or uploading.')
         ids = []
         for card in value['cards']:
             if (not isinstance(card, dict) or not isinstance(card.get('name'), str) or
@@ -153,18 +160,22 @@ class StoredFiles:
         if not isinstance(evidence, dict) or not isinstance(evidence.get('native'), dict):
             _hold('UPLOAD_UNVERIFIED', 'Upload returned no native byte readback; verify or reupload explicitly.')
         expected = {key: material[key] for key in ('name', 'size', 'sha256')}
-        if evidence['native'] != expected or _material(path) != material:
+        if (type(evidence['native'].get('size')) is not int or
+                evidence['native'] != expected or _material(path) != material):
             _hold('BYTES_CHANGED', 'The native uploaded bytes do not equal the requested local file.')
         after = self._observe(adapter, context)
+        if after['scope'] != before['scope']:
+            _hold('CONTEXT_CHANGED', 'The file surface changed during upload; no receipt was created.')
         asset = evidence.get('card_id')
         matches = [card for card in after['cards'] if card.get('id') and card['id'] == asset and card['name'] == material['name']]
         if len(matches) != 1 or asset in {card.get('id') for card in before['cards']}:
             _hold('UPLOAD_UNVERIFIED', 'No uniquely new immutable uploaded asset was observed; filename/date alone cannot verify bytes.')
         return self._record(material, context, matches[0], saved_in), after
 
-    def _known(self, material, context, cards):
+    def _known(self, material, context, cards, *, saved_in=None):
         receipts = self._read()['receipts'].values()
         matches = [(row, card) for row in receipts if row['material'] == material and row['context'] == context
+                   and (saved_in is None or row.get('saved_in') == saved_in)
                    for card in cards if card.get('id') and _identity(card) == row['card']]
         # Distinct uploads with the same filename are never resolved by list order.
         assets = {card['id'] for _, card in matches}
@@ -176,13 +187,18 @@ class StoredFiles:
         """Ensure an account asset; upload once if no current owned receipt exists."""
         context, material = _context(context), _material(path)
         before = self._observe(adapter, context)
-        known = self._known(material, context, before['cards'])
+        if before['scope'] != 'account':
+            _hold('ACCOUNT_SCOPE', 'Ensure requires an observed account file surface; an application attachment is not an account asset.')
+        known = self._known(material, context, before['cards'], saved_in='account')
         if known:
             return deepcopy(known[0])
         return self._upload(path, material, context, adapter, before, 'account')[0]
 
     def choose(self, path, context, adapter, *, allow_upload=False, receipt_id=None):
         """Select one exact verified asset and return its current selection receipt."""
+        if type(allow_upload) is not bool or (receipt_id is not None and
+                (not isinstance(receipt_id, str) or not receipt_id or len(receipt_id) > 128)):
+            _hold('INPUT', 'Use an explicit upload boolean and an exact core receipt id.')
         context, material = _context(context), _material(path)
         before = self._observe(adapter, context)
         if receipt_id is None:
@@ -194,7 +210,8 @@ class StoredFiles:
         if known is None:
             if not allow_upload or receipt_id is not None:
                 _hold('REUPLOAD_REQUIRED', 'No owned upload receipt binds these bytes to this exact card in the current site/account/proof.')
-            receipt, before = self._upload(path, material, context, adapter, before, 'application')
+            receipt, before = self._upload(path, material, context, adapter, before,
+                                          'account' if before['scope'] == 'account' else 'application')
             card = next(card for card in before['cards'] if _identity(card) == receipt['card'])
         else:
             receipt, card = known
@@ -207,6 +224,7 @@ class StoredFiles:
             _hold('SELECTION_MISMATCH', 'The selected asset differs from the exact verified upload receipt.')
         if _material(path) != material:
             _hold('BYTES_CHANGED', 'The local material changed during selection.')
+        self._bound(adapter, context)
         result = deepcopy(receipt)
         result['selection'] = dict(card=_identity(selected[0]), context=context, observed_at=now())
         return result

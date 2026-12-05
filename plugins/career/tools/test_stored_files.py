@@ -24,12 +24,13 @@ class BrowserBoundary:
         self.wrong_bytes = False
         self.after_upload = None
         self.after_select = None
+        self.scope = 'account'
 
     def context(self):
         return deepcopy(self.current)
 
     def observe(self):
-        return dict(cards=deepcopy(self.cards))
+        return dict(cards=deepcopy(self.cards), scope=self.scope)
 
     def upload(self, path):
         data = Path(path).read_bytes()
@@ -159,6 +160,64 @@ def test_no_implicit_upload_and_no_submit_or_auth_entrance(subject):
     assert error.value.code == 'STORED_FILE_REUPLOAD_REQUIRED'
     assert browser.actions == []
     assert not any(hasattr(store, name) for name in ['submit', 'approve', 'password', 'captcha'])
+
+
+def test_account_ensure_cannot_adopt_an_application_attachment(subject):
+    store, path, browser = subject
+    browser.scope = 'application'
+    receipt = store.choose(path, CONTEXT, browser, allow_upload=True)
+    assert receipt['saved_in'] == 'application'
+    with pytest.raises(Refused) as error:
+        store.ensure(path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_ACCOUNT_SCOPE'
+    browser.scope = 'account'
+    account = store.ensure(path, CONTEXT, browser)
+    assert account['id'] != receipt['id'] and account['saved_in'] == 'account'
+
+
+@pytest.mark.parametrize('arguments', [{'allow_upload': 'true'}, {'receipt_id': []}, {'receipt_id': ''}])
+def test_ambiguous_input_does_not_silently_upload(subject, arguments):
+    store, path, browser = subject
+    with pytest.raises(Refused) as error:
+        store.choose(path, CONTEXT, browser, **arguments)
+    assert error.value.code == 'STORED_FILE_INPUT' and not browser.actions
+
+
+def test_multiple_verified_assets_require_exact_receipt_id(subject):
+    store, path, browser = subject
+    one = store.ensure(path, CONTEXT, browser)
+    # The first asset is temporarily absent, so ensure creates a different asset.
+    first_card = browser.cards.pop()
+    browser.cards.append(dict(id='unverified-id', name=path.name, when='older', selected=False))
+    two = store.ensure(path, CONTEXT, browser)
+    browser.cards.append(first_card)
+    with pytest.raises(Refused) as error:
+        store.choose(path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_AMBIGUOUS'
+    assert store.choose(path, CONTEXT, browser, receipt_id=one['id'])['id'] == one['id']
+    assert store.choose(path, CONTEXT, browser, receipt_id=two['id'])['id'] == two['id']
+
+
+def test_card_observation_and_file_size_bounds_hold_before_mutation(subject):
+    store, path, browser = subject
+    browser.cards = [dict(id=None, name=path.name, when=None, selected=False)] * 1001
+    with pytest.raises(Refused) as error:
+        store.ensure(path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_OBSERVATION' and not browser.actions
+    browser.cards = []
+    with path.open('wb') as stream:
+        stream.truncate(32 * 1024 * 1024 + 1)
+    with pytest.raises(Refused) as error:
+        store.ensure(path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_MATERIAL' and not browser.actions
+
+
+def test_scope_change_during_upload_cannot_create_account_receipt(subject):
+    store, path, browser = subject
+    browser.after_upload = lambda b: setattr(b, 'scope', 'application')
+    with pytest.raises(Refused) as error:
+        store.ensure(path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED' and not store.path.exists()
 
 
 def test_receipt_ownership_tampering_and_selection_drift(subject):

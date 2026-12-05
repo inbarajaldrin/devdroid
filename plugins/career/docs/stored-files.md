@@ -19,7 +19,9 @@ The engine supplies a trusted adapter boundary with these methods:
 
 * `context()` returns the actual current engine/sign-in-owned context. It must
   not read authority from CLI arguments, page text or migrated registry data.
-* `observe()` returns `{cards: [{id, name, when, selected, ref}]}`. `id` is an
+* `observe()` returns `{scope, cards: [{id, name, when, selected, ref}]}`. Scope is
+  `account`, `application` or `dialog`; `ensure` requires `account`. A truncated
+  observation refuses until the engine explicitly expands the list. `id` is an
   immutable server asset identity, or null when unavailable. `ref` is the fresh
   observed native control locator. Names, dates, list order and DOM ids alone
   cannot establish byte identity. Duplicate asset identities refuse selection.
@@ -51,3 +53,57 @@ The fixture uses synthetic local PDF bytes and an injected external browser
 boundary. It proves upload, repeat ensure without upload, exact selection and
 fresh guard readback; wrong selected assets, wrong native bytes, missing asset
 identity and changed context produce typed `STORED_FILE_*` refusals.
+
+`tools/site_stored_files.py` exports `render_stored_files(source, site)`. It
+parses recognized LinkedIn source through `source.module` and returns adapter
+relative `files`, `commands`, `source_modules`, `proof`, `replacements` and
+`pending`. The commands are browser commands with `transport: sign-in`:
+
+| Role | Command | Access |
+| --- | --- | --- |
+| form | `stored-file-state --scope dialog\|account` | read |
+| formfill | `stored-file-action --action select --scope dialog --card JSON` | write |
+| formfill | `stored-file-action --action upload --scope account --path PATH` | write |
+
+The engine navigates to account application settings through sign-in separately.
+State reads never navigate, expand lists or open choosers. Selection uses
+`page.click` for a label or `page.setChecked` for a radio; upload uses
+`page.uploadFiles` on the single observed settings input. The engine's protected
+sign-in wrapper must enforce fill/upload grants and its actual current context.
+These CLI commands accept no authentication proof or submission request.
+
+After one upload, the action returns the retained browser File's exact
+`{name,size,sha256}` and the uniquely new immutable card asset id. The core then
+reobserves through the same trusted boundary before storing its own receipt.
+No command output supplied independently by a page or caller can mint a receipt.
+
+Only `load_registry`, `save_registry`, `_sha` and `select_card` have exact
+per-symbol replacement proofs. Whole `ensure_account_resume` and `choose_resume`
+effects remain pending, as do the parent integrations and final guard. The
+commands run; the emitted result is not an archived copy of the harness.
+
+The legacy snapshots contain no proved immutable saved-file identity. The local
+fixture demonstrates a server asset exposed on `data-file-id`. Live LinkedIn
+must establish that capability before reuse can work; snapshots with only a
+filename, date, radio value or DOM id produce a typed hold/reupload. Missing
+retained native input, duplicate/new-card ambiguity, collapsed hidden lists,
+Indeed preview cards, employer-question attachments and dynamic chooser hooks
+are unsupported. LinkedIn dialog uploads are refused because discarding that
+dialog can discard the asset. None of those cases is claimed retired.
+
+Run the whole fixture proof:
+
+```sh
+CAREER_TEST_OPENCLI=/tmp/career-adapter-opencli/node_modules/@jackwener/opencli \
+  /tmp/career-day-test-venv/bin/python -m pytest -q \
+  plugins/career/tools/test_stored_files.py \
+  plugins/career/tools/test_site_stored_files.py
+```
+
+The Chrome tests use the real pinned OpenCLI 2.0.3 registry and execution
+entrance, stock native methods and a loopback-only synthetic page. Chrome runs
+headless with its real OS HOME, a disposable profile, `--use-mock-keychain` and
+`--password-store=basic`. Node configuration stays in a temporary home. No real
+Career tools, profiles, logins, account carry, service, messages or submission
+requests are used. This proves local behavior; it does not prove live LinkedIn,
+real sign-in grants, parent integration or final submission authorization.

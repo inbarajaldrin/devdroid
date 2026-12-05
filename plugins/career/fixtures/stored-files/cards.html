@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synthetic saved-file account and dialog</title>
+<style>
+  body {font:16px sans-serif} dialog {position:static; margin:10px; padding:10px}
+  .card {padding:8px; border:1px solid #aaa; margin:4px}
+  input.hidden-radio {width:0; height:0; position:absolute; opacity:0}
+  label {display:inline-block; width:24px; height:20px; border:1px solid}
+</style>
+<h1>Local account file settings</h1>
+<label for="resume-upload-button">Upload resume</label>
+<input type="file" id="resume-upload-button" accept=".pdf">
+<div id="account-cards">
+  <div class="jobs-resume-card__container" data-file-id="urn:fixture:asset:old">
+    <h3 class="jobs-resume-card__filedata">CV.pdf</h3><p>12/5/2026</p>
+  </div>
+</div>
+<dialog open>
+  <h2 id="dialog-header">Apply to Local Fixture</h2>
+  <div data-sdui-screen="jobs.easyapply.EasyApply">
+    <div id="dialog-cards">
+      <div class="card" data-file-id="urn:fixture:asset:old">
+        <input type="radio" name="saved-resume" id="old-radio" checked>
+        <span>CV.pdf</span><p>12/5/2026</p>
+      </div>
+    </div>
+  </div>
+</dialog>
+<p id="actions">No writes yet</p>
+<script>
+  window.fixtureWrites=[];
+  document.addEventListener('change',event=>{
+    if(event.target.type==='radio')window.fixtureWrites.push('select:'+event.target.id);
+  });
+  document.querySelector('#resume-upload-button').addEventListener('change',event=>{
+    const f=event.target.files[0]; if(!f)return;
+    window.fixtureWrites.push('upload:'+f.name);
+    const id='urn:fixture:asset:new:'+window.fixtureWrites.filter(x=>x.startsWith('upload:')).length;
+    const container=document.createElement('div');container.className='jobs-resume-card__container';container.dataset.fileId=id;
+    const h=document.createElement('h3');h.className='jobs-resume-card__filedata';h.textContent=f.name;
+    const date=document.createElement('p');date.textContent='12/5/2026';container.append(h,date);document.querySelector('#account-cards').append(container);
+    const card=document.createElement('div');card.className='card';card.dataset.fileId=id;
+    const radio=document.createElement('input');radio.type='radio';radio.name='saved-resume';radio.id='uploaded-radio';radio.className='hidden-radio';
+    const label=document.createElement('label');label.htmlFor=radio.id;label.id='uploaded-label';
+    const name=document.createElement('span');name.textContent=f.name;
+    const when=document.createElement('p');when.textContent='12/5/2026';card.append(radio,label,name,when);document.querySelector('#dialog-cards').append(card);
+  });
+</script>
