@@ -1,3 +1,4 @@
+import {setupProtection} from '../browser/protection.mjs';
 import extension,{runtimeFolders,runtimeFiles} from '../extensions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -122,6 +123,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
   const destinationReady=()=>!fs.existsSync(accountsFile)||interviewOnly&&JSON.stringify(read(accountsFile))===JSON.stringify(before);
   insist(!imported || destinationReady(), 'ACCOUNTS_EXISTS', 'Accounts file exists; setup never overwrites accounts');
   if (fs.existsSync(accountsFile)) load(accountsFile);
+  const savedSignIns = await setupProtection({root:d.root,...d.protection});
   const receiptFile = path.join(d.root, 'install.json');
   if (fs.existsSync(receiptFile)) {
     insist(!imported, 'ALREADY_INSTALLED', 'Use create for a new account on an installed browser layer');
@@ -131,7 +133,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
     await migrateLegacyLabels(accountsFile);
     const report = await doctor(accountsFile, { ...d, connectivity: false });
     const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
-    return { ...report, adapters:installAdapters({user:d.adapterDir}), ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
+    return { ...report, savedSignIns, adapters:installAdapters({user:d.adapterDir}), ...(moved ? { pinsMoved: moved } : {}), ...(upgraded ? { runtimeUpgraded: upgraded } : {}), ...focusReport(focus) };
   }
   return locked(path.join(d.root, 'setup'), async () => {
     const relative = components();
@@ -181,7 +183,7 @@ export async function setup(accountsFile, accountsFrom, dependencies = {}) {
       if (imported) await locked(accountsFile, publish); else publish();
       await migrateLegacyLabels(accountsFile);
       const focus = await d.focusRule().catch(e => ({ desktop: 'unknown', rule: 'unknown', changed: false, error: e.message }));
-      return { ...focusReport(focus), adapters:installAdapters({user:d.adapterDir}), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
+      return { ...focusReport(focus), savedSignIns, adapters:installAdapters({user:d.adapterDir}), installed: true, root: d.root, accountsFile, accountsImported: !!imported, bridgesStarted: false, pins, chrome: { path: chrome, version: browser, updates: 'Google Chrome updates itself; doctor reports the version in use' } };
     } finally { fs.rmSync(stage, { recursive: true, force: true }); }
   });
 }

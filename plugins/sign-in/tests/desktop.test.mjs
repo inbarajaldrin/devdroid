@@ -26,7 +26,7 @@ test('only on Plasma and GNOME do login browsers carry their own window class', 
   const b = { profileDir: '/tmp/demo', port: 19340, headless: false };
   assert.ok(launchArgs(b, { ownClass: true }).includes('--class=devdroid-signin'));
   assert.ok(!launchArgs(b).some(a => a.startsWith('--class')));
-  assert.ok(!launchArgs({ ...b, headless: true }, { ownClass: true }).some(a => a.startsWith('--class')));
+  assert.ok(!launchArgs({ ...b, disposable: true }, { ownClass: true }).some(a => a.startsWith('--class')));
   // The class goes after the profile, so the profile is still read back exactly.
   assert.ok(launchArgs(b, { ownClass: true }).indexOf('--class=devdroid-signin') > launchArgs(b, { ownClass: true }).indexOf('--user-data-dir=/tmp/demo'));
 });

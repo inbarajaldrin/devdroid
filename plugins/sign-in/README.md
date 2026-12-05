@@ -79,3 +79,17 @@ updates itself; if an update stops the extension from loading, sign-in says so
 instead of opening the site. gws 0.22.5 installs the first time you use Google
 Workspace access.
 License information is in [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+Linux setup saves one choice for protecting saved sign-ins on this machine.
+The default stays usable after a restart; on a laptop with an unencrypted disk,
+you choose once whether your computer password should protect them instead.
+With password protection, log in on this computer's own login screen before
+agents can use the websites. Chrome uses that desktop session even over ssh.
+Existing sign-ins under a different key stay blocked and preserved until
+`carry LOGIN` converts them with the previous desktop key store unlocked.
+
+Chrome gets a real window, or an owned virtual display on Linux (requires
+Xvfb and xdpyinfo). If neither is available, sign-in reports
+`CHROME_NO_DISPLAY`. On macOS Chrome keeps drawing when hidden or the screen
+sleeps. `display LOGIN --site SITE` reports the holder's verified display state.
+See the [protection and display contract](skills/sign-in/references/operations.md#saved-sign-in-protection-and-displays).
