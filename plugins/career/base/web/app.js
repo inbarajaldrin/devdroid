@@ -52,6 +52,7 @@
     revealPending: false,
     blockedUntil: 0,              // after a 429: no token-checked request before this time (ms)
   };
+  const SETUP = { node: null, plan: null, busy: false, error: '', proposal: null, receipt: null, drafts: new Map() };
 
   function readToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } }
   function saveToken(t) { try { localStorage.setItem(TOKEN_KEY, t); return true; } catch { return false; } }
@@ -823,6 +824,7 @@
     if (parts[0] === 'posting') return { tab: 'inbox', id };
     if (parts[0] === 'inbox' || parts[0] === 'listings') return { tab: 'inbox', id: null };
     if (parts[0] === 'pair') return { tab: 'pair', id: null };
+    if (parts[0] === 'setup') return { tab: 'setup', id: null };
     if (parts[0] === 'applied') return { tab: 'applied', id };
     if (parts[0] === 'preview') return { tab: 'preview', id };
     if (parts[0] === 'mod') return { tab: 'mod', id };
@@ -867,6 +869,7 @@
       S.detailSig = null;
       return renderPair(main);
     }
+    if (S.route.tab === 'setup') return renderSetup(main);
     if (S.route.tab === 'mod') return renderModPage(main, S.route.id);
     const kind = S.route.tab;
     let split = $('.split', main);
@@ -3110,8 +3113,174 @@
     if (top > C.seen) saveSeen(top);
   }
 
+  // ---------- guided setup ----------
+  function setupTitle(id) {
+    return SETUP.plan?.ordered_steps?.find(step => step.id === id)?.title || String(id || 'Complete').replaceAll('_', ' ');
+  }
+  function invalidateSetupProposal() {
+    SETUP.proposal = null;
+    $('.setup-proposal', SETUP.node)?.replaceChildren();
+  }
+  async function loadSetup() {
+    if (SETUP.busy) return;
+    SETUP.busy = true; SETUP.error = ''; drawSetup();
+    try { SETUP.plan = await api('/onboarding'); invalidateSetupProposal(); }
+    catch (error) { SETUP.error = error.message; }
+    SETUP.busy = false; drawSetup();
+  }
+  function renderSetup(main) {
+    if (!SETUP.node) SETUP.node = h('section', {class: 'single stack setup-page', 'aria-label': 'Career setup'});
+    if (main.firstElementChild !== SETUP.node) main.replaceChildren(SETUP.node);
+    S.view = 'setup';
+    if (!SETUP.plan && !SETUP.busy) loadSetup();
+    else if (!SETUP.node.childNodes.length) drawSetup();
+  }
+  function setupField(field, step) {
+    const key = step + ':' + field.name;
+    const saved = SETUP.plan.saved_answers?.[step]?.[field.name];
+    const structured = ['object', 'roles', 'texts'].includes(field.type);
+    const initial = SETUP.drafts.has(key) ? SETUP.drafts.get(key) : saved === undefined ? '' :
+      structured ? JSON.stringify(saved, null, 2) : String(saved);
+    let input;
+    if (field.type === 'boolean' || Array.isArray(field.choices)) {
+      const options = field.type === 'boolean' ? [[true, 'Yes'], [false, 'No']] : field.choices.map(value => [value, value]);
+      input = h('select', {'data-setup-field': field.name, 'aria-label': field.prompt},
+        h('option', {value: ''}, 'Choose an answer'), options.map(([value, label]) => h('option', {value: String(value)}, String(label))));
+      input.value = initial;
+    } else {
+      input = h(structured || field.type === 'string' ? 'textarea' : 'input', {
+        'data-setup-field': field.name, 'aria-label': field.prompt, value: initial,
+        rows: structured ? '8' : '3', autocomplete: 'off', spellcheck: structured ? 'false' : null,
+        placeholder: structured ? (field.type === 'texts' ? 'JSON array of text; [] leaves it empty' : 'JSON object with your choices') :
+          field.type === 'optional_positive_integer' ? 'Positive whole number or null' : '' });
+      input.value = initial;
+    }
+    const parsed = h('pre', {class: 'setup-json-preview', 'aria-live': 'polite'});
+    function read() {
+      const raw = input.value;
+      if (field.type === 'boolean') {
+        if (!['true', 'false'].includes(raw)) throw Error('Choose an answer: ' + field.prompt);
+        return raw === 'true';
+      }
+      if (structured) {
+        let value;
+        try { value = JSON.parse(raw); } catch { throw Error('Enter valid JSON for ' + field.name + '.'); }
+        if (field.type === 'texts' ? !Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim()) :
+          value === null || Array.isArray(value) || typeof value !== 'object') throw Error('Check the JSON type for ' + field.name + '.');
+        return value;
+      }
+      if (['positive_integer', 'optional_positive_integer'].includes(field.type)) {
+        if (field.type === 'optional_positive_integer' && raw.trim() === 'null') return null;
+        const value = Number(raw);
+        if (!raw.trim() || !Number.isSafeInteger(value) || value < 1) throw Error('Enter a positive whole number for ' + field.name + '.');
+        return value;
+      }
+      if (!['text', 'string'].includes(field.type)) throw Error('This setup field needs a newer client: ' + field.type);
+      if (field.type === 'text' && !raw.trim()) throw Error('Answer: ' + field.prompt);
+      return raw;
+    }
+    function showJSON() {
+      if (!structured || !input.value.trim()) { parsed.textContent = ''; return; }
+      try { parsed.textContent = JSON.stringify(read(), null, 2); }
+      catch (error) { parsed.textContent = error.message; }
+    }
+    input.addEventListener('input', () => {
+      SETUP.drafts.set(key, input.value); invalidateSetupProposal(); showJSON();
+    });
+    input.addEventListener('change', () => { SETUP.drafts.set(key, input.value); invalidateSetupProposal(); });
+    showJSON();
+    return {read, node: h('label', {class: 'setup-field'}, h('span', null, field.prompt), input,
+      field.recommendation !== undefined ? h('span', {class: 'small muted'}, 'Recommendation: ' + field.recommendation + '. Choose your answer explicitly.') : null,
+      field.type === 'roles' ? h('span', {class: 'small'}, 'For each named role, provide app, model, reasoning_effort, count and confirmed: true in JSON. No app, model or effort is selected for you.') : null,
+      structured ? parsed : null)};
+  }
+  function drawSetup() {
+    if (!SETUP.node) return;
+    const plan = SETUP.plan;
+    const error = h('p', {class: 'error setup-error', role: 'alert'}, SETUP.error);
+    const proposalArea = h('section', {class: 'setup-proposal', 'aria-label': 'Setup changes to apply'});
+    const out = [h('h1', null, 'Setup'),
+      h('p', null, 'Save your answers, preview the resulting changes, then Apply when you are ready.'),
+      h('button', {type: 'button', class: 'btn setup-reload', disabled: SETUP.busy, onclick: loadSetup}, 'Reload saved setup'), error];
+    if (plan) {
+      out.push(h('p', {class: 'small setup-revision'}, `Revision ${plan.revision} · ${plan.status}`));
+      if (plan.next_step) {
+        const step = plan.next_step;
+        const controls = plan.questions.map(field => ({field, ...setupField(field, step)}));
+        const form = h('form', {'data-setup-step': step, onsubmit: async event => {
+          event.preventDefault(); if (SETUP.busy) return;
+          try {
+            const values = Object.fromEntries(controls.map(control => [control.field.name, control.read()]));
+            SETUP.busy = true; SETUP.error = ''; invalidateSetupProposal();
+            for (const control of form.elements) control.disabled = true;
+            const next = await api('/onboarding/answer', {method: 'POST', body: {revision: plan.revision, step_id: step, values}});
+            for (const control of controls) SETUP.drafts.delete(step + ':' + control.field.name);
+            SETUP.plan = next; SETUP.receipt = null;
+          } catch (failure) { SETUP.error = failure.message; }
+          SETUP.busy = false; drawSetup();
+        }}, h('h2', null, setupTitle(step)), controls.map(control => control.node),
+        h('button', {type: 'submit', class: 'btn primary setup-save', disabled: SETUP.busy}, 'Save answers and continue'));
+        out.push(form);
+      } else out.push(h('p', null, 'The interview is complete. Review and Apply any remaining saved choices.'));
+      if (plan.tour?.requested || ['tour_offer', 'tour_job', 'tour_result'].includes(plan.next_step)) out.push(h('section', {class: 'card'},
+        h('h2', null, 'Try one application'), h('p', null, 'Apply the saved setup choices, then use Today to choose and review an application. Recording a tour answer does not submit it.'),
+        h('a', {href: '#/today', class: 'btn setup-today'}, 'Open Today')));
+      const mode = h('select', {'aria-label': 'Requested review mode'}, h('option', {value: ''}, 'Choose a review mode'),
+        h('option', {value: 'two_tap'}, 'Two taps: fill, then review and submit'), h('option', {value: 'one_tap'}, 'One tap: apply as previewed'));
+      const learningInput = h('input', {'aria-label': 'Requested learning window', placeholder: 'Choose a positive whole number', inputmode: 'numeric'});
+      async function preference(operation, value) {
+        if (SETUP.busy) return;
+        if (operation === 'review-mode' ? !value : !value.trim() || !Number.isSafeInteger(Number(value)) || Number(value) < 1) {
+          error.textContent = 'Choose the requested preference explicitly.'; return;
+        }
+        SETUP.busy = true; SETUP.error = ''; SETUP.receipt = null; invalidateSetupProposal(); drawSetup();
+        try { SETUP.plan = await api('/onboarding/' + operation, {method: 'POST', body: {
+          revision: plan.revision, ...(operation === 'review-mode' ? {mode: value} : {window: Number(value)})} }); }
+        catch (failure) { SETUP.error = failure.message; }
+        SETUP.busy = false; drawSetup();
+      }
+      out.push(h('details', {class: 'card'}, h('summary', null, 'Review preferences'),
+        h('p', null, `Current interview choice: ${plan.review_mode}; learning window: ${plan.learning_window}.`),
+        plan.offer_one_tap ? h('p', null, 'Your saved learning observations support offering one tap. Choose it explicitly if you want to switch.') : null,
+        h('label', {class: 'setup-field'}, 'Review mode', mode), h('button', {type: 'button', class: 'btn setup-mode', disabled: SETUP.busy,
+          onclick: () => preference('review-mode', mode.value)}, 'Save requested review mode'),
+        h('label', {class: 'setup-field'}, 'Learning window', learningInput), h('button', {type: 'button', class: 'btn setup-window', disabled: SETUP.busy,
+          onclick: () => preference('learning-window', learningInput.value)}, 'Save requested learning window')));
+      out.push(h('button', {type: 'button', class: 'btn setup-preview', disabled: SETUP.busy, onclick: async () => {
+        if (SETUP.busy) return;
+        SETUP.busy = true; SETUP.error = ''; invalidateSetupProposal(); drawSetup();
+        try { SETUP.proposal = await api('/onboarding/proposal?revision=' + encodeURIComponent(plan.revision)); }
+        catch (failure) { SETUP.error = failure.message; }
+        SETUP.busy = false; drawSetup();
+      }}, 'Preview saved changes'));
+      out.push(proposalArea);
+      if (SETUP.proposal) {
+        const shown = SETUP.proposal;
+        proposalArea.append(h('h2', null, 'Review saved changes'), h('pre', {class: 'setup-choices'}, JSON.stringify(shown.choices, null, 2)),
+          h('ul', null, shown.changes.map(change => h('li', null, change.path, h('span', {class: 'small'},
+            ` · ${change.before_sha256 ? 'Replace' : 'Create'} · SHA-256 ${change.sha256}`)))),
+          h('h3', null, 'Pending work'), h('ul', {class: 'setup-pending'}, shown.pending.length ? shown.pending.map(item => h('li', null, item.message || item.code)) : h('li', null, 'None')),
+          h('button', {type: 'button', class: 'btn primary setup-apply', disabled: SETUP.busy || !shown.steps.length, onclick: async () => {
+            if (SETUP.busy || SETUP.proposal !== shown) return;
+            SETUP.busy = true; SETUP.error = ''; SETUP.receipt = null; drawSetup();
+            try {
+              SETUP.receipt = await api('/onboarding/configure', {method: 'POST', body: {revision: shown.revision, digest: shown.digest, by: BY}});
+              SETUP.proposal = null;
+            } catch (failure) { SETUP.error = failure.message; SETUP.proposal = null; }
+            SETUP.busy = false; drawSetup();
+          }}, 'Apply saved setup'));
+      }
+      if (SETUP.receipt) out.push(h('section', {class: 'card setup-applied', role: 'status'},
+        h('h2', null, 'Setup applied'), h('p', null, `Applied revision ${SETUP.receipt.revision}: ${SETUP.receipt.applied_steps.map(setupTitle).join(', ') || 'no new changes'}.`),
+        SETUP.receipt.pending.map(item => h('p', null, item.message || item.code))));
+      out.push(h('details', {class: 'card'}, h('summary', null, 'Saved interview answers'), h('pre', null, JSON.stringify(plan.saved_answers, null, 2))));
+    } else if (SETUP.busy) out.push(h('p', {role: 'status'}, 'Loading setup…'));
+    SETUP.node.replaceChildren(...out);
+  }
+
   // ---------- boot ----------
   function boot() {
+    $('nav.tabs').append(h('a', {href: '#/setup', 'data-tab': 'setup'}, 'Setup'));
     $('#btn-refresh').append(icon('refresh'));
     $('#btn-keys').append(icon('keyboard'));
     $('#btn-pair').append(icon('gear'));

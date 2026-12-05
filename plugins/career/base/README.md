@@ -14,6 +14,28 @@ open outside the paired WKWebView. The shell supports sharing the web app link
 and optional local question notifications while active; scheduled reminders
 use the server's configured notification channels.
 
+## Guided setup
+
+Open the **Setup** tab (`#/setup`) in the paired app. Enter an existing CV path,
+then answer the current interview fields returned by `GET /onboarding`.
+Booleans and choices start unanswered; recommendations are hints rather than
+selected values. Objects, role settings and lists use JSON with a readable
+preview. For roles, explicitly provide app, model, reasoning effort, count and
+confirmation for each role named by the question.
+
+**Save answers and continue** saves only the current interview answer with its
+displayed revision. **Preview saved changes** reads
+`GET /onboarding/proposal?revision=...` and shows the concrete saved choices,
+affected files and pending work. **Apply saved setup** sends that proposal's
+revision and digest to `POST /onboarding/configure`. Changed revisions or input
+bytes refuse the old proposal; reload or preview again before applying.
+
+The interview can pause for a guided application. **Open Today** returns to the
+ordinary current-request flow. Saving a tour answer or applying configuration
+does not fill or submit an application. Later review-mode or learning-window
+choices are also explicit: save the requested preference, preview it, and
+Apply to update runtime settings.
+
 ## Mod interface 1
 
 Put JSON files in `mods/web/` under the user's career folder. The phone loads
