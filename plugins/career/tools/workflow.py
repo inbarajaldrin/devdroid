@@ -58,7 +58,9 @@ class Workflow:
     def __init__(self, root=HOME, *, browser=None, agents=None, text=None):
         from runtime import assert_writable
         assert_writable(root)
-        self.root = Path(root).resolve()
+        from runtime import harness_root, material_root
+        self.harness = harness_root(root)
+        self.root = material_root(root)
         self.settings = read_json(self.root / "settings.json", {})
         self.browser = browser or OpenCLIBrowser(self.settings, root=self.root)
         self.agents = agents or Agents(self.settings,root=self.root)
@@ -71,6 +73,8 @@ class Workflow:
         rec = read_json(self.root / "data/postings" / (slug(pid) + ".json"))
         if not isinstance(rec, dict) or rec.get("id") != pid:
             raise Refused("NOT_FOUND", "No such posting.")
+        from workspace import submission_record
+        rec = submission_record(self.root, rec)
         intent = read_json(self.adir(pid) / "submit-intent.json", {})
         if intent.get("attempted_at"):
             rec["submission"] = {**rec.get("submission", {}), **intent}
@@ -81,8 +85,9 @@ class Workflow:
     def save(self, rec):
         with locked(self.root / ".records"):
             path = self.root / "data/postings" / (slug(rec["id"]) + ".json")
-            latest = read_json(path, {})
-            intent = read_json(self.adir(rec["id"]) / "submit-intent.json", {})
+            from workspace import application_dir, submission_record
+            latest = submission_record(self.root, read_json(path, {}))
+            intent = read_json(application_dir(self.root, latest or rec) / "submit-intent.json", {})
             if latest.get("submission", {}).get("attempted_at") or intent.get("attempted_at"):
                 rec["submission"] = {**latest.get("submission", {}), **rec.get("submission", {}), **intent}
                 if rec.get("status") not in ("applied", "under_review", "interview", "offer", "rejected", "closed"):
@@ -100,20 +105,40 @@ class Workflow:
             rows.append("| " + " | ".join(cell(value) for value in (
                 rec.get("status"), rec.get("company"), rec.get("title"), rec.get("track"),
                 (rec.get("submission") or {}).get("confirmed_at"), rec.get("url"))) + " |")
-        path = self.root / "data/applications/TRACKER.md"
+        path = (self.harness / 'applications' if self.harness else self.root / 'data/applications') / 'TRACKER.md'
         old = path.read_text() if path.exists() else ""
         notes = old[old.index("\n## Notes"):] if "\n## Notes" in old else "\n## Notes\n"
         write_text(path, "# Applications\n\n| Status | Company | Role | Track | Applied on | Link |\n"
                    "|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n" + notes)
 
     def adir(self, pid):
-        return self.root / "data/applications" / slug(pid)
+        from workspace import application_dir
+        rec = read_json(self.root / 'data/postings' / (slug(pid) + '.json'), {'id':pid})
+        return application_dir(self.root, rec)
+
+    def artifact(self, pid, name=''):
+        base = self.harness / 'applications' if self.harness else self.root / 'data/applications'
+        path = self.adir(pid) / name
+        return 'applications/' + str(path.relative_to(base))
+
+    def question_paths(self):
+        import questions
+        return questions.Paths.for_workspace(self.root)
 
     def fill(self, pid):
-        return read_json(self.adir(pid) / "form_fill.json")
+        fill = read_json(self.adir(pid) / "form_fill.json")
+        if self.harness and fill is not None and (not isinstance(fill, dict) or fill.get('posting_id') != pid or
+                not isinstance(fill.get('rows'), list) or any(not isinstance(row, dict) or not row.get('name') for row in fill['rows'])):
+            raise Refused('HARNESS_REVIEW_REQUIRED', 'This harness fill needs a fresh /jobs fill and personal review; archive the old fill and review first. Never retry an uncertain submit.')
+        return fill
 
     def review(self, pid):
-        return read_json(self.adir(pid) / "review.json", {"boxes": []})
+        review = read_json(self.adir(pid) / "review.json", {"boxes": []})
+        if self.harness and (not isinstance(review, dict) or not isinstance(review.get('boxes'), list) or
+                (review['boxes'] and (not review.get('fill_digest') or
+                 any(not isinstance(box, dict) or not box.get('name') for box in review['boxes'])))):
+            raise Refused('HARNESS_REVIEW_REQUIRED', 'This harness review needs a fresh /jobs fill and personal review; archive the old fill and review first. Saved approvals do not transfer.')
+        return review
 
     def preview(self, pid):
         from presentation import preview
@@ -235,7 +260,7 @@ class Workflow:
                 if question.get("status") != "answered" or question.get("needs_reading") or not row or row["value"] != value:
                     missing.append("read and apply the Questions correction: " + target["form_question"])
         if any(m.get("posting_id") == pid and m.get("from") == "user" and not m.get("resolved_at")
-               for m in read_json(self.root / "data/chat.json", [])):
+               for m in self.messages()):
             missing.append("resolve the application comment in chat")
         return missing
 
@@ -571,7 +596,7 @@ class Workflow:
 
     def site_question(self, rec):
         import questions
-        paths = questions.Paths(questions=self.root / 'data/questions', postings=self.root / 'data/postings', profile=self.root / 'profile.yml', applications=self.root / 'data/applications')
+        paths = self.question_paths()
         if not any((q.get('applies_to') or {}).get('job_site') and q.get('posting_id')==rec['id'] and q.get('status')=='open' for q in questions.list_q(paths)):
             questions.add(paths, topic='application', title='Choose this company login', question='Name the verified login you use for this company in companies.yml.', context=rec.get('url',''), posting_id=rec['id'], applies_to={'posting_id':rec['id'],'job_site':True})
 
@@ -792,7 +817,7 @@ class Workflow:
                 if upload_field(row) and receipt != {"name": row["upload_name"], "sha256": row["upload_sha256"]}:
                     raise Refused("UPLOAD_RECEIPT", "The bridge must confirm the exact uploaded filename and bytes.")
                 if upload_field(row):
-                    rel = f"applications/{pid}/uploads/{row['upload_sha256'][:16]}-{row['upload_name']}"
+                    rel = self.artifact(pid, f"uploads/{row['upload_sha256'][:16]}-{row['upload_name']}")
                     target = self.adir(pid) / 'uploads' / Path(rel).name
                     target.parent.mkdir(parents=True,exist_ok=True)
                     raw = Path(row['value']).read_bytes()
@@ -899,7 +924,7 @@ class Workflow:
                 shot = self.browser.snapshot()
                 name = 'filled-'+hashlib.sha256(descriptor['id'].encode()).hexdigest()[:12]+'.png'
                 (self.adir(pid) / name).write_bytes(shot)
-                entry['screenshot'] = {'file':f'applications/{pid}/{name}', 'caption':entry.get('heading') or 'Filled form'}
+                entry['screenshot'] = {'file':self.artifact(pid, name), 'caption':entry.get('heading') or 'Filled form'}
             except (Refused,OSError) as error:
                 entry['screenshot_error'] = str(error)
             steps.append(entry)
@@ -1036,8 +1061,8 @@ class Workflow:
         write_json(self.adir(pid) / "review.json", review)
         rec = self.record(pid)
         rec["status"] = "ready"
-        rec.setdefault("materials", {}).update(application_dir=f"applications/{pid}",
-                                              form_fill_json=f"applications/{pid}/form_fill.json")
+        rec.setdefault("materials", {}).update(application_dir=self.artifact(pid),
+                                              form_fill_json=self.artifact(pid, 'form_fill.json'))
         self.invalidate(rec)
         self.event(rec, "filled, read back, drafted and reviewed by agents")
         self.save(rec)
@@ -1082,8 +1107,7 @@ class Workflow:
 
     def missing_questions(self, rec, rows):
         import questions
-        paths = questions.Paths(questions=self.root / "data/questions", postings=self.root / "data/postings",
-                                profile=self.root / "profile.yml", applications=self.root / "data/applications")
+        paths = self.question_paths()
         existing = [q for q in questions.list_q(paths) if (q.get("posting_id") or (q.get('applies_to') or {}).get('posting_id')) == rec["id"]]
         missing={row['name'] for row in rows}
         for q in existing:
@@ -1116,7 +1140,7 @@ class Workflow:
 
     def close_help_questions(self, rec):
         import questions
-        paths=questions.Paths(questions=self.root/'data/questions',postings=self.root/'data/postings',profile=self.root/'profile.yml',applications=self.root/'data/applications')
+        paths = self.question_paths()
         for q in questions.list_q(paths,'open'):
             target=q.get('applies_to') or {}
             if (q.get('posting_id') or target.get('posting_id'))==rec['id'] and target.get('human_step') and target['human_step'] not in ('NAVIGATION_UNCERTAIN','SUBMISSION_UNCONFIRMED','ALREADY_ATTEMPTED'):
@@ -1124,8 +1148,7 @@ class Workflow:
 
     def stop_question(self, rec, error):
         import questions
-        paths = questions.Paths(questions=self.root / "data/questions", postings=self.root / "data/postings",
-                                profile=self.root / "profile.yml", applications=self.root / "data/applications")
+        paths = self.question_paths()
         existing = [q for q in questions.list_q(paths) if q.get("posting_id") == rec["id"] and
                     (q.get("applies_to") or {}).get("human_step") == error.code and q.get("status") == "open" and
                     (q.get("applies_to") or {}).get("human_scope") == getattr(self.browser,"pending_human",None)]
@@ -1225,8 +1248,7 @@ class Workflow:
         # A preview edit is also the person's answer to the engine's missing-facts thread.
         # Resolve a batch only when every requested fact has a personal decision.
         import questions
-        paths = questions.Paths(questions=self.root / 'data/questions', postings=self.root / 'data/postings',
-                                profile=self.root / 'profile.yml', applications=self.root / 'data/applications')
+        paths = self.question_paths()
         for question in questions.list_q(paths, 'open'):
             target = question.get('applies_to') or {}
             if (question.get('posting_id') or target.get('posting_id')) != rec['id']:
@@ -1427,8 +1449,8 @@ class Workflow:
         write_text(adir / "confirmation.txt", page["url"] + "\n" + str(page["confirmation"]) + "\n")
         rec["status"] = "applied"
         rec["submission"].update(confirmed_at=now(), confirmation=page["confirmation"], url=page["url"])
-        rec.setdefault("materials", {}).update(confirmation_png=f"applications/{rec['id']}/confirmation.png",
-                                              confirmation_txt=f"applications/{rec['id']}/confirmation.txt")
+        rec.setdefault("materials", {}).update(confirmation_png=self.artifact(rec['id'], 'confirmation.png'),
+                                              confirmation_txt=self.artifact(rec['id'], 'confirmation.txt'))
         self.event(rec, "Submitted; confirmation saved" if by == 'agent'
                    else "You confirmed the submission; confirmation saved")
         self.save(rec)
@@ -1453,7 +1475,8 @@ class Workflow:
     def duplicate_application(self, rec):
         keys = self.application_keys(rec)
         for path in (self.root / "data/postings").glob("*.json"):
-            other = read_json(path)
+            from workspace import submission_record
+            other = submission_record(self.root, read_json(path))
             if other.get("id") != rec["id"] and ((other.get("submission") or {}).get("attempted_at") or read_json(self.adir(other["id"]) / "submit-intent.json", {}).get("attempted_at")) and keys & self.application_keys(other):
                 return other["id"]
         return None
@@ -1510,9 +1533,8 @@ class Workflow:
         if field_name is not None:
             if not isinstance(field_name,str) or not field_name or not posting_id or field_name not in {b['name'] for b in self.review(posting_id)['boxes']}:
                 raise Refused("BAD_BOX", "Choose a field from this application's preview.")
-        path = self.root / "data/chat.json"
-        messages = read_json(path, [])
-        message = {"n": len(messages) + 1, "at": now(), "from": "agent" if reply else "user",
+        messages = self.messages()
+        message = {"n": max((m['n'] for m in messages), default=0) + 1, "at": now(), "from": "agent" if reply else "user",
                    "text": text, "by": by, "posting_id": posting_id, "field_name": field_name}
         if resolve is not None:
             previous = next((item for item in messages if item["n"] == resolve), None)
@@ -1520,7 +1542,7 @@ class Workflow:
                 raise Refused("CHAT_RESOLVE", "An agent reply can resolve an existing user comment.")
             previous["resolved_at"] = now()
         messages.append(message)
-        write_json(path, messages)
+        self.save_messages(messages)
         if not reply and posting_id:
             rec = self.record(posting_id)
             self.invalidate(rec)
@@ -1535,16 +1557,34 @@ class Workflow:
         except Refused as error:
             fields = {"delivery_error": {"code": error.code, "error": str(error)}}
         with locked(self.root):
-            path = self.root / "data/chat.json"
-            messages = read_json(path, [])
+            messages = self.messages()
             for stored in messages:
                 if stored["n"] == message["n"]:
                     stored.update(fields)
                     message.update(fields)
-            write_json(path, messages)
+            self.save_messages(messages)
 
     def messages(self):
+        if self.harness:
+            path = self.root / 'data/chat/thread.jsonl'
+            try:
+                raw = path.read_text() if path.exists() else ''
+                messages = [json.loads(line) for line in raw.splitlines() if line.strip()]
+                if raw and not raw.endswith('\n'):
+                    raise ValueError('Incomplete chat append')
+                ids = [m['n'] for m in messages]
+                if any(type(n) is not int or n < 1 for n in ids) or len(set(ids)) != len(ids):
+                    raise ValueError('Invalid chat sequence')
+                return messages
+            except (ValueError, TypeError, KeyError) as error:
+                raise Refused('WORKSPACE_RECORD', 'Unreadable or incomplete chat thread; repair the saved copy before writing.') from error
         return read_json(self.root / "data/chat.json", [])
+
+    def save_messages(self, messages):
+        if self.harness:
+            write_text(self.root/'data/chat/thread.jsonl', ''.join(json.dumps(m, ensure_ascii=False)+'\n' for m in messages))
+        else:
+            write_json(self.root/'data/chat.json', messages)
 
     def setup(self, resume, by="agent"):
         """Propose from resume text for a short chat; retain all saved decisions."""
@@ -1571,10 +1611,7 @@ class Workflow:
     def save_decision(self, target, value):
         """Save what the person said in chat through the same effect as Questions."""
         import questions
-        paths = questions.Paths(questions=self.root / "data/questions",
-                                postings=self.root / "data/postings",
-                                profile=self.root / "profile.yml",
-                                applications=self.root / "data/applications")
+        paths = self.question_paths()
         if not isinstance(target, dict) or not target:
             raise Refused("BAD_TARGET", "Supply a nonempty answer target object.")
         if not any(target.get(key) for key in ("question_id", "setup_object", "setting", "profile_key",

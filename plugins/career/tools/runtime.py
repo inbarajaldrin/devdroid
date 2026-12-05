@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 CODE = Path(__file__).resolve().parent.parent
 WORKSPACE_CONFIG = Path.home() / ".devdroid/career-workspace.json"
+WRITER_CONFIG = Path.home() / ".devdroid/career-writers.json"
 
 
 def workspace_home():
@@ -123,5 +124,30 @@ def harness_root(path):
 
 
 def assert_writable(path):
-    if harness_root(path):
-        raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs. Decide writer ownership before enabling changes.")
+    root = harness_root(path)
+    if root and not writer_enabled(root):
+        raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs until its explicit switch-over action.")
+
+
+def writer_enabled(root):
+    try:
+        data = read_json(WRITER_CONFIG, {'version': 1, 'workspaces': {}})
+        if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('workspaces'), dict):
+            raise ValueError('Invalid writer registry')
+        entry = data['workspaces'].get(str(Path(root).resolve()), {})
+        if not isinstance(entry, dict):
+            raise ValueError('Invalid writer entry')
+        return entry.get('writer') == 'career'
+    except (OSError, ValueError) as error:
+        raise Refused('WRITER_CONFIG', 'Unreadable writer registry; restore it before making workspace changes.') from error
+
+
+def material_root(root):
+    """The folder containing profile.yml, settings.json and data/."""
+    root = Path(root).expanduser().resolve()
+    harness = harness_root(root)
+    if harness:
+        if root not in (harness, harness / 'harness'):
+            raise Refused('WORKSPACE_ROOT', 'Choose the Career folder or its harness folder.')
+        return harness / 'harness'
+    return root

@@ -15,17 +15,17 @@ import sys
 import yaml
 
 from integrations import Agents, Text
-from runtime import HOME, SETTING_OPTIONS, PERSON_BY, Refused, read_json, write_json, write_text, locked as workflow_locked
+from runtime import HOME, SETTING_OPTIONS, PERSON_BY, Refused, assert_writable, material_root, harness_root, read_json, write_json, write_text, locked as workflow_locked
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-WORKSPACE = HOME
+WORKSPACE = material_root(HOME)
 QUESTIONS = WORKSPACE / "data" / "questions"
 POSTINGS = WORKSPACE / "data" / "postings"
 PROFILE = WORKSPACE / "profile.yml"
-APPLICATIONS = WORKSPACE / "data" / "applications"
+APPLICATIONS = (harness_root(WORKSPACE) / "applications") if harness_root(WORKSPACE) else WORKSPACE / "data" / "applications"
 APP_LINK = os.environ.get("CAREER_APP_LINK", "http://127.0.0.1:7490/app/")
 
 
@@ -59,6 +59,13 @@ class Paths:
     profile: Path = PROFILE
     applications: Path = APPLICATIONS
 
+    @classmethod
+    def for_workspace(cls, root):
+        root = material_root(root)
+        harness = harness_root(root)
+        return cls(root / 'data/questions', root / 'data/postings', root / 'profile.yml',
+                   harness / 'applications' if harness else root / 'data/applications')
+
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -70,22 +77,20 @@ def slug(s: str, n: int = 40) -> str:
 
 
 def _write_json(p: Path, obj: dict) -> None:
-    tmp = p.with_name(p.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, p)
+    write_json(p, obj)
 
 
 def _write_text(p: Path, text: str) -> None:
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, p)
+    write_text(p, text)
 
 
 @contextlib.contextmanager
 def locked(paths: Paths):
     """Cross-process lock: the CLI and serve.py never write questions, profile.yml or a record at once."""
+    assert_writable(paths.questions)
+    assert_writable(paths.profile)
+    assert_writable(paths.postings)
+    assert_writable(paths.applications)
     paths.questions.mkdir(parents=True, exist_ok=True)
     with open(paths.questions / ".lock", "a") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
@@ -605,8 +610,9 @@ def validate_form_action(paths, question, text):
     elif str(target.get("profile_key", "")).startswith("standard_answers."):
         names=[target["profile_key"].removeprefix("standard_answers.")]
     pid=question.get("posting_id") or target.get("posting_id")
-    fill=read_json(paths.applications / pid / "form_fill.json", {}) if pid else {}
-    plan=read_json(paths.applications / pid / "plan.json", {}) if pid else {}
+    folder = posting_application_dir(paths, pid) if pid else None
+    fill=read_json(folder / "form_fill.json", {}) if folder else {}
+    plan=read_json(folder / "plan.json", {}) if folder else {}
     fields={row["name"]:row for row in [*fill.get("rows",[]),*plan.get("rows",[])]}
     if any(personal_control(fields.get(name, {"name":name,"required":True})) for name in names):
         raise AskError("Passwords, codes and legal actions are never collected as answers. Handle the action yourself in the browser; confirm completion only.")
@@ -703,7 +709,7 @@ def _effect(paths: Paths, q: dict) -> str:
         from workflow import digest
         root = paths.profile.parent
         with workflow_locked(root / ".application", blocking=False):
-            path = paths.applications / (q.get("posting_id") or to["posting_id"]) / "steps.json"
+            path = posting_application_dir(paths, q.get("posting_id") or to["posting_id"]) / "steps.json"
             journal = read_json(path, {})
             if digest(journal) != to.get("navigation_digest"):
                 raise AskError("The navigation record changed; inspect its current Question.")
@@ -919,7 +925,16 @@ def _from_career_rel(paths: Paths, rel: str) -> Path | None:
     parts = (rel or "").strip().split("/")
     if not parts or parts[0] != "applications" or ".." in parts or "\\" in rel:
         return None
-    return paths.applications / "/".join(parts[1:])
+    target = (paths.applications / "/".join(parts[1:])).resolve()
+    if target == paths.applications.resolve() or not target.is_relative_to(paths.applications.resolve()):
+        raise AskError('Application artifacts must stay in their workspace.')
+    return target
+
+
+def posting_application_dir(paths: Paths, pid: str) -> Path:
+    from workspace import application_dir
+    rec = json.loads(_record_path(paths, pid).read_text(encoding='utf-8'))
+    return application_dir(paths.profile.parent, rec, applications=paths.applications)
 
 
 def answers_path(paths: Paths, rec: dict) -> Path:
@@ -932,7 +947,10 @@ def answers_path(paths: Paths, rec: dict) -> Path:
         d = _from_career_rel(paths, str(m["application_dir"]).rstrip("/"))
         if d:
             return d / "form_answers.md"
-    # Same folder career.py's app_dir() derives: applications/<company>/<YYYY-MM>_<role>/
+    if harness_root(paths.profile.parent):
+        from workspace import application_dir
+        return application_dir(paths.profile.parent, rec) / 'form_answers.md'
+    # Questions created with explicit applications directories retain their folder convention.
     company = rec["id"].split("--")[0]
     month = (rec.get("first_seen") or datetime.now().strftime("%Y-%m-%d"))[:7]
     return paths.applications / company / f"{month}_{slug(rec.get('title', ''), 40)}" / "form_answers.md"
@@ -962,6 +980,7 @@ def upsert_section(text: str, header: str, body: str) -> str:
 def upsert_form_answer(paths: Paths, pid: str, question: str, body: str, qid: str, by: str) -> str:
     rec = json.loads(_record_path(paths, pid).read_text(encoding="utf-8"))
     path = answers_path(paths, rec)
+    assert_writable(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file():
         text = path.read_text(encoding="utf-8")

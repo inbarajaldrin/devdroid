@@ -2,7 +2,66 @@
 import json
 from pathlib import Path
 
-from runtime import Refused, harness_root, read_json
+from runtime import Refused, harness_root, read_json, writer_enabled
+
+
+def submission_record(root, rec):
+    """Retain harness submit evidence in the workflow's no-replay guard."""
+    if harness_root(root):
+        submission = rec.get('submission') or {}
+        attempted = submission.get('attempted_at') or submission.get('clicked_at') or submission.get('submitted_at') or submission.get('confirmed_at')
+        terminal = ('applied', 'under_review', 'interview', 'offer', 'rejected', 'closed')
+        if attempted:
+            rec['submission'] = dict(submission, attempted_at=attempted)
+            if rec.get('status') not in terminal:
+                rec['status'] = 'submission_unconfirmed'
+        elif rec.get('status') in ('applied', 'under_review', 'interview', 'offer', 'rejected'):
+            # A historical outcome also forbids another attempt when a timestamp is absent.
+            rec['submission'] = dict(submission, attempted_at='historical outcome; timestamp unknown')
+    return rec
+
+
+def application_dir(root, rec, *, applications=None):
+    """Resolve the workspace's recorded artifact path, or its native folder convention."""
+    root = Path(root).resolve()
+    harness = harness_root(root)
+    base = Path(applications).resolve() if applications is not None else (harness / 'applications' if harness else root / 'data/applications')
+    if harness and not base.resolve().is_relative_to(harness):
+        raise Refused('WORKSPACE_PATH', 'Application artifacts must stay in their workspace.')
+    materials = rec.get('materials') or {}
+    material = materials.get('application_dir')
+    if not material:
+        recorded = materials.get('form_fill_json') or materials.get('review_json') or materials.get('form_answers_md')
+        if recorded:
+            material = str(Path(recorded).parent)
+    if material:
+        path = Path(material)
+        if path.is_absolute():
+            target = path.resolve()
+        else:
+            parts = path.parts
+            if not parts or parts[0] != 'applications':
+                raise Refused('WORKSPACE_PATH', 'Application artifacts must use an applications/ path.')
+            target = (base / Path(*parts[1:])).resolve()
+        if target == base.resolve() or not target.is_relative_to(base.resolve()):
+            raise Refused('WORKSPACE_PATH', 'Application artifacts must stay in their workspace.')
+        return target
+    if harness:
+        import re
+        from datetime import date
+        title = re.sub(r'[^a-z0-9]+', '-', (rec.get('title') or '').lower()).strip('-')[:40].rstrip('-')
+        month = (rec.get('first_seen') or date.today().isoformat())[:7]
+        company = rec['id'].split('--')[0]
+        from runtime import slug
+        slug(company)
+        if not re.fullmatch(r'\d{4}-\d{2}', month) or not title:
+            raise Refused('WORKSPACE_PATH', 'Application folder needs a month and title.')
+        target = (base / company / f'{month}_{title}').resolve()
+        if not target.is_relative_to(base.resolve()):
+            raise Refused('WORKSPACE_PATH', 'Application artifacts must stay in their workspace.')
+        return target
+    from runtime import slug
+    return base / slug(rec['id'])
 
 
 class Workspace:
@@ -94,5 +153,5 @@ class Workspace:
         for kind in ("profile", "rulings", "writing"):
             self.listing(kind)
         return {"ok": True, "workspace": str(self.root), "layout": self.layout,
-                "read_only": self.layout == "harness", "counts": counts, "live_verified": False,
-                "unverified": ["sign-in", "feeds"], "writer_decision_required": self.layout == "harness"}
+                "read_only": self.layout == "harness" and not writer_enabled(self.root), "counts": counts, "live_verified": False,
+                "unverified": ["sign-in", "feeds"], "writer_decision_required": self.layout == "harness" and not writer_enabled(self.root)}
