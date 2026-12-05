@@ -58,8 +58,19 @@ def test_icon_accessibility_names_and_visible_mismatches(reader):
     page = reader('<form><button type="button" aria-label="Toggle flyout"><svg height="20" width="20"></svg></button></form>')
     assert not page['unreadable']
     assert page['controls'][0]['accessible_name'] == 'Toggle flyout'
+    assert page['controls'][0]['name'] == 'Toggle flyout'
     page = reader('<form><button aria-label="Submit application">Create account</button></form>')
     assert page['unreadable']
+
+
+@pytest.mark.parametrize('label', ['aria-label="Create account"', 'aria-labelledby="account-label"'])
+def test_icon_only_account_names_remain_human_actions(reader, label):
+    page = reader(f'<span id="account-label">Create account</span><form><button {label}><svg height="20" width="20"></svg></button></form>')
+    assert not page['unreadable']
+    assert page['controls'][0]['name'] == 'Create account'
+    with pytest.raises(Refused) as error:
+        OpenCLIBrowser._safe(page)
+    assert error.value.code == 'HUMAN_ACCOUNT'
 
 
 def test_custom_interactions_and_embedded_forms_remain_unreadable(reader):
@@ -81,7 +92,11 @@ def test_native_ready_and_visible_busy_signals(reader):
 def test_recorded_closed_choices_separate_owned_helpers_from_answers(reader):
     page = reader((RECORDED / 'figure-closed-choices.html').read_text())
     assert [f['name'] for f in page['fields']] == ['Country*', 'Location (City)*', 'Phone']
-    assert page['unreadable'] == ['Unread combobox: Country*', 'Unread combobox: Location (City)*']
+    assert not page['unreadable'], page['unreadable']
+    country, location = page['fields'][:2]
+    assert country['type'] == location['type'] == 'combobox'
+    assert country['choice']['requires_search'] is False and location['choice']['requires_search'] is True
+    assert not country['choice']['ready'] and not location['choice']['ready']
     # A named hidden fact beside the widget remains an unreadable field.
     reader.command('eval', 'document.querySelector(".select-shell").insertAdjacentHTML("beforeend", "<input aria-label=Unaccounted style=opacity:0>")')
     assert any('Unaccounted' in reason for reason in reader.command('eval', reader.source)['unreadable'])
@@ -96,3 +111,84 @@ def test_owned_helper_cannot_disguise_human_action_context(reader):
     html = (RECORDED / 'figure-closed-choices.html').read_text()
     page = reader(html.replace('aria-label="Search"', 'aria-label="Verification code"'))
     assert any('Verification code' in reason for reason in page['unreadable'])
+
+
+def read_native(reader, catalog):
+    return reader.command('eval', reader.source.strip()[:-2] + '(true,' + json.dumps(catalog) + ')')
+
+
+def test_recorded_country_menu_has_exact_options_and_query_bound_inspection(reader):
+    page = reader((RECORDED / 'figure-country-open.html').read_text())
+    assert not page['unreadable'], page['unreadable']
+    field = page['fields'][0]
+    assert field['write'] == {'command': 'inspect-choice'} and field['compare'] == {'mode': 'exact'}
+    assert field['value'] == '' and field['choice']['selection_known']
+    assert field['choice']['expanded'] and field['choice']['ready'] and not field['choice']['loading']
+    assert field['options'] == ['United States +1', 'Afghanistan +93', 'Åland Islands +358']
+    assert not field['choice']['inspected']
+    options = field['choice']['live']
+    assert options[0] == {'label': 'United States +1', 'selector': '#react-select-country-option-0', 'key': 'iti__us'}
+    catalog = {field['selector']: {'label': field['name'], 'query': '', 'options': options}}
+    assert read_native(reader, catalog)['fields'][0]['choice']['inspected']
+    # A buffer is not a selection and cannot borrow another query's inspection.
+    reader.command('eval', 'document.querySelector("#country").value="Åland"')
+    after = read_native(reader, catalog)['fields'][0]
+    assert after['value'] == '' and after['choice']['search'] == 'Åland' and not after['choice']['inspected']
+    catalog[field['selector']]['query'] = 'Åland'
+    assert read_native(reader, catalog)['fields'][0]['choice']['inspected']
+    reader.command('eval', 'document.querySelector("[role=listbox]").setAttribute("aria-busy","true")')
+    after = read_native(reader, catalog)['fields'][0]
+    assert after['choice']['loading'] and not after['choice']['ready']
+
+
+def test_recorded_async_location_search_is_never_a_selected_answer(reader):
+    page = reader((RECORDED / 'figure-location-search.html').read_text())
+    assert not page['unreadable'], page['unreadable']
+    field = page['fields'][0]
+    assert field['value'] == '' and field['choice']['search'] == 'Tempe'
+    assert field['choice']['query'] == 'Tempe' and field['choice']['requires_search']
+    assert field['choice']['search_selector'] == '#candidate-location'
+    assert not field['choice']['ready'] and not field['choice']['inspected']
+    assert field['options'] == [] and field['choice']['live'] == []
+    catalog = {field['selector']: {'label': field['name'], 'query': 'Tempe', 'options': []}}
+    assert not read_native(reader, catalog)['fields'][0]['choice']['inspected']
+
+
+def test_unknown_selected_identity_and_ambiguous_options_still_refuse(reader):
+    reader((RECORDED / 'figure-country-open.html').read_text())
+    reader.command('eval', 'document.querySelector(".select__value-container").insertAdjacentHTML("afterbegin", "<div class=select__single-value><span class=iti__flag></span></div>")')
+    assert any('Unread selected dropdown identity' in reason for reason in reader.command('eval', reader.source)['unreadable'])
+    reader.command('eval', 'document.querySelectorAll("[role=option]")[1].textContent=document.querySelector("[role=option]").textContent')
+    assert any('Ambiguous dropdown options' in reason for reason in reader.command('eval', reader.source)['unreadable'])
+
+
+def test_key_only_selection_requires_one_exact_inspected_identity(reader):
+    page = reader((RECORDED / 'figure-country-open.html').read_text())
+    field = page['fields'][0]
+    # Derive an adversarial selected-state variant from the recorded option's flag.
+    # No selected state was captured on the employer page.
+    reader.command('eval', '''(() => {
+      const selected=document.createElement('div');selected.className='select__single-value';
+      selected.append(document.querySelector('[role=option] .iti__flag').cloneNode(true));
+      document.querySelector('.select__value-container').prepend(selected);
+      document.querySelector('[role=listbox]').remove();
+      document.querySelector('#country').setAttribute('aria-expanded','false');
+    })()''')
+    assert any('Unread selected dropdown identity' in reason for reason in reader.command('eval', reader.source)['unreadable'])
+    catalog = {field['selector']: {'label': field['name'], 'query': '', 'options': field['choice']['live']}}
+    after = read_native(reader, catalog)
+    assert not after['unreadable']
+    assert after['fields'][0]['value'] == 'United States +1'
+    assert after['fields'][0]['choice']['selected_key'] == 'iti__us'
+    catalog[field['selector']]['options'].append({'label': 'Different identity', 'selector': '#other', 'key': 'iti__us'})
+    assert any('Unread selected dropdown identity' in reason for reason in read_native(reader, catalog)['unreadable'])
+
+
+def test_recorded_ashby_questions_keep_labels_and_refuse_unsupported_buttons(reader):
+    page = reader((RECORDED / 'ashby-questions.html').read_text())
+    assert [f['name'] for f in page['fields']] == ['Full Name', 'Location']
+    assert 'Unread combobox: Location' in page['unreadable']
+    assert 'Unread native field: Onsite Work Requirement' in page['unreadable']
+    assert 'Unread button answer: Yes' in page['unreadable'] and 'Unread button answer: No' in page['unreadable']
+    with pytest.raises(Refused):
+        OpenCLIBrowser._safe(page)
