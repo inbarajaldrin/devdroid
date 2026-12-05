@@ -142,7 +142,7 @@
   const unread=(el,reason)=>{unreadable.push(reason);unknown.push({selector:selector(el),reason});};
   const checkboxGroup=el=>{
     if(el.type!=='checkbox' || !el.name)return null;
-    const group=Array.from(dom.all('input[type=checkbox]')).filter(r=>r.name===el.name && r.form===el.form && !r.disabled && choiceVisible(r));
+    const group=Array.from(dom.all('input[type=checkbox]')).filter(r=>dom.root(r)===dom.root(el) && r.name===el.name && r.form===el.form && !r.disabled && choiceVisible(r));
     if(group.length<2)return null;
     let container=el.parentElement;while(container && !group.every(r=>container.contains(r)))container=container.parentElement;
     const label=Array.from(dom.all('label')).find(l=>[el.name,el.name.replace(/\[\]$/,'')].includes(l.htmlFor) && !group.some(r=>Array.from(r.labels || []).includes(l))) || container?.querySelector('legend,[role=heading]');
@@ -211,12 +211,12 @@
       if(selected.length>1)unread(el,'Ambiguous button selection: '+answer.question.name);
       field={...field,name:answer.question.name,visible_name:answer.question.name,context:answer.question.context,selector:selector(answer.container),proxy_selector:selector(el),type:'radio',value:selected.length===1?text(selected[0]):'',options:answer.options,option_selectors:Object.fromEntries(answer.buttons.map(button=>[text(button),selector(button)])),required:el.required || answer.container.getAttribute('aria-required')==='true' || answer.question.container.getAttribute('aria-required')==='true',write:{command:'choose-option',option:true}};
     }else if(multi){
-      const key=formKey(el)+':'+el.name;if(groups.has(key))continue;groups.add(key);
+      const key=JSON.stringify(dom.locator(el).roots)+':'+JSON.stringify(formKey(el))+':'+el.name;if(groups.has(key))continue;groups.add(key);
       field={...field,name:text(multi.label),visible_name:text(multi.label),context:text(multi.label),type:'multiselect',human_only:false,options:multi.options,value:multi.group.filter(r=>r.checked).map(name).join('; '),required:multi.group.some(r=>r.required) || multi.container?.getAttribute('aria-required')==='true' || /\*/.test(text(multi.label)),option_selectors:Object.fromEntries(multi.group.map(r=>[name(r),selector(r)]))};
       field.write={command:'toggle-options'};
     }else if(type==='radio'){
-      const key=formKey(el)+':'+el.name;if(radios.has(key))continue;radios.add(key);
-      const group=Array.from(dom.all('input[type=radio]')).filter(r=>r.name===el.name && r.form===el.form && choiceVisible(r));
+      const key=JSON.stringify(dom.locator(el).roots)+':'+JSON.stringify(formKey(el))+':'+el.name;if(radios.has(key))continue;radios.add(key);
+      const group=Array.from(dom.all('input[type=radio]')).filter(r=>dom.root(r)===dom.root(el) && r.name===el.name && r.form===el.form && choiceVisible(r));
       const groupName=el.closest('[role=radiogroup]');
       const question=text(legend) || (groupName && name(groupName)) || questionLabel(el,group);
       if(!question || group.some(r=>!name(r)) || new Set(group.map(name)).size!==group.length)unread(el,'Ambiguous radio question: '+el.name);

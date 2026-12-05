@@ -191,3 +191,15 @@ def test_composite_grouping_retains_a_previously_stopped_native_part(reader, tmp
     with pytest.raises(Refused) as error:
         attached(reader, tmp_path, monkeypatch)
     assert error.value.code == 'SENSITIVE_FIELD'
+
+
+def test_identically_named_radio_groups_in_separate_roots_stay_independent(reader, tmp_path, monkeypatch):
+    reader('''<h1>Application</h1><form><answer-box id=first></answer-box><answer-box id=second></answer-box><button>Submit application</button></form>
+      <script>for(const [i,host] of [...document.querySelectorAll('answer-box')].entries())host.attachShadow({mode:'open'}).innerHTML=
+        '<fieldset><legend>Question '+(i+1)+'</legend><label><input name=answer type=radio value=yes>Yes</label><label><input name=answer type=radio value=no>No</label></fieldset>';</script>''')
+    browser = attached(reader, tmp_path, monkeypatch)
+    fields = browser.read()['fields']
+    assert [f['name'] for f in fields] == ['Question 1', 'Question 2']
+    browser.fill('Question 1', 'Yes', 'radio')
+    browser.fill('Question 2', 'No', 'radio')
+    assert [f['value'] for f in browser.read()['fields']] == ['Yes', 'No']

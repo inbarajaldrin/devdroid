@@ -461,7 +461,7 @@ class OpenCLIBrowser:
             for field in page.get('fields', []):
                 raw = next((f for f in page.get('safety_fields',[]) if f.get('selector')==field.get('selector')), {})
                 selector = field.get('selector')
-                identity = 'selector:'+urlsplit(page['url']).scheme+'://'+urlsplit(page['url']).netloc+'|'+(selector if isinstance(selector, str) else json.dumps(selector,sort_keys=True,separators=(',',':')))
+                identity = 'selector:'+urlsplit(page['url']).scheme+'://'+urlsplit(page['url']).netloc+'|'+(selector if isinstance(selector, str) else json.dumps(selector,sort_keys=True,separators=(',',':'),ensure_ascii=False))
                 keys = [field['name'], raw.get('name'), identity]
                 stopped = personal_control(field) or any(key in stops for key in keys if key)
                 if stopped:
