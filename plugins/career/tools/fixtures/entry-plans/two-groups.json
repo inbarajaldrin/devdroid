@@ -1,0 +1,478 @@
+{
+  "page": {
+    "url": "https://fixture.invalid/application",
+    "step": {
+      "id": "experience",
+      "label": "Experience"
+    },
+    "ready": true,
+    "busy": false,
+    "fields": [
+      {
+        "name": "Previous role / title",
+        "selector": "#work-item-1-title",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Previous role / employer",
+        "selector": "#work-item-1-employer",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Previous role / current",
+        "selector": "#work-item-1-current",
+        "type": "checkbox",
+        "required": true,
+        "value": "No",
+        "write": {
+          "command": "check"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Previous role / start",
+        "selector": "#work-item-1-start",
+        "type": "date-parts",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "date-parts",
+          "parts": [
+            {
+              "unit": "month",
+              "selector": "#work-item-1-start-month",
+              "command": "fill"
+            },
+            {
+              "unit": "year",
+              "selector": "#work-item-1-start-year",
+              "command": "fill"
+            }
+          ]
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Previous role / end",
+        "selector": "#compressed-end-0",
+        "type": "date-parts",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "date-parts",
+          "parts": [
+            {
+              "unit": "month",
+              "selector": "#compressed-end-0-month",
+              "command": "fill"
+            },
+            {
+              "unit": "year",
+              "selector": "#compressed-end-0-year",
+              "command": "fill"
+            }
+          ]
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Current role / title",
+        "selector": "#work-item-0-title",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Current role / employer",
+        "selector": "#work-item-0-employer",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Current role / current",
+        "selector": "#work-item-0-current",
+        "type": "checkbox",
+        "required": true,
+        "value": "Yes",
+        "write": {
+          "command": "check"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Current role / start",
+        "selector": "#work-item-0-start",
+        "type": "date-parts",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "date-parts",
+          "parts": [
+            {
+              "unit": "month",
+              "selector": "#work-item-0-start-month",
+              "command": "fill"
+            },
+            {
+              "unit": "year",
+              "selector": "#work-item-0-start-year",
+              "command": "fill"
+            }
+          ]
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "School / school",
+        "selector": "#education-item-0-school",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "School / start",
+        "selector": "#education-item-0-start",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "School / end",
+        "selector": "#education-item-0-end",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      }
+    ],
+    "repeaters": [
+      {
+        "selector": "#work",
+        "name": "work_history",
+        "entries": [
+          {
+            "selector": "#work-item-1",
+            "name": "Previous role",
+            "field_selectors": [
+              "#work-item-1-title",
+              "#work-item-1-employer",
+              "#work-item-1-current",
+              "#work-item-1-start-month",
+              "#work-item-1-start-year",
+              "#compressed-end-0-month",
+              "#compressed-end-0-year"
+            ],
+            "save_control": {
+              "selector": "#work-item-1-save",
+              "name": "Save",
+              "visible_name": "Save",
+              "accessible_name": "Save",
+              "tag": "button",
+              "type": "button",
+              "enabled": true,
+              "non_submitting": true,
+              "evidence": "Reviewed fixture entry handler; no navigation or submission."
+            }
+          },
+          {
+            "selector": "#work-item-0",
+            "name": "Current role",
+            "field_selectors": [
+              "#work-item-0-title",
+              "#work-item-0-employer",
+              "#work-item-0-current",
+              "#work-item-0-start-month",
+              "#work-item-0-start-year"
+            ],
+            "save_control": {
+              "selector": "#work-item-0-save",
+              "name": "Save",
+              "visible_name": "Save",
+              "accessible_name": "Save",
+              "tag": "button",
+              "type": "button",
+              "enabled": true,
+              "non_submitting": true,
+              "evidence": "Reviewed fixture entry handler; no navigation or submission."
+            }
+          }
+        ],
+        "add_control": {
+          "selector": "#work-add",
+          "name": "Add Another",
+          "visible_name": "Add Another",
+          "accessible_name": "Add Another",
+          "tag": "button",
+          "type": "button",
+          "enabled": true,
+          "non_submitting": true,
+          "evidence": "Reviewed fixture entry handler; no navigation or submission."
+        }
+      },
+      {
+        "selector": "#education",
+        "name": "education",
+        "entries": [
+          {
+            "selector": "#education-item-0",
+            "name": "School",
+            "field_selectors": [
+              "#education-item-0-school",
+              "#education-item-0-start",
+              "#education-item-0-end"
+            ],
+            "save_control": {
+              "selector": "#education-item-0-save",
+              "name": "Save",
+              "visible_name": "Save",
+              "accessible_name": "Save",
+              "tag": "button",
+              "type": "button",
+              "enabled": true,
+              "non_submitting": true,
+              "evidence": "Reviewed fixture entry handler; no navigation or submission."
+            }
+          }
+        ],
+        "add_control": {
+          "selector": "#education-add",
+          "name": "Add Another",
+          "visible_name": "Add Another",
+          "accessible_name": "Add Another",
+          "tag": "button",
+          "type": "button",
+          "enabled": true,
+          "non_submitting": true,
+          "evidence": "Reviewed fixture entry handler; no navigation or submission."
+        }
+      }
+    ],
+    "unknown": [],
+    "unreadable": []
+  },
+  "profile": {
+    "work_history": [
+      {
+        "title": "New Role",
+        "employer": "New Company",
+        "current": true,
+        "start": "2024-02"
+      },
+      {
+        "title": "Earlier Role",
+        "employer": "Earlier Company",
+        "current": false,
+        "start": "2020-01",
+        "end": "2023-12"
+      }
+    ],
+    "education": [
+      {
+        "school": "Example University",
+        "start": "2015-09",
+        "end": "2019-05"
+      }
+    ]
+  },
+  "bindings": {
+    "version": 1,
+    "groups": [
+      {
+        "selector": "#work",
+        "profile_path": "work_history",
+        "observed_complete": true,
+        "entries": [
+          {
+            "selector": "#work-item-1",
+            "item_index": 1,
+            "fields": [
+              {
+                "selector": "#work-item-1-title",
+                "item_path": "title"
+              },
+              {
+                "selector": "#work-item-1-employer",
+                "item_path": "employer"
+              },
+              {
+                "selector": "#work-item-1-current",
+                "item_path": "current"
+              },
+              {
+                "selector": "#work-item-1-start",
+                "item_path": "start"
+              },
+              {
+                "selector": "#compressed-end-0",
+                "item_path": "end",
+                "when": {
+                  "path": "current",
+                  "equals": false
+                }
+              }
+            ],
+            "save": {
+              "selector": "#work-item-1-save",
+              "name": "Save",
+              "visible_name": "Save",
+              "accessible_name": "Save",
+              "tag": "button",
+              "type": "button",
+              "enabled": true,
+              "non_submitting": true,
+              "evidence": "Reviewed fixture entry handler; no navigation or submission."
+            }
+          },
+          {
+            "selector": "#work-item-0",
+            "item_index": 0,
+            "fields": [
+              {
+                "selector": "#work-item-0-title",
+                "item_path": "title"
+              },
+              {
+                "selector": "#work-item-0-employer",
+                "item_path": "employer"
+              },
+              {
+                "selector": "#work-item-0-current",
+                "item_path": "current"
+              },
+              {
+                "selector": "#work-item-0-start",
+                "item_path": "start"
+              }
+            ],
+            "save": {
+              "selector": "#work-item-0-save",
+              "name": "Save",
+              "visible_name": "Save",
+              "accessible_name": "Save",
+              "tag": "button",
+              "type": "button",
+              "enabled": true,
+              "non_submitting": true,
+              "evidence": "Reviewed fixture entry handler; no navigation or submission."
+            }
+          }
+        ]
+      },
+      {
+        "selector": "#education",
+        "profile_path": "education",
+        "observed_complete": true,
+        "entries": [
+          {
+            "selector": "#education-item-0",
+            "item_index": 0,
+            "fields": [
+              {
+                "selector": "#education-item-0-school",
+                "item_path": "school"
+              },
+              {
+                "selector": "#education-item-0-start",
+                "item_path": "start",
+                "transform": {
+                  "op": "prefix",
+                  "length": 4
+                },
+                "evidence": "Source declares str(date)[:4] for this year input."
+              },
+              {
+                "selector": "#education-item-0-end",
+                "item_path": "end",
+                "transform": {
+                  "op": "prefix",
+                  "length": 4
+                },
+                "evidence": "Source declares str(date)[:4] for this year input."
+              }
+            ],
+            "save": {
+              "selector": "#education-item-0-save",
+              "name": "Save",
+              "visible_name": "Save",
+              "accessible_name": "Save",
+              "tag": "button",
+              "type": "button",
+              "enabled": true,
+              "non_submitting": true,
+              "evidence": "Reviewed fixture entry handler; no navigation or submission."
+            }
+          }
+        ]
+      }
+    ],
+    "holds": []
+  }
+}
