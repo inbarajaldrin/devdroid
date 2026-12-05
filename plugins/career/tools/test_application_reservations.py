@@ -86,6 +86,7 @@ def test_reservation_allocates_blank_then_loads_same_tab_once(reserved,monkeypat
     lambda b:b._command('open',URL),lambda b:b._command('eval','document.body.click()'),
     lambda b:b._command('tab','new',URL,target=False),
     lambda b:b.open(URL,'jobs','fixture','reserved-application'),
+    lambda b:b.open(URL,'jobs','fixture','other-application'),
 ])
 def test_pending_owner_cannot_read_or_mutate_an_application(reserved,action):
     browser,process=reserved;browser.reserve_application(URL,'jobs','fixture','reserved-application')
@@ -149,6 +150,24 @@ def test_readonly_binding_captures_lease_and_target_before_proof_io(reserved,key
     with pytest.raises(Refused) as error:browser.bind_reserved_application('reserved-application')
     assert error.value.code=='BROWSER_CONTEXT' and error.value.__cause__.code=='SURFACE_PARENT_CHANGED'
     assert len(process.native('eval'))==before and not process.native('open')
+
+
+def test_close_drift_retains_both_metadata_files_and_targets_only_captured_tab(reserved):
+    browser,process=reserved;browser.reserve_application(URL,'jobs','fixture','reserved-application')
+    original=browser._path('reserved-application');other=browser._path('other-application')
+    write_json(other,dict(handle='other-application',tab='other-tab',purpose='application'))
+    before=other.read_bytes();closes=[]
+    def runner(argv):
+        if argv[0]!='node' and argv[6:9]==['tab','close','reserved-tab']:
+            closes.append(argv)
+            assert argv[5]=='reserved-application' and argv[argv.index('--tab')+1]=='reserved-tab'
+            process.tabs.pop('reserved-tab');browser.state['handle']='other-application'
+            return json.dumps(dict(ok=True,data=dict(closed='reserved-tab')))
+        return process(argv)
+    browser.runner=runner
+    with pytest.raises(Refused) as error:browser.close()
+    assert error.value.code=='SURFACE_PARENT_CHANGED'
+    assert len(closes)==1 and other.read_bytes()==before and original.exists()
 
 
 def test_actual_stock_blank_reservation_and_account_surface_precede_first_application_load(reader,rendered,tmp_path,monkeypatch,browser_dependencies):

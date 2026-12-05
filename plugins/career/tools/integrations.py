@@ -413,7 +413,8 @@ class OpenCLIBrowser:
         write_json(self._path(handle), self.state)
 
     def open(self, url, account, site, handle):
-        if read_json(self._path(handle),{}).get('purpose')=='application-pending':
+        if (self.state and self.state.get('purpose')=='application-pending' or
+                read_json(self._path(handle),{}).get('purpose')=='application-pending'):
             raise Refused('APPLICATION_LEASE_EXISTS','The reserved application must retain its explicit loader and no-replay journal.')
         self._open_owned(url,account,site,handle)
         return self.wait_settled()
@@ -537,16 +538,15 @@ class OpenCLIBrowser:
                 raise
         return self.wait_settled()
 
-    def _surface_view(self,observe_io=None):
+    def _lease_view(self,observe_io=None):
         keys=('handle','tab','account','site','context')
         parent=deepcopy(self.state)
-        if (not isinstance(parent,dict) or parent.get('guest_probe') or parent.get('purpose','application') not in ('application','application-pending') or
-                parent.get('purpose')=='application-pending' and parent.get('phase')!='reserved' or
-                any(not isinstance(parent.get(key),str) or not parent[key] for key in keys)):
-            raise Refused('SURFACE_PARENT','Borrow an already-owned application tab for account assets.')
-        lease={key:parent[key] for key in keys}
+        if not isinstance(parent,dict) or any(not isinstance(parent.get(key),str) or not parent[key] for key in ('handle','tab','context')):
+            raise Refused('NO_ACTIVE_FORM','Use an exact owned browser lease.')
+        lease={key:parent.get(key) for key in keys}
         captured={key:parent.get(key) for key in (*keys,'origin','purpose','phase')}
         view=copy(self)
+        view.state=deepcopy(parent)
         runner=self.runner
         def owned_runner(argv):
             def check():
@@ -560,6 +560,14 @@ class OpenCLIBrowser:
             return result
         view.runner=owned_runner
         return view,lease
+
+    def _surface_view(self,observe_io=None):
+        parent=self.state
+        if (not isinstance(parent,dict) or parent.get('guest_probe') or parent.get('purpose','application') not in ('application','application-pending') or
+                parent.get('purpose')=='application-pending' and parent.get('phase')!='reserved' or
+                any(not isinstance(parent.get(key),str) or not parent[key] for key in ('handle','tab','account','site','context'))):
+            raise Refused('SURFACE_PARENT','Borrow an already-owned application tab for account assets.')
+        return self._lease_view(observe_io)
 
     def open_surface(self,url,handle):
         """Open one separate account-assets tab in this application context.
@@ -1301,5 +1309,7 @@ class OpenCLIBrowser:
     def close(self):
         if self.state and self.state.get('purpose')=='application-pending' and not self.state.get('tab'):
             raise Refused('APPLICATION_RESERVATION_UNCERTAIN','No exact reserved tab is known; inspect without guessing a close target.')
-        self._command("tab", "close", self.state["tab"])
-        self._path(self.state["handle"]).unlink(missing_ok=True)
+        view,lease=self._lease_view()
+        path=self._path(lease['handle'])
+        view._command("tab", "close", lease['tab'])
+        path.unlink(missing_ok=True)
