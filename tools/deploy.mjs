@@ -15,12 +15,13 @@ import { releaseSnapshot, remotePlugins, localPlugins, verifyRemoteAsk } from '.
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
+for (let i = 0; i < args.length; i += 2) if (!['--host', '--only'].includes(args[i]) || args[i + 1] === undefined) { console.error('Usage: node tools/deploy.mjs [--host SSH_ALIAS] [--only sign-in,text,plugins]'); process.exit(2); }
 const host = opt('--host'), only = new Set((opt('--only') || 'sign-in,text,plugins').split(','));
 const report = [];
 const run = (bin, a, o = {}) => { const r = spawnSync(bin, a, { encoding: 'utf8', timeout: 900000, ...o }); return { ok: r.status === 0, out: (r.stdout || '') + (r.stderr || '') }; };
 const ssh = cmd => run('ssh', ['-o', 'BatchMode=yes', host, cmd]);
 const okJSON = out => { try { const lines = out.trim().split('\n'); for (let i = lines.length; i > 0; i--) { try { return JSON.parse(lines.slice(i - 1).join('\n')); } catch {} } } catch {} return null; };
-const step = (name, r, detail = '') => { report.push({ step: name, ok: r.ok, detail: detail || (r.ok ? '' : r.out.trim().slice(-300)) }); };
+const step = (name, r, detail = '') => { report.push({ step: name, ok: r.ok, detail: r.ok ? detail : [detail, r.out.trim().slice(-600)].filter(Boolean).join(' — ') }); };
 let release, source = ROOT;
 process.once('exit',()=>{if(release)fs.rmSync(release.directory,{recursive:true,force:true});});
 
