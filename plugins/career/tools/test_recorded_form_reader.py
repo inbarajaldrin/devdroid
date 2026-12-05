@@ -5,11 +5,26 @@ from pathlib import Path
 import pytest
 
 from integrations import OpenCLIBrowser
+from reader_source import native_reader_source
 from runtime import Refused
 from test_form_reader import reader
 
 
 RECORDED = Path(__file__).with_name('fixtures') / 'recorded'
+
+
+def test_source_resolvers_receive_observed_ids_without_changing_native_contracts(reader):
+    page = reader('<h1>Application</h1><form><label for="FabricTextField-7">First name</label>'
+                  '<input id="FabricTextField-7" data-automation-id="legalNameSection_firstName" required>'
+                  '<button type="submit">Submit application</button></form>')
+    field = page['fields'][0]
+    assert field['id'] == 'FabricTextField-7' and field['aid'] == 'legalNameSection_firstName'
+    assert field['selector'] == '#FabricTextField-7' and field['write']['command'] == 'fill'
+    assert field['required'] and not field['human_only'] and not page['unreadable']
+    reader.command('eval', 'document.querySelector("input").id="FabricTextField-19";true')
+    after = reader.command('eval', '(' + native_reader_source() + ')(true,{})')
+    assert after['fields'][0]['id'] == 'FabricTextField-19'
+    assert after['fields'][0]['aid'] == field['aid']
 
 
 def test_recorded_lever_labels_exclude_hidden_status_and_option_text(reader):

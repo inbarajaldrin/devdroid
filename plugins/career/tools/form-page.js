@@ -196,7 +196,7 @@
     const associated=[...new Set([...Array.from(el.labels || []),...outer.labels].map(labelText).filter(Boolean))].join(' ').trim();
     if(outer.ambiguous)unread(el,'Ambiguous outer component label: '+associated);
     const inferred=associated?'':questionLabel(el);
-    let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
+    let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,id:el.id || '',aid:el.getAttribute('data-automation-id') || '',selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
     field.required ||= /[✱*]\s*$/.test(field.visible_name || field.name);
     if(field.human_only && type!=='checkbox')field.value='';
     if(shell){
