@@ -1231,7 +1231,9 @@ class Workflow:
         material = self.material(rec)
         knowledge = material.get('site_knowledge') or {}
         resolver = knowledge.get('entry_resolver')
-        if not resolver or resolver.get('enabled') is False or not page.get('repeaters'):
+        if not resolver or resolver.get('enabled') is False:
+            return page
+        if not page.get('repeaters') and not resolver.get('expected_steps'):
             return page
         from entry_plans import plan_entries
         from site_adapters import SiteAdapters
@@ -1266,6 +1268,10 @@ class Workflow:
             if isinstance(raw, dict) and isinstance(raw.get('holds'), list) and raw['holds']:
                 self.ask_entry_holds(rec, page, raw['holds'])
                 raise Refused('ENTRY_PLAN_HOLD', 'Review the missing entry facts or current form observations before filling.')
+            if not page.get('repeaters'):
+                if not isinstance(raw, dict) or raw.get('groups') != [] or raw.get('holds') != []:
+                    raise Refused('ENTRY_PLAN_HOLD', 'The adapter must account for the absence of entry groups on this step.')
+                return page  # The source classifier identified an ordinary, non-entry step.
             profile, selected = self.entry_profile(rec, page, raw, material, prefix)
             planned = plan_entries(page, profile, raw, progress=progress)
             progress = planned['progress']

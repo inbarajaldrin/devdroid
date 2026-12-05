@@ -481,3 +481,24 @@ def test_entry_bindings_through_public_opencli(program,observed,tmp_path,browser
         missing,=[h for h in actual['holds'] if h['code']=='ADAPTER_ENTRY_FACT_REQUIRED']
         assert missing['profile_key']=='work_history.1.current' and missing['type']=='checkbox'
         assert missing['binding']['item_path']=='end' and missing['selector']=='#old-end'
+
+@pytest.mark.parametrize('generated_journey',[False],indirect=True)
+@pytest.mark.parametrize('label,expected',[('My Experience',True),('My Information',False)])
+def test_actual_journey_delegates_absent_group_expectation_to_generated_source(generated_journey,label,expected):
+    from runtime import Refused
+    workflow,reader,_=generated_journey
+    assert workflow.material(workflow.record('job-one'))['site_knowledge']['entry_resolver']['expected_steps']
+    reader('<h1>'+label+'</h1><form><label for="email">Email</label><input id="email" type="email" required>'
+           '<button type="submit" onclick="window.finalClicks++;event.preventDefault()">Submit application</button></form>'
+           '<script>window.finalClicks=0;</script>')
+    rec=workflow.record('job-one');rec['url']=reader.url;workflow.save(rec)
+    if expected:
+        with pytest.raises(Refused) as error:workflow.dispatch('fill','job-one')
+        assert error.value.code=='ENTRY_PLAN_HOLD'
+        assert reader.command('eval','document.getElementById("email").value')==''
+    else:
+        workflow.dispatch('fill','job-one')
+        assert workflow.fill('job-one')['complete']
+        assert reader.command('eval','document.getElementById("email").value')
+    assert reader.command('eval','window.finalClicks')==0 and not reader.posts
+    assert not (workflow.root/'.private/current-requests').exists()
