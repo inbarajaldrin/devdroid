@@ -5,6 +5,7 @@ import { HOME, insist, local, locked, atomicJSON, quote, run } from './core.mjs'
 import { load, accountAt, canonical, validate, releaseAlias } from './accounts.mjs';
 import { approveOnScreen } from './approval.mjs';
 import { lifecycleFile } from './bridge-lifecycle.mjs';
+import { extensionMigrationFile } from './legacy-control.mjs';
 
 export async function removeLogin(file, name, dependencies = {}) {
   const a = accountAt(load(file), name), expected = JSON.stringify(a);
@@ -28,7 +29,9 @@ export async function removeLogin(file, name, dependencies = {}) {
     for (let i = 0; i < 100 && await d.pid(); i++) await d.sleep(200);
     insist(!await d.pid(), 'BRIDGE_RUNNING', 'The login browser has not closed; nothing was removed');
     await releaseAlias(data,name,{execute:d.execute});
+    const migration=extensionMigrationFile(d.root,a.bridge.profileDir);
     fs.rmSync(a.bridge.profileDir, { recursive: true, force: true });
+    fs.rmSync(migration, { force: true });
     fs.rmSync(path.join(d.root, 'tools', name), { recursive: true, force: true });
     // Only generated skills for this exact account source and login belong to this removal.
     const source = `--accounts ${quote(path.resolve(file))}`, marker = `Use sign-in login \`${name}\``;

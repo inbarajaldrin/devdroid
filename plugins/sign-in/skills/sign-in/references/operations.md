@@ -47,6 +47,18 @@ that browser's lifetime blocks network traffic, including loopback; Chrome's
 [proxy rules](https://chromium.googlesource.com/chromium/src/+/main/net/docs/proxy.md#implicit-bypass-rules)
 apply to HTTP and WebSocket traffic. Website storage stays in the profile and the
 cookie-loss guard protects saved sign-ins during this maintenance.
+Migration runs on a private copy of the closed profile and publishes it only
+after Chrome exits and the cookie-loss guard passes. Extension cleanup has a
+60-second command budget to allow cold key-store initialization. If it fails,
+setup and updates complete with `extensionMigrations` (`signInMigrations` in an
+update report): the login, failed step and retry instructions. The original
+profile stays unchanged, and controlled launch and verification refuse with
+`EXTENSION_MIGRATION_PENDING` so a cached legacy worker cannot run. Close that
+login's Chrome, unlock the desktop key store and make it available to Chrome,
+check Chrome's extension policy if uninstall was refused, then rerun setup.
+Setup retries pending copies even after the transport has been upgraded and
+clears the block only after successful migration. Do not reset the profile or
+sign out to resolve a migration failure.
 Private socket ownership records allow recovery after a crash only when the
 recorded process is dead, the socket inode still matches, and nothing answers
 there. Live or ambiguous endpoints refuse recovery.

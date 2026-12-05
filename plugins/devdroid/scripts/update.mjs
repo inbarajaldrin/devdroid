@@ -244,9 +244,11 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
       if(!Number.isSafeInteger(data?.count)||data.count<0||!Array.isArray(data.logins)||data.count!==data.logins.length)throw Error('sign-in returned an invalid review inventory');
       signInReview={...data,...(data.count?{prompt:`${data.count} logins need a one-time check after this update; check them now?`}:{})};
     }
-    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped,signInReview});
+    const signInMigrations=doctors.find(d=>d.plugin==='sign-in')?.result.data?.extensionMigrations;
+    const migrationReport=signInMigrations?.length?{signInMigrations}:{};
+    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped,signInReview,...migrationReport});
     fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
-    return {ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview};
+    return {ok:true,message:signInMigrations?.length?`Updated to v${plan.latest}; ${signInMigrations.length} login extension migrations need attention. See signInMigrations; those logins remain blocked`:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,...migrationReport};
   }catch(error){
     const rollbackErrors=[];
     for(const saved of [...backups].reverse()){

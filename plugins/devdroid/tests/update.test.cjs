@@ -64,6 +64,7 @@ else if(bin==='node'){
  }else if(script.endsWith('sign-in.mjs')&&command==='setup'){put(path.join(process.env.SIGN_IN_HOME,'runtime/marker'),'new browser');put(path.join(process.env.SIGN_IN_HOME,'opencli/marker'),'new cli');put(path.join(process.env.SIGN_IN_HOME,'install.json'),{new:true});output({ok:true,data:{healthy:true}});}
  else if(command==='review-needed')output({ok:true,data:fs.existsSync(path.join(home,'review-needed.json'))?read('review-needed.json'):{count:0,logins:[]}});
  else if(command==='doctor'&&process.env.DOCTOR_BAD==='1'&&!script.includes('runtime/'))output({ok:false,issues:[{code:'BAD_HEALTH',error:'fake health failure'}],next:'run repair'});
+ else if(command==='doctor'&&script.endsWith('sign-in.mjs')&&fs.existsSync(path.join(home,'extension-migrations.json')))output({ok:true,data:{healthy:true,extensionMigrations:read('extension-migrations.json')}});
  else output({ok:true,data:{healthy:true}});
 }else if(bin==='launchctl'){
  const file=path.join(home,'launchd-state.json'),state=fs.existsSync(file)?JSON.parse(fs.readFileSync(file)):{};
@@ -144,6 +145,14 @@ test('a successful update offers one review with the inventory count; a failed u
   const failed=fixture(t);failed.env.FAIL_AT='plugin';
   const error=await applyUpdate(await prepare(failed),{env:failed.env,confirmed:true,platform:'linux'});
   assert.equal(error.ok,false);assert.equal(error.signInReview,undefined);assert.ok(!failed.calls().some(c=>c.args[1]==='review-needed'));
+});
+test('a safely deferred login migration completes updates and retains its actionable report',async t=>{
+  const f=fixture(t),pending=[{login:'portal',code:'EXTENSION_MIGRATION_PENDING',step:'Extensions.uninstall',message:'Close the login Chrome, check the desktop key store, then run sign-in setup again. The original profile was left unchanged; browser control remains blocked.',retry:['setup']}];
+  f.put(path.join(f.home,'extension-migrations.json'),pending);
+  const {applyUpdate}=await import('../scripts/update.mjs'),result=await applyUpdate(await prepare(f),{env:f.env,confirmed:true,platform:'linux'});
+  assert.equal(result.ok,true);assert.deepEqual(result.signInMigrations,pending);assert.match(result.message,/need attention/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.env.XDG_CACHE_HOME,'devdroid/last-update.json'))).signInMigrations,pending);
+  assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'profiles/person/marker'),'utf8'),'preserve login');
 });
 test('failure rolls back all touched runtimes and metadata, restarts old services, preserves live state',async t=>{
   const f=fixture(t),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');f.env.FAIL_AT='text-personal';const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'linux'});assert.equal(result.ok,false);assert.match(result.error,/personal/);assert.equal(result.rolledBack,true);assert.match(result.recovery,/v1.0.0/);

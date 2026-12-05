@@ -5,19 +5,92 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import {spawn} from 'node:child_process';
-import {HOME,atomicJSON,run,privateDir} from '../lib/core.mjs';
-import {checksum,download,fileHashes} from '../lib/setup.mjs';
-import {retireLegacyExtensions} from '../lib/legacy-control.mjs';
+import {HOME,atomicJSON,run,privateDir,read} from '../lib/core.mjs';
+import {checksum,download,fileHashes,setup,doctor} from '../lib/setup.mjs';
+import {retireLegacyExtensions,daemonFile} from '../lib/legacy-control.mjs';
+import {up,verifyBridge} from '../browser/ext-bridge.mjs';
+import {TRANSPORT_MARK} from '../browser/private-opencli.mjs';
 import {withBrowser,readState,writeState,mark,cftBinary,loginOrigins} from '../lib/carry.mjs';
 import {browserCDP} from '../browser/opencli-bridge.mjs';
-import {platform} from '../browser/settings.mjs';
+import {platform,pins} from '../browser/settings.mjs';
 import {discoverChrome} from './browser-dependencies.mjs';
-import {account} from './support.mjs';
+import {account,layer,temp} from './support.mjs';
 
 async function launch(binary,args,{stdio}){
   const child=spawn(binary,[...args,'--use-mock-keychain','--password-store=basic'],{stdio,detached:true});
   await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid,child};
 }
+
+// Chrome is real. Delay only successful uninstall replies on its pipe, as a
+// cold key store does while Chrome finishes asynchronous extension data cleanup.
+async function slowUninstall(binary,args,{pipe,stdio}){
+  const result=await launch(binary,args,{stdio:[...stdio.slice(0,3),'pipe','pipe']});
+  const input=fs.openSync(pipe.paths[0],fs.constants.O_RDONLY|fs.constants.O_NONBLOCK),output=fs.openSync(pipe.paths[1],'r+'),uninstalls=new Set(),timers=new Set();
+  let requests='',replies='';
+  const poll=setInterval(()=>{
+    const chunk=Buffer.alloc(65536);let n;
+    try{n=fs.readSync(input,chunk);}catch(e){if(e.code==='EAGAIN')return;throw e;}
+    if(!n)return;
+    requests+=chunk.subarray(0,n).toString();let at;
+    while((at=requests.indexOf('\0'))>=0){const frame=requests.slice(0,at);requests=requests.slice(at+1);const request=JSON.parse(frame);if(request.method==='Extensions.uninstall')uninstalls.add(request.id);result.child.stdio[3].write(frame+'\0');}
+  },10);
+  result.child.stdio[4].on('data',chunk=>{
+    replies+=chunk.toString();let at;
+    while((at=replies.indexOf('\0'))>=0){
+      const frame=replies.slice(0,at);replies=replies.slice(at+1);const reply=JSON.parse(frame);
+      const deliver=()=>fs.writeSync(output,frame+'\0');
+      if(uninstalls.delete(reply.id)&&!reply.error){const timer=setTimeout(()=>{timers.delete(timer);deliver();},5500);timers.add(timer);}else deliver();
+    }
+  });
+  result.child.once('exit',()=>{clearInterval(poll);for(const timer of timers)clearTimeout(timer);});
+  result.child.once('close',()=>{fs.closeSync(input);fs.closeSync(output);});
+  return result;
+}
+
+function syntheticExtension(dir){
+  privateDir(dir);
+  atomicJSON(path.join(dir,'manifest.json'),{name:'Synthetic migration extension',version:pins.extension.version,manifest_version:3,background:{service_worker:'background.js'}});
+  fs.writeFileSync(path.join(dir,'background.js'),'globalThis.fixture = true;');
+}
+
+test('migration waits for cold uninstall cleanup and preserves a synthetic saved session',{timeout:60000},async t=>{
+  testProcesses(t);
+  const root=temp(t),a=account(root,'cold'),file=path.join(root,'accounts.json'),chrome=discoverChrome().chrome;
+  assert.ok(chrome);syntheticExtension(path.join(root,'opencli-extension',pins.extension.version));
+  atomicJSON(file,{version:1,accounts:{cold:a}});
+  await withBrowser(chrome,a.bridge.profileDir,endpoint=>writeState(endpoint,{cookies:[{name:'invented',value:'synthetic',domain:'portal.example.invalid',path:'/',expires:Date.now()/1000+86400}],storage:[]},loginOrigins(a)),{launch});
+  assert.deepEqual(await retireLegacyExtensions(file,root,chrome,{launch:slowUninstall}),[]);
+  await withBrowser(chrome,a.bridge.profileDir,async endpoint=>{
+    const state=await readState(endpoint,loginOrigins(a));assert.ok(state.cookies.some(c=>c.name==='invented'&&c.value==='synthetic'));
+  },{launch});
+});
+
+test('setup completes with a failed migration held closed, keeps every profile byte, and retries after transport upgrade',{timeout:60000},async t=>{
+  testProcesses(t);
+  const f=layer(t),chrome=discoverChrome().chrome;assert.ok(chrome);
+  const deps={...f.deps,chrome,maintenanceLaunch:launch,focusRule:async()=>({desktop:'other'})};
+  await setup(f.file,f.source,deps);
+  const a=read(f.file).accounts.work,profile=a.bridge.profileDir;
+  await withBrowser(chrome,profile,endpoint=>writeState(endpoint,{cookies:[{name:'invented',value:'synthetic',domain:'portal.example.invalid',path:'/',expires:Date.now()/1000+86400}],storage:[]},loginOrigins(a)),{launch});
+  // The fixture's extension has no valid Chrome manifest; uninstall cannot start.
+  privateDir(path.dirname(daemonFile(f.root)));fs.writeFileSync(daemonFile(f.root),'legacy daemon');
+  const receiptFile=path.join(f.root,'install.json'),receipt=read(receiptFile);receipt.files.opencli=fileHashes(path.join(f.root,'opencli'));atomicJSON(receiptFile,receipt);
+  deps.privateTransport=()=>fs.writeFileSync(daemonFile(f.root),TRANSPORT_MARK+'\n');
+  const before=fileHashes(profile),prefs=fs.statSync(path.join(profile,'Default/Preferences')).mtimeMs;
+  const result=await setup(f.file,null,deps);
+  assert.equal(result.healthy,true);assert.equal(result.extensionMigrations.length,1);
+  assert.equal(result.extensionMigrations[0].code,'EXTENSION_MIGRATION_PENDING');assert.equal(result.extensionMigrations[0].step,'Extensions.loadUnpacked');
+  assert.deepEqual(result.extensionMigrations[0].retry,['setup']);
+  assert.deepEqual(fileHashes(profile),before);assert.equal(fs.statSync(path.join(profile,'Default/Preferences')).mtimeMs,prefs);
+  assert.deepEqual((await doctor(f.file,deps)).extensionMigrations,result.extensionMigrations);
+  const blocked={root:f.root,pid:async()=>assert.fail('pending login must not be inspected or opened'),compatible:async()=>assert.fail('pending login must not start a daemon')};
+  await assert.rejects(up('work',a.bridge,blocked),{code:'EXTENSION_MIGRATION_PENDING'});
+  await assert.rejects(verifyBridge(a.bridge,blocked),{code:'EXTENSION_MIGRATION_PENDING'});
+  syntheticExtension(path.join(f.root,'opencli-extension',pins.extension.version));
+  const patched=read(receiptFile);patched.files['opencli-extension/'+pins.extension.version]=fileHashes(path.join(f.root,'opencli-extension',pins.extension.version));atomicJSON(receiptFile,patched);
+  const retry=await setup(f.file,null,deps);assert.equal(retry.healthy,true);assert.equal(retry.extensionMigrations,undefined);
+  await withBrowser(chrome,profile,async endpoint=>{assert.ok((await readState(endpoint,loginOrigins(a))).cookies.some(c=>c.name==='invented'&&c.value==='synthetic'));},{launch});
+});
 
 test('a carried Chrome for Testing login survives worker uninstall races and migration failure leaves its whole profile unchanged',{timeout:240000},async t=>{
   testProcesses(t);
@@ -50,10 +123,11 @@ test('a carried Chrome for Testing login survives worker uninstall races and mig
   const manifest=path.join(current,'manifest.json'),manifestBytes=fs.readFileSync(manifest);
   fs.writeFileSync(manifest,'{}');
   try{
-    await assert.rejects(retireLegacyExtensions(file,HOME,chrome.chrome,{launch:async(bin,args,options)=>{
+    const pending=await retireLegacyExtensions(file,HOME,chrome.chrome,{launch:async(bin,args,options)=>{
       const copy=args.find(arg=>arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);assert.notEqual(copy,profile);
       return launch(bin,args,options);
-    }}),error=>error.code==='EXTENSION_MIGRATION_FAILED'&&/history.*Extensions.loadUnpacked/.test(error.message));
+    }});
+    assert.equal(pending[0].code,'EXTENSION_MIGRATION_PENDING');assert.equal(pending[0].step,'Extensions.loadUnpacked');
   }finally{fs.writeFileSync(manifest,manifestBytes);}
   assert.deepEqual(fileHashes(profile),before);assert.equal(fs.statSync(path.join(profile,'Default/Preferences')).mtimeMs,prefs);
   // A worker may disappear between the controller's attachment and resume reply.
