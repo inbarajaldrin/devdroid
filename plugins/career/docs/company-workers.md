@@ -68,6 +68,13 @@ with different scope fields is refused. A verified duplicate result is read
 idempotently; a different duplicate is refused. Actual verified work can reconcile
 an uncertain transport acknowledgement without resending input.
 
+Actual guarded work can finish while a dispatch is still `dispatching`, before
+Agents reads the transport acknowledgement. Its verified result remains final.
+Late transport events still persist that dispatch's session and company binding,
+including when the next role has already been admitted. They preserve the newer
+active pointer and never resend the completed work or turn ACK into completion
+authority.
+
 `journal(event)` receives persisted `dispatch`, `transport`, `accepted`,
 `delivery-failed` and `result` events with their exact `scope`. Transport events
 contain the original named transport event; result events include the input

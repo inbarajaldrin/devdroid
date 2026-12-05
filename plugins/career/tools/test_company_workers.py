@@ -502,3 +502,90 @@ def test_codex_launch_removes_inherited_claude_context_overrides_without_mutatin
         assert not any(arg.startswith(name + '=') for arg in argv)
     import os
     assert all(os.environ[name] == '123456' for name in names)
+
+
+@pytest.mark.parametrize('app', ['claude', 'codex'])
+def test_actual_completion_before_ack_reconciles_session_for_next_role(tmp_path, monkeypatch, app):
+    h = Harness(tmp_path, monkeypatch, app)
+    original = h.cli
+    finished = False
+
+    def fast_actual_worker(argv, **kwargs):
+        nonlocal finished
+        raw = original(argv, **kwargs)
+        if not finished:
+            finished = True
+            record = read_json(next((tmp_path / '.private/company-workers/dispatches').glob('*.json')))
+            assert h.workers.scope(record['scope']['dispatch_id']) == record['scope']
+            h.finish(record, notes=['Actual guarded work completed before ACK readback.'])
+        return raw
+
+    monkeypatch.setattr(integrations, 'run', fast_actual_worker)
+    first = h.dispatch()
+    assert first['state'] == 'completed' and first['verified'] is True
+    assert len(h.cli.calls) == 1
+    owner = read_json(h.workers._file('companies', 'owned:company/A'))
+    assert owner['session'] == h.cli.calls[0]['session'] and owner['active'] is None
+    binding = read_json(h.workers._file('sessions', [app, owner['session']]))
+    assert binding['company_key'] == first['scope']['company_key']
+    second = h.dispatch('role-b')
+    assert second['state'] == 'queued' and len(h.cli.calls) == 2
+    assert h.cli.calls[1]['session'] == h.cli.calls[0]['session']
+    assert '--start' not in h.cli.calls[1]['argv']
+    assert h.dispatch()['state'] == 'completed' and len(h.cli.calls) == 2
+
+
+@pytest.mark.parametrize('app', ['claude', 'codex'])
+def test_late_ack_preserves_newer_active_dispatch_while_binding_same_session(tmp_path, monkeypatch, app):
+    from threading import Event
+
+    h = Harness(tmp_path, monkeypatch, app)
+    original = h.cli
+    admitted, second_results, threads, observed = Event(), [], [], []
+    first_id = None
+
+    def journal(event):
+        h.events.append(event)
+        if event['event'] == 'dispatch' and event['scope']['application_id'] == 'role-b':
+            admitted.set()
+        if event['event'] == 'transport' and event['scope']['dispatch_id'] == first_id:
+            observed.append(read_json(h.workers._file('companies', 'owned:company/A'))['active'])
+
+    h.workers.journal = journal
+
+    def next_role():
+        try:
+            second_results.append(h.dispatch('role-b'))
+        except BaseException as error:
+            second_results.append(error)
+
+    def fast_actual_worker(argv, **kwargs):
+        nonlocal first_id
+        raw = original(argv, **kwargs)
+        if first_id is None:
+            record = read_json(next((tmp_path / '.private/company-workers/dispatches').glob('*.json')))
+            first_id = record['scope']['dispatch_id']
+            h.finish(record)
+            # Admit the next role before Agents reads the first metadata/outcome.
+            # It waits on the same named transport lock, not on completion/ACK.
+            thread = Thread(target=next_role)
+            threads.append(thread)
+            thread.start()
+            assert admitted.wait(5), 'The next role was not admitted after actual completion.'
+        return raw
+
+    monkeypatch.setattr(integrations, 'run', fast_actual_worker)
+    first = h.dispatch()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+    assert first['state'] == 'completed' and first['verified']
+    assert len(second_results) == 1 and isinstance(second_results[0], dict)
+    second = second_results[0]
+    assert second['state'] == 'queued'
+    second_id = second['scope']['dispatch_id']
+    assert observed and all(active == second_id for active in observed)
+    owner = read_json(h.workers._file('companies', 'owned:company/A'))
+    assert owner['active'] == second_id
+    assert owner['session'] == h.cli.calls[0]['session'] == h.cli.calls[1]['session']
+    assert len(h.cli.calls) == 2 and '--start' not in h.cli.calls[1]['argv']

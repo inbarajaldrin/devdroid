@@ -221,7 +221,12 @@ class CompanyWorkers:
             with self._gate():
                 current = self._read(self._file('dispatches', dispatch_id))
                 owner = self._read(self._file('companies', key))
-                if not current or not owner or owner.get('active') != dispatch_id:
+                verified_final = (current and current.get('verified') is True
+                                  and current['state'] in ('completed', 'held', 'cancelled'))
+                if (not current or not owner or (owner.get('active') != dispatch_id and not verified_final)
+                        or owner.get('company_key') != key
+                        or owner.get('company_revision') != scope['company_revision']
+                        or owner.get('selection') != scope['selection']):
                     raise Refused('COMPANY_SCOPE', 'The transport no longer owns this dispatch.')
                 session = event.get('session')
                 if session:
@@ -234,6 +239,8 @@ class CompanyWorkers:
                         self._hold(current, 'COMPANY_SESSION_CHANGED')
                         raise Refused('COMPANY_SESSION_CHANGED', 'Inspect the changed session identity before continuing.')
                     write_json(self._file('sessions', identity), {'company_key': key})
+                    # Actual work can finish before /ask readback. Reconcile its
+                    # session without changing a newer dispatch's active pointer.
                     owner['session'] = session
                     write_json(self._file('companies', key), owner)
                 self._emit(current, 'transport', transport=event)
