@@ -1,0 +1,24 @@
+{
+  "scheduled_scans": "Disabled",
+  "daily_run": {
+    "enabled": true,
+    "gather": true,
+    "intake": true,
+    "scan": false,
+    "mail": true,
+    "prepare": false,
+    "submit": false
+  },
+  "intake_channels": {
+    "forwarded": {
+      "enabled": true,
+      "quota": null
+    }
+  },
+  "mail": {
+    "enabled": true,
+    "account": "REPLACE_WITH_EXISTING_SIGN_IN_ACCOUNT",
+    "query": "in:inbox",
+    "max_pages": 10
+  }
+}

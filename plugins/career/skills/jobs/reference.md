@@ -256,3 +256,37 @@ Read-only mail polling defaults off. To select an already connected sign-in acco
 A known application's `submission.mail = {"account":"ACCOUNT","thread_id":"GMAIL_THREAD_ID","message_ids":["<known-outbound-message-id>"]}` supplies exact reply references. Save these only from the person's known application correspondence. Subject, sender and public job data never establish personal identity or a match. Sent/draft messages do not match. One matching application is recorded as matched; zero or several remain visibly uncertain or ambiguous. No application status is inferred or changed. `data/mail.json` retains the account/query contract, page cursor, seen message ids, observations and failures. Changing account or query refuses until that saved cursor is reviewed. Failed partial reads preserve the cursor and observations without duplicating events on resume.
 
 Agent adapters use `daily.preview(workflow, ids=None)`, `daily.holds(workflow, pid)`, `intake.add(workflow, url, *, fetcher=None, channel="forwarded")` and `mail.poll(root, *, runner=None)`. A scheduled submit must refuse nonempty daily holds and still use the workflow's exact personal approval and guarded submission entrance. A scheduler never calls `daily.approve`. Tests inject liveness fetchers and sign-in runners; they do not read a real mailbox or employer page.
+
+For an explicitly chosen **mail and forwarded-link intake only** daily run, use
+[settings-mail-intake.json](examples/settings-mail-intake.json) as a settings
+fragment. Merge its listed keys into the person's existing `settings.json`,
+merging nested objects and preserving every unlisted setting, channel and mail
+option; do not replace the whole settings file or the plugin's default example.
+Replace `REPLACE_WITH_EXISTING_SIGN_IN_ACCOUNT` with the person's explicitly
+chosen, already connected account before enabling this configuration. Every
+stage boolean is stated: gathering and intake and mail are on, scanning and
+preparation and submission are off. The forwarded channel is independently
+enabled, with no reporting quota. `scheduled_scans: "Disabled"` also turns off
+the independent standalone scan; `daily_run.scan: false` alone would leave it
+eligible. This fragment enables no service and grants no application approval.
+Queue only explicitly forwarded links with `daily_run.py --home WORKSPACE
+enqueue HTTPS_URL --channel forwarded`, then use `daily_run.py --home WORKSPACE
+run` for a requested run. For an activated harness, use its `harness/` material
+folder as `WORKSPACE` for these commands and as `CAREER_HOME` for the scheduler.
+
+For a separate, explicitly enabled application-preparation workflow, the public
+sequence is `career.py pick A approved`, `career.py fill A`, `career.py park A`,
+then `career.py pick B approved` and `career.py fill B`, with the same workspace
+selected through `--home` on every command. Park requires a complete, read-back,
+agent-reviewed form without a submission approval or attempt; any refusal keeps
+its slot. The person makes each pick through its terminal prompt or the app.
+Preview both with `career.py daily preview A B` saved to a workspace
+file, let the person inspect it, then let the person run `career.py daily approve
+--preview-file FILE` and type yes. Approval does not submit. A separately enabled
+runner submit stage processes active B first, then reopens A through
+`resume-approved` only if the exact saved fill/review, current material, identity,
+live content and personal decision remain valid. The runner supplies the current
+saved digests; they are not the daily preview's `seen` or `batch_digest` values.
+Warnings, unanswered coordination and changed contexts hold for personal review;
+attempted or uncertain submissions are never resumed. The mail/intake-only
+fragment above deliberately disables both application stages.
