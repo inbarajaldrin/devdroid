@@ -20,13 +20,15 @@ def _ids(workflow, ids):
 
 
 def _holds(workflow, pid, rec, fill, review):
-    policy = workflow.settings.get('review_policy', {})
+    from review_policy import configuration, selection
+    policy = configuration(workflow.settings)
+    reviewer_enabled = selection(workflow.root)['enabled']
     reasons = [str(value) for value in (rec.get('preview_notes') or []) +
                ((rec.get('summary_ai') or {}).get('flags') or [])]
     for box in review.get('boxes', []):
         acknowledged = (box.get('state') == 'approved' and box.get('approved_by') in PERSON_BY
                         and not any(box.get(key) for key in ('needs_apply', 'requires_person', 'missing')))
-        if policy.get('reviewer_flags',True) and any(flag.get('severity') != 'info' and not (
+        if reviewer_enabled and policy['reviewer_flags'] and any(flag.get('severity') != 'info' and not (
                 flag.get('severity') == 'warn' and flag.get('source') == 'workflow' and acknowledged)
                for flag in box.get('flags', [])):
             reasons.append('Review flagged answer individually: ' + box['name'])

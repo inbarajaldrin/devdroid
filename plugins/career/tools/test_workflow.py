@@ -176,7 +176,7 @@ class Agents:
         if self.offline:
             raise Refused("OFFLINE", "The coordinator is offline.")
         self.messages.append(text)
-        return {"ok": True}
+        return {"ok": True, "state":"queued"}
 
 
 class Text:
@@ -275,7 +275,7 @@ def test_first_end_to_end_slice_across_app_api_and_agent(system, api):
         "value": "My corrected account of the calibration tool.", "by": "phone"})[0] == 200
     assert api("GET", "/postings/job-one/approve-submit")[1]["allowed"] is False
     system.dispatch("apply-edits", "job-one")
-    assert [task[0] for task in system.agents.tasks].count("reviewer") == 1
+    assert [task[0] for task in system.agents.tasks].count("reviewer") == 2
     assert api("GET", "/postings/job-one/approve-submit")[1]["allowed"] is True
     code,receipt=api("POST", "/postings/job-one/approve-submit", {"by": "phone", "fill_digest":system.review("job-one")["fill_digest"]})
     assert code==202
@@ -346,7 +346,7 @@ def test_an_untraced_draft_stays_unwritten_until_the_person_supplies_an_answer(s
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
     assert error.value.code=='MISSING_FACT'
-    row=next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?')
+    row=next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?' and row['value']!='A different answer written by the person.')
     assert row['value']=='' and row['missing'] and row.get('draft_note')
     assert not any(write[0]=='Why this role?' for write in system.browser.writes)
     assert not any(row.get('value')==proposal for row in read_json(system.root/'data/answers.json',{}).values())
@@ -354,7 +354,7 @@ def test_an_untraced_draft_stays_unwritten_until_the_person_supplies_an_answer(s
     assert box['state']=='pending'
     system.dispatch('box','job-one',name='Why this role?',decision='edit',value='The person supplied this exact answer.')
     system.dispatch('apply-edits','job-one')
-    assert next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?')['value']=='The person supplied this exact answer.'
+    assert next(row for row in system.fill('job-one')['rows'] if row['name']=='Why this role?' and row['value']!='A different answer written by the person.')['value']=='The person supplied this exact answer.'
 
 
 def test_an_instruction_reply_is_not_an_answer():
@@ -546,9 +546,11 @@ def test_delivery_failure_is_visible_in_the_app_response_and_backlog(system,api)
 
 def test_a_box_changed_after_the_one_review_keeps_no_stale_flags(system):
     original=system.agents.task
+    reviewed=[]
     def task(role,context):
         if role=='reviewer':
-            return {'flags':{row['name']:[{'severity':'block','text':'Required and empty.'}] for row in context['filled_form']['rows'] if row['name']=='Why this role?'}}
+            reviewed.append(context['filled_form'])
+            return {'flags':{row['name']:[{'severity':'block','text':'Required and empty.'}] for row in context['filled_form']['rows'] if row['name']=='Why this role?' and row['value']!='A different answer written by the person.'}}
         return original(role,context)
     system.agents.task=task
     system.dispatch('pick','job-one',decision='approved')
@@ -559,7 +561,8 @@ def test_a_box_changed_after_the_one_review_keeps_no_stale_flags(system):
     system.dispatch('apply-edits','job-one')
     box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')
     assert not any(f['text']=='Required and empty.' for f in box['flags'])
-    assert [r for r,_ in system.agents.tasks].count('reviewer')<=1
+    assert len(reviewed)==2
+    assert reviewed[-1]['rows'][2]['value']=='A different answer written by the person.'
 
 
 def test_with_a_country_picker_the_phone_box_takes_the_national_number():

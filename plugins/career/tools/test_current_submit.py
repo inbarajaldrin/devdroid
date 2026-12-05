@@ -63,3 +63,35 @@ def test_native_browser_entrance_refuses_bare_approval(tmp_path):
     browser=OpenCLIBrowser({},root=tmp_path)
     with pytest.raises(Refused) as error:browser.submit('Submit',approved=([],None,'https://example.invalid',{}))
     assert error.value.code=='CURRENT_REQUEST_REQUIRED'
+
+
+def test_new_question_after_intent_holds_at_actual_browser_entrance(tmp_path,monkeypatch):
+    from test_browser import browser
+    workflow=make_system(tmp_path);stock=browser(workflow,tmp_path,monkeypatch);ready(workflow)
+    requests,rid=request(workflow)
+    native=workflow.browser.submit
+    def add_question(name,**kwargs):
+        write_json(tmp_path/'data/questions/late.json',{'id':'late','posting_id':'job-one','status':'open',
+            'title':'A new coordinator question','applies_to':{'form_question':'Email'}})
+        return native(name,**kwargs)
+    workflow.browser.submit=add_question
+    with pytest.raises(Refused,match='coordinator question'):
+        workflow.dispatch('submit','job-one',current_request_id=rid)
+    assert requests.read(rid)['applications']['job-one']['state']=='uncertain'
+    assert not stock.clicks
+    assert not requests.read(rid)['applications']['job-one'].get('execution_started_at')
+
+
+def test_native_final_boundary_consumes_one_call_before_confirmation(tmp_path,monkeypatch):
+    from test_browser import browser
+    workflow=make_system(tmp_path);stock=browser(workflow,tmp_path,monkeypatch);ready(workflow)
+    requests,rid=request(workflow);native=workflow.browser.submit
+    def submit_once(name,**kwargs):
+        receipt=native(name,**kwargs)
+        with pytest.raises(Refused,match='consumed'):
+            native(name,**kwargs)
+        return receipt
+    workflow.browser.submit=submit_once
+    assert workflow.dispatch('submit','job-one',current_request_id=rid)['status']=='applied'
+    assert stock.clicks==['Submit application']
+    assert requests.read(rid)['applications']['job-one']['execution_started_at']

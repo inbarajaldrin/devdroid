@@ -11,7 +11,7 @@ from roles import RoleCatalog
 from runtime import Refused, now, read_json
 
 DEFAULTS = dict(require_reviewer=True, reviewer_flags=True, box_approval=True,
-                grounding=True, rereview_drafted_text=True, rereview_on_refill=False)
+                grounding=True, posting_flags=True, rereview_drafted_text=True, rereview_on_refill=False)
 
 
 def configuration(settings):

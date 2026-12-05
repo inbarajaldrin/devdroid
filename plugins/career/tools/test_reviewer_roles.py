@@ -149,7 +149,9 @@ def test_optional_draft_grounding_note_hold_is_configurable(system, monkeypatch,
     monkeypatch.setattr(system.agents, 'task', task)
     review = fill(system)
     box = next(b for b in review['boxes'] if b['name'] == 'Why this role?')
-    assert box['draft_note'] and (box['state'] == 'pending') is grounding
+    assert bool(box.get('draft_note')) is grounding
+    assert (box['state'] == 'pending') is grounding
+    if not grounding: assert box['value']=='An unsupported draft claim.'
     assert not system.browser.clicks
 
 

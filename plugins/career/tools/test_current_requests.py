@@ -64,3 +64,14 @@ def test_one_tap_binds_the_proposed_content_before_fill(tmp_path):
     requests.validate(workflow,record['id'],'one')
     workflow.fills['one']['rows'].append({'name':'New vague question','value':''})
     with pytest.raises(Refused):requests.validate(workflow,record['id'],'one')
+
+
+def test_claimed_final_action_is_bound_to_one_browser_and_consumed_once(tmp_path):
+    workflow=Application();requests=CurrentRequests(tmp_path)
+    record=requests.issue(workflow,[requests.snapshot(workflow,'one')],by='phone')
+    browser={'handle':'owned','tab':'tab-one','account':'jobs','site':'example','context':'context-one'}
+    requests.claim(workflow,record['id'],'one',browser=browser)
+    with pytest.raises(Refused):requests.begin_action(workflow,record['id'],'one',browser={**browser,'tab':'another-tab'})
+    requests.begin_action(workflow,record['id'],'one',browser=browser)
+    with pytest.raises(Refused):requests.begin_action(workflow,record['id'],'one',browser=browser)
+    assert requests.read(record['id'])['applications']['one']['execution_started_at']

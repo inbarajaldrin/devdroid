@@ -101,11 +101,23 @@ class CurrentRequests:
             raise Refused('STALE_REQUEST', 'The answers, review, material or consent terms differ from the user’s current request.')
         return record
 
-    def claim(self, workflow, request_id, pid):
+    def claim(self, workflow, request_id, pid, *, browser=None):
         with locked(self.directory):
             record = self.validate(workflow, request_id, pid)
             record['applications'][pid].update(state='claimed', claimed_at=now())
+            if browser is not None: record['applications'][pid]['browser']=deepcopy(browser)
             write_json(self._path(request_id), record)
+            return record
+
+    def begin_action(self, workflow, request_id, pid, *, browser):
+        """Consume the claimed final action before crossing the browser boundary once."""
+        with locked(self.directory):
+            record=self.validate(workflow,request_id,pid,state='claimed')
+            entry=record['applications'][pid]
+            if entry.get('browser') != browser or entry.get('execution_started_at'):
+                raise Refused('CURRENT_REQUEST_REQUIRED','The final browser action was consumed or its owned context changed.')
+            entry['execution_started_at']=now()
+            write_json(self._path(request_id),record)
             return record
 
     def finish(self, request_id, pid, *, state, reason=None):

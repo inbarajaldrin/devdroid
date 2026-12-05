@@ -1012,6 +1012,9 @@ class OpenCLIBrowser:
         def execute(request, *, context=None):
             if requests is not None:
                 requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
+                missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
+                if missing: raise Refused('GATE','; '.join(missing))
+                if not dry_run: requests.begin_action(owner,request_id,pid,browser=context['browser'])
             return self._command('eval', expression)
         receipt = execute(None, context=context) if dry_run else self._adapter('submit', execute, context=context)
         if dry_run and isinstance(receipt, dict) and receipt.get("career_preflight") is True and receipt.get("nonce") == payload["nonce"]:

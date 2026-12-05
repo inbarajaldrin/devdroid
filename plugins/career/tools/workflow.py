@@ -85,6 +85,10 @@ class Workflow:
             return legacy if not selected or legacy.get('posting_id') == selected else {}
         return state
 
+    def policy(self):
+        from review_policy import configuration
+        return configuration(self.settings)
+
     def timing(self, key):
         return self.settings.get('timing',{}).get(key,read_json(CODE / 'tools/defaults.json')['timing'][key])
 
@@ -198,21 +202,26 @@ class Workflow:
             write_json(path, rows)
             return row
 
-    def gate(self, pid):
+    def gate(self, pid, *, attempt_request=None):
         self.settings = read_json(self.root / "settings.json", {})
         rec, fill, review = self.record(pid), self.fill(pid), self.review(pid)
         from review_policy import configuration as review_configuration, selection, needs_approval
         policy = review_configuration(self.settings)
         reviewer_enabled = selection(self.root)['enabled']
+        own_attempt = False
+        if attempt_request is not None:
+            from current_requests import CurrentRequests
+            CurrentRequests(self.root).validate(self,attempt_request,pid,state='claimed')
+            own_attempt = (rec.get('submission') or {}).get('current_request_id') == attempt_request
         missing = []
         duplicate = self.duplicate_application(rec)
         if duplicate:
             missing.append("application already attempted under record " + duplicate)
         if rec.get("kind", "job") != "job":
             missing.append("only job records can be submitted as applications")
-        if rec.get("status") != "ready" or (rec.get("ruling") or {}).get("decision") != "approved":
+        if (rec.get("status") != "ready" and not own_attempt) or (rec.get("ruling") or {}).get("decision") != "approved":
             missing.append("pick and fill this application first")
-        if rec.get("submission", {}).get("attempted_at"):
+        if rec.get("submission", {}).get("attempted_at") and not own_attempt:
             missing.append("a submit was already attempted; inspect its confirmation, never repeat it")
         if fill and fill.get("complete") is False:
             missing.append("complete every application step before submission")
@@ -690,9 +699,10 @@ class Workflow:
             raise Refused('ALREADY_ATTEMPTED', 'Keep the attempted application in its existing context.')
         if any(key in (rec.get('ruling') or {}) for key in ('submit_digest', 'submit_approved_at', 'submit_approved_by')):
             raise Refused('APPROVAL_ACTIVE', 'An approved application must retain its active context until submission.')
+        from review_policy import selection
         if (rec.get('status') != 'ready' or not fill or fill.get('complete') is not True or
                 not fill.get('rows') or any(row.get('missing') or not row.get('verified') for row in fill['rows']) or
-                not review.get('agent_reviewed_at') or review.get('fill_digest') != digest(fill) or
+                (self.policy()['require_reviewer'] and selection(self.root)['enabled'] and not review.get('agent_reviewed_at')) or review.get('fill_digest') != digest(fill) or
                 any(box.get('needs_apply') for box in review.get('boxes', []))):
             raise Refused('PARK_INCOMPLETE', 'Finish fill, read-back and reviewer coverage before parking this form.')
         self.active(pid)
@@ -798,7 +808,7 @@ class Workflow:
         text = [rec.get("title") or "", (rec.get("posting") or {}).get("description") or "", page.get("text") or ""]
         text.extend(field["name"] + "\n" + "\n".join(field.get("options", [])) for field in fields.values())
         guard = check("\n".join(text))
-        if guard["flags"]:
+        if guard["flags"] and self.policy()["posting_flags"]:
             raise Refused("UNTRUSTED_POSTING", "Posting or form text targets the agent; inspect the prompt-injection flags before continuing.")
         fields = {name:self.classify(field, material) for name,field in fields.items()}
         cache = read_json(self.answer_path('saved.json'), {})
@@ -881,11 +891,11 @@ class Workflow:
                 draft = self.agents.task("drafter", dict(material, field=blank, **({"guidance": guidance} if guidance else {})))
                 draft_attempted = True
                 source = 'draft'
-                if self.settings.get('review_policy',{}).get('grounding',True) and not draft_supported(draft,material,field) and mixed_evidence(draft,material,field):
+                if self.policy()['grounding'] and not draft_supported(draft,material,field) and mixed_evidence(draft,material,field):
                     draft = self.agents.task('drafter', dict(material, field=blank, revision={
                         'draft':draft, 'reason':'Attribute every claim to person or role, using exact excerpts from that source. Return ordered claims composing value. Do not add personal facts.'}))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
-                if self.settings.get('review_policy',{}).get('grounding',True) and value and not draft_supported(draft,material,field):
+                if self.policy()['grounding'] and value and not draft_supported(draft,material,field):
                     value, evidence = None, []
                     draft_note = 'Claims need exact supporting quotes from their source.'
                 elif value and draft.get('claims'):
@@ -1397,7 +1407,7 @@ class Workflow:
             if box["type"] != "multiselect" and box["options"] and value not in box["options"] and not (value == '' and not box['required']):
                 raise Refused("OPTION_MISMATCH", "Choose an exact option.")
             box.update(value=value, needs_apply=True, flags=[], source="user edit")
-        elif self.settings.get('review_policy',{}).get('reviewer_flags',True) and any(flag["severity"] == "block" for flag in box["flags"]):
+        elif self.policy()['reviewer_flags'] and any(flag["severity"] == "block" for flag in box["flags"]):
             raise Refused("BLOCKED_BOX", "Edit the blocked answer before approval.")
         box.update(state="approved", approved_by=by, requires_person=False)
         box['intentional_empty'] = not box['required'] and box['value'] == ''
@@ -1483,6 +1493,13 @@ class Workflow:
             if page.get("next_control") != entry.get("next_control") or page.get("submit_control") != entry.get("submit_control"):
                 raise Refused("FORM_CHANGED", "A step's navigation or submit control changed.")
             entry["rows"] = rows
+            if edits:
+                try:
+                    name='edited-filled-'+hashlib.sha256(entry['id'].encode()).hexdigest()[:12]+'.png'
+                    (self.adir(fill['posting_id']) / name).write_bytes(self.browser.snapshot())
+                    entry['screenshot']={'file':self.artifact(fill['posting_id'],name),'caption':entry.get('heading') or 'Edited form'}
+                except (Refused,OSError) as error:
+                    entry['screenshot_error']=str(error)
             if index + 1 < len(entries):
                 control = page.get("next_control")
                 if not control or not control.get("enabled"):
@@ -1499,11 +1516,28 @@ class Workflow:
         pid = rec["id"]
         self.active(pid)
         fill, review = self.fill(pid), self.review(pid)
+        changed_draft = any(box.get('needs_apply') and box.get('value') != row.get('value') and
+                            (row.get('disposition') == 'draft' or row.get('draft_contract'))
+                            for row in fill['rows'] for box in review['boxes'] if box['name'] == row['name'])
         self._walk_saved(fill, edits=review)
         rows = fill["rows"]
         fill.update(rows=rows, filled_at=now())
         for box in review["boxes"]:
             box["needs_apply"] = False
+        from review_policy import selection, execute, needs_approval
+        role = selection(self.root)
+        if role['enabled'] and self.policy()['rereview_drafted_text'] and changed_draft:
+            flags, notes, reviewer = execute(self, self.material(rec), fill, role)
+            review['reviewer'] = reviewer
+            review['agent_reviewed_at'] = now()
+            review['info_notes'] = [*review.get('info_notes',[]), *notes]
+            for box in review['boxes']:
+                box['flags'] = flags.get(box['name'], [])
+                box['reviewed_value'] = box['value']
+                box['reviewed_missing'] = bool(box.get('missing'))
+                box['requires_person'] = False
+                if self.policy()['reviewer_flags'] and box['flags']:
+                    box.update(state='pending',approved_by=None)
         review["fill_digest"] = digest(fill)
         write_json(self.adir(pid) / "form_fill.json", fill)
         write_json(self.adir(pid) / "review.json", review)
@@ -1584,7 +1618,7 @@ class Workflow:
             missing = self.gate(pid)
             if missing or rec.get("ruling", {}).get("submit_digest") != digest(fill):
                 raise Refused("GATE", "; ".join(missing) or "The person changed the application approval.")
-            requests.claim(self, current_request_id, pid)
+            requests.claim(self, current_request_id, pid,browser=self.submit_context(pid,current_request_id)['browser'])
             rec["submission"] = {"attempted_at": now(), "current_request_id":current_request_id}
             write_json(self.adir(pid) / "submit-intent.json", rec["submission"])
             rec["status"] = "submission_unconfirmed"
