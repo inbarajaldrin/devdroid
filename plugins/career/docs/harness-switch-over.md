@@ -16,6 +16,8 @@ The current harness jobs are:
 | App API | `com.aldrin.career-serve` | `Career/harness/tools/run_serve.sh` |
 | Mail watcher | `com.aldrin.career-gmail-watch` | `Career/harness/tools/run_gmail_watch.sh` |
 
+The existing app and watcher use port **7480**. Their endpoint, token contract and client compatibility must remain unchanged unless the person explicitly approves an upgrade. Whether to preserve the verified existing contract or upgrade the server, token/pairing flow and clients together is a pending migration decision. Port 7490 is the plugin default, not an authorized replacement for 7480. Record the verified token file path, bind/proxy configuration, watcher endpoint and installed client versions without printing token contents.
+
 Also inspect `com.aldrin.career-phone-deploy`, manual shells, coordinator sessions, cron and other hosts. Stop any that could launch old writers or alter the app installation during maintenance. The enable check can verify only the supplied launchd labels; `--quiesced` is the person's attestation about all other writers and browser callers.
 
 Fill these values with reviewed absolute paths in the person's terminal. `CAREER_TOOLS` points at the installed plugin, not `Career/harness/tools`.
@@ -99,6 +101,8 @@ For a verified never-attempted application only, archive its old fill/review and
 
 ## Move the app, mail and 07:00 run
 
+Do not generate or start the replacement app service until its endpoint/token/client decision has been made. Set `CAREER_API_PORT`, `CAREER_TOKEN_PATH` and `CAREER_APP_CONTRACT` to the reviewed values. The contract must be `preserve-verified` only after verifying current clients and watcher against the replacement API, or `upgrade-approved` after the person approves the coordinated upgrade and rollback. Preserving a port alone does not establish protocol compatibility. Keep the existing 7480 configuration and token in place while that decision is pending.
+
 Use the merged plugin's documented daily/mail entrances. Keep all optional stages disabled until their settings and read-only account routes have been reviewed. No scheduler approves an application. The old mail cursor and new mail cursor have different contracts: retain the old one in the backup and choose an explicit bounded read window/deduplication policy before enabling new mail reads; do not guess a cursor conversion or replay the old watcher.
 
 Prepare inactive new plists in the private maintenance folder with these exact properties:
@@ -106,7 +110,7 @@ Prepare inactive new plists in the private maintenance folder with these exact p
 | Property | App | Daily |
 | --- | --- | --- |
 | Label | `dev.career.server` | `dev.career.daily` |
-| ProgramArguments | `[CAREER_PYTHON, CAREER_TOOLS/serve.py, --bind, 127.0.0.1, --port, 7490, --link-bind, off]` | `[CAREER_PYTHON, CAREER_TOOLS/daily_run.py, --home, CAREER_ROOT]` |
+| ProgramArguments | `[CAREER_PYTHON, CAREER_TOOLS/serve.py, --bind, 127.0.0.1, --port, CAREER_API_PORT, --link-bind, off]` | `[CAREER_PYTHON, CAREER_TOOLS/daily_run.py, --home, CAREER_ROOT]` |
 | WorkingDirectory | `CAREER_ROOT/harness` | `CAREER_ROOT/harness` |
 | EnvironmentVariables | `CAREER_HOME=CAREER_ROOT/harness`, real `HOME`, reviewed `PATH` and dependency entries | Same |
 | KeepAlive | `true` | Absent |
@@ -118,6 +122,7 @@ Use absolute values in plist strings; launchd does not expand shell variables. G
 
 ```sh
 export CAREER_ROOT CAREER_TOOLS CAREER_PYTHON CAREER_MAINTENANCE
+export CAREER_API_PORT CAREER_TOKEN_PATH CAREER_APP_CONTRACT
 "$CAREER_PYTHON" - <<'PY'
 import os
 from pathlib import Path
@@ -127,6 +132,13 @@ root = Path(os.environ['CAREER_ROOT']).resolve()
 tools = Path(os.environ['CAREER_TOOLS']).resolve()
 python = Path(os.environ['CAREER_PYTHON']).resolve()
 staging = Path(os.environ['CAREER_MAINTENANCE']).resolve()
+port = int(os.environ['CAREER_API_PORT'])
+token = Path(os.environ['CAREER_TOKEN_PATH']).expanduser()
+contract = os.environ['CAREER_APP_CONTRACT']
+assert 1 <= port <= 65535 and token.is_absolute(), 'Review the endpoint and token path first'
+assert contract in ('preserve-verified', 'upgrade-approved'), 'Endpoint/token/client decision is pending'
+if contract == 'preserve-verified':
+    assert token.is_file() and token.stat().st_size > 0, 'Retain the verified existing token; do not generate a replacement'
 logs = Path.home() / 'Library/Logs/Career/jobs'
 logs.mkdir(parents=True, exist_ok=True, mode=0o700)
 environment = {'CAREER_HOME': str(root / 'harness'), 'HOME': str(Path.home()),
@@ -134,13 +146,13 @@ environment = {'CAREER_HOME': str(root / 'harness'), 'HOME': str(Path.home()),
 # Add only reviewed dependency-location variables needed by the installed plugin.
 for name, arguments in (
     ('server', [str(python), str(tools / 'serve.py'), '--bind', '127.0.0.1',
-                '--port', '7490', '--link-bind', 'off']),
+                '--port', str(port), '--link-bind', 'off']),
     ('daily', [str(python), str(tools / 'daily_run.py'), '--home', str(root)]),
 ):
     label = 'dev.career.' + name
     content = {'Label': label, 'ProgramArguments': arguments,
                'WorkingDirectory': str(root / 'harness'),
-               'EnvironmentVariables': environment, 'RunAtLoad': name == 'server',
+               'EnvironmentVariables': dict(environment, **({'CAREER_TOKEN_PATH': str(token)} if name == 'server' else {})), 'RunAtLoad': name == 'server',
                'StandardOutPath': str(logs / (name + '.log')),
                'StandardErrorPath': str(logs / (name + '.log'))}
     if name == 'server':
@@ -164,11 +176,29 @@ Start the app first:
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.career.server.plist"
 ```
 
-The new API uses its own token and pairing contract. Pair using the plugin's public app instructions, verify the Questions/chat/application views and file links, and then review the existing Tailscale proxy or private access configuration before pointing it at the new loopback listener. Retain the old proxy settings for rollback. Do not reuse old autopair flags or expose a public listener by assumption. Keep the old API and old mail watcher unloaded.
+Execute only the approved endpoint/token/client plan. In preservation mode, verify the existing token remains unchanged and that current clients, watcher and proxy still use the verified 7480 endpoint; do not trigger a new pairing flow or rotate the token. In upgrade mode, upgrade and pair clients using the reviewed contract, verifying Questions/chat/application views, watcher behavior and file links before changing any proxy. Retain the old token, clients and proxy settings for rollback. Do not reuse old autopair flags, repoint a proxy, or expose a public listener by assumption. Keep the old writer services unloaded until rollback is chosen.
 
 Have the person review the private `harness/settings.json` changes, retaining all existing keys. `daily_run` stages are explicit booleans: `enabled`, `gather`, `intake`, `scan`, `mail`, `prepare`, `submit`. Initially leave `enabled: false` and all stages false; leave existing `scheduled_scans` disabled to avoid an independent overlapping scan. Once the merged daily and mail configuration is reviewed, enable only the chosen stages. `submit` must remain off until fresh personal approvals and the ordinary exact-digest gate have been verified. Review notifications separately; do not enable or send a message just because the writer changed.
 
 After reviewing the fixed daily plan, bootstrap its 07:00 service:
+
+Daily approval staging retains the complete workspace, including arbitrary extension inputs, rather than guessing which `site`, `portfolio`, `.git`, `.venv` or `node_modules` trees are irrelevant. It performs a metadata-only inventory before copying and refuses above **256 MiB or 20,000 entries**. The copy enforces those limits again if inputs grow. Lock files are the only excluded inputs. Cyclic links, special files and unreadable inputs also refuse staging. No file is silently dropped to make approval fit.
+
+These are capacity guards, not a measured latency claim. Before enabling daily approvals, measure the actual workspace with this read-only entrance; it creates no backup, copy or writer grant:
+
+```sh
+export CAREER_ROOT CAREER_TOOLS
+"$CAREER_PYTHON" - <<'PY'
+import json
+import os
+import sys
+sys.path.insert(0, os.environ['CAREER_TOOLS'])
+from runtime import measure_snapshot
+print(json.dumps(measure_snapshot(os.environ['CAREER_ROOT']), indent=2))
+PY
+```
+
+If it refuses the budget, keep daily batch approval disabled until the person reviews a bounded snapshot scope that explicitly retains all extension dependencies, or reviews measured copying cost and explicitly changes the limits at the integration call. Do not automatically retry with larger limits or exclude trees by name. Individual existing workflow decisions and the one-time full maintenance backup are separate from this bounded staging operation.
 
 ```sh
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.career.daily.plist"

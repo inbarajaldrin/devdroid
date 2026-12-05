@@ -105,3 +105,61 @@ def test_copy_failure_never_installs_snapshot_authorization(tmp_path, monkeypatc
     assert caught.value.code == 'WORKSPACE_SNAPSHOT'
     assert runtime._WRITE_SNAPSHOTS.get() == ()
     assert before == snapshot(tmp_path)
+
+
+def test_snapshot_measures_and_retains_arbitrary_extension_inputs(tmp_path):
+    for name in ('site/input.json', 'portfolio/video.bin', '.git/extension-input',
+                 '.venv/custom-input', 'node_modules/custom/input.js', 'recipes/reader.js'):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'extension input')
+    measured = runtime.measure_snapshot(tmp_path)
+    assert measured['bytes'] == 6 * len(b'extension input')
+    with writable_snapshot(tmp_path) as staged:
+        for source in tmp_path.rglob('*'):
+            if source.is_file():
+                assert (staged / source.relative_to(tmp_path)).read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize('limit', ['bytes', 'entries'])
+def test_snapshot_budget_refuses_before_copying(tmp_path, monkeypatch, limit):
+    (tmp_path / 'large-input').write_bytes(b'x' * 64)
+    before = snapshot(tmp_path)
+    monkeypatch.setattr(runtime.shutil, 'copytree', lambda *a, **kw: pytest.fail('Oversized state must not be copied'))
+    options = {'max_bytes':32} if limit == 'bytes' else {'max_entries':1}
+    with pytest.raises(Refused) as caught:
+        with writable_snapshot(tmp_path, **options):
+            pytest.fail('Budget must refuse staging')
+    assert caught.value.code == 'SNAPSHOT_BUDGET'
+    assert before == snapshot(tmp_path)
+    assert runtime._WRITE_SNAPSHOTS.get() == ()
+
+
+@pytest.mark.parametrize('growth', ['bytes', 'entries'])
+def test_snapshot_rechecks_budget_if_source_grows(tmp_path, monkeypatch, growth):
+    (tmp_path / 'input').write_bytes(b'x')
+    measure = runtime.measure_snapshot
+    def grow(*args, **kwargs):
+        result = measure(*args, **kwargs)
+        if growth == 'bytes':
+            (tmp_path / 'input').write_bytes(b'x' * 64)
+        else:
+            (tmp_path / 'added').write_bytes(b'')
+        return result
+    monkeypatch.setattr(runtime, 'measure_snapshot', grow)
+    with pytest.raises(Refused) as caught:
+        with writable_snapshot(tmp_path, max_bytes=32, max_entries=2):
+            pytest.fail('Growth must refuse staging')
+    assert caught.value.code == 'SNAPSHOT_BUDGET'
+    assert runtime._WRITE_SNAPSHOTS.get() == ()
+
+
+def test_snapshot_refuses_cyclic_and_non_file_inputs(tmp_path):
+    import os
+    (tmp_path / 'cycle').symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(Refused, match='cycles'):
+        runtime.measure_snapshot(tmp_path)
+    (tmp_path / 'cycle').unlink()
+    os.mkfifo(tmp_path / 'pipe')
+    with pytest.raises(Refused, match='not a regular file'):
+        runtime.measure_snapshot(tmp_path)
