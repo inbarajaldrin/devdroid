@@ -19,6 +19,10 @@ from site_helper_port import port_helpers
 from site_helper_extensions import helper_tree
 from site_core_replacements import replacement
 from site_adapter_rewrites import protected_csrf_get
+from site_port_protocol import prepare_port
+from site_public_search import render_public_search
+from site_schema_reads import render_site_reads
+from site_answer_bindings import render_answer_bindings
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -60,6 +64,8 @@ def plan_import(source_tools):
     for row in files:
         if row['kind']=='python':
             dependencies.update(source.closure(Path(row['path']).stem))
+    if (root/'session.py').is_file():
+        dependencies.update(source.closure('session'))
     entries={row['path'] for row in files}
     return dict(version=1, opencli=OPENCLI_VERSION, files=files,
         dependencies=[dict(path=name,sha256=digest(inside(root,name).read_bytes()),kind='python-dependency') for name in sorted(dependencies-entries)])
@@ -272,7 +278,8 @@ def convert(source_tools, destination_clis, *, domains=None):
         raise Refused('ADAPTER_DOMAIN', 'Supply verified site hostnames without schemes, ports or paths.')
     plan = plan_import(root)
     source = Source(root,{row['path']:row['sha256'] for row in plan['files']+plan['dependencies']})
-    output, sites, pending, replacements, bindings, rewrites = {}, {}, [], {}, [], {}
+    output, sites, pending, replacements, bindings, rewrites, ports = {}, {}, [], {}, [], {}, []
+    helper_trees={}
 
     def put(site, relative, text):
         identifier(site)
@@ -285,7 +292,8 @@ def convert(source_tools, destination_clis, *, domains=None):
     def port_data(site, module, selected=None):
         state = sites.setdefault(site, dict(commands={}, sources=[]))
         originals=[node.name for node in source.module(module)['tree'].body if isinstance(node,ast.FunctionDef)]
-        ported = port_helpers(helper_tree(source,module), selected=originals if selected is None else selected)
+        if module not in helper_trees:helper_trees[module]=helper_tree(source,module)
+        ported = port_helpers(helper_trees[module], selected=originals if selected is None else selected)
         if ported['helpers']:
             stem = module.replace('_', '-')
             put(site, stem+'-helpers.py', ported['source'])
@@ -328,8 +336,6 @@ def convert(source_tools, destination_clis, *, domains=None):
             except (ValueError,KeyError,TypeError,IndexError,FileNotFoundError):
                 pending.append(dict(site=site,source=module+'.py',reason='Field binding needs an executable port',definitions=['SPECS['+str(index)+']']))
         sites[site].setdefault('field_rules',[]).extend(rules)
-        if rules:
-            put(site,'field-rules.json',json.dumps(sites[site]['field_rules'],ensure_ascii=False,indent=2)+'\n')
 
     for row in plan['files']:
         relative = Path(row['path'])
@@ -380,8 +386,9 @@ def convert(source_tools, destination_clis, *, domains=None):
                     state['commands'].update(form=dict(name='form', help='Read through the shared career native form reader.', core_reader=True, normalizer=True),
                         formfill=dict(name='formfill', help='Fill an observed field through OpenCLI under the site fill grant.'),
                         submit=dict(name='submit', help='Final action through the engine current-request guard.'))
+                    for operation in ('form','formfill','submit'):state['commands'][operation]['domain']=domains[site]
                 else:
-                    pending.append(dict(site=site, source=row['path'], reason='Missing verified domain'))
+                    state.setdefault('capabilities',{})['form']=dict(status='core-at-observed-application-origin',registration='on-first-application')
             replacements[row['path']] = dict(READ_JS='reader_source.native_reader_source',
                 browser='integrations.OpenCLIBrowser', application_state='workflow.Workflow')
             nodes = [n for n in source.module(module)['tree'].body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
@@ -424,8 +431,55 @@ def convert(source_tools, destination_clis, *, domains=None):
                 state['commands']['form'] = dict(name='form', help='Shared core fields plus the site-specific observed state.', core_reader=True, normalizer=True)
                 state['commands']['formfill'] = dict(name='formfill', help='Fill an observed field using OpenCLI under the site fill grant.')
                 state['commands']['submit'] = dict(name='submit', help='Submit only through the engine current-request ledger and guarded browser hook.')
+                for operation in ('form','formfill','submit'):state['commands'][operation]['domain']=domain
             else:
                 pending.append(dict(site=site, source=row['path'], reason='Missing verified domain' if not domain else 'No supported static state reader', domain_suggestions=_domain(source, module)))
+
+    # Port recognized source behavior before deciding which definitions remain.
+    retired=set()
+    candidates=[]
+    if (root/'session.py').is_file() and 'JOBSPY_CODE' in source.module('session')['values']:
+        candidates.extend((site,'anonymous','search',render_public_search) for site in ('linkedin','indeed'))
+    for site,module,symbol in [('lever','apply_lever','fetch_form'),('workable','workable_page','api_fields'),
+            ('smartrecruiters','apply_smartrecruiters','oneclick_url'),('greenhouse','apply','fetch_greenhouse_schema'),
+            ('ashby','apply','fetch_ashby_form')]:
+        if (root/(module+'.py')).is_file() and any(isinstance(node,ast.FunctionDef) and node.name==symbol
+                for node in source.module(module)['tree'].body):
+            candidates.append((site,'source-read','detail',render_site_reads))
+    for site,module,symbol in [('bamboohr','apply_bamboohr','date_available'),
+            ('smartrecruiters','apply_smartrecruiters','answer'),('workday','apply_workday','prefill_source')]:
+        if (root/(module+'.py')).is_file() and any(isinstance(node,ast.FunctionDef) and node.name==symbol
+                for node in source.module(module)['tree'].body):
+            candidates.append((site,'answer-bindings','detail',render_answer_bindings))
+    for site,variant,operation,renderer in candidates:
+        try:port=prepare_port(source,site,variant,renderer(source,site))
+        except Refused as error:
+            if error.code not in ('ADAPTER_PLATFORM_PORT_REQUIRED','ADAPTER_ANSWER_DEPENDENCY','ADAPTER_ANSWER_UNSAFE','ADAPTER_ANSWER_BINDING'):raise
+            pending.append(dict(site=site,source='session.py' if variant=='anonymous' else 'apply_'+site+'.py',reason=str(error),code=error.code));continue
+        pending.extend(port['pending'])
+        if not port['command']:continue
+        for name,text in port['files'].items():put(site,name,text)
+        state=sites.setdefault(site,dict(commands={},sources=[]))
+        state.setdefault('dependencies',[]).extend(name for name in port['source_files'] if name not in state.get('dependencies',[]))
+        state.setdefault('companies',{})[variant]=dict(version=1,commands={operation:port['command']},notes=port['notes'],
+            capabilities={operation:dict(status='implemented')})
+        capability=dict(status='implemented',company=variant,operation=operation,command=port['command']['name'],
+            dependencies=port['dependencies'])
+        state.setdefault('capabilities',{})[{'anonymous':'anonymous','source-read':'source_reads','answer-bindings':'answer_bindings'}[variant]]=capability
+        if port['field_rules']:
+            rules=state.setdefault('field_rules',[])
+            rules.extend(rule for rule in port['field_rules'] if rule not in rules)
+        if port['field_resolver']:
+            resolver=dict(port['field_resolver'],files=port['file_hashes'])
+            state['field_resolver']=resolver
+        for path,symbols in port['replacements'].items():retired.update((path,symbol) for symbol in symbols)
+        ports.append({key:value for key,value in port.items() if key!='files'})
+    remaining=[]
+    for row in pending:
+        if 'definitions' not in row:remaining.append(row);continue
+        definitions=[name for name in row['definitions'] if (row['source'],name) not in retired]
+        if definitions:remaining.append(dict(row,definitions=definitions))
+    pending=remaining
 
     for site, state in sites.items():
         notes = ('# ' + site + '\n\nSite commands use the jobs sign-in login and its site permissions. '
@@ -436,12 +490,13 @@ def convert(source_tools, destination_clis, *, domains=None):
         if state.get('cautions'):
             notes += '\n'+ '\n\n'.join(state['cautions'])+'\n'
         if state.get('field_rules'):
+            put(site,'field-rules.json',json.dumps(state['field_rules'],ensure_ascii=False,indent=2)+'\n')
             notes += '\nField binding rules are in field-rules.json. Computed @keys require their named site helper; never guess a personal value.\n'
         if any(name.startswith(site+'/') for name in rewrites):
             notes += '\nAuthenticated search reads use sign-in’s protected same-origin GET request. The request token remains inside sign-in; filters and pagination stay in the site command.\n'
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
-            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'], **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies={}, applications={}), indent=2) + '\n')
+            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'],capabilities=state.get('capabilities',{}), **({'field_resolver':state['field_resolver']} if state.get('field_resolver') else {}), **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
     # Validate every target before writing any output; staging is the updater's transaction.
     for row in plan['files']+plan['dependencies']:
@@ -457,7 +512,7 @@ def convert(source_tools, destination_clis, *, domains=None):
     mapping = {row['path']: [name for name in sorted(output) if name.split('/')[0] in
                [site for site, state in sites.items() if row['path'] in state['sources'] or row['path'] in state.get('dependencies',[])]] for row in plan['files']+plan['dependencies']}
     return dict(version=1, opencli=OPENCLI_VERSION, source=plan, sites=sites, mapping=mapping, core_replacements=replacements,
-                binding_checks=bindings, rewrites=rewrites, pending=pending, code_complete=not pending, complete=not pending and not bindings,
+                binding_checks=bindings, rewrites=rewrites, ports=ports,pending=pending, code_complete=not pending, complete=not pending and not bindings,
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})
 
 

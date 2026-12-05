@@ -237,6 +237,28 @@ Explicit company-bound source commands retain their exact declared domains and
 registration proof requirements. Context ownership, grants, native readback and
 final-action checks remain at the existing engine and sign-in boundaries.
 
+Recognized detached ports are staged by `convert()` before it reports remaining
+definitions. `ports` records generated file hashes, raw source closure hashes,
+symbol fingerprints, fixture proofs and declared dependencies. A source symbol
+leaves `pending` only when its exact AST fingerprint has an executable port.
+Anonymous search uses `company="anonymous"`; public application schemas use
+`company="source-read"`; bound answer data uses `company="answer-bindings"`.
+All three use ordinary `invoke()` with public, browser-free commands. Public
+schema commands receive the installed `public-feed.mjs` URL automatically.
+Anonymous availability never activates an additional source selection.
+
+An enabled `field_resolver` descriptor declares `version: 1`, its company layer,
+argv prefix, data context schema, and exact helper-file SHA-256 closure.
+`describe()` validates those files and exposes the descriptor in site knowledge.
+Changed code refuses with `ADAPTER_RESOLVER_CHANGED`; `enabled: false` or a null
+layer descriptor disables resolution. The generic resolver command accepts
+`--helper resolve-field --input '{"field":...}' --context SNAPSHOT_JSON` and
+returns `{matched, value?, meaning?, source?, missing?}`. Snapshot profile,
+answers, prior-answer data, observed fields/state and material are data only.
+They cannot authorize browser operations or submission. Missing branch data
+raises `ADAPTER_CONTEXT_REQUIRED`. Preserved user adapter holds and confirmation
+preferences remain optional user knowledge, separate from the core Q6 line.
+
 Settings maps `feed_recipes`, `page_scripts`, `search_arguments`, `search_config`
 and `searches` with an exact company-name key move into that company's layer.
 Conflicting company/settings definitions refuse. Unowned structured settings

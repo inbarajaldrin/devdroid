@@ -351,7 +351,7 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         module=adapter.replace('-','_')+'_page'
         page_file=tools/(module+'.py') if tools and module not in ('form_page','render_page') else None
         browser_ops={operation:spec for operation,spec in base.get('platform',{}).get('commands',{}).items()
-                     if spec.get('transport','sign-in')!='public' and spec.get('browser') is not False}
+                     if not spec.get('engine_only') and spec.get('transport','sign-in')!='public' and spec.get('browser') is not False}
         domain_evidence=[]
         if explicit is None and (browser_ops or page_file and page_file.is_file()):
             app_domains,domain_evidence=_binding_proposal(adapter,original,index,company_observations,posting_observations,hosts,source_company=company)
@@ -441,11 +441,13 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
                 {'search_capability':'unsupported','search_error':item['code']},None,None,'source'))
             layer.setdefault('commands',{})['search']=dict(name='search',site=adapter,browser=False,transport='public',feed_core=True,
                 help='This source has no automated search command; inspect its preserved source notes and capability receipt.')
-        if platform.get('anonymous'):
+        anonymous=base.get('companies',{}).get('anonymous',{}).get('commands',{}).get('search')
+        anonymous_available=bool(anonymous and anonymous.get('browser') is False and anonymous.get('transport')=='public')
+        if platform.get('anonymous') and not anonymous_available:
             row_pending.append(dict(source='platforms',index=index,name=name,adapter=adapter,
                 code='ADAPTER_PLATFORM_PORT_REQUIRED',reason='The configured anonymous backend needs its own executable adapter port',field='anonymous'))
         capabilities={'search':{'status':'implemented' if available else 'pending' if row_pending else 'unsupported'}}
-        if platform.get('anonymous'):capabilities['anonymous']={'status':'pending','source_backend':platform['anonymous']}
+        if platform.get('anonymous') and not anonymous_available:capabilities['anonymous']={'status':'pending','source_backend':platform['anonymous']}
         layer.setdefault('capabilities',{}).update(capabilities)
         if row_limitations:notes+='\nDiscovery is manual; its source settings and saved queries remain available.\n'
         if row_pending:notes+='\nSome configured search behavior still needs an executable port; inspect the migration receipt.\n'
