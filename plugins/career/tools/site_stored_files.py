@@ -74,7 +74,14 @@ def render_stored_files(source, site):
         return result
     result['source_modules'] = ['linkedin_page.py']
     config = {name: ast.literal_eval(definitions[name].value) for name in ['SETTINGS_URL', 'SETTINGS_INPUT']}
-    result['files']['stored-file-runtime.mjs'] = 'const CONFIG = ' + json.dumps(config) + ';\n' + _RUNTIME
+    from root_actions import root_source
+    descriptor = dict(version=1, site=site, domain='www.linkedin.com', origin='https://www.linkedin.com',
+                      config=config, observer=dict(source=_OBSERVER, sha256=hashlib.sha256(_OBSERVER.encode()).hexdigest()))
+    descriptor['sha256'] = hashlib.sha256(json.dumps(descriptor, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result['observer_descriptor'] = descriptor
+    result['files']['stored-file-observer.json'] = json.dumps(descriptor, sort_keys=True, separators=(',', ':')) + '\n'
+    result['files']['stored-file-runtime.mjs'] = ('const CONFIG = ' + json.dumps(config) + ';\nconst readCards = ' +
+        _OBSERVER + ';\nconst DOM_ROOTS = ' + root_source() + ';\n' + _RUNTIME)
     for key, name, access in [('form', 'stored-file-state', 'read'), ('formfill', 'stored-file-action', 'write')]:
         metadata = dict(site=site, name=name, domain='www.linkedin.com', browser=True, access=access,
                         navigateBefore=False, description=(
@@ -141,12 +148,7 @@ available; otherwise report the unsupported case.
 '''
 
 
-_RUNTIME = r'''
-const fail=(code,message)=>{throw Object.assign(Error(message),{code:'STORED_FILE_'+code});};
-const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-
-// This function only observes. Every mutation goes through sign-in's page API.
-function readCards(scope,config){
+_OBSERVER = r'''(scope,config,dom)=>{
   const text=e=>(e?.innerText||'').replace(/\s+/g,' ').trim();
   const shown=e=>{if(!e)return false;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity)!==0;};
   const filename=s=>/[^\s\/\\]+\.(pdf|docx?|rtf|txt)\b/i.test(s||'');
@@ -154,14 +156,23 @@ function readCards(scope,config){
   const selector=e=>e?.id?'#'+CSS.escape(e.id):null;
   const ref=e=>e&&selector(e)&&document.querySelectorAll(selector(e)).length===1?{selector:selector(e),tag:e.tagName.toLowerCase()}:null;
   const more=e=>!!e&&e.getAttribute('aria-expanded')!=='true';
+  const locationProof = {
+    challenge: /^\/checkpoint\//.test(location.pathname)||!!document.querySelector('iframe[src*="captcha" i],iframe[title*="captcha" i],iframe[src*="arkose" i],iframe[title*="challenge" i]'),
+    signed_out: /^\/(login|authwall|signup|uas\/login)/.test(location.pathname)
+  };
   if(scope==='account'){
     const cards=[...document.querySelectorAll('h3.jobs-resume-card__filedata')].filter(shown).map(h=>{
       const c=h.closest('.jobs-resume-card__container')||h.parentElement;
-      return {id:asset(c),name:text(h),when:text(c).replace(text(h),'').replace(/Show options for.*$/s,'').trim(),selected:false,ref:null};
+      const container=c.closest('[data-file-id]')||c;
+      return {id:asset(c),name:text(h),when:text(c).replace(text(h),'').replace(/Show options for.*$/s,'').trim(),selected:false,ref:null,
+        control:null,container:dom.locator(container)};
     });
     const button=[...document.querySelectorAll('button')].find(b=>shown(b)&&/show more resumes/i.test(b.getAttribute('aria-label')||''));
     const inputs=document.querySelectorAll(config.SETTINGS_INPUT);
-    return {scope,cards,truncated:more(button),upload:inputs.length===1&&inputs[0].type==='file'?ref(inputs[0]):null,url:location.href};
+    const input=inputs.length===1&&inputs[0].type==='file'?inputs[0]:null;
+    const main=input?.closest('main')||document.body;
+    const surface=main?{kind:'account',locator:dom.locator(main),form:input?.form?dom.locator(input.form):null}:null;
+    return {scope,cards,surface,truncated:more(button),upload:input?{...ref(input),locator:dom.locator(input),type:'file'}:null,url:location.href,...locationProof};
   }
   const dialogs=[...document.querySelectorAll('dialog,[role="dialog"]')].filter(d=>(d.open||d.getAttribute('role')==='dialog')&&shown(d));
   const dialog=dialogs.find(d=>d.querySelector('[data-sdui-screen*="easyapply" i],.jobs-easy-apply-content')||/^apply to\b/i.test(text(d.querySelector('#dialog-header,header,h2'))));
@@ -173,16 +184,26 @@ function readCards(scope,config){
     const leaf=[...card.querySelectorAll('h3,h4,p,span,div')].find(e=>filename(text(e))&&!e.querySelector('*'));
     const name=leaf?text(leaf):(text(card).match(/\S+\.(pdf|docx?|rtf|txt)\b/i)||[''])[0];
     const label=radio.id?document.querySelector('label[for="'+CSS.escape(radio.id)+'"]'):null;
+    const container=card.closest('[data-file-id]')||card;
     cards.push({id:asset(card),name,when:text(card).replace(name,'').replace(/^\s*(PDF|DOCX?)\b/i,'').trim().slice(0,60),
-      selected:radio.checked===true||radio.getAttribute('aria-checked')==='true',ref:ref(shown(radio)?radio:shown(label)?label:radio)});
+      selected:radio.checked===true||radio.getAttribute('aria-checked')==='true',ref:ref(shown(radio)?radio:shown(label)?label:radio),
+      control:radio.tagName==='INPUT'&&radio.type==='radio'?{locator:dom.locator(radio),tag:'input',type:'radio'}:null,
+      container:dom.locator(container)});
   }
   const button=dialog?[...dialog.querySelectorAll('button,[role="button"]')].find(b=>shown(b)&&(/^(show )?\+?\s*(\d+ )?more resumes?$/i.test(text(b))||/^show (\d+ )?more resumes?$/i.test(b.getAttribute('aria-label')||''))):null;
-  return {scope,cards,truncated:more(button),upload:null,url:location.href};
-}
+  const forms=dialog?[...new Set([...dialog.querySelectorAll('input[type="radio"]')].map(r=>r.form))]:[];
+  const surface=dialog&&forms.length<=1?{kind:'dialog',locator:dom.locator(dialog),form:forms[0]?dom.locator(forms[0]):null}:null;
+  return {scope,cards,surface,truncated:more(button),upload:null,url:location.href,...locationProof};
+}'''
+
+
+_RUNTIME = r'''
+const fail=(code,message)=>{throw Object.assign(Error(message),{code:'STORED_FILE_'+code});};
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
 export async function observe(page,scope='dialog'){
   if(!['dialog','account'].includes(scope))fail('SCOPE','Use dialog or account');
-  return page.evaluate('('+readCards.toString()+')('+JSON.stringify(scope)+','+JSON.stringify(CONFIG)+')');
+  return page.evaluate('('+readCards.toString()+')('+JSON.stringify(scope)+','+JSON.stringify(CONFIG)+',('+DOM_ROOTS.toString()+')())');
 }
 
 export async function act(page,scope,action,card,path){
