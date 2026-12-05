@@ -35,6 +35,15 @@ application=None)` returns effective `commands`, versioned `layers`, `notes`,
 and `reader` (`path`, `sha256`, `source`, or null). `root` is an OpenCLI `clis`
 directory; it is independent of the career workspace.
 
+Migrated reader templates declare `normalizer: "site-state-v1"`. Their source
+uses the shared `tools/site-state.js` function `(core, observation) => page`.
+`describe()` composes it into the template and exposes `normalizer_sha256` as
+well as the original file digest. The observation contains `platform`, `state`,
+and complete legacy `fields` with their original refs. A missing normalizer
+refuses with `ADAPTER_NORMALIZER_MISSING`; diagnostics do not substitute for a
+normalized field inventory. Tests can inject a function expression using the
+constructor's `normalizer=` keyword.
+
 `invoke(site, operation, arguments=None, *, company=None, application=None,
 execute=None, context=None)` returns `{result, knowledge}`. Supported operations
 are `search`, `detail`, `form`, `formfill` and `submit`. Arguments are an argv list.
@@ -50,6 +59,17 @@ The request contains `operation`, effective `command`, `arguments`, sign-in `arg
 `knowledge`, and the verified `reader`. The callback can evaluate the reader in
 its owned tab without recursively invoking adapter commands. Commands declaring
 `core_reader: true` receive `--core-reader` with the shared career form reader.
+Commands declaring `normalizer: true` also receive `--normalizer`.
+
+Generated `form --helper fields|options|read|state --input JSON` commands expose
+supported lexical-closure readers. `formfill --selector SELECTOR --value VALUE`
+uses OpenCLI's own `fillText`, with sign-in's origin and grant checks. Generated
+`submit` commands refuse direct CLI execution; the engine-owned callback is
+the final action entrance. Pure site parsers become data commands whose names
+and available helpers are listed in `detail` help and automatically loaded
+notes. Their emitted Python contains selected functions, accepted constants,
+and restricted standard-library dependencies, with no harness initialization,
+original imports or filesystem/browser operations.
 
 Submit always requires the callback and an engine-owned context with
 `current_request_id` (32 lowercase hexadecimal characters), nonempty `posting_id`,
@@ -77,3 +97,5 @@ is verified, and must not install these intermediate outputs as a completed
 migration. Conversion does not carry logins, change scheduling, contact a site,
 or install anything into the real OpenCLI home. The updater owns staging,
 confirmation, backups, installation and rollback.
+Call `site_adapter_import.assert_complete(receipt)` before switch-over; it raises
+`ADAPTER_PORT_REQUIRED` for unresolved source behavior.

@@ -16,6 +16,13 @@ COMMANDS = ('search', 'detail', 'form', 'formfill', 'submit')
 OPENCLI_VERSION = '2.0.3'
 
 
+def normalizer_source():
+    try:
+        return Path(__file__).with_name('site-state.js').read_text().strip().removesuffix(';')
+    except OSError as error:
+        raise Refused('ADAPTER_NORMALIZER_MISSING', 'Install the shared site-state normalizer before using migrated site readers.') from error
+
+
 def identifier(value):
     if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,62}', value):
         raise Refused('ADAPTER_NAME', 'Use a site, layer or command name of lowercase letters, digits and hyphens.')
@@ -40,9 +47,10 @@ class SiteAdapters:
     This module never accepts a grant or a boolean as submit authorization.
     """
 
-    def __init__(self, root=None, runner=None):
+    def __init__(self, root=None, runner=None, *, normalizer=None):
         self.root = Path(root) if root is not None else Path.home() / '.opencli/clis'
         self.runner = runner
+        self.normalizer = normalizer
 
     def describe(self, site, *, company=None, application=None):
         site = identifier(site)
@@ -100,7 +108,15 @@ class SiteAdapters:
                     raise Refused('ADAPTER_READER', 'Cannot read the site reader.') from error
                 if hashlib.sha256(data).hexdigest() != spec['sha256']:
                     raise Refused('ADAPTER_READER_CHANGED', 'The site reader differs from its manifest digest.')
-                reader = dict(path=str(path), sha256=spec['sha256'], source=data.decode())
+                try:
+                    text = data.decode()
+                except UnicodeDecodeError as error:
+                    raise Refused('ADAPTER_READER', 'The site reader must be UTF-8 JavaScript.') from error
+                reader = dict(path=str(path), sha256=spec['sha256'], source=text)
+                if spec.get('normalizer') == 'site-state-v1':
+                    normalizer = self.normalizer or normalizer_source()
+                    reader['normalizer_sha256'] = hashlib.sha256(normalizer.encode()).hexdigest()
+                    reader['source'] = text.replace('__CAREER_NORMALIZE_SITE_STATE__', '('+normalizer+')')
         # NOTES.md is automatic even for adapters whose manifest omits it.
         if (directory / 'NOTES.md').exists() and not any(n['path'] == 'NOTES.md' for n in notes):
             notes.insert(0, dict(layer='platform', path='NOTES.md', text=inside(directory, 'NOTES.md').read_text()))
@@ -126,6 +142,8 @@ class SiteAdapters:
         if selected.get('core_reader'):
             from reader_source import native_reader_source
             arguments.extend(['--core-reader', native_reader_source()])
+        if selected.get('normalizer'):
+            arguments.extend(['--normalizer', self.normalizer or normalizer_source()])
         request = dict(site=site, operation=command, command=selected['name'], arguments=list(arguments), reader=knowledge['reader'],
                        argv=['run', 'jobs', '--site', site, '--', site, selected['name'], *arguments],
                        knowledge=knowledge)

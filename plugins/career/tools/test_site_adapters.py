@@ -11,6 +11,9 @@ from site_adapters import SiteAdapters
 from site_adapter_import import convert, plan_import
 from test_form_reader import reader
 
+# This suite verifies the protocol; test_site_state.py exercises real normalization.
+FIXTURE_NORMALIZER = '((core, observation) => ({...core,site_state:observation.state,site_fields:observation.fields}))'
+
 
 @pytest.fixture
 def adapters(tmp_path):
@@ -79,6 +82,14 @@ def test_submit_never_uses_a_standing_grant_or_historical_ruling(adapters):
         raise Refused('CURRENT_REQUEST_REQUIRED', 'Ledger refused a historical ruling.')
     with pytest.raises(Refused):
         api.invoke('example', 'submit', execute=engine, context={'ruling':{'approved':True}})
+    context = dict(current_request_id='a'*32, posting_id='role', fill_digest='b'*64,
+        review_digest='c'*64, material_digest='d'*64,
+        browser=dict(handle='handle', tab='tab', account='jobs', site='example', context='owned-context'))
+    with pytest.raises(Refused, match='Ledger refused'):
+        api.invoke('example', 'submit', execute=engine, context=context)
+    for bad in (True, {'grant':True}, {'current_request_id':'a'*32}, {**context, 'fill_digest':True}):
+        with pytest.raises(Refused, match='requires the engine'):
+            api.invoke('example', 'submit', execute=lambda *args, **kwargs:pytest.fail('bad context executed'), context=bad)
     assert not called
 
 
@@ -131,7 +142,7 @@ def test_converter_maps_hashes_preserves_closure_and_refuses_overwrite(source, t
     closure = json.loads((destination / 'example/migration/apply_example.json').read_text())
     assert set(closure['modules']) == {'apply_example.py', 'helper.py'}
     assert (destination / 'searchboard/parse.js').is_file()
-    assert SiteAdapters(destination).describe('example')['reader']['source'].startswith('(() =>')
+    assert SiteAdapters(destination, normalizer=FIXTURE_NORMALIZER).describe('example')['reader']['source'].startswith('(async (hashFiles=')
     with pytest.raises(Refused) as error:
         convert(source, destination, domains={'example':'careers.example.invalid'})
     assert error.value.code == 'ADAPTER_EXISTS'
@@ -162,6 +173,90 @@ def test_generated_adapters_load_and_invoke_through_pinned_opencli(source, tmp_p
         return json.loads(result.stdout)['result']
     assert command('searchboard', 'search', {}) == [{'title':'Fixture engineer'}]
     result = command('example', 'form', {'core-reader':native_reader_source()})
-    assert result['site'] == {'title':'Fixture', 'question':'Favourite topic'}
-    assert result['core']['fields'][0]['name'] == 'Favourite topic'
+    assert result['site_state'] == {'title':'Fixture', 'question':'Favourite topic'}
+    assert result['fields'][0]['name'] == 'Favourite topic'
     assert reader.posts == []
+
+
+@pytest.fixture
+def provider_adapters(tmp_path):
+    from site_adapter_import import assert_complete
+    source = Path(__file__).parent / 'fixtures/site-import-source'
+    destination = tmp_path / '.opencli/clis'
+    domains = {name:'careers.example.invalid' for name in ('workday','lever','smartrecruiters','ashby','greenhouse',
+        'amazon','linkedin','indeed','meta','bamboohr','jobtoolz','workable','realhand')}
+    receipt = convert(source, destination, domains=domains)
+    assert_complete(receipt)
+    return SiteAdapters(destination, normalizer=FIXTURE_NORMALIZER), receipt
+
+
+def adapter_command(reader, browser_dependencies, adapters, site, command, arguments=None, *, succeeds=True):
+    import subprocess
+    result = subprocess.run(['node', str(Path(__file__).parent / 'testing/opencli_site_adapters.mjs'),
+        browser_dependencies['opencli'], str(adapters.root), site, command, json.dumps(arguments or {})],
+        env=reader.env, text=True, capture_output=True)
+    if not succeeds:
+        assert result.returncode != 0
+        return result.stderr
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)['result']
+
+
+PROVIDER_HTML = {
+    'workday': '''<h1 data-automation-id="jobPostingHeader">Fixture engineer</h1>
+      <ol data-automation-id="progressBar"><li data-automation-id="progressBarActiveStep"><label>1</label><label>My Information</label></li></ol>
+      <form><div data-automation-id="formField-firstName"><label for="name">Name</label><input id="name"></div>
+      <button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button></form>''',
+    'lever': '''<h2>Fixture engineer</h2><form id="application-form"><li class="application-question">
+      <label class="application-label" for="name">Name</label><input id="name" name="name"></li>
+      <button id="btn-submit">Submit application</button></form>''',
+    'smartrecruiters': '''<h1>Application</h1><form><spl-input id="first-name-input"></spl-input>
+      <label for="name">Extra name<input id="name"></label><button>Submit application</button></form>
+      <script>document.querySelector('spl-input').attachShadow({mode:'open'}).innerHTML=
+        '<label for="inner-name">Given name</label><input id="inner-name" aria-label="Given name" required>';</script>''',
+    'ashby': '''<h1>Application</h1><form><label for="name">Name</label><input id="name" data-field-path="_systemfield_name">
+      <button>Submit application</button></form>''',
+    'greenhouse': '''<h1>Application</h1><form id="application_form"><label for="name">Name</label><input id="name" name="first_name">
+      <button>Submit application</button></form>''',
+}
+
+
+@pytest.mark.parametrize('site', list(PROVIDER_HTML))
+def test_provider_read_fill_and_submit_refusal_through_pinned_opencli(site, provider_adapters, reader, browser_dependencies):
+    from reader_source import native_reader_source
+    adapters, _ = provider_adapters
+    reader(PROVIDER_HTML[site])
+    page = adapter_command(reader, browser_dependencies, adapters, site, 'form', {'core-reader':native_reader_source()})
+    assert any(field['name'] in ('Name', 'Extra name', 'Given name') for field in page['fields'])
+    if site == 'workday':
+        assert page['site_state']['step'] == 'My Information'
+        helper = adapter_command(reader, browser_dependencies, adapters, site, 'form', {'helper':'options'})
+        assert helper['options'] == []
+    if site == 'lever':
+        assert page['site_state']['on_form']
+        helper = adapter_command(reader, browser_dependencies, adapters, site, 'form', {'helper':'fields'})
+        assert any(field['label'] == 'Name' for field in helper)
+    if site == 'smartrecruiters':
+        assert any(field['label'] == 'Given name' for field in page['site_state'])
+    filled = adapter_command(reader, browser_dependencies, adapters, site, 'formfill', {'selector':'#name', 'value':'Fixture Person'})
+    assert filled['verified'] and reader.command('eval', 'document.querySelector("#name").value') == 'Fixture Person'
+    # Descriptor is exactly the parent-owned reader extension interface.
+    observed = reader.command('eval', '(async()=>{const core=await ('+native_reader_source()+')();return await ('+
+        adapters.describe(site)['reader']['source']+')(true,{},core);})()')
+    assert observed['fields'] and 'site_state' in observed
+    assert 'CURRENT_REQUEST_REQUIRED' in adapter_command(reader, browser_dependencies, adapters, site, 'submit', succeeds=False)
+    assert not reader.posts
+
+
+def test_pure_workday_greenhouse_and_ashby_helpers_run_through_opencli(provider_adapters, reader, browser_dependencies):
+    adapters, _ = provider_adapters
+    reader('<h1>Fixture</h1>')
+    def helper(site, function, values):
+        command = adapters.describe(site)['commands']['detail']['name']
+        return adapter_command(reader, browser_dependencies, adapters, site, command, {'helper':function,'input':json.dumps(values)})
+    result = helper('workday', 'tenant_info', {'url':'https://example.wd5.myworkdayjobs.com/en-US/Engineering/job/Somewhere/Engineer_REQ-42'})
+    assert result['tenant'] == 'example' and result['job_id'] == 'REQ-42'
+    assert helper('greenhouse','parse_greenhouse',{'url':'https://boards.greenhouse.io/example/jobs/123'}) == ['example','123']
+    fields = helper('ashby','ashby_fields',{'job':{'applicationForm':{'sections':[{'fieldEntries':[
+        {'isRequired':True,'field':{'path':'test','title':'Favourite topic','type':'ShortText'}}]}]}}})
+    assert fields[0]['label'] == 'Favourite topic' and fields[0]['required']
