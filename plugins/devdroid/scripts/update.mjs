@@ -234,9 +234,19 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
     for(const runtime of installedRuntimes)backups.push(backupRuntime(runtime,path.join(backup,runtime.kind+(runtime.account?'-'+runtime.account:'')),env,platform));
     if(backups.length)write(path.join(backup,'receipt.json'),{installed:plan.installed,latest:plan.latest,backups});
     for(const runtime of installedRuntimes){
-      const result=await runtimeCommand(runtime,runtime.kind==='text'?'install':'setup',providers,env);
-      if(runtime.kind==='text')textInstalls.push({runtime,backup:result.backup});
-      await start(runtime,providers,options);doctors.push({plugin:runtime.kind,account:runtime.account,result:await health(runtime,providers,env)});
+      let pendingSetup,installed;
+      try{installed=await runtimeCommand(runtime,runtime.kind==='text'?'install':'setup',providers,env);}
+      catch(error){
+        // A protected login refusal is recoverable only if a fresh doctor proves
+        // the installed runtime healthy and confirms that same login is blocked.
+        if(runtime.kind!=='sign-in'||error.report?.code!=='EXTENSION_MIGRATION_PENDING'||error.report?.detail?.code!=='EXTENSION_MIGRATION_PENDING'||typeof error.report.detail.login!=='string')throw error;
+        pendingSetup=error;
+      }
+      if(runtime.kind==='text')textInstalls.push({runtime,backup:installed?.backup});
+      await start(runtime,providers,options);
+      const result=await health(runtime,providers,env);
+      if(pendingSetup&&!(result.data?.healthy===true&&result.data.extensionMigrations?.some(m=>m.code==='EXTENSION_MIGRATION_PENDING'&&m.login===pendingSetup.report.detail.login)))throw pendingSetup;
+      doctors.push({plugin:runtime.kind,account:runtime.account,result});
     }
     const career=sourceFor(providers,'career');
     if(career)doctors.push({plugin:'career',result:await run('python3',[path.join(career,'tools/doctor.py')],{env,json:true,timeout:120000})});

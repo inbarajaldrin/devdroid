@@ -42,7 +42,7 @@ export async function assertPrivateMigration(file,root,execute=run){
   }
   return 'No legacy browser or daemon control remains active';
 }
-export async function retireLegacyExtensions(file,root,chrome,{launch,pendingOnly=false}={}){
+export async function retireLegacyExtensions(file,root,chrome,{launch,pendingOnly=false,deadline=Infinity}={}){
   if(!fs.existsSync(file))return [];
   const {withBrowser,loginOrigins,firstOpenDecision}=await import('./carry.mjs'),{browserCDP}=await import('../browser/opencli-bridge.mjs');
   const {profilePid}=await import('../browser/ext-bridge.mjs'),{keepSessions}=await import('./cookies.mjs'),guard=await import('./cookie-guard.mjs');
@@ -51,6 +51,8 @@ export async function retireLegacyExtensions(file,root,chrome,{launch,pendingOnl
     if(!local(a.machine)||!fs.existsSync(path.join(a.bridge.profileDir,'Default')))continue;
     const pending=extensionMigrationFile(root,a.bridge.profileDir);
     if(pendingOnly&&!fs.existsSync(pending))continue;
+    // Leave time for Chrome's startup; an unattempted pending login stays blocked.
+    if(pendingOnly&&Date.now()+40000>=deadline)continue;
     await locked(path.join(root,'locks',a.bridge.name),async()=>{
       insist(!await profilePid(a.bridge.profileDir),'LEGACY_CONTROL_RUNNING',`Close ${name} before migrating its extension`);
       insist(!bridgeWork(a).reasons.length,'BRIDGE_LEASED',`Finish active work for ${name} before migrating its extension`);
@@ -100,7 +102,7 @@ export async function retireLegacyExtensions(file,root,chrome,{launch,pendingOnl
           }
           step='preserving saved sessions';await keepSessions(endpoint,loginOrigins(a),browserCDP);
           await send('Target.closeTarget',{targetId});
-        },{timeout:60000}),{launch:async(binary,args,options)=>{
+        },{timeout:60000,deadline}),{launch:async(binary,args,options)=>{
           const start=launch||(await import('../browser/launch.mjs')).launchChrome;
           return start(binary,[...args.filter(a=>a!=='--disable-extensions'),'--enable-unsafe-extension-debugging',`--proxy-server=http://127.0.0.1:${sink.address().port}`,'--proxy-bypass-list=<-loopback>'],options);
         }});

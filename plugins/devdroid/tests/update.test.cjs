@@ -62,9 +62,14 @@ else if(bin==='node'){
   if(process.env.TEXT_DEFER_BACKUP_PRUNE!=='1'){console.error('cleanup must wait for health');process.exit(1);}
   const base=args[args.indexOf('--directory')+1],account=args[args.indexOf('--account')+1],dir=account==='main'?base:path.join(base,'accounts',account);put(path.join(dir,'runtime/marker'),'new text '+account);put(path.join(dir,'source-manifest.json'),{new:true});
   if(process.env.FAIL_AT==='text-'+account){console.error('upgrade failed for '+account);process.exit(1);}output({ok:true,backup:path.join(dir,'runtime-backup-100')});
- }else if(script.endsWith('sign-in.mjs')&&command==='setup'){put(path.join(process.env.SIGN_IN_HOME,'runtime/marker'),'new browser');put(path.join(process.env.SIGN_IN_HOME,'opencli/marker'),'new cli');put(path.join(process.env.SIGN_IN_HOME,'install.json'),{new:true});output({ok:true,data:{healthy:true}});}
+ }else if(script.endsWith('sign-in.mjs')&&command==='setup'){
+  put(path.join(process.env.SIGN_IN_HOME,'runtime/marker'),'new browser');put(path.join(process.env.SIGN_IN_HOME,'opencli/marker'),'new cli');put(path.join(process.env.SIGN_IN_HOME,'install.json'),{new:true});
+  if(process.env.SIGN_IN_SETUP_FAILURE){console.error(JSON.stringify({ok:false,code:process.env.SIGN_IN_SETUP_FAILURE==='pending'?'EXTENSION_MIGRATION_PENDING':'INSTALL_CHANGED',error:'setup refused',detail:read('extension-migrations.json')[0]}));process.exit(1);}
+  output({ok:true,data:{healthy:true}});
+ }
  else if(command==='review-needed')output({ok:true,data:fs.existsSync(path.join(home,'review-needed.json'))?read('review-needed.json'):{count:0,logins:[]}});
  else if(command==='doctor'&&process.env.DOCTOR_BAD==='1'&&!script.includes('runtime/'))output({ok:false,issues:[{code:'BAD_HEALTH',error:'fake health failure'}],next:'run repair'});
+ else if(command==='doctor'&&script.endsWith('sign-in.mjs')&&process.env.SIGN_IN_DOCTOR_BAD&&!script.includes('runtime/')){console.error(JSON.stringify({ok:false,code:'DOCTOR_FAILED',detail:{healthy:false,checks:[{name:'installed-files',ok:false,code:'INSTALL_CHANGED'}],extensionMigrations:read('extension-migrations.json')}}));process.exit(1);}
  else if(command==='doctor'&&script.endsWith('sign-in.mjs')&&fs.existsSync(path.join(home,'extension-migrations.json')))output({ok:true,data:{healthy:true,extensionMigrations:read('extension-migrations.json')}});
  else output({ok:true,data:{healthy:true}});
 }else if(bin==='launchctl'){
@@ -152,12 +157,28 @@ test('a successful update offers one review with the inventory count; a failed u
   assert.equal(error.ok,false);assert.equal(error.signInReview,undefined);assert.ok(!failed.calls().some(c=>c.args[1]==='review-needed'));
 });
 test('a safely deferred login migration completes updates and retains its actionable report',async t=>{
+ for(const failure of ['', 'pending']){
   const f=fixture(t),pending=[{login:'portal',code:'EXTENSION_MIGRATION_PENDING',step:'Extensions.uninstall',message:'Close the login Chrome, check the desktop key store, then run sign-in setup again. The original profile was left unchanged; browser control remains blocked.',retry:['setup']}];
+  f.env.SIGN_IN_SETUP_FAILURE=failure;
   f.put(path.join(f.home,'extension-migrations.json'),pending);
   const {applyUpdate}=await import('../scripts/update.mjs'),result=await applyUpdate(await prepare(f),{env:f.env,confirmed:true,platform:'linux'});
-  assert.equal(result.ok,true);assert.deepEqual(result.signInMigrations,pending);assert.match(result.message,/need attention/);
+  assert.equal(result.ok,true,result.error);assert.deepEqual(result.signInMigrations,pending);assert.match(result.message,/need attention/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.env.XDG_CACHE_HOME,'devdroid/last-update.json'))).signInMigrations,pending);
   assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'profiles/person/marker'),'utf8'),'preserve login');
+  assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'runtime/marker'),'utf8'),'new browser');
+  assert.equal(f.calls().filter(c=>c.args[1]==='setup').length,1);
+ }
+});
+test('pending logins cannot hide an installation failure from update rollback',async t=>{
+ for(const failure of ['setup','doctor']){
+  const f=fixture(t);f.put(path.join(f.home,'extension-migrations.json'),[{login:'portal',code:'EXTENSION_MIGRATION_PENDING',retry:['setup']}]);
+  f.env.SIGN_IN_SETUP_FAILURE=failure==='setup'?'integrity':'pending';
+  if(failure==='doctor')f.env.SIGN_IN_DOCTOR_BAD='1';
+  const {applyUpdate}=await import('../scripts/update.mjs'),result=await applyUpdate(await prepare(f),{env:f.env,confirmed:true,platform:'linux'});
+  assert.equal(result.ok,false);assert.equal(result.rolledBack,true);
+  assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'runtime/marker'),'utf8'),'old browser');
+  assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'profiles/person/marker'),'utf8'),'preserve login');
+ }
 });
 test('failure rolls back all touched runtimes and metadata, restarts old services, preserves live state',async t=>{
   const f=fixture(t),plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');f.env.FAIL_AT='text-personal';const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'linux'});assert.equal(result.ok,false);assert.match(result.error,/personal/);assert.equal(result.rolledBack,true);assert.match(result.recovery,/v1.0.0/);
