@@ -12,6 +12,10 @@ const result={};
 const visit=(node,work)=>{if(!node||typeof node!=='object')return;work(node);for(const value of Object.values(node)){if(Array.isArray(value))for(const item of value)visit(item,work);else if(value&&typeof value==='object')visit(value,work);}};
 for(const node of tree.body){
   if(node.type==='FunctionDeclaration'&&wanted.has(node.id?.name))result[node.id.name]=source.slice(node.start,node.end);
+  if(node.type==='FunctionDeclaration'&&node.id?.name==='detectApi'){
+    result.slug_patterns=[];
+    visit(node,part=>{if(part.regex)result.slug_patterns.push(part.regex);});
+  }
   if(node.type==='VariableDeclaration')for(const declaration of node.declarations){
     if(wanted.has(declaration.id?.name))result[declaration.id.name]=source.slice(declaration.init.start,declaration.init.end);
     if(declaration.id?.name==='PARSERS'&&declaration.init.type==='ObjectExpression')result.parser_names=declaration.init.properties.map(property=>property.key.name||property.key.value);

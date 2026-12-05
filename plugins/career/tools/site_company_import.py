@@ -32,10 +32,62 @@ def _slug(value):
 def _host(value):
     try:
         url=urlsplit(value if '://' in value else 'https://'+value)
-        if url.scheme!='https' or not url.hostname or url.username or url.password:raise ValueError()
-        return url.netloc.lower()
+        if (url.scheme!='https' or not url.hostname or url.username or url.password or url.port or
+                not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+',url.hostname.lower())):raise ValueError()
+        return url.hostname.lower()
     except (ValueError,TypeError,AttributeError):
         return None
+
+
+def _observations(root):
+    """Read declared company records and posting URLs without running site code."""
+    companies=[];postings={}
+    if root is None:return companies,postings
+    for name in ('companies.yml','companies.yaml','companies.json'):
+        file=root/name
+        if not file.is_file():continue
+        raw=file.read_bytes();value=json.loads(raw) if file.suffix=='.json' else yaml.safe_load(raw)
+        if isinstance(value,dict) and isinstance(value.get('companies'),list):
+            companies.append((name,digest(raw),value['companies']))
+    for file in sorted((root/'data/postings').glob('*.json')):
+        raw=file.read_bytes();value=json.loads(raw)
+        if not isinstance(value,dict) or not isinstance(value.get('company'),str):continue
+        for field in ('apply_url','application_url','url'):
+            if isinstance(value.get(field),str):
+                postings.setdefault(value['company'].casefold(),[]).append(dict(kind='posting',path=str(file.relative_to(root)),
+                    sha256=digest(raw),field=field,value=value[field]))
+    return companies,postings
+
+
+def _application_domain(adapter,value,company,hosts):
+    domain=_host(value)
+    if not domain:return None
+    path=urlsplit(value).path.strip('/').split('/')[0]
+    if adapter=='workday':
+        declared=company.get('workday') or {}
+        return domain if (domain.endswith('.myworkdayjobs.com') and domain==declared.get('host') and
+                          declared.get('tenant') and declared.get('site')) else None
+    if adapter=='lever':
+        return domain if domain in ('jobs.lever.co','jobs.eu.lever.co') and path==company.get('board') else None
+    if adapter=='workable':
+        return domain if domain=='apply.workable.com' and path==company.get('board') else None
+    return domain if adapter.replace('-','_') in hosts.get(domain,set()) else None
+
+
+def _binding_proposal(adapter,company,index,companies,postings,hosts):
+    evidence=[]
+    for path,sha,rows in companies:
+        if index>=len(rows) or rows[index]!=company:continue
+        for field,value in (('careers_url',company.get('careers_url')),('workday.host',(company.get('workday') or {}).get('host'))):
+            if not isinstance(value,str):continue
+            domain=_application_domain(adapter,value,company,hosts)
+            if domain:evidence.append(dict(kind='company',path=path,sha256=sha,field=field,index=index,
+                company_index=index,domain=domain,value=value))
+    for record in postings.get(company['name'].casefold(),[]):
+        domain=_application_domain(adapter,record['value'],company,hosts)
+        if domain:evidence.append(dict(record,company_index=index,domain=domain))
+    domains=sorted({item['domain'] for item in evidence})
+    return domains,evidence
 
 
 def _source_file(root,relative,source_files):
@@ -90,6 +142,7 @@ def _search_module(login,domain,configuration,recipe,knowledge,company_key):
     workday_max=int(knowledge.get('WORKDAY_MAX_PAGES','15')) if knowledge else 15
     return prefix+'cli({...'+json.dumps(metadata)+''',func:async(args)=>{
       const {readFeed}=await import(args['feed-core']);
+      if(configuration.search_capability==='unsupported')throw Object.assign(Error('This target had no automated search; use its preserved manual channel and notes'),{code:'ADAPTER_SEARCH_UNSUPPORTED'});
       const options={root:fileURLToPath(new URL('./companies/COMPANY/',import.meta.url)),settings:JSON.parse(args['feed-settings'])};
       if(recipe)return await readFeed(recipe,options);
       const api=typeof detectApi==='function'?detectApi(configuration):null;
@@ -133,7 +186,8 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         raise Refused('ADAPTER_COMPANY_FORMAT','Templates and site mappings must be objects.')
     result=copy.deepcopy(config);settings=result.pop('settings',None)
     source_files={};knowledge=_feed_knowledge(root,source_files)
-    pending=[];mapping=[];output={};manifests={};used={};resolved=[];binding_pending=[]
+    pending=[];limitations=[];mapping=[];output={};manifests={};used={};resolved=[];binding_pending=[];proposed={}
+    company_observations,posting_observations=_observations(root)
     tools=None
 
     def put(relative,text,*,replace=False):
@@ -211,10 +265,26 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         row_pending=[]
         for extra in ('feed_recipes','search','search_config','searches'):
             if original.get(extra):row_pending.append(dict(index=index,name=name,adapter=adapter,reason='Additional source search configuration needs an explicit executable mapping',field=extra,code='ADAPTER_SEARCH_MAPPING_REQUIRED'))
+        slug=configuration.get('board')
+        if not slug and knowledge:
+            for pattern in knowledge.get('slug_patterns',[]):
+                match=re.search(pattern['pattern'],configuration.get('careers_url') or '',re.I if 'i' in pattern.get('flags','') else 0)
+                if match:
+                    slug=match.group(1);break
         supported=bool(recipe and recipe.get('url')) or bool(knowledge and
-            (configuration.get('ats') in knowledge.get('parser_names',[]) and configuration.get('board') or
+            (configuration.get('ats') in knowledge.get('parser_names',[]) and slug or
              configuration.get('ats')=='workday' and all((configuration.get('workday') or {}).get(k) for k in ('host','tenant','site')) and knowledge.get('workday_parser')))
-        if not supported:row_pending.append(dict(index=index,name=name,adapter=adapter,reason='No observed executable company feed mapping',code='ADAPTER_FEED_MAPPING_REQUIRED'))
+        row_limitations=[]
+        if not supported:
+            configured=any(original.get(key) for key in ('feed','feed_recipe','feed_recipes','search','search_config','searches'))
+            configured=configured or bool(original.get('board') or original.get('workday'))
+            if configured:
+                row_pending.append(dict(index=index,name=name,adapter=adapter,reason='A configured automated source needs an executable mapping',code='ADAPTER_FEED_MAPPING_REQUIRED'))
+            else:
+                row_limitations.append(dict(index=index,name=name,adapter=adapter,blocking=False,
+                    code='ADAPTER_SEARCH_UNSUPPORTED',reason='This target had no automated feed in the source',
+                    channel='email' if original.get('ats')=='email' else 'manual-browser'))
+                configuration['search_capability']='unsupported'
         if recipe:
             parsed=urlsplit(str(recipe.get('url') or ''))
             if parsed.username or parsed.password:
@@ -235,6 +305,7 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         put(relative+'source.json',json.dumps(configuration,ensure_ascii=False,indent=2)+'\n')
         notes='# '+name+'\n\n'+str(original.get('note') or original.get('notes') or '')+'\n'
         if row_pending:notes+='\nThe source needs an observed feed mapping before search can run.\n'
+        if row_limitations:notes+='\nThis target has no automated search. Use its preserved '+row_limitations[0]['channel']+' channel; the target remains enabled.\n'
         put(relative+'NOTES.md',notes)
         if knowledge:put(adapter+'/feed-knowledge.js',_knowledge_module(knowledge))
         put(adapter+'/company-'+layer_key+'.js',_search_module(namespace,domain,configuration,recipe,knowledge,layer_key))
@@ -243,19 +314,28 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         if domain is None:command.pop('domain')
         layer=dict(version=1,login=login,commands={'search':command},notes=['companies/'+layer_key+'/NOTES.md'],
                    source='companies/'+layer_key+'/source.json',migration=dict(source_sha256=source_hash))
+        layer['capabilities']={'search':{'status':'implemented' if supported else 'unsupported' if row_limitations else 'pending',
+                                       'code':None if supported else 'ADAPTER_SEARCH_UNSUPPORTED' if row_limitations else 'ADAPTER_FEED_MAPPING_REQUIRED'}}
         if original.get('search_arguments'):
             if not isinstance(original['search_arguments'],list) or any(not isinstance(arg,str) for arg in original['search_arguments']):
                 raise Refused('ADAPTER_COMPANY_FORMAT','Search arguments must be a list of strings.')
             command['arguments']=copy.deepcopy(original['search_arguments'])
         explicit=hint.get('domains')
         if isinstance(explicit,str):explicit=[explicit]
-        if explicit is not None and (not isinstance(explicit,list) or any(not _host(host) for host in explicit)):
+        if explicit is not None and (not isinstance(explicit,list) or any(not isinstance(host,str) or _host(host)!=host for host in explicit)):
             raise Refused('ADAPTER_COMPANY_FORMAT','Explicit application domains must be HTTPS hostnames.')
         app_domains=sorted(set(_host(host) for host in explicit)) if explicit else []
         module=adapter.replace('-','_')+'_page'
-        page_file=tools/(module+'.py') if tools else None
+        page_file=tools/(module+'.py') if tools and module not in ('form_page','render_page') else None
         browser_ops={operation:spec for operation,spec in base.get('platform',{}).get('commands',{}).items()
                      if spec.get('transport','sign-in')!='public' and spec.get('browser') is not False}
+        domain_evidence=[]
+        if explicit is None and (browser_ops or page_file and page_file.is_file()):
+            app_domains,domain_evidence=_binding_proposal(adapter,original,index,company_observations,posting_observations,hosts)
+            if app_domains:
+                proposed[name]=dict(adapter=adapter,login=login,adapter_company=layer_key,command_site=namespace,
+                    domains=app_domains,domain_evidence=domain_evidence)
+                for item in domain_evidence:source_files[item['path']]=item['sha256']
         bound=False
         if app_domains and len(app_domains)==1 and page_file and page_file.is_file():
             source=Source(tools)
@@ -274,13 +354,16 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
                 raw=page_file.read_bytes()
                 resolved.append(dict(source=module+'.py',source_sha256=digest(raw),adapter=adapter,site=login,index=index,
                     adapter_company=layer_key,login=login,command_site=namespace,domains=app_domains,
-                    required_for=['form','formfill','submit'],reader=dict(path=relative+'page-reader.js',sha256=digest(text.encode()))))
+                    required_for=['form','formfill','submit'],domain_evidence=domain_evidence,
+                    reader=dict(path=relative+'page-reader.js',sha256=digest(text.encode()))))
                 bound=True
         if not bound and (browser_ops or page_file and page_file.is_file()):
             check=dict(index=index,name=name,adapter=adapter,adapter_company=layer_key,login=login,command_site=namespace,
                 source=module+'.py',domains=app_domains,required_for=list(browser_ops) or ['form','formfill','submit'],
                 code='ADAPTER_DOMAIN_UNBOUND',reason='Company application helpers need an explicitly verified application origin')
             binding_pending.append(check);row_pending.append(check)
+        if not page_file and not browser_ops:
+            layer['capabilities']['form']={'status':'core-at-observed-application-origin','registration':'on-first-application'}
         page=original.get('page_script')
         if page:
             _,data=_source_file(root,page,source_files)
@@ -297,8 +380,9 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         for field in SITE_KEYS:company.pop(field,None)
         company.update(login=login,adapter=adapter,adapter_company=layer_key)
         pending.extend(row_pending)
+        limitations.extend(row_limitations)
         mapping.append(dict(index=index,name=name,login=login,adapter=adapter,adapter_company=layer_key,
-            command_site=namespace,source_sha256=source_hash,registration_needs=[],binding_pending=[row for row in row_pending if row.get('code')=='ADAPTER_DOMAIN_UNBOUND'],pending=row_pending,
+            command_site=namespace,source_sha256=source_hash,registration_needs=[],binding_pending=[row for row in row_pending if row.get('code')=='ADAPTER_DOMAIN_UNBOUND'],pending=row_pending,limitations=row_limitations,capabilities=layer['capabilities'],
             files=[path for path in output if path.startswith(relative) or path==adapter+'/company-'+layer_key+'.js']))
 
     if isinstance(result.get('title_filter_fulltime'),dict):result['title_filter_fulltime'].pop('workday_search',None)
@@ -334,5 +418,5 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
                 code='ADAPTER_DOMAIN_UNBOUND',reason='An inherited browser operation has no declared domain',required_for=[op for need in unknown for op in need['required_for']])
             binding_pending.append(check);pending.append(check);row['binding_pending'].append(check);row['pending'].append(check)
     return dict(version=1,opencli=OPENCLI_VERSION,companies=result,settings=settings,company_mapping=mapping,
-        resolved_base_bindings=resolved,binding_pending=binding_pending,
-        source_files=source_files,files={path:digest(text.encode()) for path,text in sorted(output.items())},pending=pending,complete=not pending)
+        resolved_base_bindings=resolved,binding_pending=binding_pending,proposed_site_mapping=proposed,
+        source_files=source_files,files={path:digest(text.encode()) for path,text in sorted(output.items())},pending=pending,limitations=limitations,complete=not pending)

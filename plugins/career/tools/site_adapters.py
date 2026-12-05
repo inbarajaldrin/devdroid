@@ -97,7 +97,7 @@ class SiteAdapters:
                 selected = identifier(selected)
                 if selected in group:
                     layers.append((kind + '/' + selected, group[selected]))
-        commands, notes, versions, reader, field_rules, login = {}, [], [], None, [], site
+        commands, notes, versions, reader, field_rules, login, capabilities = {}, [], [], None, [], site, {}
         for name, layer in layers:
             if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
                     isinstance(layer.get('version'), bool) or layer['version'] < 1 or
@@ -118,6 +118,10 @@ class SiteAdapters:
                 commands[operation] = dict(command)
             if layer.get('login') is not None:
                 login=identifier(layer['login'])
+            if 'capabilities' in layer:
+                if not isinstance(layer['capabilities'],dict):
+                    raise Refused('ADAPTER_FORMAT','Adapter capabilities must be an operation map.')
+                capabilities.update(layer['capabilities'])
             files = layer.get('notes', [])
             if not isinstance(files, list):
                 raise Refused('ADAPTER_FORMAT', 'Layer notes must be a list of relative paths.')
@@ -169,7 +173,7 @@ class SiteAdapters:
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
             entry['required_for'].append(operation)
         return dict(site=site, login=login, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes,
-                    reader=reader, field_rules=field_rules, domains=domains, registration_needs=list(needs.values()))
+                    reader=reader, field_rules=field_rules, domains=domains, registration_needs=list(needs.values()),capabilities=capabilities)
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
         if command not in COMMANDS:

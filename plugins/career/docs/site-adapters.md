@@ -155,6 +155,27 @@ closure resolves a base missing-domain entry only through a proof containing
 The importer retains original base pending entries and matches these proofs
 individually; other unsupported helpers remain unresolved.
 
+Without an explicit domain override, `proposed_site_mapping` can bind a helper
+from matching company records or existing posting URLs. Each `domain_evidence`
+entry includes `kind` (`company` or `posting`), source-relative `path`, raw-file
+`sha256`, `field`, `company_index`, `domain`, and exact observed `value`.
+Company entries also include their source row `index`. Supported fields are
+company `careers_url`/`workday.host` and posting `url`/`apply_url`/`application_url`.
+Platform and board matching happen in the converter; the installer verifies
+the hashed bytes, selected field, domain and generated reader closure again.
+Caller mappings are unchanged and take precedence. Proposals participate in
+preview/apply equality. Public API hosts and personal technology-focus labels
+provide no application-origin evidence.
+
+The receipt's `limitations` and per-layer `capabilities` distinguish targets
+whose source had no automated search from configured automation awaiting a
+port. A manual target stays enabled, keeps its source settings and notes, and
+its search command raises `ADAPTER_SEARCH_UNSUPPORTED`; that preserved
+limitation is nonblocking. A configured feed without an executable mapping
+stays blocking in `pending`. Targets without legacy browser helpers use core
+form handling after an application URL is observed; they do not require a
+speculative employer registration during migration.
+
 `describe()` exposes effective `login`, command `site` namespaces, `domains`,
 and `registration_needs` entries containing `account: "jobs"`, `site`,
 `domains`, and `required_for`. A missing domain remains an empty-domain entry;

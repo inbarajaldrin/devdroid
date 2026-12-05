@@ -107,11 +107,29 @@ def test_legacy_native_feed_parser_and_page_reader_move_outside_career_home(tmp_
     assert (source/'feed.yml').is_file() and (source/'recipes/page.js').is_file()
 
 
-def test_unknown_company_sources_are_individual_typed_pending_entries(tmp_path):
-    receipt=convert_companies({'companies':[{'name':'Unmapped','ats':'custom','careers_url':'https://unknown.example.invalid','domain':'robotics'}]},tmp_path/'clis')
-    assert not receipt['complete'] and receipt['pending'][0]['code']=='ADAPTER_FEED_MAPPING_REQUIRED'
+def test_unautomated_manual_targets_keep_visible_nonblocking_limitations(tmp_path,public_runtime):
+    receipt=convert_companies({'companies':[{'name':'Unmapped','ats':'custom','enabled':True,
+        'careers_url':'https://unknown.example.invalid','domain':'robotics'}]},tmp_path/'clis')
+    assert receipt['complete'] and not receipt['pending']
+    assert receipt['limitations'][0]['code']=='ADAPTER_SEARCH_UNSUPPORTED' and not receipt['limitations'][0]['blocking']
     assert receipt['company_mapping'][0]['index']==0 and not receipt['company_mapping'][0]['registration_needs']
     assert receipt['companies']['companies'][0]['domain']=='robotics'
+    assert receipt['companies']['companies'][0]['enabled'] is True
+    api=SiteAdapters(tmp_path/'clis');knowledge=api.describe('unmapped',company='unmapped')
+    assert knowledge['capabilities']['search']['status']=='unsupported'
+    assert knowledge['capabilities']['form']['registration']=='on-first-application'
+    def run(argv,**kwargs):
+        result=subprocess.run(argv,capture_output=True,text=True)
+        assert result.returncode==1 and 'ADAPTER_SEARCH_UNSUPPORTED' in result.stderr
+        return '{"ok":false,"code":"ADAPTER_SEARCH_UNSUPPORTED"}'
+    api.runner=run
+    assert api.invoke('unmapped','search',company='unmapped')['result']['code']=='ADAPTER_SEARCH_UNSUPPORTED'
+
+
+def test_configured_automated_feed_without_parser_remains_blocking(tmp_path):
+    receipt=convert_companies({'companies':[{'name':'Configured','ats':'greenhouse','board':'fixture-board'}]},tmp_path/'clis')
+    assert not receipt['complete'] and not receipt['limitations']
+    assert receipt['pending'][0]['code']=='ADAPTER_FEED_MAPPING_REQUIRED'
 
 
 def test_two_companies_bind_one_platform_to_explicit_distinct_browser_origins(tmp_path):
@@ -155,3 +173,39 @@ def test_registration_needs_keep_unbound_operation_distinct_from_known_origin(tm
     needs=SiteAdapters(root.parent).describe('example')['registration_needs']
     assert needs==[{'account':'jobs','site':'example','domains':['jobs.example.invalid'],'required_for':['form']},
                    {'account':'jobs','site':'example','domains':[],'required_for':['formfill']}]
+
+
+def test_observed_postings_and_company_tenant_propose_hashed_application_domains(tmp_path):
+    source=tmp_path/'legacy';(source/'tools').mkdir(parents=True)
+    (source/'data/postings').mkdir(parents=True)
+    (source/'tools/workday_page.py').write_text('STATE="() => ({step: \\"Review\\"})"\nFIELDS="() => []"\n')
+    (source/'tools/lever_page.py').write_text('STATE="() => ({title: \\"Apply\\"})"\nFIELDS="() => []"\n')
+    config={'companies':[
+        {'name':'Tenant','ats':'workday','domain':'simulation','workday':{'host':'tenant.wd5.myworkdayjobs.com','tenant':'tenant','site':'External'},
+         'feed_recipe':{'url':'https://api.example.invalid/jobs','items':'jobs','fields':{'title':'title','url':'url'}}},
+        {'name':'Lever','ats':'lever','board':'observed-board','feed_recipe':{'url':'https://api.example.invalid/lever','items':'jobs','fields':{'title':'title','url':'url'}}}]}
+    (source/'companies.json').write_text(json.dumps(config))
+    posting={'company':'Lever','url':'https://jobs.lever.co/observed-board/fixture-id'}
+    (source/'data/postings/observed.json').write_text(json.dumps(posting))
+    (source/'data/postings/not-application.json').write_text(json.dumps({'company':'Lever','url':'https://api.lever.co/v0/postings/observed-board'}))
+    caller_mapping={};receipt=convert_companies(config,tmp_path/'clis',source_root=source,site_mapping=caller_mapping)
+    assert caller_mapping=={} and receipt['complete']
+    assert len(receipt['resolved_base_bindings'])==2
+    for name,expected in [('Tenant','tenant.wd5.myworkdayjobs.com'),('Lever','jobs.lever.co')]:
+        proposal=receipt['proposed_site_mapping'][name]
+        assert proposal['domains']==[expected]
+        for evidence in proposal['domain_evidence']:
+            assert evidence['domain']==expected
+            assert hashlib.sha256((source/evidence['path']).read_bytes()).hexdigest()==evidence['sha256']
+            assert receipt['source_files'][evidence['path']]==evidence['sha256']
+    assert receipt==convert_companies(config,tmp_path/'again',source_root=source)
+
+
+def test_careers_url_board_slug_uses_observed_source_detection(company_source,tmp_path,public_runtime):
+    receipt=convert_companies({'companies':[{'name':'Observed Ashby','ats':'ashby',
+        'careers_url':'https://jobs.ashbyhq.com/observed-board'}]},tmp_path/'clis',source_root=company_source)
+    assert receipt['complete'] and not receipt['limitations']
+    result,request=public_search(SiteAdapters(tmp_path/'clis'),'ashby','observed-ashby',tmp_path,
+        {'jobs':[{'title':'Fixture','jobUrl':'https://jobs.ashbyhq.com/observed-board/one'}]})
+    assert request['url']=='https://api.ashbyhq.com/posting-api/job-board/observed-board?includeCompensation=true'
+    assert result['result']['data'][0]['title']=='Fixture'
