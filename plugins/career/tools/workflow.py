@@ -201,6 +201,9 @@ class Workflow:
     def gate(self, pid):
         self.settings = read_json(self.root / "settings.json", {})
         rec, fill, review = self.record(pid), self.fill(pid), self.review(pid)
+        from review_policy import configuration as review_configuration, selection, needs_approval
+        policy = review_configuration(self.settings)
+        reviewer_enabled = selection(self.root)['enabled']
         missing = []
         duplicate = self.duplicate_application(rec)
         if duplicate:
@@ -215,9 +218,9 @@ class Workflow:
             missing.append("complete every application step before submission")
         if not fill or fill.get("posting_id") != pid or not fill.get("rows"):
             missing.append("no verified fill")
-        elif review.get("fill_digest") != digest(fill):
-            missing.append("review does not cover this fill")
         else:
+            if reviewer_enabled and policy['require_reviewer'] and review.get('fill_digest') != digest(fill):
+                missing.append('review does not cover this fill')
             if fill.get("material_digest") != self.material_digest(rec):
                 missing.append("profile or resume material changed; release and rebuild the fill")
             if not self.country(rec) and any(AUTH_FACT.search(row["name"]) and row.get("value") for row in fill["rows"]):
@@ -228,7 +231,7 @@ class Workflow:
                 missing.append("application account or employer site changed; rebuild the fill")
             if fill.get("review_min_words") != self.threshold():
                 missing.append("review threshold changed; rebuild the fill")
-            if not review.get("agent_reviewed_at"):
+            if reviewer_enabled and policy['require_reviewer'] and not review.get("agent_reviewed_at"):
                 missing.append("the agent reviewer has not reviewed the filled form")
             memory = read_json(self.answer_path('saved.json'), {})
             for row in fill["rows"]:
@@ -239,13 +242,13 @@ class Workflow:
             if any(not row.get("verified") for row in fill["rows"]):
                 missing.append("some fields have not been read back")
             for box in review.get("boxes", []):
-                if box.get("state") == "approved" and box.get("approved_by") not in (*PERSON_BY, "auto"):
+                if policy['box_approval'] and box.get("state") == "approved" and box.get("approved_by") not in (*PERSON_BY, "auto"):
                     missing.append("this box has no personal approval: " + box["label"])
-                if box.get("state") != "approved" or box.get("needs_apply"):
+                if (box.get("state") != "approved" and needs_approval(box, policy, reviewer_enabled, self.threshold())) or box.get("needs_apply"):
                     missing.append(f"review or apply edit: {box['label']}")
-                if any(f.get("severity") == "block" for f in box.get("flags", [])):
+                if reviewer_enabled and policy['reviewer_flags'] and any(f.get("severity") == "block" and f.get("source") != "workflow" for f in box.get("flags", [])):
                     missing.append(f"blocked box: {box['label']}")
-                if any(f.get('severity') == 'warn' and f.get('source') != 'workflow' for f in box.get('flags', [])):
+                if reviewer_enabled and policy['reviewer_flags'] and any(f.get('severity') == 'warn' and f.get('source') != 'workflow' for f in box.get('flags', [])):
                     missing.append(f"resolve the reviewer warning: {box['label']}")
             for path in (self.root / "data/questions").glob("*.json"):
                 question = read_json(path)
@@ -1115,51 +1118,43 @@ class Workflow:
         fill = {"posting_id": pid, "country":self.country(rec), "url": url, "filled_at": now(), "rows": rows,
                 "submit_control": after.get("submit_control"), "material_digest": self.material_digest(rec),
                 "account": account, "site": rec["site"], "proof_site":self.proof_site(rec), "review_min_words": self.threshold(), "steps":steps, "complete":complete, "submission_terms":after.get("submission_terms", "")}
+        from review_policy import configuration as review_configuration, selection, identity, receipt, execute, needs_approval
+        policy = review_configuration(read_json(self.root / 'settings.json', {}))
+        reviewer_role = selection(self.root)
         info_notes = old_review.get("info_notes", [])
         seen_by_reviewer = {}
         reviewed_steps = set(old_review.get("reviewed_steps", []))
         unseen_steps = [step for step in steps if step["id"] not in reviewed_steps]
         unseen_names = {row["name"] for step in unseen_steps for row in step["rows"]}
-        # One review per application: a box whose value or missing state changed since it keeps no stale reviewer
-        # flags; it goes to the person as changed instead.
         stale = {row["name"] for row in rows if (box := old_boxes.get(row["name"])) is not None and "reviewed_value" in box and
                  (box["reviewed_value"] != row["value"] or bool(box.get("reviewed_missing")) != bool(row.get("missing")))}
-        unseen = [row for row in rows if row["name"] in unseen_names]
-        if old_review.get("agent_reviewed_at") and not unseen_steps:
-            flags = {name: box.get("flags", []) for name, box in old_boxes.items() if name in fields}
-            reviewed_at = old_review["agent_reviewed_at"]
+        old_rows = {row['name']: row for row in (old_fill or {}).get('rows', [])}
+        changed_drafts = any((row.get('disposition') == 'draft' or row.get('draft_contract') or
+                              old_rows.get(row['name'], {}).get('draft_contract')) and
+                             row['name'] in old_rows and row['value'] != old_rows[row['name']]['value'] for row in rows)
+        previous_reviewer = old_review.get('reviewer', {})
+        role_changed = bool(previous_reviewer and previous_reviewer.get('identity') != identity(reviewer_role)) or (
+            not previous_reviewer and reviewer_role['count'] != 1)
+        full_review = (not old_review.get('agent_reviewed_at') or role_changed or policy['rereview_on_refill'] or
+                       policy['rereview_drafted_text'] and changed_drafts)
+        flags = {name: box.get('flags', []) for name, box in old_boxes.items() if name in fields}
+        if not reviewer_role['enabled']:
+            flags = {name: [flag for flag in values if flag.get('source') == 'workflow'] for name, values in flags.items()}
+            reviewed_at = None
+            reviewed_steps = set()
+            reviewer = receipt(reviewer_role, state='disabled')
+        elif not full_review and not unseen_steps:
+            reviewed_at = old_review['agent_reviewed_at']
+            reviewer = dict(previous_reviewer or receipt(reviewer_role, state='reused'), state='reused')
         else:
-            partial = bool(old_review.get("agent_reviewed_at"))
-            review_fill = dict(fill, rows=unseen, steps=unseen_steps) if partial else fill
-            result = self.agents.task("reviewer", dict(material, filled_form=review_fill))
-            notes = result.get('notes',[])
-            if not isinstance(notes,list) or any(not isinstance(note,dict) or not isinstance(note.get('label'),str) or not isinstance(note.get('text'),str) for note in notes):
-                raise Refused('REVIEW_OUTPUT','Reviewer notes need a label and text.')
-            info_notes = [*info_notes,*notes]
-            flags = result.get("flags")
-            if not isinstance(flags, dict):
-                raise Refused("REVIEW_OUTPUT", "The reviewer must return flags keyed by the fields it reviewed.")
-            # A reviewer may key a flag by the visible label or a shortened name; match those to the exact field.
-            known = {row["name"] for row in review_fill["rows"]}
-            aliases = {}
-            for row in review_fill["rows"]:
-                for label in (row["name"], row.get("label"), row["name"].split(" / ")[-1]):
-                    if isinstance(label, str) and label.strip():
-                        aliases.setdefault(normalize(label.rstrip("* ")), row["name"])
-            matched = {}
-            for name, value in flags.items():
-                exact = name if name in known else aliases.get(normalize(str(name).rstrip("* ")))
-                if exact is None:
-                    raise Refused("REVIEW_OUTPUT", "The reviewer flagged a field that is not on the form: " + str(name)[:80])
-                if not isinstance(value, list):
-                    raise Refused("REVIEW_OUTPUT", "Invalid reviewer flags.")
-                matched[exact] = matched.get(exact, []) + value
-            flags = matched
-            if partial:
-                flags = {**{name: box.get("flags", []) for name, box in old_boxes.items() if name in fields}, **flags}
-            reviewed_steps.update(step["id"] for step in review_fill["steps"])
+            review_fill = fill if full_review else dict(fill,
+                rows=[row for row in rows if row['name'] in unseen_names], steps=unseen_steps)
+            reviewed_flags, notes, reviewer = execute(self, material, review_fill, reviewer_role)
+            info_notes = [*info_notes, *notes]
+            flags = reviewed_flags if full_review else {**flags, **reviewed_flags}
+            reviewed_steps.update(step['id'] for step in review_fill['steps'])
             reviewed_at = now()
-            seen_by_reviewer = {row["name"]: (row["value"], bool(row.get("missing"))) for row in review_fill["rows"]}
+            seen_by_reviewer = {row['name']: (row['value'], bool(row.get('missing'))) for row in review_fill['rows']}
         prior_steps = (self.fill(pid) or {}).get("steps", [])
         prior_ids = [step["id"] for step in prior_steps]
         current_ids = [step["id"] for step in steps]
@@ -1173,12 +1168,12 @@ class Workflow:
                 raise Refused("REVIEW_OUTPUT", "Invalid reviewer flags.")
             if old_review.get("agent_reviewed_at"):
                 field_flags = [flag for flag in field_flags if flag.get("source") != "workflow"]
-                if row["name"] in stale and row["name"] not in unseen_names:
+                if row["name"] in stale and row["name"] not in seen_by_reviewer:
                     field_flags = []
             else:
                 field_flags = [{"severity":flag["severity"], "text":flag["text"]} for flag in field_flags]
             old = old_boxes.get(row["name"])
-            changed = old_review.get("agent_reviewed_at") and (old is None or row.get("step_id") in changed_steps or self.definition(old) != self.definition(row) or (not old.get("missing") and old.get("value") != row["value"]) or (AUTH_FACT.search(row["name"]) and old_country is not None and old_country != self.country(rec)))
+            changed = bool(old_fill) and (old is None or row.get("step_id") in changed_steps or self.definition(old) != self.definition(row) or (not old.get("missing") and old.get("value") != row["value"]) or (AUTH_FACT.search(row["name"]) and old_country is not None and old_country != self.country(rec)))
             changed = changed or bool(old and old.get("requires_person"))
             if row.get("missing"):
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "A fact is missing; answer its question in Questions."}]
@@ -1186,15 +1181,16 @@ class Workflow:
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "This box changed since the agent review; the person must review it."}]
             if (row["source"] == "prior edit" and not row.get('intentional_empty')) or (row["source"] == "draft" and row["options"]):
                 field_flags = field_flags + [{"severity": "warn", "source":"workflow", "text": "Confirm this proposed fact or retained edit."}]
-            needs = bool(field_flags) or bool(row.get("draft_note")) or (row["custom"] and row["source"] not in ("reused", "person answer") and len(str(row["value"]).split()) >= threshold)
+            needs = needs_approval(dict(row, flags=field_flags, requires_person=bool(changed)),
+                                   policy, reviewer_role['enabled'], threshold)
             approved = (old and not changed and old.get("value") == row["value"] and
                         old.get("approved_by") in ("phone", "web", "terminal-person") and not old.get("needs_apply"))
             seen = seen_by_reviewer.get(row["name"]) or ((old["reviewed_value"], old.get("reviewed_missing", False)) if old and "reviewed_value" in old else None)
-            boxes.append(dict(row, **({"reviewed_value": seen[0], "reviewed_missing": seen[1]} if seen else {}), requires_person=bool(changed), flags=field_flags, state="approved" if approved or not needs else "pending",
+            boxes.append(dict(row, **({"reviewed_value": seen[0], "reviewed_missing": seen[1]} if seen else {}), requires_person=bool(changed) and policy['box_approval'], flags=field_flags, state="approved" if approved or not needs else "pending",
                               approved_by=old["approved_by"] if approved else None if needs else "auto", needs_apply=False))
         for name, old in old_boxes.items():
             if name not in fields:
-                acknowledged = old.get("removed") and old.get("approved_by") in PERSON_BY and old.get("state") == "approved"
+                acknowledged = not policy['box_approval'] or old.get("removed") and old.get("approved_by") in PERSON_BY and old.get("state") == "approved"
                 boxes.append(dict(old, removed=True, needs_apply=False, requires_person=not acknowledged,
                     state="approved" if acknowledged else "pending", approved_by=old.get("approved_by") if acknowledged else None,
                     flags=[{"severity":"warn","source":"workflow","text":"The form removed this box. Acknowledge this change before submission."}]))
@@ -1219,7 +1215,7 @@ class Workflow:
             write_json(archive / "form_fill.json", self.fill(pid))
             write_json(archive / "review.json", self.review(pid))
         write_json(self.adir(pid) / "form_fill.json", fill)
-        review = {"posting_id": pid, "boxes": boxes, "info_notes":info_notes, "agent_reviewed_at": reviewed_at, "reviewed_steps":sorted(reviewed_steps), "coverage_complete":complete, "submission_terms":fill.get("submission_terms", ""), "destinations":[{"url":s["url"],"heading":s.get("heading",s["label"])} for s in steps], "fill_digest": digest(fill)}
+        review = {"posting_id": pid, "boxes": boxes, "info_notes":info_notes, "agent_reviewed_at": reviewed_at, "reviewer":reviewer, "reviewed_steps":sorted(reviewed_steps), "coverage_complete":complete, "submission_terms":fill.get("submission_terms", ""), "destinations":[{"url":s["url"],"heading":s.get("heading",s["label"])} for s in steps], "fill_digest": digest(fill)}
         write_json(self.adir(pid) / "review.json", review)
         rec = self.record(pid)
         rec["status"] = "ready"
