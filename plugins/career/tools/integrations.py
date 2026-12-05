@@ -591,6 +591,8 @@ class OpenCLIBrowser:
         owner = Workflow(self.root, browser=self, posting_id=posting_id or None)
         knowledge = owner.adapter_knowledge(rec)
         script = knowledge['reader']['source'].strip().removesuffix(';') if knowledge and knowledge.get('reader') else None
+        saved_binding = (knowledge or {}).get('stored_file_binding')
+        saved_descriptor = (knowledge or {}).get('observer_descriptor') if saved_binding and saved_binding.get('enabled') else None
         rules = json.dumps(read_json(owner.answer_path('labels.json'), {}))
         prompt_reader = Path(__file__).with_name('prompt-page.js').read_text().strip()
         from field_policy import HUMAN_SCOPE_FIELDS
@@ -603,11 +605,23 @@ class OpenCLIBrowser:
                 if isinstance(scope, dict) and scope.get('url') in current_urls and isinstance(scope.get('fields'), list):
                     confirmed_scopes.append(scope)
         source = """(async (hashFiles=true, catalog={}, workspaceReader=PAGE_SCRIPT) => {
-          const core=await BASE(hashFiles,catalog,STOPS);
+          const rawNative=await BASE(hashFiles,catalog,STOPS);
           const canonical=value=>Array.isArray(value)?value.map(canonical):value && typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
           const sameSelector=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+          let core=rawNative;
+          const binding=__SAVED_BINDING__, descriptor=__SAVED_DESCRIPTOR__;
+          if(binding?.enabled) {
+            const dom=(__SAVED_ROOT__)(document);
+            const observed=(__SAVED_OBSERVER__)('dialog',descriptor.config,dom);
+            if(!observed || !Array.isArray(observed.cards))throw Object.assign(new Error('Missing saved-file inventory'),{code:'STORED_FILE_PROJECTION'});
+            if(observed.cards.length || observed.truncated)core=(__SAVED_PROJECTION__)(rawNative,observed,binding,dom);
+          }
           const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core),{prompt:PROMPT_READER,dismiss_observer:DISMISS_OBSERVER}) : core;
           if (!page || !Array.isArray(page.fields)) throw new Error('Workspace reader must return named fields');
+          for(const proxy of core.fields.filter(field=>field.saved_file)) {
+            const matches=page.fields.filter(field=>sameSelector(field.selector,proxy.selector));
+            if(matches.length!==1 || !sameSelector(matches[0],proxy))throw Object.assign(new Error('Workspace reader changed the saved-file contract'),{code:'STORED_FILE_PROJECTION'});
+          }
           const handled=page.handled_selectors || [];
           const has=selector=>handled.some(item=>sameSelector(item.selector,selector) && page.fields.some(f=>f.name===item.field));
           if (page!==core) {
@@ -619,8 +633,8 @@ class OpenCLIBrowser:
           page.ready=core.ready;
           page.busy=core.busy;
           page.blocking_surfaces=core.blocking_surfaces;
-          page.safety_fields=core.fields;
-          page.safety_controls=core.controls || [];
+          page.safety_fields=rawNative.safety_fields || rawNative.fields;
+          page.safety_controls=rawNative.safety_controls || rawNative.controls || [];
           page.errors=[...new Set([...(core.errors || []),...(page.errors || [])])];
           page.submission_terms=[...new Set([core.submission_terms,page.submission_terms].filter(Boolean))].join('\\n');
           for(const key of ['challenge','signed_out','blocked','account_creation'])page[key]=!!(core[key] || page[key]);
@@ -652,6 +666,12 @@ class OpenCLIBrowser:
         })"""
         source = source.replace('BASE', base).replace('PROMPT_READER', prompt_reader).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/auth-stops.json', [])))
         source = source.replace('DISMISS_OBSERVER',observer_source())
+        from root_actions import root_source
+        source = (source.replace('__SAVED_BINDING__',json.dumps(saved_binding))
+            .replace('__SAVED_DESCRIPTOR__',json.dumps(saved_descriptor))
+            .replace('__SAVED_ROOT__',root_source())
+            .replace('__SAVED_OBSERVER__',(saved_descriptor or {}).get('observer',{}).get('source','null'))
+            .replace('__SAVED_PROJECTION__',(CODE/'tools/stored-file-page.js').read_text().strip()))
         source = source.replace('CONFIRMED_SCOPES',json.dumps(confirmed_scopes)).replace('HUMAN_SCOPE_KEYS',json.dumps(HUMAN_SCOPE_FIELDS))
         return source
 
@@ -898,6 +918,8 @@ class OpenCLIBrowser:
     def _fill(self, name, value, kind):
         self.authorize_write(upload=kind == 'file')
         field = self._field(name)
+        if field.get('saved_file'):
+            raise Refused('STORED_FILE_PREPARATION_REQUIRED','Verify the owned account asset and current application selection before filling this saved-file field.')
         if field.get("type", "text") != kind:
             raise Refused("FIELD_CONTRACT", "The field type changed before its write.")
         from workflow import personal_control
