@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import re
 from pathlib import Path
 
 import yaml
 
-from runtime import CODE, Refused, assert_writable, read_json, write_json, write_text
+from runtime import CODE, Refused, assert_writable, read_json, write_json, write_text, locked
 
 ROLE_NAMES = ('coordinator', 'run-agent', 'worker', 'drafter', 'reviewer', 'curator')
 DEFAULTS = CODE / 'roles'
@@ -70,6 +71,8 @@ class RoleCatalog:
         options, prompt = document(default) if default.is_file() else ({'enabled': True, 'count': 1}, '')
         # Older workspace selections remain visible but still require explicit effort.
         old = self.settings.get(name)
+        if old is None and name in ('drafter','reviewer') and isinstance(self.settings.get('agent'),str):
+            old={'agent':self.settings['agent']}
         if isinstance(old, dict):
             options.update({k: v for k, v in old.items() if k in ('app', 'model', 'reasoning_effort', 'count', 'enabled', 'merged_into')})
             if 'agent' in old and 'app' not in old:
@@ -97,7 +100,7 @@ class RoleCatalog:
                    if not isinstance(options.get(key), str) or not options[key].strip()]
         if not prompt.strip():
             missing.append('prompt')
-        return {**options, 'name': name, 'session_name': options.get('session_name', options.get('name')), 'prompt': prompt, 'count': count,
+        return {**options, 'editable_settings':copy.deepcopy(options), 'name': name, 'session_name': options.get('session_name', options.get('name')), 'prompt': prompt, 'count': count,
                 'enabled': enabled and count > 0, 'missing': missing,
                 'complete': not missing, 'overridden': override.is_file() or bool(configured) or isinstance(old, dict) or name in self.settings.get('prompts', {}),
                 'default_digest': fingerprint(default) if default.is_file() else None}
@@ -121,7 +124,12 @@ class RoleCatalog:
         return value
 
     def catalog(self):
-        return {'roles': [self.get(name) for name in self.names()], 'notices': self.default_notices()}
+        rows=[]
+        for name in self.names():
+            resolved=self.get(name)
+            source=self._load(name)
+            rows.append({**resolved,'editable_settings':source['editable_settings'],'source_prompt':source['prompt']})
+        return {'roles':rows,'notices':self.default_notices()}
 
     def default_notices(self):
         previous = read_json(self.root / '.private/role-defaults.json', {})
@@ -147,6 +155,28 @@ class RoleCatalog:
         candidate.get(name)
         write_text(self._path(name, self.root / 'roles'), '---\n' + yaml.safe_dump(settings, sort_keys=False) + '---\n' + prompt)
         return self.get(name)
+
+    def configure(self, name, settings, *, confirmed, prompt=None):
+        """Save explicitly confirmed source choices while preserving its prompt."""
+        if confirmed is not True or not isinstance(settings,dict):
+            raise Refused('ROLE_CONFIRMATION','Confirm the displayed app, model, effort and role settings.')
+        name=role_name(name)
+        with locked(self.root):
+            latest=RoleCatalog(self.root,self.settings,defaults=self.defaults)
+            self.settings=latest.settings
+            source=latest._load(name)
+            chosen={**source['editable_settings'],**settings}
+            if 'agent' in settings and 'app' not in settings:
+                chosen['app']=settings['agent']
+            text=source['prompt'] if prompt is None else prompt
+            if not isinstance(text,str): raise Refused('ROLE_CONFIG','The prompt must be Markdown text.')
+            candidate=RoleCatalog(self.root,self.settings,defaults=self.defaults)
+            candidate._proposed[name]=(chosen,text)
+            effective=candidate.get(name)
+            if effective['enabled'] and not effective['complete']:
+                raise Refused('ROLE_INCOMPLETE','Choose and confirm '+', '.join(effective['missing'])+' for '+name+'.')
+            self.save(name,chosen,text)
+            return next(row for row in self.catalog()['roles'] if row['requested_role']==name)
 
     def generate_claude(self):
         """Generate disposable definitions from the same resolved role catalog."""

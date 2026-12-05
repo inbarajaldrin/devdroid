@@ -45,13 +45,15 @@ def test_save_models_uses_installed_catalog_and_migrates_both_roles(system, api,
     monkeypatch.setattr(models,'available',catalog)
     settings=read_json(system.root/'settings.json');settings['agent']='codex';write_json(system.root/'settings.json',settings)
     assert api('GET','/settings',token='wrong')[0]==401
-    assert api('GET','/settings')[1]['drafter']=={'agent':'codex','model':None}
-    assert api('POST','/settings',{'role':'drafter','choice':{'agent':'claude','model':'opus'}})[0]==200
+    assert api('GET','/settings')[1]['drafter']=={'agent':'codex','model':None,'reasoning_effort':None}
+    assert api('POST','/settings',{'role':'drafter','choice':{'app':'claude','model':'opus','reasoning_effort':'high'},'confirmed':True})[0]==200
     saved=read_json(system.root/'settings.json')
-    assert 'agent' not in saved and saved['reviewer']=={'agent':'codex','model':None}
-    assert api('POST','/settings',{'role':'reviewer','choice':{'agent':'claude','model':'sonnet'}})[0]==200
-    assert api('POST','/settings',{'role':'reviewer','choice':{'agent':'codex','model':'not-listed'}})[0]==400
-    assert api('GET','/settings')[1]['reviewer']=={'agent':'claude','model':'sonnet'}
+    from roles import RoleCatalog
+    assert RoleCatalog(system.root).get('drafter')['reasoning_effort']=='high'
+    assert saved['agent']=='codex'  # Choosing one role preserves the other saved inputs.
+    assert api('POST','/settings',{'role':'reviewer','choice':{'app':'claude','model':'sonnet','reasoning_effort':'medium'},'confirmed':True})[0]==200
+    assert api('POST','/settings',{'role':'reviewer','choice':{'app':'codex','model':'not-listed'}})[0]==409
+    assert api('GET','/settings')[1]['reviewer']=={'agent':'claude','model':'sonnet','reasoning_effort':'medium'}
     assert api('POST','/settings',{'role':'agent','choice':{}})[0]==400
     assert api('GET','/models')[1]['models']
     monkeypatch.setattr(models,'available',original_available)

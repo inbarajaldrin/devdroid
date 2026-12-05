@@ -80,3 +80,22 @@ def test_requested_proposals_share_the_real_http_cli_entrance_without_nested_loc
     assert career.main(['--home',str(system.root),'propose','job-two','--template-id','job-one'])==0
     assert json.loads(capsys.readouterr().out)['state']=='proposed'
     assert not (system.root/'.private/current-requests').exists()
+
+
+def test_role_edits_require_confirmation_and_preserve_the_requested_source_prompt(system,api):
+    from roles import RoleCatalog
+    roles=RoleCatalog(system.root)
+    roles.save('drafter',{'app':'codex','model':'prior','reasoning_effort':'high','count':1},'User drafter wording.')
+    roles.save('worker',{'merged_into':'drafter'},'User worker source prompt.')
+    source=next(row for row in api('GET','/roles')[1]['roles']if row['requested_role']=='worker')
+    assert source['name']=='drafter' and source['source_prompt']=='User worker source prompt.'
+    assert source['editable_settings']['merged_into']=='drafter'
+    assert source['editable_settings']['model'] is None
+    body={'settings':{'app':'claude','model':'chosen-model','reasoning_effort':'medium','count':3,'merged_into':None}}
+    assert api('POST','/roles/worker',body)[0]==409
+    status,updated=api('POST','/roles/worker',{**body,'confirmed':True})
+    assert status==200 and updated['name']=='worker' and updated['model']=='chosen-model'
+    assert updated['source_prompt']=='User worker source prompt.'
+    assert RoleCatalog(system.root).get('worker')['reasoning_effort']=='medium'
+    assert RoleCatalog(system.root).get('drafter')['model']=='prior'
+    assert not (system.root/'.private/agent-runs').exists()

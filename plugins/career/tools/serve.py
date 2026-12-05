@@ -599,9 +599,11 @@ class Handler(BaseHTTPRequestHandler):
                 from notifications import status
                 return self._json(200, status(self.files_root))
             if parts == ["settings"]:
-                from models import roles
-                settings = roles(read_json(self.files_root / "settings.json",{}))
-                return self._json(200,{key:settings.get(key) for key in ('drafter','reviewer')})
+                from roles import RoleCatalog
+                catalog=RoleCatalog(self.files_root)
+                return self._json(200,{key:{'agent':row.get('app'),'model':row.get('model'),
+                    'reasoning_effort':row.get('reasoning_effort')}for key in ('drafter','reviewer')
+                    for row in [catalog.get(key)]})
             if parts == ["models"]:
                 from models import catalog
                 return self._json(200,catalog(read_json(self.files_root / "settings.json",{})))
@@ -807,14 +809,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(404, 'No such posting')
             except (ValueError, UnicodeDecodeError) as error:
                 return self._error(400, str(error))
+        if len(parts)==2 and parts[0]=='roles':
+            try:
+                body=self._read_body()
+                if not isinstance(body,dict): return self._error(400,'Supply a JSON object')
+                from roles import RoleCatalog
+                result=RoleCatalog(self.files_root).configure(parts[1],body.get('settings'),
+                    confirmed=body.get('confirmed'),prompt=body.get('prompt'))
+                return self._json(200,result)
+            except Refused as error:
+                return self._json(409,dict(code=error.code,error=str(error)))
+            except (ValueError,UnicodeDecodeError) as error:
+                return self._error(400,str(error))
         if parts == ["settings"]:
             try:
                 body = self._read_body()
                 role = body.get('role')
                 if role not in ('drafter','reviewer'):
                     return self._error(400,'Choose drafter or reviewer')
-                self.store.workflow().dispatch('save',target={'setting':role},value=json.dumps(body.get('choice')))
-                return self._json(200,{'saved':role})
+                from roles import RoleCatalog
+                choice=body.get('choice')
+                if not isinstance(choice,dict): return self._error(400,'Supply role settings')
+                result=RoleCatalog(self.files_root).configure(role,choice,confirmed=body.get('confirmed'))
+                return self._json(200,{'saved':role,'role':result})
             except ask.AskError as error:
                 return self._error(error.status,str(error))
             except Refused as error:
