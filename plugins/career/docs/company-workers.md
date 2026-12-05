@@ -104,6 +104,14 @@ the persistent company session. The parent retains its captured admission policy
 and applies changed limits after active owners finish; it stores that reservation
 policy outside the execution capability. No sidecar capacity barrier is added.
 
+`count: 0` pauses new admission. Already owned scopes can continue guarded work
+and persist the parent's verified result while the explicit role `enabled` flag
+remains true. Active lookup uses the same role validation and merged-role
+resolution with count-derived disabling removed. Explicit `enabled: false`
+still stops owned work, and incomplete model choices still refuse. New dispatches,
+named launches and queues retain the normal `ROLE_DISABLED` refusal at zero;
+resuming a positive count reuses the saved company session.
+
 `selection.choices.editable_settings` retains the captured role limits unchanged
 for each scope. New dispatches capture the new limits. Execution comparisons
 exclude only those worker-role limits, and `selection.preference_digest` hashes

@@ -53,6 +53,15 @@ def _same_execution(left, right):
     return identity(left) == identity(right)
 
 
+class _ActiveRoles(RoleCatalog):
+    """Resolve owned work through a count-zero pause, preserving explicit stops."""
+    def _load(self, name):
+        selected = super()._load(name)
+        if selected['count'] == 0 and selected['editable_settings'].get('enabled', True) is True:
+            selected['enabled'] = True
+        return selected
+
+
 def context_configuration(selected):
     """Validate explicit capacity at configuration time; unknown is not a claim.
 
@@ -146,9 +155,10 @@ class CompanyWorkers:
         self._path('.private/company-workers/.workflow.lock')
         return locked(directory)
 
-    def _selection(self):
+    def _selection(self, *, active=False):
         settings = read_json(self.root / 'settings.json', self.settings or {})
-        selected = RoleCatalog(self.root, settings).get('worker', require_ready=True)
+        catalog = _ActiveRoles if active else RoleCatalog
+        selected = catalog(self.root, settings).get('worker', require_ready=True)
         context = context_configuration(selected)
         choices = {key: deepcopy(selected.get(key)) for key in
                    ('requested_role', 'name', 'session_name', 'app', 'model', 'reasoning_effort',
@@ -173,7 +183,7 @@ class CompanyWorkers:
         row = self._owned(scope['current_request_id'], scope['application_id'], scope['action'])
         if any(row[key] != scope[key] for key in ('company_key', 'company_revision', 'site')):
             raise Refused('COMPANY_SCOPE_STALE', 'Company ownership changed; inspect the existing agent and scope.')
-        if not _same_execution(self._selection(), scope['selection']):
+        if not _same_execution(self._selection(active=True), scope['selection']):
             raise Refused('COMPANY_PREFERENCES_STALE', 'Worker choices or preferences changed; explicitly transition the company agent.')
         return row
 

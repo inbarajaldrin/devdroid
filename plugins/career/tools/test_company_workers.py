@@ -699,3 +699,60 @@ def test_scheduling_change_does_not_allow_rewriting_captured_result_scope(tmp_pa
     assert h.workers.scope(first['scope']['dispatch_id']) == first['scope']
     assert h.finish(first)['state'] == 'completed'
     assert len(h.cli.calls) == 1
+
+
+@pytest.mark.parametrize('app', ['claude', 'codex'])
+@pytest.mark.parametrize('paused_role', ['worker', 'merged-worker', 'company-runner'])
+def test_count_zero_pauses_new_work_while_owned_scope_and_actual_result_finish(tmp_path, monkeypatch, app, paused_role):
+    from worker_queue import WorkerQueue
+
+    h = Harness(tmp_path, monkeypatch, app)
+    if paused_role != 'worker':
+        RoleCatalog(tmp_path).save('worker', {'merged_into': 'company-runner'}, 'Use the chosen company role.')
+        RoleCatalog(tmp_path).save('company-runner', dict(app=app, model='explicit-fixture-model',
+            reasoning_effort='high', count=3, per_site=1), 'Persistent company role prompt.')
+    first = h.dispatch()
+    target = 'worker' if paused_role == 'merged-worker' else paused_role
+    RoleCatalog(tmp_path).configure(target, {'count': 0}, confirmed=True)
+    assert h.workers.scope(first['scope']['dispatch_id']) == first['scope']
+    final = h.finish(first)
+    assert final['state'] == 'completed' and final['verified']
+    assert len(h.verifications) == 1 and len(h.cli.calls) == 1
+    assert h.workers.receipt(first['scope']['dispatch_id'])['scope'] == first['scope']
+    refused('ROLE_DISABLED', lambda: h.dispatch('role-b'))
+    refused('ROLE_DISABLED', lambda: Agents(h.settings, root=tmp_path).named_message('new work', role='worker',
+        identity={'state_path': '.private/agents/paused.json', 'name': 'paused-agent'}))
+    actions = []
+    queue = WorkerQueue(tmp_path, action_callback=lambda *args, **kwargs: actions.append(args))
+    refused('ROLE_DISABLED', lambda: queue.run([h.owned['role-b']], action='fill', current_request_id='new-request'))
+    assert not actions and len(h.cli.calls) == 1
+    RoleCatalog(tmp_path).configure(target, {'count': 3}, confirmed=True)
+    second = h.dispatch('role-b')
+    assert second['state'] == 'queued' and len(h.cli.calls) == 2
+    assert h.cli.calls[1]['session'] == h.cli.calls[0]['session'] and '--start' not in h.cli.calls[1]['argv']
+
+
+@pytest.mark.parametrize('disabled_role', ['worker', 'merged-worker', 'company-runner'])
+def test_count_zero_does_not_ignore_explicit_role_disable_for_owned_work(tmp_path, monkeypatch, disabled_role):
+    h = Harness(tmp_path, monkeypatch)
+    if disabled_role != 'worker':
+        RoleCatalog(tmp_path).save('worker', {'merged_into': 'company-runner'}, 'Use the chosen company role.')
+        RoleCatalog(tmp_path).save('company-runner', dict(app='codex', model='explicit-fixture-model',
+            reasoning_effort='high', count=3), 'Persistent company role prompt.')
+    first = h.dispatch()
+    target = 'worker' if disabled_role == 'merged-worker' else disabled_role
+    RoleCatalog(tmp_path).configure(target, {'count': 0, 'enabled': False}, confirmed=True)
+    refused('ROLE_DISABLED', lambda: h.workers.scope(first['scope']['dispatch_id']))
+    refused('ROLE_DISABLED', lambda: h.finish(first))
+    assert not h.verifications and len(h.cli.calls) == 1
+    assert h.workers.receipt(first['scope']['dispatch_id'])['state'] == 'held'
+
+
+@pytest.mark.parametrize('model,code', [(None, 'ROLE_INCOMPLETE'), ('changed-model', 'COMPANY_PREFERENCES_STALE')])
+def test_count_zero_keeps_complete_explicit_model_and_stale_preference_guards(tmp_path, monkeypatch, model, code):
+    h = Harness(tmp_path, monkeypatch)
+    first = h.dispatch()
+    RoleCatalog(tmp_path).configure('worker', {'count': 0, 'model': model}, confirmed=True)
+    refused(code, lambda: h.workers.scope(first['scope']['dispatch_id']))
+    refused(code, lambda: h.finish(first))
+    assert not h.verifications and len(h.cli.calls) == 1
