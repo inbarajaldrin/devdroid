@@ -1,0 +1,171 @@
+"""Harness-neutral role prompts, explicit choices and update notices."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import yaml
+
+from runtime import CODE, Refused, assert_writable, read_json, write_json, write_text
+
+ROLE_NAMES = ('coordinator', 'run-agent', 'worker', 'drafter', 'reviewer', 'curator')
+DEFAULTS = CODE / 'roles'
+
+
+def role_name(name):
+    if not isinstance(name, str) or not re.fullmatch(r'[a-z][a-z0-9-]{0,79}', name):
+        raise Refused('ROLE_CONFIG', 'Use a role name containing lowercase letters, digits and hyphens.')
+    return name
+
+
+def document(path):
+    try:
+        raw = path.read_text()
+        if not raw.startswith('---\n'):
+            return {}, raw
+        front, prompt = raw[4:].split('\n---\n', 1)
+        settings = yaml.safe_load(front)
+        if not isinstance(settings, dict):
+            raise ValueError()
+        return settings, prompt
+    except (ValueError, yaml.YAMLError) as error:
+        raise Refused('ROLE_CONFIG', 'Role front matter must be a YAML object followed by a prompt.') from error
+
+
+def fingerprint(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class RoleCatalog:
+    """User role files win over workspace settings and shipped recommendations.
+
+    Role files contain YAML front matter (app, model, reasoning_effort, count,
+    enabled, merged_into) and Markdown prompt text. Missing execution choices
+    are reported as incomplete, never replaced with a provider's defaults.
+    """
+    def __init__(self, root, settings=None, *, defaults=DEFAULTS):
+        self.root, self.defaults = Path(root), Path(defaults)
+        self.settings = read_json(self.root / 'settings.json', settings or {})
+        if (not isinstance(self.settings, dict) or not isinstance(self.settings.get('roles', {}), dict)
+                or not isinstance(self.settings.get('prompts', {}), dict)):
+            raise Refused('ROLE_CONFIG', 'Role settings and prompt mappings must be objects.')
+        self._proposed = {}
+
+    def _path(self, name, directory):
+        path = directory / (role_name(name) + '.md')
+        if not path.resolve().is_relative_to(directory.resolve()):
+            raise Refused('ROLE_CONFIG', 'Role files must remain inside their role directory.')
+        return path
+
+    def names(self):
+        configured = self.settings.get('roles', {})
+        if not isinstance(configured, dict):
+            raise Refused('ROLE_CONFIG', 'settings.roles must be an object.')
+        return sorted(set(ROLE_NAMES) | set(configured) | {p.stem for p in (self.root / 'roles').glob('*.md')})
+
+    def _load(self, name):
+        name = role_name(name)
+        default = self._path(name, self.defaults)
+        options, prompt = document(default) if default.is_file() else ({'enabled': True, 'count': 1}, '')
+        # Older workspace selections remain visible but still require explicit effort.
+        old = self.settings.get(name)
+        if isinstance(old, dict):
+            options.update({k: v for k, v in old.items() if k in ('app', 'model', 'reasoning_effort', 'count', 'enabled', 'merged_into')})
+            if 'agent' in old and 'app' not in old:
+                options['app'] = old['agent']
+        configured = self.settings.get('roles', {}).get(name, {})
+        if not isinstance(configured, dict):
+            raise Refused('ROLE_CONFIG', 'Each role setting must be an object.')
+        options.update(configured)
+        override = self._path(name, self.root / 'roles')
+        if override.is_file() or name in self._proposed:
+            chosen, prompt = self._proposed.get(name) or document(override)
+            options.update(chosen)
+        elif name in self.settings.get('prompts', {}):
+            path = (self.root / self.settings['prompts'][name]).resolve()
+            if not path.is_relative_to(self.root.resolve()) or not path.is_file():
+                raise Refused('ROLE_CONFIG', 'Role prompt files must exist inside the workspace.')
+            prompt = path.read_text()
+        count = options.get('count', 1)
+        if type(count) is not int or count < 0:
+            raise Refused('ROLE_CONFIG', 'Role count must be a nonnegative integer.')
+        enabled = options.get('enabled', True)
+        if type(enabled) is not bool:
+            raise Refused('ROLE_CONFIG', 'Role enabled must be true or false.')
+        missing = [key for key in ('app', 'model', 'reasoning_effort')
+                   if not isinstance(options.get(key), str) or not options[key].strip()]
+        if not prompt.strip():
+            missing.append('prompt')
+        return {**options, 'name': name, 'prompt': prompt, 'count': count,
+                'enabled': enabled and count > 0, 'missing': missing,
+                'complete': not missing, 'overridden': override.is_file() or bool(configured) or isinstance(old, dict) or name in self.settings.get('prompts', {}),
+                'default_digest': fingerprint(default) if default.is_file() else None}
+
+    def get(self, name, *, require_ready=False):
+        chain, requested = [], name
+        while True:
+            if name in chain:
+                raise Refused('ROLE_CONFIG', 'Merged role references form a cycle.')
+            chain.append(name)
+            value = self._load(name)
+            if not value['enabled'] or not value.get('merged_into'):
+                break
+            name = role_name(value['merged_into'])
+        value = {**value, 'requested_role': requested, 'merged_roles': chain[:-1]}
+        if require_ready:
+            if not value['enabled']:
+                raise Refused('ROLE_DISABLED', 'This role is disabled by your settings.')
+            if not value['complete']:
+                raise Refused('ROLE_INCOMPLETE', 'Choose and confirm ' + ', '.join(value['missing']) + ' for ' + value['name'] + '.')
+        return value
+
+    def catalog(self):
+        return {'roles': [self.get(name) for name in self.names()], 'notices': self.default_notices()}
+
+    def default_notices(self):
+        previous = read_json(self.root / '.private/role-defaults.json', {})
+        return [{'role': name, 'code': 'ROLE_DEFAULT_CHANGED',
+                 'message': 'The shipped default changed; your role override was kept.'}
+                for name in self.names() if (row := self._load(name))['overridden']
+                and name in previous and previous[name] != row['default_digest']]
+
+    def acknowledge_defaults(self):
+        """Record inspected defaults without changing any user role file."""
+        notices = self.default_notices()
+        write_json(self.root / '.private/role-defaults.json',
+                   {name: self._load(name)['default_digest'] for name in self.names()})
+        return notices
+
+    def save(self, name, settings, prompt):
+        name = role_name(name)
+        assert_writable(self.root)
+        if not isinstance(settings, dict) or not isinstance(prompt, str):
+            raise Refused('ROLE_CONFIG', 'Supply role settings and a Markdown prompt.')
+        candidate = RoleCatalog(self.root, self.settings, defaults=self.defaults)
+        candidate._proposed[name] = (settings, prompt)
+        candidate.get(name)
+        write_text(self._path(name, self.root / 'roles'), '---\n' + yaml.safe_dump(settings, sort_keys=False) + '---\n' + prompt)
+        return self.get(name)
+
+    def generate_claude(self):
+        """Generate disposable definitions from the same resolved role catalog."""
+        assert_writable(self.root)
+        directory = self.root / '.private/generated-claude-agents'
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        generated = []
+        # Remove obsolete definitions only from this generated directory.
+        for path in directory.glob('career-*.md'):
+            path.unlink()
+        for name in self.names():
+            role = self.get(name)
+            if not role['enabled'] or role.get('app') != 'claude':
+                continue
+            role = self.get(name, require_ready=True)
+            header = {'name': 'career-' + name, 'description': 'Career ' + name,
+                      'model': role['model'], 'effort': role['reasoning_effort']}
+            path = directory / ('career-' + name + '.md')
+            write_text(path, '---\n' + yaml.safe_dump(header, sort_keys=False) + '---\n<!-- Generated from Career roles; edit roles/*.md. -->\n' + role['prompt'])
+            generated.append(str(path))
+        return generated

@@ -1,0 +1,27 @@
+# Career roles
+
+The six Markdown files are the shipped recommendations. Every file contains YAML front matter followed by its prompt. `app`, `model` and `reasoning_effort` are deliberately unset: setup must ask and confirm all three for every enabled role. The canonical daily role is `run-agent`.
+
+Your workspace `roles/<name>.md` overrides the shipped prompt and settings. Precedence is shipped defaults, legacy role selections, `settings.json.roles.<name>`, then your role file. Supported settings include `count`, `enabled` and `merged_into`. A count of zero disables a role. A merged role uses the target's prompt and settings. Additional role files work through the same API. `worker.count` recommends 3 parallel applications and `worker.per_site` recommends 1 per OpenCLI adapter site; set another positive integer or null for unlimited site concurrency. These are recommendations you may change.
+
+```yaml
+---
+app: codex
+model: your-explicit-model
+reasoning_effort: high
+count: 3
+per_site: 1
+enabled: true
+---
+Your worker instructions.
+```
+
+`RoleCatalog(root).catalog()` returns the resolved roles and update notices; `get(name, require_ready=True)` refuses disabled or incomplete choices. `save(name, settings, prompt)` validates and saves an override. After presenting default-change notices, `acknowledge_defaults()` records the new default fingerprints in `.private/role-defaults.json`. Call it on setup to establish the first baseline. Updates never rewrite user role files. `generate_claude()` produces disposable definitions under `.private/generated-claude-agents/` from the same role sources.
+
+`Orchestrator(root, agents=..., workflow_factory=..., action_callback=...).run_role('run-agent', context)` returns `{state, role, results}`. Disabled roles return `state: disabled` with no results; enabled roles run the configured count. Daily stage context can contain `stage`, `target` and `candidates`; the orchestrator passes it unchanged to the selected role. It never substitutes the curator or another model.
+
+`WorkerQueue(root, action_callback=..., workflow_factory=...).run(applications, action='fill', current_request_id=...)` accepts dictionaries with unique `id` and explicit adapter `site`. The factory receives an independent application dictionary and must return a separate workflow per application. The action callback is `callback(workflow, application, *, action, current_request_id, cancel_event)`. It receives the exact opaque request ID supplied by the caller. Return values are reported in input order under `applications` with `completed`, `failed` or `cancelled` state. Failures are isolated; active workers finish cooperatively when the event is set, while pending work is cancelled. `cancel()` cancels this queue; an external `threading.Event` may instead be supplied to `run`.
+
+The callback must use the normal guarded Workflow entrance. The queue cannot validate, mint or renew submit authority. Only the user's current request naming the applications can authorize submission of exactly the approved evidence. Passwords, codes, CAPTCHAs and bot checks remain outside agent actions.
+
+`Orchestrator.event(kind, payload, current_request_id=...)` delivers to the permanent coordinator through `Agents.message`; it returns `queued` or `delivery_failed`, never silently retries. The caller retains event evidence and handles any retry explicitly.

@@ -1,0 +1,128 @@
+"""Deterministic fixture callbacks exercise worker isolation and scheduling."""
+if __package__:
+    from . import environment
+else:
+    import environment
+
+from collections import Counter
+from threading import Event, Lock
+
+import pytest
+
+from runtime import Refused
+from worker_queue import WorkerQueue
+
+
+def jobs(*sites):
+    return [{'id': 'application-' + str(i), 'site': site, 'nested': {'original': True}}
+            for i, site in enumerate(sites)]
+
+
+def test_three_parallel_workers_skip_busy_site_and_preserve_opaque_request(tmp_path):
+    three_started, guard = Event(), Lock()
+    active, maximum, seen, contexts = Counter(), Counter(), [], []
+    original = jobs('one', 'one', 'two', 'three')
+    request = object()
+    def factory(application):
+        context = object()
+        with guard:
+            contexts.append(context)
+        return context
+    def callback(workflow, application, *, action, current_request_id, cancel_event):
+        assert action == 'fill' and current_request_id is request
+        with guard:
+            active['total'] += 1
+            active[application['site']] += 1
+            for key, count in active.items():
+                maximum[key] = max(maximum[key], count)
+            seen.append(application['id'])
+            if active['total'] == 3:
+                three_started.set()
+        assert three_started.wait(3), 'Queue must dispatch eligible sites instead of blocking behind a busy site'
+        application['nested']['original'] = False
+        with guard:
+            active['total'] -= 1
+            active[application['site']] -= 1
+        return workflow is not None
+    result = WorkerQueue(tmp_path, workflow_factory=factory, action_callback=callback).run(
+        original, action='fill', current_request_id=request)
+    assert result['ok'] and maximum['total'] == 3
+    assert maximum['one'] == maximum['two'] == maximum['three'] == 1
+    assert [row['id'] for row in result['applications']] == [row['id'] for row in original]
+    assert seen[:3] == ['application-0', 'application-2', 'application-3']
+    assert len({id(context) for context in contexts}) == 4
+    assert all(row['nested']['original'] for row in original)
+
+
+@pytest.mark.parametrize('per_site', [2, None])
+def test_user_may_raise_or_remove_same_site_limit(tmp_path, per_site):
+    both = Event()
+    count, guard = [], Lock()
+    def callback(*args, **kwargs):
+        with guard:
+            count.append(True)
+            if len(count) == 2:
+                both.set()
+        assert both.wait(3)
+    queue = WorkerQueue(tmp_path, action_callback=callback,
+                        settings={'roles': {'worker': {'count': 2, 'per_site': per_site}}})
+    assert queue.run(jobs('one', 'one'), action='fill')['ok']
+
+
+def test_failure_is_isolated_sanitized_and_other_workers_finish(tmp_path):
+    def callback(context, application, **kwargs):
+        if application['id'] == 'application-0':
+            raise RuntimeError('PRIVATE CONTENT MUST NOT ESCAPE')
+        return application['id']
+    result = WorkerQueue(tmp_path, action_callback=callback).run(jobs('one', 'two'), action='fill')
+    assert not result['ok']
+    assert [row['state'] for row in result['applications']] == ['failed', 'completed']
+    assert 'PRIVATE CONTENT' not in str(result)
+
+
+def test_cancellation_does_not_start_pending_work(tmp_path):
+    calls = []
+    queue = None
+    def callback(context, application, *, cancel_event, **kwargs):
+        calls.append(application['id'])
+        queue.cancel()
+        assert cancel_event.is_set()
+    queue = WorkerQueue(tmp_path, action_callback=callback, settings={'roles': {'worker': {'count': 1}}})
+    result = queue.run(jobs('one', 'one', 'two'), action='fill')
+    assert calls == ['application-0']
+    assert [row['state'] for row in result['applications']] == ['completed', 'cancelled', 'cancelled']
+
+
+def test_external_precancel_does_not_create_workflow(tmp_path):
+    cancelled = Event()
+    cancelled.set()
+    def forbidden(*args, **kwargs):
+        pytest.fail('Cancelled work must not launch a workflow or agent')
+    result = WorkerQueue(tmp_path, workflow_factory=forbidden, action_callback=forbidden).run(
+        jobs('one'), action='submit', current_request_id=None, cancel_event=cancelled)
+    assert result['applications'][0]['state'] == 'cancelled'
+
+
+def test_shared_workflow_context_is_refused(tmp_path):
+    shared = object()
+    result = WorkerQueue(tmp_path, workflow_factory=lambda app: shared, action_callback=lambda *a, **k: {}).run(
+        jobs('one', 'one'), action='fill')
+    assert result['applications'][1]['error']['code'] == 'WORKER_CONTEXT'
+
+
+@pytest.mark.parametrize('applications', [[{'id': 'a'}], [{'id': 'a', 'site': ''}],
+    [{'id': 'a', 'site': 'one'}, {'id': 'a', 'site': 'two'}]])
+def test_invalid_application_batch_refuses_before_actions(tmp_path, applications):
+    with pytest.raises(Refused) as error:
+        WorkerQueue(tmp_path, action_callback=lambda *a, **k: pytest.fail('Invalid batch')).run(applications, action='fill')
+    assert error.value.code == 'WORKER_APPLICATION'
+
+
+def test_queue_does_not_invent_submit_authority(tmp_path):
+    observed = []
+    def callback(context, application, *, current_request_id, **kwargs):
+        observed.append(current_request_id)
+        raise Refused('CURRENT_REQUEST_REQUIRED', 'The workflow requires the current user request.')
+    result = WorkerQueue(tmp_path, action_callback=callback).run(jobs('one'), action='submit')
+    assert observed == [None]
+    assert result['applications'][0]['error']['code'] == 'CURRENT_REQUEST_REQUIRED'

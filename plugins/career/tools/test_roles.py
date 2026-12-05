@@ -1,0 +1,112 @@
+"""User role choices, merged roles and refreshes use fixture workspaces only."""
+if __package__:
+    from . import environment
+else:
+    import environment
+
+import shutil
+
+import pytest
+
+from roles import DEFAULTS, ROLE_NAMES, RoleCatalog
+from runtime import Refused, read_json, write_json
+
+
+def selected(**extra):
+    return {'app': 'codex', 'model': 'fixture-model', 'reasoning_effort': 'high', **extra}
+
+
+def test_all_six_defaults_are_explicitly_incomplete(tmp_path):
+    catalog = RoleCatalog(tmp_path)
+    assert set(catalog.names()) == set(ROLE_NAMES)
+    for role in catalog.catalog()['roles']:
+        assert role['missing'] == ['app', 'model', 'reasoning_effort']
+        with pytest.raises(Refused, match='Choose and confirm') as error:
+            catalog.get(role['name'], require_ready=True)
+        assert error.value.code == 'ROLE_INCOMPLETE'
+    assert catalog.get('worker')['count'] == 3
+    assert catalog.get('worker')['per_site'] == 1
+
+
+def test_user_prompt_and_settings_override_defaults_and_workspace_choices(tmp_path):
+    write_json(tmp_path / 'settings.json', {'roles': {'worker': selected(count=4)}})
+    catalog = RoleCatalog(tmp_path)
+    catalog.save('worker', selected(app='claude', model='fixture-other', count=7, per_site=None), 'User worker prompt')
+    role = catalog.get('worker', require_ready=True)
+    assert role['prompt'] == 'User worker prompt'
+    assert (role['app'], role['model'], role['count'], role['per_site']) == ('claude', 'fixture-other', 7, None)
+
+
+def test_legacy_model_requires_effort_confirmation(tmp_path):
+    role = RoleCatalog(tmp_path, {'drafter': {'agent': 'claude', 'model': 'fixture'}}).get('drafter')
+    assert role['app'] == 'claude' and role['missing'] == ['reasoning_effort']
+
+
+def test_disabled_zero_count_merged_and_additional_roles(tmp_path):
+    catalog = RoleCatalog(tmp_path)
+    catalog.save('reviewer', {'enabled': False}, 'No reviewer')
+    assert not catalog.get('reviewer')['enabled']
+    with pytest.raises(Refused) as error:
+        catalog.get('reviewer', require_ready=True)
+    assert error.value.code == 'ROLE_DISABLED'
+    catalog.save('worker', {'count': 0}, 'Disabled worker')
+    assert not catalog.get('worker')['enabled']
+    catalog.save('fact-checker', selected(), 'Extra checking role')
+    catalog.save('drafter', {'merged_into': 'fact-checker'}, 'Merged')
+    role = catalog.get('drafter', require_ready=True)
+    assert role['name'] == 'fact-checker' and role['requested_role'] == 'drafter'
+    assert role['prompt'] == 'Extra checking role' and 'fact-checker' in catalog.names()
+    with pytest.raises(Refused, match='cycle'):
+        catalog.save('fact-checker', {'merged_into': 'drafter'}, 'Cycle')
+    assert catalog.get('drafter')['prompt'] == 'Extra checking role'
+
+
+def test_refresh_reports_drift_without_touching_overrides(tmp_path):
+    defaults = tmp_path / 'plugin-defaults'
+    shutil.copytree(DEFAULTS, defaults)
+    catalog = RoleCatalog(tmp_path, defaults=defaults)
+    catalog.save('reviewer', selected(), 'User review instructions')
+    override = tmp_path / 'roles/reviewer.md'
+    before = override.read_bytes()
+    assert catalog.acknowledge_defaults() == []
+    path = defaults / 'reviewer.md'
+    path.write_text(path.read_text() + '\nMore default guidance\n')
+    notices = catalog.default_notices()
+    assert [row['role'] for row in notices] == ['reviewer']
+    assert catalog.get('reviewer')['prompt'] == 'User review instructions'
+    assert override.read_bytes() == before
+    assert catalog.acknowledge_defaults() == notices
+    assert catalog.default_notices() == []
+    assert 'reviewer' in read_json(tmp_path / '.private/role-defaults.json')
+
+
+@pytest.mark.parametrize('name', ['../escape', 'Run Agent', '', 'x/y'])
+def test_role_names_cannot_escape_workspace(tmp_path, name):
+    with pytest.raises(Refused):
+        RoleCatalog(tmp_path).get(name)
+
+
+@pytest.mark.parametrize('settings', [{'count': -1}, {'count': True}, {'enabled': 'no'}])
+def test_invalid_settings_refuse(tmp_path, settings):
+    with pytest.raises(Refused):
+        RoleCatalog(tmp_path, {'roles': {'worker': settings}}).get('worker')
+
+
+def test_symlink_prompt_outside_role_directory_refuses(tmp_path):
+    (tmp_path / 'roles').mkdir()
+    outside = tmp_path / 'outside.md'
+    outside.write_text('Outside')
+    (tmp_path / 'roles/worker.md').symlink_to(outside)
+    with pytest.raises(Refused):
+        RoleCatalog(tmp_path).get('worker')
+
+
+def test_generated_claude_definitions_use_resolved_roles(tmp_path):
+    catalog = RoleCatalog(tmp_path)
+    catalog.save('drafter', selected(app='claude'), 'Chosen drafting prompt')
+    generated = catalog.generate_claude()
+    assert len(generated) == 1
+    text = (tmp_path / '.private/generated-claude-agents/career-drafter.md').read_text()
+    assert 'model: fixture-model' in text and 'effort: high' in text and 'Chosen drafting prompt' in text
+    catalog.save('drafter', {'enabled': False}, 'Disabled')
+    assert catalog.generate_claude() == []
