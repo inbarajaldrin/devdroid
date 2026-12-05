@@ -1,0 +1,29 @@
+{
+  "greenhouse": {
+    "version": 1,
+    "prefill": {
+      "match": "key-then-unique-label", "key_source": "id",
+      "metadata": ["required", "empty-label-hint", "empty-option-hints"],
+      "api_only": "report", "url": "record-or-current", "unavailable": "native-only"
+    },
+    "definition_fallback": "record"
+  },
+  "ashby": {
+    "version": 1,
+    "prefill": {
+      "match": "key-only", "key_source": "field_path",
+      "metadata": ["required", "empty-label-hint", "ats-type-hint"],
+      "api_only": "unknown", "url": "current", "unavailable": "native-only"
+    },
+    "definition_fallback": "resolved-application"
+  },
+  "workable": {
+    "version": 1,
+    "prefill": {
+      "match": "key-only", "key_source": "native_name",
+      "metadata": ["required"],
+      "api_only": "report", "url": "current", "unavailable": "native-only"
+    },
+    "definition_fallback": "none"
+  }
+}

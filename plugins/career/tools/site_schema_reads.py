@@ -52,9 +52,39 @@ _CORE = {
     'workable': {'workable_page': {'shortcode': 'b71cc43c3d701a5d23ba19840c75d44b2923ab8ae8079b18d81bbb77ddd1eec9'}}
 }
 
+_POLICY_HASHES = {
+    'greenhouse_board_for': '76be9b7c353e54349b51bec79c2c2058fefe5ebec09f156d345a3b4a57f9a069',
+    'greenhouse_prefill': '6a650f6bf655e7d49f7128424ddadab563975fcc47b8b9766ee2a884dff94d31',
+    'ashby_prefill': _CORE['ashby']['apply']['ashby_prefill'],
+    'form_definition': '42363983807f5dc0f5640e596f5293a31c06269ddc835dc9b50c95017f0da23e',
+    'required_gaps': '1985ad83ba3c633496b7e449227000e0f6576dac7000fc5abf692401f6032946',
+    'definition_blockers': '30097f4b872b74ac28dfcdb586e404115dcf959d8753dd59475f40b2eba6f9cd',
+    'norm_label': _HASHES['apply']['norm_label'],
+    'prepare': '1f5ddc3d47d45f1da1244934e9c696eb28284af62e3c9c8acd876a980732ca8a'
+}
+_POLICY_SHARED = ['form_definition', 'definition_blockers', 'required_gaps', 'norm_label']
+_POLICY_SOURCES = {
+    'greenhouse': {'apply': [*_POLICY_SHARED, 'greenhouse_prefill', 'greenhouse_board_for']},
+    'ashby': {'apply': [*_POLICY_SHARED, 'ashby_prefill']},
+    'workable': {'apply': _POLICY_SHARED, 'apply_workable': ['prepare']}
+}
+_POLICIES = {
+    'greenhouse': dict(version=1, prefill=dict(match='key-then-unique-label', key_source='id',
+        metadata=['required', 'empty-label-hint', 'empty-option-hints'], api_only='report',
+        url='record-or-current', unavailable='native-only'), definition_fallback='record'),
+    'ashby': dict(version=1, prefill=dict(match='key-only', key_source='field_path',
+        metadata=['required', 'empty-label-hint', 'ats-type-hint'], api_only='unknown',
+        url='current', unavailable='native-only'), definition_fallback='resolved-application'),
+    'workable': dict(version=1, prefill=dict(match='key-only', key_source='native_name',
+        metadata=['required'], api_only='report', url='current', unavailable='native-only'),
+        definition_fallback='none')
+}
+
 _CONTEXT_SCHEMA = dict(type='object', required=['url'], additionalProperties=False, properties={
-    'url': dict(type='string', description='Current form URL.'),
-    'record_url': dict(type='string', description='Explicitly resolved application URL of the record; no workspace lookup.'),
+    'url': dict(type='string', description='Current form URL, or the caller-selected primary URL for an explicit phase.'),
+    'record_url': dict(type='string', description='Resolved-record fallback without phase; RAW record URL for explicit Greenhouse definition fallback. No workspace lookup.'),
+    'phase': dict(type='string', enum=['prefill', 'definition'], description='Explicit source phase; url is the primary URL selected by the caller for that phase.'),
+    'application_url': dict(type='string', description='Already resolved application URL, used only for the explicit definition phase Ashby fallback.'),
     'board': dict(type='string', description='Explicit Greenhouse board token for custom-domain gh_jid URLs.'),
     'page_fields': dict(type='array', items=dict(type='object'), description='Optional observed page fields for the legacy Greenhouse/Ashby merge; never write authority.')})
 
@@ -136,6 +166,29 @@ def render_site_reads(source, site):
         nodes.update({key: node for key, node in core_nodes.items() if key[1] != 'ashby_prefill'})
         output['schema_resolver'] = dict(version=1, enabled=True, company='source-read',
             arguments=['--helper', 'core-schema'], context_schema=_CONTEXT_SCHEMA)
+    policy_nodes = {}
+    policy_ready = core_ready and site in _POLICIES
+    for module, names in _POLICY_SOURCES.get(site, {}).items():
+        try:
+            definitions = _definitions(source.module(module)['tree'])
+        except FileNotFoundError:
+            policy_ready = False
+            continue
+        if module+'.py' not in output['source_modules']:
+            output['source_modules'].append(module+'.py')
+        for name in names:
+            node = definitions.get(name)
+            try:
+                matched = node is not None and _fingerprint(node) == _POLICY_HASHES[name]
+            except (TypeError, ValueError):
+                matched = False
+            if not matched:
+                policy_ready = False
+            else:
+                policy_nodes[module, name] = node
+    policy = _POLICIES[site] if policy_ready else None
+    if policy is not None:
+        output['schema_resolver']['policy'] = json.loads(json.dumps(policy))
     values = {}
     for (module, name), node in nodes.items():
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -146,12 +199,21 @@ def render_site_reads(source, site):
                 source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(), status='verified',
                 proof=['test_site_schema_reads.py::'+('test_core_schema_normalizes_the_public_definition' if
                     (module, name) in core_nodes else 'test_public_source_schema_command')+'['+site+']']))
+    if policy is not None:
+        for (module, name), node in policy_nodes.items():
+            if (module, name) in nodes:
+                continue  # Its existing pure-helper proof already covers this dependency.
+            output['proof'].append(dict(source=module+'.py', symbol=name,
+                source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(), status='verified',
+                scope='schema-policy-metadata', subset='schema-policy-metadata',
+                proof=['test_site_schema_reads.py::test_source_policy_is_gated_nonretiring_data['+site+']']))
     # Sort sets read as static lists so generated files do not depend on hash seeds.
     for name in ('GH_SKIP', 'OPTION_KINDS'):
         if name in values:
             values[name] = sorted(values[name])
     constants = 'const CONFIG = '+json.dumps(values, ensure_ascii=True)+';\n'
     constants += 'const CORE_SITE = '+json.dumps(site)+'; const CORE_READY = '+json.dumps(core_ready)+';\n'
+    constants += 'const SCHEMA_POLICY = '+json.dumps(policy)+';\n'
     metadata = dict(site=site, name='source-schema', browser=False, access='read', navigateBefore=False,
         description='Read the observed public application schema without an account.', args=[
             dict(name='public-core', type='string', required=True, help='Shared publicFetch module URL'),
@@ -183,6 +245,22 @@ def render_site_reads(source, site):
         'Optional `page_fields` returns the Greenhouse/Ashby legacy merge on a copy, preserving native '
         'values and locators; missing Ashby fields remain `kind:"unknown"`. API fields/options have no '
         'native write proof. The caller owns current field binding, required-gap checks and final gates.\n')
+    notes += ('\nAn optional source-gated `schema_resolver.policy` describes DATA advisories only. '
+        'With explicit `phase:"prefill"` or `phase:"definition"`, the caller selects `url`: '
+        'Greenhouse prefill uses raw record URL or current native URL; Ashby and Workable prefill use '
+        'the current native URL. Definition uses saved fill URL or an already resolved application URL. '
+        'Prefill never falls back. Definition Greenhouse parses the primary URL then RAW `record_url` '
+        'before a single fetch; Ashby retries explicit `application_url` after a failed primary fetch. '
+        'Workable has no fallback. Without phase, the existing `record_url` behavior is unchanged. '
+        'A phase without recognized policy returns unsupported and never fetches. '
+        'Policy key sources are actual DOM id, field_path, or native_name; an aid or accessible name '
+        'does not prove a native key. Empty-label/option/type hints never replace native names, '
+        'options, types or controls. Ashby unknown inventory includes optional definitions; it is '
+        'separate from required-field coverage. Native-only prefill on unavailable definition remains '
+        'pending/noncomplete until a fresh definition and exact bindings are verified. '
+        'Board alias lookup, native option probing/replanning, Workable supplied-context/live-fetch '
+        'scheduling and group/data-ui association, and Ashby Date writers are not ported by this policy. '
+        'Metadata proof carries both scope and subset; no high wrapper is retired.\n')
     output['files'] = {'source-schema.js': script, 'source-schema-notes.md': notes}
     if site == 'lever':
         parser = 'import json\nimport re\nimport sys\nfrom html.parser import HTMLParser\n\n'
@@ -366,16 +444,20 @@ function mergeAshby(page,defined){
   return {api_only_keys:missing};
 }
 async function coreSchema(input,fetch){
-  const allowed=['url','record_url','board','page_fields'];
+  const allowed=['url','record_url','board','page_fields','phase','application_url'];
   if(Object.keys(input).some(key=>!allowed.includes(key)))return fail('Unknown core-schema input');
   const url=string(input.url,'url');
-  for(const key of ['record_url','board'])if(Object.hasOwn(input,key))string(input[key],key);
+  for(const key of ['record_url','board','application_url'])if(Object.hasOwn(input,key))string(input[key],key);
+  const phase=Object.hasOwn(input,'phase')?input.phase:null;
+  if(Object.hasOwn(input,'phase')&&!['prefill','definition'].includes(phase))return fail('Choose prefill or definition as the explicit phase');
+  if(!phase&&Object.hasOwn(input,'application_url'))return fail('application_url requires an explicit phase');
   const hasPage=Object.hasOwn(input,'page_fields');
   if(hasPage&&(!Array.isArray(input.page_fields)||input.page_fields.some(field=>!object(field))))return fail('Supply page_fields as an array of objects');
-  const source={site:CORE_SITE,helper:'core-schema'},evidence={definition_only:true,attempts:[]};
+  const source={site:CORE_SITE,helper:'core-schema'},evidence={definition_only:true,attempts:[],...(phase?{phase}:{})};
   const result=(status,fields=null,reason=null)=>({status,fields,source,evidence:{...evidence,...(reason?{reason}:{})}});
   if(CORE_SITE==='smartrecruiters')return result('unsupported',null,'The one-click helper resolves routing, not a form definition.');
   if(!CORE_READY)return result('unsupported',null,'The normalized definition parser or merge closure is not recognized.');
+  if(phase&&!SCHEMA_POLICY)return result('unsupported',null,'The explicit source phase has no recognized policy closure.');
   const readFetch=async(target,init={})=>{
     const attempt={url:String(target),method:init.method||'GET'};evidence.attempts.push(attempt);
     try{const response=await fetch(target,init);attempt.status=response.status;return response;}
@@ -386,7 +468,7 @@ async function coreSchema(input,fetch){
     const page=hasPage?structuredClone(input.page_fields):null;
     if(CORE_SITE==='greenhouse'){
       const ref=detached({url,board:input.board})||
-        (input.record_url?detached({url:input.record_url,board:input.board}):null);
+        (phase!=='prefill'&&input.record_url?detached({url:input.record_url,board:input.board}):null);
       if(!ref)return result('unavailable',null,'The URLs and explicit board contain no Greenhouse job reference.');
       source.definition='greenhouse_fields';
       const data=await fetch_greenhouse_schema({token:ref[0],job_id:ref[1]},readFetch);
@@ -396,8 +478,9 @@ async function coreSchema(input,fetch){
       if(hasPage){const audit={};merge=merge_greenhouse_fields(page,defined,audit);apiOnly=audit.api_only_keys;}
     }else if(CORE_SITE==='ashby'){
       source.definition='ashby_fields';
+      const fallback=phase==='definition'?input.application_url:phase==='prefill'?null:input.record_url;
       const job=await fetch_ashby_form(url,readFetch)||
-        (input.record_url?await fetch_ashby_form(input.record_url,readFetch):null);
+        (fallback?await fetch_ashby_form(fallback,readFetch):null);
       if(!job||!object(job.applicationForm)||!Array.isArray(job.applicationForm.sections))return result('unavailable',null,'The public application definition could not be read.');
       for(const section of job.applicationForm.sections)if(!object(section)||!Array.isArray(section.fieldEntries))throw Error('Incomplete form section');
       defined=detached({job});

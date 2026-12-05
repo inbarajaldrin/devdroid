@@ -315,7 +315,7 @@ def test_core_schema_normalizes_the_public_definition(core_source, site, tmp_pat
     resolver = generated['schema_resolver']
     assert resolver == dict(version=1, enabled=True, company='source-read', arguments=['--helper','core-schema'],
         context_schema=dict(type='object', required=['url'], additionalProperties=False, properties=resolver['context_schema']['properties']))
-    assert set(resolver['context_schema']['properties']) == {'url','record_url','board','page_fields'}
+    assert set(resolver['context_schema']['properties']) == {'url','record_url','board','page_fields','phase','application_url'}
     for field in data['fields']:
         assert set(field) <= {'key','label','required','options','ats_type'}
         assert not any(key in json.dumps(field) for key in ('selector', 'refs', 'options_source'))
@@ -493,3 +493,156 @@ def test_normalized_greenhouse_merge_prefers_key_and_keeps_non_option_kinds(core
     data, _, _ = core_read(tmp_path, core_source, 'greenhouse',arguments=dict(CORE_CASES['greenhouse']['input'],page_fields=page))
     assert data['page_fields'] == [dict(page[0],required=True),page[1]]
     assert data['merge'] == dict(matched=2,options_from_api=0,api_only=['Answer?','Gender','Background'])
+
+
+@pytest.fixture
+def policy_source(core_source):
+    path=core_source.root/'apply.py'
+    path.write_text(path.read_text()+'\n'+(FIXTURES/'policy/apply.py').read_text())
+    shutil.copyfile(FIXTURES/'policy/apply_workable.py',core_source.root/'apply_workable.py')
+    return Source(core_source.root)
+
+
+POLICIES = json.loads((FIXTURES/'policy/policies.json').read_text())
+
+
+@pytest.mark.parametrize('site', POLICIES)
+def test_source_policy_is_gated_nonretiring_data(policy_source,site):
+    rendered=render_site_reads(policy_source,site)
+    assert rendered['schema_resolver']['policy']==POLICIES[site]
+    metadata=[row for row in rendered['proof'] if row.get('subset')]
+    assert metadata and all(row['scope']==row['subset']=='schema-policy-metadata' for row in metadata)
+    high={'greenhouse_prefill','ashby_prefill','form_definition','definition_blockers','greenhouse_board_for','required_gaps','prepare'}
+    assert not high.intersection(name for names in rendered['replacements'].values() for name in names)
+    for row in metadata:
+        node=_policy_node(policy_source,Path(row['source']).stem,row['symbol'])
+        assert row['source_sha256']==hashlib.sha256(ast.unparse(node).encode()).hexdigest()
+        assert row['source'] in rendered['source_modules'] and row['proof']
+    parser=ast.parse(rendered['files']['source-schema-parser.py'])
+    assert not high.intersection(node.name for node in ast.walk(parser) if isinstance(node,ast.FunctionDef))
+    assert 'SCHEMA_POLICY_SOURCE_MUST_NOT_EXECUTE' not in '\n'.join(rendered['files'].values())
+    assert rendered['command']['browser'] is False and rendered['command']['transport']=='public'
+
+
+def _policy_node(source,module,name):
+    return next(node for node in source.module(module)['tree'].body if isinstance(node,ast.FunctionDef) and node.name==name)
+
+
+@pytest.mark.parametrize('site', POLICIES)
+@pytest.mark.parametrize('phase', ['prefill','definition'])
+def test_explicit_phase_reuses_public_reader_and_preserves_native_input(policy_source,tmp_path,public_runtime,site,phase):
+    page=[dict(key='email' if site!='ashby' else '_systemfield_email',name='Native accessible name',label='Native label',
+        kind='email',type='email',required=False,options=['Native option'],value='kept',
+        selector=dict(roots=[],selector='#owned-control'),write={'command':'fill'})]
+    arguments=dict(CORE_CASES[site]['input'],phase=phase,page_fields=page)
+    before=copy.deepcopy(arguments)
+    data,calls,_=core_read(tmp_path,policy_source,site,arguments=arguments)
+    assert data['status']=='available' and data['fields']==CORE_CASES[site]['fields']
+    assert len(calls)==1 and data['evidence']['phase']==phase and arguments==before
+    assert all(set(field)<= {'key','label','required','options','ats_type'} for field in data['fields'])
+    if site in ('greenhouse','ashby'):
+        assert data['page_fields'][0]['selector']==page[0]['selector']
+        assert data['page_fields'][0]['value']=='kept' and data['page_fields'][0]['write']==page[0]['write']
+        assert data['page_fields'][0]['options']==['Native option']
+    assert not (public_runtime/'accounts.json').exists()
+
+
+def test_greenhouse_prefill_uses_only_caller_selected_primary_without_fallback(policy_source,tmp_path,public_runtime):
+    arguments=dict(url='https://custom.invalid/no-reference',record_url='https://boards.greenhouse.io/raw/jobs/43',
+                   application_url='https://boards.greenhouse.io/resolved/jobs/44',phase='prefill')
+    data,calls,_=core_read(tmp_path,policy_source,'greenhouse',arguments=arguments,responses=[])
+    assert data['status']=='unavailable' and data['fields'] is None and not calls
+
+
+def test_greenhouse_definition_uses_raw_record_reference_before_single_fetch(policy_source,tmp_path,public_runtime):
+    arguments=dict(url='https://custom.invalid/no-reference',record_url='https://boards.greenhouse.io/raw/jobs/43',
+                   application_url='https://boards.greenhouse.io/resolved/jobs/44',phase='definition')
+    data,calls,_=core_read(tmp_path,policy_source,'greenhouse',arguments=arguments)
+    assert data['status']=='available' and len(calls)==1
+    assert calls[0]['url']=='https://boards-api.greenhouse.io/v1/boards/raw/jobs/43?questions=true'
+
+
+def test_greenhouse_definition_does_not_refetch_after_valid_primary_http_failure(policy_source,tmp_path,public_runtime):
+    arguments=dict(CORE_CASES['greenhouse']['input'],record_url='https://boards.greenhouse.io/raw/jobs/43',phase='definition')
+    data,calls,_=core_read(tmp_path,policy_source,'greenhouse',arguments=arguments,responses=[dict(status=503)])
+    assert data['status']=='unavailable' and data['fields'] is None and len(calls)==1
+    assert '/boards/fixture/jobs/42?' in calls[0]['url']
+
+
+@pytest.mark.parametrize('phase', ['prefill','definition'])
+def test_ashby_phase_separates_current_prefill_from_resolved_application_fallback(policy_source,tmp_path,public_runtime,phase):
+    current=CORE_CASES['ashby']['input']['url']
+    arguments=dict(url=current,record_url=current.replace('/Example/','/RawRecord/'),
+        application_url=current.replace('/Example/','/ResolvedApplication/'),phase=phase)
+    data,calls,_=core_read(tmp_path,policy_source,'ashby',arguments=arguments,
+        responses=[dict(status=503),*CASES['ashby']['responses']])
+    assert [json.loads(call['body'])['variables']['organizationHostedJobsPageName'] for call in calls]==(
+        ['Example'] if phase=='prefill' else ['Example','ResolvedApplication'])
+    assert data['status']==('unavailable' if phase=='prefill' else 'available')
+    assert (data['fields'] is None) is (phase=='prefill')
+
+
+def test_ashby_definition_never_treats_raw_record_as_resolved_application(policy_source,tmp_path,public_runtime):
+    arguments=dict(CORE_CASES['ashby']['input'],record_url=CORE_CASES['ashby']['input']['url'].replace('/Example/','/RawRecord/'),phase='definition')
+    data,calls,_=core_read(tmp_path,policy_source,'ashby',arguments=arguments,responses=[dict(status=503)])
+    assert data['status']=='unavailable' and data['fields'] is None and len(calls)==1
+
+
+def test_ashby_definition_preserves_same_url_second_attempt_when_explicit(policy_source,tmp_path,public_runtime):
+    arguments=dict(CORE_CASES['ashby']['input'],application_url=CORE_CASES['ashby']['input']['url'],phase='definition')
+    data,calls,_=core_read(tmp_path,policy_source,'ashby',arguments=arguments,responses=[dict(status=503),*CASES['ashby']['responses']])
+    assert data['status']=='available' and len(calls)==2 and calls[0]['body']==calls[1]['body']
+
+
+def test_ashby_optional_unknown_and_type_are_inventory_not_native_control_proof(policy_source,tmp_path,public_runtime):
+    job=copy.deepcopy(CASES['ashby']['expected'])
+    job['applicationForm']['sections'][0]['fieldEntries'].append(dict(isRequired=False,
+        field=dict(path='date_optional',title='Optional date',type='Date',selectableValues=[])))
+    native=dict(key='_systemfield_email',label='Native email',kind='text',type='text',required=False,
+        selector='#native',value='kept',options=['Native'],write={'command':'fill'})
+    data,_,rendered=core_read(tmp_path,policy_source,'ashby',arguments=dict(CORE_CASES['ashby']['input'],
+        phase='prefill',page_fields=[native]),responses=[dict(json=dict(data=dict(jobPosting=job)))])
+    optional=next(field for field in data['api_only'] if field['key']=='date_optional')
+    assert optional==dict(key='date_optional',label='Optional date',required=False,options=[],ats_type='Date')
+    assert data['page_fields'][1]['kind']=='unknown' and data['page_fields'][1]['selector'] is None
+    assert data['page_fields'][0]['type']=='text' and data['page_fields'][0]['write']==native['write']
+    assert rendered['schema_resolver']['policy']['prefill']['api_only']=='unknown'
+
+
+@pytest.mark.parametrize('phase', ['prefill','definition'])
+def test_workable_phase_never_fetches_another_application_after_failure(policy_source,tmp_path,public_runtime,phase):
+    data,calls,_=core_read(tmp_path,policy_source,'workable',arguments=dict(CORE_CASES['workable']['input'],phase=phase,
+        record_url='https://apply.workable.com/j/DEF456/',application_url='https://apply.workable.com/j/ABC999/'),responses=[dict(status=503)])
+    assert data['status']=='unavailable' and data['fields'] is None and len(calls)==1 and calls[0]['url']==CASES['workable']['url']
+
+
+@pytest.mark.parametrize('site,module,symbol', [
+    ('greenhouse','apply','greenhouse_prefill'),('greenhouse','apply','greenhouse_board_for'),
+    ('greenhouse','apply','form_definition'),('greenhouse','apply','definition_blockers'),
+    ('ashby','apply','required_gaps'),('ashby','apply','norm_label'),('workable','apply_workable','prepare')])
+def test_changed_policy_only_gate_omits_policy_and_keeps_no_phase_and_raw_compatibility(policy_source,tmp_path,public_runtime,site,module,symbol):
+    path=policy_source.root/(module+'.py');tree=ast.parse(path.read_text())
+    target=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name==symbol)
+    target.body=[ast.Return(value=ast.Constant(value=None))];path.write_text(ast.unparse(tree))
+    changed=Source(policy_source.root)
+    data,calls,rendered=core_read(tmp_path,changed,site)
+    assert data['status']=='available' and data['fields']==CORE_CASES[site]['fields'] and len(calls)==1
+    assert 'policy' not in rendered['schema_resolver'] and not any(row.get('subset') for row in rendered['proof'])
+    assert not rendered['pending']
+    phase,phase_calls,_=core_read(tmp_path,changed,site,arguments=dict(CORE_CASES[site]['input'],phase='prefill'),responses=[])
+    assert phase['status']=='unsupported' and phase['fields'] is None and not phase_calls
+    raw,raw_calls,_=run_read(tmp_path,changed,site)
+    assert raw.returncode==0 and json.loads(raw.stdout)['data']==CASES[site]['expected'] and len(raw_calls)==1
+
+
+def test_missing_workable_policy_module_preserves_no_phase_reader(policy_source,tmp_path,public_runtime):
+    (policy_source.root/'apply_workable.py').unlink()
+    data,_,rendered=core_read(tmp_path,Source(policy_source.root),'workable')
+    assert data['status']=='available' and 'policy' not in rendered['schema_resolver']
+
+
+@pytest.mark.parametrize('arguments', [dict(phase=None),dict(phase='other'),dict(phase=1),dict(application_url='https://example.invalid/'),dict(phase='definition',application_url=None)])
+def test_phase_context_is_explicit_typed_data_not_a_silent_default(policy_source,tmp_path,public_runtime,arguments):
+    result,calls,_=run_read(tmp_path,policy_source,'greenhouse',helper='core-schema',
+        arguments=dict(CORE_CASES['greenhouse']['input'],**arguments),responses=[])
+    assert result.returncode!=0 and json.loads(result.stderr)['code']=='ADAPTER_SCHEMA_INPUT' and not calls
