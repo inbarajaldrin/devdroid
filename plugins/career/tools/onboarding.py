@@ -242,6 +242,7 @@ def _view(state):
             'clean_applications': clean,
             'offer_one_tap': state['review_mode'] == 'two_tap' and clean >= state['learning_window'],
             'one_tap_offer': copy.deepcopy(state.get('one_tap_offer')),
+            'cv_documents': copy.deepcopy(state.get('cv_documents')),
             'tour': {'client': 'web', 'requested': state['answers'].get('tour_offer', {}).get('choice') == 'try',
                      'job': state['answers'].get('tour_job', {}).get('job'),
                      'outcome': state['answers'].get('tour_result')},
@@ -254,7 +255,34 @@ def plan(home):
     return _view(_load(path))
 
 
-def answer(home, step_id, values, *, expected_revision=None):
+def _cv_packet(root, state, selection, by):
+    if (not isinstance(selection,dict) or not set(selection).issubset(
+            {'suggestion_id','guidance_id','accepted_paths','seen','source'})
+            or not {'accepted_paths','seen'}.issubset(selection)):
+        raise Refused('CV_SETUP_SEEN','Confirm the observed CV receipt IDs, exact seen map and selected fact paths.')
+    import cv_setup
+    packet=cv_setup.attachment(root,expected_revision=state['revision'],by=by,**selection)
+    # Onboarding configures its already confirmed intake copy. An old or
+    # unrelated technical receipt cannot replace that current source silently.
+    current=cv_setup._source(root)
+    binding=packet['cv_documents']['source_binding']
+    if any(current[key]!=binding[key] for key in ('path','sha256')):
+        raise Refused('CV_SETUP_SOURCE_CHANGED','Extract the currently confirmed resume intake copy before applying its facts or strategy.')
+    return packet
+
+
+def _store_answer(state, step_id, values):
+    values=copy.deepcopy(values)
+    if step_id in ('review_policy','tour_job') and isinstance(values,dict) and 'roles' in values:
+        values['roles']=_canonical_roles(values['roles'])
+    _validate(step_id,values)
+    state['answers'][step_id]=values
+    if 'roles' in values and step_id in ('review_policy','tour_job'):
+        state['role_choices']=copy.deepcopy(values['roles'])
+    if step_id=='review_policy':state['learning_window']=values['learning_window']
+
+
+def answer(home, step_id, values, *, expected_revision=None, cv_documents=None, by=None):
     """Save only the current step; stale revisions and out-of-order answers refuse.
 
     A paused continue_setup may be answered again. tour_result is the caller's
@@ -266,16 +294,29 @@ def answer(home, step_id, values, *, expected_revision=None):
         _revision(state, expected_revision)
         if step_id != _next(state):
             raise Refused('ONBOARDING_ORDER', 'Answer the current onboarding step first.')
-        values = copy.deepcopy(values)
-        if step_id in ('review_policy', 'tour_job') and isinstance(values, dict) and 'roles' in values:
-            values['roles'] = _canonical_roles(values['roles'])
-        _validate(step_id, values)
-        state['answers'][step_id] = copy.deepcopy(values)
-        if 'roles' in values and step_id in ('review_policy', 'tour_job'):
-            state['role_choices'] = copy.deepcopy(values['roles'])
-        if step_id == 'review_policy':
-            state['learning_window'] = values['learning_window']
+        if cv_documents is not None:
+            packet=_cv_packet(root,state,cv_documents,by)
+            if 'profile_answer' in packet:
+                if step_id!='profile':raise Refused('ONBOARDING_ORDER','Confirm CV-derived facts in the profile step.')
+                from onboarding_apply import _merge
+                values=_merge(packet['profile_answer'],values or {'facts':{}})
+            state['cv_documents']={'selection':copy.deepcopy(cv_documents),'confirmed_by':by,**packet['cv_documents']}
+        _store_answer(state,step_id,values)
         return _save(path, state)
+
+
+def select_cv(home, selection, *, expected_revision, by):
+    """Confirm guidance alone, or the current profile's quoted fact selection."""
+    root,path=_path(home)
+    with locked(root):
+        state=_load(path)
+        _revision(state,expected_revision)
+        packet=_cv_packet(root,state,selection,by)
+        if 'profile_answer' in packet:
+            if _next(state)!='profile':raise Refused('ONBOARDING_ORDER','Confirm CV-derived facts in the profile step.')
+            _store_answer(state,'profile',packet['profile_answer'])
+        state['cv_documents']={'selection':copy.deepcopy(selection),'confirmed_by':by,**packet['cv_documents']}
+        return _save(path,state)
 
 
 def _revision(state, expected):

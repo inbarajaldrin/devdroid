@@ -122,7 +122,9 @@ def _build(home, expected_revision, steps, *, by=None):
         choices['review_mode'] = state['review_mode']
     if state.get('learning_window_requested'):
         choices['learning_window'] = state['learning_window']
-    allowed = (*APPLICABLE, 'review_mode', 'learning_window')
+    if state.get('cv_documents') is not None:
+        choices['cv_documents'] = copy.deepcopy(state['cv_documents'])
+    allowed = (*APPLICABLE, 'review_mode', 'learning_window', 'cv_documents')
     if steps is not None and (not isinstance(steps, list) or any(not isinstance(s, str) or s not in allowed or s not in choices for s in steps)
                               or len(set(steps)) != len(steps)):
         raise Refused('ONBOARDING_STEPS', 'Select unique, already answered configuration steps.')
@@ -131,6 +133,8 @@ def _build(home, expected_revision, steps, *, by=None):
     settings = _object(root, 'settings.json')
     files = {}
     pending = []
+    cv_receipts = []
+    role_overrides = {}
     def put(name, value, *, kind='json'):
         _path(root, name)
         files[name] = (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + '\n').encode() if kind == 'json' else (
@@ -241,6 +245,31 @@ def _build(home, expected_revision, steps, *, by=None):
             settings['phone'] = _merge(settings.get('phone', {}), {'choice': values['choice']})
         elif step in ('review_mode', 'learning_window'):
             settings[step] = values
+        elif step == 'cv_documents':
+            if not isinstance(values,dict) or not isinstance(values.get('selection'),dict):
+                raise Refused('CV_SETUP_RECEIPT','Inspect the confirmed CV selection before configuring it.')
+            packet=onboarding._cv_packet(root,state,values['selection'],values.get('confirmed_by'))
+            if {k:v for k,v in values.items() if k not in ('selection','confirmed_by')} != packet['cv_documents']:
+                raise Refused('CV_SETUP_RECEIPT','The confirmed CV selection differs from its current receipts.')
+            import cv_setup
+            source=values['selection'].get('source')
+            for reference in values['receipts'].values():
+                envelope=cv_setup.verify(root,reference['id'],source=source)
+                cv_receipts.append(envelope)
+            extracted=cv_setup.verify(root,cv_receipts[-1]['references']['extraction']['id'],source=source)
+            settings['resume']=extracted['result']['text']['path']
+            for key,value in values['settings'].items():
+                if key=='application_materials':
+                    previous=copy.deepcopy(settings.get(key,{}))
+                    if not isinstance(previous,dict):raise Refused('ONBOARDING_CONFIG','Material choices must be an object.')
+                    for role,choice in value.items():
+                        previous[role]=_merge(previous.get(role,{}),choice) if role=='recipes' else copy.deepcopy(choice)
+                    settings[key]=previous
+                else:settings[key]=copy.deepcopy(value)
+            if 'resume_strategy' in values['settings']:
+                selection=json.loads(files['resume/selection.json']) if 'resume/selection.json' in files else _object(root,'resume/selection.json')
+                put('resume/selection.json',_merge(selection,values['settings']['resume_strategy']))
+            pending.extend({'code':'CV_SETUP_CHOICE','message':choice} for choice in values['pending'])
     if any(s in selected for s in ('review_policy', 'tour_job')):
         from roles import RoleCatalog
         if not _path(root, '.private/role-defaults.json').exists():
@@ -272,7 +301,21 @@ def _build(home, expected_revision, steps, *, by=None):
             if override.exists():
                 front, prompt = document(override)
                 if any(k in front for k in selection):
-                    put('roles/' + name + '.md', '---\n' + yaml.safe_dump(_merge(front, selection), sort_keys=False) + '---\n' + prompt, kind='text')
+                    chosen_front=_merge(front,selection)
+                    role_overrides[name]={'settings':chosen_front,'prompt':prompt}
+                    put('roles/' + name + '.md', '---\n' + yaml.safe_dump(chosen_front, sort_keys=False) + '---\n' + prompt, kind='text')
+        catalog=RoleCatalog(root)
+        catalog.validate_worker_context(settings=settings,overrides=role_overrides,changed_roles=list(chosen))
+    if cv_receipts:
+        from roles import RoleCatalog
+        staged=RoleCatalog(root).staged(settings=settings,overrides=role_overrides)
+        drafter=staged.get('drafter')
+        # Sidecar context hashes use canonical compact JSON, independently of the
+        # configuration proposal's digest format.
+        import cv_setup
+        future_role={'role':drafter,'command_digest':cv_setup._digest(staged.settings.get('agent_commands',{}).get(drafter.get('app')))}
+        if any(receipt['context'].get('role') != future_role for receipt in cv_receipts):
+            raise Refused('CV_SETUP_ROLE_CHANGED','The staged drafter choices differ from the reviewed CV proposals.')
     if selected:
         put('settings.json', settings)
         for name, initial in (('saved', {}), ('labels', {}), ('earlier', {'entries': []})):

@@ -526,6 +526,9 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in u.path.split("/") if p]
         qs = urllib.parse.parse_qs(u.query)
         try:
+            if len(parts)==2 and parts[0]=='cv-setup':
+                import cv_setup
+                return self._json(200,cv_setup.verify(self.files_root,parts[1]))
             if parts == ['phone', 'push', 'config']:
                 from phone_push import PhonePush
                 return self._json(200, PhonePush(self.store.workflow().root).configuration())
@@ -728,6 +731,24 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if len(parts)==2 and parts[0]=='cv-setup':
+            try:
+                import cv_setup
+                body=self._read_body()
+                if not isinstance(body,dict):return self._error(400,'Supply documented CV setup arguments.')
+                operation=parts[1]
+                if operation=='select':
+                    import onboarding
+                    by=self._followup_origin
+                    if body.pop('by',by)!=by:raise Refused('PERSON_APPROVAL','The CV selection must match the authenticated personal surface.')
+                    if set(body)!={'selection','revision'}:return self._error(400,'Select the displayed CV receipts and current revision.')
+                    result=onboarding.select_cv(self.files_root,body['selection'],expected_revision=body['revision'],by=by)
+                elif operation=='suggest':result=cv_setup.suggest(self.store.workflow(),**body)
+                elif operation in ('tools','extract','guidance'):result=getattr(cv_setup,operation)(self.files_root,**body)
+                else:return self._error(404,'Unknown CV setup action')
+                return self._json(200,result)
+            except Refused as error:return self._json(409,dict(code=error.code,error=str(error)))
+            except (OSError,ValueError,TypeError,KeyError):return self._error(400,'Supply documented CV setup arguments.')
         if parts in (['phone', 'push', 'enroll'], ['phone', 'push', 'disable']):
             try:
                 from phone_push import PhonePush
@@ -789,7 +810,11 @@ class Handler(BaseHTTPRequestHandler):
                     if body.get('by', by) != by:
                         raise Refused('PERSON_APPROVAL', 'The configuration caller must match the authenticated web or phone mount.')
                 if operation=='answer':
-                    result=onboarding.answer(self.files_root,body.get('step_id'),body.get('values'),expected_revision=revision)
+                    by=self._followup_origin
+                    if body.get('cv_documents') is not None and body.get('by',by)!=by:
+                        raise Refused('PERSON_APPROVAL','The CV confirmation must match its authenticated personal surface.')
+                    result=onboarding.answer(self.files_root,body.get('step_id'),body.get('values'),expected_revision=revision,
+                        cv_documents=body.get('cv_documents'),by=by)
                 elif operation in ('review-mode','learning-window'):
                     function=onboarding.set_review_mode if operation=='review-mode' else onboarding.set_learning_window
                     result=function(self.files_root,body.get('mode') if operation=='review-mode' else body.get('window'),

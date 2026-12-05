@@ -19,6 +19,14 @@ def main(argv=None, *, action_dispatcher=None):
     command.add_argument('--operation', choices=('engine','finish','receipt'), default='engine')
     command.add_argument('--attempt-nonce', default='initial')
     command.add_argument('--result-file', type=Path)
+    command = commands.add_parser('cv-setup', help='Extract the chosen CV and confirm source-backed profile or strategy proposals')
+    cv_commands = command.add_subparsers(dest='operation',required=True)
+    for operation in ('tools','extract','suggest','guidance','select'):
+        selected=cv_commands.add_parser(operation)
+        selected.add_argument('--input-file',type=Path,required=True)
+    selected=cv_commands.add_parser('verify')
+    selected.add_argument('receipt_id')
+    selected.add_argument('--source')
     command = commands.add_parser('roles', help='Inspect editable roles or generate Claude definitions')
     operation = command.add_mutually_exclusive_group()
     operation.add_argument('--generate-claude', action='store_true')
@@ -217,6 +225,23 @@ def main(argv=None, *, action_dispatcher=None):
             result = {'acknowledged':catalog.acknowledge_defaults(seen=args['acknowledge_defaults'])}
         else:
             result = catalog.catalog()
+        print(json.dumps(result,indent=2,ensure_ascii=False))
+        return 0
+    if action == 'cv-setup':
+        import cv_setup
+        operation=args.pop('operation')
+        if operation=='verify':result=cv_setup.verify(root,**args)
+        else:
+            data=json.loads(args['input_file'].read_text())
+            if not isinstance(data,dict):raise Refused('CV_SETUP_INPUT','Supply the documented CV operation arguments.')
+            if operation=='select':
+                import onboarding
+                if set(data)!={'selection','revision'}:raise Refused('CV_SETUP_INPUT','Select the displayed CV receipts and current revision.')
+                result=onboarding.select_cv(root,data['selection'],expected_revision=data['revision'],by='terminal-person')
+            elif operation=='suggest':
+                from workflow import Workflow
+                result=cv_setup.suggest(Workflow(root),**data)
+            else:result=getattr(cv_setup,operation)(root,**data)
         print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     if action == 'onboarding':

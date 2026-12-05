@@ -4,9 +4,40 @@
 It produces technical receipts, profile suggestions and configuration proposals.
 It adds no interview step, screen layout, profile writer or application authority.
 
-The parent front end owns the normal onboarding answer/configure calls and any
-derived `state.cv_documents` configuration step. Extraction and model calls finish
-before that transaction; pure validation runs again inside its existing lock.
+The normal onboarding answer/configure calls own the derived `state.cv_documents`
+selection. Extraction and model calls finish before that transaction; pure
+validation runs again inside its existing lock. This internal configuration item
+does not add an interview step.
+
+## Public CLI and authenticated API
+
+`career.py --home HOME cv-setup OPERATION --input-file input.json` supports
+`tools`, `extract`, `suggest`, `guidance` and `select`. Input keys are the operation
+arguments below. `verify RECEIPT_ID [--source PATH]` reads a stored receipt.
+`select` takes `{revision, selection}`, where selection contains the receipt IDs,
+exact `seen` map and `accepted_paths` shown below. It records the existing profile
+confirmation, not a new approval step or application request.
+
+The authenticated HTTP entrance is `POST /cv-setup/OPERATION`, with the same JSON
+arguments; `GET /cv-setup/RECEIPT_ID` only verifies stored data. Both native and web
+mounts authenticate before processing paths or invoking tools. Selection records
+the actual client surface; a contradictory `by` value refuses.
+
+Apply the confirmed `intake_resume` configuration before extraction so the
+onboarding operations use its current copied source. Technical receipts for
+another source remain inspectable, but cannot silently replace that intake.
+`onboarding.select_cv` saves guidance alone or confirms quoted facts in the current
+profile step. `onboarding.answer(..., 'profile', ..., cv_documents=selection,
+by=...)` also accepts explicit personal edits in the same profile confirmation.
+Neither writes the runtime profile or prepares a PDF.
+
+The existing configuration proposal includes `profile` and internal
+`cv_documents` changes. Its configure transaction rechecks current source,
+profile, receipt references, model/command choices and any staged role changes
+before writing. It sets the extracted resume text and selected material strategy,
+preserves other material roles, and reports incomplete choices. It calls no model
+or build. An already consumed configuration remains idempotent after its accepted
+profile changes naturally make the old suggestion stale.
 
 ## Operations
 
