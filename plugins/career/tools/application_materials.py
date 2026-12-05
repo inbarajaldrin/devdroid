@@ -15,6 +15,11 @@ The old portfolio rule is expressible with all three distinct_from references
 and its exact CV submission filename. No legacy source is imported or retired.
 Record materials.evidence[role] may carry a prior receipt file's sha256 and
 policy_digest. Historical files do not prove a newly selected generation policy.
+For ready files, an explicit record.materials.<role>_pdf wins over a ready
+choice.source and the global resume_pdf. source_origin records that precedence.
+For generation, choice.source selects the drafting text independently of the
+global resume text. Only the semantic target projection enters the drafter input
+and policy fingerprint; application ledger and material evidence do not.
 
 Literal UTF-8 text is the only generation input format supported here. A fixed,
 explicitly pinned renderer treats it as data. TeX, code and unknown formats hold
@@ -176,8 +181,7 @@ def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
     except UnicodeDecodeError as error:
         raise Refused('MATERIAL_SOURCE_TEXT', 'Supply extracted UTF-8 source text; no implicit PDF extraction is performed.') from error
     selected = RoleCatalog(root).get('drafter', require_ready=True)
-    material = workflow.material(rec)
-    material = dict(material, resume=text)
+    material = dict(workflow.material(rec, resume_source=source), posting=_target(workflow, rec))
     context = dict(material, operation='application-material', material_role=role, strategy=strategy,
                    instructions=choice.get('instructions', ''), source={'text':text, 'format':'text', 'sha256':_sha(raw)},
                    output_contract={'value':'Complete literal UTF-8 document text, never code or commands.',
@@ -216,16 +220,22 @@ def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
                         build_argv=argv, content_review_required=True)
 
 
-def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
-    posting = rec.get('posting') or {}
+def _target(workflow, rec):
+    """One projection for both actual drafter input and preparation freshness."""
+    posting = _object(rec.get('posting') or {}, 'Posting facts')
     proof_site = workflow.proof_site(rec) if callable(getattr(workflow, 'proof_site', None)) else rec.get('proof_site', rec.get('login', rec.get('site')))
+    return {**{key:copy.deepcopy(rec.get(key)) for key in ('id','company','title','posting','site','job_key','application_id',
+                'description','company_info','summary_ai','location','country','department','employment_type','requirements')},
+            'url':posting.get('apply_url') or rec.get('url'), 'proof_site':proof_site}
+
+
+def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
     fingerprint = dict(role=role, strategy=strategy if role=='resume' else None,
         choice={k:v for k,v in choice.items() if k!='evidence'}, policy=policy,
-        target={**{k:rec.get(k) for k in ('id','company','title','posting','site','job_key','application_id')},
-                'url':posting.get('apply_url') or rec.get('url'), 'proof_site':proof_site})
+        target=_target(workflow, rec))
     if choice.get('mode') == 'generate':
         source = _source(Path(workflow.root).resolve(), choice.get('source'))
-        facts = {k:v for k,v in workflow.material(rec).items() if k != 'posting'}
+        facts = {k:v for k,v in workflow.material(rec, resume_source=source).items() if k != 'posting'}
         fingerprint['generation'] = dict(source_sha256=_sha(_bytes(source)), facts=facts,
             recipe=config.get('recipes', {}).get(choice.get('recipe')), drafter=RoleCatalog(workflow.root).get('drafter'))
     return _digest(fingerprint)
@@ -339,7 +349,11 @@ def prepare(workflow, rec, *, choices=None, run=None):
                 raise Refused('MATERIAL_SOURCE_CHANGED', 'The saved resume selection no longer matches its chosen bytes.')
             _pdf(data)
             staged = _publish(parent, work, role, policy_digest, path.name, data)
+            origin = ('choices.'+role+'.source' if choices is not None else 'settings.application_materials.'+role+'.source')
+            if mode != 'generated':
+                origin = 'record.materials.'+role+'_pdf' if material.get(role+'_pdf') else origin if choice.get('mode') == 'ready' and choice.get('source') else 'settings.resume_pdf'
             receipt['files'][role] = dict(path=str(staged), name=staged.name, sha256=_sha(data), policy_digest=policy_digest,
+                source_origin=origin,
                 mode=mode, source_path=str(path), source_sha256=_sha(data), policy=copy.deepcopy(policy))
             receipt['files'][role].update(details)
             selected[role] = str(path)

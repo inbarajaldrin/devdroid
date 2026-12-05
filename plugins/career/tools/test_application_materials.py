@@ -43,7 +43,8 @@ def case(tmp_path):
            'materials':{role+'_pdf':str(path) for role,path in paths.items()}}
     workflow = SimpleNamespace(root=root, settings=settings, adir=lambda pid:root/'data/applications'/pid,
                                agents=SimpleNamespace(task=lambda *args:pytest.fail('Ready files must not start an agent')),
-                               material=lambda record:{'profile':{},'resume':TEXT,'posting':record})
+                               material=lambda record,*,resume_source=None:{'profile':{},
+                                   'resume':Path(resume_source).read_text() if resume_source else TEXT,'posting':record})
     return workflow, rec, paths
 
 
@@ -89,6 +90,25 @@ def test_canonical_as_is_global_selection_works_without_new_settings_gate(case):
     receipt = prepare(workflow, rec)
     assert receipt['state'] == 'ready' and choose(receipt,'resume')['sha256'] == sha(paths['resume'])
     with pytest.raises(Refused):choose(receipt,'portfolio')
+
+
+def test_record_file_precedence_over_conflicting_ready_and_global_choices_is_explicit(case):
+    workflow,rec,paths=case
+    choices={role:{'mode':'ready','source':str(paths['portfolio' if role=='resume' else 'resume'])} for role in paths}
+    receipt=prepare(workflow,rec,choices=choices)
+    assert receipt['state']=='ready'
+    for role,path in paths.items():
+        entry=choose(receipt,role)
+        assert entry['source_path']==str(path) and entry['sha256']==sha(path)
+        assert entry['source_origin']=='record.materials.'+role+'_pdf'
+
+
+def test_explicit_ready_source_precedes_global_when_record_has_no_choice(case):
+    workflow,rec,paths=case
+    rec['materials'].pop('resume_pdf')
+    receipt=prepare(workflow,rec,choices={'resume':{'mode':'ready','source':str(paths['portfolio'])}})
+    entry=choose(receipt,'resume')
+    assert entry['sha256']==sha(paths['portfolio']) and entry['source_origin']=='choices.resume.source'
 
 
 @pytest.mark.parametrize('mode,flags', [('custom',{}),('per-role',{}),('latex',{}),('as-is',{'update_resume':True}),
@@ -289,7 +309,7 @@ def test_immutable_path_collisions_hold_without_overwriting(case,collision):
     else:assert target.is_dir()
 
 
-@pytest.mark.parametrize('identity', ['url','apply_url','site','proof_site','job_key'])
+@pytest.mark.parametrize('identity', ['url','apply_url','site','proof_site','job_key','company_info','summary_ai','description'])
 def test_changed_application_identity_requires_new_generated_evidence(case,tmp_path,monkeypatch,identity):
     workflow,rec,paths=case
     choices,agent,renderer=generate_choices(workflow,tmp_path)
@@ -352,3 +372,59 @@ def test_concurrent_preparations_publish_one_identical_immutable_file(case,monke
     for role in paths:
         assert choose(first,role)['path']==choose(second,role)['path']
         assert Path(choose(first,role)['path']).read_bytes()==paths[role].read_bytes()
+
+
+@pytest.mark.parametrize('global_source', ['missing','binary','stale'])
+def test_real_workflow_generation_uses_selected_text_without_global_resume_dependency(case,tmp_path,monkeypatch,global_source):
+    from workflow import Workflow
+    from test_workflow import Browser, Text
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    global_path=workflow.root/'unrelated-global.txt'
+    if global_source!='missing':global_path.write_bytes(b'\xff\xfe' if global_source=='binary' else b'Obsolete global text; do not draft from this.')
+    settings=read_json(workflow.root/'settings.json');settings['resume']=str(global_path)
+    write_json(workflow.root/'settings.json',settings)
+    profile=workflow.root/'profile.yml';profile.write_text('contact:\n  email: fixture@example.invalid\n')
+    (workflow.root/'writing.md').write_text('Keep the established personal voice.')
+    original=profile.read_bytes()
+    observed=[]
+    def execute(argv,**kwargs):
+        assert argv[1]==str(agent)
+        context=json.loads(kwargs['input'].rsplit('\n',1)[-1])
+        assert context['resume']==TEXT and context['profile']['contact']['email']=='fixture@example.invalid'
+        assert context['writing_rules']=='Keep the established personal voice.'
+        observed.append(context)
+        return dependency_run(argv,**kwargs)
+    monkeypatch.setattr(integrations,'run',execute)
+    actual=Workflow(workflow.root,browser=Browser(),agents=workflow.agents,text=Text())
+    receipt=prepare(actual,rec,choices=choices)
+    assert receipt['state']=='ready',receipt['holds']
+    entry=choose(receipt,'resume')
+    assert entry['mode']=='generated' and entry['source_path']==str(workflow.root/'resume/source.txt')
+    assert entry['source_origin']=='choices.resume.source' and len(observed)==1
+    assert read_json(workflow.root/'settings.json')==settings and profile.read_bytes()==original
+
+
+def test_drafter_target_projection_is_the_fingerprint_input_and_excludes_volatile_record_fields(case,tmp_path,monkeypatch):
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    rec.update(company_info={'product':'robot simulations'},summary_ai={'text':'Role uses confirmed simulation skills'},
+               description='Build reliable robot simulations',ruling={'approved_at':'old'},status='new')
+    targets=[]
+    def execute(argv,**kwargs):
+        context=json.loads(kwargs['input'].rsplit('\n',1)[-1])
+        targets.append(context['posting'])
+        assert context['posting']['company_info']==rec['company_info']
+        assert context['posting']['summary_ai']==rec['summary_ai']
+        assert not {'materials','ruling','status','submission'} & context['posting'].keys()
+        return dependency_run(argv,**kwargs)
+    monkeypatch.setattr(integrations,'run',execute)
+    first=prepare(workflow,rec,choices=choices);entry=choose(first,'resume')
+    rec['materials']['resume_pdf']=entry['path']
+    rec['materials']['evidence']={'resume':{'sha256':entry['sha256'],'policy_digest':entry['policy_digest']}}
+    rec['ruling']={'approved_at':'new'};rec['status']='enriched';rec['submission']={'notes':'metadata only'}
+    again=prepare(workflow,rec,choices=choices)
+    assert choose(again,'resume')['path']==entry['path'] and len(targets)==1
+    rec['company_info']={'product':'new employer information'}
+    refreshed=prepare(workflow,rec,choices=choices)
+    assert choose(refreshed,'resume')['mode']=='generated' and len(targets)==2
