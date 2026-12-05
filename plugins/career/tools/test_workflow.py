@@ -232,6 +232,20 @@ def current_request(workflow, pid='job-one'):
     return requests.issue(workflow,[requests.snapshot(workflow,pid)],by='phone')['id']
 
 
+@pytest.mark.parametrize('global_source',['missing','binary','stale'])
+def test_explicit_material_text_source_is_independent_of_global_resume(system,tmp_path,global_source):
+    selected=tmp_path/'selected.txt';selected.write_text('Explicit selected personal material.')
+    previous=system.settings['resume']
+    other=tmp_path/'other-material'
+    if global_source=='binary':other.write_bytes(b'\xff\xfe')
+    elif global_source=='stale':other.write_text('Unrelated old resume text.')
+    system.settings['resume']=str(other)
+    material=system.material(system.record('job-one'),resume_source=selected)
+    assert material['resume']=='Explicit selected personal material.'
+    assert material['profile']==system.profile()
+    assert system.settings['resume']==str(other) and previous!=str(other)
+
+
 @pytest.fixture
 def api(system, monkeypatch):
     store = serve.Store(system.root / "data/postings", system.root / "data/applications")

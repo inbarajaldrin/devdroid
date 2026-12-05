@@ -433,13 +433,17 @@ class Workflow:
             raise Refused("SETUP_REQUIRED", "Read the resume and save the profile agreed in chat or Questions.")
         return yaml.safe_load(path.read_text()) or {}
 
-    def material(self, rec):
+    def material(self, rec, *, resume_source=None):
         profile = self.profile()
-        resume = Path(self.settings.get("resume", "")).expanduser()
+        if resume_source is not None and not isinstance(resume_source,(str,Path)):
+            raise Refused('RESUME_TEXT_REQUIRED','Choose an explicit UTF-8 resume material file.')
+        resume = Path(resume_source if resume_source is not None else self.settings.get("resume", "")).expanduser()
         if not resume.is_file():
             raise Refused("RESUME_REQUIRED", "Set the person's resume material path in settings.json.")
         # Setup accepts agent-extracted UTF-8 resume material. Uploaded PDFs are separate profile facts.
-        text = resume.read_text()
+        try:text = resume.read_text()
+        except (OSError,UnicodeError) as error:
+            raise Refused('RESUME_TEXT_REQUIRED','Read the chosen UTF-8 resume material before preparing document text.') from error
         material = {"profile": confirmed_material(profile), "resume": text, "posting": rec}
         earlier = self.earlier_answers()
         if earlier:
