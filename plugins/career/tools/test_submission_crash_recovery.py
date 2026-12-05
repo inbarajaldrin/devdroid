@@ -25,7 +25,7 @@ def workspace(p):
     p.mkdir(parents=True,exist_ok=True)
     (p/"resume.txt").write_text(MATERIAL);(p/"resume.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
     (p/"profile.yml").write_text(yaml.safe_dump({"contact":{"email":"person@example.org"},"standard_answers":{"Start date":"2027-01-01"}}))
-    write_json(p/"settings.json",{"resume":str(p/"resume.txt"),"resume_pdf":str(p/"resume.pdf"),"account":"demo","resume_mode":"one resume","review_min_words":25,"application_assistance":"Enabled","notifications":"Enabled","recipes":"Enabled","live_browser_writes":"Enabled"})
+    write_json(p/"settings.json",{"resume":str(p/"resume.txt"),"resume_pdf":str(p/"resume.pdf"),"account":"demo","resume_mode":"as-is","review_min_words":25,"application_assistance":"Enabled","notifications":"Enabled","recipes":"Enabled","live_browser_writes":"Enabled"})
     return p
 
 def stepbrowser(c):
