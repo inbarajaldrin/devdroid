@@ -12,6 +12,24 @@ ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'base/app'
 
 
+@pytest.fixture(scope='module')
+def registration_helper(tmp_path_factory):
+    if not shutil.which('swiftc'):
+        pytest.skip('Swift compiler unavailable')
+    binary = tmp_path_factory.mktemp('phone-registration') / 'registration'
+    subprocess.run(['swiftc', '-parse-as-library', '-swift-version', '5', '-strict-concurrency=complete',
+        '-warnings-as-errors', str(APP/'Sources/PushModels.swift'), str(APP/'Sources/PushRegistration.swift'),
+        str(ROOT/'fixtures/phone-push/registration.swift'), '-o', str(binary)],
+        check=True, capture_output=True, text=True)
+    return binary
+
+
+@pytest.mark.parametrize('mode', ['authorization-order', 'reply-order', 'lost-reply', 'malformed-reply', 'wrong-generation'])
+def test_actual_registration_helper_interleaving_and_unconfirmed_tap_hold(registration_helper, mode):
+    result = subprocess.run([str(registration_helper), mode], check=True, capture_output=True, text=True, timeout=20)
+    assert 'actual registration helper passed: ' + mode in result.stdout
+
+
 def test_actual_swift_models_navigation_and_preference_order(tmp_path):
     if not shutil.which('swiftc'):
         pytest.skip('Swift compiler unavailable')

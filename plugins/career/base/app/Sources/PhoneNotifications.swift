@@ -88,35 +88,45 @@ final class PhoneNotifications: ObservableObject {
         } catch { /* Opening the paired server remains possible while registration is unavailable. */ }
     }
 
-    func registered(_ token: Data) async {
+    // Persist callback order before creating a Task or awaiting OS/network work.
+    func registered(_ token: Data) {
         guard !token.isEmpty, token.count <= 512, let pairing, let policy = configuration,
               let initial = state, initial.optedIn, initial.pairingFingerprint == fingerprint(pairing) else { return }
-        let current = revision
-        var sentGeneration: Int64?
+        let intent: PhonePushRegistrationIntent
         do {
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            guard current == revision, eligible(settings.authorizationStatus), var local = state,
-                  local.optedIn, local.pairingFingerprint == fingerprint(pairing) else { throw PhonePushError.stale }
-            try local.advance(); sentGeneration = local.generation; try save(local) // Ordered before this enrollment can reach the server.
-            let body = PhonePushEnrollment(installationID: local.installationID, generation: local.generation,
-                deviceToken: token.map { String(format: "%02x", $0) }.joined(), topic: policy.topic!, environment: policy.environment!,
-                authorization: settings.authorizationStatus == .provisional ? "provisional" : "authorized")
-            var call = try request("enroll", pairing: pairing); call.httpMethod = "POST"
-            call.setValue("application/json", forHTTPHeaderField: "Content-Type"); call.httpBody = try JSONEncoder().encode(body)
-            let (data, response) = try await session.data(for: call)
-            guard current == revision, state?.generation == local.generation else { throw PhonePushError.stale }
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw PhonePushError.enrollment }
-            let receipt = try JSONDecoder().decode(PhonePushEnrollmentReceipt.self, from: data)
-            guard receipt.version == 1, receipt.state == "enrolled", receipt.installationID == local.installationID,
-                  receipt.generation == local.generation,
-                  receipt.enrollmentID.range(of: "^[a-f0-9]{48}$", options: .regularExpression) != nil else { throw PhonePushError.enrollment }
-            local.enrollmentID = receipt.enrollmentID; try save(local)
-            if reportRegistration { notice = "Phone notifications are registered. Delivery depends on Apple and your notification settings." }
+            intent = try PhonePushRegistrationIntent.begin(state: state, fingerprint: fingerprint(pairing),
+                revision: revision, persist: save)
         } catch {
-            guard current == revision, sentGeneration == nil || state?.generation == sentGeneration else { return }
+            state = nil
             if reportRegistration { notice = error.localizedDescription }
+            reportRegistration = false
+            return
         }
-        if current == revision, sentGeneration == nil || state?.generation == sentGeneration { reportRegistration = false }
+        Task {
+            do {
+                try await intent.finish(state: { self.state }, revision: { self.revision }, authorization: {
+                    let settings = await UNUserNotificationCenter.current().notificationSettings()
+                    guard self.eligible(settings.authorizationStatus) else { throw PhonePushError.permission }
+                    return settings.authorizationStatus == .provisional ? "provisional" : "authorized"
+                }, enroll: { local, authorization in
+                    let body = PhonePushEnrollment(installationID: local.installationID, generation: local.generation,
+                        deviceToken: token.map { String(format: "%02x", $0) }.joined(), topic: policy.topic!,
+                        environment: policy.environment!, authorization: authorization)
+                    var call = try self.request("enroll", pairing: pairing); call.httpMethod = "POST"
+                    call.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    call.httpBody = try JSONEncoder().encode(body)
+                    let (data, response) = try await self.session.data(for: call)
+                    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw PhonePushError.enrollment }
+                    return try JSONDecoder().decode(PhonePushEnrollmentReceipt.self, from: data)
+                }, persist: self.save)
+                if reportRegistration { notice = "Phone notifications are registered. Delivery depends on Apple and your notification settings." }
+                reportRegistration = false
+            } catch {
+                guard intent.isCurrent(state: state, revision: revision) else { return }
+                if reportRegistration { notice = error.localizedDescription }
+                reportRegistration = false
+            }
+        }
     }
 
     func registrationFailed() {
@@ -180,7 +190,7 @@ final class PhoneApplicationDelegate: NSObject, UIApplicationDelegate {
         return true
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        Task { await PhoneNotifications.shared.registered(deviceToken) }
+        PhoneNotifications.shared.registered(deviceToken)
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         PhoneNotifications.shared.registrationFailed()
