@@ -103,6 +103,7 @@ def test_discovery_retains_unrelated_native_inputs_and_year_only_pairs(reader):
     page = read_structured(reader, RECORDED)
     dates = [f for f in page['fields'] if f['type'] == 'date-parts']
     assert len(dates) == 1 and dates[0]['value'] == '2020-02'
+    assert dates[0]['part_values'] == ['02', '2020']
     assert dates[0]['required'] and dates[0]['compare'] == {'mode': 'exact'}
     assert page['handled_selectors'] == ['#start-month', '#start-year']
     assert {'#title', '#school', '#education-from', '#education-to'} <= {f['selector'] for f in page['fields']}

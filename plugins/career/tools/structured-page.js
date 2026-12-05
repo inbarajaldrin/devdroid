@@ -50,7 +50,7 @@
       const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
       const valid=/^\d{4}$/.test(values.year) && y>=1 && /^\d{1,2}$/.test(values.month) && m>=1 && m<=12 && (values.day===undefined || /^\d{1,2}$/.test(values.day)) && d>=1 && d<=days[m-1];
       const value=empty?'':valid?`${values.year}-${String(m).padStart(2,'0')}${values.day===undefined?'':'-'+String(d).padStart(2,'0')}`:null;
-      fields.push({name,visible_name:name,selector:selector(group),form:members[0].form?selector(members[0].form):null,type:'date-parts',section,context,required:members.some(el=>el.required || el.getAttribute('aria-required')==='true') || group.getAttribute('aria-required')==='true',human_only:stopped,value:stopped?'':value,date_parts_valid:empty || valid,write:{command:'date-parts',parts},compare:{mode:'exact'}});
+      fields.push({name,visible_name:name,selector:selector(group),form:members[0].form?selector(members[0].form):null,type:'date-parts',section,context,required:members.some(el=>el.required || el.getAttribute('aria-required')==='true') || group.getAttribute('aria-required')==='true',human_only:stopped,value:stopped?'':value,date_parts_valid:empty || valid,part_values:members.map(el=>stopped?'':el.value),write:{command:'date-parts',parts},compare:{mode:'exact'}});
       members.forEach(el=>handled.add(el));
       break;
     }
