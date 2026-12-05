@@ -10,22 +10,38 @@ const source=fs.readFileSync(0,'utf8'),tree=parse(source,{ecmaVersion:'latest',s
 const wanted=new Set(['detectApi','PARSERS','WORKDAY_PAGE','WORKDAY_MAX_PAGES','workdaySearchTerms']);
 const result={};
 const visit=(node,work)=>{if(!node||typeof node!=='object')return;work(node);for(const value of Object.values(node)){if(Array.isArray(value))for(const item of value)visit(item,work);else if(value&&typeof value==='object')visit(value,work);}};
-if(mode==='commands'){
+if(mode==='imports'){
+  const imports=[],dynamic=[];
+  visit(tree,node=>{
+    if(['ImportDeclaration','ExportNamedDeclaration','ExportAllDeclaration'].includes(node.type)&&node.source)imports.push(node.source.value);
+    if(node.type==='ImportExpression')dynamic.push(node.start);
+  });
+  process.stdout.write(JSON.stringify({imports,dynamic}));
+}else if(mode==='commands'){
   const constants=new Map();
   for(const statement of tree.body)if(statement.type==='VariableDeclaration'&&statement.kind==='const'){
     for(const declaration of statement.declarations)if(declaration.id.type==='Identifier'&&declaration.init?.type==='Literal')constants.set(declaration.id.name,declaration.init.value);
   }
   const literal=node=>node?.type==='Literal'?node.value:node?.type==='Identifier'?constants.get(node.name):undefined;
+  const properties=(object,command)=>{
+    for(const property of object.properties){
+      if(property.type==='SpreadElement'){
+        if(property.argument.type==='ObjectExpression')properties(property.argument,command);
+        else for(const key of Object.keys(command))delete command[key];
+        continue;
+      }
+      const key=property.key?.name||property.key?.value;
+      if(['site','name','domain','browser','access','description'].includes(key)&&property.type==='Property'&&!property.computed){
+        const value=literal(property.value);
+        if(value!==undefined)command[key]=value;else delete command[key];
+      }
+    }
+  };
   const commands=[];
   visit(tree,node=>{
     if(node.type!=='CallExpression'||node.callee.type!=='Identifier'||node.callee.name!=='cli'||node.arguments[0]?.type!=='ObjectExpression')return;
     const command={};
-    for(const property of node.arguments[0].properties){
-      const key=property.key?.name||property.key?.value;
-      if(['site','name','domain','browser','access','description'].includes(key)&&property.type==='Property'&&!property.computed){
-        const value=literal(property.value);if(value!==undefined)command[key]=value;
-      }
-    }
+    properties(node.arguments[0],command);
     commands.push(command);
   });
   process.stdout.write(JSON.stringify(commands));

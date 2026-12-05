@@ -4,10 +4,22 @@ from __future__ import annotations
 import ast
 import hashlib
 import re
+import json
+import subprocess
 from pathlib import Path
 
 from runtime import Refused
 from site_adapters import identifier
+
+
+def javascript_knowledge(text,mode):
+    from integrations import script
+    entry=script('SIGN_IN_SCRIPT','scripts/sign-in.mjs','.devdroid/browser/runtime/scripts/sign-in.mjs')
+    result=subprocess.run(['node',str(Path(__file__).with_name('site-feed-knowledge.mjs')),entry,mode],
+        input=text,capture_output=True,text=True,timeout=15)
+    if result.returncode:
+        raise Refused('ADAPTER_SOURCE_METADATA','Read adapter declarations with the installed OpenCLI syntax parser; source code was not executed.')
+    return json.loads(result.stdout)
 
 
 def _sha(data):
@@ -69,6 +81,25 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
             try:compile(text,name,'exec')
             except SyntaxError as error:raise Refused('ADAPTER_PORT_FORMAT','A generated Python helper does not compile.') from error
         files[name]=text
+    if browser:
+        declarations=[]
+        for name,text in files.items():
+            if Path(name).suffix not in ('.js','.mjs'):continue
+            declarations.extend(javascript_knowledge(text,'commands'))
+            parsed=javascript_knowledge(text,'imports')
+            if parsed['dynamic']:
+                raise Refused('ADAPTER_PORT_FORMAT','Browser port dependencies must be static adapter-local imports.')
+            for dependency in parsed['imports']:
+                if dependency.startswith('.'):
+                    path=Path(name).parent/dependency
+                    if any(part=='..' for part in path.parts) or str(path) not in files:
+                        raise Refused('ADAPTER_PORT_FORMAT','A browser port dependency is missing from its emitted files.')
+                elif not dependency.startswith(('@jackwener/opencli/','node:')):
+                    raise Refused('ADAPTER_PORT_FORMAT','A browser port dependency is not an OpenCLI or standard library import.')
+        for spec in commands.values():
+            matching=[row for row in declarations if row.get('site')==spec['site'] and row.get('name')==spec['name']]
+            if len(matching)!=1 or any(matching[0].get(key)!=spec[key] for key in ('domain','browser','access')):
+                raise Refused('ADAPTER_PORT_FORMAT','Browser port metadata must match exactly one emitted CLI declaration.')
     source_files={}
     modules=rendered.get('source_modules')
     if not isinstance(modules,list) or not modules:

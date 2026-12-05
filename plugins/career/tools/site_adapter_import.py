@@ -19,7 +19,7 @@ from site_helper_port import port_helpers
 from site_helper_extensions import helper_tree
 from site_core_replacements import replacement
 from site_adapter_rewrites import protected_csrf_get
-from site_port_protocol import prepare_port, prepare_browser_port
+from site_port_protocol import prepare_port, prepare_browser_port, javascript_knowledge as _javascript_knowledge
 from site_public_search import render_public_search
 from site_schema_reads import render_site_reads
 from site_answer_bindings import render_answer_bindings
@@ -36,13 +36,8 @@ def digest(data):
 
 
 def _command_metadata(text):
-    from integrations import script
-    entry=script('SIGN_IN_SCRIPT','scripts/sign-in.mjs','.devdroid/browser/runtime/scripts/sign-in.mjs')
-    result=subprocess.run(['node',str(Path(__file__).with_name('site-feed-knowledge.mjs')),entry,'commands'],
-        input=text,capture_output=True,text=True,timeout=15)
-    if result.returncode:
-        raise Refused('ADAPTER_SOURCE_METADATA','Read adapter declarations with the installed OpenCLI syntax parser; source code was not executed.')
-    return json.loads(result.stdout)
+    return _javascript_knowledge(text,'commands')
+
 
 
 def _sources(root):
@@ -65,14 +60,23 @@ def plan_import(source_tools):
         files.append(dict(path=relative, sha256=digest(file.read_bytes()), kind='opencli' if file.suffix == '.js' else 'python'))
     source=Source(root)
     dependencies=set()
+    js_dependencies={}
     for row in files:
         if row['kind']=='python':
             dependencies.update(source.closure(Path(row['path']).stem))
+        else:
+            relative=Path(row['path'])
+            if len(relative.parts)<3:
+                raise Refused('ADAPTER_SOURCE','OpenCLI site modules must live in a site directory.')
+            base=root/'opencli_adapters'/relative.parts[1]
+            js_dependencies.update(_js_closure(base,relative.relative_to(Path('opencli_adapters')/relative.parts[1])))
     if (root/'session.py').is_file():
         dependencies.update(source.closure('session'))
     entries={row['path'] for row in files}
     return dict(version=1, opencli=OPENCLI_VERSION, files=files,
-        dependencies=[dict(path=name,sha256=digest(inside(root,name).read_bytes()),kind='python-dependency') for name in sorted(dependencies-entries)])
+        dependencies=sorted([dict(path=name,sha256=digest(inside(root,name).read_bytes()),kind='python-dependency') for name in sorted(dependencies-entries)]+
+            [dict(path=str(path.relative_to(root)),sha256=digest(raw),kind='opencli-dependency') for path,raw in js_dependencies.items()
+             if str(path.relative_to(root)) not in entries],key=lambda row:row['path']))
 
 
 class Source:
@@ -351,8 +355,10 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             site = identifier(relative.parts[1])
             text = inside(root, str(relative)).read_text()
             # Preserve local module layout and its complete static JS import closure.
-            _copy_js(root / 'opencli_adapters' / site, relative.relative_to(Path('opencli_adapters') / site), site, put, rewrites=rewrites)
-            sites.setdefault(site, dict(commands={}, sources=[]))['sources'].append(row['path'])
+            state=sites.setdefault(site, dict(commands={}, sources=[]))
+            _copy_js(root / 'opencli_adapters' / site, relative.relative_to(Path('opencli_adapters') / site), site, put, rewrites=rewrites,
+                expected=source.expected,source_root=root,dependencies=state.setdefault('dependencies',[]))
+            state['sources'].append(row['path'])
             for metadata in _command_metadata(text):
                 command=metadata.get('name')
                 canonical = 'detail' if command == 'job' else command
@@ -561,14 +567,42 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})
 
 
-def _copy_js(base, relative, site, put, seen=None, rewrites=None):
+def _js_imports(text):
+    parsed=_javascript_knowledge(text,'imports')
+    imports=parsed['imports']
+    if parsed['dynamic']:
+        raise Refused('ADAPTER_DEPENDENCY', 'Port dynamic imports to explicit static site dependencies before migration.')
+    for imported in imports:
+        if not imported.startswith(('.', '@jackwener/opencli/', 'node:', '/opt/homebrew/lib/node_modules/@jackwener/opencli/')):
+            raise Refused('ADAPTER_DEPENDENCY', 'Declare and port non-OpenCLI package dependencies before converting this site.')
+    return [name for name in imports if name.startswith('.')]
+
+
+def _js_closure(base, relative, found=None):
+    found={} if found is None else found
+    path=inside(base,str(relative))
+    if path in found:return found
+    found[path]=path.read_bytes()
+    for imported in _js_imports(found[path].decode()):
+        dependency=inside(base,str(path.relative_to(base.resolve()).parent/imported))
+        _js_closure(base,dependency.relative_to(base.resolve()),found)
+    return found
+
+
+def _copy_js(base, relative, site, put, seen=None, rewrites=None,*,expected=None,source_root=None,dependencies=None):
     seen = set() if seen is None else seen
     path = inside(base, str(relative))
     key = str(path.relative_to(base.resolve()))
     if key in seen:
         return
     seen.add(key)
-    text = path.read_text()
+    raw=path.read_bytes()
+    if source_root is not None:
+        source_path=str(path.relative_to(source_root))
+        if expected is not None and expected.get(source_path)!=digest(raw):
+            raise Refused('ADAPTER_SOURCE_CHANGED','A site dependency changed after the conversion plan was recorded.')
+        if dependencies is not None and source_path not in dependencies:dependencies.append(source_path)
+    text = raw.decode()
     if 'page.getCookies(' in text:
         if site!='linkedin' or key!='search.js':
             raise Refused('ADAPTER_PRIVATE_BROWSER','Port private browser calls to a protected site request before migration.')
@@ -579,18 +613,8 @@ def _copy_js(base, relative, site, put, seen=None, rewrites=None):
                 proof=['test_site_search_adapters.py::test_linkedin_search_uses_protected_get_without_cookie_exposure'])
     text = _redact_paths(text, base.parent.parent)
     text = text.replace('/opt/homebrew/lib/node_modules/@jackwener/opencli', '@jackwener/opencli')
-    # Package exports remain OpenCLI's public imports; relative imports stay site-local.
-    # Match declarations, not prose or browser-script strings containing "from".
-    # This preserves the public adapter format's static ESM dependency graph.
-    imports = re.findall(r'(?m)^[ \t]*import\s+(?:[\w$*{},\s]+?\s+from\s*)?[\'"]([^\'"]+)[\'"]', text)
-    imports += re.findall(r'(?m)^[ \t]*export\s+(?:\*|\{[\w$,\s]+\})\s+from\s*[\'"]([^\'"]+)[\'"]', text)
-    # A dynamic dependency cannot be silently omitted from a portable closure.
-    if re.search(r'(?m)^[ \t]*(?:const\s+\w+\s*=\s*(?:await\s+)?)?import\s*\(', text):
-        raise Refused('ADAPTER_DEPENDENCY', 'Port dynamic imports to explicit static site dependencies before migration.')
-    for imported in imports:
-        if imported.startswith('.'):
-            dependency = inside(base, str(Path(key).parent / imported))
-            _copy_js(base, dependency.relative_to(base.resolve()), site, put, seen, rewrites=rewrites)
-        elif not imported.startswith('@jackwener/opencli/') and not imported.startswith('node:'):
-            raise Refused('ADAPTER_DEPENDENCY', 'Declare and port non-OpenCLI package dependencies before converting this site.')
+    for imported in _js_imports(text):
+        dependency = inside(base, str(Path(key).parent / imported))
+        _copy_js(base, dependency.relative_to(base.resolve()), site, put, seen, rewrites=rewrites,
+            expected=expected,source_root=source_root,dependencies=dependencies)
     put(site, key, text)

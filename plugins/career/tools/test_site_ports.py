@@ -54,20 +54,24 @@ def test_converted_saved_file_variant_routes_through_protected_or_owned_browser(
     assert (source/'linkedin_page.py').read_bytes()==before
 
 
-def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_path):
+def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_path,public_runtime):
     from copy import deepcopy
     source=tmp_path/'source';source.mkdir()
     shutil.copyfile(Path(__file__).resolve().parents[1]/'fixtures/stored-files/linkedin_page.py',source/'linkedin_page.py')
     original=Source(source);rendered=render_stored_files(original,'linkedin')
     with pytest.raises(Refused) as error:prepare_port(original,'linkedin','stored-files',rendered)
     assert error.value.code=='ADAPTER_PORT_FORMAT'
-    for change in ('submit','public','domain','proof','mixed'):
+    for change in ('submit','public','domain','proof','mixed','wrong-domain','name','missing-file','missing-runtime'):
         modified=deepcopy(rendered)
         if change=='submit':modified['commands']['submit']=modified['commands']['formfill']
         if change=='public':modified['commands']['formfill']['transport']='public'
         if change=='domain':modified['commands']['form']['domain']='https://www.linkedin.com'
         if change=='proof':modified['proof'][0]['source_sha256']='0'*64
         if change=='mixed':modified['command']={'name':'data','browser':False,'transport':'public'}
+        if change=='wrong-domain':modified['commands']['form']['domain']='other.invalid'
+        if change=='name':modified['commands']['formfill']['name']='submit'
+        if change=='missing-file':modified['files'].pop('stored-file-action.js')
+        if change=='missing-runtime':modified['files'].pop('stored-file-runtime.mjs')
         with pytest.raises(Refused):prepare_browser_port(original,'linkedin','stored-files',modified)
 
 

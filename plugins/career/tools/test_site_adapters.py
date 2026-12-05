@@ -261,6 +261,38 @@ def test_source_change_during_conversion_writes_no_output(source,tmp_path,monkey
     assert not (tmp_path/'output').exists()
 
 
+def test_relative_esm_closure_is_hashed_mapped_and_rechecked(source,tmp_path,monkeypatch):
+    import site_adapter_import
+    layer=source/'opencli_adapters/searchboard'
+    (layer/'parse.js').write_text("export * as fixture from './helpers/data.mjs';\n")
+    (layer/'helpers').mkdir()
+    dependency=layer/'helpers/data.mjs'
+    dependency.write_text("import './cycle.mjs';\nexport const row=()=>({title:'Fixture engineer'});\n")
+    (layer/'helpers/cycle.mjs').write_text("import './data.mjs';\n")
+    receipt=convert(source,tmp_path/'good')
+    row=next(row for row in receipt['source']['dependencies'] if row['path'].endswith('/data.mjs'))
+    assert row['kind']=='opencli-dependency' and row['sha256']==hashlib.sha256(dependency.read_bytes()).hexdigest()
+    assert 'searchboard/helpers/data.mjs' in receipt['mapping'][row['path']]
+    assert (tmp_path/'good/searchboard/helpers/data.mjs').read_bytes()==dependency.read_bytes()
+    original=site_adapter_import.plan_import
+    def changed(*args):
+        result=original(*args)
+        dependency.write_text("export const row=()=>({title:'changed'});\n")
+        return result
+    monkeypatch.setattr(site_adapter_import,'plan_import',changed)
+    with pytest.raises(Refused) as error:convert(source,tmp_path/'changed')
+    assert error.value.code=='ADAPTER_SOURCE_CHANGED' and not (tmp_path/'changed').exists()
+
+
+def test_dependency_parser_rejects_nested_dynamic_import_without_reading_prose_as_code(source,tmp_path):
+    dependency=source/'opencli_adapters/searchboard/parse.js'
+    dependency.write_text('const prose="import(\\\"./not-a-dependency.mjs\\\")";\nexport const row=()=>({title:prose});\n')
+    assert not plan_import(source)['dependencies'] or all('not-a-dependency' not in row['path'] for row in plan_import(source)['dependencies'])
+    dependency.write_text('export async function row(){return 1 + await import("./dynamic.mjs");}\n')
+    with pytest.raises(Refused) as error:convert(source,tmp_path/'output')
+    assert error.value.code=='ADAPTER_DEPENDENCY' and not (tmp_path/'output').exists()
+
+
 def test_core_replacement_records_semantics_without_claiming_a_site_binding_proof(tmp_path):
     from site_adapter_import import assert_complete
     source=tmp_path/'source';source.mkdir()

@@ -8,6 +8,7 @@ import pytest
 
 from runtime import CODE, Refused
 from site_adapter_import import assert_complete, convert
+from test_site_companies import public_runtime
 
 
 @pytest.fixture
@@ -81,7 +82,7 @@ def test_handshake_query_obeys_site_grant_and_uses_preserved_dependency_closure(
         assert result.get('error') and not writes
 
 
-def test_edited_private_cookie_code_requires_an_explicit_port(tmp_path):
+def test_edited_private_cookie_code_requires_an_explicit_port(tmp_path,public_runtime):
     source=tmp_path/'source/opencli_adapters/linkedin';source.mkdir(parents=True)
     source.joinpath('search.js').write_text("const cookies = await page.getCookies({url:'https://www.linkedin.com'});")
     with pytest.raises(Refused) as error:convert(tmp_path/'source',tmp_path/'output')
