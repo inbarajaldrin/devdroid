@@ -33,6 +33,13 @@ grant, and submitting still needs the person's current request. Adapters for
 unrecorded generic sites use this ownership proof; sites with recorded account
 evidence retain their account check.
 
+An adapter can use `page.request(path, {method: 'GET', headers:
+{'x-restli-protocol-version': '2.0.0'}, csrfCookie: {name: 'JSESSIONID',
+header: 'csrf-token', stripQuotes: true}})` for an authenticated read. Sign-in
+keeps the selected request cookie internal, sends it only to the same HTTPS
+origin, rejects redirects, and returns `{status, ok, data}` with token reflections
+removed. The cookie value and request headers are never returned to the adapter.
+
 After your agent has worked on a site in three separate task sessions, it can offer
 to turn that recurring work into your own skill. You choose in a sign-in approval
 window. A no is remembered and stays quiet until you change it. On yes, your agent

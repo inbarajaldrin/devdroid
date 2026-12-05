@@ -7,6 +7,7 @@ import {load} from '../lib/accounts.mjs';
 import {expression} from './identity.mjs';
 import {runScript,arm,report} from './guard.mjs';
 import {browserCDP} from './opencli-bridge.mjs';
+import {createRequestGateway} from './adapter-request.mjs';
 
 export async function parseAdapter(cmd,args){
   const require=createRequire(path.join(packageRoot(),'package.json'));
@@ -34,7 +35,7 @@ export function requestAllowed(p,origin,readOnly,mainFrameId,readRequest=()=>fal
   if(p.resourceType==='Document'&&(!mainFrameId||p.frameId===mainFrameId)){try{if(new URL(p.request.url).origin!==origin)return false;}catch{return false;}}
   return !readOnly||['GET','HEAD','OPTIONS'].includes(p.request.method.toUpperCase())||new URL(p.request.url).origin===origin&&readRequest(p.request)===true;
 }
-export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate=raw.evaluate.bind(raw),userCode=false,permission=async()=>false}){
+export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate=raw.evaluate.bind(raw),userCode=false,permission=async()=>false,request,sanitize=redactSecrets}){
   const goto=raw.goto.bind(raw);
   const location=async()=>onOrigin(await evaluate('location.href'),origin);
   const evalGuard=async(input,...args)=>{
@@ -48,6 +49,12 @@ export function protectedPage(raw,{origin,mode,observe,build,blocked=[],evaluate
   };
   return new Proxy(raw,{get(target,k){
     if(k==='evaluate'||k==='evaluateOnce')return evalGuard;
+    if(k==='request')return async(input,options)=>{
+      await location();await observe(evaluate);
+      insist(typeof request==='function','ADAPTER_REQUEST_UNAVAILABLE','This browser does not provide protected read requests');
+      const result=await request(input,options);await location();await observe(evaluate);return result;
+    };
+    if(['readNetworkCapture','networkRequests','getNetworkRequests'].includes(k)&&typeof target[k]==='function')return async(...args)=>sanitize(await target[k](...args));
     if(k==='goto')return async(url,options)=>{onOrigin(url,origin);await goto(url,options);await location();await observe(evaluate);insist(!blocked.length,'ADAPTER_BOUNDARY','Adapter attempted a forbidden browser request');};
     if(userCode&&k==='newTab')return async(url=origin)=>{onOrigin(url,origin);const id=await raw.newTab(url);raw.setActivePage(id);await location();await observe(evaluate);return id;};
     if(userCode&&(k==='selectTab'||k==='setActivePage'))return async id=>{await raw.selectTab(id);await location();await observe(evaluate);};
@@ -124,7 +131,29 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
         if(s.identity.kind==='generic'&&proof.status!=='browser-context')judge(s.identity,page,{taskPage:true});
         else (await import('../lib/sign-in.mjs')).genericObservation(page,s.identity);
       };
+      let requestSession;
+      const requestTarget=async()=>{
+        if(!requestSession){
+          const targetId=raw.getActivePage();
+          const {sessionId:sid}=await send('Target.attachToTarget',{targetId,flatten:true});
+          requestSession=sid;sessions.push({sid,url:s.identity.url});
+        }
+        const {frameTree}=await send('Page.getFrameTree',{},requestSession);
+        onOrigin(frameTree.frame.url,origin);
+        return {sid:requestSession,frameId:frameTree.frame.id};
+      };
+      const gateway=createRequestGateway({origin,
+        assertPage:async()=>onOrigin(await raw.evaluate('location.href'),origin),
+        readCookies:async url=>{const {sid}=await requestTarget();return (await send('Network.getCookies',{urls:[url]},sid)).cookies||[];},
+        perform:async options=>{
+          const {sid,frameId}=await requestTarget();
+          const {executionContextId}=await send('Page.createIsolatedWorld',{frameId,worldName:'sign-in-read-request'},sid);
+          const expression='(async()=>{const response=await fetch('+JSON.stringify(options.url)+','+JSON.stringify(options)+');return {status:response.status,url:response.url,redirected:response.redirected,text:await response.text()};})()';
+          const result=await send('Runtime.evaluate',{expression,contextId:executionContextId,awaitPromise:true,returnByValue:true},sid);
+          insist(!result.exceptionDetails,'ADAPTER_REQUEST_FAILED','The protected read request failed');return result.result.value;
+        }});
       const page=protectedPage(raw,{origin,mode,observe,build:buildEvaluateExpression,blocked,userCode:!trusted,
+        request:gateway.request,sanitize:gateway.sanitize,
         permission:async(action,url)=>grantedAt(load(file).accounts[name]?.permissions||[],key,url,action),...(evaluate?{evaluate}:{})});
       await page.goto(s.identity.url);
       return page;
