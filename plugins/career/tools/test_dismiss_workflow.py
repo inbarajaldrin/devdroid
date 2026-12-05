@@ -10,8 +10,8 @@ from test_form_reader import reader
 from test_workflow import Agents, Text
 
 
-def owner(native,surface):
-    browser,action=native(surface)
+def owner(native,surface,**options):
+    browser,action=native(surface,**options)
     return Workflow(native.root,browser=browser,agents=Agents(),text=Text()),action
 
 
@@ -65,16 +65,20 @@ def test_dismiss_intent_is_durable_before_native_click_and_lost_reply_is_read_ba
     assert not native.reader.posts
 
 
-@pytest.fixture
-def system(native):
+def attach(workflow):
     from runtime import write_json
-    workflow,_=owner(native,button(role='dialog'))
     rec=workflow.record('job-one');rec.update(site='dismiss-fixture',login='dismiss-fixture');workflow.save(rec)
     state=workflow.browser.state
     write_json(workflow.browser._path(state['handle']),state)
     write_json(workflow.session_path('job-one'),dict(posting_id='job-one',url=rec['url'],account=state['account'],
         site=state['site'],proof_site=state['site'],handle=state['handle']))
     return workflow
+
+
+@pytest.fixture
+def system(native):
+    workflow,_=owner(native,button(role='dialog'))
+    return attach(workflow)
 
 
 from test_workflow import api
@@ -116,3 +120,24 @@ def test_denied_site_grant_is_not_an_attempt_and_new_requested_fill_can_proceed(
     saved=next(iter(read_json(workflow.adir('job-one')/'dismissals.json')['actions'].values()))
     assert saved['state']=='completed' and len(saved['preflight_holds'])==1
     assert native.reader.command('eval','[window.dismissals,window.finalClicks]')==[1,0] and not native.reader.posts
+
+
+def test_dismiss_list_and_reconciliation_never_inspect_an_unrelated_dropdown(native):
+    widget='''<div class="select"><label id="choice-label" for="choice">Unrelated choice</label>
+    <div class="select-shell"><div class="select__control" onclick="window.dropdownClicks++">
+    <div class="select__value-container"><div class="select__placeholder">Choose</div>
+    <input id="choice" class="select__input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-labelledby="choice-label"></div></div>
+    <div class="select__indicators"><button type="button" aria-label="Toggle unrelated options">Toggle unrelated options</button></div></div></div>
+    <script>window.dropdownClicks=0;</script>'''
+    workflow,action=owner(native,button(),fields=widget)
+    attach(workflow)
+    page=workflow.browser._raw_read()
+    choice=next(field for field in page['fields'] if field['name']=='Unrelated choice')
+    assert choice['choice']['inspected'] is False and choice['choice']['requires_search'] is False
+    assert workflow.dispatch('dismiss','job-one')['actions']
+    assert native.reader.command('eval','[window.dismissals,window.dropdownClicks]')==[0,0]
+    workflow.dispatch('dismiss','job-one',action_id=action['id'])
+    assert native.reader.command('eval','[window.dismissals,window.dropdownClicks]')==[1,0]
+    workflow.dispatch('dismiss','job-one',action_id=action['id'])
+    assert native.reader.command('eval','[window.dismissals,window.dropdownClicks,window.finalClicks]')==[1,0,0]
+    assert not native.reader.posts

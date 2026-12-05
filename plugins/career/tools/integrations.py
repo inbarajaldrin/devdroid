@@ -471,7 +471,7 @@ class OpenCLIBrowser:
                 raise Refused('FORM_NOT_READY', 'The application remained empty, busy or changing; no form action was attempted.')
             time.sleep(self.timing('poll_seconds'))
 
-    def bind(self, handle):
+    def bind(self, handle, *, inspect_choices=True):
         self._allowed()
         state = read_json(self._path(handle))
         if not state:
@@ -482,7 +482,7 @@ class OpenCLIBrowser:
         if context != state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed; do not attach the old application to another account.")
         self.state = state
-        self.read()  # Explicit --tab validation refuses a dropped tab instead of choosing another one.
+        self.read(inspect_choices=inspect_choices)  # Validate the exact saved tab; never choose another one.
 
     def _reader(self):
         from dismiss_controls import observer_source
@@ -736,7 +736,7 @@ class OpenCLIBrowser:
             if safe and current and current.get('choice',{}).get('expanded'):
                 self._command('keys','Escape')
 
-    def read(self, *, transition=False, refresh_choices=False):
+    def read(self, *, transition=False, refresh_choices=False, inspect_choices=True):
         from runtime import company_url
         page = self._raw_read()
         same_origin = isinstance(page,dict) and urlsplit(page.get('url','')).scheme=='https' and urlsplit(page.get('url','')).netloc==urlsplit(self.state['origin']).netloc
@@ -744,7 +744,7 @@ class OpenCLIBrowser:
             if self.state.get('choice_url') != page['url']:
                 self.state.update(choice_url=page['url'],choice_catalog={})
                 page = self._raw_read()
-            for field in page.get('fields',[]):
+            for field in page.get('fields',[]) if inspect_choices and not page.get('dismiss_controls') else []:
                 if field.get('choice') and not field['choice'].get('requires_search') and (refresh_choices or not field['choice']['inspected']):
                     self._choice_page_safe(page, field['selector'])
                     self._inspect_choice(field)

@@ -520,7 +520,7 @@ class Workflow:
             raise Refused('ADAPTER_ANSWER_RECEIPT', 'The site answer helper returned no matched value or explicit missing fact.')
         return value
 
-    def active(self, pid):
+    def active(self, pid, *, inspect_choices=True):
         if self.posting_id and self.posting_id != pid:
             raise Refused('APPLICATION_CONTEXT', 'This worker owns a different application.')
         self._operation_pid = pid
@@ -532,7 +532,12 @@ class Workflow:
         settings = read_json(self.root / "settings.json", {})
         if state.get("account") != settings.get("account") or state.get("site") != rec.get("site") or state.get("proof_site", rec.get("site")) != self.proof_site(rec) or state.get("url") != ((rec.get("posting") or {}).get("apply_url") or rec.get("url")):
             raise Refused("IDENTITY_OR_PAGE", "The chosen account or employer changed; release this form before opening another context.")
-        self.browser.bind(state["handle"])
+        if inspect_choices:
+            self.browser.bind(state["handle"])
+        elif isinstance(self.browser, OpenCLIBrowser):
+            self.browser.bind(state["handle"], inspect_choices=False)
+        else:
+            raise Refused('DISMISS_OWNED_BROWSER_REQUIRED', 'Use the owned native browser for observational dismissal binding.')
 
     def search_choice(self, rec, name, query):
         if rec.get('submission', {}).get('attempted_at') or rec.get('ruling', {}).get('approved_at'):
@@ -545,7 +550,7 @@ class Workflow:
         if rec.get('submission', {}).get('attempted_at'):
             raise Refused('SUBMISSION_UNCONFIRMED', 'Resolve this application attempt before changing its page.')
         try:
-            self.active(rec['id'])
+            self.active(rec['id'], inspect_choices=False)
         except Refused as error:
             if error.code != 'HUMAN_SIGN_IN' or not isinstance(self.browser, OpenCLIBrowser) or not self.browser.state:
                 raise
@@ -596,7 +601,7 @@ class Workflow:
             raise
         journal['actions'][key].update(state='completed', observed_at=now(), result=result['state'])
         write_json(path, journal)
-        return dict(result, page=self.browser.read())
+        return dict(result, page=self.browser.read(inspect_choices=False))
 
     def _dismiss_requested_surface(self, rec, page):
         actions = page.get('dismiss_controls') or []
