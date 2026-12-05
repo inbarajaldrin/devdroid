@@ -7,7 +7,54 @@ a function name in this table.
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
+
+
+_DRIVER_WRAPPER=ast.parse('''
+def guarded(fn):
+    import functools
+    @functools.wraps(fn)
+    def wrap(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except DriverError as e:
+            return (False, f'OpenCLI error: {str(e)[:160]}')
+    return wrap
+''').body[0]
+_REVIEW_WRAPPER=ast.parse('''
+def _adapter_then_review(rec: dict, args, run) -> int:
+    before = _fill_stamp(rec['id'])
+    rc = run(args)
+    if not getattr(args, 'dry_run', False):
+        after = _fill_stamp(rec['id'])
+        if after and after != before:
+            print(rebuild_review(rec['id']))
+    return rc
+''').body[0]
+
+
+def _operation_shape(node):
+    node=copy.deepcopy(node)
+    if node.body and isinstance(node.body[0],ast.Expr) and isinstance(node.body[0].value,ast.Constant) and isinstance(node.body[0].value.value,str):
+        node.body.pop(0)
+    return ast.dump(node)
+
+
+def _plain_error(node):
+    return (isinstance(node,ast.ClassDef) and not node.decorator_list and not node.keywords and
+        len(node.bases)==1 and isinstance(node.bases[0],ast.Name) and node.bases[0].id=='RuntimeError' and
+        all(isinstance(part,ast.Pass) or isinstance(part,ast.Expr) and isinstance(part.value,ast.Constant) and
+            isinstance(part.value.value,str) for part in node.body))
+
+
+def _generic_failure(module,node):
+    if _plain_error(node):
+        return dict(target='runtime.Refused',semantic='Report an operation failure through the common typed refusal; this empty exception type contains no site behavior.',
+            proof=['test_browser.py::test_stock_boundary_can_fail_instead_of_approving_unverified_work'])
+    if module.endswith('_page') and node.name=='guarded' and ast.dump(node)==ast.dump(_DRIVER_WRAPPER):
+        return dict(target='integrations.OpenCLIBrowser._command',semantic='Propagate an OpenCLI failure through the common refusal boundary without approving or retrying the failed operation; the obsolete boolean-result wrapper is not a browser action.',
+            proof=['test_browser.py::test_stock_boundary_can_fail_instead_of_approving_unverified_work'])
 
 
 FACILITIES = {
@@ -81,6 +128,16 @@ PAGE = {
 def replacement(module, node):
     if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)):
         return None
+    failure=_generic_failure(module,node)
+    if failure:
+        return dict(failure,source_symbol=node.name,source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),binding='shared-engine')
+    if node.name in ('Refused','DriverError','Blocked','DefinitionUnavailable','guarded'):
+        return None
+    if module=='apply' and node.name=='_adapter_then_review':
+        if _operation_shape(node)!=_operation_shape(_REVIEW_WRAPPER):return None
+        return dict(target='workflow.Workflow.dispatch',semantic='Persist the changed fill and rebuild its current review through the common workflow; the obsolete CLI callback wrapper is not site behavior.',
+            proof=['test_workflow.py::test_a_box_changed_after_the_one_review_keeps_no_stale_flags'],
+            source_symbol=node.name,source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),binding='shared-engine')
     table = SHARED if module == 'apply' else APPLICATION if module.startswith('apply_') else PAGE if module.endswith('_page') else {}
     category = next((category for category, names in table.items() if node.name in names), None)
     if category == 'browser_settle':
