@@ -1,0 +1,29 @@
+<style>
+  dialog {position:static;display:block;margin:8px;padding:8px}
+  .card {margin:8px;padding:8px;border:1px solid #999}
+  label {display:inline-block;width:28px;height:20px;border:1px solid #444}
+</style>
+<form id="owned-form">
+  <dialog open id="apply-dialog">
+    <h2 id="dialog-header">Apply to Synthetic Fixture</h2>
+    <section class="jobs-easy-apply-content">
+      <div class="card" id="old-card" data-file-id="urn:fixture:old">
+        <input id="old-radio" type="radio" name="resume">
+        <label id="old-label" for="old-radio"></label>
+        <p class="filename">CV.pdf</p><p class="when">12/5/2026</p>
+      </div>
+      <div class="card" id="chosen-card" data-file-id="urn:fixture:chosen">
+        <input id="chosen-radio" type="radio" name="resume" checked style="display:none">
+        <label id="chosen-label" for="chosen-radio"></label>
+        <p class="filename">CV.pdf</p><p class="when">12/5/2026</p>
+      </div>
+      <button type="button" id="finish">Fixture control</button>
+    </section>
+  </dialog>
+</form>
+<form id="foreign-form"></form>
+<label id="outside-label" for="chosen-radio"></label>
+<script>
+window.fixtureClicks=0;
+document.addEventListener('click',()=>window.fixtureClicks++);
+</script>
