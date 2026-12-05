@@ -314,7 +314,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         mapped = {}
         for node in nodes:
             if getattr(node,'name',None) in ported:continue
-            spec = replacement(module, node)
+            spec = replacement(module, node,tree=source.module(module)['tree'])
             if spec:
                 mapped[node.name] = spec
                 if spec['binding'] in ('requires-visible-proof','requires-automation-proof'):

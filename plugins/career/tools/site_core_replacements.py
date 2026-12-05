@@ -48,8 +48,33 @@ def _plain_error(node):
             isinstance(part.value.value,str) for part in node.body))
 
 
-def _generic_failure(module,node):
-    if _plain_error(node):
+def _builtin_error_unshadowed(tree):
+    class Bindings(ast.NodeVisitor):
+        shadowed=False
+        def visit_Name(self,node):
+            if node.id=='RuntimeError' and isinstance(node.ctx,(ast.Store,ast.Del)):self.shadowed=True
+        def visit_FunctionDef(self,node):
+            if node.name=='RuntimeError':self.shadowed=True
+            for value in [*node.decorator_list,*node.args.defaults,*[v for v in node.args.kw_defaults if v is not None]]:self.visit(value)
+        visit_AsyncFunctionDef=visit_FunctionDef
+        def visit_ClassDef(self,node):
+            if node.name=='RuntimeError':self.shadowed=True
+            for value in [*node.decorator_list,*node.bases,*node.keywords]:self.visit(value)
+        def visit_Import(self,node):
+            if any((alias.asname or alias.name.split('.')[0])=='RuntimeError' for alias in node.names):self.shadowed=True
+        def visit_ImportFrom(self,node):
+            if any((alias.asname or alias.name) in ('RuntimeError','*') for alias in node.names):self.shadowed=True
+        def visit_ExceptHandler(self,node):
+            if node.name=='RuntimeError':self.shadowed=True
+            self.generic_visit(node)
+        def visit_Lambda(self,node):
+            for value in [*node.args.defaults,*[v for v in node.args.kw_defaults if v is not None]]:self.visit(value)
+    bindings=Bindings();bindings.visit(tree)
+    return not bindings.shadowed
+
+
+def _generic_failure(module,node,tree=None):
+    if _plain_error(node) and tree is not None and _builtin_error_unshadowed(tree):
         return dict(target='runtime.Refused',semantic='Report an operation failure through the common typed refusal; this empty exception type contains no site behavior.',
             proof=['test_browser.py::test_stock_boundary_can_fail_instead_of_approving_unverified_work'])
     if module.endswith('_page') and node.name=='guarded' and ast.dump(node)==ast.dump(_DRIVER_WRAPPER):
@@ -125,10 +150,10 @@ PAGE = {
 }
 
 
-def replacement(module, node):
+def replacement(module, node, *, tree=None):
     if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)):
         return None
-    failure=_generic_failure(module,node)
+    failure=_generic_failure(module,node,tree)
     if failure:
         return dict(failure,source_symbol=node.name,source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),binding='shared-engine')
     if node.name in ('Refused','DriverError','Blocked','DefinitionUnavailable','guarded'):

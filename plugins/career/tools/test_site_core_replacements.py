@@ -64,3 +64,12 @@ def test_generic_review_refresh_wrapper_has_current_core_proof_and_rejects_site_
     assert result['complete'] and not result['pending'] and not result['binding_checks']
     node.body.insert(1,ast.parse('perform_site_action()').body[0])
     assert replacement('apply',node) is None
+
+
+def test_empty_error_with_shadowed_builtin_base_keeps_the_policy_pending(tmp_path):
+    for index,binding in enumerate(['RuntimeError = SomePolicy','from custom_policy import RuntimeError',
+                                  'def construct(value=(RuntimeError := SomePolicy)):pass']):
+        root=tmp_path/str(index);root.mkdir()
+        (root/'apply_workday.py').write_text(binding+'\nclass Blocked(RuntimeError):\n    pass\n')
+        result=convert(root,tmp_path/('clis-'+str(index)))
+        assert not result['complete'] and any('Blocked' in row.get('definitions',[]) for row in result['pending'])
