@@ -1,0 +1,1 @@
+{"questions":[{"label":"API email label","required":true,"fields":[{"name":"email","type":"input_text"}]},{"label":"API-only optional question","required":false,"fields":[{"name":"optional-only","type":"input_text"}]}]}

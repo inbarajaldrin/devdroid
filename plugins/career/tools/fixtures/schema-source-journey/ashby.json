@@ -1,0 +1,1 @@
+{"data":{"jobPosting":{"id":"fixture-posting","title":"Fixture engineer","applicationForm":{"id":"form","sections":[{"title":"Basics","fieldEntries":[{"field":{"path":"_systemfield_email","title":"API email label","type":"Email"},"isRequired":true},{"field":{"path":"optional-only","title":"API-only optional question","type":"Text"},"isRequired":false}]}]}}}}

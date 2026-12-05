@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Fixture application</title>
+<h1>Fixture engineer</h1>
+<form id="application" onsubmit="event.preventDefault();window.submits++">
+  <div data-field-path="_systemfield_email"><label for="native-email">Email</label><input id="native-email" name="unrelated-native-name" type="email"></div>
+  <label for="native-only-name">Full name</label><input id="native-only-name" name="full_name" required>
+  <button id="submit" type="submit">Submit application</button>
+</form>
+<script>window.submits=0;window.writes=[];document.addEventListener('input',event=>window.writes.push({id:event.target.id,value:event.target.value}));</script>

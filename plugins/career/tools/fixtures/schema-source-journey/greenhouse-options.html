@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Fixture application</title>
+<style>.select__control,[role=option]{padding:12px;border:1px solid #777}.select-shell{position:relative}.select__input{width:6px}</style>
+<h1>Fixture engineer</h1><form id="application" onsubmit="event.preventDefault();window.submits++">
+<label for="email">Email</label><input id="email" type="email">
+<label for="native-only-name">Full name</label><input id="native-only-name" name="full_name" required>
+<label for="office">Office</label>
+<div class="select-shell"><div class="select__control"><div class="select__value-container">
+<div class="select__placeholder">Choose</div><input id="office" class="select__input" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off">
+</div></div><div class="select__indicators"><button type="button" aria-label="Open office choices">Open office choices</button></div></div>
+<button type="submit">Submit application</button></form>
+<script>
+window.submits=0;window.choiceClicks=[];window.freeEntryAttempts=0;
+const input=document.querySelector('#office'),shell=input.closest('.select-shell'),control=shell.querySelector('.select__control');
+function close(){shell.querySelector('.select__menu')?.remove();input.setAttribute('aria-expanded','false');input.removeAttribute('aria-controls');}
+control.onclick=()=>{
+ if(input.getAttribute('aria-expanded')==='true'){close();return;}
+ input.focus();input.setAttribute('aria-expanded','true');input.setAttribute('aria-controls','office-list');
+ const menu=document.createElement('div');menu.className='select__menu';menu.innerHTML='<div role="listbox" id="office-list"></div>';shell.append(menu);
+ for(const [index,label] of ['North','South'].entries()){
+   const option=document.createElement('div');option.id='office-option-'+index;option.setAttribute('role','option');option.textContent=label;
+   option.onclick=event=>{event.stopPropagation();window.choiceClicks.push(label);shell.querySelector('.select__single-value')?.remove();shell.querySelector('.select__placeholder')?.remove();
+     const selected=document.createElement('div');selected.className='select__single-value';selected.textContent=label;shell.querySelector('.select__value-container').prepend(selected);input.value='';close();};
+   menu.firstChild.append(option);
+ }
+};
+shell.querySelector('button').onclick=control.onclick;
+input.addEventListener('keydown',event=>{if(event.key==='Escape'){close();event.preventDefault();}});
+input.addEventListener('input',()=>window.freeEntryAttempts++);
+</script>
