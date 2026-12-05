@@ -154,10 +154,14 @@ class CompanyWork:
                     opencli_commands=deepcopy(result.get('opencli_commands', [])))
 
     def finish(self, dispatch_id, result):
-        record = self.workers.receipt(dispatch_id)
-        # The sidecar's repeated verified-result check provides finish idempotency.
-        scope = record['scope'] if record.get('verified') else self.workers.scope(dispatch_id)
-        return self.workers.record_result(scope, result)
+        # Use the engine's gate before the company gate: a new attempt cannot
+        # start between latest-receipt verification and ownership release.
+        attempts = self._attempt(dispatch_id, 'initial').parent
+        with locked(attempts, blocking=False):
+            record = self.workers.receipt(dispatch_id)
+            # The sidecar's repeated verified-result check provides finish idempotency.
+            scope = record['scope'] if record.get('verified') else self.workers.scope(dispatch_id)
+            return self.workers.record_result(scope, result)
 
 
 def run(root, dispatch_id, *, operation='engine', attempt_nonce='initial', result=None, **dependencies):

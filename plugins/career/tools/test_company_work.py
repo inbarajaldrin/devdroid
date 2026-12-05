@@ -3,6 +3,8 @@ import environment
 from copy import deepcopy
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -169,3 +171,27 @@ def test_actual_cli_uses_the_same_engine_and_exact_result_file(company,search,mo
     final=json.loads(capsys.readouterr().out)
     assert final['verified'] and final['work_receipt']['agent_notes']==['Actual public CLI completion']
     assert not workflow.browser.clicks
+
+
+def test_finish_cannot_release_assignment_while_new_engine_attempt_is_running(company,search,monkeypatch):
+    workflow=picked(search);broker,_=company
+    _,did=dispatch(company,workflow)
+    broker.engine(did)
+    entered,release=Event(),Event()
+    original=workflow.dispatch
+    def pause(action,*args,**kwargs):
+        if action=='fill':
+            entered.set();assert release.wait(5)
+        return original(action,*args,**kwargs)
+    monkeypatch.setattr(workflow,'dispatch',pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        attempt=pool.submit(broker.engine,did,attempt_nonce='new intentional attempt')
+        assert entered.wait(5)
+        try:
+            with pytest.raises(Refused) as error:broker.finish(did,dict(attempt_nonce='initial'))
+            assert error.value.code=='BUSY'
+            assert broker.workers.scope(did)['dispatch_id']==did
+        finally:release.set()
+        assert attempt.result()['state']=='filled'
+    final=broker.finish(did,dict(attempt_nonce='new intentional attempt'))
+    assert final['verified'] and final['state']=='completed' and not workflow.browser.clicks
