@@ -100,6 +100,27 @@ def test_denied_grant_refuses_before_click():
     assert error.value.code == 'BROWSER_CONTEXT' and browser.clicks == 0
 
 
+@pytest.mark.parametrize('hidden', [False, True])
+def test_pending_reconciliation_observes_hidden_or_holds_without_grant_or_click(hidden):
+    browser = Observations(denied=True)
+    action = deepcopy(browser.action)
+    browser.visible = not hidden
+    browser.action['control']['visible_name'] = 'Changed after the captured intent'
+    if hidden:
+        assert dismiss(browser, action, allow_click=False)['state'] == 'already-hidden'
+    else:
+        with pytest.raises(Refused) as error:dismiss(browser, action, allow_click=False)
+        assert error.value.code == 'DISMISS_OUTCOME_UNCERTAIN'
+    assert browser.grants == 0 and browser.clicks == 0
+
+
+@pytest.mark.parametrize('allowance', [None, 0, 1, 'False'])
+def test_readonly_reconciliation_flag_cannot_be_a_truthy_string_or_number(allowance):
+    browser = Observations()
+    with pytest.raises(Refused) as error:dismiss(browser, browser.action, allow_click=allowance)
+    assert error.value.code == 'DISMISS_CONTRACT' and browser.grants == 0 and browser.clicks == 0
+
+
 @pytest.fixture
 def native(tmp_path, monkeypatch, reader):
     home = tmp_path / 'adapter-home'
@@ -211,4 +232,17 @@ def test_native_lost_click_reply_is_resolved_by_observation_without_a_second_cli
     assert result['state'] == 'dismissed' and result['click_receipt_lost']
     assert native.reader.command('eval', '[window.dismissals,window.finalClicks]') == [1, 0]
     assert len([call for call in native.calls if 'click' in call]) == 1
+    assert not native.reader.posts
+
+
+def test_native_pending_reconciliation_never_clicks_visible_or_already_hidden_surface(native):
+    browser, action = native(button(), denied=True)
+    with pytest.raises(Refused) as error:dismiss(browser, action, allow_click=False)
+    assert error.value.code == 'DISMISS_OUTCOME_UNCERTAIN'
+    assert native.reader.command('eval', '[window.dismissals,window.finalClicks]') == [0, 0]
+    # Simulate the captured prior click completing independently of reconciliation.
+    native.reader.command('click', '#dismiss')
+    assert dismiss(browser, action, allow_click=False)['state'] == 'already-hidden'
+    assert native.reader.command('eval', '[window.dismissals,window.finalClicks]') == [1, 0]
+    assert not [call for call in native.calls if 'click' in call or '--action' in call]
     assert not native.reader.posts

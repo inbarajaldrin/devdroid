@@ -145,21 +145,26 @@ def _observe(browser, action, identity, *, before=False):
     return page, visible
 
 
-def dismiss(browser, action):
+def dismiss(browser, action, *, allow_click=True):
     """Click once at most and return only after native hidden-surface observation.
 
     A reader need not retain removed DOM text: the captured action stays local.
     Completion is data, never approval or permission to perform another action.
+    Set allow_click=False to reconcile a journaled uncertain action by reads only.
     """
+    if type(allow_click) is not bool:
+        _refuse('DISMISS_CONTRACT', 'The click allowance must be an explicit boolean.')
     action = deepcopy(action)
     _, _, seconds = _action(action)
+    identity = _owned(browser)
+    page, visible = _observe(browser, action, identity, before=allow_click)
+    if not visible and page.get('ready') is True and not page.get('busy'):
+        return dict(ok=True, state='already-hidden', action_id=action['id'], page=page, click_receipt_lost=False)
+    if not allow_click:
+        _refuse('DISMISS_OUTCOME_UNCERTAIN', 'The captured surface is still visible or unsettled; no click was permitted.')
     interval = browser.timing('poll_seconds')
     if type(interval) not in (int, float) or not math.isfinite(interval) or interval <= 0:
         _refuse('DISMISS_CONTRACT', 'The read-only polling interval must be positive and finite.')
-    identity = _owned(browser)
-    page, visible = _observe(browser, action, identity, before=True)
-    if not visible:
-        return dict(ok=True, state='already-hidden', action_id=action['id'], page=page, click_receipt_lost=False)
     browser.authorize_write()
     # Recheck source observation and native identity after the grant, before clicking.
     page, visible = _observe(browser, action, identity, before=True)

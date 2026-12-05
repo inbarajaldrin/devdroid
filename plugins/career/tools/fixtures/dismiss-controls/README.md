@@ -28,3 +28,9 @@ the reader may omit a removed surface instead of inventing retained text. The
 helper keeps its captured action locally, without changing browser state. Lost
 click replies can complete only through native hidden-surface observation;
 unresolved effects hold and never cause a second click or application approval.
+
+For a pending or uncertain journal intent, call the same public helper with
+`allow_click=False`. This strict boolean option performs only the owned/native
+read checks: a hidden settled surface returns `already-hidden`; a visible or
+unsettled surface raises `DISMISS_OUTCOME_UNCERTAIN` without a write-grant call
+or click. It does not require the old action to be re-emitted by a fresh reader.
