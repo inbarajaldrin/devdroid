@@ -6,6 +6,7 @@ caller; its journal preserves overwritten bytes and interrupted attempts.
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -101,7 +102,7 @@ def _cadence(values, current):
     return result
 
 
-def _build(home, expected_revision, steps):
+def _build(home, expected_revision, steps, *, by=None):
     root = _root(home)
     _, state_path = onboarding._path(root)
     state = onboarding._load(state_path)
@@ -219,7 +220,20 @@ def _build(home, expected_revision, steps):
             if settings['daily_run'].get('enabled') and not any(settings['daily_run'].get(s) for s in STAGES):
                 pending.append({'code':'DAILY_STAGES_REQUIRED', 'message':'Choose daily stages before starting the scheduler.'})
         elif step == 'mail':
-            settings['mail'] = _cadence(values['preferences'], settings.get('mail', {}))
+            preferences = copy.deepcopy(values['preferences'])
+            followups = preferences.pop('followups', None)
+            if followups is not None:
+                if (not isinstance(followups,dict) or set(followups) != {'calendar'}
+                        or not isinstance(followups['calendar'],dict)
+                        or not set(followups['calendar']).issubset({'mode','account','calendar_id','private'})):
+                    raise Refused('FOLLOWUP_PREFERENCE','Choose a calendar mode and its exact private calendar data.')
+                if by not in PERSON_BY:
+                    raise Refused('PERSON_APPROVAL','Name the personal surface reviewing this calendar configuration.')
+                from followups import calendar_preference
+                stamp = state.get('updated_at') or datetime.fromtimestamp(state_path.stat().st_mtime,timezone.utc).isoformat()
+                chosen = calendar_preference(dict(followups['calendar'],by=by,confirmed_at=stamp))
+                settings['followups'] = _merge(settings.get('followups',{}),{'calendar':chosen})
+            settings['mail'] = _cadence(preferences, settings.get('mail', {}))
             if settings['mail'].get('enabled') and not settings['mail'].get('account'):
                 pending.append({'code':'MAIL_ACCOUNT_REQUIRED', 'message':'Choose the sign-in mail account before polling.'})
         elif step == 'phone':
@@ -274,9 +288,9 @@ def _build(home, expected_revision, steps):
     return root, state, ledger, choices, selected, files, before, view
 
 
-def proposal(home, *, expected_revision, steps=None):
+def proposal(home, *, expected_revision, steps=None, by=None):
     """Preview exact saved choices and affected file hashes without creating files."""
-    return _build(home, expected_revision, steps)[-1]
+    return _build(home, expected_revision, steps, by=by)[-1]
 
 
 def _write(path, data):
@@ -299,7 +313,7 @@ def configure(home, *, expected_revision, by, steps=None, expected_digest=None):
     root = _root(home)
     assert_writable(root)
     with locked(root, blocking=False):
-        root, state, ledger, choices, selected, files, before, view = _build(root, expected_revision, steps)
+        root, state, ledger, choices, selected, files, before, view = _build(root, expected_revision, steps, by=by)
         if expected_digest is not None and expected_digest != view['digest'] and not (not selected and expected_digest == ledger.get('digest')):
             raise Refused('ONBOARDING_STALE', 'Configuration or source bytes changed; review a fresh application proposal.')
         if not selected:

@@ -49,6 +49,21 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def calendar_preference(preference):
+    """Validate one saved choice without reading state or authorizing a dispatch."""
+    _require(isinstance(preference, dict) and preference.get('mode') in ('offer','create','off'), 'FOLLOWUP_PREFERENCE')
+    if preference['mode'] == 'create':
+        _require(preference.get('by') in PERSON_BY and _identifier(preference.get('account'))
+                 and _text(preference.get('calendar_id')) and preference.get('private') is True,
+                 'FOLLOWUP_PREFERENCE', 'Automatic creation needs the person’s recorded private calendar choice.')
+        try:
+            _require(datetime.fromisoformat(preference['confirmed_at'].replace('Z','+00:00')).tzinfo is not None,
+                     'FOLLOWUP_PREFERENCE')
+        except (KeyError, ValueError, TypeError, AttributeError) as error:
+            raise Refused('FOLLOWUP_PREFERENCE', 'Record when the person chose automatic private calendar creation.') from error
+    return deepcopy(preference)
+
+
 def _ordinary_private_event(event):
     """Bound the saved private-entry choice; extended events need their own request.
 
@@ -298,18 +313,7 @@ class Followups:
     def _calendar_preference(self):
         followups = read_json(self.root / 'settings.json', {}).get('followups', {})
         _require(isinstance(followups, dict), 'FOLLOWUP_PREFERENCE')
-        preference = followups.get('calendar', {'mode': 'offer'})
-        _require(isinstance(preference, dict) and preference.get('mode') in ('offer', 'create', 'off'), 'FOLLOWUP_PREFERENCE')
-        if preference['mode'] == 'create':
-            _require(preference.get('by') in PERSON_BY and _identifier(preference.get('account'))
-                     and _text(preference.get('calendar_id')) and preference.get('private') is True,
-                     'FOLLOWUP_PREFERENCE', 'Automatic creation needs the person’s recorded private calendar choice.')
-            try:
-                _require(datetime.fromisoformat(preference['confirmed_at'].replace('Z', '+00:00')).tzinfo is not None,
-                         'FOLLOWUP_PREFERENCE')
-            except (KeyError, ValueError, TypeError, AttributeError) as error:
-                raise Refused('FOLLOWUP_PREFERENCE', 'Record when the person chose automatic private calendar creation.') from error
-        return deepcopy(preference)
+        return calendar_preference(followups.get('calendar', {'mode':'offer'}))
 
     def preview_calendar(self, observation, *, account, calendar_id, event, send_updates):
         _require(_identifier(account) and _text(calendar_id) and isinstance(event, dict))

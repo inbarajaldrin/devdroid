@@ -285,6 +285,7 @@ def _revision(state, expected):
 
 def _save(path, state):
     state['revision'] += 1
+    state['updated_at'] = now()
     write_json(path, state)
     return _view(state)
 
