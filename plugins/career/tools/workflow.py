@@ -184,22 +184,27 @@ class Workflow:
 
     def receipt(self, message, *, kind="notice"):
         """Durable outbox; uncertain publication is visible and never automatically replayed."""
+        import secrets
+        from notifications import deliver_phone, save_outbox
         with locked(self.root / ".notifications"):
             path = self.root / "data/notifications.json"
             rows = read_json(path, [])
-            row = {"n": len(rows) + 1, "message": message, "at": now(), "state": "attempting", "kind":kind}
+            row = {"n": len(rows) + 1, "message": message, "at": now(), "state": "attempting", "kind":kind,
+                   "phone_event_id":secrets.token_hex(16), "phone":{"state":"attempting"}}
             rows.append(row)
-            write_json(path, rows)
+            save_outbox(path, rows)
+            row['phone'] = deliver_phone(self.root, row)
+            save_outbox(path, rows)
             notification_choice = read_json(self.root / "settings.json", {}).get("notifications")
             if notification_choice != "Enabled":
                 row["state"] = "disabled" if notification_choice == "Disabled" else "awaiting setup choice"
-                write_json(path, rows)
+                save_outbox(path, rows)
                 return row
             try:
                 row.update(state="sent", receipt=self.text.send(message, group=Text.destination((read_json(self.root / "settings.json", {}).get("notification_group") or {}).get("id"))))
             except Refused as error:
                 row.update(state="unconfirmed", code=error.code, error=str(error))
-            write_json(path, rows)
+            save_outbox(path, rows)
             return row
 
     def gate(self, pid, *, attempt_request=None):
@@ -1886,7 +1891,7 @@ class Workflow:
             raise Refused("MISSING_FACT", "The filled form was reviewed. Answer the missing facts in Questions, then resume.")
         if not complete:
             raise Refused("STEP_CONTROL", "The remaining application step is not ready. Resume after correcting the visible form error.")
-        self.receipt(f"{rec['title']} at {rec['company']}: custom replies and flagged boxes are ready in the app.")
+        self.receipt(f"{rec['title']} at {rec['company']}: custom replies and flagged boxes are ready in the app.", kind='application-review')
         return review
 
     @staticmethod
@@ -1982,9 +1987,9 @@ class Workflow:
                           context=str(error), posting_id=rec["id"],
                           applies_to={"posting_id": rec["id"], "human_step": error.code, "human_scope":getattr(self.browser,"pending_human",None), "navigation_digest":digest(read_json(self.adir(rec["id"]) / "steps.json", {})) if error.code == "NAVIGATION_UNCERTAIN" else None, "note": True})
             if self.record(rec["id"]).get("submission", {}).get("attempted_at"):
-                self.receipt(f"{rec['company']}: sending is unconfirmed. Intent is not proof of sending or non-sending. Inspect the existing tab. Only if you verify nothing was sent, you may submit manually and run confirm. Details are in Questions.")
+                self.receipt(f"{rec['company']}: sending is unconfirmed. Intent is not proof of sending or non-sending. Inspect the existing tab. Only if you verify nothing was sent, you may submit manually and run confirm. Details are in Questions.", kind='question')
             else:
-                self.receipt(f"{rec['company']}: application stopped for your help. Details are in Questions.")
+                self.receipt(f"{rec['company']}: application stopped for your help. Details are in Questions.", kind='question')
 
     def resolve_uncertain(self, rec, by="web", reason=""):
         if by not in PERSON_BY:
@@ -2299,7 +2304,7 @@ class Workflow:
             return confirmed
         except BaseException:
             requests.finish(current_request_id, pid, state='uncertain', reason='Intent recorded; inspect the existing attempt.')
-            self.receipt(f"Sending is unconfirmed: {rec['title']} at {rec['company']}. Intent is not proof of sending or non-sending. Inspect the existing tab. If you verify nothing was sent, you may submit manually and run confirm. Resolve the outcome in the app before releasing it.")
+            self.receipt(f"Sending is unconfirmed: {rec['title']} at {rec['company']}. Intent is not proof of sending or non-sending. Inspect the existing tab. If you verify nothing was sent, you may submit manually and run confirm. Resolve the outcome in the app before releasing it.", kind='question')
             raise
 
     def confirm(self, rec, by="agent"):
@@ -2342,7 +2347,7 @@ class Workflow:
             rec["submission"]["close_error"] = {"code": error.code, "error": str(error)}
             self.save(rec)
         write_json(self.active_path, {})
-        self.receipt(f"Applied: {rec['title']} at {rec['company']}. Confirmation is saved in the app.")
+        self.receipt(f"Applied: {rec['title']} at {rec['company']}. Confirmation is saved in the app.", kind='submission')
         return rec
 
     @staticmethod

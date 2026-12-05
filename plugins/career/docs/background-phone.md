@@ -4,7 +4,7 @@ The native shell registers with APNs and the server sends visible, generic alert
 
 ## Server entrance
 
-The HTTP owner authenticates each request using its current pairing bearer token, then derives `principal = sha256(token.encode()).hexdigest()`. Never accept a principal from JSON. Import `PhonePush` from `tools/phone_push.py` and call:
+`serve.py` authenticates each request using its current pairing bearer token, then derives `principal = sha256(Handler.token.encode()).hexdigest()`. A principal, token path or grant cannot come from JSON. Both existing listeners expose these routes under `/api` and `/web/api`:
 
 | Authenticated route | Call |
 | --- | --- |
@@ -16,7 +16,15 @@ Enroll requires exactly `{version:1, installation_id:<lowercase UUID>, generatio
 
 Delivery calls `.deliver(event_id, kind, route, principal=principal)` with an opaque stable event ID (1–128 letters, digits, underscores or hyphens). It filters by the explicitly configured kinds and current principal. Routes are `today`, `questions`, `applied`; semantic `home` and `jobs` normalize to the existing `today` screen. There is no action URL or job ID in an alert.
 
-This module supplies the provider and private enrollment storage. Public route wiring and Workflow notification dispatch are owned by the host integration. Installing the module alone does not schedule alerts.
+`Workflow.receipt` retains the notification in the existing outbox, then attempts phone and WhatsApp independently according to their separate settings. Installing the module does not enable either channel or create a new schedule. Existing question, application review and submission events carry explicit kinds; the daily summary already uses `daily-summary`. Question/help events route to `questions`, summaries and application reviews to `today`, successful submissions to `applied`. Chat/notice kinds route to `today` if explicitly selected.
+
+### Current pairing token and custom server paths
+
+`api_token.py` owns path selection, read-only token reads and authenticated path binding. Delivery chooses explicit `CAREER_TOKEN_PATH` first; otherwise it uses `.private/phone-token-path.json` when present, then the canonical workspace `.private/api_token`. A selected missing, malformed or unsafe reference/target holds; it never falls back to another pairing. Every delivery re-reads the current file bytes before deriving the principal, so token rotation filters old enrollments. No delivery code creates a token, pairing or grant.
+
+The reference is an owner-only JSON file with exactly `{version:1,path:<absolute server-selected path>}`. Successful authenticated enroll/disable calls bind it only after verifying that the actual `serve.TOKEN_PATH` file equals `Handler.token`. A body cannot choose that path. Invalid bodies and GET requests never bind it. The reference stores no token or principal. Target/reference files must be bounded owner-only regular files without symlinks; nonregular targets hold without blocking. Explicit environment selection must agree with the server path at binding.
+
+Server startup retains its existing canonical default (or explicit `CAREER_TOKEN_PATH`) via `api_token.path(root, server=True)`. The server's existing pairing/token creation entrance is unchanged. Binding lets later standalone receipts find a custom legacy server path without copying its secret. An enrollment whose path binding is unconfirmed can be retried with the same generation and body; enrollment itself remains idempotent. Reconcile the running server and selected token path rather than creating a replacement token.
 
 ## Explicit configuration and existing Apple identity
 
@@ -38,7 +46,7 @@ The owner-only `.private/apns.json` requires exactly `team_id`, `key_id` and an 
 
 The same plan drives build reuse. Published OTA metadata receives `build_configuration_hash`; a different team, bundle, environment, selected artifact or native source requires another reviewed build. A legacy receipt missing that hash requires one reviewed build to establish it. Missing and explicitly disabled phone preferences share the same nonpush configuration. Unsupported contracts/templates hold before Xcode, and an archive's bundle/environment mismatch holds before export/publication. Failed builds retain their reserved build numbers.
 
-`shell_hash` retains its source-only meaning and remains compatible with existing OTA/installer receipts. The configuration digest records selected build data, not an installed entitlement, actual provisioning, APNs connectivity or OS delivery. A new published build still requires its own installer receipt. Rebuild/health consumers can use `plan(root).requires_build` alongside the existing source/build installation checks; wiring that into health routes belongs to the host. Existing `screens.readiness` alone checks source and installed build, so it cannot detect a settings-only configuration change before the replacement is built. No health route or installer is changed by this integration.
+`shell_hash` retains its source-only meaning and remains compatible with existing OTA/installer receipts. The configuration digest records selected build data, not an installed entitlement, actual provisioning, APNs connectivity or OS delivery. A new published build still requires its own installer receipt. Authenticated health and readiness expose the shared pure build-plan status; readiness holds the joint switch when the selected configuration requires a rebuild. Doctor reports the same selected-data mismatch without building. Existing `screens.readiness` alone remains a source/build installation check; its callers can combine it with this additional configuration status. No installer behavior is changed.
 
 The focused command-capture fixtures run with injected Xcode processes only:
 
@@ -66,15 +74,20 @@ Private records live under `.private/phone-push`: an owner-only registry, per-ev
 
 The service fsyncs an event's `attempting` rows before spawning the provider. A retained event is never automatically dispatched twice, including process timeout, crash, HTTP/2 reset or missing/mismatched APNs acknowledgment. Such outcomes are `unconfirmed`, not delivered. An accepted response requires HTTP 200 and the matching `apns-id`. Rejected tokens are retired only when their token hash still matches. Reusing an event ID with another route/kind holds. A new logical notification needs its own stable ID; callers must not manufacture retry IDs for an uncertain event.
 
+Before invoking this service, `Workflow.receipt` also fsyncs its existing outbox row with a stable random `phone_event_id` and an `attempting` phone outcome. The row's legacy `state` still describes WhatsApp; its separate `phone` object describes APNs acceptance, no devices, filtering, hold or uncertainty. The notification status API retains phone issues even when WhatsApp is disabled. Phone receives only event ID, kind and fixed navigation route from the row; the private message text stays in the authenticated local outbox. There is no automatic replay path for an uncertain row.
+
 The provider uses certificate-validated TLS and HTTP/2 to the fixed Apple sandbox or production host. It creates an ES256/P1363 JWT for the configured team/key, verifies a private cached token before reuse, and renews after 50 minutes. Up to four bounded streams dispatch concurrently; there are no automatic provider retries. Payload text is fixed, priority is 5 and expiration is one hour. Credentials and tokens travel via stdin, never argv or public delivery reports. APNs acceptance proves provider acceptance only, not delivery to a device.
 
 ## Fixture proof and limits
 
 ```sh
 /tmp/career-day-test-venv/bin/python -m pytest -q plugins/career/tools/test_phone_push.py plugins/career/tools/test_phone_native.py --tb=short
+/tmp/career-day-test-venv/bin/python -m pytest -q plugins/career/tools/test_phone_delivery.py plugins/career/tools/test_notifications.py --tb=short
 ```
 
 `fixtures/phone-push/provider.mjs` substitutes only the transport connection with a synthetic local TLS HTTP/2 endpoint. It imports the actual provider, verifies the ES256 signature and observes the actual headers/body. Tests cover acceptance, multiple devices, token rotation, uncertain/lost replies, disabled tombstones, private-state refusal and no same-event replay. No Apple endpoint is contacted.
+
+Public-delivery fixtures run both actual loopback HTTP listeners and the existing outbox into that provider. They check auth before enrollment, strict body keys, read-only GETs (including file identity/mtime), canonical/custom/explicit token paths, disabled WhatsApp with enabled phone, independent channel outcomes, current-principal rotation, unsafe references/targets, fixed kind routes and uncertain-event no-replay. No real server/account or external notification service is used.
 
 Native tests compile and run the shared Swift models and actual registration helper on the host, and strictly typecheck all iOS sources against the simulator SDK. Controlled async continuations cover reversed authorization returns, reversed enrollment replies, lost/malformed replies and mismatched reply generations. They do not build/sign an app, boot a simulator, install a shell or request OS permission. `generic.apns` is a synthetic payload fixture for a separately authorized installed-shell simulator check; its enrollment ID must match that fixture shell. Real OS background presentation, cold-launch response delivery, actual provisioning and physical-device APNs delivery remain unproved here. No live delivery or deployment is claimed.
 

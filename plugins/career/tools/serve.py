@@ -35,7 +35,8 @@ WORKSPACE_ROOT = material_root(HOME)
 DEFAULT_POSTINGS = WORKSPACE_ROOT / "data" / "postings"
 CAREER_ROOT = harness_root(WORKSPACE_ROOT) or WORKSPACE_ROOT
 DEFAULT_APPLICATIONS = CAREER_ROOT / "applications" if harness_root(WORKSPACE_ROOT) else WORKSPACE_ROOT / "data/applications"
-TOKEN_PATH = Path(os.environ.get("CAREER_TOKEN_PATH", WORKSPACE_ROOT / ".private" / "api_token"))
+import api_token
+TOKEN_PATH = api_token.path(WORKSPACE_ROOT, server=True)
 from screens import WEB as WEB_ROOT, SHELL
 LINK_PAGE = SHELL / "link/index.html"
 WEB_ASSET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.(html|css|js|svg|png|ico|webmanifest)$")
@@ -525,6 +526,9 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in u.path.split("/") if p]
         qs = urllib.parse.parse_qs(u.query)
         try:
+            if parts == ['phone', 'push', 'config']:
+                from phone_push import PhonePush
+                return self._json(200, PhonePush(self.store.workflow().root).configuration())
             if len(parts) == 3 and parts[0] == 'followups':
                 from followups import Followups
                 method = {'plans': 'plan', 'requests': 'status', 'assessments': 'assessment_request'}.get(parts[1])
@@ -551,9 +555,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, mods.load(self.store.workflow().root, qs.get('client', ['web'])[0]))
             if parts == ["screens", "readiness"]:
                 import screens
-                return self._json(200, screens.readiness(self.store.workflow().root))
+                from notifications import phone_build_status
+                root = self.store.workflow().root
+                value = screens.readiness(root)
+                value['build_configuration'] = phone_build_status(root)
+                if value['build_configuration']['requires_build'] is True:
+                    value.update(ready=False, requires_shell_install=True)
+                return self._json(200, value)
             if parts == ["health"]:
+                from notifications import phone_build_status
                 return self._json(200, {"ok": True, "postings": len(self.store.list()), "version": "1",
+                                        "build_configuration":phone_build_status(self.store.workflow().root),
                                         "questions_open": len(ask.list_q(self.qpaths, "open"))})
             if parts == ["stamp"]:
                 root = self.store.dir.parent
@@ -716,6 +728,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if parts in (['phone', 'push', 'enroll'], ['phone', 'push', 'disable']):
+            try:
+                from phone_push import PhonePush
+                body = self._read_body()
+                expected = ({'version','installation_id','generation','device_token','topic','environment','authorization'}
+                            if parts[-1] == 'enroll' else {'version','installation_id','generation'})
+                if set(body) != expected or type(body.get('version')) is not int or body['version'] != 1:
+                    return self._error(400, 'Supply exactly the documented phone push fields.')
+                root = self.store.workflow().root
+                principal = hashlib.sha256(self.token.encode()).hexdigest()
+                phone = PhonePush(root)
+                result = (phone.enroll(body, principal=principal) if parts[-1] == 'enroll' else
+                          phone.disable(body['installation_id'], generation=body['generation'], principal=principal))
+                api_token.bind(root, TOKEN_PATH, expected_token=self.token)
+                return self._json(200, result)
+            except Refused as error:
+                return self._json(409, dict(code=error.code, error=str(error)))
+            except (OSError, ValueError, TypeError):
+                return self._error(400, 'Supply the documented phone push JSON object.')
         if parts and parts[0] == 'followups':
             try:
                 from followups import Followups

@@ -109,6 +109,13 @@ def inspect(root=HOME, *, offline=False, run=None):
                 check('WhatsApp destination',True,'Selected destination resolves through /text; sends follow its permissions')
         except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
             check('WhatsApp destination',False,str(error))
+    from notifications import phone_build_status
+    phone_build = phone_build_status(root)
+    if phone_build['requires_build'] is not None:
+        check('phone build configuration', phone_build['requires_build'] is False,
+              'Selected build inputs match the published build; OS entitlements and delivery remain unverified.'
+              if phone_build['requires_build'] is False else
+              phone_build.get('error', 'Selected phone build inputs require a separately reviewed rebuild.'))
     from models import available
     catalogs = {}
     try:

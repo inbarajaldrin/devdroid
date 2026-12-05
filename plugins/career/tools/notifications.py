@@ -1,6 +1,52 @@
-"""Your selected WhatsApp destination; the local app always retains the outcome."""
+"""Independent selected notification channels; the local outbox retains every outcome."""
+import os
+from subprocess import run as provider_run
+
 from integrations import Text, script
 from runtime import Refused, now, read_json, write_json
+
+KIND_ROUTES = {'question': 'questions', 'daily-summary': 'today', 'application-review': 'today',
+               'submission': 'applied', 'chat': 'today', 'notice': 'today'}
+
+
+def save_outbox(path, rows):
+    write_json(path, rows)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def deliver_phone(root, row):
+    """Only event/kind/route reach the generic provider, never the private message text."""
+    policy = read_json(root / 'settings.json', {}).get('phone_push')
+    if policy is None:
+        return dict(version=1, state='not-configured')
+    if isinstance(policy, dict) and policy.get('enabled') is False:
+        return dict(version=1, state='disabled')
+    try:
+        import api_token
+        from phone_push import PhonePush
+        return PhonePush(root, run=provider_run).deliver(row['phone_event_id'], row['kind'],
+            KIND_ROUTES.get(row['kind'], 'today'), principal=api_token.principal(root))
+    except Refused as error:
+        return dict(version=1, state='held', code=error.code, error=str(error))
+    except (OSError, ValueError, TypeError):
+        return dict(version=1, state='unconfirmed', code='PHONE_PUSH_OUTCOME',
+                    error='Phone notification outcome is unconfirmed; preserve the existing event and do not replay it.')
+
+
+def phone_build_status(root):
+    """Selected build data only; no build, OS entitlement, installation or delivery probe."""
+    from build_app import plan
+    try:
+        value = plan(root)
+        return dict(state='requires-build' if value['requires_build'] else 'built',
+                    requires_build=value['requires_build'], build_configuration_hash=value['build_configuration_hash'])
+    except Refused as error:
+        return dict(state='configuration-required', requires_build=None if error.code == 'APPLE_SIGNING' else True,
+                    code=error.code, error=str(error))
 
 
 def configure(root, choice, *, name='Career updates', text=None):
@@ -53,5 +99,9 @@ def status(root):
     if enabled:
         issues.extend(row.get('error') or 'Notification delivery is unconfirmed.' for row in rows[-20:]
                       if row.get('state') in ('unconfirmed', 'pending'))
+    phone_issues = [row['phone'].get('error') or 'Phone notification delivery is unconfirmed.' for row in rows[-20:]
+                    if isinstance(row.get('phone'), dict) and row['phone'].get('state') in ('held','unconfirmed','attempting')]
     return {'enabled':enabled, 'choice':settings.get('notifications'), 'group':settings.get('notification_group'),
+            'phone':{'choice':(settings.get('phone_push') or {}).get('enabled') if isinstance(settings.get('phone_push'),dict) else None,
+                     'issues':list(dict.fromkeys(phone_issues)), 'build':phone_build_status(root)},
             'issues':list(dict.fromkeys(issues)), 'messages':rows[-20:]}

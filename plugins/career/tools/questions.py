@@ -1300,7 +1300,7 @@ def set_profile_value(text: str, key: str, value: str | bool | None, note: str =
 def notify(text: str, *, root=HOME) -> bool:
     """Use the same local outbox and explicit group as every other career message."""
     from workflow import Workflow
-    row = Workflow(root).receipt(text)
+    row = Workflow(root).receipt(text, kind='question')
     return row['state'] in ('sent', 'disabled', 'awaiting setup choice')
 
 
