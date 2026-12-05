@@ -1121,8 +1121,30 @@ class Workflow:
         labels = read_json(self.answer_path('labels.json'), {})
         answers = self.question_answers(rec['id'])
         fields = {digest(field['selector']): field for field in page['fields']}
+        groups = list(bindings['groups'])
+        # Missing-fact receipts can describe a current field even when the
+        # adapter withheld its complete plan. Honor a person mapping before
+        # asking for the adapter's default source fact, then resolve again.
+        for hold in bindings.get('holds', []):
+            if not isinstance(hold, dict) or hold.get('code') != 'ADAPTER_ENTRY_FACT_REQUIRED':
+                continue
+            binding = hold.get('binding')
+            if (not isinstance(binding, dict) or not isinstance(hold.get('item_index'), int) or
+                    isinstance(hold['item_index'], bool) or hold['item_index'] < 0):
+                continue
+            source = str(hold.get('profile_path')) + '.' + str(hold['item_index']) + '.' + str(binding.get('item_path'))
+            if hold.get('profile_key') != source:
+                continue  # A missing branch fact is not the dependent field's answer.
+            field = fields.get(digest(binding.get('selector')))
+            group = next((g for g in page.get('repeaters', []) if g.get('selector') == hold.get('group_selector')), None)
+            entry = next((e for e in (group or {}).get('entries', []) if e.get('selector') == hold.get('entry_selector')), None)
+            controls = [p.get('selector') for p in (field or {}).get('write', {}).get('parts', [])] or [
+                ((field or {}).get('choice') or {}).get('search_selector') or (field or {}).get('selector')]
+            if field is None or entry is None or not set(map(digest, controls)) <= set(map(digest, entry.get('field_selectors', []))):
+                continue
+            groups.append(dict(profile_path=hold['profile_path'], entries=[dict(item_index=hold['item_index'], fields=[binding])]))
         selected = {}
-        for group in bindings['groups']:
+        for group in groups:
             for entry in group.get('entries', []):
                 for binding in entry.get('fields', []):
                     field = fields.get(digest(binding.get('selector')))
@@ -1135,17 +1157,21 @@ class Workflow:
                         rule = {}
                     if rule.get('human_only'):
                         field['human_only'] = True
-                    if rule.get('disposition') == 'ask':
-                        value = answers.get(normalize(name), answers.get(normalize(field['name'])))
-                        if value is None:
-                            import questions
-                            paths = self.question_paths()
-                            if not any(q.get('status') == 'open' and q.get('posting_id') == rec['id'] and
-                                       (q.get('applies_to') or {}).get('entry_field') == name for q in questions.list_q(paths)):
-                                questions.add(paths, topic='application', title=name,
-                                    question='What should this application use for ' + name + '?', posting_id=rec['id'],
-                                    applies_to={'posting_id': rec['id'], 'entry_field': name, 'form_question': name})
-                            raise Refused('ENTRY_PLAN_HOLD', 'Answer your explicitly reserved entry field before filling: ' + field['name'])
+                    answer = answers.get(normalize(name), answers.get(normalize(field['name'])))
+                    if answer is not None:
+                        value = answer
+                        if field.get('type') == 'checkbox' and value in ('Yes', 'No'):
+                            value = value == 'Yes'
+                    elif rule.get('disposition') == 'ask':
+                        import questions
+                        paths = self.question_paths()
+                        if not any(q.get('status') == 'open' and q.get('posting_id') == rec['id'] and
+                                   (q.get('applies_to') or {}).get('entry_field') == name for q in questions.list_q(paths)):
+                            questions.add(paths, topic='application', title=name,
+                                question='What should this application use for ' + name + '?', posting_id=rec['id'],
+                                kind='yesno' if field.get('type') == 'checkbox' else 'text',
+                                applies_to={'posting_id': rec['id'], 'entry_field': name, 'form_question': name})
+                        raise Refused('ENTRY_PLAN_HOLD', 'Answer your explicitly reserved entry field before filling: ' + field['name'])
                     elif rule.get('profile_key'):
                         key = rule['profile_key']
                         value = profile_value(material['profile'], key)
@@ -1162,7 +1188,8 @@ class Workflow:
                         for part in parts[:-1]:
                             node = node[int(part)] if isinstance(node, list) else node[part]
                         last = int(parts[-1]) if isinstance(node, list) else parts[-1]
-                        if isinstance(node[last], dict) and 'value' in node[last]:
+                        prior = node[last] if isinstance(node, list) else node.get(last)
+                        if isinstance(prior, dict) and 'value' in prior:
                             node[last]['value'] = value
                         else:
                             node[last] = value
@@ -1226,11 +1253,16 @@ class Workflow:
             context = dict(profile=material['profile'], material=material,
                            answers=self.answer_snapshot(rec, page['fields'], read_json(self.answer_path('saved.json'), {}), prefix),
                            entry_sources=self.settings.get('entry_sources', {}))
-            raw = SiteAdapters().invoke(knowledge['site'], 'detail',
-                [*resolver['arguments'], '--input', json.dumps({'page': page}, default=date_scalar),
-                 '--context', json.dumps(context, default=date_scalar)], company=resolver['company'])['result']
-            if isinstance(raw, dict) and raw.get('ok') is True:
-                raw = raw.get('data')
+            def resolve_entries(snapshot):
+                raw = SiteAdapters().invoke(knowledge['site'], 'detail',
+                    [*resolver['arguments'], '--input', json.dumps({'page': page}, default=date_scalar),
+                     '--context', json.dumps(snapshot, default=date_scalar)], company=resolver['company'])['result']
+                return raw.get('data') if isinstance(raw, dict) and raw.get('ok') is True else raw
+            raw = resolve_entries(context)
+            if isinstance(raw, dict) and isinstance(raw.get('holds'), list) and raw['holds']:
+                projected, _ = self.entry_profile(rec, page, raw, material, prefix)
+                if projected != context['profile']:
+                    raw = resolve_entries(dict(context, profile=projected))
             if isinstance(raw, dict) and isinstance(raw.get('holds'), list) and raw['holds']:
                 self.ask_entry_holds(rec, page, raw['holds'])
                 raise Refused('ENTRY_PLAN_HOLD', 'Review the missing entry facts or current form observations before filling.')

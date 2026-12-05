@@ -138,3 +138,32 @@ def test_entry_fill_preserves_explicit_person_mapping_or_waits_for_their_reply(j
     assert next(row for row in workflow.fill('job-one')['rows'] if row['name']=='Entry 1 title')['value']=='Preferred title'
     assert workflow.profile()['work_history'][0]['title']=='Engineer'
     assert reader.command('eval','[window.adds,window.saves,window.finalClicks]')==[1,2,0]
+
+@pytest.mark.parametrize('choice',['profile','answer'])
+def test_explicit_choice_resolves_missing_source_fact_before_entry_question(journey,choice):
+    workflow,reader=journey
+    profile=workflow.profile();profile['work_history'][0].pop('title');profile['preferred_title']='Preferred title'
+    (workflow.root/'profile.yml').write_text(yaml.safe_dump(profile))
+    if choice=='profile':
+        write_json(workflow.answer_path('labels.json',write=True),{'Entry 1 title':dict(disposition='profile',
+            profile_key='preferred_title',scope='application',meaning='My selected entry title')})
+    else:
+        q=questions.add(workflow.question_paths(),topic='application',title='Chosen title',question='Which title?',posting_id='job-one',
+            applies_to={'posting_id':'job-one','form_question':'Entry 1 title'})
+        questions.answer(workflow.question_paths(),q['id'],'Preferred title',by='phone',apply_now=False)
+    adapter=Path.home()/'.opencli/clis/entry-fixture'
+    source=(adapter/'entries.js').read_text().replace('const {page}=JSON.parse(args.input);', '''const {page}=JSON.parse(args.input),context=JSON.parse(args.context);
+ if(!context.profile.work_history[0].title){
+  const group=page.repeaters[0],entry=group.entries[0],field=page.fields.find(f=>f.selector==='#title1');
+  return {version:1,groups:[],holds:[{code:'ADAPTER_ENTRY_FACT_REQUIRED',profile_key:'work_history.0.title',type:'text',
+   profile_path:'work_history',item_index:0,selector:field.selector,group_selector:group.selector,entry_selector:entry.selector,
+   binding:{selector:field.selector,item_path:'title'},field}]};
+ }''')
+    (adapter/'entries.js').write_text(source)
+    manifest=read_json(adapter/'career.json');manifest['platform']['entry_resolver']['files']['entries.js']=hashlib.sha256(source.encode()).hexdigest()
+    write_json(adapter/'career.json',manifest)
+    workflow.dispatch('fill','job-one')
+    assert next(row for row in workflow.fill('job-one')['rows'] if row['name']=='Entry 1 title')['value']=='Preferred title'
+    assert 'title' not in workflow.profile()['work_history'][0], 'Invocation projection must preserve the source profile'
+    assert not [q for q in questions.list_q(workflow.question_paths()) if q['status']=='open' and (q.get('applies_to')or{}).get('entry_fact')]
+    assert reader.command('eval','[window.adds,window.saves,window.finalClicks]')==[1,2,0]
