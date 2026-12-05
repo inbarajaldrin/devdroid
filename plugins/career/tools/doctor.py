@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from integrations import script
 from runtime import CODE, HOME, Refused, read_json
@@ -20,6 +21,33 @@ def read_yaml(path):
         return yaml.safe_load(path.read_text())
     except yaml.YAMLError as error:
         raise ValueError(str(error)) from error
+
+
+def _context_url(root, company, domain=None):
+    """Use saved application evidence or an adapter's declared HTTPS origin."""
+    origin = None
+    if domain is not None:
+        parsed = urlsplit('https://' + domain)
+        if (not parsed.hostname or parsed.netloc != domain or parsed.path or parsed.query or
+                parsed.fragment or parsed.username or parsed.password or
+                any(character.isspace() or character in '*\\' for character in domain)):
+            raise Refused('ADAPTER_DOMAIN_UNBOUND', 'Declare an exact application hostname in the browser adapter.')
+        parsed.port  # Reject malformed declared ports before requesting a context.
+        origin = 'https://' + domain
+    urls = [company.get('careers_url'), company.get('url')]
+    for path in (root / 'data/postings').glob('*.json'):
+        record = read_json(path, {})
+        if isinstance(record, dict) and record.get('company') == company.get('name'):
+            posting = record.get('posting') or {}
+            urls.extend([posting.get('apply_url') if isinstance(posting, dict) else None, record.get('url')])
+    for url in urls:
+        if not isinstance(url, str):
+            continue
+        parsed = urlsplit(url)
+        if (parsed.scheme == 'https' and parsed.hostname and not parsed.username and not parsed.password and
+                (origin is None or parsed.scheme + '://' + parsed.netloc == origin)):
+            return url
+    return origin + '/' if origin else None
 
 
 def inspect(root=HOME, *, offline=False, run=None):
@@ -129,10 +157,55 @@ def inspect(root=HOME, *, offline=False, run=None):
             raise ValueError("No target companies saved yet")
     except (OSError, ValueError) as error:
         check("scanner runs", False, str(error))
+    context_companies = []
+    metadata_only = False
+    for company in companies:
+        name = company.get('name') or 'Unnamed company'
+        if not company.get('adapter'):
+            context_companies.append((company, None))
+            continue
+        try:
+            from site_adapters import SiteAdapters, COMMANDS
+            knowledge = SiteAdapters().describe(company['adapter'], company=company.get('adapter_company'))
+            selected = company.get('adapter_company')
+            if selected and not any(layer['layer'] == 'companies/' + selected for layer in knowledge['layers']):
+                raise Refused('ADAPTER_LAYER_MISSING', 'The selected company adapter layer is missing.')
+            if not knowledge['enabled']:
+                raise Refused('ADAPTER_DISABLED', 'The selected adapter is disabled.')
+            capabilities = knowledge['capabilities']
+            for operation, capability in capabilities.items():
+                if not isinstance(capability, dict) or not isinstance(capability.get('status'), str):
+                    raise Refused('ADAPTER_FORMAT', 'Each capability needs a readable status.')
+                if capability['status'] == 'pending':
+                    raise Refused(capability.get('code') or 'ADAPTER_CAPABILITY_PENDING', operation + ' still needs an executable port.')
+                if capability['status'] == 'implemented' and operation in COMMANDS and operation not in knowledge['commands']:
+                    raise Refused('ADAPTER_COMMAND_MISSING', operation + ' is declared implemented without a command.')
+            if not knowledge['commands'] and not capabilities:
+                raise Refused('ADAPTER_COMMAND_MISSING', 'Declare executable operations or an explicit manual capability.')
+            needs = knowledge['registration_needs']
+            limitations = {operation: capability for operation, capability in capabilities.items()
+                           if capability['status'] != 'implemented'}
+            summary = '; '.join(operation + ': ' + capability['status'] +
+                               (' (' + capability['channel'] + ')' if isinstance(capability.get('channel'), str) else '')
+                               for operation, capability in capabilities.items())
+            check('adapter:' + name, True,
+                  'Layered commands, notes and reader verified locally. ' + (summary + '. ' if summary else '') +
+                  ('Browser operations need owned origin contexts.' if needs else
+                   'Public read or manual capabilities require no employer context; execution is not live verified.'),
+                  capabilities=capabilities, operations=list(knowledge['commands']), limitations=limitations,
+                  browser_required=bool(needs), live_verified=False)
+            if needs:
+                context_companies.append((company, knowledge))
+            else:
+                metadata_only = True
+        except (Refused, OSError, ValueError) as error:
+            check('adapter:' + name, False, str(error), code=getattr(error, 'code', 'ADAPTER_FORMAT'), live_verified=False)
+            metadata_only = True
     try:
         if offline:
             check("stock OpenCLI", False, "Unverified offline; run career check with /sign-in installed", unverified=True)
-            check("sign-in context", False, "Unverified offline; no browser was contacted", unverified=True)
+            if context_companies:
+                check("sign-in context", False, "Unverified offline; no browser was contacted", unverified=True)
         else:
             entry = script("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs")
             result = command(["node", str(CODE / "scripts/browser-runtime.mjs"), entry, "--local-only"])
@@ -140,39 +213,34 @@ def inspect(root=HOME, *, offline=False, run=None):
             check("stock OpenCLI", result.returncode == 0 and proof.get("ok") is True,
                   "Exact stock binary pinned by /sign-in, checked without starting a daemon")
             account = settings.get("account")
-            if not isinstance(account, str) or not account.strip():
+            if context_companies and (not isinstance(account, str) or not account.strip()):
                 raise ValueError("Save your /sign-in account in settings.json (account).")
             if not companies:
                 raise ValueError("Save enabled companies and their verified /sign-in logins in companies.yml through Questions.")
-            for company in companies:
+            for company, knowledge in context_companies:
                 site, name = company.get('login'), company.get('name') or 'Unnamed company'
-                url=company.get('careers_url') or company.get('url')
-                if not url:
-                    for path in (root/'data/postings').glob('*.json'):
-                        rec=read_json(path,{})
-                        if rec.get('company')==company.get('name'):
-                            url=(rec.get('posting') or {}).get('apply_url') or rec.get('url')
-                            if url:break
-                if not site or not url:
-                    check('sign-in context',False,f'Save {name}’s registered site and application origin.')
-                    continue
+                needs = knowledge['registration_needs'] if knowledge else [dict(site=site, domains=[])]
                 detail=f'Owned jobs context for {name} at its registered origin; employer authentication is not asserted.'
-                try:
-                    result=command(['node',entry,'context',account,'--site',site,'--url',url,'--action','read'])
-                    envelope=json.loads(result.stdout);proof=envelope.get('data',{})
-                    from urllib.parse import urlsplit
-                    parsed=urlsplit(url)
-                    ok=(result.returncode==0 and envelope.get('ok') is True and proof.get('account')==account and
-                        proof.get('site')==site and proof.get('status')=='browser-context' and
-                        proof.get('origin')==parsed.scheme+'://'+parsed.netloc and proof.get('action')=='read' and
-                        isinstance(proof.get('contextId'),str) and bool(proof['contextId'].strip()))
-                    check('sign-in context',ok,detail)
-                    if company.get('adapter'):
-                        from site_adapters import SiteAdapters
-                        SiteAdapters().describe(company['adapter'],company=company.get('adapter_company'))
-                        check('adapter:'+name,True,'Layered commands, notes and reader verified')
-                except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
-                    check('sign-in context',False,detail+' '+str(error))
+                for need in needs:
+                    for domain in need['domains'] or [None]:
+                        try:
+                            url = _context_url(root, company, domain)
+                            login = site or need['site']
+                            if not login or not url:
+                                raise Refused('ADAPTER_DOMAIN_UNBOUND' if knowledge else 'ACCOUNT_REQUIRED',
+                                              f'Save {name}’s registered site and application origin.')
+                            result=command(['node',entry,'context',account,'--site',login,'--url',url,'--action','read'])
+                            envelope=json.loads(result.stdout)
+                            proof=envelope.get('data',{}) if isinstance(envelope,dict) else {}
+                            parsed=urlsplit(url)
+                            ok=(result.returncode==0 and isinstance(envelope,dict) and envelope.get('ok') is True and
+                                isinstance(proof,dict) and proof.get('account')==account and
+                                proof.get('site')==login and proof.get('status')=='browser-context' and
+                                proof.get('origin')==parsed.scheme+'://'+parsed.netloc and proof.get('action')=='read' and
+                                isinstance(proof.get('contextId'),str) and bool(proof['contextId'].strip()))
+                            check('sign-in context',ok,detail)
+                        except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
+                            check('sign-in context',False,detail+' '+str(error),code=getattr(error,'code','CONTEXT_UNVERIFIED'))
     except (Refused, OSError, ValueError, subprocess.TimeoutExpired) as error:
         check("sign-in context", False, str(error))
     try:
@@ -189,7 +257,7 @@ def inspect(root=HOME, *, offline=False, run=None):
         check(row["check"], row["ok"], row["detail"])
     contexts = [row for row in rows if row["check"] == "sign-in context"]
     return {"ok": all(row["ok"] for row in rows), "checks": rows,
-            "live_verified": not offline and bool(contexts) and all(row["ok"] for row in contexts)}
+            "live_verified": not offline and not metadata_only and bool(contexts) and all(row["ok"] for row in contexts)}
 
 
 if __name__ == "__main__":
