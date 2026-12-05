@@ -10,7 +10,7 @@ from pathlib import Path
 from runtime import CODE, WORKSPACE_CONFIG, assert_writable, harness_root, write_json, write_text
 
 
-def prepare(root, platform=sys.platform, *, service_home=None):
+def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
     root = Path(root).expanduser().resolve()
     assert_writable(root)
     if root == CODE or CODE in root.parents or root in CODE.parents:
@@ -21,17 +21,19 @@ def prepare(root, platform=sys.platform, *, service_home=None):
     for name in ("postings", "questions", "applications"):
         (root / "data" / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     (root / ".private").mkdir(exist_ok=True, mode=0o700)
+    write_json(root / ".private/layout.json", {"version": 1, "storage": "career", "code": "installed-plugin"})
     if not (root / "settings.json").exists():
         write_json(root / 'settings.json',json.loads((CODE / 'skills/jobs/examples/settings.json').read_text()))
     from models import roles
     from runtime import read_json
     current = read_json(root / 'settings.json',{})
-    if 'agent' in current:
+    if not preserve and 'agent' in current:
         write_json(root / 'settings.json',roles(current))
     if not (root / "companies.yml").exists():
         write_text(root / "companies.yml", "companies: []\ntitle_filter: {}\nlocation_filter: {}\n")
     from upgrade_companies import upgrade
-    upgrade(root / "companies.yml")
+    if not preserve:
+        upgrade(root / "companies.yml")
     if not (root / "data/pipeline.md").exists():
         write_text(root / "data/pipeline.md", "# Pipeline\n\n## Pending\n\n## Processed\n")
     if not (root / ".gitignore").exists():

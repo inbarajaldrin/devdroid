@@ -17,7 +17,7 @@ carry, service changes, shell installation, employer calls or final submissions.
 | `Career/base/cv/`, `_templates/` | `resume/legacy/`, `resume/templates/` |
 | `Career/harness/answers/`, screening rules, application answer index | `answers/` |
 | `Career/harness/WRITING.md`, `STATE.md` | `writing.md`, `rulings.md` |
-| `Career/harness/data/`, `Career/applications/` | `data/`, `data/applications/` |
+| `Career/harness/data/` (except competition projects), `Career/applications/` | `data/`, `data/applications/` |
 | Completed `harness/data/chat/thread.jsonl` messages | `data/chat.json`; raw bytes, including any torn tail, also backed up |
 | `Career/harness/.private/` | `.private/`; imported service templates retained in `.private/imported-services/` |
 | Personal `roles/`, `mods/` | User home `roles/`, `mods/` |
@@ -25,9 +25,14 @@ carry, service changes, shell installation, employer calls or final submissions.
 | Every original file, including unknown evidence and non-job projects | `.private/backups/<attempt>/source/` |
 
 Competitions, portfolio and LinkedIn profile projects remain in `~/Documents/Career`.
-After verified health, only the original `harness/` and `applications/` trees become
-read-only archives. Nothing is deleted. The original CV and other non-job directories
-retain their permissions. User overrides stay outside the installed plugin; updates
+After verified health, only mapped job data, the retired jobs code/clients, and
+`applications/` become read-only archives. Competition data inside the harness
+retains its original permissions. Nothing is deleted. The original CV and other non-job directories
+retain their permissions. Existing users whose default home contains copied
+`tools/`, `app/` or `web/` get the same transaction: their old home is retained at
+`~/.devdroid/career-migrations/<attempt>/original-home`, then the verified data-only
+home replaces it. A failed switch restores that original home while retaining any
+new data separately. User overrides stay outside the installed plugin; updates
 replace its neutral defaults, web base and phone shell.
 
 ## Preview and confirm once
@@ -118,19 +123,27 @@ service configuration, schedule, proxy and account ownership.
   retaining new submit, mail and notification evidence. Do not restart old writers
   until uncertain effects and post-switch data have been reconciled.
 
+The updater runs the read-only `migration.py ready --plan FILE` gate before
+plugin/runtime changes. The importer checks readiness again before quiescence,
+after copying, and after switching.
+
 The importer journals each effect before invoking it. It copies all evidence,
 verifies source and backup bytes and native material bytes, compares collection
 counts, invokes AST-only `site_adapter_import.convert` into private staging, checks
 its complete file/hash receipt, and gates readiness before carry and switch.
-Pending conversion items stop the switch. Existing OpenCLI files are backed up
+The preview includes conversion receipts and existing OpenCLI target hashes/modes;
+changed personal adapter files require a fresh preview. Pending conversion items
+stop the switch. Existing OpenCLI files are backed up
 before publication; failure retains the published versions and restores originals.
 
 ## Failure and recovery
 
 Receipts live in `~/.devdroid/career-migrations/<attempt>/receipt.json`; successful
-homes also retain the receipt under `.private/backups/<attempt>/`. A failure keeps
-the staged home or moves the published home to `<attempt>/retained-home`, restores
-the saved pointer and source permissions, and invokes rollback. A clean pre-switch
+homes also retain the receipt under `.private/backups/<attempt>/`. A failure invokes rollback, then keeps the staged home or moves the published
+home to `<attempt>/retained-home` and restores the saved pointer/source permissions.
+If external writer shutdown is unproven, the published home stays in place with
+`.private/migration-hold.json`; the old source is never swapped under a running
+writer. The updater leaves runtimes stopped and reports recovery. A clean pre-switch
 rollback permits a new attempt with a new directory. Failed rollback, a hard
 interruption, or changed post-switch bytes blocks new attempts for reconciliation.
 Do not erase that receipt or overwrite retained homes to bypass the hold.

@@ -131,6 +131,12 @@ def harness_root(path):
 
 
 def assert_writable(path):
+    standard = (Path.home() / '.devdroid/career').resolve()
+    if Path(path).expanduser().resolve().is_relative_to(standard) and (standard / '.private/migration-hold.json').exists():
+        raise Refused('MIGRATION_RECOVERY', 'Migration rollback is unproven; reconcile the private migration receipt before writing.')
+    if Path(path).expanduser().resolve().is_relative_to(standard) and any(
+            (standard / name).is_dir() for name in ('tools', 'scripts', 'app', 'web', 'prompts')):
+        raise Refused('MIGRATION_REQUIRED', 'Import the legacy default home before writing; plugin code belongs in its installation.')
     root = harness_root(path)
     if root and not Path(path).expanduser().resolve().is_relative_to(root):
         raise Refused('WORKSPACE_PATH', 'Workspace writes must not follow links outside the selected folder.')

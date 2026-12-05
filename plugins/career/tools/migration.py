@@ -15,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 
 import runtime
@@ -35,14 +36,18 @@ def checksum(path):
 
 
 def inventory(root):
-    """All bytes, including unknown evidence; never traverse a link or special file."""
+    """All bytes and opaque link targets; never traverse links or special files."""
     root = Path(root)
     rows = []
     for path in sorted(root.rglob('*')):
         info = path.lstat()
         row = {'path': path.relative_to(root).as_posix(), 'mode': stat.S_IMODE(info.st_mode)}
-        if stat.S_ISLNK(info.st_mode) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
-            raise Refused('MIGRATION_LINK', 'Resolve links and special files in the source before importing: ' + row['path'])
+        if stat.S_ISLNK(info.st_mode):
+            row.update(kind='symlink', target=os.readlink(path))
+            rows.append(row)
+            continue
+        if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+            raise Refused('MIGRATION_LINK', 'Resolve special files in the source before importing: ' + row['path'])
         row['kind'] = 'directory' if path.is_dir() else 'file'
         if row['kind'] == 'file':
             row.update(size=info.st_size, sha256=checksum(path))
@@ -61,15 +66,19 @@ def _roots(source, destination):
     source, destination = _safe_root(source), _safe_root(destination)
     if destination != standard_home():
         raise Refused('MIGRATION_HOME', 'Import into ~/.devdroid/career; custom homes are not a per-plugin setup choice.')
-    if (not source.is_dir() or source == destination or source.is_relative_to(destination)
-            or destination.is_relative_to(source) or source == CODE or source.is_relative_to(CODE)
+    same_home = source == destination and any((source / name).is_dir() for name in ('tools', 'scripts', 'app', 'web', 'prompts'))
+    if (not source.is_dir() or (source == destination and not same_home)
+            or (source != destination and (source.is_relative_to(destination) or destination.is_relative_to(source))) or source == CODE or source.is_relative_to(CODE)
             or CODE.is_relative_to(source)):
         raise Refused('MIGRATION_PATH', 'Choose a legacy data folder outside the plugin and standard home.')
     return source, destination
 
 
 def _mappings(source, harness):
-    pairs = [('harness/data', 'data'), ('applications', 'data/applications'),
+    pairs = [(p.relative_to(source).as_posix(), 'data/' + p.name)
+             for p in sorted((source / 'harness/data').glob('*'))
+             if not p.name.startswith('competition')]
+    pairs += [('applications', 'data/applications'),
              ('harness/profile.yml', 'profile.yml'), ('harness/settings.json', 'settings.json'),
              ('harness/companies.yml', 'companies.yml'), ('harness/WRITING.md', 'writing.md'),
              ('harness/STATE.md', 'rulings.md'), ('harness/resume', 'resume'),
@@ -85,8 +94,11 @@ def _mappings(source, harness):
         pairs += [(p.name, 'resume/' + p.name) for p in source.glob('resume.*') if p.is_file()]
     selected = []
     for old, new in pairs:
-        if (source / old).exists():
-            if any(item['target'] == new for item in selected):
+        if (source / old).exists() or (source / old).is_symlink():
+            previous = next((item for item in selected if item['target'] == new), None)
+            if previous:
+                if (source / old).samefile(source / previous['source']):
+                    continue  # Case-insensitive volumes expose WRITING.md through both spellings.
                 raise Refused('MIGRATION_COLLISION', 'Two source paths map to ' + new)
             selected.append({'source': old, 'target': new})
     return selected
@@ -98,20 +110,43 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
     from workspace import Workspace
     counts = Workspace(source).inspect()['counts']
     files = inventory(source)
+    mappings = _mappings(source, harness)
+    for row in files:
+        if row['kind'] == 'symlink' and any(row['path'] == m['source'] or row['path'].startswith(m['source'] + '/') for m in mappings):
+            raise Refused('MIGRATION_LINK', 'Active job data must not follow links; retain and resolve: ' + row['path'])
     plan = {'version': 1, 'source': str(source), 'destination': str(destination),
             'layout': 'harness' if harness else 'career', 'files': files,
-            'counts': counts, 'mappings': _mappings(source, harness),
+            'same_home': source == destination, 'root_mode': stat.S_IMODE(source.stat().st_mode),
+            'counts': counts, 'mappings': mappings,
             'require_phone': require_phone, 'operations': operations,
             'mail_account': mail_account, 'mail_query': mail_query,
-            'archive_paths': ['harness', 'applications'] if harness else [m['source'] for m in _mappings(source, False)],
+            'archive_paths': ([m['source'] for m in _mappings(source, True)] +
+                              ['harness/tools', 'harness/app', 'harness/web']) if harness
+                             else [m['source'] for m in _mappings(source, False)],
             'preservation': 'All source bytes backed up; non-job projects stay in the original folder.'}
     if type(require_phone) is not bool:
         raise Refused('MIGRATION_CHOICE', 'Confirm whether the existing paired phone must switch with the web app.')
     if harness and (source / 'harness/tools').is_dir():
-        from site_adapter_import import plan_import
-        plan['adapters'] = plan_import(source / 'harness/tools')
+        plan['adapters'] = _adapter_preview(source / 'harness/tools')
     plan['digest'] = digest(plan)
     return plan
+
+
+def _adapter_preview(source_tools):
+    from site_adapter_import import plan_import, convert
+    root = _safe_root(Path.home() / '.opencli/clis')
+    with tempfile.TemporaryDirectory(prefix='career-import-preview-') as scratch:
+        receipt = convert(source_tools, Path(scratch))
+        files = {row['path']: row['sha256'] for row in inventory(scratch) if row['kind'] == 'file'}
+        if not isinstance(receipt, dict) or receipt.get('files') != files:
+            raise Refused('MIGRATION_ADAPTERS', 'Converter files differ from its preview receipt.')
+    targets = {}
+    for relative in files:
+        path = _safe_root(root / relative)
+        if not path.is_relative_to(root) or (path.exists() and not path.is_file()):
+            raise Refused('MIGRATION_ADAPTERS', 'Invalid adapter publication path.')
+        targets[relative] = {'sha256': checksum(path), 'mode': stat.S_IMODE(path.stat().st_mode)} if path.exists() else None
+    return {'source': plan_import(source_tools), 'conversion': receipt, 'targets': targets}
 
 
 @dataclass
@@ -131,8 +166,10 @@ class MigrationOperations:
 
 def _copy(source, target):
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if source.is_dir():
-        shutil.copytree(source, target, dirs_exist_ok=True)
+    if source.is_symlink():
+        target.symlink_to(os.readlink(source))
+    elif source.is_dir():
+        shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
     else:
         shutil.copy2(source, target)
 
@@ -155,7 +192,7 @@ def _native(stage, plan, raw):
     services = stage / '.private/services'
     if services.exists():
         services.rename(stage / '.private/imported-services')
-    prepare(stage, service_home=plan['destination'])
+    prepare(stage, service_home=plan['destination'], preserve=True)
     _resume_paths(stage, plan)
     if plan['layout'] != 'harness':
         return
@@ -224,12 +261,21 @@ def _watcher(stage, plan):
     if not account:
         raise Refused('MIGRATION_MAIL_ACCOUNT', 'Confirm the sign-in mail account before importing the existing watcher.')
     from mail import import_watcher
-    import_watcher(stage, watcher, account=account, query=plan.get('mail_query') or settings.get('mail', {}).get('query'))
+    state = import_watcher(stage, watcher, account=account, query=plan.get('mail_query') or settings.get('mail', {}).get('query'))
+    if plan.get('mail_account') or plan.get('mail_query'):
+        chosen = dict(settings.get('mail', {}), account=account)
+        query = (state or {}).get('config', {}).get('query') or plan.get('mail_query') or chosen.get('query')
+        if query is not None:
+            chosen['query'] = query
+        settings['mail'] = chosen
+        write_json(stage / 'settings.json', settings)
 
 
 def _archive(context, modes, *, restore=False):
     source = Path(context['source'])
     for entry in sorted(modes, key=lambda row: len(Path(row['path']).parts), reverse=not restore):
+        if entry.get('kind') == 'symlink':
+            continue
         path = source / entry['path']
         mode = entry['mode'] if restore else entry['mode'] & ~0o222
         path.chmod(mode)
@@ -259,10 +305,35 @@ def _readiness(operations, context, require_phone):
     return result
 
 
+def _validate_plan(plan):
+    if not isinstance(plan, dict):
+        raise Refused('MIGRATION_PLAN', 'Use a complete importer preview.')
+    unsigned = {k: v for k, v in plan.items() if k != 'digest'}
+    if plan.get('version') != 1 or plan.get('digest') != digest(unsigned):
+        raise Refused('MIGRATION_CONFIRM', 'Confirm the exact migration preview digest.')
+
+
+def _validate_operations(operations):
+    if not isinstance(operations, MigrationOperations) or any(not callable(getattr(operations, name))
+            for name in ('quiesce', 'carry', 'switch', 'health', 'rollback')):
+        raise Refused('MIGRATION_OPERATIONS', 'Supply verified operations and their rollback entrance.')
+
+
+def check_readiness(plan, *, operations):
+    _validate_plan(plan)
+    _validate_operations(operations)
+    source, destination = _roots(plan['source'], plan['destination'])
+    context = {'source': str(source), 'destination': str(destination),
+               'home': str(source / 'harness' if plan['layout'] == 'harness' else source),
+               'require_phone': plan['require_phone']}
+    return {'ok': True, **_readiness(operations, context, plan['require_phone'])}
+
+
 def migrate(plan, *, confirmation, operations):
     """A confirmed, exclusive transaction. Failure retains data and a rollback journal."""
-    unsigned = {k: v for k, v in plan.items() if k != 'digest'}
-    if plan.get('version') != 1 or plan.get('digest') != digest(unsigned) or confirmation != plan['digest']:
+    _validate_plan(plan)
+    _validate_operations(operations)
+    if confirmation != plan['digest']:
         raise Refused('MIGRATION_CONFIRM', 'Confirm the exact migration preview digest.')
     source, destination = _roots(plan['source'], plan['destination'])
     if preview(source, destination=destination, require_phone=plan['require_phone'],
@@ -279,7 +350,7 @@ def migrate(plan, *, confirmation, operations):
 
 
 def _migrate(plan, source, destination, operations):
-    if destination.exists():
+    if destination.exists() and not plan['same_home']:
         raise Refused('MIGRATION_EXISTS', 'The standard home already exists; retain and reconcile it before importing.')
     attempts = destination.parent / 'career-migrations'
     _safe_root(attempts)
@@ -304,10 +375,13 @@ def _migrate(plan, source, destination, operations):
     journal['previous_pointer'] = previous_pointer
     modes = [row for row in plan['files'] if any(
         row['path'] == prefix or row['path'].startswith(prefix + '/') for prefix in plan['archive_paths'])]
+    if plan['same_home']:
+        modes = [{'path': '.', 'mode': plan['root_mode']}, *plan['files']]
     journal['archive_modes'] = modes
     save = lambda: write_json(attempt / 'receipt.json', journal)
     save()
     promoted = False
+    original_moved = False
     archived = False
     verified_home = None
     adapter_changes = []
@@ -328,7 +402,8 @@ def _migrate(plan, source, destination, operations):
             staged = {row['path']: row['sha256'] for row in inventory(adapter_stage) if row['kind'] == 'file'}
             journal['adapters'] = receipt
             save()
-            if not isinstance(receipt, dict) or receipt.get('files') != staged or receipt.get('complete') is not True:
+            if (not isinstance(receipt, dict) or receipt.get('files') != staged or receipt.get('complete') is not True
+                    or receipt != plan['adapters']['conversion']):
                 raise Refused('MIGRATION_ADAPTERS', 'Adapter conversion has pending evidence; retain and resolve every item before switching.')
             journal['adapters'] = receipt
             save()
@@ -341,9 +416,19 @@ def _migrate(plan, source, destination, operations):
         _effect(operations, 'carry', context, journal, save)
         # Copy verification precedes any publication, browser handover or service switch.
         if 'adapters' in plan:
-            adapter_changes = _publish_adapters(adapter_stage, attempt, journal, save)
+            adapter_changes = _publish_adapters(adapter_stage, attempt, journal, save, plan['adapters']['targets'])
         journal['promotion_started'] = True
         save()
+        if plan['same_home']:
+            original = attempt / 'original-home'
+            journal['original_home'] = str(original)
+            save()
+            source.rename(original)
+            original_moved = True
+            source = original
+            context['source'] = str(original)
+            journal['source'] = str(original)
+            save()
         stage.rename(destination)
         promoted = True
         context['home'] = str(destination)
@@ -362,7 +447,8 @@ def _migrate(plan, source, destination, operations):
         save()
         write_json(destination / '.private/backups' / attempt.name / 'receipt.json', journal)
         return {'ok': True, 'workspace': str(destination), 'attempt': str(attempt),
-                'receipt': str(attempt / 'receipt.json'), 'counts': plan['counts'], 'source_retained': True}
+                'receipt': str(attempt / 'receipt.json'), 'counts': plan['counts'],
+                'source_retained': True, 'source_archive': str(source)}
     except BaseException as error:
         journal['failure'] = {'type': type(error).__name__, 'code': getattr(error, 'code', 'MIGRATION_FAILED')}
         journal['status'] = 'rolling_back'
@@ -372,30 +458,43 @@ def _migrate(plan, source, destination, operations):
             _effect(operations, 'rollback', context, journal, save)
         except BaseException:
             rollback_errors.append('external operations; inspect journal before restarting writers')
-        try:
-            _restore_adapters(adapter_changes or journal.get('adapter_changes', []), attempt)
-            if archived:
-                _archive(context, modes, restore=True)
-            if promoted:
-                journal['reconciliation_required'] = inventory(destination) != verified_home
-                # Retain every new submit/mail/browser attempt; never overwrite with a snapshot.
-                destination.rename(attempt / 'retained-home')
-                journal['home'] = str(attempt / 'retained-home')
-            if previous_pointer is not None:
-                write_text(pointer, previous_pointer)
-            elif pointer.exists() and promoted:
-                pointer.rename(attempt / 'rolled-back-pointer.json')
-        except BaseException:
-            rollback_errors.append('storage restoration; inspect retained home and source modes')
+        if not rollback_errors:
+            try:
+                _restore_adapters(adapter_changes or journal.get('adapter_changes', []), attempt)
+                if archived:
+                    _archive(context, modes, restore=True)
+                current = destination if promoted else stage
+                if verified_home is not None:
+                    journal['reconciliation_required'] = inventory(current) != verified_home
+                if promoted:
+                    # Retain every new submit/mail/browser attempt; never overwrite with a snapshot.
+                    destination.rename(attempt / 'retained-home')
+                    journal['home'] = str(attempt / 'retained-home')
+                if original_moved:
+                    source.rename(destination)
+                if previous_pointer is not None:
+                    write_text(pointer, previous_pointer)
+                elif pointer.exists() and promoted:
+                    pointer.rename(attempt / 'rolled-back-pointer.json')
+            except BaseException:
+                rollback_errors.append('storage restoration; inspect retained home and source modes')
+        if rollback_errors and promoted and destination.exists():
+            # An unproven running writer must never be redirected onto the old source.
+            write_json(destination / '.private/migration-hold.json', {'receipt': str(attempt / 'receipt.json')})
         journal['rollback_errors'] = rollback_errors
         journal['status'] = ('rollback_failed' if rollback_errors else
                              'reconciliation_required' if journal.get('reconciliation_required') else 'rolled_back')
         save()
-        raise Refused('MIGRATION_FAILED', 'Migration stopped; evidence retained at ' + str(attempt)
-                      + ('; rollback needs recovery.' if rollback_errors else '; rollback completed.')) from error
+        failure = Refused('MIGRATION_FAILED', 'Migration stopped; evidence retained at ' + str(attempt)
+                          + ('; rollback needs recovery.' if rollback_errors else '; rollback completed.')
+                          + (' Reconcile new evidence before retrying.' if journal.get('reconciliation_required') else ''))
+        failure.rollback_complete = not rollback_errors
+        failure.receipt = str(attempt / 'receipt.json')
+        raise failure from error
 
 
-def _publish_adapters(staged, attempt, journal, save):
+
+def _publish_adapters(staged, attempt, journal, save, expected):
     root = _safe_root(Path.home() / '.opencli/clis')
     changes = journal['adapter_changes'] = []
     for row in inventory(staged):
@@ -406,6 +505,9 @@ def _publish_adapters(staged, attempt, journal, save):
             raise Refused('MIGRATION_ADAPTERS', 'Adapter path escapes the OpenCLI root.')
         backup = attempt / 'adapters-before' / row['path']
         existed = target.exists()
+        current = {'sha256': checksum(target), 'mode': stat.S_IMODE(target.stat().st_mode)} if existed else None
+        if current != expected[row['path']]:
+            raise Refused('MIGRATION_STALE', 'An OpenCLI adapter changed since preview; retain this attempt and preview again.')
         if existed:
             if not target.is_file():
                 raise Refused('MIGRATION_ADAPTERS', 'Adapter destination is not a file.')
@@ -414,9 +516,17 @@ def _publish_adapters(staged, attempt, journal, save):
                 raise Refused('MIGRATION_BYTES', 'Existing adapter backup differs.')
         changes.append({'path': str(target), 'relative': row['path'], 'existed': existed})
         save()  # An interruption before publication is recoverable too.
-        _copy(staged / row['path'], target)
-        if checksum(target) != row['sha256']:
-            raise Refused('MIGRATION_BYTES', 'Published adapter differs from verified staging.')
+        temporary = target.with_name('.career-' + uuid.uuid4().hex)
+        try:
+            _copy(staged / row['path'], temporary)
+            if checksum(temporary) != row['sha256']:
+                raise Refused('MIGRATION_BYTES', 'Adapter publication differs from verified staging.')
+            os.replace(temporary, target)
+        finally:
+            if temporary.exists():
+                retained = attempt / 'adapter-interrupted' / row['path']
+                retained.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                temporary.rename(retained)
     return changes
 
 
@@ -457,7 +567,7 @@ def command_operations(commands):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('preview', 'apply'))
+    parser.add_argument('action', choices=('preview', 'ready', 'apply'))
     parser.add_argument('--source', type=Path)
     parser.add_argument('--plan', type=Path)
     parser.add_argument('--confirm')
@@ -472,6 +582,11 @@ def main(argv=None):
         result = preview(args.source, require_phone=not args.web_only,
                          operations=read_json(args.operations) if args.operations else None,
                          mail_account=args.mail_account, mail_query=args.mail_query)
+    elif args.action == 'ready':
+        if not args.plan:
+            parser.error('ready requires --plan')
+        plan = read_json(args.plan)
+        result = check_readiness(plan, operations=command_operations(plan.get('operations') or {}))
     else:
         if not args.plan or not args.confirm:
             parser.error('apply requires --plan and --confirm DIGEST')
@@ -484,7 +599,8 @@ def main(argv=None):
 if __name__ == '__main__':
     try:
         sys.exit(main())
-    except (Refused, OSError, ValueError) as error:
+    except (Refused, OSError, ValueError, ImportError) as error:
         print(json.dumps({'ok': False, 'code': getattr(error, 'code', 'MIGRATION_INPUT'),
-                          'error': str(error)}), file=sys.stderr)
+                          'error': str(error), 'rollback_complete': getattr(error, 'rollback_complete', None),
+                          'receipt': getattr(error, 'receipt', None)}), file=sys.stderr)
         sys.exit(1)
