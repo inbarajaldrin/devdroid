@@ -35,6 +35,10 @@ def test_renderer_publishes_executable_browser_commands_and_keeps_whole_effects_
     before = {p.name: p.read_bytes() for p in source.root.iterdir()}
     rendered = render_stored_files(source, 'linkedin')
     assert set(rendered['commands']) == {'form', 'formfill'}
+    assert rendered['stored_file_binding'] == dict(version=1, enabled=True, material_role='resume',
+        name='Resume', observer_sha256=rendered['observer_descriptor']['observer']['sha256'])
+    policy_proof = next(row for row in rendered['proof'] if row['symbol'] == 'choose_resume')
+    assert 'no whole choose_resume replacement' in policy_proof['subset']
     for key, command in rendered['commands'].items():
         assert command['browser'] and command['transport'] == 'sign-in'
         assert command['name'] == 'stored-file-' + ('state' if key == 'form' else 'action')
@@ -70,6 +74,7 @@ def test_changed_source_is_not_certified_or_executed(source, name):
     path.write_text(ast.unparse(ast.fix_missing_locations(tree)))
     result = render_stored_files(Source(source.root), 'linkedin')
     assert result['pending'] and result['files'] == {} and result['replacements'] == {} and result['proof'] == []
+    assert 'stored_file_binding' not in result
 
 
 def test_missing_and_duplicate_source_definitions_stay_pending(source):

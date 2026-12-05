@@ -79,6 +79,8 @@ def render_stored_files(source, site):
                       config=config, observer=dict(source=_OBSERVER, sha256=hashlib.sha256(_OBSERVER.encode()).hexdigest()))
     descriptor['sha256'] = hashlib.sha256(json.dumps(descriptor, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     result['observer_descriptor'] = descriptor
+    result['stored_file_binding'] = dict(version=1, enabled=True, material_role='resume', name='Resume',
+                                         observer_sha256=descriptor['observer']['sha256'])
     result['files']['stored-file-observer.json'] = json.dumps(descriptor, sort_keys=True, separators=(',', ':')) + '\n'
     result['files']['stored-file-runtime.mjs'] = ('const CONFIG = ' + json.dumps(config) + ';\nconst readCards = ' +
         _OBSERVER + ';\nconst DOM_ROOTS = ' + root_source() + ';\n' + _RUNTIME)
@@ -109,6 +111,10 @@ def render_stored_files(source, site):
         result['proof'].append(dict(source='linkedin_page.py', symbol=name, status='verified',
             source_sha256=hashlib.sha256(ast.unparse(definitions[name]).encode()).hexdigest(), proof=proof,
             target=('stored_files.' + name if name != 'select_card' else 'stored-file-action select')))
+    result['proof'].append(dict(source='linkedin_page.py', symbol='choose_resume', status='verified',
+        source_sha256=hashlib.sha256(ast.unparse(definitions['choose_resume']).encode()).hexdigest(),
+        subset='Mutable resume material-role data only; no whole choose_resume replacement.',
+        proof=['test_site_stored_files.py::test_renderer_publishes_executable_browser_commands_and_keeps_whole_effects_pending']))
     result['replacements'] = {'linkedin_page.py': list(proofs)}
     result['pending'] = [dict(source='linkedin_page.py', definitions=['ensure_account_resume', 'choose_resume'],
         reason='Whole source effects are not retired: engine integration, current exact-file guard, live stable server asset identity, hidden-list expansion, preview and dialog-only upload branches need explicit proof. Filename/date/DOM id never verify saved bytes.')]
@@ -139,6 +145,13 @@ an unclear result refuses without retry. A missing asset identity, removed file
 input, more than one new card or truncated list requires a typed hold/manual
 inspection. No card is deleted. Dialog uploads are unsupported for LinkedIn,
 because discarding a dialog can discard that uploaded asset.
+
+The manifest's stored_file_binding is editable user knowledge: its initial
+Resume label and resume material role preserve the recognized choose_resume
+intent. The observer_sha256 binds the observation source only; the engine
+independently validates the complete observer descriptor and owns byte receipts.
+The binding grants no upload, browser or submission authority. Disable it or
+choose another explicit material role/label through the adapter manifest.
 
 Whole ensure_account_resume and choose_resume effects remain pending. Indeed
 preview hashes, employer-question attachments, dynamic chooser interception,
