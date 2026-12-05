@@ -24,11 +24,14 @@ def main(argv=None):
         batch.add_argument("--note")
     batches.add_parser("show")
     batches.add_parser("clear")
-    for action in ("fill", "apply-edits", "approve-submit", "submit", "confirm", "release", "gate", "review", "preview"):
+    for action in ("fill", "park", "resume-approved", "apply-edits", "approve-submit", "submit", "confirm", "release", "gate", "review", "preview"):
         command = commands.add_parser(action)
         command.add_argument("id")
         if action == "approve-submit":
             command.add_argument("--digest", dest="fill_digest", required=True)
+        if action == 'resume-approved':
+            command.add_argument('--fill-digest', required=True)
+            command.add_argument('--review-digest', required=True)
     command = commands.add_parser("daily", help="Preview or personally approve an exact bounded daily list")
     daily = command.add_subparsers(dest="operation", required=True)
     daily.add_parser("preview").add_argument("ids", nargs="*")

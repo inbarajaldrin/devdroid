@@ -100,6 +100,23 @@ Use `career.py pick ID approved`, `fill ID`, `apply-edits ID`, `approve-submit I
 
 The local HTTP API and clients share this workflow. `GET /postings`, `/questions`, `/answers`, `/notifications`, `/settings`, `/models`, `/batch` and `/stamp` expose workspace state. Posting actions use `POST /postings/ID/ACTION`. Questions and chat save events before delivery; `questions.py pending --all` lists unread events. Your API token stays in `.private/` and is never included in public links.
 
+`career.py park ID` closes an owned, fully filled, read-back and agent-reviewed
+form while keeping its ready status and the exact saved fill/review bytes. It
+requires no submission approval or intent, and clears ownership only after the
+browser confirms closing. Incomplete forms and approved or attempted
+applications cannot be parked. This lets preparation continue on another form
+before the person reviews their daily list.
+
+`career.py resume-approved ID --fill-digest FILL --review-digest REVIEW` reopens a
+personally approved context only while both saved digests, approval, materials,
+identity and all gates still match. Blank fields may receive their previously
+reviewed values through the normal writer/read-back path. Changed nonempty
+values, field definitions, agreements or controls require another review.
+Unchanged restoration preserves the original fill/review and approval bytes; a
+concurrent review or personal decision is never replaced with an older snapshot.
+This command neither approves nor submits, and never resumes an attempted or
+uncertain submission.
+
 After a scan, run `tools/posting_guard.py records --write` on new records. Your agent writes `summary_ai` and sourced `company_info` from guarded text, then curates the ordered Today batch with `career.py batch`. Selection is not approval. `index.py` queries known records; `urgency.py` updates urgency from your settings. Keep deployment configuration, signing identity and paired device in the workspace, and activate only the services you request.
 
 ## Saved page recipes

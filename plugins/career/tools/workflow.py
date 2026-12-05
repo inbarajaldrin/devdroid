@@ -297,14 +297,14 @@ class Workflow:
                 self.deliver_chat(message)
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
-        application_action = action in ("fill", "apply-edits", "submit", "confirm", "release", "recipe")
+        application_action = action in ("fill", "park", "resume-approved", "apply-edits", "submit", "confirm", "release", "recipe")
         lock_root = self.root / ".application" if application_action else self.root
         with locked(lock_root, blocking=False):
             self.settings = read_json(self.root / "settings.json", {})
             if action == "tracker":
                 self.tracker()
                 return {"ok": True}
-            handlers = {"pick": self.pick, "fill": self.start, "box": self.box,
+            handlers = {"pick": self.pick, "fill": self.start, "park": self.park, "resume-approved": self.resume_approved, "box": self.box,
                         "apply-edits": self.apply_edits, "approve-submit": self.approve,
                         "submit": self.submit, "confirm": self.confirm, "release": self.release,
                         "recipe": self.recipe, "resolve-uncertain": self.resolve_uncertain}
@@ -606,8 +606,37 @@ class Workflow:
         if not any((q.get('applies_to') or {}).get('job_site') and q.get('posting_id')==rec['id'] and q.get('status')=='open' for q in questions.list_q(paths)):
             questions.add(paths, topic='application', title='Choose this company login', question='Name the verified login you use for this company in companies.yml.', context=rec.get('url',''), posting_id=rec['id'], applies_to={'posting_id':rec['id'],'job_site':True})
 
-    def start(self, rec):
+    def park(self, rec):
+        """Close an owned, complete unapproved form while retaining its review."""
+        pid = rec['id']
+        fill, review = self.fill(pid), self.review(pid)
+        if (rec.get('submission') or {}).get('attempted_at'):
+            raise Refused('ALREADY_ATTEMPTED', 'Keep the attempted application in its existing context.')
+        if any(key in (rec.get('ruling') or {}) for key in ('submit_digest', 'submit_approved_at', 'submit_approved_by')):
+            raise Refused('APPROVAL_ACTIVE', 'An approved application must retain its active context until submission.')
+        if (rec.get('status') != 'ready' or not fill or fill.get('complete') is not True or
+                not fill.get('rows') or any(row.get('missing') or not row.get('verified') for row in fill['rows']) or
+                not review.get('agent_reviewed_at') or review.get('fill_digest') != digest(fill) or
+                any(box.get('needs_apply') for box in review.get('boxes', []))):
+            raise Refused('PARK_INCOMPLETE', 'Finish fill, read-back and reviewer coverage before parking this form.')
+        self.active(pid)
+        state = read_json(self.root / 'data/active.json', {})
+        self.browser.close()  # A refused/uncertain close retains ownership.
+        with locked(self.root):
+            if read_json(self.root / 'data/active.json', {}) != state:
+                raise Refused('FORM_BUSY', 'The active context changed while closing; its ownership was retained.')
+            write_json(self.root / 'data/active.json', {})
+        return rec
+
+    def resume_approved(self, rec, fill_digest, review_digest):
+        """Reattach an exact personal decision, never create or broaden approval."""
+        if not fill_digest or not review_digest:
+            raise Refused('STALE_APPROVAL', 'Supply the exact approved fill and review digests.')
+        return self.start(rec, approved=(fill_digest, review_digest))
+
+    def start(self, rec, approved=None):
         pid = rec["id"]
+        self.approved_resume = None
         if self.settings.get("application_assistance") != "Enabled":
             raise Refused("SETUP_CHOICE_REQUIRED", "Choose application assistance in the setup Questions first.")
         if self.duplicate_application(rec):
@@ -619,6 +648,19 @@ class Workflow:
         active = read_json(self.root / "data/active.json", {})
         if active.get("posting_id") and active["posting_id"] != pid:
             raise Refused("FORM_BUSY", "Finish or release the active application first.")
+        if approved is not None:
+            fill, review, ruling = self.fill(pid), self.review(pid), rec.get('ruling', {})
+            if (not isinstance(approved, (tuple, list)) or len(approved) != 2 or not fill or
+                    tuple(approved) != (digest(fill), digest(review)) or
+                    ruling.get('submit_digest') != approved[0] or not ruling.get('submit_approved_at') or
+                    ruling.get('submit_approved_by') not in PERSON_BY):
+                raise Refused('STALE_APPROVAL', 'The saved fill, review or personal approval changed; review it again.')
+            if fill.get('url') != ((rec.get('posting') or {}).get('apply_url') or rec.get('url')):
+                raise Refused('IDENTITY_OR_PAGE', 'The selected application URL changed; review it again.')
+            missing = self.gate(pid)
+            if missing:
+                raise Refused('GATE', '; '.join(missing))
+            self.approved_resume = (*approved, copy.deepcopy(ruling))
         material = self.material(rec)
         url = (rec.get("posting") or {}).get("apply_url") or rec.get("url")
         company_url(url)
@@ -626,7 +668,7 @@ class Workflow:
         if self.settings.get("resume_mode") not in ("one resume", "tailored per application"):
             raise Refused("SETUP_CHOICE_REQUIRED", "Choose one resume or tailored per application in Questions.")
         proof_site = self.proof_site(rec)
-        if proof_site:
+        if proof_site and approved is None:
             rec['login'] = rec['site'] = proof_site
             self.save(rec)
         if not isinstance(account, str) or not account.strip() or not rec.get("site") or not proof_site:
@@ -638,7 +680,7 @@ class Workflow:
         handle = active.get("handle") or "career-" + pid
         write_json(self.root / "data/active.json", {"posting_id": pid, "url": url, "account": account,
                                                      "site": rec["site"], "proof_site":proof_site, "handle": handle})
-        self.restoring = False
+        self.restoring = approved is not None
         if active.get("handle"):
             try:
                 self.browser.bind(handle)
@@ -663,7 +705,10 @@ class Workflow:
         known = [url] + [step["url"] for step in journal.get("steps", [])]
         if not self.posting_destination(url, page.get("url", "")):
             raise Refused("WRONG_APPLICATION", "The saved tab left the application and its observed steps.")
-        return self._journey(rec, page, url, account, input_digest)
+        result = self._journey(rec, page, url, account, input_digest)
+        if approved is not None and (digest(self.fill(pid)), digest(self.review(pid))) != tuple(approved):
+            raise Refused('FORM_CHANGED', 'The restored application differs from the approved preview; review it again.')
+        return result
 
     def _fill_page(self, rec, page, url, prefix):
         pid = rec["id"]
@@ -898,6 +943,9 @@ class Workflow:
         old_ruling = copy.deepcopy(rec.get("ruling", {}))
         old_country = (old_fill or {}).get("country")
         old_review = self.review(pid)
+        expected = getattr(self, 'approved_resume', None)
+        if expected and ((digest(old_fill), digest(old_review)) != expected[:2] or old_ruling != expected[2]):
+            raise Refused('STALE_APPROVAL', 'The approved decision changed while reopening its form.')
         old_boxes = {box["name"]:box for box in old_review["boxes"]}
         journal_path = self.adir(pid) / "steps.json"
         if hasattr(self.browser, "first"):
@@ -920,6 +968,28 @@ class Workflow:
             if descriptor["id"] in {step["id"] for step in steps}:
                 raise Refused("STEP_CONTRACT", "A step repeated without a stable forward transition.")
             prefix = descriptor["label"] if page.get("step") and (page.get("next_control") or page.get("previous_control") or steps) else None
+            if expected:
+                saved = next((step for step in old_fill.get('steps', []) if step['id'] == descriptor['id']), None)
+                observed = self.page(page, page['url'], prefix=prefix, allow_empty=True)
+                matches = bool(saved and saved['url'] == page['url'] and saved.get('prefix') == prefix and
+                               set(observed) == {row['name'] for row in saved['rows']} and
+                               all(page.get(key, '' if key == 'submission_terms' else None) ==
+                                   saved.get(key, '' if key == 'submission_terms' else None)
+                                   for key in ('next_control', 'submit_control', 'submission_terms')))
+                if matches:
+                    for row in saved['rows']:
+                        field = observed[row['name']]
+                        value = row.get('upload_name', row['value']) if upload_field(row) else row['value']
+                        if (self.definition(field) != self.definition(row) or
+                                field.get('value') and not compare_value(field['value'], value, row.get('compare')) or
+                                upload_field(row) and field.get('value') and field.get('sha256') != row.get('upload_sha256')):
+                            matches = False
+                            break
+                if not matches:
+                    current = self.record(pid)
+                    self.invalidate(current)
+                    self.save(current)
+                    raise Refused('FORM_CHANGED', 'A restored step, field, value or agreement changed; review it before filling again.')
             page_rows, after = self._fill_page(rec, page, page["url"], prefix)
             rows.extend(page_rows)
             if len({row["name"] for row in rows}) != len(rows):
@@ -928,7 +998,7 @@ class Workflow:
                      "next_control":after.get("next_control"), "submit_control":after.get("submit_control"), "submission_terms":after.get("submission_terms", "")}
             try:
                 shot = self.browser.snapshot()
-                name = 'filled-'+hashlib.sha256(descriptor['id'].encode()).hexdigest()[:12]+'.png'
+                name = ('resumed-filled-' if expected else 'filled-')+hashlib.sha256(descriptor['id'].encode()).hexdigest()[:12]+'.png'
                 (self.adir(pid) / name).write_bytes(shot)
                 entry['screenshot'] = {'file':self.artifact(pid, name), 'caption':entry.get('heading') or 'Filled form'}
             except (Refused,OSError) as error:
@@ -1050,12 +1120,20 @@ class Workflow:
                 boxes.append(dict(old, removed=True, needs_apply=False, requires_person=not acknowledged,
                     state="approved" if acknowledged else "pending", approved_by=old.get("approved_by") if acknowledged else None,
                     flags=[{"severity":"warn","source":"workflow","text":"The form removed this box. Acknowledge this change before submission."}]))
-        if getattr(self, "restoring", False) and old_fill and old_ruling.get("submit_digest") == digest(old_fill) and self.approval_content(fill) == self.approval_content(old_fill):
-            write_json(self.adir(pid) / "form_fill.json", old_fill)
-            write_json(self.adir(pid) / "review.json", old_review)
-            rec = self.record(pid)
-            rec["ruling"] = old_ruling
-            self.save(rec)
+        same = bool(old_fill and self.approval_content(fill) == self.approval_content(old_fill))
+        if same:
+            keys = ('label', 'section', 'context', 'resume', 'subject', 'human_completed', 'missing', 'verified')
+            same = all({key: row.get(key) for key in keys} == {key: old.get(key) for key in keys}
+                       for row, old in zip(fill['rows'], old_fill['rows']))
+        if (getattr(self, "restoring", False) and same and old_ruling.get('submit_approved_by') in PERSON_BY and
+                old_ruling.get("submit_digest") == digest(old_fill)):
+            with locked(self.root):
+                current = self.record(pid)
+                if ((digest(self.fill(pid)), digest(self.review(pid))) != (digest(old_fill), digest(old_review)) or
+                        current.get('ruling') != old_ruling or self.gate(pid)):
+                    raise Refused('STALE_APPROVAL', 'The saved review, material or personal decision changed during restoration.')
+            # The original bytes and decision remain in place; restoration never
+            # writes an earlier snapshot over a concurrent personal edit.
             if complete:self.close_help_questions(rec)
             return old_review
         if self.fill(pid):
