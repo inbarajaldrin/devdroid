@@ -103,6 +103,22 @@ Use the installed `career.py --help` for the active application and daily reques
 
 An enabled source policy may dismiss a proven non-final banner during a requested fill. `career.py dismiss POSTING` lists its current observed actions; `--action-id ID` performs that exact source-selected action. Authenticated `POST /postings/POSTING/dismiss` uses the same entrance with `{}` to list or `{"action_id":"ID"}` to act. Reads never click. The workflow records intent before the one native click and reconciles a pending outcome by observation only. Unproven controls, credentials and unrelated blocking dialogs remain holds. Cookie choices live in the user's adapter policy; this DOM action does not handle browser JavaScript dialogs or authorize submission.
 
+`career.py prepare-materials POSTING [--roles resume portfolio cover_letter]`
+prepares saved application file choices without opening a form or creating an
+approval. The authenticated `POST /postings/POSTING/prepare-materials` entrance
+accepts the optional `roles` list and uses those same saved choices. A canonical
+as-is CV can use its selected PDF without additional configuration. Other
+strategies and changed instructions need matching preparation evidence or an
+explicitly configured drafter and pinned renderer; an old PDF is not a fallback.
+Cover-letter or portfolio-only preparation need not prepare a CV.
+
+Inspect the returned `state` and `holds`. Ready receipts preserve immutable file
+paths, byte hashes and policy evidence per posting; generation provenance stays
+available for document review. Preparation never approves document content or
+submission. Existing submit approvals and attempted applications must not be
+changed through this action. These files still require the ordinary form fill,
+readback, displayed preview and exact current submission request.
+
 ## Native form evidence
 
 An adapter reader returns the same named-field structure on fill, read-back and guarded submit. Each field has a unique `name`, `selector`, `type`, `required`, `value`, `options`, `context`, `write` and `compare`. Disambiguate repeated labels. Unreadable controls remain visible as holds rather than guessed answers. `handled_selectors: [{selector, field}]` associates a custom reader's coverage with each otherwise unreadable native control.

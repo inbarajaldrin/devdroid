@@ -877,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(error))
         if len(parts) == 3 and parts[0] == "questions" and parts[2] in ("answer", "dismiss"):
             return self._question_post(parts[1], parts[2])
-        if len(parts) != 3 or parts[0] != "postings" or parts[2] not in ("ruling", "approve-submit", "resolve-uncertain", "confirm", "propose", "dismiss"):
+        if len(parts) != 3 or parts[0] != "postings" or parts[2] not in ("ruling", "approve-submit", "resolve-uncertain", "confirm", "propose", "prepare-materials", "dismiss"):
             return self._error(404, "not found")
         pid, action = parts[1], parts[2]
         try:
@@ -886,6 +886,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, f"bad body: {e}")
         by = str(body.get("by") or "phone")[:40]
         try:
+            if action=='prepare-materials':
+                if set(body)-{'roles'}:return self._error(400,'Choose material roles; preparation uses the saved file and renderer choices.')
+                return self._json(200,self.store.workflow().dispatch('prepare-materials',pid,roles=body.get('roles')))
             if action == 'dismiss':
                 if set(body)-{'action_id'}:
                     return self._error(400,'Choose an observed action_id; the server reads its own action contract.')

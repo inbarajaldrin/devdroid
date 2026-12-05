@@ -62,6 +62,9 @@ def main(argv=None, *, action_dispatcher=None):
     command = commands.add_parser('dismiss', help='List or perform an observed source-selected non-final surface action')
     command.add_argument('id')
     command.add_argument('--action-id')
+    command = commands.add_parser('prepare-materials',help='Prepare configured application files without filling or submitting')
+    command.add_argument('id')
+    command.add_argument('--roles',nargs='+',choices=('resume','portfolio','cover_letter'))
     for action in ('prompt-option', 'prompt-commit'):
         command = commands.add_parser(action, help='Act on an exact observed prompt choice before approval')
         command.add_argument('id')

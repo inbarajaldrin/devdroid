@@ -349,7 +349,7 @@ class Workflow:
                 self.deliver_chat(message)
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
-        application_action = action in ("fill", "park", "resume-approved", "search-choice", "entry", "dismiss", "prompt-option", "prompt-commit", "apply-edits", "submit", "confirm", "release", "recipe")
+        application_action = action in ("fill", "prepare-materials", "park", "resume-approved", "search-choice", "entry", "dismiss", "prompt-option", "prompt-commit", "apply-edits", "submit", "confirm", "release", "recipe")
         application_lock = self.root / '.application' / slug(pid) if pid else self.root / '.application'
         lock_root = application_lock if application_action else self.root
         with locked(lock_root, blocking=False):
@@ -357,7 +357,7 @@ class Workflow:
             if action == "tracker":
                 self.tracker()
                 return {"ok": True}
-            handlers = {"pick": self.pick, "fill": self.start, "park": self.park, "resume-approved": self.resume_approved, "box": self.box,
+            handlers = {"pick": self.pick, "fill": self.start, "prepare-materials":self.prepare_materials,"park": self.park, "resume-approved": self.resume_approved, "box": self.box,
                         "search-choice": self.search_choice, "entry": self.entry, "dismiss": self.dismiss,
                         "prompt-option": self.prompt_option, "prompt-commit": self.prompt_commit,
                         "apply-edits": self.apply_edits, "approve-submit": self.approve,
@@ -729,6 +729,9 @@ class Workflow:
 
     def cache_key(self, field, rec, *, personal=False):
         rule = self.field_rule(field)
+        # Classification chooses a field's policy; identity must describe the
+        # concrete field supplied here, including an explicitly changed scope.
+        rule.update({key:field[key] for key in ('scope','meaning','profile_key') if key in field})
         scope = rule.get('scope', 'application')
         # Authorization can only become more restricted than the agent's chosen scope.
         if AUTH_FACT.search(field['name']):
@@ -837,8 +840,31 @@ class Workflow:
         pdf = Path(selected).expanduser().resolve() if selected else None
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
+        from application_materials import _source,_target
+        config=self.settings.get('application_materials',{})
+        config_map=config if isinstance(config,dict) else {}
+        materials=(rec or {}).get('materials') or {}
+        evidence=materials.get('evidence') or {}
+        if not isinstance(evidence,dict):raise Refused('MATERIAL_CONFIG','Application material evidence must be an object keyed by role.')
+        def file_input(value):
+            if not value:return None
+            selected_path=_source(self.root,value)
+            return dict(path=str(selected_path),sha256=hashlib.sha256(selected_path.read_bytes()).hexdigest() if selected_path.is_file() else None)
+        fingerprint.update(strategy=self.settings.get('resume_strategy'),choices=config,
+            selection=read_json(self.root/'resume/selection.json',{}),
+            files={role:file_input(materials.get(role+'_pdf') or (self.settings.get('resume_pdf') if role=='resume' else None) or
+                ((config_map.get(role) or {}).get('source') if isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='ready' else None))
+                for role in ('resume','portfolio','cover_letter')},
+            sources={role:file_input(choice.get('source')) for role,choice in config_map.items()
+                     if role in ('resume','portfolio','cover_letter') and isinstance(choice,dict) and choice.get('source')},
+            evidence={role:{key:value.get(key) for key in ('sha256','policy_digest')} for role,value in evidence.items()
+                      if role in ('resume','portfolio','cover_letter') and isinstance(value,dict)})
+        if any(isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='generate' for role in ('resume','portfolio','cover_letter')):
+            from roles import RoleCatalog
+            selected_role=RoleCatalog(self.root,self.settings).get('drafter')
+            fingerprint['drafter']={key:selected_role.get(key) for key in ('name','app','model','reasoning_effort','count','enabled','prompt')}
         writing = self.writing_path()
-        role_material={key:(rec or {}).get(key) for key in ('posting','company_info','summary_ai')}
+        role_material=_target(self,rec or {})
         return digest([DRAFT_CONTRACT,self.profile(), path.read_text(), fingerprint,role_material,
                        writing.read_text() if writing.is_file() else None,
                        read_json(self.answer_path('labels.json'), {}) if include_rules else None,
@@ -876,6 +902,40 @@ class Workflow:
     def propose(self, rec, template_id=None):
         from proposals import propose
         return propose(self,rec['id'],template_id=template_id)
+
+    def prepare_materials(self,rec,*,roles=None):
+        """Prepare configured files for this posting without creating approval."""
+        if (rec.get('submission') or {}).get('attempted_at') or rec.get('status') in ('applied','under_review','interview','offer','rejected','closed'):
+            raise Refused('ALREADY_ATTEMPTED','Keep historical and attempted application material unchanged.')
+        if (rec.get('ruling') or {}).get('submit_digest'):
+            raise Refused('APPROVAL_ACTIVE','Release the existing submission approval before preparing changed material.')
+        from application_materials import prepare,choose
+        before=copy.deepcopy(rec)
+        receipt=prepare(self,rec,roles=roles)
+        if self.record(rec['id'])!=before:
+            raise Refused('MATERIAL_CHANGED','The posting changed during preparation; retain the attempt and prepare the current record.')
+        if receipt['state']!='ready':return receipt
+        materials=rec.setdefault('materials',{})
+        previous=copy.deepcopy(materials)
+        evidence=materials.setdefault('evidence',{})
+        prepared=materials.setdefault('prepared',{})
+        relative=str((Path(receipt['directory'])/'receipt.json').relative_to(self.adir(rec['id']).resolve()))
+        for role in receipt['files']:
+            entry=choose(receipt,role)
+            old=prepared.get(role,{})
+            same=(old.get('sha256'),old.get('policy_digest'))==(entry['sha256'],entry['policy_digest'])
+            generation=({key:copy.deepcopy(entry[key]) for key in ('draft_sha256','draft_evidence','role','role_prompt_sha256',
+                'recipe','build_argv','source_path','source_sha256') if key in entry}
+                if entry.get('mode')=='generated' else old.get('generation') if same else None)
+            materials[role+'_pdf']=entry['path']
+            evidence[role]={key:entry[key] for key in ('sha256','policy_digest')}
+            prepared[role]=dict(receipt=relative,sha256=entry['sha256'],policy_digest=entry['policy_digest'],
+                content_review_required=bool(entry.get('content_review_required') or generation),
+                **({'generation':generation} if generation else {}))
+        if materials!=previous:
+            self.invalidate(rec)
+            self.save(rec)
+        return receipt
 
     def park(self, rec):
         """Close an owned, complete unapproved form while retaining its review."""
