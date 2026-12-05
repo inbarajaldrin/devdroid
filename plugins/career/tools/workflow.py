@@ -214,6 +214,9 @@ class Workflow:
             CurrentRequests(self.root).validate(self,attempt_request,pid,state='claimed')
             own_attempt = (rec.get('submission') or {}).get('current_request_id') == attempt_request
         missing = []
+        from application_schema import require_values
+        try:require_values(fill)
+        except Refused as error:missing.append(str(error))
         duplicate = self.duplicate_application(rec)
         if duplicate:
             missing.append("application already attempted under record " + duplicate)
@@ -519,6 +522,16 @@ class Workflow:
                 value['matched'] and not value.get('missing') and 'value' not in value):
             raise Refused('ADAPTER_ANSWER_RECEIPT', 'The site answer helper returned no matched value or explicit missing fact.')
         return value
+
+    def application_schema(self,rec,url,*,saved=None,compare=False):
+        from application_schema import ApplicationSchema
+        knowledge=self.adapter_knowledge(rec)
+        resolver=(knowledge or {}).get('schema_resolver')
+        schema=ApplicationSchema(knowledge,rec,url) if resolver and resolver.get('enabled',True) else None
+        if compare:
+            if schema:schema.compare(saved)
+            elif saved is not None:raise Refused('FORM_CHANGED','The configured application definition changed; rebuild the reviewed fill.')
+        return schema
 
     def active(self, pid, *, inspect_choices=True):
         if self.posting_id and self.posting_id != pid:
@@ -960,7 +973,7 @@ class Workflow:
             raise Refused('FORM_CHANGED', 'The restored application differs from the approved preview; review it again.')
         return result
 
-    def _fill_page(self, rec, page, url, prefix):
+    def _fill_page(self, rec, page, url, prefix, *, schema=None):
         pid = rec["id"]
         material = self.material(rec)
         fields = self.page(page, url, prefix=prefix, allow_empty=True)
@@ -970,7 +983,9 @@ class Workflow:
         guard = check("\n".join(text))
         if guard["flags"] and self.policy()["posting_flags"]:
             raise Refused("UNTRUSTED_POSTING", "Posting or form text targets the agent; inspect the prompt-injection flags before continuing.")
-        fields = {name:self.classify(field, material) for name,field in fields.items()}
+        fields = {name:{**self.classify(field, material), 'required':bool(field.get('required')),
+                       **{key:field[key] for key in ('schema_key','schema_required','schema_binding') if key in field}}
+                  for name,field in fields.items()}
         cache = read_json(self.answer_path('saved.json'), {})
         old_country = (self.fill(pid) or {}).get("country")
         old_review = self.review(pid)
@@ -988,6 +1003,7 @@ class Workflow:
         answers = self.question_answers(pid)
         rows = []
         for name, field in fields.items():
+            required=bool(field.get('required') or field.get('schema_required'))
             draft_attempted = False
             draft_note = None
             answer_name = field.get("field_name", name)
@@ -1019,7 +1035,7 @@ class Workflow:
                     if not isinstance(value,str) or not Path(value).expanduser().is_file():
                         raise Refused('UPLOAD_REQUIRED', 'Choose a readable file for '+name)
                     value = str(Path(value).expanduser().resolve())
-                elif field.get('required'):
+                elif required:
                     raise Refused('UPLOAD_REQUIRED', 'Choose the required upload in your workspace.')
                 else:
                     value, key = '', 'empty upload'
@@ -1071,7 +1087,7 @@ class Workflow:
                 elif value and draft.get('claims'):
                     evidence = [q for claim in draft['claims'] for q in claim['evidence']]
             phone_country_missing = False
-            if value is None and not field.get('required') and field.get('disposition') != 'ask' and (field.get('options') or field.get('write',{}).get('command') == 'type'):
+            if value is None and not required and field.get('disposition') != 'ask' and (field.get('options') or field.get('write',{}).get('command') == 'type'):
                 value, source = field.get('value', ''), 'existing optional'
             if (field.get('write') or {}).get('command') == 'toggle-options' and value is not None:
                 from field_policy import multiselect_value
@@ -1087,11 +1103,11 @@ class Workflow:
                 value = str(value)
             elif value is not None and not isinstance(value, str):
                 raise Refused("PROFILE_VALUE", "A field needs a scalar confirmed value, not profile metadata.")
-            missing = value is None or (field.get("required") and isinstance(value, str) and not value.strip())
+            missing = value is None or (required and isinstance(value, str) and not value.strip())
             if missing:
-                value, source = "", "missing" if field.get("required") or phone_country_missing else "empty optional"
-            if (field.get("write") or {}).get("command") != "toggle-options" and field.get("options") and value not in field["options"] and not (missing and field.get("required")):
-                if not (value == "" and not field.get("required")):
+                value, source = "", "missing" if required or phone_country_missing else "empty optional"
+            if (field.get("write") or {}).get("command") != "toggle-options" and field.get("options") and value not in field["options"] and not (missing and required):
+                if not (value == "" and not required):
                     node = ((material["profile"].get("standard_answers") or {}).get(answer_name)
                             if key and key.startswith("standard_answers.") else profile_node(material["profile"], key) if key else None)
                     alternatives = node.get("alternatives", []) if isinstance(node, dict) else []
@@ -1108,13 +1124,14 @@ class Workflow:
                    "required": bool(field.get("required")), "options": field.get("options", []),
                    **{key:field.get(key) for key in ("write","compare","scope","meaning","profile_key","disposition","resume","subject")},
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence, **({"draft_note": draft_note} if draft_note else {}),
-                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source in ("draft", 'adapter data') or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing" or field.get("disposition") == "ask")}
+                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source in ("draft", 'adapter data') or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (required or source == "missing" or field.get("disposition") == "ask")}
+            row.update({key:field[key] for key in ('schema_key','schema_required','schema_binding') if key in field})
             if 'choice_identity' in field:
                 row['choice_identity'] = copy.deepcopy(field['choice_identity'])
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
             elif prior_plan and prior_plan.get('draft_contract'):row['draft_contract'] = prior_plan['draft_contract']
             row["step_id"] = self.step(page)["id"]
-            row['intentional_empty'] = bool(prior and prior.get('intentional_empty') and not field.get('required') and value == '')
+            row['intentional_empty'] = bool(prior and prior.get('intentional_empty') and not required and value == '')
             if prefix:
                 row.update(field_name=answer_name)
             rows.append(row)
@@ -1139,6 +1156,7 @@ class Workflow:
                     target.write_bytes(raw)
                     row['file_link'] = rel
         after = self.browser.read()
+        if schema:after=schema.observe(after)
         current = self.page(after, url, prefix=prefix, allow_empty=True)
         for row in rows:
             actual = current.get(row['name'], {}).get('value')
@@ -1398,6 +1416,7 @@ class Workflow:
         expected = getattr(self, 'approved_resume', None)
         if expected and ((digest(old_fill), digest(old_review)) != expected[:2] or old_ruling != expected[2]):
             raise Refused('STALE_APPROVAL', 'The approved decision changed while reopening its form.')
+        schema=self.application_schema(rec,page['url'],saved=(old_fill or {}).get('schema'),compare=bool(expected))
         old_boxes = {box["name"]:box for box in old_review["boxes"]}
         journal_path = self.adir(pid) / "steps.json"
         page = self._dismiss_requested_surface(rec, page)
@@ -1425,7 +1444,11 @@ class Workflow:
             if descriptor["id"] in {step["id"] for step in steps}:
                 raise Refused("STEP_CONTRACT", "A step repeated without a stable forward transition.")
             prefix = descriptor["label"] if page.get("step") and (page.get("next_control") or page.get("previous_control") or steps) else None
+            if schema:page=schema.observe(page)
             page = self.populate_entries(rec, page, prefix)
+            if schema:
+                page=schema.observe(page)
+                if page.get('submit_control') and not page.get('next_control'):schema.require_coverage()
             if expected:
                 saved = next((step for step in old_fill.get('steps', []) if step['id'] == descriptor['id']), None)
                 observed = self.page(page, page['url'], prefix=prefix, allow_empty=True)
@@ -1448,7 +1471,7 @@ class Workflow:
                     self.invalidate(current)
                     self.save(current)
                     raise Refused('FORM_CHANGED', 'A restored step, field, value or agreement changed; review it before filling again.')
-            page_rows, after = self._fill_page(rec, page, page["url"], prefix)
+            page_rows, after = self._fill_page(rec, page, page["url"], prefix,schema=schema)
             rows.extend(page_rows)
             if len({row["name"] for row in rows}) != len(rows):
                 raise Refused("AMBIGUOUS_FIELDS", "Repeated step labels need distinct accessible names.")
@@ -1495,6 +1518,7 @@ class Workflow:
         fill = {"posting_id": pid, "country":self.country(rec), "url": url, "filled_at": now(), "rows": rows,
                 "submit_control": after.get("submit_control"), "material_digest": self.material_digest(rec),
                 "account": account, "site": rec["site"], "proof_site":self.proof_site(rec), "review_min_words": self.threshold(), "steps":steps, "complete":complete, "submission_terms":after.get("submission_terms", "")}
+        if schema:fill['schema']=schema.receipt()
         from review_policy import configuration as review_configuration, selection, identity, receipt, execute, needs_approval
         policy = review_configuration(read_json(self.root / 'settings.json', {}))
         reviewer_role = selection(self.root)
@@ -1614,7 +1638,8 @@ class Workflow:
     @staticmethod
     def approval_content(fill):
         return {**{key:fill.get(key) for key in ("url","account","site","proof_site","country","material_digest","review_min_words","complete","submission_terms","submit_control")},
-                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","step_id","write","compare","scope","meaning","profile_key","disposition","choice_identity")} for row in fill["rows"]],
+                **({'schema':{'digest':fill['schema']['digest'],'coverage':fill['schema']['coverage']}} if fill.get('schema') else {}),
+                "rows":[{key:row.get(key) for key in ("name","type","required","options","value","upload_name","upload_sha256","step_id","write","compare","scope","meaning","profile_key","disposition","choice_identity","schema_key","schema_required","schema_binding")} for row in fill["rows"]],
                 "steps":[{key:step.get(key) for key in ("id","url","prefix","heading","next_control","submit_control","submission_terms")} for step in fill.get("steps",[])]}
 
     @staticmethod
@@ -1813,6 +1838,8 @@ class Workflow:
         entries = fill.get("steps") or [{"id":"application", "url":fill["url"], "prefix":None,
                                           "rows":fill["rows"], "next_control":None, "submit_control":fill.get("submit_control")}]
         observed = self.browser.read()
+        schema=self.application_schema(self.record(fill['posting_id']),observed['url'],saved=fill.get('schema'),compare=True)
+        if schema:observed=schema.observe(observed)
         observed_id = self.step(observed)["id"]
         all_rows = {row["name"]:row for row in fill["rows"]}
         for entry in entries:
@@ -1822,6 +1849,7 @@ class Workflow:
         page = self.browser.first() if hasattr(self.browser, "first") else observed
         boxes = {box["name"]:box for box in edits["boxes"]} if edits else {}
         for index, entry in enumerate(entries):
+            if schema:page=schema.observe(page)
             if self.step(page)["id"] != entry["id"]:
                 raise Refused("FORM_CHANGED", "The application added, removed or replaced a step; resume and review its changed boxes.")
             if page.get("heading", self.step(page)["label"]) != entry.get("heading", entry.get("label")):
@@ -1835,6 +1863,7 @@ class Workflow:
                         self.browser.fill(row.get("field_name", row["name"]), box["value"], box["type"])
                         row.update(value=box["value"], missing=False)
                 page = self.browser.read()
+                if schema:page=schema.observe(page)
                 current = self.page(page, entry["url"], prefix=entry.get("prefix"), allow_empty=True)
             for row in rows:
                 field = current.get(row["name"], {})
@@ -1853,6 +1882,7 @@ class Workflow:
                 if upload_field(row) and receipt != {"name":row["upload_name"], "sha256":row["upload_sha256"]}:
                     raise Refused("UPLOAD_RECEIPT", "The restored upload differs from the approved bytes.")
                 page = self.browser.read()
+                if schema:page=schema.observe(page)
                 current = self.page(page, entry["url"], prefix=entry.get("prefix"), allow_empty=True)
             self.verify(rows, current)
             if page.get("submission_terms", "") != entry.get("submission_terms", ""):
@@ -1877,6 +1907,10 @@ class Workflow:
                 if not self.posting_destination(fill["url"], page.get("url", "")):
                     raise Refused("WRONG_APPLICATION", "The reviewed transition left the posting; its outcome is recorded.")
         write_json(self.adir(fill["posting_id"]) / "steps.json", {"steps":entries, "current":entries[-1]["id"], "moving":None})
+        if schema:
+            from application_schema import require_values
+            schema.require_coverage()
+            require_values(fill)
         return page
 
     def apply_edits(self, rec):

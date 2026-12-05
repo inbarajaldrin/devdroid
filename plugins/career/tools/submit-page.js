@@ -63,6 +63,7 @@
       const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
       const earlier=hashed.fields.find(other=>other.name===field.name);
       if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
+      if (row.schema_binding && !same(row.schema_binding,{step:page.step?.id || 'application',name:field.name,selector:locator(field),id:field.id || '',key:field.key || ''}))return refuse();
       if (row.human_completed && !field.human_completed) return refuse();
       if (!earlier || !same(locator(earlier),locator(field)) || !same(earlier.option_selectors,field.option_selectors)) return refuse();
       if (field.human_only && !(row.human_completed && field.human_completed && (field.type==='checkbox' && (!field.required || field.value==='Yes') || field.type==='radio' && (field.options || []).includes(field.value)))) return refuse();

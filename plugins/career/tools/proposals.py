@@ -170,6 +170,10 @@ def _page(step, origin, target):
     for row in step['rows']:
         field = {key: deepcopy(row[key]) for key in keys if key in row}
         field.update(name=row.get('field_name', row['name']), value='', human_completed=False)
+        binding=row.get('schema_binding')
+        if binding:
+            field['selector']=deepcopy(binding['selector'])
+            if binding.get('key'):field['key']=binding['key']
         fields.append(field)
     page = dict(url=_rebase(step['url'], origin, target), step=dict(id=step['id'], label=step['label']),
                 heading=step['heading'], fields=fields, submission_terms=step['submission_terms'])
@@ -241,15 +245,19 @@ def propose(workflow, pid, *, template_id=None):
             scratch.mkdir(parents=True, exist_ok=True, mode=0o700)
             with tempfile.TemporaryDirectory(dir=scratch, prefix='preview-') as directory:
                 planner = PlanningWorkflow(workflow, pid, directory)
+                definition=planner.application_schema(rec,_url(rec))
                 rows, steps = [], []
                 for step in observed['steps']:
-                    browser = PlanningBrowser(_page(step, observed['url'], _url(rec)))
+                    page=_page(step, observed['url'], _url(rec))
+                    if definition:page=definition.observe(page)
+                    browser = PlanningBrowser(page)
                     planner.browser = browser
-                    planned, after = planner._fill_page(rec, browser.read(), browser.read()['url'], step['prefix'])
+                    planned, after = planner._fill_page(rec, browser.read(), browser.read()['url'], step['prefix'],schema=definition)
                     rows.extend(planned)
                     steps.append({**{key: deepcopy(step[key]) for key in ('id', 'label', 'heading', 'prefix')},
                         'url': after['url'], 'rows': planned, 'next_control': after.get('next_control'),
                         'submit_control': after.get('submit_control'), 'submission_terms': after['submission_terms']})
+                if definition:definition.require_coverage()
                 if _inputs(workflow, rec) != before or workflow.record(pid) != rec or workflow.fill(source['id']) != observed:
                     raise Refused('MATERIAL_CHANGED', 'The facts, saved answers, posting or observed template changed while planning.')
                 state['rows'] = rows
@@ -264,6 +272,7 @@ def propose(workflow, pid, *, template_id=None):
                         proof_site=workflow.proof_site(rec), country=workflow.country(rec), material_digest=material,
                         review_min_words=workflow.threshold(), complete=True, rows=rows, steps=steps,
                         submit_control=steps[-1]['submit_control'], submission_terms=steps[-1]['submission_terms'])
+                    if definition:fill['schema']=definition.receipt()
                     uploads = []
                     for row in rows:
                         if not upload_field(row) or not row.get('upload_sha256'):

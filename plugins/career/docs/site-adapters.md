@@ -281,6 +281,21 @@ exact staged bytes. No board is derived from a feed API hostname or personal
 technology focus. Callable schema reads alone do not retire the source's
 high-level prefill or definition-blocker workflow.
 
+The workflow reads an enabled definition before planning and binds metadata by
+exact native id/key, then by an unambiguous label. Native options, locators,
+required flags and the complete safety inventory stay authoritative for browser
+operations. API-required answers use a separate `schema_required` flag; required
+definitions absent from all observed steps hold the fill. Only verified answers
+in the current fill establish completed coverage.
+
+The saved definition, resolver closure and exact native bindings are part of
+the displayed approval content. Reopening an approved fill compares them before
+restoring values. Submission refreshes the definition and compares current
+bindings on every saved step; the final DOM guard checks the last step's native
+bindings in the same transaction as its ordinary field comparisons. A changed
+or unavailable definition requires inspection and a rebuilt preview. Disabling
+the source resolver is an explicit adapter choice, not a new submission grant.
+
 Static readers without an employer host are emitted as hashed, engine-only
 templates with `binding_templates` evidence and first-application context
 requirements. They do not invent registrations or run directly. Browser

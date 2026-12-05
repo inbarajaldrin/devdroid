@@ -1005,7 +1005,7 @@ class OpenCLIBrowser:
         if name != (contract.get("submit_control") or {}).get("name"):
             raise Refused("SUBMIT_CONTROL", "The approved submit control changed.")
         # Only comparison data enters page context; local paths and evidence stay on disk.
-        keys=("name","field_name","type","required","options","context","human_completed","missing","upload_name","upload_sha256","write","compare","choice_identity")
+        keys=("name","field_name","type","required","options","context","human_completed","missing","upload_name","upload_sha256","write","compare","choice_identity","schema_binding")
         comparisons=[{**{key:row[key] for key in keys if key in row},"value":row["value"] if not upload_field(row) else ""} for row in rows]
         control_contract={key:contract.get(key) for key in ("heading","submit_control","submission_terms")}
         payload = {"rows":comparisons,"url":url,"contract":control_contract,"handle":self.state["handle"]}
@@ -1017,6 +1017,8 @@ class OpenCLIBrowser:
         expression = submit_source(reader, payload, CODE / 'tools/submit-page.js')
         def execute(request, *, context=None):
             if requests is not None:
+                requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
+                owner.application_schema(owner.record(pid),url,saved=owner.fill(pid).get('schema'),compare=True)
                 requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
                 missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
                 if missing: raise Refused('GATE','; '.join(missing))
