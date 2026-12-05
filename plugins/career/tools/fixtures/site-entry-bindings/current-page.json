@@ -414,7 +414,8 @@
         ],
         "add_control": {
           "selector": "#work-add"
-        }
+        },
+        "observed_complete": true
       },
       {
         "name": "Education",
@@ -446,7 +447,8 @@
         ],
         "add_control": {
           "selector": "#education-add"
-        }
+        },
+        "observed_complete": true
       }
     ]
   }

@@ -18,6 +18,9 @@ DOM, or grant permission to fill or submit.
 Exact site references must match complete native fields. Every field must have
 exactly one current repeater-entry owner; every entry control must be covered.
 Profile entries and observed entries must have the same count and order. An
+explicit `observed_complete: true` on each current page repeater is required and
+propagated to its binding. Equal profile and page entry counts never certify
+completeness. An
 unknown control, missing entry, root ambiguity or legacy nth-only reference
 holds the plan. An adapter maps source `company` to canonical `employer` with
 explicit provenance. Conflicting values hold. Different supplied material jobs
@@ -28,6 +31,13 @@ cannot be expressed by a scalar profile path. They hold until the caller
 supplies an explicit projection supported by the core protocol. An end date or
 current checkbox requires the chosen entry's explicit boolean `current` fact;
 missing facts are never inferred. These holds do not alter the chosen profile.
+
+Legacy ID/facts/root identity-hint variants are not currently bound, including
+variants that also contain a selector.
+They return `ADAPTER_ENTRY_REFERENCE_UNSUPPORTED` until an exact current native
+locator is observed. The renderer never constructs a CSS ID selector or chooses
+a root from those hints. These references are a conservative hold path, not a
+claim that every legacy Workday page is operable.
 
 Run `/tmp/career-schedule-test-venv/bin/python -m pytest -q
 plugins/career/tools/test_site_entry_bindings.py` from the repository root.

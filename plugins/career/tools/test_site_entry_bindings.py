@@ -74,6 +74,7 @@ def test_current_entries_use_exact_observed_fields_and_profile_paths(program, ob
     assert data['holds'] == []
     assert [(g['selector'],g['profile_path']) for g in data['groups']] == [('#work','work_history'),('#education','education')]
     work,edu = data['groups']
+    assert work['observed_complete'] is True and edu['observed_complete'] is True
     assert [e['selector'] for e in work['entries']] == ['#job-new','#job-old']
     assert not any(f['item_path']=='end' for f in work['entries'][0]['fields'])
     old_end, = [f for f in work['entries'][1]['fields'] if f['item_path']=='end']
@@ -120,6 +121,31 @@ def test_compressed_end_date_refs_bind_actual_owner_not_global_nth(program,obser
     assert data['holds']==[]
     work = data['groups'][0]
     assert [f['selector'] for e in work['entries'] for f in e['fields'] if f['item_path']=='end'] == ['#old-end']
+
+
+@pytest.mark.parametrize('certification',[None,False,'true',1])
+def test_equal_profile_count_does_not_certify_current_group_completeness(program,observed,certification):
+    group=observed['page']['repeaters'][0]
+    if certification is None:
+        group.pop('observed_complete')
+    else:
+        group['observed_complete']=certification
+    data=result(program,observed)
+    assert data['groups']==[] and any('observed_complete' in h['reason'] for h in data['holds'])
+
+
+@pytest.mark.parametrize('ref',[
+    {'id':'new-title'}, {'facts':{'id':'new-title'}},
+    {'sel':'#new-title','root':'#shadow-host'},
+    {'sel':'#new-title','facts':{'root':'#shadow-host'}},
+    {'sel':'#new-title','roots':[{'selector':'#shadow-host'}]},
+    {'selector':'#new-title','roots':[],'nth':0},
+])
+def test_unsupported_legacy_identity_never_invents_cross_root_selector(program,observed,ref):
+    observed['page']['site_fields'][0]['refs']['input']=ref
+    data=result(program,observed)
+    assert data['groups']==[]
+    assert any(h['code']=='ADAPTER_ENTRY_REFERENCE_UNSUPPORTED' for h in data['holds'])
 
 
 def test_material_conflict_requires_explicit_profile_choice(program,observed):
@@ -187,13 +213,18 @@ def test_other_sites_are_not_claimed():
     assert render_entry_bindings(Source(FIXTURE),'lever')['files']=={}
 
 
-def test_entry_bindings_through_public_opencli(program,observed,tmp_path,browser_dependencies):
+@pytest.mark.parametrize('scenario',['complete','uncertified','legacy-id'])
+def test_entry_bindings_through_public_opencli(program,observed,tmp_path,browser_dependencies,scenario):
     root,_=program
     clis=tmp_path/'clis';shutil.copytree(root,clis/'workday')
     runner=Path(__file__).parent/'testing/opencli_site_adapters.mjs'
+    if scenario=='uncertified':observed['page']['repeaters'][0].pop('observed_complete')
+    if scenario=='legacy-id':observed['page']['site_fields'][0]['refs']['input']={'id':'new-title'}
     arguments=dict(helper='resolve-entries',context=json.dumps(observed['context']),input=json.dumps({'page':observed['page']}))
     process=subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'workday','entry-bindings',json.dumps(arguments)],
         text=True,capture_output=True,timeout=30)
     assert process.returncode==0,process.stderr
     actual=json.loads(process.stdout)['result']
-    assert actual==result(program,observed) and actual['holds']==[]
+    assert actual==result(program,observed)
+    assert bool(actual['holds'])==(scenario!='complete')
+    if scenario=='complete':assert all(g['observed_complete'] is True for g in actual['groups'])

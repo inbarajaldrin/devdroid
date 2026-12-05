@@ -15,7 +15,7 @@ CONTEXT_SCHEMA = dict(version=1, required=['profile', 'answers'],
     properties=dict(profile='object; chosen runtime work_history and education', answers='object; explicit saved answers',
                     material='optional object; explicit jobs data',
                     entry_sources='optional object; work_history: profile chooses the runtime profile over different material jobs'),
-    coverage='Only current fields with exact reference identity and observed repeater membership are bound.')
+    coverage='Only current fields with exact reference identity and observed repeater membership are bound; each page group must explicitly certify observed_complete:true.')
 
 
 def _subscript(node, variable):
@@ -87,6 +87,17 @@ def locator(value):
     return isinstance(value, str) and bool(value.strip()) or isinstance(value, dict) and isinstance(value.get('selector'), str) and bool(value['selector'].strip()) and isinstance(value.get('roots'), list)
 
 def ref_selector(ref):
+    if isinstance(ref, dict):
+        facts = ref.get('facts')
+        # Identity hints are not root-scoped locators. The core must observe a
+        # complete native locator before these legacy variants can be bound.
+        hints = ('id', 'root', 'root_id', 'root_path')
+        if any(name in ref for name in hints) or isinstance(facts, dict) and any(name in facts for name in (*hints, 'roots')):
+            return None
+        if 'sel' in ref and 'roots' in ref:
+            return None
+        if ref.get('nth') is not None:
+            return None
     if locator(ref):
         return ref
     if not isinstance(ref, dict) or ref.get('nth') is not None:
@@ -112,8 +123,8 @@ def resolve_entries(context, arguments):
     if not isinstance(page, dict) or any(not isinstance(page.get(k), list) for k in ('fields','site_fields','repeaters')):
         raise ContextError('input.page needs current fields, site_fields and repeaters')
     result = dict(version=1, groups=[], holds=[])
-    def hold(reason, **facts):
-        result['holds'].append(dict(code='ADAPTER_ENTRY_HOLD', reason=reason, **facts))
+    def hold(reason, code='ADAPTER_ENTRY_HOLD', **facts):
+        result['holds'].append(dict(code=code, reason=reason, **facts))
     fields, rows, repeaters = page['fields'], page['site_fields'], page['repeaters']
     if any(not isinstance(v, dict) for values in (fields, rows, repeaters) for v in values):
         raise ContextError('Page collections must contain objects')
@@ -129,7 +140,8 @@ def resolve_entries(context, arguments):
         observed = [r for name,r in refs.items() if r is not None and name in ('input','box','button','search','month','day','year')]
         selectors = [ref_selector(ref) for ref in observed]
         if not selectors or any(s is None for s in selectors):
-            hold('References need exact selectors; global nth is not ownership', aid=row.get('aid')); continue
+            hold('References need exact native locators; legacy id/root hints and global nth cannot certify ownership',
+                 code='ADAPTER_ENTRY_REFERENCE_UNSUPPORTED', aid=row.get('aid')); continue
         matches = [f for f in fields if {key(s) for s in selectors} == {key(s) for s in controls(f)}]
         if len(matches) != 1:
             hold('Source references do not identify one complete native field', aid=row.get('aid')); continue
@@ -146,6 +158,8 @@ def resolve_entries(context, arguments):
     all_entries = []
     for group in repeaters:
         entries = group.get('entries')
+        if group.get('observed_complete') is not True:
+            hold('Repeater needs explicit current observed_complete certification', selector=group.get('selector')); continue
         if not locator(group.get('selector')) or not isinstance(entries, list) or not entries or any(not isinstance(e,dict) for e in entries):
             hold('Repeater requires current explicit entries'); continue
         for entry in entries:
@@ -188,7 +202,7 @@ def resolve_entries(context, arguments):
             hold('Current entries do not completely cover the chosen profile', selector=group['selector'], profile_path=path); continue
         if len({key(e.get('selector')) for e in entries}) != len(entries) or any(not locator(e.get('selector')) for e in entries):
             hold('Entry selectors must be exact and distinct', selector=group['selector']); continue
-        plan = dict(selector=group['selector'], profile_path=path, entries=[])
+        plan = dict(selector=group['selector'], profile_path=path, observed_complete=True, entries=[])
         problems_before = len(result['holds'])
         jobs = (context.get('material') or {}).get('jobs')
         if path == 'work_history' and jobs is not None:
