@@ -166,7 +166,7 @@ def _page(step, origin, target):
     fields = []
     # Structural metadata only. An earlier applicant answer, completed personal
     # action, file value or verification can never seed a new application's facts.
-    keys = ('type', 'required', 'options', 'write', 'compare', 'context', 'section', 'choice_identity')
+    keys = ('type', 'required', 'options', 'write', 'compare', 'context', 'section', 'choice_identity', 'id', 'aid')
     for row in step['rows']:
         field = {key: deepcopy(row[key]) for key in keys if key in row}
         field.update(name=row.get('field_name', row['name']), value='', human_completed=False)

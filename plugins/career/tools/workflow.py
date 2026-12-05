@@ -448,7 +448,57 @@ class Workflow:
         if rulings.is_file(): material['rulings'] = rulings.read_text()
         knowledge = self.adapter_knowledge(rec)
         if knowledge: material['site_knowledge'] = knowledge
+        material['screening_rules'] = self.screening_rules()
         return material
+
+    def screening_rules(self):
+        path = self.root / 'answers/screening_rules.yaml'
+        if not path.is_file():
+            return []
+        value = yaml.safe_load(path.read_text())
+        rules = value.get('rules') if isinstance(value, dict) else value
+        if (not isinstance(rules, list) or any(not isinstance(rule, dict) or
+                not isinstance(rule.get('match'), (str, list)) or 'answer' not in rule for rule in rules)):
+            raise Refused('SCREENING_RULES', 'Screening rules need match strings and an explicit answer.')
+        result = []
+        for rule in rules:
+            terms = [rule['match']] if isinstance(rule['match'], str) else rule['match']
+            if any(not isinstance(term, str) for term in terms):
+                raise Refused('SCREENING_RULES', 'Screening rule matches must be strings.')
+            keywords = [term.strip().lower() for term in terms if term.strip()]
+            answer = rule['answer']
+            answer = ('Yes' if answer else 'No') if isinstance(answer, bool) else str(answer or '').strip()
+            if keywords and answer:
+                result.append(dict(match=keywords, answer=answer, confirm=bool(rule.get('confirm')), note=rule.get('note') or ''))
+        return result
+
+    def adapter_answer(self, rec, field, page, material, saved):
+        """Resolve an opted-in site's data helper using an explicit workspace snapshot."""
+        knowledge = material.get('site_knowledge') or {}
+        resolver = knowledge.get('field_resolver')
+        if not resolver or resolver.get('enabled') is False:
+            return {'matched': False}
+        from site_adapters import SiteAdapters
+        answers = dict(self.question_answers(rec['id']))
+        cached = saved.get(self.cache_key(field, rec, personal=True)) or saved.get(self.cache_key(field, rec))
+        if cached and cached.get('value') != 'Ask me every time':
+            answers.setdefault(field.get('field_name', field['name']), cached['value'])
+        snapshot = dict(profile=material['profile'], answers=answers, reuse_answers=self.earlier_answers(),
+                        fields=page.get('fields', []), state=page.get('site_state', page),
+                        rules=material.get('screening_rules', []), company=rec.get('company'),
+                        posting_text=(rec.get('posting') or {}).get('description') or rec.get('description') or '',
+                        found_on=rec.get('found_on') or (rec.get('source_evidence') or {}).get('adapter') or rec.get('source'), material=material)
+        receipt = SiteAdapters().invoke(knowledge['site'], 'detail',
+            [*resolver['arguments'], '--input', json.dumps({'field': field}, default=date_scalar),
+             '--context', json.dumps(snapshot, default=date_scalar)], company=resolver['company'])
+        value = receipt.get('result')
+        if isinstance(value, dict) and value.get('ok') is True:
+            value = value.get('data')
+        if (not isinstance(value, dict) or type(value.get('matched')) is not bool or
+                'missing' in value and not isinstance(value['missing'], (bool, str)) or
+                value['matched'] and not value.get('missing') and 'value' not in value):
+            raise Refused('ADAPTER_ANSWER_RECEIPT', 'The site answer helper returned no matched value or explicit missing fact.')
+        return value
 
     def active(self, pid):
         if self.posting_id and self.posting_id != pid:
@@ -531,6 +581,7 @@ class Workflow:
                 raise Refused('FIELD_MEANING', 'Classify this field as draft, ask, or profile in field-rules.json.')
             rule.setdefault('scope', 'application')
             rule.setdefault('meaning', field.get('field_name', field['name']))
+            rule['origin'] = 'classifier'
             with locked(self.root / '.field-rules'):
                 path = self.answer_path('labels.json')
                 rules = read_json(path, {})
@@ -632,7 +683,7 @@ class Workflow:
             if AUTH_FACT.search(field['name']) and field['scope']=='person':field['scope']='country'
             row.update(value=value.strip(), scope=field['scope'], meaning=field['meaning'], answer_source=by, approved_at=now(), edited_at=now(), personal=True)
             rules = read_json(self.answer_path('labels.json'), {})
-            rules.setdefault(field['name'], {}).update(scope=field['scope'], meaning=field['meaning'])
+            rules.setdefault(field['name'], {}).update(scope=field['scope'], meaning=field['meaning'], origin='person')
             write_json(self.answer_path('labels.json',write=True),rules)
             key = self.cache_key(field, rec, personal=True)
             cache[key] = row
@@ -662,7 +713,8 @@ class Workflow:
         role_material={key:(rec or {}).get(key) for key in ('posting','company_info','summary_ai')}
         return digest([DRAFT_CONTRACT,self.profile(), path.read_text(), fingerprint,role_material,
                        writing.read_text() if writing.is_file() else None,
-                       read_json(self.answer_path('labels.json'), {}) if include_rules else None, self.workspace_scripts_digest(rec)])
+                       read_json(self.answer_path('labels.json'), {}) if include_rules else None,
+                       self.screening_rules(), self.workspace_scripts_digest(rec)])
 
     def adapter_knowledge(self, rec):
         company = self.company(rec or {})
@@ -845,6 +897,16 @@ class Workflow:
             if isinstance(node,dict) and ((node.get('country') and node['country'] != self.country(rec)) or
                     (node.get('role_url') and node['role_url'] != ((rec.get('posting') or {}).get('apply_url') or rec.get('url')))):
                 value = None
+            chosen_rule = self.field_rule(field)
+            explicit_mapping = chosen_rule.get('origin') != 'classifier' and chosen_rule.get('disposition') in ('ask', 'profile')
+            resolved = self.adapter_answer(rec, field, page, material, cache) if value is None and not explicit_mapping else {'matched': False}
+            adapter_value = resolved['matched'] and not resolved.get('missing')
+            if adapter_value:
+                value, key = resolved['value'], key or 'adapter data'
+            elif resolved['matched'] and resolved.get('missing'):
+                value = None
+                field = dict(field, disposition='ask')
+                draft_note = str(resolved['missing']) if isinstance(resolved['missing'], str) else None
             if field.get('resume') and field.get('write', {}).get('command') == 'upload':
                 resume = (rec.get('materials') or {}).get('resume_pdf') or self.settings.get('resume_pdf')
                 if not resume or not Path(resume).expanduser().is_file():
@@ -870,7 +932,7 @@ class Workflow:
             if ask_each_job:
                 value = None
             evidence = []
-            source = "profile" if key else "draft"
+            source = 'adapter data' if adapter_value else "profile" if key else "draft"
             guidance = None
             if normalize(name) in answers and answers[normalize(name)] is not None:
                 value, source = answers[normalize(name)], "person answer"
@@ -940,10 +1002,11 @@ class Workflow:
                     else:
                         value, source, missing = "", "missing", True
             row = {"name": name, "label": field.get("visible_name") or field.get("field_name",name), "type": field.get("type", "text"),
+                   **{key: field[key] for key in ('id', 'aid') if key in field},
                    "required": bool(field.get("required")), "options": field.get("options", []),
                    **{key:field.get(key) for key in ("write","compare","scope","meaning","profile_key","disposition","resume","subject")},
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence, **({"draft_note": draft_note} if draft_note else {}),
-                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source == "draft" or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing" or field.get("disposition") == "ask")}
+                   "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source in ("draft", 'adapter data') or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (bool(field.get("required")) or source == "missing" or field.get("disposition") == "ask")}
             if 'choice_identity' in field:
                 row['choice_identity'] = copy.deepcopy(field['choice_identity'])
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
