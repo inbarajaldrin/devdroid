@@ -86,3 +86,28 @@ def test_mail_module_only_google_gmail_list_get_and_dedup(system, tmp_path, monk
     assert mail.poll(system.root, runner=runner)['events'] == []
     assert len(gets) == 1 and gets[0]['format'] == 'metadata'
     assert not system.browser.opened and not system.text.messages
+
+
+def test_daily_holds_is_safe_for_the_final_gate(system, monkeypatch):
+    monkeypatch.setattr(system, 'preview', lambda *_:pytest.fail('holds must not recurse through preview/gate'))
+    assert daily.holds(system, 'job-one') == []
+
+
+def test_daily_stages_and_publishes_external_application_artifacts(system, tmp_path, monkeypatch):
+    import shutil
+    system.dispatch('pick', 'job-one', decision='approved')
+    system.dispatch('fill', 'job-one')
+    original = system.adir('job-one')
+    external = tmp_path.parent / (tmp_path.name + '-applications') / 'company' / '2026-12_role'
+    external.parent.mkdir(parents=True)
+    shutil.move(str(original), external)
+    monkeypatch.setattr(system, 'adir', lambda pid:external if pid == 'job-one' else original.parent / pid)
+    rec = system.record('job-one')
+    rec.setdefault('materials', {})['application_dir'] = str(external)
+    system.save(rec)
+    shown = daily.preview(system, ['job-one'])
+    daily.approve(system, shown['items'], shown['batch_digest'])
+    assert system.record('job-one')['ruling']['submit_digest'] == digest(system.fill('job-one'))
+    assert system.record('job-one')['materials']['application_dir'] == str(external)
+    assert all(box['state'] == 'approved' for box in read_json(external / 'review.json')['boxes'])
+    assert not original.exists()
