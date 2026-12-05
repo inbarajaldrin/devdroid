@@ -16,8 +16,10 @@ from runtime import CODE, HOME, Refused, locked, now, read_json, slug, write_jso
 STAGES = ('gather', 'intake', 'scan', 'filter', 'curate', 'mail', 'remind')
 
 
-def configuration(root):
-    settings = read_json(Path(root) / 'settings.json', {})
+def configuration(root, *, settings=None):
+    settings = read_json(Path(root) / 'settings.json', {}) if settings is None else settings
+    if not isinstance(settings, dict):
+        raise Refused('BAD_DAILY_SETTING', 'Daily settings must be an object.')
     config = settings.get('daily_run', {})
     if not isinstance(config, dict):
         raise Refused('BAD_DAILY_SETTING', 'daily_run must be an object with explicit enabled stages.')

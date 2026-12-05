@@ -1,9 +1,11 @@
 """Wake checks for the user's independent run, mail and scan cadences."""
 import os
+import argparse
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 import re
+from threading import Event
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from runtime import CODE, HOME, Refused, locked, material_root, read_json, write_json
@@ -58,6 +60,116 @@ def mail_due(config, state, instant):
     return due(config, last, instant, failed=incomplete)
 
 
+def next_due(config, last, instant, *, failed=False):
+    """First due instant, using the same cadence and catch-up rule as tick."""
+    if due(config, last, instant, failed=failed):
+        return instant
+    selected = cadence(config)
+    previous = datetime.fromisoformat(last) if last else None
+    if failed or not selected['at']:
+        return previous + timedelta(seconds=selected['retry_seconds'] if failed else selected['interval_seconds'])
+    zone = ZoneInfo(selected['timezone'])
+    day = max(instant.astimezone(zone).date(), previous.astimezone(zone).date() if previous else instant.astimezone(zone).date())
+    hour, minute = map(int, selected['at'].split(':'))
+    for offset in range(3):
+        date = day + timedelta(days=offset)
+        wall = datetime(date.year, date.month, date.day, hour, minute)
+        variants = [wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc) for fold in (0, 1)]
+        valid = [candidate for candidate in variants if candidate.astimezone(zone).replace(tzinfo=None) == wall]
+        if not valid:
+            # A nonexistent wall time runs at the first valid instant after the
+            # gap, rather than shifting the chosen time by the size of the gap.
+            low, high = min(variants), max(variants)
+            while (high - low).total_seconds() > 1:
+                middle = low + timedelta(seconds=int((high - low).total_seconds() // 2))
+                if middle.astimezone(zone).replace(tzinfo=None) < wall:
+                    low = middle
+                else:
+                    high = middle
+            valid = [high]
+        for candidate in sorted(set(valid)):
+            if candidate >= instant and due(config, last, candidate):
+                return candidate
+    raise Refused('SCHEDULE_STATE', 'No next calendar slot could be established.')
+
+
+def _tasks(settings, config):
+    tasks = [('daily', None, config)] if config.get('enabled') else []
+    mail_config = settings.get('mail', {})
+    if not isinstance(mail_config, dict):
+        raise Refused('MAIL_CONFIG', 'Mail settings must be an object.')
+    if mail_config.get('enabled') is True:
+        task = ('mail', None, mail_config)
+        if config.get('enabled') and not config.get('mail'):
+            tasks.insert(0, task)
+        else:
+            tasks.append(task)
+    if settings.get('scheduled_scans') == 'Enabled' and not (config.get('enabled') and config.get('scan')):
+        tasks.append(('jobs', ['node', str(CODE / 'tools/scan.mjs')], settings.get('scan', {})))
+    return tasks
+
+
+def next_wake(root=HOME, *, instant=None):
+    """Read only; no provider calls, jobs, browser opening or state advancement."""
+    root = material_root(root)
+    instant = instant or datetime.now(timezone.utc)
+    settings = read_json(root / 'settings.json', {})
+    from daily_run import configuration
+    config = configuration(root, settings=settings)
+    state = read_json(root / 'data/schedule.json', {})
+    if not isinstance(state, dict):
+        raise Refused('SCHEDULE_STATE', 'The scheduler progress must be an object.')
+    deadlines = []
+    for name, _, options in _tasks(settings, config):
+        saved = state.get(name, {})
+        if not isinstance(saved, dict):
+            raise Refused('SCHEDULE_STATE', 'The saved task progress must be an object.')
+        last = saved.get('attempted_at') or saved.get('completed_at')
+        deadline = next_due(options, last, instant, failed=bool(saved.get('failed_at')))
+        if name == 'mail':
+            from mail import status
+            mail_state = status(root)
+            incomplete = bool(mail_state.get('cursor') or mail_state.get('error') or
+                mail_state.get('attempted_at') and mail_state.get('attempted_at') != mail_state.get('last_completed_at'))
+            mail_last = (mail_state.get('attempted_at') or mail_state.get('last_polled_at')) if incomplete else mail_state.get('last_completed_at')
+            deadline = max(deadline, next_due(options, mail_last, instant, failed=incomplete))
+        deadlines.append(deadline)
+    return min(deadlines) if deadlines else None
+
+
+def watch(root=HOME, *, stop_event=None, clock=None, waiter=None, run=subprocess.run, daily=None, mail_poll=None):
+    """Wait for actual due instants; re-read preferences while idle, without a frequency floor."""
+    root = material_root(root)
+    stop_event = stop_event or Event()
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    waiter = waiter or stop_event.wait
+    previous = None
+    with locked(root / '.schedule-watch', blocking=False):
+        while not stop_event.is_set():
+            error = None
+            try:
+                instant = clock()
+                deadline = next_wake(root, instant=instant)
+                if deadline is not None and deadline <= instant:
+                    tick(root, run=run, instant=instant, daily=daily, mail_poll=mail_poll)
+                    instant = clock()
+                    deadline = next_wake(root, instant=instant)
+                report = dict(version=1, state='waiting' if deadline is not None else 'disabled',
+                              next_wake=deadline.isoformat() if deadline else None)
+                delay = max(0, (deadline - instant).total_seconds()) if deadline else 1
+            except (Refused, OSError, ValueError) as caught:
+                error = dict(code=getattr(caught, 'code', 'SCHEDULE_FAILED'), message=str(caught))
+                report = dict(version=1, state='held', next_wake=None, error=error)
+                delay = 1
+            if report != previous:
+                write_json(root / '.private/scheduler.json', report)
+                previous = report
+            # Short settings checks do not execute scheduled tasks. The final
+            # wait can be subsecond; a changed timezone/interval needs no reload.
+            waiter(min(delay, 1) if not error else 1)
+    return previous
+
+
 def tick(root=HOME, run=subprocess.run, instant=None, daily=None, mail_poll=None):
     root = material_root(root)
     instant = instant or datetime.now(timezone.utc)
@@ -66,23 +178,9 @@ def tick(root=HOME, run=subprocess.run, instant=None, daily=None, mail_poll=None
         state = read_json(path, {})
         settings = read_json(root / "settings.json", {})
         from daily_run import configuration, run_daily
-        config = configuration(root)
+        config = configuration(root, settings=settings)
         failures = []
-        tasks = []
-        if config.get('enabled'):
-            tasks.append(('daily', None, config))
-        mail_config = settings.get('mail', {})
-        if not isinstance(mail_config, dict):
-            raise Refused('MAIL_CONFIG', 'Mail settings must be an object.')
-        if mail_config.get('enabled') is True:
-            task = ('mail', None, mail_config)
-            if config.get('enabled') and not config.get('mail'):
-                tasks.insert(0, task)  # Independent mail still precedes that wake's summary.
-            else:
-                tasks.append(task)
-        if settings.get("scheduled_scans") == "Enabled" and not (config.get('enabled') and config.get('scan')):
-            tasks.append(('jobs', ["node", str(CODE / "tools/scan.mjs")], settings.get('scan', {})))
-        for name, command, options in tasks:
+        for name, command, options in _tasks(settings, config):
             last = state.get(name, {}).get("attempted_at") or state.get(name, {}).get("completed_at")
             if name == 'mail':
                 from mail import status
@@ -127,4 +225,14 @@ def tick(root=HOME, run=subprocess.run, instant=None, daily=None, mail_poll=None
 
 
 if __name__ == "__main__":
-    tick()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--watch', action='store_true')
+    parser.add_argument('--home', default=HOME)
+    args = parser.parse_args()
+    if args.watch:
+        try:
+            watch(args.home)
+        except KeyboardInterrupt:
+            pass
+    else:
+        tick(args.home)

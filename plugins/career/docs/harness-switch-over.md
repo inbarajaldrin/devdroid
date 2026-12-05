@@ -282,9 +282,13 @@ The old launchd daily label is `com.aldrin.career-daily-run`, with
 `Career/harness/daily-run/run.sh`. The other live labels to quiesce are
 `com.aldrin.career-serve`, `com.aldrin.career-gmail-watch`, and
 `com.aldrin.career-phone-deploy`. Preserve their definitions and verify absence
-before switching. The new daily job invokes the installed Python environment
-and installed `tools/schedule.py`, with `CAREER_HOME=$HOME/.devdroid/career`,
-the real OS HOME, the retained 07:00 calendar and `RunAtLoad=false`. The scheduler
+before switching. The new scheduler invokes the installed Python environment
+and installed `tools/schedule.py --watch`, with `CAREER_HOME=$HOME/.devdroid/career`
+and the real OS HOME. Retain 07:00 and its timezone in `settings.daily_run`;
+the watcher computes that deadline and the independent mail/scan deadlines.
+Its launchd `RunAtLoad`/`KeepAlive` start the watcher rather than an unconditional
+daily run. On Linux install the watcher service and stop any old hourly timer.
+See [scheduler service](scheduler-service.md) for catch-up and restart semantics. The scheduler
 finds, filters, curates, checks mail and reminds; no schedule setting can enable
 filling or submitting.
 

@@ -37,7 +37,7 @@ def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
     if not (root / "data/pipeline.md").exists():
         write_text(root / "data/pipeline.md", "# Pipeline\n\n## Pending\n\n## Processed\n")
     if not (root / ".gitignore").exists():
-        write_text(root / ".gitignore", ".private/\nsettings.json\nprofile.yml\nresume*\ndata/\nrecipes/\n.setup/\n.application/\n.schedule/\n.events/\n.answers/\n.notifications/\n.venv/\nnode_modules/\n")
+        write_text(root / ".gitignore", ".private/\nsettings.json\nprofile.yml\nresume*\ndata/\nrecipes/\n.setup/\n.application/\n.schedule/\n.schedule-watch/\n.events/\n.answers/\n.notifications/\n.venv/\nnode_modules/\n")
     service_home = Path(service_home).resolve() if service_home is not None else root
     services = root / ".private/services"
     services.mkdir(parents=True, exist_ok=True)
@@ -50,7 +50,7 @@ def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
     if platform == "darwin":
         for name, command, interval in (
             ("server", [python, str(CODE / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], None),
-            ("scan", [python, str(CODE / "tools/schedule.py")], 3600),
+            ("scan", [python, str(CODE / "tools/schedule.py"), "--watch"], None),
             ("phone-deploy", [python, str(CODE / "tools/phone_deploy.py")], 180),
         ):
             content = {"Label": "dev.career." + name, "ProgramArguments": command,
@@ -58,10 +58,7 @@ def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
                        "StandardErrorPath": str(service_home / ".private" / (name + ".log")),
                        "StandardOutPath": str(service_home / ".private" / (name + ".log"))}
             if interval:
-                if name == "scan":
-                    content["StartCalendarInterval"] = {"Minute": 0}
-                else:
-                    content["StartInterval"] = interval
+                content["StartInterval"] = interval
             else:
                 content["KeepAlive"] = True
             target = services / ("dev.career." + name + ".plist")
@@ -76,7 +73,7 @@ def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
         env_lines = "\n".join("Environment=" + unit_arg(k + "=" + v) for k, v in env.items())
         for name, argv, kind in (
             ("server", [python, str(CODE / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], "simple"),
-            ("scan", [python, str(CODE / "tools/schedule.py")], "oneshot"),
+            ("scan", [python, str(CODE / "tools/schedule.py"), "--watch"], "simple"),
         ):
             target = services / ("career-" + name + ".service")
             if target.exists():
@@ -85,9 +82,6 @@ def prepare(root, platform=sys.platform, *, service_home=None, preserve=False):
                 f"[Unit]\nDescription=Career {name}\n[Service]\nType={kind}\n{env_lines}\n"
                 f"WorkingDirectory={unit_arg(str(service_home))}\nExecStart={' '.join(map(unit_arg, argv))}\n"
                 + ("Restart=on-failure\n[Install]\nWantedBy=default.target\n" if kind == "simple" else ""))
-        if not (services / "career-scan.timer").exists():
-            write_text(services / "career-scan.timer", "[Unit]\nDescription=Career scan catch-up\n[Timer]\n"
-                   "OnCalendar=hourly\nPersistent=true\nUnit=career-scan.service\n[Install]\nWantedBy=timers.target\n")
     else:
         raise ValueError("Use a Mac or Linux workspace.")
     return {"workspace": str(root), "services": str(services), "activated": False}
