@@ -6,7 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { createHash } from 'crypto';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
-import { publicFetch } from './public-feed.mjs';
+import { readFeed as readSharedFeed } from './feed_runtime.mjs';
+export { htmlToText, parseCustom } from './feed_runtime.mjs';
 import { payFields } from './pay.mjs';
 import yaml from 'js-yaml';
 
@@ -74,70 +75,8 @@ export function countryFromLocation(location, rules = scanSettings().countries) 
   return matches.length === 1 ? matches[0][0] : null;
 }
 
-export function htmlToText(html) {
-  if (!html) return null;
-  const entities = s => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (_, e) =>
-    e[0] === '#' ? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : +e.slice(1))
-      : ({amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' '})[e.toLowerCase()]);
-  let text = /&lt;[a-z/]/i.test(html) ? entities(html) : html;
-  text = text.replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi, '\n').replace(/<li[^>]*>/gi, '- ').replace(/<[^>]+>/g, '');
-  return entities(text).replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim() || null;
-}
-
-async function fetchJson(url, init) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), scanSettings().fetch_timeout_ms);
-  try {
-    const res = await publicFetch(url, {...init, signal: controller.signal});
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } finally { clearTimeout(timer); }
-}
-const at = (obj, path) => String(path || '').split('.').filter(Boolean).reduce((v, k) => v?.[k], obj);
-export function parseCustom(json, recipe) {
-  const rows = at(json, recipe.items);
-  const paths = recipe.fields || {title:recipe.title, url:recipe.link, location:recipe.location};
-  if (!Array.isArray(rows) || !paths.title || !paths.url) throw new Error('Feed recipe needs an array and title/url paths');
-  return rows.map(row => Object.fromEntries(Object.entries(paths).map(([key,path]) => {
-    const value = at(row, path);
-    return [key, key === 'description' && recipe.description_html ? htmlToText(value) : value ?? null];
-  })));
-}
-export async function readFeed(recipe) {
-  if (!recipe?.url || recipe.needs_mapping) throw new Error('Write a feed recipe for this company in your workspace');
-  const jobs = [], paging = recipe.pagination;
-  const size = paging?.size || scanSettings().page_size;
-  const maxPages = paging?.max_pages || scanSettings().max_pages;
-  let cursor = paging?.start ?? 0;
-  for (let page = 0; page < (paging ? maxPages : 1); page++) {
-    const url = new URL(recipe.url);
-    const body = structuredClone(recipe.body);
-    if (paging?.parameter) {
-      if (paging.in === 'body') {
-        if (!body || typeof body !== 'object') throw new Error('Pagination requires an object body');
-        body[paging.parameter] = cursor;
-      } else url.searchParams.set(paging.parameter, cursor);
-    }
-    const json = await fetchJson(url.href, {method:recipe.method || 'GET', headers:recipe.headers,
-      ...(body === undefined ? {} : {body:JSON.stringify(body)})});
-    let rows;
-    if (recipe.parser) {
-      const path = resolve(WORKSPACE, recipe.parser);
-      if (!path.startsWith(WORKSPACE + '/')) throw new Error('Feed parsers belong in your workspace');
-      rows = await (await import(pathToFileURL(path).href)).default(json, recipe);
-      if (!Array.isArray(rows)) throw new Error('A feed parser must return named posting objects');
-    } else rows = parseCustom(json, recipe);
-    for (const row of rows) {
-      if (!row.title || !row.url) throw new Error('Unreadable feed row: title and URL are required');
-      row.url = new URL(row.url, recipe.base_url || recipe.url).href;
-      jobs.push(row);
-    }
-    if (!paging || !rows.length || (paging.total && jobs.length >= at(json,paging.total)) || (!paging.next && rows.length < size)) return jobs;
-    const next = paging.next ? at(json,paging.next) : cursor + (paging.increment || size);
-    if (next == null || next === cursor) return jobs;
-    cursor = next;
-  }
-  throw new Error('Feed page limit reached; no partial scan was saved');
+export function readFeed(recipe) {
+  return readSharedFeed(recipe,{root:WORKSPACE,settings:scanSettings()});
 }
 
 // ── Title filter ────────────────────────────────────────────────────

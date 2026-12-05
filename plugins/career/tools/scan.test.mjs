@@ -152,7 +152,7 @@ test('an incomplete workspace recipe refuses before any request',async()=>{
   const {readFeed}=await import('./scan.mjs');
   const original=globalThis.fetch;let calls=0;
   globalThis.fetch=async()=>{calls++;throw new Error('unexpected request');};
-  try {await assert.rejects(readFeed({needs_mapping:true}),/Write a feed recipe/);assert.equal(calls,0);}
+  try {await assert.rejects(readFeed({needs_mapping:true}),{code:'ADAPTER_FEED_MAPPING_REQUIRED'});assert.equal(calls,0);}
   finally {globalThis.fetch=original;}
 });
 
