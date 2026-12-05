@@ -1,6 +1,8 @@
 """Prepare explicitly selected application files; never fills, approves or submits.
 
-prepare(workflow, rec, *, choices=None, run=None) returns a JSON receipt. choices
+prepare(workflow, rec, *, choices=None, roles=None, run=None) returns a JSON receipt.
+roles is an explicit nonempty list of resume/portfolio/cover_letter; None keeps
+the default of all three. Only requested roles produce files or holds. choices
 defaults to settings.application_materials (an optional object):
   resume/portfolio/cover_letter: {mode: ready|generate, source?, recipe?,
                                 instructions?, evidence?: {sha256, policy_digest}}
@@ -182,7 +184,7 @@ def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
         raise Refused('MATERIAL_SOURCE_TEXT', 'Supply extracted UTF-8 source text; no implicit PDF extraction is performed.') from error
     selected = RoleCatalog(root).get('drafter', require_ready=True)
     material = dict(workflow.material(rec, resume_source=source), posting=_target(workflow, rec))
-    context = dict(material, operation='application-material', material_role=role, strategy=strategy,
+    context = dict(material, operation='application-material', material_role=role, strategy=strategy if role=='resume' else None,
                    instructions=choice.get('instructions', ''), source={'text':text, 'format':'text', 'sha256':_sha(raw)},
                    output_contract={'value':'Complete literal UTF-8 document text, never code or commands.',
                                     'evidence':['Exact personal excerpts supporting the document.']})
@@ -273,10 +275,14 @@ def _publish(parent, attempt, role, policy_digest, name, data):
     return target
 
 
-def prepare(workflow, rec, *, choices=None, run=None):
+def prepare(workflow, rec, *, choices=None, roles=None, run=None):
     """Stage exact per-application bytes or return explicit holds; no record mutation."""
     root = Path(workflow.root).resolve()
     assert_writable(root)
+    if roles is not None and (not isinstance(roles, list) or not roles or
+            any(not isinstance(role, str) or role not in ROLES for role in roles) or len(set(roles)) != len(roles)):
+        raise Refused('MATERIAL_ROLE', 'Request a nonempty list of distinct resume, portfolio or cover_letter roles.')
+    requested = list(ROLES if roles is None else roles)
     rec = copy.deepcopy(rec)
     pid = slug(rec.get('id'))
     settings = read_json(root / 'settings.json', workflow.settings)
@@ -296,24 +302,27 @@ def prepare(workflow, rec, *, choices=None, run=None):
         raise Refused('MATERIAL_PATH', 'Material staging cannot follow links outside the application.')
     directory = parent / uuid.uuid4().hex
     directory.mkdir(parents=True, mode=0o700)
-    receipt = dict(version=1, posting_id=pid, state='held', directory=str(directory),
+    receipt = dict(version=1, posting_id=pid, state='held', directory=str(directory), roles=requested,
                    prepared_directory=str(parent/'prepared'), files={}, holds=[], choices=config)
-    try:
-        strategy = _strategy(root, settings)
-    except Refused as error:
-        receipt['holds'].append(dict(role='resume', code=error.code, message=str(error)))
-        strategy = None
+    strategy = None
+    if 'resume' in requested:
+        try:
+            strategy = _strategy(root, settings)
+        except Refused as error:
+            receipt['holds'].append(dict(role='resume', code=error.code, message=str(error)))
     receipt['strategy'] = strategy
     selected = {role:material.get(role+'_pdf') for role in ROLES}
     for role in ROLES:
+        reference = config.get(role, {})
+        if not selected[role] and isinstance(reference, dict) and reference.get('mode') == 'ready':
+            selected[role] = reference.get('source')
+    if not selected['resume']:
+        selected['resume'] = settings.get('resume_pdf')
+    for role in requested:
         choice = copy.deepcopy(_object(config.get(role, {}), role+' choice'))
         policy = config.get('policies', {}).get(role)
         try:
             policy_digest = _policy_digest(workflow, rec, role, strategy, choice, policy, config)
-            if not selected[role]:
-                selected[role] = choice.get('source') if choice.get('mode') == 'ready' else None
-                if role == 'resume' and not selected[role]:
-                    selected[role] = settings.get('resume_pdf')
             if choice.get('mode') not in (None, 'ready', 'generate'):
                 raise Refused('MATERIAL_CHOICE', 'Choose ready or generate explicitly.')
             if role == 'resume' and (not strategy or not isinstance(strategy['name'], str) or not strategy['name'].strip()):
@@ -324,7 +333,9 @@ def prepare(workflow, rec, *, choices=None, run=None):
             evidence = choice.get('evidence') or (material.get('evidence') or {}).get(role, {})
             proven = path and isinstance(evidence, dict) and evidence.get('policy_digest') == policy_digest and evidence.get('sha256') == _sha(_bytes(path))
             if not path and not choice and role != 'resume':
-                continue
+                if roles is None:
+                    continue
+                raise Refused('MATERIAL_SOURCE_REQUIRED', 'Choose a file or generation recipe for this requested role.')
             work = directory / role
             work.mkdir(mode=0o700)
             mode, details = 'ready', {}
@@ -361,12 +372,21 @@ def prepare(workflow, rec, *, choices=None, run=None):
             receipt['holds'].append(dict(role=role, code=getattr(error, 'code', 'MATERIAL_IO'), message=str(error)))
     current = read_json(root / 'settings.json', workflow.settings)
     try:
-        changed = _strategy(root, current) != strategy
-        if changed or choices is None and current.get('application_materials', {}) != config:
+        changed = 'resume' in requested and _strategy(root, current) != strategy
+        if changed:
             receipt['holds'].append(dict(role='resume', code='MATERIAL_POLICY_CHANGED',
                                         message='Material choices changed during preparation; prepare the current choices again.'))
+        if choices is None:
+            current_config = _object(current.get('application_materials', {}), 'Material choices')
+            for role in requested:
+                old_choice, new_choice = config.get(role, {}), current_config.get(role, {})
+                recipe = old_choice.get('recipe') if isinstance(old_choice, dict) else None
+                if (old_choice != new_choice or config.get('policies', {}).get(role) != current_config.get('policies', {}).get(role)
+                        or recipe and config.get('recipes', {}).get(recipe) != current_config.get('recipes', {}).get(recipe)):
+                    receipt['holds'].append(dict(role=role, code='MATERIAL_POLICY_CHANGED',
+                                                message='Requested material choices changed during preparation.'))
     except Refused as error:
-        receipt['holds'].append(dict(role='resume', code=error.code, message=str(error)))
+        receipt['holds'].append(dict(role='resume' if 'resume' in requested else requested[0], code=error.code, message=str(error)))
     receipt['state'] = 'held' if receipt['holds'] else 'ready'
     write_json(directory / 'receipt.json', receipt)
     return receipt
@@ -376,6 +396,8 @@ def choose(receipt, field_role):
     """Select by explicit semantic role, never by site or a guessed field label."""
     if field_role not in ROLES:
         raise Refused('MATERIAL_ROLE', 'Choose resume, portfolio or cover_letter explicitly.')
+    if field_role not in receipt.get('roles', ROLES):
+        raise Refused('MATERIAL_ROLE', 'This material role was not requested for preparation.')
     if receipt.get('version') != 1 or receipt.get('state') != 'ready':
         raise Refused('MATERIALS_HELD', 'Resolve the material preparation holds before choosing upload bytes.')
     entry = receipt.get('files', {}).get(field_role)

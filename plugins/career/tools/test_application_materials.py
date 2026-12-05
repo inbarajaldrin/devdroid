@@ -428,3 +428,83 @@ def test_drafter_target_projection_is_the_fingerprint_input_and_excludes_volatil
     rec['company_info']={'product':'new employer information'}
     refreshed=prepare(workflow,rec,choices=choices)
     assert choose(refreshed,'resume')['mode']=='generated' and len(targets)==2
+
+
+@pytest.mark.parametrize('role', ['portfolio','cover_letter'])
+def test_explicit_role_subset_does_not_require_unused_resume_choices_or_files(case,role):
+    workflow,rec,paths=case
+    rec['materials']={role+'_pdf':str(paths[role])}
+    settings={'resume_mode':'conflicting unused strategy','resume_strategy':{'strategy':'other'},
+              'resume_pdf':'missing-resume.pdf','application_materials':{'resume':{'mode':'unused-invalid-mode'}}}
+    write_json(workflow.root/'settings.json',settings)
+    receipt=prepare(workflow,rec,roles=[role])
+    assert receipt['state']=='ready' and receipt['roles']==[role] and receipt['strategy'] is None
+    assert set(receipt['files'])=={role} and choose(receipt,role)['sha256']==sha(paths[role])
+    assert not (Path(receipt['directory'])/'resume').exists()
+    assert not (Path(receipt['prepared_directory'])/'resume').exists()
+    with pytest.raises(Refused) as error:choose(receipt,'resume')
+    assert error.value.code=='MATERIAL_ROLE'
+    # None retains the original all-three behavior, including its resume holds.
+    default=prepare(workflow,rec)
+    assert default['roles']==['resume','portfolio','cover_letter'] and default['state']=='held'
+
+
+@pytest.mark.parametrize('reference', ['resume','resume_pdf','resume_source'])
+def test_subset_source_policy_uses_unprepared_other_role_paths_as_context(case,reference):
+    workflow,rec,paths=case
+    rec['materials']={'portfolio_pdf':str(paths['portfolio'])}
+    choices={'policies':{'portfolio':{'enabled':True,'distinct_from':[reference],'reject_names':[]}}}
+    if reference=='resume':choices['resume']={'mode':'ready','source':str(paths['portfolio'])}
+    else:rec['materials'][reference]=str(paths['portfolio'])
+    receipt=prepare(workflow,rec,choices=choices,roles=['portfolio'])
+    assert receipt['state']=='held' and receipt['roles']==['portfolio']
+    assert all(hold['role']=='portfolio' for hold in receipt['holds'])
+    assert any(hold['code']=='MATERIAL_POLICY' for hold in receipt['holds'])
+    assert not (Path(receipt['directory'])/'resume').exists()
+
+
+def test_explicitly_requested_missing_file_holds_only_that_role(case):
+    workflow,rec,paths=case
+    rec['materials']={}
+    receipt=prepare(workflow,rec,roles=['cover_letter'])
+    assert receipt['state']=='held' and receipt['files']=={}
+    assert [hold['role'] for hold in receipt['holds']]==['cover_letter']
+    assert receipt['holds'][0]['code']=='MATERIAL_SOURCE_REQUIRED'
+
+
+@pytest.mark.parametrize('roles', [[], 'resume', ('resume',), ['unknown'], ['resume','resume'], [None]])
+def test_subset_requires_explicit_nonempty_unique_enum_list(case,roles):
+    workflow,rec,paths=case
+    with pytest.raises(Refused) as error:prepare(workflow,rec,roles=roles)
+    assert error.value.code=='MATERIAL_ROLE'
+    assert not (workflow.adir(rec['id'])/'materials').exists()
+
+
+def test_subset_preserves_stable_addresses_and_order(case):
+    workflow,rec,paths=case
+    default=prepare(workflow,rec)
+    subset=prepare(workflow,rec,roles=['cover_letter','portfolio'])
+    assert subset['roles']==['cover_letter','portfolio'] and subset['state']=='ready'
+    for role in subset['roles']:
+        assert choose(default,role)['path']==choose(subset,role)['path']
+        assert choose(default,role)['policy_digest']==choose(subset,role)['policy_digest']
+
+
+def test_only_cover_letter_can_generate_without_any_resume_policy(case,tmp_path,monkeypatch):
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    choices['cover_letter']=choices.pop('resume')
+    settings=read_json(workflow.root/'settings.json')
+    settings.pop('resume_mode');settings.pop('resume_strategy');settings.pop('resume_pdf')
+    write_json(workflow.root/'settings.json',settings)
+    rec['materials']={}
+    agent.write_text("import json,sys\n"
+        "assert sys.argv[-4:]==['--model','fixture-model','--effort','high']\n"
+        "ctx=json.loads(sys.stdin.read().rsplit('\\n',1)[-1])\n"
+        "assert ctx['strategy'] is None and ctx['material_role']=='cover_letter'\n"
+        "print(json.dumps({'value':ctx['source']['text'],'evidence':[ctx['source']['text']]}))\n")
+    monkeypatch.setattr(integrations,'run',dependency_run)
+    receipt=prepare(workflow,rec,choices=choices,roles=['cover_letter'])
+    assert receipt['state']=='ready',receipt['holds']
+    assert receipt['strategy'] is None and set(receipt['files'])=={'cover_letter'}
+    assert choose(receipt,'cover_letter')['mode']=='generated'
