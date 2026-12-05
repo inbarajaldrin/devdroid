@@ -528,8 +528,9 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["stamp"]:
                 root = self.store.dir.parent
                 workspace = root.parent
+                chat = root / 'chat/thread.jsonl' if harness_root(self.store.dir) else root / 'chat.json'
                 files = [*self.store.dir.glob('*.json'), *self.qpaths.questions.glob('*.json'),
-                         *self.store.applications.rglob('*.json'), root / 'chat.json', root / 'answers.json',
+                         *self.store.applications.rglob('*.json'), chat, root / 'answers.json',
                          root / 'batch.json', root / 'notifications.json', root / 'ota/notification.json',
                          root / 'ota/info.json', root / 'ota/Career.ipa', workspace / '.private/ota_token',
                          workspace / 'profile.yml', workspace / 'settings.json', workspace / 'WRITING.md']
