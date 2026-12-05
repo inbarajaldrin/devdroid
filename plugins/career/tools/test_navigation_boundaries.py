@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import pytest
 from runtime import Refused, read_json, write_json
+from current_requests import CurrentRequests
 from test_workflow import system, ready
 from test_steps import Steps, picked, approve
 from test_browser import browser
@@ -65,7 +66,9 @@ def test_ordinary_facts_fill_and_submit_without_a_legal_action(system):
         system.browser.fields.append(dict(name=label, type='text', required=True, value=''))
     ready(system)
     assert {name: value for name, value, _ in system.browser.writes if name in answers} == answers
-    assert system.dispatch('submit', 'job-one')['status'] == 'applied'
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
+    assert system.dispatch('submit', 'job-one', current_request_id=current['id'])['status'] == 'applied'
     assert system.browser.clicks == ['Submit application']
 
 

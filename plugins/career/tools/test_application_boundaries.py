@@ -7,11 +7,46 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 import pytest
 import integrations
 from runtime import Refused
+from current_requests import CurrentRequests
 from test_workflow import system
-from test_browser import browser
+from test_browser import OpenCLI
+
+
+class ContextOpenCLI(OpenCLI):
+    """The stock command fake with the public ownership and grant receipt."""
+    def __init__(self):
+        super().__init__()
+        self.version = '2.0.3'
+        self.granted = True
+
+    def __call__(self, argv):
+        if argv[0] == 'node' and not argv[1].endswith('browser-runtime.mjs'):
+            self.calls.append(argv)
+            assert argv[2:6] == ['context', 'demo', '--site', self.site]
+            assert argv[6] == '--url' and argv[8] == '--action'
+            parsed, action = urlsplit(argv[7]), argv[9]
+            assert action in ('read', 'fill', 'upload')
+            return json.dumps({'ok': True, 'data': dict(account='demo', site=self.site,
+                status='browser-context', contextId=self.context, origin=parsed.scheme+'://'+parsed.netloc,
+                resource=parsed.scheme+'://'+parsed.netloc+(parsed.path or '/'), action=action,
+                granted=self.granted and action != 'read', authentication='not-asserted')})
+        return super().__call__(argv)
+
+
+def browser(system, tmp_path, monkeypatch):
+    entry = tmp_path / 'sign-in.mjs'
+    entry.write_text('// Isolated public browser-context entrance.')
+    monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
+    settings = read_json(system.root / 'settings.json')
+    settings['live_browser_writes'] = 'Enabled'
+    write_json(system.root / 'settings.json', settings)
+    fake = ContextOpenCLI()
+    system.browser = integrations.OpenCLIBrowser(settings, root=system.root, runner=fake)
+    return fake
 
 
 def test_sign_in_real_cli_envelope(system, tmp_path, monkeypatch):
@@ -19,14 +54,35 @@ def test_sign_in_real_cli_envelope(system, tmp_path, monkeypatch):
     if not dependency.is_dir():
         pytest.skip('Dependency checkout required for real CLI contract check')
     env = dict(os.environ, TMPDIR=str(tmp_path), HOME=str(tmp_path), SIGN_IN_HOME=str(tmp_path/'sign-in-home'))
-    result = subprocess.run(['node', str(Path(__file__).resolve().parent / 'testing/sign-in-output.mjs'), str(dependency)],
+    program = '''
+      import {pathToFileURL} from 'node:url';
+      import {execFile} from 'node:child_process';
+      import {promisify} from 'node:util';
+      const base=process.argv[1], cleanups=[];
+      const {fakeCLI}=await import(pathToFileURL(base+'/tests/support.mjs'));
+      const {atomicJSON}=await import(pathToFileURL(base+'/lib/core.mjs'));
+      try {
+        const f=fakeCLI({after:fn=>cleanups.push(fn)});
+        f.a.sites.portal={signInUrl:'https://portal.example.invalid/',
+          identity:{kind:'generic',url:'https://portal.example.invalid/',expected:{}}};
+        atomicJSON(f.file,{version:1,accounts:{work:f.a}});
+        const result=await promisify(execFile)(process.execPath,[base+'/scripts/sign-in.mjs',
+          '--accounts',f.file,'context','work','--site','portal','--url',
+          'https://portal.example.invalid/apply/123?invitation=synthetic-private','--action','read'],{env:f.env});
+        process.stdout.write(result.stdout);
+      } finally {for(const cleanup of cleanups.reverse())await cleanup();}
+    '''
+    result = subprocess.run(['node', '--input-type=module', '-e', program, str(dependency)],
                             env=env, text=True, capture_output=True, check=True)
     proof = json.loads(result.stdout)
     assert proof['ok'] is True and proof['data']['contextId'] == 'ctx-work'
     fake = browser(system, tmp_path, monkeypatch)
     original = fake.__call__
     system.browser.runner = lambda argv: result.stdout if argv[0] == 'node' and not argv[1].endswith('browser-runtime.mjs') else original(argv)
-    assert system.browser._proof('work', 'portal') == 'ctx-work'
+    assert proof['data']['status'] == 'browser-context' and proof['data']['authentication'] == 'not-asserted'
+    assert proof['data']['resource'] == 'https://portal.example.invalid/apply/123' and not proof['data']['granted']
+    assert 'synthetic-private' not in result.stdout
+    assert system.browser._proof('work', 'portal', 'https://portal.example.invalid/apply/123?invitation=synthetic-private') == 'ctx-work'
 
 
 def test_bare_identity_is_not_a_cli_receipt(system, tmp_path, monkeypatch):
@@ -34,11 +90,24 @@ def test_bare_identity_is_not_a_cli_receipt(system, tmp_path, monkeypatch):
     original = fake.__call__
     system.browser.runner = lambda argv: json.dumps({'account':'demo','site':'example-company',
         'status':'signed-in','contextId':'fixture-context'}) if argv[0]=='node' and not argv[1].endswith('browser-runtime.mjs') else original(argv)
-    with pytest.raises(Refused, match='sign-in'):
-        system.browser._proof('demo','example-company')
+    with pytest.raises(Refused) as caught:
+        system.browser._proof('demo','example-company','https://careers.example.org/job/1')
+    assert caught.value.code == 'BROWSER_CONTEXT'
 
-from test_steps import Steps, picked, approve
+from test_steps import Steps as WizardSteps, approve
 from runtime import write_json, read_json
+
+
+class Steps(WizardSteps):
+    def submit(self, name, approved=None, context=None):
+        assert context and context['posting_id'] == 'job-one' and context['current_request_id']
+        return super().submit(name, approved=approved)
+
+
+def picked(system):
+    system.browser = Steps()
+    system.dispatch('pick', 'job-one', decision='approved')
+    return system.dispatch('fill', 'job-one')
 
 
 def test_one_click_apply_is_never_fill_navigation(system):
@@ -66,30 +135,23 @@ def test_unproven_control_never_advances(system):
     assert all(name!='Continue' for _,name in system.browser.moves)
 
 
-def test_email_only_registration_stops_before_fill(system):
+def test_email_only_registration_can_fill_without_creating_an_account_or_submitting(system):
     old=system.browser.read
     system.browser.read=lambda:dict(old(),account_creation=True,text='Create your candidate profile to continue')
     system.dispatch('pick','job-one',decision='approved')
-    with pytest.raises(Refused):system.dispatch('fill','job-one')
-    assert not system.browser.writes
+    system.dispatch('fill','job-one')
+    assert any(name == 'Email' for name, _, _ in system.browser.writes)
+    assert not system.browser.clicks
 
 def test_sensitive_fields_refuse_supplied_values_through_the_browser_boundary(tmp_path, monkeypatch):
     from test_workflow import make_system
     from testing.workflow_fakes import profile_answer
     text_labels = ['Enter the 6-digit code', 'Code', '2FA code', 'MFA code', 'Two-factor code',
-                   'Email code', 'Access code', 'Verification token', 'Login code', 'Signature',
-                   'Electronic signature', 'Type your full name to sign', 'Data privacy',
-                   'I have read the privacy policy', 'I understand', 'GDPR', 'Candidate declaration',
+                   'Email code', 'Access code', 'Verification token', 'Login code',
                    'Email verification code', 'One-time passcode', 'Security code', 'SMS code',
-                   'PIN', 'Authenticator code', 'Create account']
+                   'PIN', 'Authenticator code']
     cases = [(label, 'text', '482913', []) for label in text_labels]
-    cases += [(label, 'checkbox', 'Yes', []) for label in
-              ['I consent to processing my data', 'Accept terms and conditions',
-               'I accept the privacy policy', 'I acknowledge the disclosure', 'I certify these answers']]
-    cases += [('Data processing', kind, 'I agree', ['I agree', 'I do not agree'])
-              for kind in ('select', 'radio')]
-    cases += [('Continue with data', 'select', options[0], options) for options in
-              [['Yes, I agree', 'No'], ['Agree', 'Disagree'], ['Accept', 'Decline']]]
+    cases += [('Password', 'password', 'synthetic-placeholder', [])]
     for index, (label, kind, value, options) in enumerate(cases):
         root = tmp_path / str(index)
         root.mkdir()
@@ -107,12 +169,69 @@ def test_sensitive_fields_refuse_supplied_values_through_the_browser_boundary(tm
             assert not fake.clicks, label
 
 
-def test_signature_context_blocks_contact_alias(system,tmp_path,monkeypatch):
-    fake=browser(system,tmp_path,monkeypatch)
-    fake.fields.append(dict(name='Full name',type='text',required=True,value='',selector='#signature',context='By typing your name you agree to this declaration'))
+@pytest.mark.parametrize('label,kind,value,options', [
+    *[(label, 'text', 'Fixture answer', []) for label in
+      ('Signature', 'Electronic signature', 'Type your full name to sign', 'Data privacy',
+       'I have read the privacy policy', 'I understand', 'GDPR', 'Candidate declaration', 'Create account')],
+    *[(label, 'checkbox', 'Yes', []) for label in
+      ('I consent to processing my data', 'Accept terms and conditions', 'I accept the privacy policy',
+       'I acknowledge the disclosure', 'I certify these answers')],
+    *[('Data processing', kind, 'I agree', ['I agree', 'I do not agree']) for kind in ('select', 'radio')],
+    *[('Continue with data', 'select', options[0], options) for options in
+      (['Yes, I agree', 'No'], ['Agree', 'Disagree'], ['Accept', 'Decline'])],
+])
+def test_legal_and_account_choices_fill_from_known_answers_without_becoming_credentials(system,label,kind,value,options):
+    from testing.workflow_fakes import profile_answer
+    system.browser.fields.append(dict(name=label, type=kind, required=True, value='', options=options))
+    profile_answer(system, label, value)
+    integrations.OpenCLIBrowser._safe(system.browser.read())
     system.dispatch('pick','job-one',decision='approved')
-    with pytest.raises(Refused):system.dispatch('fill','job-one')
-    assert not any(c[6:8]==['fill','#signature'] for c in fake.calls)
+    system.dispatch('fill','job-one')
+    row = next(row for row in system.review('job-one')['boxes'] if row['name'] == label)
+    assert row['value'] == value and row['verified'] and not row.get('human_only')
+    assert (label, value, kind) in system.browser.writes and not system.browser.clicks
+
+
+@pytest.mark.parametrize('human_only', [False, True])
+def test_signature_context_respects_the_users_field_policy(system,tmp_path,monkeypatch,human_only):
+    from testing.workflow_fakes import profile_answer
+    fake=browser(system,tmp_path,monkeypatch)
+    fake.fields.append(dict(name='Full name',type='text',required=True,value='',selector='#signature',context='By typing your name you agree to this declaration',human_only=human_only))
+    profile_answer(system, 'Full name', 'Fixture Person')
+    system.dispatch('pick','job-one',decision='approved')
+    if human_only:
+        with pytest.raises(Refused):system.dispatch('fill','job-one')
+    else:
+        system.dispatch('fill','job-one')
+    assert any(c[6:8]==['fill','#signature'] for c in fake.calls) is not human_only
+    assert not fake.clicks
+
+
+def test_known_consent_uses_the_stock_checkbox_contract_without_submitting(system,tmp_path,monkeypatch):
+    from testing.workflow_fakes import profile_answer
+    fake = browser(system, tmp_path, monkeypatch)
+    label = 'I consent to processing my data'
+    fake.fields.append(dict(name=label, type='checkbox', required=True, value='No', selector='#consent',
+                            write={'command':'check'}, compare={'mode':'exact'}))
+    profile_answer(system, label, 'Yes')
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    assert fake.fields[-1]['value'] == 'Yes'
+    assert sum(call[6:8] == ['check','#consent'] for call in fake.calls) == 1
+    assert not fake.clicks
+
+
+@pytest.mark.parametrize('request_id', [None, 'a'*32])
+def test_saved_approval_and_site_grant_do_not_replace_a_current_request(system,tmp_path,monkeypatch,request_id):
+    from test_workflow import ready
+    fake = browser(system, tmp_path, monkeypatch)
+    ready(system)
+    assert fake.granted and system.record('job-one')['ruling']['submit_digest']
+    calls = list(fake.calls)
+    with pytest.raises(Refused) as caught:
+        system.dispatch('submit','job-one',current_request_id=request_id)
+    assert caught.value.code == 'CURRENT_REQUEST_REQUIRED' and fake.calls == calls
+    assert not fake.clicks and not system.record('job-one').get('submission',{}).get('attempted_at')
 
 
 def test_apply_destination_cannot_change_job_on_same_host(system):
@@ -131,23 +250,31 @@ def test_proof_delay_cannot_change_approved_values(system,tmp_path,monkeypatch):
     fake=browser(system,tmp_path,monkeypatch)
     from test_workflow import ready
     ready(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     original=fake.__call__
     proofs=0
+    changed=[]
     def run(argv):
         nonlocal proofs
         if argv[0]=='node' and not argv[1].endswith('browser-runtime.mjs'):
             proofs+=1
-            if proofs==2:fake.fields[0]['value']='changed@example.net'
+            if proofs==2:
+                fake.fields[0]['value']='changed@example.net'
+                changed.append(fake.fields[0]['value'])
         return original(argv)
     system.browser.runner=run
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
-    assert not fake.clicks
+    with pytest.raises(Refused) as caught:system.dispatch('submit','job-one',current_request_id=current['id'])
+    assert caught.value.code == 'FORM_CHANGED' and proofs >= 2 and changed == ['changed@example.net']
+    assert not fake.clicks and not system.record('job-one').get('submission',{}).get('attempted_at')
 
 
 def test_changed_short_box_stays_pending_on_second_refill(system):
     picked(system);approve(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     system.browser.pages.insert(2,dict(id='extra',label='Extra',fields=[dict(name='Start date',type='text',required=True,value='')]))
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=current['id'])
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Extra / Start date')['state']=='pending'
     system.dispatch('fill','job-one')
     assert next(b for b in system.review('job-one')['boxes'] if b['name']=='Extra / Start date')['state']=='pending'
@@ -274,7 +401,10 @@ def test_question_record_writer_serializes_with_attempt_writer(system):
 
 def test_stale_record_cannot_erase_a_durable_attempt(system):
     from test_workflow import ready
-    stale=system.record('job-one');ready(system);system.dispatch('submit','job-one')
+    stale=system.record('job-one');ready(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
+    system.dispatch('submit','job-one',current_request_id=current['id'])
     write_json(system.root/'data/postings/job-one.json',stale)
     assert system.record('job-one')['submission']['attempted_at']
     with pytest.raises(Refused):system.dispatch('fill','job-one')
@@ -284,11 +414,14 @@ def test_stale_record_cannot_erase_a_durable_attempt(system):
 def test_chosen_pdf_path_and_bytes_are_material(system,tmp_path):
     from test_workflow import ready
     ready(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     before=system.fill('job-one')['material_digest']
     replacement=tmp_path/'new.pdf';replacement.write_bytes(b'%PDF-1.4\nSynthetic replacement\n%%EOF\n')
     settings=read_json(system.root/'settings.json');settings['resume_pdf']=str(replacement);write_json(system.root/'settings.json',settings)
     assert system.gate('job-one') and before!=system.material_digest(system.record('job-one'))
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused) as caught:system.dispatch('submit','job-one',current_request_id=current['id'])
+    assert caught.value.code == 'STALE_REQUEST'
     assert not system.browser.clicks
 
 @pytest.mark.parametrize('code',['UNTRUSTED_POSTING','FORM_CHANGED','READBACK_MISMATCH','AMBIGUOUS_FIELDS','WRONG_APPLICATION','STEP_CONTRACT','STEP_CONTROL','SUBMIT_CONTROL','SUBMISSION_UNCONFIRMED'])
@@ -319,7 +452,10 @@ def test_comment_cli_cannot_spoof_person_without_terminal(system,monkeypatch):
 def test_agent_cannot_resolve_uncertain_submit(system):
     from test_workflow import ready
     system.browser.show_confirmation=False;ready(system)
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
+    with pytest.raises(Refused) as caught:system.dispatch('submit','job-one',current_request_id=current['id'])
+    assert caught.value.code == 'SUBMISSION_UNCONFIRMED' and len(system.browser.clicks) == 1
     with pytest.raises(Refused):system.dispatch('resolve-uncertain','job-one',by='agent',reason='Agent wants release')
     assert not system.record('job-one')['submission'].get('resolved_by')
 
@@ -360,8 +496,10 @@ def test_expired_tab_restores_exact_approval_without_new_review(system):
     from test_workflow import ready
     system.browser=Steps();picked(system);approve(system)
     seen=system.record('job-one')['ruling']['submit_digest']
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     system.browser.alive=False
-    result=system.dispatch('submit','job-one')
+    result=system.dispatch('submit','job-one',current_request_id=current['id'])
     assert result['status']=='applied' and result['ruling']['submit_digest']==seen
     assert len(system.browser.clicks)==1
     assert sum(role=='reviewer' for role,_ in system.agents.tasks)==1
@@ -373,7 +511,9 @@ def test_public_form_proves_general_bridge_account(system,tmp_path,monkeypatch):
     rec=system.record('job-one');rec.update(ats='invented-board',site='careers.example.org');system.save(rec)
     fake.site='general'
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
-    assert any(c[2:]==['check','demo','--site','general'] for c in fake.calls)
+    contexts = [call for call in fake.calls if len(call)>9 and call[2:6]==['context','demo','--site','general']]
+    assert contexts and {call[9] for call in contexts} >= {'read','fill','upload'}
+    assert all(call[7] == rec['url'] for call in contexts)
     assert system.browser.state['origin']==rec['url']
 
 
@@ -478,13 +618,15 @@ def test_production_runner_sets_owned_session_idle_timeout(system,tmp_path,monke
 
 def test_back_cleared_upload_is_reattached_with_only_approved_bytes(system):
     picked(system);approve(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     first=system.browser.first
     def reset():
         page=first()
         field=system.browser.pages[1]['fields'][1];field.update(value='',sha256=None)
         return system.browser.read()
     system.browser.first=reset
-    assert system.dispatch('submit','job-one')['status']=='applied'
+    assert system.dispatch('submit','job-one',current_request_id=current['id'])['status']=='applied'
     assert len(system.browser.clicks)==1
     assert len([w for w in system.browser.writes if w[2]=='file'])==2
     assert sum(role=='reviewer' for role,_ in system.agents.tasks)==1
@@ -492,8 +634,10 @@ def test_back_cleared_upload_is_reattached_with_only_approved_bytes(system):
 
 def test_removed_box_stays_visible_pending_until_person_acknowledges(system):
     picked(system);approve(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     system.browser.pages[2]['fields']=[f for f in system.browser.pages[2]['fields'] if f['name']!='Start date']
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=current['id'])
     removed=next(b for b in system.review('job-one')['boxes'] if b['name']=='Replies / Start date')
     assert removed['removed'] and removed['state']=='pending'
     system.dispatch('fill','job-one')
@@ -544,6 +688,8 @@ def test_general_bridge_identity_change_invalidates_old_form(system,tmp_path,mon
 
 def test_own_back_navigation_can_restore_exact_approved_text(system):
     picked(system);approve(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     first=system.browser.first
     def reset():
         first()
@@ -551,7 +697,7 @@ def test_own_back_navigation_can_restore_exact_approved_text(system):
         system.browser.pages[2]['fields'][0]['value']=''
         return system.browser.read()
     system.browser.first=reset
-    assert system.dispatch('submit','job-one')['status']=='applied'
+    assert system.dispatch('submit','job-one',current_request_id=current['id'])['status']=='applied'
     assert len(system.browser.clicks)==1 and sum(role=='reviewer' for role,_ in system.agents.tasks)==1
 
 
@@ -576,7 +722,11 @@ def test_saved_answers_api_requires_auth_and_accepts_chat_relay(system,api):
     assert api('GET','/answers')[1][0]['value']=='new@example.org'
 
 
-def test_stale_api_client_cannot_approve_a_replaced_fill(system,api):
+def test_stale_api_client_cannot_approve_a_replaced_fill(system,api,monkeypatch):
+    import serve
+    def reject_delivery(*args, **kwargs):
+        pytest.fail('A stale preview must refuse before coordinator delivery')
+    monkeypatch.setattr(serve.Handler, 'action_dispatcher', staticmethod(reject_delivery))
     picked(system);approve(system)
     status,displayed=api('GET','/postings/job-one/review');assert status==200
     system.dispatch('fill','job-one')
@@ -601,6 +751,8 @@ def test_optional_native_defaults_are_observed_without_rewriting(system):
 def test_change_after_runtime_guard_never_reaches_submit(system,tmp_path,monkeypatch):
     from test_workflow import ready
     fake=browser(system,tmp_path,monkeypatch);ready(system)
+    requests = CurrentRequests(system.root)
+    current = requests.issue(system, [requests.snapshot(system, 'job-one')], by='phone')
     original=fake.__call__
     def runner(argv):
         if len(argv)>7 and (argv[6]=='click' or (argv[6]=='eval' and 'const careerApproved =' in argv[7])):
@@ -608,8 +760,8 @@ def test_change_after_runtime_guard_never_reaches_submit(system,tmp_path,monkeyp
                 fake.fields[0]['value']='changed-after-guard@example.net'
         return original(argv)
     system.browser.runner=runner
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
-    assert not fake.clicks
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=current['id'])
+    assert fake.fields[0]['value'] == 'changed-after-guard@example.net' and not fake.clicks
     assert system.record('job-one')['submission']['attempted_at']
 
 
