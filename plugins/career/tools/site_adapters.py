@@ -185,10 +185,15 @@ class SiteAdapters:
         # NOTES.md is automatic even for adapters whose manifest omits it.
         if (directory / 'NOTES.md').exists() and not any(n['path'] == 'NOTES.md' for n in notes):
             notes.insert(0, dict(layer='platform', path='NOTES.md', text=inside(directory, 'NOTES.md').read_text()))
+        for operation in ('form','formfill','submit'):
+            commands.setdefault(operation,dict(name=operation,help='Use the shared career engine in its owned jobs browser.',
+                engine_only=True,browser=True))
+        if commands['form'].get('engine_only'):
+            capabilities.setdefault('form',dict(status='core-at-observed-application-origin',registration='on-first-application'))
         domains=sorted({command['domain'] for command in commands.values() if isinstance(command.get('domain'),str)})
         needs={}
         for operation,command in commands.items():
-            if command.get('transport','sign-in')=='public' or command.get('browser') is False:
+            if command.get('engine_only') or command.get('transport','sign-in')=='public' or command.get('browser') is False:
                 continue
             domain=command.get('domain') if isinstance(command.get('domain'),str) else None
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
@@ -223,6 +228,8 @@ class SiteAdapters:
             from runtime import HOME,read_json
             arguments.extend(['--feed-core',Path(__file__).with_name('feed_runtime.mjs').resolve().as_uri(),
                               '--feed-settings',json.dumps(read_json(HOME/'settings.json',{}).get('scan',{}))])
+        if selected.get('public_core'):
+            arguments.extend(['--public-core',Path(__file__).with_name('public-feed.mjs').resolve().as_uri()])
         namespace=selected.get('site',site)
         request = dict(site=knowledge['login'], adapter=site, command_site=namespace, operation=command, command=selected['name'], arguments=list(arguments), reader=knowledge['reader'],
                        argv=['run', 'jobs', '--site', knowledge['login'], '--', namespace, selected['name'], *arguments],
@@ -242,6 +249,8 @@ class SiteAdapters:
         if execute is not None:
             result = execute(request, context=context)
         else:
+            if selected.get('engine_only'):
+                raise Refused('ADAPTER_OWNED_BROWSER_REQUIRED','This generic form operation requires the career engine owned browser hook.')
             from integrations import run, script
             entry = script('SIGN_IN_SCRIPT', 'scripts/sign-in.mjs', '.devdroid/browser/runtime/scripts/sign-in.mjs')
             if selected.get('transport')=='public':

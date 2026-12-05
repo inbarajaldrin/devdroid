@@ -229,6 +229,14 @@ true by inclusion in the legacy scanned-platform document) and `channel`
 anonymous backend advertisement preserves availability, not an inferred choice
 to activate an additional search source.
 
+Missing form operations use generic `engine_only: true` descriptors for the
+owned career browser. Direct CLI invocation refuses with
+`ADAPTER_OWNED_BROWSER_REQUIRED`; submit still requires the current-request
+context. These future facilities require no speculative employer registration.
+Explicit company-bound source commands retain their exact declared domains and
+registration proof requirements. Context ownership, grants, native readback and
+final-action checks remain at the existing engine and sign-in boundaries.
+
 Settings maps `feed_recipes`, `page_scripts`, `search_arguments`, `search_config`
 and `searches` with an exact company-name key move into that company's layer.
 Conflicting company/settings definitions refuse. Unowned structured settings

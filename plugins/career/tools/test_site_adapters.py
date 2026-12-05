@@ -315,6 +315,23 @@ def test_runtime_upgrade_accepts_generated_manifest_without_rewriting_it(adapter
     assert api.describe('example')['generated_opencli'] is None
 
 
+def test_generic_future_form_requires_owned_hook_without_employer_registration(tmp_path):
+    root=tmp_path/'clis/public';root.mkdir(parents=True)
+    (root/'career.json').write_text(json.dumps({'version':1,'site':'public','platform':{'version':1,
+        'commands':{'search':{'name':'search','help':'Read public jobs','browser':False,'transport':'public'}}}}))
+    api=SiteAdapters(root.parent);knowledge=api.describe('public')
+    assert not knowledge['registration_needs']
+    assert all(knowledge['commands'][op]['engine_only'] for op in ('form','formfill','submit'))
+    assert knowledge['capabilities']['form']['registration']=='on-first-application'
+    context=object()
+    result=api.invoke('public','form',execute=lambda request,context=None:(request,context),context=context)
+    assert result['result'][0]['operation']=='form' and result['result'][1] is context
+    with pytest.raises(Refused) as error:api.invoke('public','formfill')
+    assert error.value.code=='ADAPTER_OWNED_BROWSER_REQUIRED'
+    with pytest.raises(Refused) as error:api.invoke('public','submit',context={'grant':True})
+    assert error.value.code=='CURRENT_REQUEST_REQUIRED'
+
+
 def test_generated_adapters_load_and_invoke_through_pinned_opencli(source, tmp_path, reader, browser_dependencies):
     import subprocess
     from reader_source import native_reader_source
