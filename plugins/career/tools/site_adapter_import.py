@@ -492,6 +492,9 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         commands=port['commands'] or {operation:port['command']}
         state.setdefault('companies',{})[variant]=dict(version=1,commands=commands,notes=port['notes'],
             capabilities={name:dict(status='implemented') for name in commands})
+        if port['observer_spec']:
+            state['observer_descriptor']=port['observer_spec']
+            state['companies'][variant]['observer_descriptor']=port['observer_spec']
         capability=dict(status='partial' if port['commands'] else 'implemented',company=variant,
             dependencies=port['dependencies'])
         if port['commands']:capability['operations']=list(commands)
@@ -544,7 +547,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
             platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'],capabilities=state.get('capabilities',{}),
-                **{key:state[key] for key in ('field_resolver','entry_resolver') if state.get(key)},
+                **{key:state[key] for key in ('field_resolver','entry_resolver','observer_descriptor') if state.get(key)},
                 **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
     # Validate every target before writing any output; staging is the updater's transaction.

@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 from runtime import Refused
-from site_adapters import identifier
+from site_adapters import identifier, validate_observer_descriptor
 
 
 def javascript_knowledge(text,mode):
@@ -134,10 +134,22 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
     if not isinstance(notes,list) or any(name not in files for name in notes):
         raise Refused('ADAPTER_PORT_FORMAT','Port notes must name emitted text files.')
     hashes={name:_sha(text.encode()) for name,text in sorted(files.items())}
+    observer=rendered.get('observer_descriptor')
+    observer_spec=None
+    if observer is not None:
+        if not browser or not isinstance(observer,dict):
+            raise Refused('ADAPTER_PORT_FORMAT','Saved-file observers belong to declared browser ports.')
+        observer=validate_observer_descriptor(observer,observer.get('sha256'),site=site)
+        artifact='stored-file-observer.json'
+        if (files.get(artifact)!=json.dumps(observer,sort_keys=True,separators=(',',':'))+'\n' or
+                any(spec['domain']!=observer['domain'] for spec in commands.values())):
+            raise Refused('ADAPTER_PORT_FORMAT','The observer artifact and declared browser domains must match its validated descriptor.')
+        observer_spec=dict(path=artifact,sha256=hashes[artifact])
     return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command) if command else None,commands=commands,notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
         field_resolver=rendered.get('field_resolver'),source_files=source_files,proof=proofs,
         entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
+        observer_descriptor=observer,observer_spec=observer_spec,
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)
 
 

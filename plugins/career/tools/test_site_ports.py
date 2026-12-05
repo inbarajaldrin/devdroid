@@ -31,6 +31,10 @@ def test_converted_saved_file_variant_routes_through_protected_or_owned_browser(
     api=SiteAdapters(clis);knowledge=api.describe('linkedin',company='stored-files')
     assert knowledge['registration_needs']==[dict(account='jobs',site='linkedin',domains=['www.linkedin.com'],required_for=['form','formfill'])]
     assert knowledge['capabilities']['stored_files']['status']=='partial'
+    descriptor=knowledge['observer_descriptor'];artifact='linkedin/stored-file-observer.json'
+    assert descriptor['site']=='linkedin' and descriptor['domain']=='www.linkedin.com'
+    assert knowledge['observer_file']['sha256']==receipt['files'][artifact]
+    assert api.describe('linkedin')['observer_descriptor']==descriptor
     port=next(port for port in receipt['ports'] if port['variant']=='stored-files')
     assert set(port['commands'])=={'form','formfill'} and port['command'] is None
     assert port['source_files']['linkedin_page.py']==hashlib.sha256(before).hexdigest()
@@ -52,6 +56,9 @@ def test_converted_saved_file_variant_routes_through_protected_or_owned_browser(
     with pytest.raises(Refused) as error:api.invoke('linkedin','submit',company='stored-files',execute=execute,context=context)
     assert error.value.code=='CURRENT_REQUEST_REQUIRED' and len(calls)==1
     assert (source/'linkedin_page.py').read_bytes()==before
+    (clis/artifact).write_text((clis/artifact).read_text()+' ')
+    with pytest.raises(Refused) as error:api.describe('linkedin')
+    assert error.value.code=='ADAPTER_OBSERVER_CHANGED'
 
 
 def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_path,public_runtime):
@@ -61,7 +68,7 @@ def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_pa
     original=Source(source);rendered=render_stored_files(original,'linkedin')
     with pytest.raises(Refused) as error:prepare_port(original,'linkedin','stored-files',rendered)
     assert error.value.code=='ADAPTER_PORT_FORMAT'
-    for change in ('submit','public','domain','proof','mixed','wrong-domain','name','missing-file','missing-runtime'):
+    for change in ('submit','public','domain','proof','mixed','wrong-domain','name','missing-file','missing-runtime','observer-hash','observer-file'):
         modified=deepcopy(rendered)
         if change=='submit':modified['commands']['submit']=modified['commands']['formfill']
         if change=='public':modified['commands']['formfill']['transport']='public'
@@ -72,6 +79,8 @@ def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_pa
         if change=='name':modified['commands']['formfill']['name']='submit'
         if change=='missing-file':modified['files'].pop('stored-file-action.js')
         if change=='missing-runtime':modified['files'].pop('stored-file-runtime.mjs')
+        if change=='observer-hash':modified['observer_descriptor']['observer']['sha256']='0'*64
+        if change=='observer-file':modified['files'].pop('stored-file-observer.json')
         with pytest.raises(Refused):prepare_browser_port(original,'linkedin','stored-files',modified)
 
 
