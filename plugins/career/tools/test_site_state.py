@@ -4,14 +4,15 @@ if __package__:
 else:
     import environment
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
 from integrations import OpenCLIBrowser
-from root_actions import root_source
 from runtime import Refused, write_json
+from site_adapters import OPENCLI_VERSION, normalizer_source
 from test_form_reader import reader
 
 
@@ -20,10 +21,7 @@ FIXTURES = HERE / 'fixtures/site-state'
 
 
 def normalizer():
-    return ((HERE / 'site-state.js').read_text()
-            .replace('__DOM_ROOTS__', root_source())
-            .replace('__STRUCTURED_FIELDS__', (HERE / 'structured-page.js').read_text())
-            .replace('__PROMPT_READER__', (HERE / 'prompt-page.js').read_text()))
+    return normalizer_source()
 
 
 def extension(platform, *, bindings='null', alter=''):
@@ -54,12 +52,21 @@ def open_browser(reader, tmp_path, monkeypatch, html, source):
     monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
     settings = {'live_browser_writes': 'Enabled', 'account': 'synthetic'}
     write_json(tmp_path / 'settings.json', settings)
-    (tmp_path / 'reader.js').write_text(source)
-    write_json(tmp_path / 'data/active.json', {'posting_id': 'fixture'})
-    write_json(tmp_path / 'data/postings/fixture.json', {'page_script': 'reader.js'})
+    home = tmp_path / 'home'
+    monkeypatch.setattr(Path, 'home', lambda: home)
+    adapter = home / '.opencli/clis/fixture'
+    adapter.mkdir(parents=True)
+    (adapter / 'reader.js').write_text(source)
+    write_json(adapter / 'career.json', dict(version=1, opencli=OPENCLI_VERSION, site='fixture',
+        platform=dict(version=1,
+            commands={name: dict(name=name, help=name + ' on the isolated local fixture')
+                      for name in ('form', 'formfill', 'submit')},
+            reader=dict(path='reader.js', sha256=hashlib.sha256(source.encode()).hexdigest()))))
+    write_json(tmp_path / 'data/postings/fixture.json', {'id': 'fixture', 'adapter': 'fixture'})
     browser = OpenCLIBrowser(settings, root=tmp_path, runner=reader.runner)
     browser.posting_id = 'fixture'
-    browser.open(reader.url, 'synthetic', 'fixture', 'owned-site-state')
+    page = browser.open(reader.url, 'synthetic', 'fixture', 'owned-site-state')
+    assert 'site_state' in page, 'The browser must read through the installed OpenCLI descriptor'
     return browser
 
 
