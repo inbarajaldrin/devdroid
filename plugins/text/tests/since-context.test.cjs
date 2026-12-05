@@ -1,7 +1,7 @@
 require('../../../test-support/home.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
-const {Ask}=require('../engine/lib/ask.cjs');
+const fs=require('node:fs'),path=require('node:path');
+const {Ask,inspectProcess}=require('../engine/lib/ask.cjs');
 const {write}=require('../engine/lib/store.cjs');
 const {answerFixture}=require('./helpers/engine-fixtures.cjs');
 
@@ -22,7 +22,7 @@ test('native bounded-tail inspection suppresses repeated briefing and a visible 
     JSON.stringify(row('user','result','call',[{type:'tool_result',tool_use_id:'tool',content:JSON.stringify({ok:true,id:sent.id})+'\nrc=0'}],now-400))+'\n');
   const script=path.join(f.directory,'fixture_inspection.py'),real=path.resolve(__dirname,'../../session-tools/skills/ask/scripts/ask.py');
   fs.writeFileSync(script,`import importlib.util,socket\nfrom unittest.mock import patch\nspec=importlib.util.spec_from_file_location('fixture_ask',${JSON.stringify(real)});ask=importlib.util.module_from_spec(spec);spec.loader.exec_module(ask)\nwith patch.object(ask,'native_roster',return_value=[{'sessionId':${JSON.stringify(f.target.id)},'name':'fixture'}]),patch.object(ask,'session_continuation',return_value=None),patch.object(ask,'moved_away',return_value=None),patch.object(ask,'direct_socket_send',side_effect=AssertionError('delivery forbidden')),patch.object(socket.socket,'connect',side_effect=AssertionError('socket forbidden')):\n ask.main()\n`);
-  const adapter=new Ask({directory:f.directory,script,execute:async(cmd,args,options)=>({stdout:execFileSync(cmd,args,{...options,env:{...options.env,HOME:f.directory},encoding:'utf8'})})}),observations=[];
+  const adapter=new Ask({directory:f.directory,script,execute:(cmd,args,options)=>inspectProcess(cmd,args,{...options,env:{...options.env,HOME:f.directory}})}),observations=[];
   f.ask.inspect=async(...args)=>{const info=await adapter.inspect(...args);observations.push({args,info});return info;};
   await f.e.receive(f.message({text:'first'}));assert.match(f.asks.at(-1)[1],/respond --stdin/);
   const seen=Object.values(f.e.state.briefed)[0],anchor={id:seen.id,marker:seen.marker};

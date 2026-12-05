@@ -346,7 +346,10 @@ class Engine {
         const p = await this.#relay.open(req.envelope);
         if (p.kind === 'inbound') {
           insist(p.from === this.config.linkedVia, 'UNTRUSTED_RELAY', 'Only the configured linked sender may forward input');
-          return this.receive(p.data, true,p.data.replay===true);
+          return new Promise((resolve,reject)=>{
+            // Intake and delivery errors still finish through receive's durable failure paths.
+            this.receive(p.data,true,p.data.replay===true,false,resolve).then(resolve,reject);
+          });
         }
         if (p.kind === 'publish') {
           insist((this.config.proxyReceivers || []).includes(p.from), 'UNTRUSTED_RELAY', 'Peer is not an authorized receiver');
@@ -1436,7 +1439,7 @@ class Engine {
     const chat=this.canonical(m.chat,m.chatAliases);
     return !this.rules().rules.some(r=>r.chat===chat) && !this.state.sent[m.quotedId];
   }
-  async receive(m, trustedRelay = false, replay = false, noticeReply = false) {
+  async receive(m, trustedRelay = false, replay = false, noticeReply = false, accepted) {
     if (!m?.id || !m.chat) return {ok:true,ignored:'non-content'};
     m.receivedAt ??= this.now();
     if (!m.unreadable && !String(m.text || '').trim() && !m.media) {
@@ -1453,7 +1456,7 @@ class Engine {
     try{
       // Active intake is durable disk work, not a held-failure capacity charge.
       require('./intake.cjs').retain(this.intakeDirectory,saved,trustedRelay,noticeReply);
-      const result=await this.inputContext.run(inputKey,()=>this.receiveInput(m,trustedRelay,replay,noticeReply));retained=!(result.duplicate&&result.status==='dispatching');return result;
+      const result=await this.inputContext.run(inputKey,()=>this.receiveInput(m,trustedRelay,replay,noticeReply,accepted));retained=!(result.duplicate&&result.status==='dispatching');return result;
     }catch(e){
       if(!e.held && !inputRefusal(e) && !Object.values(this.state.deliveries).some(d=>d.inputKey===inputKey && d.prompt) && !Object.values(this.state.sent).some(s=>s.inputKey===inputKey)){
         e.notDelivered=true;for(const d of Object.values(this.state.deliveries))if(d.inputKey===inputKey && !d.prompt)d.status='discarded';
@@ -1469,7 +1472,7 @@ class Engine {
   isEcho(m) {
     return this.state.sent[m.id] || m.fromMe && (messageIds.ours(m.id) || /^D3D0[A-F0-9]{28}A?$/.test(m.id) || parseStamp(m.text) || m.text?.startsWith(this.config.aiPrefix) || m.text?.startsWith(this.config.agentTag || '[agent]'));
   }
-  async receiveInput(m, trustedRelay = false, replay = false, noticeReply = false) {
+  async receiveInput(m, trustedRelay = false, replay = false, noticeReply = false, accepted) {
     // Only the in-process WhatsApp adapter and verified peer envelopes call this.
     if (!m?.id || !m.chat || (!m.unreadable && !String(m.text || '').trim() && !m.media)) return { ok: true, ignored: 'non-content' };
     m.chat = this.canonical(m.chat, m.chatAliases);
@@ -1526,20 +1529,28 @@ class Engine {
       if(trustedRelay && calls.some(call=>call.host===this.config.host))calls=calls.filter(call=>call.host===this.config.host);
       const forwarded = new Set(), results = [], errors = [];
       calls=calls.filter(call=>{if(!call.host || call.host===this.config.host)return true;if(forwarded.has(call.host))return false;forwarded.add(call.host);return true;});
-      if(calls.length===1 && !decision.unknownTags?.length)return await this.routeInput(m,calls[0],key,replay);
-      const operations=calls.map(call=>this.routeInput(m,call,key,replay));
+      if(calls.length===1 && !decision.unknownTags?.length)return await this.routeInput(m,calls[0],key,replay,accepted);
+      const pending=[];
+      const operations=calls.map(call=>accepted?new Promise((resolve,reject)=>{
+        const work=this.routeInput(m,call,key,replay,resolve);pending.push(work);work.then(resolve,reject);
+      }):this.routeInput(m,call,key,replay));
       if(decision.unknownTags?.length)operations.push(this.post(m.chat===this.config.ownerChat?m.chat:this.noticeChat(m.chat),this.config.aiPrefix+'Unknown agent tag: '+decision.unknownTags.map(t=>'@'+t).join(', ')+'. Use /list to find an agent.'+(decision.unknownTagReasons?.length?' '+decision.unknownTagReasons.join(' '):'')).then(()=>null));
       const outcomes=await Promise.allSettled(operations);
       for(const outcome of outcomes)if(outcome.status==='fulfilled'){if(outcome.value)results.push(outcome.value);}else errors.push(outcome.reason);
       if(errors.length)throw errors[0];
       const result=results.find(r=>!r.ignored) || results[0];
+      const receipt=results.length>1?{...result,deliveryIds:results.flatMap(r=>r.deliveryIds || (r.deliveryId?[r.deliveryId]:[]))}:result;
+      // All local calls must be retained before this envelope transfers responsibility.
+      accepted?.(receipt);
+      const completed=await Promise.allSettled(pending),failed=completed.find(outcome=>outcome.status==='rejected');
+      if(failed)throw failed.reason;
       this.state.inbound[key].status=result.ignored?'ignored':result.status==='forwarded'?'forwarded':'accepted';this.save();
-      return results.length>1?{...result,deliveryIds:results.flatMap(r=>r.deliveryIds || (r.deliveryId?[r.deliveryId]:[]))}:result;
+      return receipt;
     } catch(e) {
       this.state.inbound[key].status='failed';this.state.inbound[key].error={code:e.code || 'DELIVERY_FAILED',message:e.message};this.save();throw e;
     }
   }
-  async routeInput(m, decision, key, replay) {
+  async routeInput(m, decision, key, replay, accepted) {
     const sent = this.state.sent[m.quotedId];
     try {
       if (decision.host && decision.host !== this.config.host) {
@@ -1613,25 +1624,33 @@ class Engine {
           mediaNote = '\n[' + m.media.kind + ' attached: ' + file + '. ' + (['voice note','audio'].includes(m.media.kind) ? 'Transcribe locally before interpreting this message.' : 'Open the file to inspect it.') + ']';
         } catch (e) {const error=new Refusal('MEDIA_INTAKE_FAILED',m.media.kind+' could not be downloaded: '+e.message);error.notDelivered=true;throw error;}
       }
+      const hit = sent?.chat === m.chat ? sent : null;
+      const text = command?.type === 'instruction' ? 'Arguments: '+decision.args : m.text;
+      const content=info=>{
+        const quote=quotedBlock({hit,quotedText:m.quotedText,quotedType:m.quotedType,fromAgent:m.quotedOwn,inContext:hit?info.quoteInContext:false});
+        return String(text || '').slice(0,20000)+(quote?'\n'+quote:'')+mediaNote;
+      };
+      d.messageKey=m.key;
+      d.content={sender:m.senderLabel,body:content({}),marker:randomUUID().replaceAll('-','')};
+      const context=this.failureContext.getStore();
+      if(accepted){
+        // Retain the full quote until inspection can prove it is already visible.
+        d.prompt=this.deliveryPrompt(d);this.save();
+        if(context){write(context.file,{kind:'delivery',id:d.id,delivery:d,inputKey:d.inputKey});context.deliveryId=d.id;d.failureId=context.id;this.save();}
+        accepted({ok:true,status:'accepted',deliveryId:d.id});
+      }
       let info = {};
       if(command?.type !== 'script') d.target = await this.currentAgent(d.target, info);
-      const hit = sent?.chat === m.chat ? sent : null;
       const body = quoteBody({hit, quotedText:m.quotedText});
       const probe = hit && body.complete && sameTarget(hit.target,d.target) ? {messageId:hit.id, ...(hit.deliveryId?{deliveryId:hit.deliveryId}:{}), text:body.text} : undefined;
       // Every delivery checks compaction; only a complete quote requests a context scan.
       if (command?.type !== 'script' && this.ask.inspect) try { info = await this.pool.run(() => this.ask.inspect(d.target, probe, this.briefingAnchor(d.target))); } catch { /* Unknown history needs the full quote and briefing. */ }
       if(command?.type !== 'script') d.target = await this.currentAgent(d.target, info);
-      const quote = quotedBlock({ hit, quotedText: m.quotedText, quotedType: m.quotedType, fromAgent: m.quotedOwn,
-        inContext: hit ? info.quoteInContext : false });
-      const text = command?.type === 'instruction' ? 'Arguments: '+decision.args : m.text;
-      d.messageKey=m.key;
-      d.content={sender:m.senderLabel,body:String(text || '').slice(0,20000)+(quote ? '\n'+quote : '')+mediaNote,
-        marker:randomUUID().replaceAll('-','')};
+      d.content.body=content(info);
       // Continuity from quote inspection is consumed at dispatch; retained deliveries inspect again.
       (this.deliveryContinuity ||= new WeakMap()).set(d,info);
       d.prompt=this.deliveryPrompt(d);
       this.save();
-      const context=this.failureContext.getStore();
       if(context){write(context.file,{kind:'delivery',id:d.id,delivery:d,inputKey:d.inputKey});context.deliveryId=d.id;d.failureId=context.id;this.save();}
       if (command?.type === 'script') {
         await this.scriptDelivery(d);
