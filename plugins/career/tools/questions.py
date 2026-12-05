@@ -1058,10 +1058,10 @@ def _eff_indent(line: str) -> int:
 
 
 def _block_end(lines: list[str], i: int, indent: int, end: int) -> int:
-    """First line after i (within end) holding content at an indent <= indent."""
+    """Find the next peer, including an indentless sequence in a mapping's value."""
     for j in range(i + 1, end):
         if _content(lines[j]) and _eff_indent(lines[j]) <= indent:
-            if lines[j].lstrip().startswith("- ") and (len(lines[j]) - len(lines[j].lstrip(" "))) > indent:
+            if lines[j].lstrip().startswith("- ") and (len(lines[j]) - len(lines[j].lstrip(" "))) >= indent:
                 continue
             return j
     return end

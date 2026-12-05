@@ -111,6 +111,19 @@ def test_boolean_missing_leaf_expands_empty_mapping_without_reserializing_commen
     assert all(line.split('#', 1)[1] in paths.profile.read_text() for line in text.splitlines() if '#' in line)
 
 
+@pytest.mark.parametrize('reply,expected', [('Yes', True), ('No', False)])
+def test_empty_indentless_list_item_accepts_typed_fact_without_changing_neighbors(paths, reply, expected):
+    text = '# Keep header\nwork_history:\n- {}  # Keep selected item\n- {}  # Keep next item\nother: "Keep quotes"  # Keep unrelated\n'
+    paths.profile.write_text(text)
+    answered = Q.answer(paths, ask(paths)['id'], reply, by='phone')
+    assert answered['applied'] and not answered.get('apply_error'), answered.get('apply_error')
+    data = yaml.safe_load(paths.profile.read_text())
+    assert data['work_history'] == [{'current':expected}, {}]
+    assert type(data['work_history'][0]['current']) is bool
+    assert '- {}  # Keep next item\nother: "Keep quotes"  # Keep unrelated\n' in paths.profile.read_text()
+    assert '# Keep selected item' in paths.profile.read_text() and paths.profile.read_text().startswith('# Keep header\n')
+
+
 @pytest.mark.parametrize('reply', ['maybe', 'y', 'n', 'true', 'false', 'YES', '1', True, False, None, {'value': 'Yes'}])
 @pytest.mark.parametrize('apply_now', [True, False])
 def test_typed_boolean_rejects_noncanonical_or_vague_replies_before_any_write(paths, reply, apply_now):
