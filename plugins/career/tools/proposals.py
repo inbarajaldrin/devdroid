@@ -51,6 +51,10 @@ class PlanningWorkflow(Workflow):
                          agents=workflow.agents, text=workflow.text, posting_id=pid)
         self.directory = Path(directory)
         self.artifact_prefix = workflow.artifact(pid)
+        self.material_owner = workflow
+
+    def verified_materials(self, rec, *, roles=None):
+        return self.material_owner.verified_materials(rec, roles=roles)
 
     def adir(self, pid):
         if pid != self.posting_id:
@@ -166,7 +170,7 @@ def _page(step, origin, target):
     fields = []
     # Structural metadata only. An earlier applicant answer, completed personal
     # action, file value or verification can never seed a new application's facts.
-    keys = ('type', 'required', 'options', 'write', 'compare', 'context', 'section', 'choice_identity', 'id', 'aid')
+    keys = ('type', 'required', 'options', 'write', 'compare', 'context', 'section', 'choice_identity', 'id', 'aid', 'material_role', 'resume')
     for row in step['rows']:
         field = {key: deepcopy(row[key]) for key in keys if key in row}
         field.update(name=row.get('field_name', row['name']), value='', human_completed=False)
@@ -241,6 +245,7 @@ def propose(workflow, pid, *, template_id=None):
             source, observed = _template(workflow, rec, template_id)
             state['source_template'] = dict(id=source['id'], fill_digest=digest(observed),
                 layer=list(_layer(workflow, source)), explicit=template_id is not None)
+            workflow.ensure_materials(rec)
             before = _inputs(workflow, rec)
             scratch.mkdir(parents=True, exist_ok=True, mode=0o700)
             with tempfile.TemporaryDirectory(dir=scratch, prefix='preview-') as directory:

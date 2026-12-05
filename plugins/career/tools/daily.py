@@ -141,6 +141,7 @@ def approve(workflow, items, batch_digest, by='web'):
             staged = Workflow(staged_root, browser=NoExternal(), agents=NoExternal(), text=NoExternal())
             # Material remains at its chosen workspace paths; only decisions are staged.
             staged.material_digest = workflow.material_digest
+            staged.verified_materials = lambda rec, *, roles=None: workflow.verified_materials(workflow.record(rec['id']), roles=roles)
             baseline = {p:p.read_bytes() for directory in ('data','answers') for p in (staged_root / directory).rglob('*') if p.is_file()}
             for item in current['items']:
                 for box in item['review'].get('boxes', []):

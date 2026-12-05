@@ -628,7 +628,7 @@ class OpenCLIBrowser:
             const raw=core.fields.find(f=>sameSelector(f.selector,field.selector));
             if(raw?.human_only)field.human_only=true;
             const rule=RULES[field.name] || {};
-            for(const key of ['scope','meaning','profile_key','disposition','resume','subject','value_map'])if(rule[key]!==undefined)field[key]=rule[key];
+            for(const key of ['scope','meaning','profile_key','disposition','resume','material_role','subject','value_map'])if(rule[key]!==undefined)field[key]=rule[key];
             field.human_only ||= rule.human_only===true || STOPS.includes(field.name) || STOPS.includes(raw?.name) || STOPS.includes('selector:'+new URL(core.url).origin+'|'+(typeof field.selector==='string'?field.selector:JSON.stringify(field.selector)));
           }
           for(const key of ['next_control','previous_control','apply_control']) {

@@ -217,6 +217,9 @@ class Workflow:
         from application_schema import require_values
         try:require_values(fill)
         except Refused as error:missing.append(str(error))
+        if fill:
+            try:self.verified_materials(rec)
+            except Refused as error:missing.append(str(error))
         duplicate = self.duplicate_application(rec)
         if duplicate:
             missing.append("application already attempted under record " + duplicate)
@@ -698,15 +701,20 @@ class Workflow:
     def field_rule(self, field):
         label = field['name']
         stored = read_json(self.answer_path('labels.json'), {}).get(label, {})
-        observed = {k:field[k] for k in ('scope','meaning','profile_key','disposition','resume','subject','human_only','value_map') if k in field}
+        observed = {k:field[k] for k in ('scope','meaning','profile_key','disposition','resume','material_role','subject','human_only','value_map') if k in field}
         return {**stored, **observed} if stored.get('origin') == 'classifier' else {**observed, **stored}
 
     def classify(self, field, material):
         rule = self.field_rule(field)
+        explicit_role = rule.get('material_role')
+        if explicit_role is not None and (explicit_role not in ('resume','portfolio','cover_letter') or not upload_field(field)):
+            raise Refused('MATERIAL_ROLE','A document role must name resume, portfolio or cover_letter on an upload control.')
         if not rule.get('disposition'):
             rule = self.agents.task('classifier', dict(material, field={k:v for k,v in field.items() if k!='value'}))
             if not isinstance(rule, dict) or rule.get('disposition') not in ('draft','ask','profile'):
                 raise Refused('FIELD_MEANING', 'Classify this field as draft, ask, or profile in field-rules.json.')
+            if explicit_role is not None:
+                rule['material_role'] = explicit_role
             rule.setdefault('scope', 'application')
             rule.setdefault('meaning', field.get('field_name', field['name']))
             rule['origin'] = 'classifier'
@@ -719,6 +727,11 @@ class Workflow:
             raise Refused('FIELD_MEANING','A profile mapping names a confirmed profile key.')
         if rule.get('value_map') is not None and not isinstance(rule['value_map'],dict):
             raise Refused('FIELD_MEANING','An option mapping must be a value-to-label object.')
+        role = rule.get('material_role', field.get('material_role'))
+        if role is not None and (role not in ('resume','portfolio','cover_letter') or not upload_field(field)):
+            raise Refused('MATERIAL_ROLE','A document role must name resume, portfolio or cover_letter on an upload control.')
+        if role is None and rule.get('resume') and upload_field(field):
+            rule['material_role'] = 'resume'
         rule.setdefault('scope','application')
         rule.setdefault('meaning',field['name'])
         if rule.get('disposition') not in ('draft','ask','profile') or not isinstance(rule.get('meaning'),str) or not rule['meaning'].strip():
@@ -961,6 +974,54 @@ class Workflow:
             self.save(rec)
         return receipt
 
+    def material_roles(self, rec):
+        """Selected document roles are explicit record/config choices, not field labels."""
+        from application_materials import ROLES
+        config = self.settings.get('application_materials', {})
+        if not isinstance(config, dict):
+            raise Refused('MATERIAL_CONFIG','Application material choices must be an object.')
+        material = rec.get('materials') or {}
+        return [role for role in ROLES if material.get(role+'_pdf') or
+                role == 'resume' and self.settings.get('resume_pdf') or config.get(role)]
+
+    def verified_materials(self, rec, *, roles=None):
+        """Read exact stored receipts; approved restoration cannot prepare replacements."""
+        from application_materials import verify
+        selected = self.material_roles(rec) if roles is None else roles
+        from application_materials import _target
+        current = self.record(rec['id'])
+        if current.get('materials') != rec.get('materials') or _target(self,current) != _target(self,rec):
+            raise Refused('MATERIAL_CHANGED','The posting or selected documents changed while preparing the form.')
+        prepared = (rec.get('materials') or {}).get('prepared') or {}
+        directory = self.adir(rec['id']).resolve()
+        files = {}
+        for role in selected:
+            metadata = prepared.get(role)
+            reference = metadata.get('receipt') if isinstance(metadata, dict) else None
+            if not isinstance(reference, str) or Path(reference).is_absolute():
+                raise Refused('MATERIAL_RECEIPT','Prepare the selected '+role+' file before using it.')
+            path = directory / reference
+            if not path.resolve().is_relative_to(directory) or any(part.is_symlink() for part in (path,*path.parents)):
+                raise Refused('MATERIAL_RECEIPT','Material receipts must remain inside this application.')
+            receipt = read_json(path, {})
+            files.update(verify(self, rec, receipt, roles=[role]))
+        return files
+
+    def ensure_materials(self, rec, *, allow_prepare=True):
+        roles = self.material_roles(rec)
+        if not roles:
+            return {}
+        try:
+            return self.verified_materials(rec, roles=roles)
+        except Refused:
+            if not allow_prepare:
+                raise
+        receipt = self.prepare_materials(rec, roles=roles)
+        if receipt['state'] != 'ready':
+            hold = receipt['holds'][0]
+            raise Refused(hold['code'],hold['message'])
+        return self.verified_materials(rec, roles=roles)
+
     def park(self, rec):
         """Close an owned, complete unapproved form while retaining its review."""
         pid = rec['id']
@@ -1021,6 +1082,7 @@ class Workflow:
             if missing:
                 raise Refused('GATE', '; '.join(missing))
             self.approved_resume = (*approved, copy.deepcopy(ruling))
+        self.ensure_materials(rec, allow_prepare=approved is None and not (rec.get('ruling') or {}).get('submit_digest'))
         material = self.material(rec)
         url = (rec.get("posting") or {}).get("apply_url") or rec.get("url")
         company_url(url)
@@ -1082,6 +1144,7 @@ class Workflow:
 
     def _fill_page(self, rec, page, url, prefix, *, schema=None):
         pid = rec["id"]
+        input_material = self.material_digest(rec, include_rules=False)
         material = self.material(rec)
         fields = self.page(page, url, prefix=prefix, allow_empty=True)
         from posting_guard import check
@@ -1093,6 +1156,7 @@ class Workflow:
         fields = {name:{**self.classify(field, material), 'required':bool(field.get('required')),
                        **{key:field[key] for key in ('schema_key','schema_required','schema_binding') if key in field}}
                   for name,field in fields.items()}
+        selected_files = self.verified_materials(rec)
         cache = read_json(self.answer_path('saved.json'), {})
         old_country = (self.fill(pid) or {}).get("country")
         old_review = self.review(pid)
@@ -1130,8 +1194,8 @@ class Workflow:
             person_value=(normalize(name) in answers and answers[normalize(name)] is not None or
                           cached and (cached.get('personal') or cached.get('value')=='Ask me every time') or
                           prior and prior.get('options',[])==field.get('options',[]) or field.get('human_completed'))
-            chosen_resume=field.get('resume') and field.get('write',{}).get('command')=='upload' and ((rec.get('materials') or {}).get('resume_pdf') or self.settings.get('resume_pdf'))
-            use_adapter=not (explicit_mapping or person_value or chosen_resume)
+            chosen_file=field.get('material_role') in selected_files
+            use_adapter=not (explicit_mapping or person_value or chosen_file or upload_field(field) and field.get('material_role'))
             claimed=self.adapter_claims(field,page,material) if use_adapter else False
             resolved = self.adapter_answer(rec, field, page, material, cache) if use_adapter and (claimed is True or claimed is None and value is None) else {'matched': False}
             adapter_value = resolved['matched'] and not resolved.get('missing')
@@ -1141,11 +1205,12 @@ class Workflow:
                 value = None
                 field = dict(field, disposition='ask')
                 draft_note = str(resolved['missing']) if isinstance(resolved['missing'], str) else None
-            if field.get('resume') and field.get('write', {}).get('command') == 'upload':
-                resume = (rec.get('materials') or {}).get('resume_pdf') or self.settings.get('resume_pdf')
-                if not resume or not Path(resume).expanduser().is_file():
-                    raise Refused('UPLOAD_REQUIRED', 'Choose the resume file for this application.')
-                value, key = str(Path(resume).expanduser().resolve()), 'resume'
+            if chosen_file:
+                value, key = selected_files[field['material_role']]['path'], field['material_role']
+            elif field.get('material_role') and upload_field(field):
+                if required:
+                    raise Refused('UPLOAD_REQUIRED','Choose the required '+field['material_role']+' file before filling.')
+                value, key = '', 'empty upload'
             elif field.get('write', {}).get('command') == 'upload':
                 if value is not None:
                     if not isinstance(value,str) or not Path(value).expanduser().is_file():
@@ -1157,7 +1222,7 @@ class Workflow:
                     value, key = '', 'empty upload'
             classifier_rule=classified_rules.get(name,{})
             classifier_map=(classifier_rule.get('origin')=='classifier' and field.get('value_map')==classifier_rule.get('value_map'))
-            if key and isinstance(field.get('value_map'),dict) and not (adapter_value and classifier_map):
+            if key and isinstance(field.get('value_map'),dict) and not chosen_file and not (adapter_value and classifier_map):
                 value = field['value_map'].get(str(value),value)
             if AUTH_FACT.search(name) and not self.country(rec):
                 value = None
@@ -1235,10 +1300,12 @@ class Workflow:
                         missing = False
                     else:
                         value, source, missing = "", "missing", True
+            if chosen_file and value != selected_files[field['material_role']]['path']:
+                raise Refused('MATERIAL_SELECTION_CHANGED','The field answer differs from the selected prepared document; review the document choice first.')
             row = {"name": name, "label": field.get("visible_name") or field.get("field_name",name), "type": field.get("type", "text"),
                    **{key: field[key] for key in ('id', 'aid') if key in field},
                    "required": bool(field.get("required")), "options": field.get("options", []),
-                   **{key:field.get(key) for key in ("write","compare","scope","meaning","profile_key","disposition","resume","subject")},
+                   **{key:field.get(key) for key in ("write","compare","scope","meaning","profile_key","disposition","resume","material_role","subject")},
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence, **({"draft_note": draft_note} if draft_note else {}),
                    "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source in ("draft", 'adapter data') or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (required or source == "missing" or field.get("disposition") == "ask")}
             row.update({key:field[key] for key in ('schema_key','schema_required','schema_binding') if key in field})
@@ -1253,10 +1320,17 @@ class Workflow:
             rows.append(row)
             planned[name] = row
             write_json(plan_path, {"rows": list(planned.values()), "material_digest":current_material})
+        if self.verified_materials(rec) != selected_files or input_material != self.material_digest(rec, include_rules=False):
+            raise Refused('MATERIAL_CHANGED','Prepared documents changed while planning the field values.')
         for row in rows:
             empty_choice = (row.get('write') or {}).get('command') not in ('toggle-options','inspect-choice') and row.get("options") and row["value"] == "" and not row["required"]
             if not row.get("missing") and not row.get("human_completed") and row.get("source") != "existing optional" and not empty_choice and (not upload_field(row) or row["value"]):
                 if upload_field(row):
+                    role = row.get('material_role')
+                    if role:
+                        fresh = self.verified_materials(rec, roles=[role])[role]
+                        if fresh['path'] != row['value']:
+                            raise Refused('MATERIAL_CHANGED','The selected document changed before uploading.')
                     row["upload_name"] = Path(row["value"]).name
                     row["upload_sha256"] = hashlib.sha256(Path(row["value"]).read_bytes()).hexdigest()
                 receipt = self.browser.fill(row.get("field_name", row["name"]), row["value"], row["type"])
@@ -1953,6 +2027,7 @@ class Workflow:
         return review
 
     def _walk_saved(self, fill, edits=None):
+        self.verified_materials(self.record(fill['posting_id']))
         entries = fill.get("steps") or [{"id":"application", "url":fill["url"], "prefix":None,
                                           "rows":fill["rows"], "next_control":None, "submit_control":fill.get("submit_control")}]
         observed = self.browser.read()
@@ -1993,6 +2068,10 @@ class Workflow:
                 if not field or self.definition(field) != self.definition(row):
                     raise Refused("FORM_CHANGED", "A revisited field definition changed; no restoration was performed.")
                 if upload_field(row):
+                    if row.get('material_role'):
+                        selected = self.verified_materials(self.record(fill['posting_id']), roles=[row['material_role']])[row['material_role']]
+                        if selected['path'] != row['value']:
+                            raise Refused('MATERIAL_CHANGED','The approved upload no longer selects its prepared file.')
                     path = Path(row["value"])
                     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != row.get("upload_sha256"):
                         raise Refused("READBACK_MISMATCH", "The approved resume bytes are no longer available.")

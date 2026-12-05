@@ -11,6 +11,7 @@ import integrations
 from runtime import Refused,read_json,write_json
 from test_workflow import system,api
 from test_application_materials import generate_choices,dependency_run,TEXT
+from test_workflow import Browser,Agents,Text,seed,ready
 
 
 @pytest.fixture
@@ -144,3 +145,146 @@ def test_public_material_generation_uses_the_configured_role_and_renderer(select
     system.dispatch('prepare-materials','job-one',roles=['resume'])
     assert len(observed)==1 and system.record('job-one')['materials']['prepared']['resume']['generation']['draft_sha256']==entry['draft_sha256']
     assert not system.browser.opened and not (system.root/'.private/current-requests').exists()
+
+
+def test_fill_prepares_explicit_roles_before_open_and_uses_exact_files(selected,monkeypatch):
+    system,paths=selected
+    system.browser.fields=[dict(name=role,type='file',required=True,value='',material_role=role,
+        disposition='profile',scope='application',meaning=role) for role in paths]
+    original=system.browser.open
+    def opened(*args):
+        rec=system.record('job-one')
+        assert set(rec['materials']['prepared'])==set(paths)
+        assert system.verified_materials(rec)
+        return original(*args)
+    monkeypatch.setattr(system.browser,'open',opened)
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    fill=system.fill('job-one')
+    assert fill['complete'] and fill['material_digest']==system.material_digest(system.record('job-one'))
+    for row in fill['rows']:
+        assert row['material_role']==row['name'] and row['verified']
+        assert Path(row['value']).read_bytes()==paths[row['material_role']].read_bytes()
+        assert row['value']==system.record('job-one')['materials'][row['material_role']+'_pdf']
+    assert not system.browser.clicks and not (system.root/'.private/current-requests').exists()
+
+
+@pytest.mark.parametrize('required',[False,True])
+def test_semantic_upload_role_without_a_selected_file_is_optional_or_held(system,required):
+    system.browser.fields.append(dict(name='Work sample',type='file',material_role='portfolio',
+        required=required,value='',disposition='profile',scope='application',meaning='Work sample'))
+    system.dispatch('pick','job-one',decision='approved')
+    if required:
+        with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+        assert error.value.code=='UPLOAD_REQUIRED' and not system.browser.writes
+    else:
+        system.dispatch('fill','job-one')
+        row=next(row for row in system.fill('job-one')['rows'] if row['name']=='Work sample')
+        assert row['value']=='' and not row['missing']
+        assert all(write[0]!='Work sample' for write in system.browser.writes)
+
+
+@pytest.mark.parametrize('reply',['resume',None])
+def test_classifier_cannot_replace_an_explicit_document_role(selected,monkeypatch,reply):
+    system,paths=selected
+    system.browser.fields=[dict(name='Document',type='file',material_role='portfolio',required=True,value='')]
+    original=system.agents.task
+    def classify(role,context):
+        if role=='classifier':return dict(disposition='profile',resume=True,material_role=reply)
+        return original(role,context)
+    monkeypatch.setattr(system.agents,'task',classify)
+    system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
+    row=system.fill('job-one')['rows'][0]
+    assert row['material_role']=='portfolio' and Path(row['value']).read_bytes()==paths['portfolio'].read_bytes()
+
+
+def test_unproven_tailoring_holds_before_browser_open_or_write(selected):
+    system,_=selected
+    settings=read_json(system.root/'settings.json');settings['resume_mode']='per-application'
+    write_json(system.root/'settings.json',settings)
+    system.dispatch('pick','job-one',decision='approved')
+    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+    assert error.value.code=='MATERIAL_POLICY_UNPROVEN'
+    assert not system.browser.opened and not system.browser.writes and not system.agents.tasks
+
+
+def test_no_selected_document_skips_preparation_entirely(system,monkeypatch):
+    settings=read_json(system.root/'settings.json');settings.pop('resume_pdf');write_json(system.root/'settings.json',settings)
+    system.browser.fields=[system.browser.fields[0]]
+    monkeypatch.setattr(system,'prepare_materials',lambda *a,**kw:pytest.fail('No roles were selected.'))
+    system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
+    assert not system.record('job-one').get('materials',{}).get('prepared')
+    assert not (system.adir('job-one')/'materials').exists()
+
+
+def test_logical_source_changed_during_classification_holds_before_any_field_write(selected,monkeypatch):
+    system,paths=selected
+    original=system.agents.task
+    def classify(role,context):
+        result=original(role,context)
+        if role=='classifier' and context['field']['name']=='Start date':
+            paths['resume'].write_bytes(b'%PDF-1.4\nChanged chosen source\n%%EOF\n')
+        return result
+    monkeypatch.setattr(system.agents,'task',classify)
+    system.dispatch('pick','job-one',decision='approved')
+    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+    assert error.value.code=='MATERIAL_SOURCE_CHANGED'
+    assert not system.browser.writes and not system.browser.clicks
+
+
+def test_text_only_step_rechecks_selected_documents_after_classification(selected,monkeypatch):
+    system,paths=selected
+    system.browser.fields=[system.browser.fields[0]]
+    original=system.agents.task
+    def classify(role,context):
+        result=original(role,context)
+        if role=='classifier':paths['resume'].write_bytes(b'%PDF-1.4\nChanged selected CV\n%%EOF\n')
+        return result
+    monkeypatch.setattr(system.agents,'task',classify)
+    system.dispatch('pick','job-one',decision='approved')
+    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+    assert error.value.code=='MATERIAL_SOURCE_CHANGED' and not system.browser.writes
+
+
+def test_approved_restore_never_reprepares_stale_document(system,monkeypatch):
+    ready(system)
+    fill,review=system.fill('job-one'),system.review('job-one')
+    from workflow import digest
+    monkeypatch.setattr(system,'prepare_materials',lambda *a,**kw:pytest.fail('Approved restoration is read-only.'))
+    before=deepcopy(system.browser.writes)
+    Path(system.settings['resume_pdf']).write_bytes(b'%PDF-1.4\nChanged source\n%%EOF\n')
+    with pytest.raises(Refused):system.dispatch('resume-approved','job-one',fill_digest=digest(fill),review_digest=digest(review))
+    assert system.browser.writes==before and not system.browser.clicks
+
+
+def test_generated_proposal_and_actual_current_request_share_prepared_bytes(system,tmp_path,monkeypatch):
+    from proposals import propose
+    from workflow import Workflow
+    import tap_actions,work_requests
+    system.browser.fields=system.browser.fields[:2]
+    system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
+    seed(system,'fresh')
+    (system.root/'resume').mkdir();(system.root/'resume/source.txt').write_text(TEXT)
+    choices,_,_=generate_choices(system,tmp_path)
+    settings=read_json(system.root/'settings.json');settings.update(application_materials=choices,review_mode='one_tap')
+    settings['roles']['reviewer']={'enabled':False}
+    write_json(system.root/'settings.json',settings)
+    calls=[]
+    def execute(argv,**kwargs):
+        calls.append(argv);return dependency_run(argv,**kwargs)
+    monkeypatch.setattr(integrations,'run',execute)
+    plan=propose(system,'fresh')
+    assert plan['state']=='proposed',plan
+    rec=system.record('fresh');path=rec['materials']['resume_pdf']
+    assert b'/Type /Page' in Path(path).read_bytes() and len(calls)==1
+    assert rec['materials']['prepared']['resume']['generation']
+    assert not system.active_state('fresh')
+    shown=tap_actions.preview(system,['fresh'])
+    action=tap_actions.today(system,['fresh'],seen=shown['seen'],dispatcher=lambda *a,**kw:{'ok':True,'state':'queued'})
+    browser=Browser();browser.fields=browser.fields[:2]
+    actual=Workflow(system.root,posting_id='fresh',browser=browser,agents=system.agents,text=Text())
+    result=work_requests.execute(system.root,action['request_id'],workflow_factory=lambda pid:actual)
+    assert result['state']=='completed',result
+    row=next(row for row in actual.fill('fresh')['rows'] if row.get('material_role')=='resume')
+    assert row['value']==path and len(calls)==1 and actual.approval_content(actual.fill('fresh'))==plan['approved_content']
+    assert browser.clicks==['Submit application']

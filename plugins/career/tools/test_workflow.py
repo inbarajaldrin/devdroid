@@ -203,7 +203,7 @@ def make_system(tmp_path):
     (tmp_path / "profile.yml").write_text(yaml.safe_dump({
         "contact": {"email": "person@example.org"}, "standard_answers": {"Start date": "2027-01-01"}}))
     write_json(tmp_path / "settings.json", {"resume": str(tmp_path / "resume.txt"),
-        "resume_pdf": str(tmp_path / "resume.pdf"), "account": "demo", "resume_mode": "one resume", "review_min_words": 25})
+        "resume_pdf": str(tmp_path / "resume.pdf"), "account": "demo", "resume_mode": "as-is", "review_min_words": 25})
     settings = read_json(tmp_path / "settings.json")
     settings.update(application_assistance="Enabled", notifications="Enabled", notification_group={"id":"synthetic-career@g.us","name":"Career updates"}, recipes="Enabled")
     write_json(tmp_path / "settings.json", settings)
@@ -292,7 +292,7 @@ def test_first_end_to_end_slice_across_app_api_and_agent(system, api):
     assert [task[0] for task in system.agents.tasks].count("reviewer") == 2
     assert api("GET", "/postings/job-one/approve-submit")[1]["allowed"] is True
     code,receipt=api("POST", "/postings/job-one/approve-submit", {"by": "phone", "fill_digest":system.review("job-one")["fill_digest"]})
-    assert code==202
+    assert code==202,receipt
     applied = system.dispatch("submit", "job-one",current_request_id=receipt['request_id'])
     assert applied["status"] == "applied" and applied["submission"]["confirmed_at"]
     assert system.browser.clicks == ["Submit application"]
