@@ -113,6 +113,23 @@ def pick_resume(arg, rec):
     assert not result['complete'] and not result['code_complete']
 
 
+def test_information_write_policy_and_signature_dates_need_whole_step_automation_proof(tmp_path):
+    source=tmp_path/'source';source.mkdir()
+    (source/'apply_workday.py').write_text('''raise AssertionError("ORIGINAL_MUST_NOT_EXECUTE")
+def fill_my_information(page,ctx,step):
+    return fill_source_aids(page,ctx,only_if_empty=True,cascade=True)
+def fill_questions(page,ctx,step):
+    return fill_source_questions_and_signature_date(page,ctx,step)
+''')
+    receipt=convert(source,tmp_path/'clis')
+    checks={row['symbol']:row for row in receipt['binding_checks']}
+    assert set(checks)=={'fill_my_information','fill_questions'}
+    assert all(row['status']=='requires-automation-proof' and not row['proof'] for row in checks.values())
+    assert {'only-if-empty-preservation','alternatives-and-cascade-selection','required-leftover-resolution'}<=set(checks['fill_my_information']['expected_effects'])
+    assert 'self-id-signature-date' in checks['fill_questions']['expected_effects']
+    assert not receipt['complete'] and not receipt['code_complete']
+
+
 def test_source_submission_filename_runs_as_actual_public_data_and_effects_stay_pending(tmp_path,public_runtime):
     from site_adapters import SiteAdapters
     source=tmp_path/'source';source.mkdir()

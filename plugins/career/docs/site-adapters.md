@@ -378,6 +378,11 @@ requirements. They do not invent registrations or run directly. Browser
 replacement checks remain independent. The source experience bundle requires
 `requires-automation-proof` covering upload, work/education population, skills
 and links; a callable repeater primitive alone does not establish that effect.
+Its My Information step separately requires source field binding, profile/rule
+values, alternatives/cascades, only-if-empty preservation, native readback and
+required leftovers. Its Questions step requires answer resolution, the source
+self-identification signature date and native readback. A callable answer helper
+or one default text write does not establish these complete step effects.
 Pure shared URL-routing and required-field helpers are executable public data
 commands in the user `application-routing` adapter.
 

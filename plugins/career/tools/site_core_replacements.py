@@ -150,6 +150,14 @@ PAGE = {
 }
 
 
+_WORKDAY_AUTOMATION = {
+    'fill_my_experience': ['resume-upload','work-history-population','education-population','skills','links'],
+    'fill_my_information': ['source-aid-field-binding','profile-and-rule-values','alternatives-and-cascade-selection',
+                            'only-if-empty-preservation','native-value-readback','required-leftover-resolution'],
+    'fill_questions': ['question-answer-resolution','self-id-signature-date','native-value-readback'],
+}
+
+
 def replacement(module, node, *, tree=None):
     if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)):
         return None
@@ -180,9 +188,9 @@ def replacement(module, node, *, tree=None):
     else:
         return None
     binding='requires-visible-proof' if module.endswith('_page') else 'shared-engine'
-    if module=='apply_workday' and node.name=='fill_my_experience':
+    if module=='apply_workday' and node.name in _WORKDAY_AUTOMATION:
         binding='requires-automation-proof'
-        spec=dict(spec,semantic='Run experience population through the common workflow only after resume upload, repeated work/education entries, skills and links have whole-effect automation proof.',
-            expected_effects=['resume-upload','work-history-population','education-population','skills','links'],
+        spec=dict(spec,semantic='Replace this source step only after its declared answer, write-policy and population effects have whole-effect automation proof.',
+            expected_effects=list(_WORKDAY_AUTOMATION[node.name]),
             proof=[])
     return dict(spec, source_symbol=node.name, source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),binding=binding)
