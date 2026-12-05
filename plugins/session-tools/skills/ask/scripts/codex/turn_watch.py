@@ -26,7 +26,24 @@ def saved_name(thread_id):
     try:
         return json.loads(path.read_text())['name']
     except (OSError, ValueError, KeyError):
-        return thread_id
+        pass
+    # A thread named before /ask kept its own record still has the name Codex recorded for it.
+    index = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'session_index.jsonl'
+    name = None
+    try:
+        with index.open(encoding='utf-8') as lines:
+            for line in lines:
+                if thread_id not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get('id') == thread_id and row.get('thread_name'):
+                    name = row['thread_name']
+    except OSError:
+        pass
+    return name or thread_id
 
 
 @contextmanager

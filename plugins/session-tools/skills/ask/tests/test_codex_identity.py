@@ -9,8 +9,17 @@ import sys
 import time
 from unittest.mock import patch
 
+import shlex
+
 import pytest
 from test_ask import ask, codex
+
+
+def write_program(path, body):
+    """A fake program for a test: a /bin/sh entrance, since a #! line cannot hold a Python path with spaces."""
+    source = path.with_name(path.name + '-body.py')
+    source.write_text(body)
+    path.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' ' + shlex.quote(str(source)) + ' "$@"\n')
 
 THREAD = '00000000-0000-4000-8000-000000000010'
 CLAUDE = '00000000-0000-4000-8000-000000000020'
@@ -59,7 +68,7 @@ def test_codex_launch_strips_all_claude_markers(inherited_caller, tmp_path, monk
     captured = tmp_path / 'environment.json'
     binary = tmp_path / 'bin' / 'codex'
     binary.parent.mkdir()
-    binary.write_text(f'#!{sys.executable}\n'
+    write_program(binary, ''
         'import json, os\n'
         'from pathlib import Path\n'
         'observed = {k: v for k, v in os.environ.items() if k.startswith("CLAUDE_CODE_") '
@@ -90,7 +99,7 @@ def test_claude_launched_by_codex_uses_its_own_identity(inherited_caller, tmp_pa
     binary = tmp_path / 'bin' / 'claude'
     binary.parent.mkdir()
     row = {'sessionId': CLAUDE, 'name': 'claude-worker', 'messagingSocketPath': '/fixture/worker-inbox'}
-    binary.write_text(f'#!{sys.executable}\n' + '''
+    write_program(binary, '' + '''
 import json, os, subprocess, sys
 from pathlib import Path
 row = json.loads(os.environ['FIXTURE_WORKER_ROW'])

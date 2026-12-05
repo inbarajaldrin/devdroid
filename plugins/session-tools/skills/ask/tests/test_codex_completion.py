@@ -346,6 +346,17 @@ def test_direct_codex_transport_uses_the_calling_threads_saved_name(agents, monk
     assert 'From thread: codex-coordinator\n' in submitted[0]['input'][0]['text']
 
 
+def test_a_thread_named_before_ask_recorded_names_signs_with_codexs_own_name(agents, monkeypatch, tmp_path):
+    # career-update was named by Codex before /ask kept names, and signed as "an external process".
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    (tmp_path / 'session_index.jsonl').write_text(
+        json.dumps({'id': CALLER, 'thread_name': 'old-name'}) + '\n'
+        + json.dumps({'id': 'another-thread', 'thread_name': 'not-this-one'}) + '\n'
+        + json.dumps({'id': CALLER, 'thread_name': 'codex-coordinator'}) + '\n', encoding='utf-8')
+    assert codex.turn_watch.saved_name(CALLER) == 'codex-coordinator'
+    assert codex.turn_watch.saved_name('unknown-thread') == 'unknown-thread'
+
+
 def test_already_completed_await_recovers_the_full_answer_from_history(agents):
     agents.state.turn = completed(reply='saved answer')['params']['turn']
     output, _ = agents.cli(['--await', '--session', SID])
