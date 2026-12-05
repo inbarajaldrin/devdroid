@@ -20,6 +20,7 @@ CONTEXT_SCHEMA = dict(version=1, required=['profile', 'answers'],
 # Canonical AST of the reviewed Workday function whose work/education branches
 # fill inline without an entry Save. A different AST needs its own proof.
 _WORKDAY_INLINE_AST_SHA256 = '8450a6d6120db7635fed988db2d7414962926b6c538bef2188762dc84ce74630'
+_WORKDAY_PAGE_KIND_AST_SHA256 = '3c9c5547c3947bbf88bb91687c4b3543bf1bf006b1d47a5dbdf2695fc69580f2'
 
 
 def _inline_completion(function):
@@ -35,6 +36,28 @@ def _inline_completion(function):
         ' has no entry Save in any branch; inline completion requires full native readback of every bound field by the core planner.')
 
 
+def _expected_steps(source, rules):
+    from site_schema_reads import _fingerprint
+    module=source.module('apply_workday')
+    function=next((n for n in module['tree'].body if isinstance(n,ast.FunctionDef) and n.name=='page_kind'),None)
+    fillers=module['values'].get('FILLERS')
+    if function is None or _fingerprint(function)!=_WORKDAY_PAGE_KIND_AST_SHA256 or not isinstance(fillers,ast.Dict):
+        return None
+    linked=any(isinstance(k,ast.Constant) and k.value=='my_experience' and isinstance(v,ast.Name) and v.id=='fill_my_experience'
+               for k,v in zip(fillers.keys,fillers.values))
+    if not linked:
+        return None
+    try:
+        ordered=source.constant('apply_workday','STEP_KINDS')
+    except (KeyError,ValueError,TypeError):
+        return None
+    if not isinstance(ordered,list) or not all(isinstance(row,list) and len(row)==2 and all(isinstance(v,str) for v in row) for row in ordered):
+        return None
+    return dict(version=1,field='step.label',ordered=[dict(pattern=rx,flags='i',kind=kind) for rx,kind in ordered],kinds=['my_experience'],
+        aids=[r['aid'] for r in rules],evidence=dict(source='apply_workday.py',symbol='page_kind',
+        source_sha256=hashlib.sha256(ast.unparse(function).encode()).hexdigest()))
+
+
 def _subscript(node, variable):
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == variable:
         return node.slice.value if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str) else None
@@ -43,6 +66,16 @@ def _subscript(node, variable):
 def _rules(function):
     """Extract literal source aids and their adjacent entry expressions, never run a driver."""
     rules = []
+    required_tests = set()
+    for loop in ast.walk(function):
+        if (isinstance(loop,ast.For) and isinstance(loop.target,ast.Tuple) and
+                [getattr(n,'id',None) for n in loop.target.elts]==['i','j'] and
+                isinstance(loop.iter,ast.Call) and isinstance(loop.iter.func,ast.Name) and loop.iter.func.id=='enumerate' and
+                loop.iter.args and ast.unparse(loop.iter.args[0])=='jobs[:have]'):
+            for statement in loop.body:
+                if (isinstance(statement,ast.If) and isinstance(statement.test,ast.BoolOp) and isinstance(statement.test.op,ast.And) and
+                        _subscript(statement.test.values[0],'j')=='current'):
+                    required_tests.add(id(statement))
     def add(aid, path, item_path, expression, **extra):
         if not isinstance(aid, str) or not isinstance(item_path, str):
             raise ValueError('nonliteral entry binding')
@@ -74,7 +107,7 @@ def _rules(function):
                     add(ast.literal_eval(call.args[0]), 'education', key, ast.parse("e[%r]" % key, mode='eval').body)
                 elif current:
                     add(ast.literal_eval(call.args[0]), 'work_history', 'current', ast.parse("j['current']", mode='eval').body,
-                        when={'path':'current', 'equals':True})
+                        when={'path':'current', 'equals':True}, source_required=id(node) in required_tests)
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'school' for t in node.targets):
             for call in ast.walk(node.value):
                 if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == 'by':
@@ -131,6 +164,17 @@ def controls(field):
 def raw(value):
     return value.get('value') if isinstance(value, dict) else value
 
+def expected_page(page):
+    if EXPECTED_STEPS is None:
+        return False
+    import re
+    step=page.get('step')
+    label=step.get('label','') if isinstance(step,dict) else step if isinstance(step,str) else ''
+    for row in EXPECTED_STEPS['ordered']:
+        if re.search(row['pattern'],label,re.I):
+            return row['kind'] in EXPECTED_STEPS['kinds']
+    return any(field.get('aid') in EXPECTED_STEPS['aids'] for field in page['site_fields']+page['fields'])
+
 def resolve_entries(context, arguments):
     profile, answers, page = context.get('profile'), context.get('answers'), arguments.get('page')
     if not isinstance(profile, dict) or not isinstance(answers, dict):
@@ -146,6 +190,9 @@ def resolve_entries(context, arguments):
     if any(not isinstance(v, dict) for values in (fields, rows, repeaters) for v in values):
         raise ContextError('Page collections must contain objects')
     rules = {r['aid']:r for r in RULES}
+    if not repeaters and expected_page(page):
+        hold('Expected source experience step has no completely observed entry groups',code='ADAPTER_ENTRY_EXPECTED_GROUPS')
+        return result
     bound = {}
     for row in rows:
         rule = rules.get(row.get('aid'))
@@ -175,6 +222,8 @@ def resolve_entries(context, arguments):
     all_entries = []
     for group in repeaters:
         entries = group.get('entries')
+        if group.get('collapsed') or group.get('unreadable'):
+            hold('Expected entry group is collapsed or unreadable',selector=group.get('selector')); continue
         if group.get('observed_complete') is not True:
             hold('Repeater needs explicit current observed_complete certification', selector=group.get('selector')); continue
         if not locator(group.get('selector')) or not isinstance(entries, list) or not entries or any(not isinstance(e,dict) for e in entries):
@@ -215,7 +264,31 @@ def resolve_entries(context, arguments):
         if path in paths_seen:
             hold('Multiple repeaters claim one profile collection', profile_path=path); continue
         paths_seen.add(path)
-        if len(items) != len(entries) or any(not isinstance(i,dict) for i in items):
+        if any(not isinstance(i,dict) for i in items):
+            hold('Chosen profile entries must be explicit objects', profile_path=path); continue
+        required_facts = [r for r in RULES if r['profile_path']==path and r.get('source_required')]
+        unknown = False
+        for index,item in enumerate(items):
+            for rule in required_facts:
+                supplied=item.get(rule['item_path'])
+                if isinstance(raw(supplied),bool) and not (isinstance(supplied,dict) and supplied.get('confirm')):
+                    continue
+                facts=dict(profile_key=path+'.'+str(index)+'.'+rule['item_path'],type='checkbox',profile_fact=True,
+                    profile_path=path,item_index=index,group_selector=group['selector'],
+                    source=dict(source='apply_workday.py',symbol='fill_my_experience',source_expression=rule['source_expression']))
+                if index<len(entries):
+                    entry=entries[index]
+                    known=[binding for identity,binding in relevant if owners[identity][1] is entry and
+                           (binding[1]['item_path']==rule['item_path'] or (binding[1].get('when')or{}).get('path')==rule['item_path'])]
+                    if known:
+                        field,binding=known[0]
+                        facts.update(selector=field['selector'],entry_selector=entry['selector'],field=field,
+                            binding=dict(selector=field['selector'],item_path=binding['item_path'],**({'when':binding['when']} if 'when' in binding else {})))
+                hold('The source work loop requires a confirmed current boolean before any entry action',code='ADAPTER_ENTRY_FACT_REQUIRED',**facts)
+                unknown=True
+        if unknown:
+            continue
+        if len(entries)>len(items):
             hold('Current entries do not completely cover the chosen profile', selector=group['selector'], profile_path=path); continue
         if len({key(e.get('selector')) for e in entries}) != len(entries) or any(not locator(e.get('selector')) for e in entries):
             hold('Entry selectors must be exact and distinct', selector=group['selector']); continue
@@ -364,8 +437,9 @@ def render_entry_bindings(source, site):
     tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(),*expansion.constants.values(),
         *[n for n in expansion.functions.values() if n is not None]],type_ignores=[]))
     _verify(tree,expansion)
+    expected=_expected_steps(source,rules)
     code = ('from __future__ import annotations\nimport json\n' + ast.unparse(tree) + '\nRULES = ' + repr(rules) +
-            '\nINLINE_COMPLETION = ' + repr(_inline_completion(function)) + '\n' + RUNNER)
+            '\nINLINE_COMPLETION = ' + repr(_inline_completion(function)) + '\nEXPECTED_STEPS = ' + repr(expected) + '\n' + RUNNER)
     proof = dict(source='apply_workday.py',symbol='fill_my_experience',
         source_sha256=hashlib.sha256(ast.unparse(function).encode()).hexdigest(),status='verified',
         subset='current observed entry field bindings',
@@ -377,4 +451,6 @@ def render_entry_bindings(source, site):
         entry_rules=rules, normalizations=[dict(source_key='company',profile_path='work_history',item_path='employer',
             provenance='apply_workday.fill_my_experience j[company]; explicit canonical work_history employer mapping',conflict='hold')],
         entry_resolver=dict(company='entry-bindings',arguments=['--helper','resolve-entries'],context_schema=deepcopy(CONTEXT_SCHEMA),version=1,enabled=True))
+    if expected is not None:
+        result['entry_resolver']['expected_steps']=expected
     return result

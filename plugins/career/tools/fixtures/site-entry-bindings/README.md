@@ -17,7 +17,8 @@ DOM, or grant permission to fill or submit.
 
 Exact site references must match complete native fields. Every field must have
 exactly one current repeater-entry owner; every entry control must be covered.
-Profile entries and observed entries must have the same count and order. An
+Observed entries bind the chosen profile's prefix in source order; additional
+profile items have no entry or field selectors until they are observed. An
 explicit `observed_complete: true` on each current page repeater is required and
 propagated to its binding. Equal profile and page entry counts never certify
 completeness. An unknown control, missing entry, root ambiguity or legacy nth-only reference
@@ -67,6 +68,28 @@ the actual core Journey. It uses the original frozen Workday `FIELDS` reader.
 The checkbox begins at native `No`; false facts retain an end date, and true
 facts require one check followed by fresh observation after the fixture removes
 the now-irrelevant date controls. No fixture constructs an entry mapping.
+
+The missing-current Journey case starts without the profile leaf. A typed
+boolean Questions target records a canonical phone `Yes`/`No` answer while
+applying an actual bool to that leaf. Answering changes data only; a separate
+explicit resume fills the corresponding branch. The fixture checks zero DOM
+writes before that resume and no current-request creation throughout.
+
+The source work loop reads `j['current']` for each work item, including the
+compressed end-date branch. The renderer validates that required boolean for
+all chosen work items before proposing an Add or fill. A later item's missing
+fact identifies its profile path, index, observed group and source expression,
+with no future entry or field selector. The lateral-unknown fixture verifies a
+Questions hold with zero Add/fill activity and no pending action journal.
+
+`entry_resolver.expected_steps` declares the original ordered `STEP_KINDS`
+patterns, their source kinds and the entry aids. It is emitted only with a
+recognized structural `page_kind` and the `FILLERS` link to
+`fill_my_experience`; its evidence keeps the current unparser's source hash.
+The first matching pattern decides the kind, so My Information takes precedence
+over a later experience match. Only without a matching pattern may observed
+entry aids establish the expectation. An expected experience step with no
+observed groups holds, as does a collapsed or unreadable group.
 
 Run `/tmp/career-schedule-test-venv/bin/python -m pytest -q
 plugins/career/tools/test_site_entry_bindings.py` from the repository root.

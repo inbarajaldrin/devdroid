@@ -89,3 +89,24 @@ def fill_my_experience(p: WP.Page, ctx: dict, step: str) -> list[dict]:
     rows += fill_links(p, ctx, step)
     rows += fill_leftovers(p, ctx, step, {(r.get('field_key') or '').split('#')[0] for r in rows})
     return rows
+
+FILLERS = {'my_information': fill_my_information, 'my_experience': fill_my_experience, 'questions': fill_questions, 'disclosures': fill_questions, 'self_id': fill_questions, 'unknown': fill_questions}
+
+STEP_KINDS = [('create account|sign in', 'sign_in'), ('my information|personal information|contact information', 'my_information'), ('experience', 'my_experience'), ('questions|questionnaire', 'questions'), ('disclosures', 'disclosures'), ('self[- ]identif|disability', 'self_id'), ('^review', 'review')]
+
+def page_kind(st: dict) -> str:
+    if st.get('sign_in_wall'):
+        return 'sign_in'
+    if st.get('apply_manually'):
+        return 'apply_popup'
+    if (st.get('next_text') or '').strip().lower() == 'submit':
+        return 'review'
+    name = (st.get('step') or '').lower()
+    for rx, kind in STEP_KINDS:
+        if re.search(rx, name):
+            return kind
+    if st.get('apply') or st.get('continue_application'):
+        return 'posting'
+    if any(('assessment' in e.lower() for e in st.get('errors') or [])):
+        return 'assessment'
+    return 'unknown'

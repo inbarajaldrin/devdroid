@@ -54,7 +54,10 @@ def test_source_is_only_ast_and_proof_is_a_subset(program):
     assert rendered['command'] == dict(name='entry-bindings',site='workday',browser=False,transport='public',
         help='Bind current observed Workday entry fields to the chosen profile snapshot.')
     assert rendered['entry_resolver'] == dict(company='entry-bindings',arguments=['--helper','resolve-entries'],
-        context_schema=rendered['context_schema'],version=1,enabled=True)
+        context_schema=rendered['context_schema'],version=1,enabled=True,expected_steps=rendered['entry_resolver']['expected_steps'])
+    expected=rendered['entry_resolver']['expected_steps']
+    assert expected['field']=='step.label' and expected['kinds']==['my_experience']
+    assert expected['ordered']==[dict(pattern=rx,flags='i',kind=kind) for rx,kind in Source(FIXTURE).constant('apply_workday','STEP_KINDS')]
     assert rendered['replacements'] == {} and rendered['pending'] == []
     function = next(n for n in ast.parse((FIXTURE/'apply_workday.py').read_text()).body if isinstance(n,ast.FunctionDef))
     receipt, = rendered['proof']
@@ -257,6 +260,54 @@ def test_missing_facts_retain_exact_bindings_and_question_metadata(program,obser
     if name=='current':assert holds[0]['binding']['when']==dict(path='current',equals=False)
 
 
+def only_first_work_entry(observed):
+    page=observed['page']
+    page['repeaters'][0]['entries'].pop()
+    page['fields']=[f for f in page['fields'] if not f['selector'].startswith('#old-')]
+    page['site_fields']=[f for f in page['site_fields'] if not any((r or {}).get('sel','').startswith('#old-') for r in f['refs'].values())]
+
+
+def test_required_later_current_is_asked_without_future_selector_before_add(program,observed):
+    only_first_work_entry(observed)
+    observed['context']['profile']['work_history'][1].pop('current')
+    data=result(program,observed)
+    missing,=[h for h in data['holds'] if h['code']=='ADAPTER_ENTRY_FACT_REQUIRED']
+    assert data['groups']==[] and missing['profile_key']=='work_history.1.current'
+    assert missing['type']=='checkbox' and missing['group_selector']=='#work'
+    assert missing['profile_fact'] is True and missing['source']['source_expression']=="j['current']"
+    assert 'selector' not in missing and 'entry_selector' not in missing and 'field' not in missing
+
+
+def test_known_later_items_do_not_create_unobserved_entry_bindings(program,observed):
+    only_first_work_entry(observed)
+    data=result(program,observed)
+    assert data['holds']==[]
+    work=data['groups'][0]
+    assert len(work['entries'])==1 and work['entries'][0]['selector']=='#job-new'
+
+
+@pytest.mark.parametrize('label,expected',[
+    ('My Experience',True),('Experience',True),('My Information',False),
+    ('My Information and Experience',False),('Sign in Experience',False)])
+def test_expected_step_without_groups_uses_source_ordered_classifier(program,observed,label,expected):
+    observed['page'].update(step={'label':label},repeaters=[],fields=[],site_fields=[])
+    data=result(program,observed)
+    assert data['groups']==[] and bool(data['holds'])==expected
+    if expected:assert data['holds'][0]['code']=='ADAPTER_ENTRY_EXPECTED_GROUPS'
+
+
+def test_observed_source_entry_aids_expect_groups_without_inventing_heading(program,observed):
+    observed['page']['repeaters']=[]
+    data=result(program,observed)
+    assert any(h['code']=='ADAPTER_ENTRY_EXPECTED_GROUPS' for h in data['holds'])
+
+
+@pytest.mark.parametrize('condition',['collapsed','unreadable'])
+def test_certified_but_collapsed_or_unreadable_group_holds(program,observed,condition):
+    observed['page']['repeaters'][0][condition]=True
+    assert result(program,observed)['holds']
+
+
 @pytest.mark.parametrize('contract',['required-checkbox','text-type','wrong-write'])
 def test_false_no_readback_tolerance_requires_exact_native_controller(program,observed,contract):
     page=observed['page']
@@ -300,7 +351,8 @@ def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
     from test_workflow import Agents,Text,make_system
     from workflow import Workflow
     import yaml
-    current=request.param
+    later_unknown=request.param=='later-unknown'
+    current=False if later_unknown else request.param
     rendered=render_entry_bindings(Source(FIXTURE),'workday')
     home=tmp_path/'adapter-home';monkeypatch.setattr(Path,'home',classmethod(lambda cls:home))
     site=home/'.opencli/clis/workday';site.mkdir(parents=True)
@@ -323,6 +375,7 @@ def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
     base=make_system(tmp_path)
     profile=base.profile();profile['work_history']=[dict(title='Engineer',employer='Example Co',end=None if current else '2021-12')]
     if current is not None:profile['work_history'][0]['current']=current
+    if later_unknown:profile['work_history'].append(dict(title='Earlier role',employer='Earlier Co',end='2020-12'))
     (tmp_path/'profile.yml').write_text(yaml.safe_dump(profile))
     settings=read_json(tmp_path/'settings.json');settings.update(live_browser_writes='Enabled',notifications='Disabled')
     write_json(tmp_path/'settings.json',settings)
@@ -387,6 +440,22 @@ def test_generated_entry_unknown_current_requires_boolean_question_and_explicit_
     untouched()  # Answering a data question does not resume the browser journey.
     workflow.dispatch('fill','job-one')
     assert_generated_fill(workflow,reader,current)
+
+
+@pytest.mark.parametrize('generated_journey',['later-unknown'],indirect=True)
+def test_generated_entry_later_unknown_fact_is_asked_before_any_add_or_fill(generated_journey):
+    import questions
+    from runtime import Refused,read_json
+    workflow,reader,_=generated_journey
+    with pytest.raises(Refused) as error:workflow.dispatch('fill','job-one')
+    assert error.value.code=='ENTRY_PLAN_HOLD'
+    question,=[q for q in questions.list_q(workflow.question_paths())
+               if (q.get('applies_to')or{}).get('profile_key')=='work_history.1.current']
+    assert question['kind']=='yesno' and question['applies_to']['profile_value_type']=='boolean'
+    assert reader.command('eval',"[document.getElementById('job-title').value,document.getElementById('job-employer').value,window.checks,window.adds,window.finalClicks]")==['','',0,0,0]
+    journal=read_json(workflow.adir('job-one')/'entry-progress.json',{})
+    assert not any(step.get('after') for step in journal.get('steps',{}).values())
+    assert not reader.posts and not (workflow.root/'.private/current-requests').exists()
 
 
 @pytest.mark.parametrize('scenario',['complete','uncertified','legacy-id','unknown-current'])
