@@ -465,7 +465,8 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
                 for node in source.module(module)['tree'].body):
             candidates.append((site,'source-read','detail',render_site_reads))
     for site,module,symbol in [('bamboohr','apply_bamboohr','date_available'),
-            ('smartrecruiters','apply_smartrecruiters','answer'),('workday','apply_workday','prefill_source')]:
+            ('smartrecruiters','apply_smartrecruiters','answer'),('workday','apply_workday','prefill_source'),
+            ('linkedin','apply_linkedin','decide')]:
         if (root/(module+'.py')).is_file() and any(isinstance(node,ast.FunctionDef) and node.name==symbol
                 for node in source.module(module)['tree'].body):
             candidates.append((site,'answer-bindings','detail',render_answer_bindings))

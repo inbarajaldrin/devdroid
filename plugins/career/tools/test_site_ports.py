@@ -168,6 +168,29 @@ def test_converted_answer_resolver_uses_hashed_files_and_actual_public_command(t
     assert api.describe('bamboohr')['field_resolver'] is None
 
 
+def test_converted_linkedin_resolver_preserves_source_closure_and_bound_native_identity(tmp_path,public_runtime,snapshot):
+    source=tmp_path/'source';shutil.copytree(FIXTURES/'site-answer-bindings',source)
+    clis=tmp_path/'clis';receipt=convert(source,clis)
+    api=SiteAdapters(clis,runner=dependency_run);knowledge=api.describe('linkedin')
+    resolver=knowledge['field_resolver']
+    assert resolver['company']=='answer-bindings' and 'BOUND_ANSWERS.md' in resolver['files']
+    assert not knowledge['registration_needs']
+    row=dict(fid='text|First name#0',label='First name',widget='text',required=True,value='',
+        refs={'input':{'sel':'#first-name','nth':None}},options=[])
+    snapshot.update(step_fields=[row],step_labels=['First name'],channel='linkedin')
+    result=api.invoke('linkedin','detail',[*resolver['arguments'],'--context',json.dumps(snapshot),
+        '--input',json.dumps({'field':{'name':'First name','type':'text','selector':'#first-name'}})],company=resolver['company'])
+    assert result['result']['data']['matched'] and result['result']['data']['value']==snapshot['profile']['name']['first_name']
+    port=next(port for port in receipt['ports'] if port['site']=='linkedin' and port['variant']=='answer-bindings')
+    assert set(port['source_files'])=={'answers_index.py','apply.py','apply_linkedin.py','apply_workday.py','custom_apply.py'}
+    assert port['replacements']=={'apply_linkedin.py':['decide']}
+    assert not any(row.get('source')=='apply_linkedin.py' and 'decide' in row.get('definitions',[]) for row in receipt['pending'])
+    assert any('LinkedIn answer data' in note['text'] for note in result['knowledge']['notes'])
+    program=clis/'linkedin/bound-answers.py';program.write_text(program.read_text()+'\n# modified\n')
+    with pytest.raises(Refused) as error:api.describe('linkedin')
+    assert error.value.code=='ADAPTER_RESOLVER_CHANGED'
+
+
 def test_converted_schema_variant_injects_shared_public_core(tmp_path,public_runtime):
     source=tmp_path/'source';shutil.copytree(FIXTURES/'site-schema-reads',source)
     clis=tmp_path/'clis';receipt=convert(source,clis)
