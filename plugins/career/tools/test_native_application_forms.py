@@ -11,7 +11,8 @@ import pytest
 from test_form_reader import reader
 from runtime import CODE
 NATIVE=(CODE/"tools/fixtures/native-reader.js").read_text()
-from test_workflow import system
+from test_core_contracts import install_adapter_reader
+from test_workflow import current_request, system
 from runtime import Refused, read_json, write_json
 import integrations
 
@@ -54,12 +55,12 @@ def attach(system,reader,tmp_path,monkeypatch,html):
     script=tmp_path/'sign-in.mjs';script.write_text('// Synthetic sign-in entrance\n')
     monkeypatch.setenv('SIGN_IN_SCRIPT',str(script))
     settings=read_json(system.root/'settings.json');settings['live_browser_writes']='Enabled';write_json(system.root/'settings.json',settings)
-    folder=system.root/'recipes';folder.mkdir(exist_ok=True)
-    (folder/'native.js').write_text(NATIVE)
+    install_adapter_reader(tmp_path,monkeypatch,NATIVE,workspace=system.root)
     system.browser=integrations.OpenCLIBrowser(settings,root=system.root,runner=reader.runner)
     pid='fixture-'+hashlib.sha256(reader.url.encode()).hexdigest()[:12]
-    rec=system.record('job-one');rec.update(id=pid,url=reader.url,page_script="recipes/native.js")
+    rec=system.record('job-one');rec.update(id=pid,url=reader.url,adapter='fixture',adapter_application='fixture-application')
     write_json(system.root/'data/postings'/f'{pid}.json',rec)
+    system.browser.posting_id=pid
     system.dispatch('pick',pid,decision='approved')
     return pid
 
@@ -68,6 +69,7 @@ def approve_all(system,pid):
     for box in system.review(pid)['boxes']:
         if box['state']!='approved':system.dispatch('box',pid,name=box['name'],decision='approve',by='web')
     system.dispatch('approve-submit',pid,by='web',fill_digest=system.review(pid)['fill_digest'])
+    return current_request(system,pid)
 
 
 def test_authorized_preferences_public_username_and_referral_code_fill_natively(reader,system,tmp_path,monkeypatch):
@@ -97,10 +99,16 @@ def test_preceding_heading_preserves_other_person_and_employer_meaning(reader,sy
     assert any('Emergency contact' in b['name'] and b['missing'] for b in boxes)
 
 
-def test_certification_context_reaches_wrapped_name_field(reader):
+def test_certification_context_preserves_configurable_human_only_policy(reader,system,tmp_path,monkeypatch):
     from workflow import personal_control
-    page=reader(form(EMAIL+'<h3>Certification</h3><p>I certify that the information above is true.</p><div class="field"><label for="full">Full name</label><input id="full" required></div>'),extension=NATIVE)
-    assert personal_control(next(f for f in page['fields'] if f['selector']=='#full'))
+    attach(system,reader,tmp_path,monkeypatch,form(EMAIL+'<h3>Certification</h3><p>I certify that the information above is true.</p><div class="field"><label for="full">Full name</label><input id="full" required></div>'))
+    page=reader.command('eval',system.browser._reader()+'(true,{})')
+    field=next(f for f in page['fields'] if f['selector']=='#full')
+    assert 'Certification' in field['context'] and not personal_control(field)
+    write_json(system.answer_path('labels.json',write=True),{field['name']:{'human_only':True}})
+    reserved=reader.command('eval',system.browser._reader()+'(true,{})')
+    assert personal_control(next(f for f in reserved['fields'] if f['selector']=='#full'))
+    with pytest.raises(Refused):integrations.OpenCLIBrowser._safe(reserved)
 
 @pytest.mark.parametrize('case',['notice','banner','storage','hash'])
 def test_refusals_are_checked_before_intent(reader,system,tmp_path,monkeypatch,case):
@@ -110,14 +118,14 @@ def test_refusals_are_checked_before_intent(reader,system,tmp_path,monkeypatch,c
            'hash':''}[case]
     html=form(EMAIL+('<div style="height:520px"></div>' if case=='banner' else ''),extra).replace('<form id="application">','<form id="application" method="post" action="/confirmation">')
     pid=attach(system,reader,tmp_path,monkeypatch,html)
-    system.dispatch('fill',pid);approve_all(system,pid)
+    system.dispatch('fill',pid);request_id=approve_all(system,pid)
     if case=='hash':reader.command('eval',"history.replaceState({},'',location.href+'#changed');true")
     before=len(reader.posts)
     if case=='notice':
-        assert system.dispatch('submit',pid)['status']=='applied'
+        assert system.dispatch('submit',pid,current_request_id=request_id)['status']=='applied'
         assert len(reader.posts)==before+1
     else:
-        with pytest.raises(Refused):system.dispatch('submit',pid)
+        with pytest.raises(Refused):system.dispatch('submit',pid,current_request_id=request_id)
         assert not system.record(pid).get('submission',{}).get('attempted_at')
         assert len(reader.posts)==before
         assert not (system.adir(pid)/'submit-intent.json').exists()
@@ -143,9 +151,10 @@ def test_agreement_variants_inside_or_beside_form_are_in_approval(reader,agreeme
     assert 'arbitration' in page['submission_terms']
 
 @pytest.mark.parametrize('heading',['Sign up','Register to apply','Sign up / Register to apply'])
-def test_email_only_account_heading_is_a_stop(reader,heading):
+def test_email_only_account_heading_is_informational_without_an_authentication_field(reader,heading):
     page=reader(f'<h1>{heading}</h1><form>'+EMAIL+'<button>Next</button></form>')
     assert page['account_creation']
+    integrations.OpenCLIBrowser._safe(page)
 
 @pytest.mark.parametrize('style',['display:none','opacity:0;position:absolute;width:1px;height:1px','visibility:hidden'])
 def test_hidden_native_resume_upload_is_supported_with_verified_bytes(reader,system,tmp_path,monkeypatch,style):
@@ -154,8 +163,8 @@ def test_hidden_native_resume_upload_is_supported_with_verified_bytes(reader,sys
     system.dispatch('fill',pid)
     row=next(b for b in system.review(pid)['boxes'] if b['type']=='file')
     assert row['upload_sha256']==hashlib.sha256(Path(system.settings['resume_pdf']).read_bytes()).hexdigest()
-    approve_all(system,pid);before=len(reader.posts)
-    assert system.dispatch('submit',pid)['status']=='applied'
+    request_id=approve_all(system,pid);before=len(reader.posts)
+    assert system.dispatch('submit',pid,current_request_id=request_id)['status']=='applied'
     assert len(reader.posts)==before+1 and Path(system.settings['resume_pdf']).read_bytes() in reader.posts[-1][1]
 
 
@@ -196,15 +205,15 @@ def test_three_screen_form_first_pass_and_submit_cover_every_field(reader,system
     questions.answer(paths,q['id'],'90000',by='web')
     system.dispatch('fill',pid)
     assert len(system.review(pid)['boxes'])==20 and sum(role=='reviewer' for role,_ in system.agents.tasks)==1
-    approve_all(system,pid);before=len(reader.posts)
-    assert system.dispatch('submit',pid)['status']=='applied' and len(reader.posts)==before+1
+    request_id=approve_all(system,pid);before=len(reader.posts)
+    assert system.dispatch('submit',pid,current_request_id=request_id)['status']=='applied' and len(reader.posts)==before+1
     body=reader.posts[-1][1]
     assert b'salary=90000' in body and all(f'f{i}=v{i}'.encode() in body for i in range(18))
 
 
 def test_post_intent_replay_refusal_remains_honestly_uncertain(reader,system,tmp_path,monkeypatch):
     html=form(EMAIL).replace('<form id="application">','<form id="application" method="post" action="/confirmation">')
-    pid=attach(system,reader,tmp_path,monkeypatch,html);system.dispatch('fill',pid);approve_all(system,pid)
+    pid=attach(system,reader,tmp_path,monkeypatch,html);system.dispatch('fill',pid);request_id=approve_all(system,pid)
     original=system.browser.runner
     def runner(argv):
         result=original(argv)
@@ -213,21 +222,21 @@ def test_post_intent_replay_refusal_remains_honestly_uncertain(reader,system,tmp
             if not data.get('dry_run'):return original(argv)
         return result
     system.browser.runner=runner;before=len(reader.posts)
-    with pytest.raises(Refused):system.dispatch('submit',pid)
+    with pytest.raises(Refused):system.dispatch('submit',pid,current_request_id=request_id)
     assert len(reader.posts)==before+1 and system.record(pid)['submission']['attempted_at']
     assert system.record(pid)['status']=='submission_unconfirmed'
     message=read_json(system.root/'data/notifications.json')[-1]['message']
     assert 'confirm' in message.casefold()
     assert any(word in message.casefold() for word in ('uncertain','unconfirmed','not proof'))
-    with pytest.raises(Refused):system.dispatch('submit',pid)
+    with pytest.raises(Refused):system.dispatch('submit',pid,current_request_id=request_id)
     assert len(reader.posts)==before+1
     assert system.dispatch('confirm',pid)['status']=='applied' and len(reader.posts)==before+1
 
 
 def test_csp_native_submit_and_approval_guard_still_work(reader,system,tmp_path,monkeypatch):
     html='<meta http-equiv="Content-Security-Policy" content="script-src &apos;none&apos;; require-trusted-types-for &apos;script&apos;">'+form(EMAIL).replace('<form id="application">','<form id="application" method="post" action="/confirmation">')
-    pid=attach(system,reader,tmp_path,monkeypatch,html);system.dispatch('fill',pid);approve_all(system,pid)
-    assert system.dispatch('submit',pid)['status']=='applied'
+    pid=attach(system,reader,tmp_path,monkeypatch,html);system.dispatch('fill',pid);request_id=approve_all(system,pid)
+    assert system.dispatch('submit',pid,current_request_id=request_id)['status']=='applied'
 
 @pytest.mark.parametrize('heading',['Thanks for applying!','Your application was successfully submitted.'])
 def test_success_heading_variants_are_recognized(reader,heading):
@@ -249,16 +258,17 @@ def test_next_submitting_outside_posting_is_never_replayed_after_release(reader,
     system.dispatch('fill',pid)
     assert len(reader.posts)==before
     assert system.fill(pid)['submit_control']['name']=='Next'
-    with pytest.raises(Refused):system.dispatch('submit',pid)
+    unapproved_request=current_request(system,pid)
+    with pytest.raises(Refused):system.dispatch('submit',pid,current_request_id=unapproved_request)
     assert len(reader.posts)==before and not system.record(pid).get('submission',{}).get('attempted_at')
-    approve_all(system,pid)
+    request_id=approve_all(system,pid)
     if confirmed:
-        assert system.dispatch('submit',pid)['status']=='applied'
+        assert system.dispatch('submit',pid,current_request_id=request_id)['status']=='applied'
     else:
-        with pytest.raises(Refused):system.dispatch('submit',pid)
+        with pytest.raises(Refused):system.dispatch('submit',pid,current_request_id=request_id)
         assert system.record(pid)['status']=='submission_unconfirmed'
     assert len(reader.posts)==before+1
-    with pytest.raises(Refused):system.dispatch('submit',pid)
+    with pytest.raises(Refused):system.dispatch('submit',pid,current_request_id=request_id)
     assert len(reader.posts)==before+1
 
 
@@ -273,6 +283,6 @@ def test_small_embedded_question_cannot_disappear(reader):
 def test_resume_section_native_uploads_have_real_received_bytes(reader,system,tmp_path,monkeypatch,label,style):
     html=form(EMAIL+f'<h2>Resume</h2><div class="upload-control"><label for="file">{label}</label><input id="file" name="resume" type="file" required accept=".pdf" style="{style}"><button type="button" onclick="file.click()">Attach file</button></div>').replace('<form id="application">','<form id="application" method="post" enctype="multipart/form-data" action="/confirmation">')
     pid=attach(system,reader,tmp_path,monkeypatch,html)
-    system.dispatch('fill',pid);approve_all(system,pid)
-    assert system.dispatch('submit',pid)['status']=='applied'
+    system.dispatch('fill',pid);request_id=approve_all(system,pid)
+    assert system.dispatch('submit',pid,current_request_id=request_id)['status']=='applied'
     assert Path(system.settings['resume_pdf']).read_bytes() in reader.posts[-1][1]

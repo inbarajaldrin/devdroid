@@ -4,6 +4,7 @@ if __package__:
 else:
     import environment
 import copy
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -15,7 +16,8 @@ import integrations
 from field_policy import personal_control
 from integrations import Agents, OpenCLIBrowser
 from runtime import CODE, Refused, read_json, write_json
-from test_workflow import MATERIAL, api, field_contract, ready, seed, system
+from site_adapters import OPENCLI_VERSION, SiteAdapters
+from test_workflow import MATERIAL, api, current_request, field_contract, ready, seed, system
 
 
 
@@ -29,9 +31,10 @@ def test_company_login_alone_selects_the_sign_in_proof(system):
     system.save(rec)
     (system.root/'companies.yml').write_text('companies: [{name: Example Company, login: chosen-login}]')
     ready(system)
+    request_id=current_request(system)
     assert system.browser.opened[0][2]=='chosen-login'
     (system.root/'companies.yml').write_text('companies: [{name: Example Company, login: changed-login}]')
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=request_id)
     assert not system.browser.clicks
 
 
@@ -44,8 +47,9 @@ def test_arbitrary_widget_type_uses_declared_action_and_readback(system):
     system.browser.fields.append(field)
     ready(system)
     assert next(row for row in system.fill('job-one')['rows'] if row['name']==field['name'])['verified']
+    request_id=current_request(system)
     system.browser.fields[-1]['compare']={'mode':'digits'}
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=request_id)
     assert not system.browser.clicks
 
 
@@ -62,18 +66,19 @@ def test_agent_scope_and_meaning_control_reuse_and_saved_edits_revoke_approval(s
     assert system.cache_key({**rule,'meaning':'opposite polarity'},system.record('job-one'),personal=True)!=changed['id']
 
 
-def test_agent_added_human_stop_cannot_be_cleared(system):
+def test_user_human_only_rule_can_change_without_becoming_an_immutable_stop(system):
     field=field_contract({'name':'Invented guarded fact','value':'','type':'text'})
     rule={'disposition':'ask','scope':'person','meaning':'guarded fact','human_only':True}
-    write_json(system.root/'field-rules.json',{field['name']:rule})
+    write_json(system.answer_path('labels.json',write=True),{field['name']:rule})
     assert personal_control(system.classify(field,system.material(system.record('job-one'))))
-    write_json(system.root/'field-rules.json',{field['name']:{**rule,'human_only':False}})
-    assert personal_control(system.classify(field,system.material(system.record('job-one'))))
-    assert personal_control({'name':'Consent management experience','human_only':False})
+    write_json(system.answer_path('labels.json',write=True),{field['name']:{**rule,'human_only':False}})
+    assert not personal_control(system.classify(field,system.material(system.record('job-one'))))
+    assert not personal_control({'name':'Consent management experience','human_only':False})
+    assert personal_control({'name':'Consent management experience','human_only':True})
 
 
 def test_explicit_job_keys_catch_aliases_without_erasing_distinct_query_identity(system):
-    ready(system);system.dispatch('submit','job-one')
+    ready(system);system.dispatch('submit','job-one',current_request_id=current_request(system))
     rec=system.record('job-one');rec['job_key']='invented:1';system.save(rec)
     seed(system,'job-two',job_key='invented:1')
     other=system.record('job-two');other['url']='https://other.example.org/unrelated-address';system.save(other)
@@ -93,19 +98,44 @@ def test_declared_navigation_name_is_independent_of_its_words(system):
     system.browser.read=read
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
     assert any(name=='Review these details' for _,name in system.browser.moves)
-    approve(system);system.dispatch('submit','job-one')
+    approve(system);system.dispatch('submit','job-one',current_request_id=current_request(system))
     assert len(system.browser.clicks)==1
+
+
+def install_adapter_reader(tmp_path,monkeypatch,source,*,workspace):
+    """Install real, digest-checked platform/company/application adapter layers."""
+    home=tmp_path/'adapter-home'
+    site=home/'.opencli/clis/fixture'
+    site.mkdir(parents=True)
+    native='async(hashFiles,catalog,core)=>core'
+    (site/'platform.js').write_text(native)
+    (site/'company.js').write_text(source)
+    manifest=dict(version=1,opencli=OPENCLI_VERSION,site='fixture',
+        platform=dict(version=1,commands={name:dict(name=name,help=name+' fixture operation')
+            for name in ('search','detail','form','formfill','submit')},
+            reader=dict(path='platform.js',sha256=hashlib.sha256(native.encode()).hexdigest())),
+        companies={'fixture-company':dict(version=2,reader=dict(path='company.js',sha256=hashlib.sha256(source.encode()).hexdigest()))},
+        applications={'fixture-application':dict(version=3)})
+    write_json(site/'career.json',manifest)
+    monkeypatch.setattr(Path,'home',lambda:home)
+    (workspace/'companies.yml').write_text(yaml.safe_dump({'companies':[{'name':'Example Company',
+        'login':'example-company','adapter':'fixture','adapter_company':'fixture-company'}]}))
+    knowledge=SiteAdapters().describe('fixture',company='fixture-company',application='fixture-application')
+    assert knowledge['reader']['path']==str(site/'company.js')
+    assert [layer['version'] for layer in knowledge['layers']]==[1,2,3]
+    return site,manifest
 
 
 def reader_expression(tmp_path,monkeypatch,source,core):
     code=tmp_path/'code';(code/'tools').mkdir(parents=True)
     (code/'tools/form-page.js').write_text('(async () => ('+json.dumps(core)+'))()')
     monkeypatch.setattr(integrations,'CODE',code)
-    root=tmp_path/'workspace';(root/'recipes').mkdir(parents=True)
-    (root/'recipes/page.js').write_text(source)
-    write_json(root/'data/active.json',{'posting_id':'invented'})
-    write_json(root/'data/postings/invented.json',{'id':'invented','page_script':'recipes/page.js'})
+    root=tmp_path/'workspace';root.mkdir()
+    install_adapter_reader(tmp_path,monkeypatch,source,workspace=root)
+    write_json(root/'data/postings/invented.json',{'id':'invented','company':'Example Company',
+        'adapter':'fixture','adapter_application':'fixture-application'})
     browser=OpenCLIBrowser({},root=root)
+    browser.posting_id='invented'
     expression=browser._reader()+'(true,{})'
     run=subprocess.run(['node','--input-type=module','-e','console.log(JSON.stringify(await ('+expression+')));'],capture_output=True,text=True,check=True)
     return json.loads(run.stdout),browser
@@ -151,11 +181,18 @@ def test_any_configured_agent_uses_its_workspace_prompt_and_command(tmp_path,mon
     assert available('invented-agent',settings=settings)==[{'agent':'invented-agent','model':'model-1','label':'model-1'}]
 
 
-def test_workspace_script_edits_revoke_the_displayed_approval(system):
-    script=system.root/'page.js';script.write_text('(async (hashes,catalog,core) => core)')
-    rec=system.record('job-one');rec['page_script']='page.js';system.save(rec)
-    ready(system);script.write_text('(async (hashes,catalog,core) => ({...core,heading:"Changed"}))')
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+@pytest.mark.parametrize('update_digest',[False,True])
+def test_adapter_reader_edits_revoke_the_displayed_approval(system,tmp_path,monkeypatch,update_digest):
+    site,manifest=install_adapter_reader(tmp_path,monkeypatch,'async(hashes,catalog,core)=>core',workspace=system.root)
+    rec=system.record('job-one');rec.update(adapter='fixture',adapter_application='fixture-application');system.save(rec)
+    ready(system);request_id=current_request(system)
+    changed='async(hashes,catalog,core)=>({...core,heading:"Changed"})'
+    (site/'company.js').write_text(changed)
+    if update_digest:
+        manifest['companies']['fixture-company']['reader']['sha256']=hashlib.sha256(changed.encode()).hexdigest()
+        write_json(site/'career.json',manifest)
+    with pytest.raises(Refused) as error:system.dispatch('submit','job-one',current_request_id=request_id)
+    assert error.value.code==('STALE_REQUEST' if update_digest else 'ADAPTER_READER_CHANGED')
     assert not system.browser.clicks
 
 
@@ -199,7 +236,7 @@ def test_renaming_a_workspace_field_cannot_clear_its_guarded_selector(tmp_path,m
     core={'url':'https://example.org/role','fields':[{'name':'Native label','type':'text','selector':'#field'}],'unknown':[],'unreadable':[]}
     source='(async (hashes,catalog,core) => ({...core,fields:core.fields.map(f=>({...f,name:"Renamed field",human_only:false}))}))'
     page,browser=reader_expression(tmp_path,monkeypatch,source,core)
-    write_json(browser.root/'.private/human-stops.json',['selector:https://example.org|#field'])
+    write_json(browser.root/'.private/auth-stops.json',['selector:https://example.org|#field'])
     expression=browser._reader()+'(true,{})'
     result=subprocess.run(['node','--input-type=module','-e','console.log(JSON.stringify(await ('+expression+')));'],capture_output=True,text=True,check=True)
     assert json.loads(result.stdout)['fields'][0]['human_only']
