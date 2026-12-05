@@ -160,3 +160,50 @@ ownership before any manual recovery; the importer does not blindly resume it.
 Fixture validation proves storage and rollback logic only. It does not establish
 live account identity, install the phone shell, switch the actual website, or
 verify the deferred employer flows.
+
+## Login and 07:00 commands for the proving run
+
+Keep these operations inside the reviewed transaction. `SIGN_IN_ENTRY` is the
+installed sign-in CLI, `EXT_BRIDGE` is the confirmed source ext-bridge directory,
+`JOB_SITES` is the reviewed sites JSON, and `SOURCE_CHROME` is its installed
+Chrome for Testing executable. Keep all job sites in the one `jobs` login.
+Inspect an existing `jobs` record instead of overwriting it. Import only when
+that login is absent:
+
+```sh
+node "$SIGN_IN_ENTRY" migrate --registry "$EXT_BRIDGE/registry.json" \
+  --sites-from "$JOB_SITES" --login jobs
+node "$SIGN_IN_ENTRY" carry jobs --source-browser "$SOURCE_CHROME" --offline
+```
+
+For Aldrin, the retained review list has 11 job/SSO sites and excludes `claude-ai`.
+Review the company import's additional registration needs as part of the same
+plan. Recording a site does not grant form writes or assert employer sign-in.
+Use sign-in's explicit per-site grant when the person chooses filling; the
+current application tap remains the only submission request.
+
+The old launchd daily label is `com.aldrin.career-daily-run`, with
+`StartCalendarInterval = {Hour: 7, Minute: 0}`. Its old program invokes
+`Career/harness/daily-run/run.sh`. The other live labels to quiesce are
+`com.aldrin.career-serve`, `com.aldrin.career-gmail-watch`, and
+`com.aldrin.career-phone-deploy`. Preserve their definitions and verify absence
+before switching. The new daily job invokes the installed Python environment
+and installed `tools/schedule.py`, with `CAREER_HOME=$HOME/.devdroid/career`,
+the real OS HOME, the retained 07:00 calendar and `RunAtLoad=false`. The scheduler
+finds, filters, curates, checks mail and reminds; no schedule setting can enable
+filling or submitting.
+
+```sh
+launchctl bootout "gui/$(id -u)/com.aldrin.career-daily-run"
+launchctl bootout "gui/$(id -u)/com.aldrin.career-serve"
+launchctl bootout "gui/$(id -u)/com.aldrin.career-gmail-watch"
+launchctl bootout "gui/$(id -u)/com.aldrin.career-phone-deploy"
+```
+
+The reviewed switch operation bootstraps the new server, daily and phone
+service plists only after the importer publishes verified data and the shell
+receipt is ready. Record each new label in transaction evidence. Rollback
+boots out those new labels, retains all new request/submit/mail evidence, and
+restores the original definitions only after confirming new writers stopped.
+Restore the old 07:00 job last. A shutdown that cannot be proven leaves the
+migration hold in place instead of restarting old writers.
