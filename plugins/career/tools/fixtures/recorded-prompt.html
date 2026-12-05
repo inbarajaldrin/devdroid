@@ -1,0 +1,42 @@
+<h1>Application</h1>
+<form id="application" onsubmit="event.preventDefault();window.submits++">
+  <fieldset id="prompt" aria-label="Field of Study" data-path="[]" data-mode="cascade">
+    <legend>Field of Study</legend>
+    <div data-automation-id="multiselectInputContainer">
+      <div id="chips" data-automation-id="selectedItemList"></div>
+      <input id="search" data-automation-id="searchBox" type="text" aria-label="Field of Study" aria-controls="popup" autocomplete="off">
+    </div>
+  </fieldset>
+  <label>Unrelated answer<input id="unrelated" value="Synthetic fact"></label>
+  <button type="submit">Submit application</button>
+</form>
+<div id="popup" role="listbox">
+  <div data-automation-id="promptOption"><div data-automation-id="menuItem">
+    <div id="engineering" data-automation-id="promptLeafNode" data-kind="branch" data-key="engineering">Engineering</div>
+  </div></div>
+</div>
+<script>
+window.submits=0;window.promptClicks=0;window.promptCommits=0;
+const root=document.getElementById('prompt'),input=document.getElementById('search'),popup=document.getElementById('popup');
+function addChip(key,label){
+  const chip=document.createElement('span');chip.dataset.automationId='selectedItem';chip.dataset.key=key;chip.setAttribute('role','option');
+  chip.append(document.createTextNode(label));
+  const remove=document.createElement('button');remove.type='button';remove.textContent='Delete';chip.append(remove);
+  document.getElementById('chips').append(chip);input.value='';popup.hidden=true;
+}
+popup.addEventListener('click',event=>{
+  const option=event.target.closest('[data-kind]');if(!option)return;
+  window.promptClicks++;
+  if(option.dataset.kind==='branch'){
+    root.dataset.path=JSON.stringify([{key:option.dataset.key,label:option.textContent}]);
+    popup.innerHTML='<div data-automation-id="promptOption"><div data-automation-id="menuItem"><div id="robotics" data-automation-id="promptLeafNode" data-kind="leaf" data-key="robotics">Robotics</div></div></div>';
+  }else addChip(option.dataset.key,option.textContent);
+});
+input.addEventListener('keydown',event=>{
+  if(event.key==='Enter'){
+    event.preventDefault();window.promptCommits++;
+    if(root.dataset.mode==='wrong')addChip('other','Other discipline');
+    else if(root.dataset.mode!=='empty')addChip('robotics','Robotics');
+  }
+});
+</script>
