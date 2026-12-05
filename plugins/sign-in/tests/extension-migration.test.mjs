@@ -7,7 +7,7 @@ import net from 'node:net';
 import {spawn} from 'node:child_process';
 import {HOME,atomicJSON,run,privateDir,read} from '../lib/core.mjs';
 import {checksum,download,fileHashes,setup,doctor} from '../lib/setup.mjs';
-import {retireLegacyExtensions,daemonFile} from '../lib/legacy-control.mjs';
+import {retireLegacyExtensions,daemonFile,pendingExtensionMigrations} from '../lib/legacy-control.mjs';
 import {up,verifyBridge} from '../browser/ext-bridge.mjs';
 import {TRANSPORT_MARK} from '../browser/private-opencli.mjs';
 import {withBrowser,readState,writeState,mark,cftBinary,loginOrigins} from '../lib/carry.mjs';
@@ -21,9 +21,9 @@ async function launch(binary,args,{stdio}){
   await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return {pid:child.pid,child};
 }
 
-// Chrome is real. Delay only successful uninstall replies on its pipe, as a
-// cold key store does while Chrome finishes asynchronous extension data cleanup.
-async function slowUninstall(binary,args,{pipe,stdio}){
+// Chrome is real. Intercept only successful uninstall replies on its pipe to
+// reproduce delayed cleanup or a transient refusal without replacing transport.
+async function interceptUninstall(binary,args,{pipe,stdio},{delay=0,replyUninstall=value=>value}={}){
   const result=await launch(binary,args,{stdio:[...stdio.slice(0,3),'pipe','pipe']});
   const input=fs.openSync(pipe.paths[0],fs.constants.O_RDONLY|fs.constants.O_NONBLOCK),output=fs.openSync(pipe.paths[1],'r+'),uninstalls=new Set(),timers=new Set();
   let requests='',replies='';
@@ -39,13 +39,14 @@ async function slowUninstall(binary,args,{pipe,stdio}){
     while((at=replies.indexOf('\0'))>=0){
       const frame=replies.slice(0,at);replies=replies.slice(at+1);const reply=JSON.parse(frame);
       const deliver=()=>fs.writeSync(output,frame+'\0');
-      if(uninstalls.delete(reply.id)&&!reply.error){const timer=setTimeout(()=>{timers.delete(timer);deliver();},5500);timers.add(timer);}else deliver();
+      if(uninstalls.delete(reply.id)&&!reply.error){const timer=setTimeout(()=>{timers.delete(timer);fs.writeSync(output,JSON.stringify(replyUninstall(reply))+'\0');},delay);timers.add(timer);}else deliver();
     }
   });
   result.child.once('exit',()=>{clearInterval(poll);for(const timer of timers)clearTimeout(timer);});
   result.child.once('close',()=>{fs.closeSync(input);fs.closeSync(output);});
   return result;
 }
+const slowUninstall=(binary,args,options)=>interceptUninstall(binary,args,options,{delay:5500});
 
 function syntheticExtension(dir){
   privateDir(dir);
@@ -65,10 +66,49 @@ test('migration waits for cold uninstall cleanup and preserves a synthetic saved
   },{launch});
 });
 
-test('setup completes with a failed migration held closed, keeps every profile byte, and retries after transport upgrade',{timeout:60000},async t=>{
+test('one setup run retries a pending login after transport upgrade and ends healthy',{timeout:60000},async t=>{
+  testProcesses(t);
+  for(const failures of [1,2]){
+    const f=layer(t),chrome=discoverChrome().chrome;assert.ok(chrome);
+    const deps={...f.deps,chrome,focusRule:async()=>({desktop:'other'})};
+    await setup(f.file,f.source,deps);
+    const profile=read(f.file).accounts.work.bridge.profileDir;
+    privateDir(path.join(profile,'Default'));
+    atomicJSON(path.join(profile,'Default/Preferences'),{profile:{name:'Synthetic migration profile'}});
+    const before=fileHashes(profile);
+    // A valid extension works on retry; refuse uninstall replies on the first
+    // launches, as transient cleanup failures would be, on the real Chrome pipe.
+    syntheticExtension(path.join(f.root,'opencli-extension',pins.extension.version));
+    privateDir(path.dirname(daemonFile(f.root)));fs.writeFileSync(daemonFile(f.root),'legacy daemon');
+    const receiptFile=path.join(f.root,'install.json'),receipt=read(receiptFile);
+    receipt.files.opencli=fileHashes(path.join(f.root,'opencli'));
+    receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(path.join(f.root,'opencli-extension',pins.extension.version));atomicJSON(receiptFile,receipt);
+    deps.privateTransport=()=>fs.writeFileSync(daemonFile(f.root),TRANSPORT_MARK);
+    let attempts=0;
+    deps.maintenanceLaunch=async(binary,args,options)=>{
+      attempts++;
+      assert.deepEqual(fileHashes(profile),before);
+      assert.ok(!args.includes('--user-data-dir='+profile));
+      if(attempts>1){
+        assert.ok(fs.readFileSync(daemonFile(f.root),'utf8').startsWith(TRANSPORT_MARK));
+        assert.equal(pendingExtensionMigrations(f.file,f.root)[0].code,'EXTENSION_MIGRATION_PENDING');
+      }
+      if(attempts>failures)return launch(binary,args,options);
+      return interceptUninstall(binary,args,options,{replyUninstall:reply=>({id:reply.id,error:{code:-32000,message:'Failed to uninstall extension'}})});
+    };
+    const result=await setup(f.file,null,deps);
+    assert.equal(result.healthy,true);assert.equal(result.extensionMigrations,undefined);
+    assert.deepEqual(pendingExtensionMigrations(f.file,f.root),[]);
+    assert.equal((await doctor(f.file,deps)).healthy,true);
+    assert.equal(attempts,failures+1);
+  }
+});
+
+test('setup bounds failed migration retries, keeps every profile byte and the login blocked, and recovers on a later run',{timeout:60000},async t=>{
   testProcesses(t);
   const f=layer(t),chrome=discoverChrome().chrome;assert.ok(chrome);
-  const deps={...f.deps,chrome,maintenanceLaunch:launch,focusRule:async()=>({desktop:'other'})};
+  let attempts=0;
+  const deps={...f.deps,chrome,maintenanceLaunch:(...args)=>{attempts++;return launch(...args);},focusRule:async()=>({desktop:'other'})};
   await setup(f.file,f.source,deps);
   const a=read(f.file).accounts.work,profile=a.bridge.profileDir;
   await withBrowser(chrome,profile,endpoint=>writeState(endpoint,{cookies:[{name:'invented',value:'synthetic',domain:'portal.example.invalid',path:'/',expires:Date.now()/1000+86400}],storage:[]},loginOrigins(a)),{launch});
@@ -79,6 +119,7 @@ test('setup completes with a failed migration held closed, keeps every profile b
   const before=fileHashes(profile),prefs=fs.statSync(path.join(profile,'Default/Preferences')).mtimeMs;
   const result=await setup(f.file,null,deps);
   assert.equal(result.healthy,true);assert.equal(result.extensionMigrations.length,1);
+  assert.equal(attempts,3);
   assert.equal(result.extensionMigrations[0].code,'EXTENSION_MIGRATION_PENDING');assert.equal(result.extensionMigrations[0].step,'Extensions.loadUnpacked');
   assert.deepEqual(result.extensionMigrations[0].retry,['setup']);
   assert.deepEqual(fileHashes(profile),before);assert.equal(fs.statSync(path.join(profile,'Default/Preferences')).mtimeMs,prefs);
@@ -86,6 +127,10 @@ test('setup completes with a failed migration held closed, keeps every profile b
   const blocked={root:f.root,pid:async()=>assert.fail('pending login must not be inspected or opened'),compatible:async()=>assert.fail('pending login must not start a daemon')};
   await assert.rejects(up('work',a.bridge,blocked),{code:'EXTENSION_MIGRATION_PENDING'});
   await assert.rejects(verifyBridge(a.bridge,blocked),{code:'EXTENSION_MIGRATION_PENDING'});
+  // A setup whose completion reserve has been reached must not start retries.
+  const bounded=await setup(f.file,null,{...deps,setupDeadline:Date.now()+60000});
+  assert.equal(attempts,4);assert.equal(bounded.extensionMigrations[0].code,'EXTENSION_MIGRATION_PENDING');
+  assert.deepEqual(fileHashes(profile),before);
   syntheticExtension(path.join(f.root,'opencli-extension',pins.extension.version));
   const patched=read(receiptFile);patched.files['opencli-extension/'+pins.extension.version]=fileHashes(path.join(f.root,'opencli-extension',pins.extension.version));atomicJSON(receiptFile,patched);
   const retry=await setup(f.file,null,deps);assert.equal(retry.healthy,true);assert.equal(retry.extensionMigrations,undefined);

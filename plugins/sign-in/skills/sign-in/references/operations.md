@@ -49,7 +49,10 @@ apply to HTTP and WebSocket traffic. Website storage stays in the profile and th
 cookie-loss guard protects saved sign-ins during this maintenance.
 Migration runs on a private copy of the closed profile and publishes it only
 after Chrome exits and the cookie-loss guard passes. Extension cleanup has a
-60-second command budget to allow cold key-store initialization. If it fails,
+60-second command budget to allow cold key-store initialization. After the
+transport upgrade, setup retries pending copies up to twice in the same run,
+sharing two minutes across retries within the updater's ten-minute setup budget
+and reserving a minute for completion. If migration still cannot finish,
 setup and updates complete with `extensionMigrations` (`signInMigrations` in an
 update report): the login, failed step and retry instructions. The original
 profile stays unchanged, and controlled launch and verification refuse with
@@ -59,6 +62,9 @@ check Chrome's extension policy if uninstall was refused, then rerun setup.
 Setup retries pending copies even after the transport has been upgraded and
 clears the block only after successful migration. Do not reset the profile or
 sign out to resolve a migration failure.
+An update can retain a typed pending-login setup refusal only when a fresh
+doctor confirms the runtime is healthy and lists that same login as pending.
+Installation, transport and runtime health failures still fail the update.
 Private socket ownership records allow recovery after a crash only when the
 recorded process is dead, the socket inode still matches, and nothing answers
 there. Live or ambiguous endpoints refuse recovery.
@@ -79,7 +85,8 @@ Setup finds the installed Chrome (it never downloads one) and verifies
 downloads, pinned dependency integrity and runtime checksums before
 installation. An identical installed extension is reused; changed bytes
 refuse replacement. Runtime upgrades keep the previous runtime folder and preserve
-accounts and profiles. Setup never starts a browser or daemon. On KDE Plasma,
+accounts and profiles. Fresh setup starts no browser or daemon; extension
+migration opens only private profile copies. On KDE Plasma,
 setup offers one KWin window rule (in the approval window) so login windows never
 take focus; it keeps a copy of the rules file and changes nothing else. On GNOME,
 setup offers a small GNOME Shell extension (`devdroid-signin-focus@devdroid.org`,

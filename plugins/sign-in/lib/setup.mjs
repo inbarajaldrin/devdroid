@@ -109,7 +109,7 @@ export async function migrateLegacyLabels(file) {
 }
 
 export async function setup(accountsFile, accountsFrom, dependencies = {}) {
-  const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, focusRule: desktopFocus, ...dependencies };
+  const d = { execute: run, download, extract, root: HOME, target: platform(), chrome: null, focusRule: desktopFocus, setupDeadline: Date.now()+600000, ...dependencies };
   insist(Number(process.versions.node.split('.')[0]) >= 22, 'NODE_VERSION', 'Node 22 or newer is required');
   verifyRuntime(); dependencyLock();
   privateRoot(d.root);
@@ -278,10 +278,17 @@ async function upgradeRuntime(d, receiptFile, accountsFile) {
   const cliDir=path.join(d.root,'opencli'),extDir=path.join(d.root,'opencli-extension',pins.extension.version);
   verifyFiles(cliDir,receipt.files.opencli);verifyFiles(extDir,receipt.files['opencli-extension/'+pins.extension.version]);
   const legacy=fs.existsSync(daemonFile(d.root))&&!fs.readFileSync(daemonFile(d.root),'utf8').startsWith(TRANSPORT_MARK);
-  await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch,pendingOnly:!legacy});
+  let pending=await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch,pendingOnly:!legacy});
   (d.privateTransport||((cli,ext)=>{patchOpenCLI(cli,d.root);patchExtensionTransport(ext); }))(cliDir,extDir);
   receipt.files.opencli=fileHashes(cliDir);receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(extDir);
   atomicJSON(receiptFile,receipt);
+  // Retry only protected, pending copies after publishing the private transport.
+  // A completed Chrome launch can leave its key store warm. Share two minutes across retries,
+  // reserving a minute of the updater's ten-minute setup budget for completion.
+  const deadline=Math.min(d.setupDeadline-60000,Date.now()+120000);
+  for(let retry=0;pending.length&&retry<2&&Date.now()+40000<deadline;retry++){
+    pending=await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch,pendingOnly:true,deadline});
+  }
   // Verify an extension against its receipt before applying a missing page-script wrapper,
   // then record the patched hashes. Running browsers load it on their next start.
   const extensionKey = `opencli-extension/${pins.extension.version}`, extensionDir = path.join(d.root, extensionKey);
