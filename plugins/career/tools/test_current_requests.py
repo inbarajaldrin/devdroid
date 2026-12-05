@@ -75,3 +75,24 @@ def test_claimed_final_action_is_bound_to_one_browser_and_consumed_once(tmp_path
     requests.begin_action(workflow,record['id'],'one',browser=browser)
     with pytest.raises(Refused):requests.begin_action(workflow,record['id'],'one',browser=browser)
     assert requests.read(record['id'])['applications']['one']['execution_started_at']
+
+
+@pytest.mark.parametrize('change',['native-proof','review'])
+def test_one_tap_claim_freezes_full_live_evidence_in_addition_to_displayed_content(tmp_path,change):
+    workflow=Application();requests=CurrentRequests(tmp_path)
+    workflow.approval_content=lambda fill:dict(rows=copy.deepcopy(fill['rows']),terms=fill['submission_terms'])
+    shown=dict(id='one',approved_content=workflow.approval_content(workflow.fill('one')),material_digest='exact-material')
+    record=requests.issue(workflow,[shown],by='phone',intent='apply')
+    # Live native/upload evidence can be collected while executing the requested
+    # proposal. It becomes exact when the final action is claimed.
+    workflow.fills['one']['native_proof']={'receipt_id':'current-owned-upload'}
+    claimed=requests.claim(workflow,record['id'],'one',browser={'tab':'owned-tab'})
+    execution=claimed['applications']['one']['execution']
+    assert execution['fill_digest']==requests.snapshot(workflow,'one')['fill_digest']
+    requests.validate(workflow,record['id'],'one',state='claimed')
+    if change=='native-proof':workflow.fills['one']['native_proof']['receipt_id']='different-owned-upload'
+    else:workflow.reviews['one']['boxes'].append({'new native verification':'different'})
+    assert workflow.approval_content(workflow.fill('one'))==shown['approved_content']
+    with pytest.raises(Refused) as error:requests.begin_action(workflow,record['id'],'one',browser={'tab':'owned-tab'})
+    assert error.value.code=='STALE_REQUEST'
+    assert not requests.read(record['id'])['applications']['one'].get('execution_started_at')

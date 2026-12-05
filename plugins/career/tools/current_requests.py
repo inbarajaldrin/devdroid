@@ -90,7 +90,7 @@ class CurrentRequests:
             raise Refused('CURRENT_REQUEST_REQUIRED', 'This request is no longer current for this application.')
         return record
 
-    def validate(self, workflow, request_id, pid, *, state='pending'):
+    def _checked_snapshot(self, workflow, request_id, pid, *, state='pending'):
         record = self.selection(request_id, pid, state=state)
         if record.get('intent') not in ('submit','apply'):
             raise Refused('CURRENT_REQUEST_REQUIRED', 'A request to fill never authorizes submission.')
@@ -99,12 +99,18 @@ class CurrentRequests:
         keys = ('fill_digest','review_digest','material_digest') if record['intent'] == 'submit' else ('approved_content','material_digest')
         if any(entry.get(key) != actual.get(key) for key in keys):
             raise Refused('STALE_REQUEST', 'The answers, review, material or consent terms differ from the user’s current request.')
-        return record
+        if state=='claimed' and entry.get('execution')!={key:actual[key] for key in ('fill_digest','review_digest','material_digest')}:
+            raise Refused('STALE_REQUEST','The live application proof changed after this final action was claimed.')
+        return record,actual
+
+    def validate(self, workflow, request_id, pid, *, state='pending'):
+        return self._checked_snapshot(workflow,request_id,pid,state=state)[0]
 
     def claim(self, workflow, request_id, pid, *, browser=None):
         with locked(self.directory):
-            record = self.validate(workflow, request_id, pid)
-            record['applications'][pid].update(state='claimed', claimed_at=now())
+            record,actual = self._checked_snapshot(workflow, request_id, pid)
+            record['applications'][pid].update(state='claimed', claimed_at=now(),
+                execution={key:actual[key] for key in ('fill_digest','review_digest','material_digest')})
             if browser is not None: record['applications'][pid]['browser']=deepcopy(browser)
             write_json(self._path(request_id), record)
             return record
