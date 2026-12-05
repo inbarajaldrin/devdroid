@@ -197,10 +197,16 @@ class Workflow:
                     missing.append(f"review or apply edit: {box['label']}")
                 if any(f.get("severity") == "block" for f in box.get("flags", [])):
                     missing.append(f"blocked box: {box['label']}")
+                if any(f.get('severity') == 'warn' for f in box.get('flags', [])):
+                    missing.append(f"resolve the reviewer warning: {box['label']}")
             for path in (self.root / "data/questions").glob("*.json"):
                 question = read_json(path)
                 target = question.get("applies_to") or {}
-                if (question.get("posting_id") or target.get("posting_id")) != pid or not (target.get("form_question") or target.get("form_facts")):
+                if (question.get("posting_id") or target.get("posting_id")) != pid:
+                    continue
+                if question.get('status') == 'open' or question.get('needs_reading'):
+                    missing.append('read and resolve the coordinator question: ' + question.get('title', question.get('id', pid)))
+                if not (target.get("form_question") or target.get("form_facts")):
                     continue
                 if question.get("status") == "dismissed":
                     continue
@@ -235,7 +241,7 @@ class Workflow:
                 if question.get("status") != "answered" or question.get("needs_reading") or not row or row["value"] != value:
                     missing.append("read and apply the Questions correction: " + target["form_question"])
         if any(m.get("posting_id") == pid and m.get("from") == "user" and not m.get("resolved_at")
-               for m in read_json(self.root / "data/chat.json", [])):
+               for m in self.messages()):
             missing.append("resolve the application comment in chat")
         return missing
 

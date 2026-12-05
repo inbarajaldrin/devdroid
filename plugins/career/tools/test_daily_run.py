@@ -73,9 +73,11 @@ def test_daily_submits_only_existing_personal_exact_digest_approval(system):
 
 
 def test_personal_digest_approval_does_not_clear_reviewer_warning_hold(system):
-    system.agents.flags = {'Why this role?': [{'severity': 'warn', 'text': 'This claim needs evidence.'}]}
     ready(system)
-    assert not system.gate('job-one')
+    review = system.review('job-one')
+    review['boxes'][2]['flags'].append({'severity':'warn', 'text':'This claim needs evidence.'})
+    write_json(system.adir('job-one')/'review.json', review)
+    assert any('warning' in reason for reason in system.gate('job-one'))
     enable(system)
     result = run_daily(system.root, workflow=system, instant=AT)
     assert not system.browser.clicks
