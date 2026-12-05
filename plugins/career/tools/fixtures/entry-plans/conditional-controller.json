@@ -1,0 +1,104 @@
+{
+  "page": {
+    "url": "https://fixture.invalid/application",
+    "step": {
+      "id": "experience"
+    },
+    "ready": true,
+    "fields": [
+      {
+        "name": "End",
+        "selector": "#end",
+        "type": "text",
+        "required": true,
+        "value": "",
+        "write": {
+          "command": "fill"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      },
+      {
+        "name": "Current",
+        "selector": "#current",
+        "type": "checkbox",
+        "required": false,
+        "value": "No",
+        "write": {
+          "command": "check"
+        },
+        "compare": {
+          "mode": "exact"
+        },
+        "options": []
+      }
+    ],
+    "repeaters": [
+      {
+        "selector": "#entries",
+        "name": "Observed entries",
+        "add_control": null,
+        "entries": [
+          {
+            "selector": "#item",
+            "name": "Observed item",
+            "field_selectors": [
+              "#end",
+              "#current"
+            ],
+            "save_control": null
+          }
+        ]
+      }
+    ]
+  },
+  "profile": {
+    "work_history": [
+      {
+        "current": false,
+        "end": "2023-12"
+      }
+    ]
+  },
+  "bindings": {
+    "version": 1,
+    "holds": [],
+    "groups": [
+      {
+        "selector": "#entries",
+        "observed_complete": true,
+        "profile_path": "work_history",
+        "entries": [
+          {
+            "selector": "#item",
+            "item_index": 0,
+            "completion": {
+              "mode": "inline",
+              "evidence": "Fixture source/hash proves inline entry updates."
+            },
+            "fields": [
+              {
+                "selector": "#end",
+                "item_path": "end",
+                "when": {
+                  "path": "current",
+                  "equals": false
+                }
+              },
+              {
+                "selector": "#current",
+                "item_path": "current",
+                "when": {
+                  "path": "current",
+                  "equals": true
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

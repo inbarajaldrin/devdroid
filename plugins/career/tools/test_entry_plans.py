@@ -341,3 +341,71 @@ def test_inline_pending_fill_preserves_no_replay_and_outside_entry_race_checks(o
     progress = advance(page, bindings, result)
     page['fields'][-1]['value'] = 'Unrelated entry changed'
     assert 'outside' in hold(page, profile, bindings, progress=progress)
+
+
+@pytest.fixture
+def conditional():
+    data = json.loads(FIXTURE.with_name('conditional-controller.json').read_text())
+    return data['page'], data['profile'], data['bindings']
+
+
+@pytest.mark.parametrize('required', [False, True])
+def test_self_controller_false_native_no_is_known_readback_and_never_unchecked(conditional, required):
+    page, profile, bindings = conditional
+    page['fields'][1]['required'] = required
+    result = plan_entries(page, profile, bindings)
+    assert result['next']['field']['selector'] == '#end'
+    assert result['next']['value'] == '2023-12'
+    progress = advance(page, bindings, result)
+    result = plan_entries(page, profile, bindings, progress=progress)
+    assert result['status'] == 'complete'
+    assert result['progress']['saved'][0]['values']['#current'] == 'No'
+
+
+def controller_transition(conditional):
+    page, profile, bindings = conditional
+    profile['work_history'][0] = dict(current=True)
+    result = plan_entries(page, profile, bindings)
+    assert result['next']['action'] == 'fill'
+    assert result['next']['field']['selector'] == '#current' and result['next']['value'] == 'Yes'
+    assert result['progress']['saved'] == []
+    return result
+
+
+def test_observed_controller_transition_precedes_blank_required_dependents_then_rebinds(conditional):
+    page, profile, bindings = conditional
+    result = controller_transition(conditional)
+    progress = advance(page, bindings, result)
+    page['fields'] = [field for field in page['fields'] if field['selector'] != '#end']
+    page['repeaters'][0]['entries'][0]['field_selectors'] = ['#current']
+    bindings['groups'][0]['entries'][0]['fields'] = [spec for spec in bindings['groups'][0]['entries'][0]['fields'] if spec['selector'] != '#end']
+    result = plan_entries(page, profile, bindings, progress=progress)
+    assert result['status'] == 'complete' and result['next'] is None
+    assert result['progress']['saved'][0]['values'] == {'#current': 'Yes'}
+
+
+def test_controller_transition_without_dependent_dom_change_holds_without_replay(conditional):
+    page, profile, bindings = conditional
+    result = controller_transition(conditional)
+    progress = dict(result['progress'], after=result['next'])
+    assert 'repeat' in hold(page, profile, bindings, progress=progress)
+    progress = advance(page, bindings, result)
+    assert hold(page, profile, bindings, progress=progress)
+
+
+@pytest.mark.parametrize('problem', ['native-yes', 'not-checkbox', 'not-self', 'bool-not-native-no', 'unknown', 'populated-dependent', 'unproven-completion', 'not-boolean'])
+def test_controller_exception_does_not_relax_other_false_predicates_or_unproven_actions(conditional, problem):
+    page, profile, bindings = conditional
+    controller = page['fields'][1]
+    specs = bindings['groups'][0]['entries'][0]['fields']
+    if problem == 'native-yes':controller['value'] = 'Yes'
+    elif problem == 'not-checkbox':controller['type'] = 'text';controller['write']['command'] = 'fill'
+    elif problem == 'not-self':profile['work_history'][0]['other'] = False;specs[1]['when']['path'] = 'other'
+    elif problem == 'bool-not-native-no':controller['value'] = False
+    elif problem == 'unknown':profile['work_history'][0].pop('current')
+    elif problem == 'not-boolean':profile['work_history'][0]['current'] = 'No'
+    elif problem == 'unproven-completion':bindings['groups'][0]['entries'][0].pop('completion')
+    else:
+        profile['work_history'][0]['current'] = True
+        page['fields'][0]['value'] = '2023-12'
+    hold(page, profile, bindings)

@@ -36,5 +36,14 @@ emitting a browser action. The declaration must remain present and unchanged
 on subsequent reads. An actual Save control conflicts with inline completion;
 missing Save alone never implies inline behavior or any application approval.
 
+A boolean checkbox that conditionally writes its own item path only when true
+can retain canonical native `No` as confirmed false readback. This exception
+does not apply to other false predicates and never clears a native `Yes`.
+For known true with native `No`, the explicitly bound controller is planned
+before blank dependent fields with the same predicate path. Each still needs
+complete native coverage and action/completion proof. After that single fill,
+fresh observation and bindings must resolve the dependent field state; stale
+required dependencies hold instead of replaying the controller action.
+
 This fixture proves the pure planner only. It does not certify a Workday
 application flow, browser containment, submission, uploads, skills or links.

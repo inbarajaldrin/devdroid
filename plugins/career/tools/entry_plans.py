@@ -61,6 +61,16 @@ def _enabled(item, binding):
     return type(value) is type(condition['equals']) and value == condition['equals']
 
 
+def _checkbox_controller(item, binding, field):
+    condition = binding.get('when')
+    if (field.get('type') == 'checkbox' and field.get('write', {}).get('command') == 'check' and
+            not binding.get('transform') and isinstance(condition, dict) and set(condition) == {'path', 'equals'} and
+            condition['equals'] is True and binding.get('item_path') == condition['path']):
+        value = _fact(item, condition['path'])
+        return value if type(value) is bool else None
+    return None
+
+
 def _value(item, binding, field):
     value = _fact(item, binding.get('item_path'))
     transform = binding.get('transform')
@@ -298,6 +308,13 @@ def plan_entries(page, profile, bindings, *, progress=None):
                     if identity['group_selector'] == group_selector and identity['entry_selector'] == selector), None)
                 if previous_identity and (previous_identity['item_index'] != index or previous_identity['profile_path'] != path):
                     _hold('An existing explicit entry identity changed after the action.')
+            transitions = {}
+            for field_selector, field in native.items():
+                spec = field_bindings[field_selector]
+                if _checkbox_controller(items[index], spec, field) is True and field.get('value') == 'No':
+                    if spec['item_path'] in transitions:
+                        _hold('A conditional controller has ambiguous native identity.')
+                    transitions[spec['item_path']] = field_selector
             changes, values = [], {}
             for field_selector, field in native.items():
                 spec = field_bindings[field_selector]
@@ -309,6 +326,14 @@ def plan_entries(page, profile, bindings, *, progress=None):
                 if field['write'].get('command') not in ('fill', 'type', 'select', 'check', 'toggle-options', 'inspect-choice', 'date-parts'):
                     _hold('This entry field has no supported native fill operation.')
                 if not _enabled(items[index], spec):
+                    if _checkbox_controller(items[index], spec, field) is False and field.get('value') == 'No':
+                        values[field_selector] = 'No'
+                        continue
+                    condition = spec.get('when') or {}
+                    if condition.get('path') in transitions and condition.get('equals') is False and field.get('value') == '':
+                        # A single proven controller write must precede fresh dependent discovery.
+                        values[field_selector] = ''
+                        continue
                     if field.get('required') or field.get('value') not in ('', None):
                         _hold('A false predicate still owns a required or populated current field.')
                     values[field_selector] = field.get('value')
@@ -316,7 +341,7 @@ def plan_entries(page, profile, bindings, *, progress=None):
                 expected = _value(items[index], spec, field)
                 values[field_selector] = expected
                 if not _same(field.get('value'), expected, field):
-                    if field.get('value') not in ('', None):
+                    if field.get('value') not in ('', None) and field_selector not in transitions.values():
                         _hold('A populated entry conflicts with its explicitly bound profile item.')
                     changes.append(dict(field=deepcopy(field), value=expected, profile_key=path + '.' + str(index) + '.' + spec['item_path']))
             record = next((r for r in saved if r.get('group_selector') == group_selector and r.get('entry_selector') == selector), None)
@@ -335,7 +360,8 @@ def plan_entries(page, profile, bindings, *, progress=None):
             common = dict(group_name=group['name'], group_selector=group_selector, profile_path=path, item_index=index,
                           entry_selector=selector, profile_digest=_digest(items))
             if changes:
-                candidates.append(dict(common, action='fill', **changes[0]))
+                change = next((change for change in changes if change['field']['selector'] in transitions.values()), changes[0])
+                candidates.append(dict(common, action='fill', **change))
             elif control and control['enabled']:
                 candidates.append(dict(common, action='save'))
             elif inline and not record:
