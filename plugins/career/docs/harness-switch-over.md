@@ -37,6 +37,19 @@ home replaces it. A failed switch restores that original home while retaining an
 new data separately. User overrides stay outside the installed plugin; updates
 replace its neutral defaults, web base and phone shell.
 
+## Release integration prerequisite
+
+- [ ] Before Aldrin's switch-over, rebase the Career integration onto the reviewed
+  `signin-keystore` work and reconcile its sign-in changes.
+
+That branch
+owns controlled-browser display provisioning and Linux saved-sign-in protection.
+Retain Career's shared jobs login, offline carry, disposable-probe isolation and
+native grant/request protections during reconciliation. Career's browser
+delegation and diagnostic handling must follow sign-in's receipts; Career does
+not provision a separate display or browser. Display validation belongs to
+sign-in's checklist.
+
 ## Preview and confirm once
 
 `/devdroid:update` discovers the old `CAREER_HOME` or saved pointer. If neither
