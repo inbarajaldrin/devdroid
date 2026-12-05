@@ -184,11 +184,62 @@ def test_key_only_selection_requires_one_exact_inspected_identity(reader):
     assert any('Unread selected dropdown identity' in reason for reason in read_native(reader, catalog)['unreadable'])
 
 
-def test_recorded_ashby_questions_keep_labels_and_refuse_unsupported_buttons(reader):
+def test_recorded_ashby_questions_have_generic_labels_search_and_button_contracts(reader):
     page = reader((RECORDED / 'ashby-questions.html').read_text())
-    assert [f['name'] for f in page['fields']] == ['Full Name', 'Location']
-    assert 'Unread combobox: Location' in page['unreadable']
-    assert 'Unread native field: Onsite Work Requirement' in page['unreadable']
-    assert 'Unread button answer: Yes' in page['unreadable'] and 'Unread button answer: No' in page['unreadable']
-    with pytest.raises(Refused):
+    assert not page['unreadable'], page['unreadable']
+    assert [f['name'] for f in page['fields']] == ['Full Name', 'Location', 'Onsite Work Requirement']
+    location, answer = page['fields'][1:]
+    assert location['type'] == 'combobox' and location['choice']['requires_search']
+    assert location['value'] == '' and location['choice']['search'] == ''
+    assert location['choice']['selection_known'] and not location['choice']['ready']
+    assert location['write'] == {'command': 'inspect-choice'}
+    assert answer['type'] == 'radio' and answer['options'] == ['Yes', 'No']
+    assert answer['write'] == {'command': 'choose-option', 'option': True}
+    assert answer['value'] == ''
+    assert 'five-day-a-week onsite role' in answer['context']
+    proxy = answer['proxy_selector']
+    reader.command('eval', 'document.querySelector(' + json.dumps(proxy) + ').checked=true')
+    assert reader.command('eval', reader.source)['fields'][-1]['value'] == ''
+    for label, target in answer['option_selectors'].items():
+        reader.command('eval', 'document.querySelectorAll("button[aria-pressed]").forEach(b=>b.setAttribute("aria-pressed","false"));document.querySelector(' + json.dumps(target) + ').setAttribute("aria-pressed","true")')
+        after = reader.command('eval', reader.source)
+        assert not after['unreadable'] and after['fields'][-1]['value'] == label
+
+
+def test_button_answers_preserve_ambiguity_and_unrelated_hidden_controls(reader):
+    html = (RECORDED / 'ashby-questions.html').read_text()
+    page = reader(html.replace('aria-pressed="false"', 'aria-pressed="true"'))
+    assert any('Ambiguous button selection' in reason for reason in page['unreadable'])
+    page = reader(html.replace('data-option="no">No', 'data-option="no">Yes'))
+    assert page['unreadable'] and any('Unread button answer' in reason for reason in page['unreadable'])
+    page = reader(html.replace('tabindex="-1" type="checkbox"', 'aria-label="I agree to terms" tabindex="-1" type="checkbox"'))
+    assert any('I agree to terms' in reason for reason in page['unreadable'])
+    reader(html)
+    reader.command('eval', 'document.querySelector("button[aria-pressed]").parentElement.insertAdjacentHTML("beforeend","<input type=checkbox tabindex=-1 aria-label=Unrelated>")')
+    page = reader.command('eval', reader.source)
+    assert any('Unrelated' in reason for reason in page['unreadable'])
+
+
+def test_button_consent_questions_remain_human_only(reader):
+    html = (RECORDED / 'ashby-questions.html').read_text().replace('Onsite Work Requirement', 'I agree to the privacy terms')
+    page = reader(html)
+    assert page['fields'][-1]['human_only']
+    with pytest.raises(Refused) as error:
         OpenCLIBrowser._safe(page)
+    assert error.value.code == 'SENSITIVE_FIELD'
+
+
+def test_adjacent_autocomplete_requires_one_question_and_explicit_selection(reader):
+    html = (RECORDED / 'ashby-questions.html').read_text()
+    reader(html)
+    reader.command('eval', 'document.querySelectorAll("[class]").forEach(n=>n.removeAttribute("class"))')
+    page = reader.command('eval', reader.source)
+    assert not page['unreadable']
+    assert page['fields'][1]['name'] == 'Location' and page['fields'][1]['type'] == 'combobox'
+    reader.command('eval', 'document.querySelector("[role=combobox]").value="Search text"')
+    page = reader.command('eval', reader.source)
+    assert page['fields'][1]['value'] == '' and page['fields'][1]['choice']['search'] == 'Search text'
+    assert any('Unread selected dropdown identity' in reason for reason in page['unreadable'])
+    reader(html.replace('Where are you currently based?', '<label>Different question</label>'))
+    page = reader.command('eval', reader.source)
+    assert any('Unread combobox' in reason for reason in page['unreadable'])

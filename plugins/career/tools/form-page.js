@@ -58,6 +58,24 @@
   };
   const choiceVisible=el=>visible(el) || Array.from(el.labels || []).some(visible);
   const nativeUpload=el=>el.type==='file' && formOf(el)===activeForm && !el.disabled && !el.parentElement.closest('[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
+  const adjacentQuestion=el=>{
+    for(let container=el.parentElement;container && container!==formOf(el) && container!==document.body;container=container.parentElement){
+      const inputs=Array.from(container.querySelectorAll('input,select,textarea')).filter(input=>input.type!=='hidden');
+      if(inputs.length!==1 || inputs[0]!==el)return null;
+      const labels=Array.from(container.querySelectorAll('label')).filter(label=>visible(label) && !label.querySelector('input,select,textarea'));
+      if(labels.length>1)return null;
+      if(labels.length===1 && labelText(labels[0])){
+        const label=labels[0],parts=Array.from(container.children).filter(node=>!node.contains(el) && !node.matches('input,select,textarea,button') && !node.querySelector('input,select,textarea,button')).map(labelText).filter(Boolean);
+        return {container,label,name:labelText(label),context:parts.join(' ')};
+      }
+    }
+    return null;
+  };
+  const adjacentAutocomplete=el=>{
+    if(!el.matches('input[role=combobox][aria-autocomplete=list][aria-haspopup=listbox][aria-expanded]'))return null;
+    const container=el.parentElement,question=adjacentQuestion(el);
+    return question && container.querySelectorAll('input,select,textarea').length===1 && container.querySelectorAll('button').length<=1 && !container.querySelector('[aria-pressed]') ? {container,question} : null;
+  };
   const selectShell=el=>{
     if(!el.matches('input.select__input[role=combobox][aria-autocomplete=list][aria-expanded]') || !el.id)return null;
     const shell=el.closest('.select-shell');
@@ -69,7 +87,7 @@
     const list=document.getElementById(ids[0]);
     return list?.getAttribute('role')==='listbox' && belongs(list) ? list : null;
   };
-  const ownedMenus=new Set(Array.from(document.querySelectorAll('input[role=combobox]')).filter(el=>belongs(el) && visible(el) && selectShell(el)).map(choiceList).filter(Boolean));
+  const ownedMenus=new Set(Array.from(document.querySelectorAll('input[role=combobox]')).filter(el=>belongs(el) && visible(el) && (selectShell(el) || adjacentAutocomplete(el))).map(choiceList).filter(Boolean));
   const widgetHelper=el=>{
     if(humanAction.test([name(el),questionLabel(el),precedingContext(el)].join(' ')))return false;
     // A hidden validity proxy belongs to its sole labelled combobox, not another answer.
@@ -96,15 +114,29 @@
     const options=group.map(name);
     return label && text(label) && options.every(Boolean) && new Set(options).size===options.length?{group,label,container,options}:null;
   };
+  const buttonAnswer=el=>{
+    if(!el.matches('input[type=checkbox][tabindex="-1"]') || visible(el) || el.disabled)return null;
+    const container=el.parentElement,buttons=Array.from(container.querySelectorAll('button'));
+    if(container.querySelectorAll('input,select,textarea').length!==1 || buttons.length!==2 || buttons.some(button=>button.parentElement!==container || !visible(button) || button.disabled || !['true','false'].includes(button.getAttribute('aria-pressed'))))return null;
+    const options=buttons.map(text);
+    if(new Set(options.map(option=>option.toLowerCase())).size!==2 || !options.every(option=>/^(yes|no)$/i.test(option)))return null;
+    const question=adjacentQuestion(el);
+    if(!question)return null;
+    const explicit=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ');
+    if(explicit && explicit.toLowerCase()!==question.name.toLowerCase())return null;
+    return {container,buttons,options,question};
+  };
+  const buttonAnswers=new Map(Array.from(document.querySelectorAll('input[type=checkbox]')).filter(belongs).map(el=>[el,buttonAnswer(el)]).filter(([,answer])=>answer));
+  const ownedButtons=new Set(Array.from(buttonAnswers.values()).flatMap(answer=>answer.buttons));
   for(const el of document.querySelectorAll('input,select,textarea')){
     if(!belongs(el) || widgetHelper(el) || ['hidden','submit','button','reset','image'].includes(el.type))continue;
-    const multi=checkboxGroup(el);
-    if(!visible(el) && !nativeUpload(el) && !(multi && choiceVisible(el))){
+    const multi=checkboxGroup(el),answer=buttonAnswers.get(el);
+    if(!visible(el) && !nativeUpload(el) && !answer && !(multi && choiceVisible(el))){
       if(!el.parentElement.closest('[hidden],[aria-hidden=true]') || el.closest('details:not([open])'))unread(el,'Unread native field: '+name(el));
       continue;
     }
     const type=el.tagName==='TEXTAREA'?'textarea':el.tagName==='SELECT'?'select':el.type || 'text';
-    const shell=selectShell(el);
+    const nativeShell=selectShell(el),autocomplete=nativeShell?null:adjacentAutocomplete(el),shell=nativeShell || autocomplete?.container;
     if(el.getAttribute('role')==='combobox' && el.tagName!=='SELECT' && !shell)unread(el,'Unread combobox: '+name(el));
     if(el.tagName==='SELECT' && el.multiple)unread(el,'Unread multiple selection: '+name(el));
     const legend=el.closest('fieldset')?.querySelector('legend');
@@ -113,7 +145,9 @@
     let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
     if(field.human_only && type!=='checkbox')field.value='';
     if(shell){
-      const list=choiceList(el),key=selector(el),label=field.name,search=el.value || '';
+      const list=choiceList(el),key=selector(el),label=field.name,rawSearch=el.value || '';
+      const selectedOptions=autocomplete?Array.from(list?.querySelectorAll('[role=option][aria-selected=true]') || []).filter(visible):[];
+      const search=autocomplete && selectedOptions.length===1 && rawSearch===text(selectedOptions[0]) ? '' : rawSearch;
       if(shell.querySelector('.select__multi-value,.select__value-container--is-multi') || list?.getAttribute('aria-multiselectable')==='true')unread(el,'Unread multiple selection: '+label);
       const optionKey=node=>node?.getAttribute('data-value') || Array.from(node?.querySelector('.iti__flag')?.classList || []).find(c=>/^iti__[a-z]{2}$/.test(c)) || '';
       const live=Array.from(list?.querySelectorAll('[role=option]') || []).filter(option=>visible(option) && option.getAttribute('aria-disabled')!=='true').map(option=>({label:text(option),selector:selector(option),key:optionKey(option)}));
@@ -123,15 +157,19 @@
       const cached=choiceCatalog[key],cachedQuery=cached?.query || '';
       const inspected=!!(cached?.label===label && Array.isArray(cached.options) && cached.options.length && (search ? cachedQuery===search : !requires_search || cachedQuery));
       const catalog=inspected?cached.options:live;
-      const selected=shell.querySelector('.select__single-value'),selected_key=optionKey(selected),selectedText=text(selected);
+      const selected=autocomplete?selectedOptions.length===1?selectedOptions[0]:null:shell.querySelector('.select__single-value'),selected_key=optionKey(selected),selectedText=text(selected);
       const keyed=selected_key && catalog.filter(option=>option.key===selected_key);
       const value=selected_key ? keyed.length===1?keyed[0].label:'' : selectedText;
       const emptyProxy=Array.from(shell.querySelectorAll('input[aria-hidden=true][required][tabindex="-1"]')).some(proxy=>!proxy.value);
-      const selection_known=shell.querySelectorAll('.select__single-value').length>1 ? false : selected ? !!value && (!selectedText || selectedText===value) : emptyProxy || !!shell.querySelector('.select__placeholder');
+      const selection_known=autocomplete ? selectedOptions.length===1 && !!value && selectedText===value || selectedOptions.length===0 && !search : shell.querySelectorAll('.select__single-value').length>1 ? false : selected ? !!value && (!selectedText || selectedText===value) : emptyProxy || !!shell.querySelector('.select__placeholder');
       if(!selection_known)unread(el,'Unread selected dropdown identity: '+label);
       const loading=[shell,list].some(root=>root && visible(root) && (root.getAttribute('aria-busy')==='true' || Array.from(root.querySelectorAll('[aria-busy=true],.select__loading-indicator,.select__menu-notice--loading')).some(visible)));
-      field={...field,type:'combobox',value,options:catalog.map(option=>option.label),choice:{label,open_selector:selector(shell.querySelector('.select__control')),search_selector:key,clear_selector:shell.querySelector('.select__clear-indicator')?selector(shell.querySelector('.select__clear-indicator')):null,
+      field={...field,type:'combobox',value,context:autocomplete?autocomplete.question.context:field.context,options:catalog.map(option=>option.label),choice:{label,open_selector:autocomplete?key:selector(shell.querySelector('.select__control')),search_selector:key,clear_selector:shell.querySelector('.select__clear-indicator')?selector(shell.querySelector('.select__clear-indicator')):null,
         requires_search,search,query:search || (inspected?cachedQuery:''),expanded:el.getAttribute('aria-expanded')==='true',live,loading,ready:!!list && visible(list) && !loading,inspected,selected_key,selection_known},write:{command:'inspect-choice'}};
+    }else if(answer){
+      const selected=answer.buttons.filter(button=>button.getAttribute('aria-pressed')==='true');
+      if(selected.length>1)unread(el,'Ambiguous button selection: '+answer.question.name);
+      field={...field,name:answer.question.name,visible_name:answer.question.name,context:answer.question.context,selector:selector(answer.container),proxy_selector:selector(el),type:'radio',value:selected.length===1?text(selected[0]):'',options:answer.options,option_selectors:Object.fromEntries(answer.buttons.map(button=>[text(button),selector(button)])),required:el.required || answer.container.getAttribute('aria-required')==='true' || answer.question.container.getAttribute('aria-required')==='true',write:{command:'choose-option',option:true}};
     }else if(multi){
       const key=formKey(el)+':'+el.name;if(groups.has(key))continue;groups.add(key);
       field={...field,name:text(multi.label),visible_name:text(multi.label),context:text(multi.label),type:'multiselect',human_only:false,options:multi.options,value:multi.group.filter(r=>r.checked).map(name).join('; '),required:multi.group.some(r=>r.required) || multi.container?.getAttribute('aria-required')==='true' || /\*/.test(text(multi.label)),option_selectors:Object.fromEntries(multi.group.map(r=>[name(r),selector(r)]))};
@@ -152,8 +190,8 @@
     }else if(type==='checkbox'){field.value=el.checked?'Yes':'No';field.write={command:'check'};}
     else field.write={command:['date','month','number','time','datetime-local','week','color','range'].includes(type)?'type':'fill'};
     field.compare={mode:type==='tel'?'digits':'exact'};
-    field.context+=' '+precedingContext(shell || el);
-    const accessible=el.getAttribute('aria-label');
+    field.context+=' '+precedingContext(answer?answer.question.container:autocomplete?autocomplete.question.container:shell || el);
+    const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim();
     if(accessible && field.visible_name && accessible.replace(/[\s*]+/g,' ').trim().toLowerCase()!==field.visible_name.replace(/[\s*]+/g,' ').trim().toLowerCase())unread(el,'Visible and accessible labels disagree: '+field.visible_name);
     field.human_only ||= humanAction.test([field.name,field.visible_name,field.context].join(' '));
     fields.push(field);
@@ -161,7 +199,7 @@
   for(const el of document.querySelectorAll('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){
     if(belongs(el) && visible(el) && !ownedMenus.has(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea') && (el.tagName==='IFRAME' || el.isContentEditable || !el.hasAttribute('contenteditable')))unread(el,'Unread widget: '+name(el));
   }
-  for(const el of document.querySelectorAll('[aria-pressed]'))if(belongs(el) && visible(el))unread(el,'Unread button answer: '+name(el));
+  for(const el of document.querySelectorAll('[aria-pressed]'))if(belongs(el) && visible(el) && !ownedButtons.has(el))unread(el,'Unread button answer: '+name(el));
   for(const el of (activeForm || document.body).querySelectorAll('*'))if(belongs(el) && visible(el) && (el.shadowRoot?.querySelector('input,select,textarea,button,[role=combobox],[role=listbox],[contenteditable=true]') || el.tagName.includes('-') && el.matches('[tabindex]:not([tabindex="-1"]),[role=button]')))unread(el,'Custom or shadow control requires a workspace reader');
   const repeated=new Set(fields.filter(field=>fields.filter(other=>other.name===field.name).length>1).map(field=>field.name));
   for(const field of fields)if(repeated.has(field.name) && field.section)field.name=field.section+' / '+field.name;
