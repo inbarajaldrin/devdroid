@@ -44,7 +44,7 @@
     const page=await readForm(false);
     if (page.url!==careerApproved.url || page.unreadable.length || page.challenge || page.signed_out || page.blocked || page.account_creation || page.confirmation) return refuse();
     for (const raw of page.safety_fields || []) {
-      if (raw.human_only && !(raw.type==='checkbox' && page.fields.some(f=>same(locator(f),locator(raw)) && f.human_completed && f.type==='checkbox')))return refuse();
+      if (raw.human_only && !(['checkbox','radio'].includes(raw.type) && page.fields.some(f=>same(locator(f),locator(raw)) && f.human_completed && f.type===raw.type)))return refuse();
     }
     const personalAction=/\b(?:create|register|sign\s*up|enroll|consent|terms|agree|accept|acknowledge|certify|signature|password|verification|captcha)\b/i;
     if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && personalAction.test(c.name+' '+c.visible_name)))return refuse();
@@ -62,8 +62,9 @@
       const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
       const earlier=hashed.fields.find(other=>other.name===field.name);
       if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
+      if (row.human_completed && !field.human_completed) return refuse();
       if (!earlier || !same(locator(earlier),locator(field)) || !same(earlier.option_selectors,field.option_selectors)) return refuse();
-      if (field.human_only && !(row.human_completed && field.type==='checkbox' && (!field.required || field.value==='Yes'))) return refuse();
+      if (field.human_only && !(row.human_completed && field.human_completed && (field.type==='checkbox' && (!field.required || field.value==='Yes') || field.type==='radio' && (field.options || []).includes(field.value)))) return refuse();
       const el=resolve(field);
       if (!el.isConnected || !elements.has(el) || el.disabled || el.matches(':disabled') || dom.closest(el,'[inert],[aria-disabled=true]')) return refuse();
       if (!same(row.write,field.write) || !same(row.compare,field.compare)) return refuse();

@@ -4,6 +4,22 @@ import re
 ACTION = re.compile(r'\b(?:agree(?:ment)?|accept(?:ance)?|acknowledge(?:ment)?|certif(?:y|ication)|authori[sz]e|sign|consent|attest|swear|affirm)\b', re.I)
 REQUEST = re.compile(r'\b(?:i|hereby|please|you|your|by typing|sign here|sign below)\b', re.I)
 LEGAL_OBJECT = re.compile(r'\b(?:terms|privacy|policy|disclosure|declaration|background check|processing|signature|certification|selection criteria|export control|above|true)\b', re.I)
+HUMAN_SCOPE_FIELDS = ('name','selector','type','options','required','visible_name','section','context')
+
+
+def human_scope(page, fields):
+    return {'url':page['url'], 'step':page.get('step'), 'submission_terms':page.get('submission_terms'),
+            'fields':[{key:field.get(key) for key in HUMAN_SCOPE_FIELDS} for field in fields]}
+
+
+def completed_human_choice(field, confirmed):
+    if not confirmed:
+        return False
+    if field.get('type') == 'checkbox':
+        return not field.get('required') or field.get('value') == 'Yes'
+    if field.get('type') == 'radio':
+        return field.get('value') in (field.get('options') or [])
+    return False
 
 
 def action_text(text, *, context=False, choice=False):

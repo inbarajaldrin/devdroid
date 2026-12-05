@@ -237,8 +237,30 @@ def test_human_confirmation_expires_with_legal_context(reader, tmp_path, monkeyp
     with pytest.raises(Refused):browser.read()
     previous=browser.pending_human
     write_json(tmp_path/'data/questions/confirmed.json',{'status':'answered','answer':'Confirmed','applies_to':{'human_scope':previous}})
-    assert browser.read()['fields'][0]['human_completed']
+    page=browser.read()
+    assert page['fields'][0]['human_completed']
+    rows=[{**field,'options':field.get('options',[]),'missing':False,'human_completed':True}for field in page['fields']]
+    assert browser.preflight_submit('Submit application',(rows,None,page['url'],page))['career_preflight']
     assert browser.read()['fields'][0]['human_completed']
     reader.command('eval','document.querySelector("legend").textContent="Consent to binding arbitration and background check";true')
     with pytest.raises(Refused):browser.read()
     assert browser.pending_human != previous
+
+
+def test_native_acknowledgment_radio_requires_personal_confirmation_in_guard(reader, tmp_path, monkeypatch):
+    from runtime import read_json, write_json
+    reader('<h1>Application</h1><form><fieldset><legend>Selection criteria</legend><label><input type=radio name=criteria checked required>I have read and understand the selection criteria.</label></fieldset><button>Submit application</button></form>')
+    with pytest.raises(Refused):attached(reader,tmp_path,monkeypatch)
+    browser=OpenCLIBrowser({'live_browser_writes':'Enabled','account':'synthetic'},root=tmp_path,runner=reader.runner)
+    browser.state=read_json(browser._path('owned-choice'))
+    with pytest.raises(Refused):browser.read()
+    scope=browser.pending_human
+    file=tmp_path/'data/questions/person-confirmed.json'
+    write_json(file,{'status':'answered','answer':'Confirmed','applies_to':{'human_scope':scope}})
+    page=browser.read()
+    assert page['fields'][0]['human_only'] and page['fields'][0]['human_completed']
+    rows=[{**field,'options':field.get('options',[]),'missing':False}for field in page['fields']]
+    assert browser.preflight_submit('Submit application',(rows,None,page['url'],page))['career_preflight']
+    with pytest.raises(Refused):browser.fill(page['fields'][0]['name'],page['fields'][0]['value'],'radio')
+    write_json(file,{'status':'answered','answer':'Not confirmed','applies_to':{'human_scope':scope}})
+    with pytest.raises(Refused):browser.preflight_submit('Submit application',(rows,None,page['url'],page))

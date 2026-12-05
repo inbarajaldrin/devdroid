@@ -76,6 +76,8 @@ Controls have names, selectors, enabled state, form association and visible/acce
 
 Each step has a stable `step: {id, label}`. The reader reports `heading`, `submission_terms`, `errors`, `unreadable`, `challenge`, `signed_out`, `blocked`, `account_creation` and a verified `confirmation` when the page shows a receipt. A confirmation reached during navigation records an uncertain submission rather than permitting a replay. Named navigation stays under the selected posting and verified origin.
 
+Human completion is separate from Submit approval. After the person handles a native checkbox or acknowledgment radio in the browser and answers its scoped Question with `Confirmed`, core can verify the selected choice. The confirmation binds URL, step, labels, options, required state, section/context and submission terms; changed meaning or a withdrawn confirmation holds again. Guarded submit checks the same scope and current native state. Agents still cannot write these controls, and this completion never covers passwords, codes, signatures or account creation.
+
 ## Meaning and saved answers
 
 Your agent classifies each field as `disposition: draft`, `ask`, or `profile`. It writes a label entry in `field-rules.json` with `profile_key`, `scope`, `meaning`, `subject`, `resume` and added `human_only` stops. `scope` is `person`, `country`, `employer` or `application`. `meaning` identifies the precise question and polarity. A mapping is reusable only where that meaning and scope remain true. Unknown labels are classified by the configured agent and cached in this workspace.

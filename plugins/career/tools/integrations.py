@@ -417,9 +417,18 @@ class OpenCLIBrowser:
             script = path.read_text().strip().removesuffix(';')
         rules = json.dumps(read_json(self.root / 'field-rules.json', {}))
         prompt_reader = Path(__file__).with_name('prompt-page.js').read_text().strip()
+        from field_policy import HUMAN_SCOPE_FIELDS
+        confirmed_scopes = []
+        for path in (self.root / 'data/questions').glob('*.json'):
+            question = read_json(path, {})
+            if isinstance(question, dict) and question.get('status') == 'answered' and question.get('answer') == 'Confirmed':
+                scope = (question.get('applies_to') or {}).get('human_scope')
+                if isinstance(scope, dict) and isinstance(scope.get('fields'), list):
+                    confirmed_scopes.append(scope)
         source = """(async (hashFiles=true, catalog={}, workspaceReader=PAGE_SCRIPT) => {
           const core=await BASE(hashFiles,catalog,STOPS);
-          const sameSelector=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+          const canonical=value=>Array.isArray(value)?value.map(canonical):value && typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
+          const sameSelector=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
           const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core),{prompt:PROMPT_READER}) : core;
           if (!page || !Array.isArray(page.fields)) throw new Error('Workspace reader must return named fields');
           const handled=page.handled_selectors || [];
@@ -452,9 +461,19 @@ class OpenCLIBrowser:
               page[key]=null;
             }
           }
+          const completed=new Set();
+          for(const approved of CONFIRMED_SCOPES){
+            const names=new Set(approved.fields.map(field=>field.name));
+            const observed={url:page.url,step:page.step ?? null,submission_terms:page.submission_terms ?? null,
+              fields:page.fields.filter(field=>names.has(field.name)).map(field=>Object.fromEntries(HUMAN_SCOPE_KEYS.map(key=>[key,field[key] ?? null])))};
+            if(sameSelector(observed,approved))for(const name of names)completed.add(name);
+          }
+          for(const field of page.fields)if(field.human_only || completed.has(field.name))
+            field.human_completed=completed.has(field.name) && (field.type==='checkbox' && (!field.required || field.value==='Yes') || field.type==='radio' && (field.options || []).includes(field.value));
           return page;
         })"""
         source = source.replace('BASE', base).replace('PROMPT_READER', prompt_reader).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/human-stops.json', [])))
+        source = source.replace('CONFIRMED_SCOPES',json.dumps(confirmed_scopes)).replace('HUMAN_SCOPE_KEYS',json.dumps(HUMAN_SCOPE_FIELDS))
         return source
 
     def _remember_stops(self, page):
@@ -641,15 +660,15 @@ class OpenCLIBrowser:
             raise Refused("IDENTITY_OR_PAGE", "The application left its verified employer origin.")
         page["identity_verified"] = not self.state.get('guest_probe')
         from workflow import personal_control
+        from field_policy import human_scope, completed_human_choice
         humans = [f for f in page.get("fields", []) if personal_control(f)]
-        scope = {"url":page["url"], "step":page.get("step"), "submission_terms":page.get('submission_terms'),
-                 "fields":[{k:f.get(k) for k in ("name","selector","type","options","required","visible_name","section","context")} for f in humans]}
+        scope = human_scope(page, humans)
         self.pending_human = scope if humans else None
         confirmed = any((q.get("applies_to") or {}).get("human_scope") == scope and q.get("status") == "answered" and
                         q.get("answer") == "Confirmed"
                         for q in (read_json(p, {}) for p in (self.root / "data/questions").glob("*.json")))
         for field in humans:
-            field["human_completed"] = bool(confirmed and field.get("type") == "checkbox" and (not field.get("required") or field.get("value") == "Yes"))
+            field["human_completed"] = completed_human_choice(field, confirmed)
         self._safe(page)
         return page
 
@@ -675,7 +694,7 @@ class OpenCLIBrowser:
         for raw in page.get('safety_fields', []):
             if personal_control(raw):
                 matched = next((f for f in page.get('fields', []) if f.get('selector') == raw.get('selector')), {})
-                if not (raw.get('type') == 'checkbox' and matched.get('human_completed')):
+                if not (raw.get('type') in ('checkbox','radio') and matched.get('type') == raw.get('type') and matched.get('human_completed')):
                     raise Refused('SENSITIVE_FIELD', 'A native personal action cannot be cleared by a workspace reader.')
         if any(personal_control(field) and not field.get("human_completed") for field in page.get("fields", [])):
             raise Refused("SENSITIVE_FIELD", "The person must handle passwords, codes, consent, terms and account creation.")
