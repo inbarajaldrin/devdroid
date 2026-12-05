@@ -901,7 +901,7 @@ def persistent_claude_worker(args, body):
         cmd += ["--permission-mode", args.permission_mode]
     if args.model:
         cmd += ["--model", args.model]
-    if args.effort:
+    if getattr(args, "effort", None):
         cmd += ["--effort", args.effort]
     for tool in args.allowed_tools:
         cmd += ["--allowedTools", tool]
@@ -958,9 +958,9 @@ def claude_worker(args, body):
     """Start or resume Claude, keeping its exact session ID and launch receipt."""
     sid = args.session or str(uuid.uuid4())
     cmd = ["claude", "-p", "--output-format", "json"]
-    if args.model:
+    if getattr(args, "model", None):
         cmd += ["--model", args.model]
-    if args.effort:
+    if getattr(args, "effort", None):
         cmd += ["--effort", args.effort]
     if getattr(args, "permission_mode", None):
         cmd += ["--permission-mode", args.permission_mode]
