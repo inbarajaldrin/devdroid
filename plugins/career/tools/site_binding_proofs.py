@@ -6,6 +6,7 @@ source module, fixture, account check or external process.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -16,8 +17,9 @@ from runtime import CODE, Refused
 READERS=('form-page.js','site-state.js','structured-page.js','prompt-page.js',
          'reader_source.py','root_actions.py','submit-page.js')
 COMMON_HELPERS=('runtime.py','field_policy.py','structured_fields.py','prompt_fields.py','current_requests.py')
-FACILITY_HELPERS={'workflow':('integrations.py','entry_plans.py','site_adapters.py'),
-                  'integrations':('workflow.py','site_adapters.py')}
+_STORED=('stored_files.py','stored_file_browser.py','stored-file-guard.js')
+FACILITY_HELPERS={'workflow':('integrations.py','entry_plans.py','site_adapters.py',*_STORED),
+                  'integrations':('workflow.py','site_adapters.py',*_STORED)}
 OPERABLE={'reader-normalized','owned-context','native-readback','final-guard','unaccounted-controls-preserved'}
 REFUSAL={'reader-normalized','owned-context','safe-refusal-no-write','unreadable-preserved'}
 CONTRACT_KEYS=('source','symbol','source_sha256','source_file_sha256','reader_sha256','facility','expected_effects','core_contract')
@@ -35,6 +37,43 @@ def _canonical(value):
     return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()
 
 
+def _local_imports(directory,relative):
+    """Read only this core's Python syntax; never import a discovered module."""
+    file=directory/relative
+    try:tree=ast.parse(file.read_text(),filename=relative)
+    except (OSError,SyntaxError,UnicodeError) as error:
+        raise Refused('ADAPTER_BINDING_CORE','A core dependency cannot be parsed for its local imports.') from error
+    found=set()
+    dynamic_names={'__import__','import_module'}
+    for node in ast.walk(tree):
+        if isinstance(node,ast.ImportFrom) and node.module=='importlib':
+            dynamic_names.update(alias.asname or alias.name for alias in node.names if alias.name=='import_module')
+    def include(name,base=directory):
+        if not isinstance(name,str) or not name or not all(part.isidentifier() for part in name.split('.')):return
+        parts=name.split('.')
+        for size in range(1,len(parts)+1):
+            path=base.joinpath(*parts[:size])
+            for candidate in (path.with_suffix('.py'),path/'__init__.py'):
+                if candidate.is_relative_to(directory) and candidate.is_file():found.add(str(candidate.relative_to(directory)))
+    for node in ast.walk(tree):
+        if isinstance(node,ast.Import):
+            for alias in node.names:include(alias.name)
+        elif isinstance(node,ast.ImportFrom):
+            base=file.parent
+            if node.level:
+                for _ in range(node.level-1):base=base.parent
+            else:base=directory
+            if node.module:include(node.module,base)
+            for alias in node.names:
+                include((node.module+'.' if node.module else '')+alias.name,base)
+        elif (isinstance(node,ast.Call) and node.args and isinstance(node.args[0],ast.Constant) and
+              isinstance(node.args[0].value,str) and
+              (isinstance(node.func,ast.Name) and node.func.id in dynamic_names or
+               isinstance(node.func,ast.Attribute) and node.func.attr=='import_module')):
+            include(node.args[0].value)
+    return found
+
+
 def core_contract(facility,code=None):
     """Hash the reader closure and actual target module, without importing it."""
     directory=Path(code or CODE)/'tools'
@@ -43,7 +82,16 @@ def core_contract(facility,code=None):
     if not module.isidentifier():
         raise Refused('ADAPTER_BINDING_FORMAT','A binding facility must name a core Python module.')
     required=set(READERS)|{module+'.py'}
-    names=sorted(required|set(COMMON_HELPERS)|set(FACILITY_HELPERS.get(module,())))
+    names=required|set(COMMON_HELPERS)|set(FACILITY_HELPERS.get(module,()))
+    pending=list(names);seen=set()
+    while pending:
+        relative=pending.pop()
+        if relative in seen:continue
+        seen.add(relative)
+        if relative.endswith('.py') and (directory/relative).is_file():
+            imports=_local_imports(directory,relative)
+            names.update(imports);pending.extend(imports-seen)
+    names=sorted(names)
     try:
         files={name:_sha((directory/name).read_bytes()) if (directory/name).is_file() else None for name in names}
         if any(files[name] is None for name in required):raise FileNotFoundError()

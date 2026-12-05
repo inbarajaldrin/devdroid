@@ -12,7 +12,7 @@ from site_binding_proofs import READERS,COMMON_HELPERS,OPERABLE,REFUSAL,apply_ca
 @pytest.fixture
 def contract(tmp_path):
     code=tmp_path/'code';tools=code/'tools';tools.mkdir(parents=True)
-    for name in (*READERS,*COMMON_HELPERS,'integrations.py'):(tools/name).write_text('// fixture contract bytes\n')
+    for name in (*READERS,*COMMON_HELPERS,'integrations.py'):(tools/name).write_text(('#' if name.endswith('.py') else '//')+' fixture contract bytes\n')
     check=binding_contract({'source':'example_page.py','symbol':'set_text','source_sha256':'a'*64,
         'facility':'integrations.OpenCLIBrowser.fill','expected_effects':[],'status':'requires-visible-proof'},
         source_file_sha256='b'*64,reader_sha256='c'*64,code=code)
@@ -52,7 +52,7 @@ def test_actual_core_byte_change_invalidates_even_precomputed_contract(contract)
 @pytest.mark.parametrize('name',COMMON_HELPERS)
 def test_actual_called_helper_change_invalidates_proof(contract,name):
     code,check=contract;proof=fixture_proof(check,evidence())
-    (code/'tools'/name).write_text('// changed called helper\n')
+    (code/'tools'/name).write_text('# changed called helper\n')
     assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
 
 
@@ -75,6 +75,26 @@ def test_workflow_contract_tracks_entry_planner_and_browser_integration(contract
 def test_native_read_and_final_guard_dependency_change_invalidates_binding(contract,name):
     code,check=contract;proof=fixture_proof(check,evidence())
     (code/'tools'/name).write_text('# changed called reader or final guard dependency\n')
+    assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
+
+
+@pytest.mark.parametrize('name',['stored_files.py','stored_file_browser.py','stored-file-guard.js'])
+def test_optional_stored_file_helper_appearance_invalidates_browser_proof(contract,name):
+    code,check=contract;proof=fixture_proof(check,evidence())
+    assert check['core_contract']['files'][name] is None
+    (code/'tools'/name).write_text('# newly installed stored-file helper\n')
+    assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
+
+
+@pytest.mark.parametrize('statement',["from roles import run", "import roles as chosen", "import importlib\ndef load():return importlib.import_module('roles')", "from importlib import import_module as load\ndef call():return load('roles')"])
+def test_local_python_import_closure_tracks_role_and_policy_data_without_execution(contract,statement):
+    code,old=contract;tools=code/'tools'
+    (tools/'integrations.py').write_text(statement+'\n')
+    (tools/'roles.py').write_text("from review_policy import choose\nraise RuntimeError('NEVER IMPORT ORIGINAL CORE MODULE')\n")
+    (tools/'review_policy.py').write_text('def choose():return True\n')
+    check=binding_contract(old,source_file_sha256='b'*64,reader_sha256='c'*64,code=code)
+    assert {'roles.py','review_policy.py'}<=set(check['core_contract']['files'])
+    proof=fixture_proof(check,evidence());(tools/'review_policy.py').write_text('def choose():return False\n')
     assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
 
 
