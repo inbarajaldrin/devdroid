@@ -103,42 +103,44 @@ async function textService(runtime,action,{env,platform}){
   else throw Error('Runtime updates support macOS and Linux.');
 }
 const sourceFor=(providers,name)=>providers.flatMap(p=>p.plugins).find(p=>p.name===name)?.path;
+function careerMigration(plugin,args,env){
+  const result=spawnSync(env.CAREER_PYTHON||'python3',[path.join(plugin,'tools/migration.py'),...args],{env,encoding:'utf8',timeout:args[0]==='apply'?3600000:120000,maxBuffer:32*1024*1024});
+  let report;try{report=JSON.parse(result.status===0?result.stdout:result.stderr);}catch{}
+  if(result.error||result.status!==0||!report||report.ok===false)throw Object.assign(Error(redact('Career migration: '+(report?.error||result.error?.message||'importer unavailable or invalid response'),env)),{report});
+  return report;
+}
 export function careerUpdate(providers,env=process.env){
   const plugin=sourceFor(providers,'career');if(!plugin)return undefined;
-  const home=locations(env).home,config=path.join(home,'.devdroid/career-workspace.json');
+  const home=locations(env).home,workspace=path.join(home,'.devdroid/career'),config=path.join(home,'.devdroid/career-workspace.json');
   let selected;
   if(!env.CAREER_HOME&&fs.existsSync(config)){
     selected=JSON.parse(fs.readFileSync(config,'utf8'));
     if(selected?.version!==1||!path.isAbsolute(selected.workspace||''))throw Error('Invalid career workspace selection; repair career-workspace.json before updating.');
   }
-  let workspace=path.resolve(env.CAREER_HOME||selected?.workspace||path.join(home,'.devdroid/career'));
-  if(path.basename(workspace)==='harness'&&fs.existsSync(path.join(workspace,'data/postings')))workspace=path.dirname(workspace);
-  const harness=fs.existsSync(path.join(workspace,'harness/data/postings'));
-  let readOnly=false,writerDecisionRequired=false;
-  if(harness){
-    const interpreter=env.CAREER_PYTHON||'python3';
-    const result=spawnSync(interpreter,[path.join(plugin,'tools/runtime.py'),'--workspace-paths',workspace],{env,encoding:'utf8',timeout:10000});
-    let policy;try{policy=JSON.parse(result.status===0?result.stdout:result.stderr);}catch{}
-    if(result.error||result.status!==0||policy?.ok!==true||policy.layout!=='harness'||
-       typeof policy.read_only!=='boolean'||typeof policy.writer_decision_required!=='boolean'||
-       !path.isAbsolute(policy.workspace_root||'')){
-      throw Error(redact('Cannot inspect Career writer ownership through its Python policy: '+
-        (policy?.error||result.error?.message||'invalid or unavailable policy response')+'. Repair the policy entrance before updating.',env));
-    }
-    workspace=policy.workspace_root;readOnly=policy.read_only;writerDecisionRequired=policy.writer_decision_required;
+  let source=path.resolve(env.CAREER_HOME||selected?.workspace||workspace);
+  if(path.basename(source)==='harness'&&fs.existsSync(path.join(source,'data/postings')))source=path.dirname(source);
+  // Existing users with no old selection still get an importer preview.
+  const legacy=path.join(home,'Documents/Career');
+  if(source===workspace&&!fs.existsSync(workspace)&&fs.existsSync(path.join(legacy,'harness/data/postings')))source=legacy;
+  let migration;
+  const legacyDefault=source===workspace&&['tools','scripts','app','web','prompts'].some(name=>fs.existsSync(path.join(source,name)));
+  if(source!==workspace||legacyDefault){
+    const args=['preview','--source',source];
+    if(env.CAREER_MIGRATION_OPERATIONS)args.push('--operations',env.CAREER_MIGRATION_OPERATIONS);
+    if(env.CAREER_MIGRATION_MAIL_ACCOUNT)args.push('--mail-account',env.CAREER_MIGRATION_MAIL_ACCOUNT);
+    if(env.CAREER_MIGRATION_MAIL_QUERY)args.push('--mail-query',env.CAREER_MIGRATION_MAIL_QUERY);
+    if(env.CAREER_MIGRATION_WEB_ONLY==='confirmed')args.push('--web-only');
+    migration=careerMigration(plugin,args,env);
+    if(migration.version!==1||migration.source!==source||migration.destination!==workspace||typeof migration.digest!=='string')throw Error('Career importer returned an invalid preview.');
   }
-  return {workspace,layout:harness?'harness':'career',readOnly,
-    workspaceChoice:{prompt:'Keep the selected career folder, point /jobs at an existing folder, or use ~/.devdroid/career?',
-      current:workspace,existing:['python3',path.join(plugin,'tools/setup.py'),'--workspace','PATH','--existing'],
-      default:['python3',path.join(plugin,'tools/setup.py'),'--workspace',path.join(home,'.devdroid/career')]},
-    runtimeProvider:'sign-in pinned OpenCLI and Chrome; no career version pin',
-    carry:{automatic:false,command:['node',path.join(sourceFor(providers,'sign-in')||path.join(home,'.devdroid/browser/runtime'),'scripts/sign-in.mjs'),'carry','jobs','--source-browser','CFT_EXECUTABLE','--offline'],
-      note:'Offer only for an existing Chrome for Testing jobs login after recording its sites and settling browser ownership. Keep all sites in jobs when chosen. Never carry during update.'},
-    writerDecisionRequired,
-    ...(harness?{reorganisation:{status:'pending-decision',automatic:false,
-      note:'Existing harness reorganisation needs a separately approved reversible plan. Destination layout and personal-extension locations outside plugin code are pending; writer ownership does not authorize migration.'}}:{}),
-    health:['python3',path.join(plugin,'tools/career.py'),'--home',workspace,'check','--offline']};
+  return {workspace,source:migration?source:undefined,layout:'career',readOnly:false,
+    runtimeProvider:'sign-in pinned OpenCLI and Chrome; jobs shared login',
+    migration:migration?{status:'confirmation-required',plan:migration,
+      note:'One confirmed copy/verify/carry/service/health transaction; original jobs archive retained read-only after success. Non-job projects stay in the original folder.'}:undefined,
+    writerDecisionRequired:false,
+    health:[env.CAREER_PYTHON||'python3',path.join(plugin,'tools/career.py'),'--home',workspace,'check']};
 }
+
 function keepCodexDisabled(plugin,env){
   if(plugin.enabled!==false)return;
   const file=path.join(locations(env).codex,'config.toml'),text=fs.readFileSync(file,'utf8');
@@ -175,7 +177,7 @@ function recovery(plan){
   const ref='v'+plan.installed;
   return `To return plugins to v${plan.installed}, use the previous repository and tag for each host: `+plan.providers.map(p=>p.host==='claude'?`claude plugin marketplace add ${p.repo}#${ref}; claude plugin marketplace update devdroid; `+p.plugins.map(x=>`claude plugin update ${x.id} --scope ${x.scope}${x.projectPath?' (from '+x.projectPath+')':''}`).join('; '):`codex plugin marketplace add ${p.repo} --ref ${ref}; codex plugin marketplace upgrade devdroid; `+p.plugins.map(x=>'codex plugin add '+x.id).join('; ')).join(' | ')+'. Keep the runtime backup until verified.';
 }
-export async function applyUpdate(plan,{env=process.env,confirmed=false,platform=process.platform}={}){
+export async function applyUpdate(plan,{env=process.env,confirmed=false,platform=process.platform,careerRunner=careerMigration}={}){
   if(!confirmed)throw Error('Review the release notes and confirm before applying (apply --plan FILE --yes).');
   if(plan.format!==1||!Array.isArray(plan.providers)||!plan.providers.length||!/^[\w.-]+\/[\w.-]+$/.test(plan.repo)||typeof plan.ref!=='string'||plan.ref.startsWith('-')||/[\r\n\0]/.test(plan.ref))throw Error('Invalid update plan.');
   version(plan.installed);version(plan.latest);
@@ -191,6 +193,18 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
     providers=await discover(env);
     const identity=ps=>JSON.stringify(ps.map(p=>({host:p.host,plugins:p.plugins.map(x=>({id:x.id,scope:x.scope,path:x.path,version:x.version,projectPath:x.projectPath,enabled:x.enabled})),repo:p.repo})));
     if(identity(providers)!==identity(plan.providers))throw Error('Installed plugins changed since the preview. Run plan again.');
+    const careerPreview=careerUpdate(providers,env);
+    if(JSON.stringify(careerPreview)!==JSON.stringify(plan.career))throw Error('Career migration inputs changed since preview. Run plan again.');
+    if(plan.career?.migration){
+      const commands=plan.career.migration.plan.operations;
+      if(!commands||['quiesce','carry','switch','health','rollback'].some(name=>!Array.isArray(commands[name])||!commands[name].length))throw Error('Career migration requires reviewed operations for quiesce, carry, switch, health and rollback. Set CAREER_MIGRATION_OPERATIONS and preview again.');
+    }
+    if(plan.career?.migration){
+      const file=path.join(dirs.cache,'career-readiness-plan.json');
+      write(file,plan.career.migration.plan);
+      const readiness=await careerRunner(sourceFor(providers,'career'),['ready','--plan',file],env);
+      if(readiness.ok!==true||readiness.ready!==true)throw Error('Career website and selected phone are not ready; update waits.');
+    }
     const installedRuntimes=runtimes(env);
     for(const runtime of installedRuntimes)if(!sourceFor(providers,runtime.kind))throw Error('No installed '+runtime.kind+' plugin for its existing runtime.');
     for(const kind of ['sign-in','text'])if(!installedRuntimes.some(r=>r.kind===kind))skipped.push(kind+' runtime not installed');
@@ -229,8 +243,9 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
       await runtimeCommand(runtime,runtime.kind==='text'?'install':'setup',providers,env);
       await start(runtime,providers,options);doctors.push({plugin:runtime.kind,account:runtime.account,result:await health(runtime,providers,env)});
     }
-    const career=sourceFor(providers,'career'),careerReview=careerUpdate(providers,env);
-    if(career)doctors.push({plugin:'career',result:await run('python3',[path.join(career,'tools/doctor.py'),...(careerReview.readOnly?['--offline']:[])],{env:{...env,CAREER_HOME:careerReview.workspace},json:true,timeout:120000})});
+    const career=sourceFor(providers,'career');
+    let careerReview=plan.career;
+    if(career&&!careerReview.migration)doctors.push({plugin:'career',result:await run(env.CAREER_PYTHON||'python3',[path.join(career,'tools/doctor.py')],{env:{...env,CAREER_HOME:careerReview.workspace},json:true,timeout:120000})});
     let signInReview=sourceFor(providers,'sign-in')?{count:0,logins:[]}:undefined;
     const signIn=installedRuntimes.find(r=>r.kind==='sign-in');
     if(signIn){
@@ -238,15 +253,28 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
       if(!Number.isSafeInteger(data?.count)||data.count<0||!Array.isArray(data.logins)||data.count!==data.logins.length)throw Error('sign-in returned an invalid review inventory');
       signInReview={...data,...(data.count?{prompt:`${data.count} logins need a one-time check after this update; check them now?`}:{})};
     }
-    write(path.join(dirs.cache,'last-update.json'),{ok:true,version:plan.latest,backup,completed,doctors,skipped,signInReview,careerReview});
-    fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
-    return {ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,careerReview};
+    if(careerReview?.migration){
+      const migrationPlan=path.join(backup,'career-plan.json');
+      write(migrationPlan,careerReview.migration.plan);
+      const result=await careerRunner(career,['apply','--plan',migrationPlan,'--confirm',careerReview.migration.plan.digest],env);
+      if(result.ok!==true||result.workspace!==careerReview.workspace)throw Error('Career migration did not report a verified switch.');
+      careerReview={...careerReview,migration:{...careerReview.migration,status:'complete',result}};
+      doctors.push({plugin:'career',result:{ok:true,transaction:result.receipt}});
+    }
+    const success={ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,careerReview};
+    try{
+      write(path.join(dirs.cache,'last-update.json'),{...success,version:plan.latest});
+      fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
+    }catch(error){success.receiptWarning=redact('Update and health completed; status file could not be recorded: '+error.message,env);}
+    return success;
   }catch(error){
     const rollbackErrors=[];
     for(const saved of [...backups].reverse()){
       try{await stop(saved,providers,options);restoreRuntime(saved);}catch(e){rollbackErrors.push(saved.kind+': '+e.message);}
     }
-    for(const runtime of stopped){
+    const careerOwnershipUnproven=error.report?.code==='MIGRATION_FAILED'&&error.report.rollback_complete===false;
+    if(careerOwnershipUnproven)rollbackErrors.push('Career ownership is unproven; runtimes remain stopped until migration recovery: '+error.report.receipt);
+    for(const runtime of careerOwnershipUnproven?[]:stopped){
       try{await start(runtime,providers,options);const previous=providers.map(p=>({...p,plugins:p.plugins.map(x=>({...x,path:x.name===runtime.kind?path.join(runtime.root,'runtime'):x.path}))}));await health(runtime,previous,env);}
       catch(e){rollbackErrors.push(runtime.kind+(runtime.account?' '+runtime.account:'')+': '+e.message);}
     }

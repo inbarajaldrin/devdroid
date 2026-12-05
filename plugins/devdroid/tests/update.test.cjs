@@ -46,7 +46,11 @@ else if(bin==='node'){
  else {state[target]=args[0]!=='kill';put(file,state);}
 }else if(bin==='systemctl'){}
 else if(['claude','codex'].includes(bin)&&args[1]==='marketplace')output({ok:true});
-else if(bin==='python3'&&args.includes('--workspace-paths'))output({ok:true,layout:'harness',workspace_root:args[args.length-1],read_only:true,writer_decision_required:true});
+else if(bin==='python3'&&args[0].endsWith('migration.py')){
+ if(args[1]!=='preview'){console.error('Migration apply requires injected reviewed operations');process.exit(99);}
+ const source=args[args.indexOf('--source')+1],operations=args.includes('--operations')?JSON.parse(fs.readFileSync(args[args.indexOf('--operations')+1],'utf8')):null;
+ output({version:1,source,destination:path.join(home,'.devdroid/career'),layout:'harness',files:[],mappings:[],counts:{postings:0,applications:0,questions:0,chat:0,open_questions:0},require_phone:!args.includes('--web-only'),operations,digest:'fixture-reviewed-digest'});
+}
 else if(bin==='python3')output({ok:true,checks:[{check:'workspace',ok:true}]});
 else {console.error('Forbidden fixture command: '+bin+' '+args.join(' '));process.exit(99);}
 `;
@@ -69,41 +73,107 @@ test('success updates both hosts, disabled plugins, every installed account and 
   assert.deepEqual(result.signInReview,{count:0,logins:[]});assert.equal(result.signInReview.prompt,undefined);
 });
 
-test('career preview retains the chosen harness and offers workspace and carry commands without executing them',async t=>{
+test('career preview imports into standard home and applying requires reviewed operations',async t=>{
   const f=fixture(t),root=path.join(f.home,'Career');
   fs.mkdirSync(path.join(root,'harness/data/postings'),{recursive:true});
   const env={...f.env,CAREER_HOME:root};
-  const {careerUpdate}=await import('../scripts/update.mjs');
-  const review=careerUpdate([{plugins:[{name:'career',path:'/installed/career'},{name:'sign-in',path:'/installed/sign-in'}]}],env);
-  assert.equal(review.workspace,root);assert.equal(review.readOnly,true);assert.equal(review.writerDecisionRequired,true);
-  assert.equal(review.carry.automatic,false);assert.ok(review.carry.command.includes('--offline'));
-  assert.deepEqual(review.workspaceChoice.existing.slice(-3),['--workspace','PATH','--existing']);
-  assert.ok(review.health.includes('--offline'));
-  const {planUpdate}=await import('../scripts/update.mjs');
-  const plan=await planUpdate({env,fetcher:f.fetcher});assert.equal(plan.career.workspace,root);
-  const {applyUpdate}=await import('../scripts/update.mjs');
+  const {careerUpdate,planUpdate,applyUpdate}=await import('../scripts/update.mjs');
+  const review=careerUpdate([{plugins:[{name:'career',path:'/installed/career'}]}],env);
+  assert.equal(review.workspace,path.join(f.home,'.devdroid/career'));
+  assert.equal(review.source,root);assert.equal(review.migration.status,'confirmation-required');
+  assert.equal(review.workspaceChoice,undefined);assert.equal(review.migration.plan.require_phone,true);
+  const plan=await planUpdate({env,fetcher:f.fetcher});
   const result=await applyUpdate(plan,{env,confirmed:true,platform:'darwin'});
-  assert.equal(result.ok,true);assert.equal(result.careerReview.workspace,root);
-  const calls=f.calls();
-  assert.ok(calls.some(c=>c.bin==='python3'&&c.args[0].endsWith('doctor.py')&&c.args.includes('--offline')));
-  assert.ok(!calls.some(c=>c.args.includes('carry')||c.args.includes('migrate')||c.args[0]?.endsWith('tools/setup.py')));
+  assert.equal(result.ok,false);assert.match(result.error,/reviewed operations/);
+  assert.ok(!f.calls().some(c=>c.args.includes('carry')||c.args[1]==='update'||c.args[1]==='install'));
   assert.deepEqual(fs.readdirSync(root),['harness']);
 });
 
-test('career selection obeys environment then saved pointer then unchanged default',async t=>{
+test('confirmed update runs the reviewed career transaction after runtime health',async t=>{
+  const f=fixture(t),root=path.join(f.home,'Career'),operations=path.join(f.home,'career-operations.json');
+  fs.mkdirSync(path.join(root,'harness/data/postings'),{recursive:true});
+  f.put(operations,Object.fromEntries(['quiesce','carry','switch','health','rollback'].map(n=>[n,['fixture-operation',n,'{home}']])));
+  const env={...f.env,CAREER_HOME:root,CAREER_MIGRATION_OPERATIONS:operations};
+  const {planUpdate,applyUpdate}=await import('../scripts/update.mjs'),plan=await planUpdate({env,fetcher:f.fetcher});
+  let invoked=0;
+  const result=await applyUpdate(plan,{env,confirmed:true,platform:'linux',careerRunner:async(plugin,args,actualEnv)=>{
+    if(args[0]==='ready')return {ok:true,ready:true};
+    invoked++;assert.equal(args[0],'apply');assert.equal(args.at(-1),'fixture-reviewed-digest');
+    const approved=JSON.parse(fs.readFileSync(args[2],'utf8'));
+    assert.deepEqual(approved,plan.career.migration.plan);
+    assert.ok(f.calls().some(c=>c.args[1]==='doctor'));
+    assert.equal(actualEnv,env);
+    return {ok:true,workspace:plan.career.workspace,receipt:'/fixture/receipt.json'};
+  }});
+  assert.equal(result.ok,true);assert.equal(invoked,1);assert.equal(result.careerReview.migration.status,'complete');
+  assert.ok(!f.calls().some(c=>c.bin==='python3'&&c.args[0].endsWith('doctor.py')));
+});
+
+test('career transaction failure restores already updated runtimes',async t=>{
+  const f=fixture(t),root=path.join(f.home,'Career'),operations=path.join(f.home,'career-operations.json');
+  fs.mkdirSync(path.join(root,'harness/data/postings'),{recursive:true});
+  f.put(operations,Object.fromEntries(['quiesce','carry','switch','health','rollback'].map(n=>[n,['fixture',n]])));
+  const env={...f.env,CAREER_HOME:root,CAREER_MIGRATION_OPERATIONS:operations};
+  const {planUpdate,applyUpdate}=await import('../scripts/update.mjs');
+  const result=await applyUpdate(await planUpdate({env,fetcher:f.fetcher}),{env,confirmed:true,platform:'linux',careerRunner:(plugin,args)=>{if(args[0]==='ready')return {ok:true,ready:true};throw Error('Career transaction rolled back; retained new evidence');}});
+  assert.equal(result.ok,false);assert.equal(result.rolledBack,true);
+  assert.match(result.error,/retained new evidence/);
+  assert.equal(fs.readFileSync(path.join(f.env.SIGN_IN_HOME,'runtime/marker'),'utf8'),'old browser');
+});
+
+test('unready phone holds the update before any plugin mutation',async t=>{
+  const f=fixture(t),root=path.join(f.home,'Career'),operations=path.join(f.home,'career-operations.json');
+  fs.mkdirSync(path.join(root,'harness/data/postings'),{recursive:true});
+  f.put(operations,Object.fromEntries(['quiesce','carry','switch','health','rollback'].map(n=>[n,['fixture',n]])));
+  const env={...f.env,CAREER_HOME:root,CAREER_MIGRATION_OPERATIONS:operations};
+  const {planUpdate,applyUpdate}=await import('../scripts/update.mjs');
+  const result=await applyUpdate(await planUpdate({env,fetcher:f.fetcher}),{env,confirmed:true,careerRunner:()=>({ok:true,ready:false})});
+  assert.equal(result.ok,false);assert.match(result.error,/not ready/);
+  assert.ok(!f.calls().some(c=>c.args[1]==='update'||c.args[1]==='install'||c.args[1]==='setup'));
+});
+
+test('unproven career rollback leaves runtimes stopped and reports recovery',async t=>{
+  const f=fixture(t),root=path.join(f.home,'Career'),operations=path.join(f.home,'career-operations.json');
+  fs.mkdirSync(path.join(root,'harness/data/postings'),{recursive:true});
+  f.put(operations,Object.fromEntries(['quiesce','carry','switch','health','rollback'].map(n=>[n,['fixture',n]])));
+  const env={...f.env,CAREER_HOME:root,CAREER_MIGRATION_OPERATIONS:operations};
+  const {planUpdate,applyUpdate}=await import('../scripts/update.mjs');
+  const result=await applyUpdate(await planUpdate({env,fetcher:f.fetcher}),{env,confirmed:true,platform:'linux',careerRunner:(plugin,args)=>{
+    if(args[0]==='ready')return {ok:true,ready:true};
+    throw Object.assign(Error('unproven ownership'),{report:{code:'MIGRATION_FAILED',rollback_complete:false,receipt:'/fixture/receipt.json'}});
+  }});
+  assert.equal(result.ok,false);assert.equal(result.rolledBack,false);
+  assert.ok(result.rollbackErrors.some(e=>e.includes('remain stopped')));
+  const calls=f.calls(),lastStop=calls.findLastIndex(c=>c.args.includes('stop')||c.args.includes('runtime-stop'));
+  assert.ok(!calls.slice(lastStop+1).some(c=>c.args.includes('restart')||c.args.includes('runtime-start')));
+});
+
+test('career legacy selection is importer input; default legacy users are discovered',async t=>{
   const f=fixture(t),{careerUpdate}=await import('../scripts/update.mjs'),providers=[{plugins:[{name:'career',path:'/installed/career'}]}];
-  assert.equal(careerUpdate(providers,f.env).workspace,f.env.CAREER_HOME);
-  const file=path.join(f.home,'.devdroid/career-workspace.json');
-  fs.mkdirSync(path.dirname(file),{recursive:true});
-  const saved=path.join(f.home,'Existing Career');fs.writeFileSync(file,JSON.stringify({version:1,workspace:saved}));
+  const standard=path.join(f.home,'.devdroid/career');
+  assert.equal(careerUpdate(providers,f.env).workspace,standard);
+  const file=path.join(f.home,'.devdroid/career-workspace.json'),saved=path.join(f.home,'Existing Career');
+  f.put(file,{version:1,workspace:saved});
   const env={...f.env};delete env.CAREER_HOME;
-  assert.equal(careerUpdate(providers,env).workspace,saved);
-  assert.equal(careerUpdate(providers,f.env).workspace,f.env.CAREER_HOME);
-  fs.unlinkSync(file);assert.equal(careerUpdate(providers,env).workspace,path.join(f.home,'.devdroid/career'));
+  assert.equal(careerUpdate(providers,env).source,saved);
+  assert.equal(careerUpdate(providers,env).workspace,standard);
+  assert.equal(careerUpdate(providers,f.env).source,undefined);
+  fs.unlinkSync(file);
+  const legacy=path.join(f.home,'Documents/Career');
+  fs.mkdirSync(path.join(legacy,'harness/data/postings'),{recursive:true});
+  assert.equal(careerUpdate(providers,env).source,legacy);
   assert.equal(careerUpdate([{plugins:[]}],env),undefined);
   fs.writeFileSync(file,'{"version":1,"workspace":"relative"}');
   assert.throws(()=>careerUpdate(providers,env),/Invalid career workspace/);
 });
+test('legacy code in the default career home is also reorganized',async t=>{
+  const f=fixture(t),{careerUpdate}=await import('../scripts/update.mjs');
+  fs.mkdirSync(path.join(f.env.CAREER_HOME,'tools'),{recursive:true});
+  const result=careerUpdate([{plugins:[{name:'career',path:'/installed/career'}]}],f.env);
+  assert.equal(result.migration.plan.source,f.env.CAREER_HOME);
+  assert.equal(result.workspace,f.env.CAREER_HOME);
+});
+
 test('a successful update offers one review with the inventory count; a failed update never offers it',async t=>{
   const f=fixture(t),inventory={count:2,logins:[{account:'spotify',sites:['spotify']},{account:'yc',sites:['yc']}]};
   f.put(path.join(f.home,'review-needed.json'),inventory);

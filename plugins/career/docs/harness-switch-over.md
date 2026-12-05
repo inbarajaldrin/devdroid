@@ -27,7 +27,9 @@ carry, service changes, shell installation, employer calls or final submissions.
 Competitions, portfolio and LinkedIn profile projects remain in `~/Documents/Career`.
 After verified health, only mapped job data, the retired jobs code/clients, and
 `applications/` become read-only archives. Competition data inside the harness
-retains its original permissions. Nothing is deleted. The original CV and other non-job directories
+retains its original permissions. Nothing is deleted. Opaque dependency symlinks are retained as link metadata in
+the raw backup without reading their targets; links in active job data require
+resolution before import. Special files and linked migration roots refuse. The original CV and other non-job directories
 retain their permissions. Existing users whose default home contains copied
 `tools/`, `app/` or `web/` get the same transaction: their old home is retained at
 `~/.devdroid/career-migrations/<attempt>/original-home`, then the verified data-only

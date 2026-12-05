@@ -13,11 +13,33 @@ devdroid plugin on those hosts and restarts installed text and sign-in runtimes;
 absent runtimes are skipped. Ask them to confirm this concrete plan. Wait for
 their reply before applying it.
 
-When `career` is present, show its selected workspace, runtime provider and health command. Offer its workspace choice: keep the saved folder, point /jobs at an existing folder, or use `~/.devdroid/career`. Existing users keep their folder unless they choose a change; never reinitialize it. After a requested change, use the installed career `tools/setup.py --workspace PATH --existing` for an existing folder (omit `--existing` to prepare the default), then plan again with the selected `CAREER_HOME` or saved pointer. A conflicting `CAREER_HOME` overrides the pointer; use the person's selected path in the update environment.
+When `career` is present, its standard home is `~/.devdroid/career`. A saved
+legacy folder is an importer source, never a keep-custom-folder setup option.
+Show the importer's file/hash inventory, counts, path mappings, source archive,
+mail continuation and user extension locations with the release preview. General
+users get one confirmed transaction: quiesce, copy, verify all bytes and counts,
+carry the shared `jobs` login, swap services, health check and rollback on failure.
+The original is never deleted; only job-owned source paths become read-only after
+verified health. Non-job projects stay in their original folder.
 
-For a harness, show the current writer ownership returned by career's Python policy and its offline health check. A read-only harness retains its existing writer until the person's planned switch-over; an enabled career writer keeps that ownership through updates. Do not stop or replace launchd tasks, the Gmail watcher, app server or browser as part of an update. Show `reorganisation` separately: an existing harness needs an explicitly approved reversible plan to move onto /jobs's structure, with user extensions outside plugin code. While destination layout and extension locations are pending, report that status and execute no migration. Workspace selection, writer ownership and plugin-update approval do not authorize that reorganisation. Follow career's [handover and rollback runbook](../../../career/docs/harness-switch-over.md) for a separately requested switch.
+Before planning a legacy import, the updating agent prepares reviewed operation
+argv arrays in a private JSON file and sets `CAREER_MIGRATION_OPERATIONS` to it.
+Read the installed career [switch-over runbook](../../../career/docs/harness-switch-over.md)
+for the callback contract, exact paths, mail account choice and recovery rules.
+The commands are part of the confirmed plan. Missing operations hold the update
+before mutations; do not substitute success-reporting no-ops for unverified effects.
+An explicit web-only migration choice is supported for users without a paired
+phone. For Aldrin's existing paired phone, Q17 requires the new thin shell and
+website to switch together: readiness must verify the published shell hash/build
+and installed receipt before the transaction starts. If the phone is unready,
+wait; do not preserve an old API contract or introduce a compatibility layer.
+Unchanged shell hashes do not require rebuilding or reinstalling.
 
-Career uses sign-in's pinned OpenCLI and Chrome. Offer login carry as a separate choice, never as part of applying the update: retain a shared `jobs` login if chosen, record all its sites, and follow sign-in's carrying guide. External Chrome for Testing profiles use an explicit source browser and `--offline`; this transfers cookies and page storage without visiting a site. Real carrying requires the person's separate decision about the live browser. No response to an offer is approval. A workspace selection authorizes no data migration or browser handover.
+Personal roles and mods stay in the user home. Site code converts only through the
+AST importer into private staging, then publishes verified files to
+`~/.opencli/clis/<site>/` with rollback backups. An incomplete conversion holds the
+switch. No personal source is installed inside plugin code. Nothing in update
+confirmation approves employer submissions, sends mail or handles credentials.
 
 After confirmation, run:
 
