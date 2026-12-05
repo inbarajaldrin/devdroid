@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -223,6 +224,6 @@ export async function main(argv,dependencies={}){
   return (dependencies.withBridge||withBridge)(file,name,a,siteCLI.purpose(cmd,route),()=>dispatch(argv,dependencies));
 }
 // An outdated cached copy hands every command to the installed runtime instead of running its own code.
-const staleTarget=process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)?(await import('../lib/stale-copy.mjs')).staleCopy(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')):null;
+const staleTarget=process.argv[1]&&realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url))?(await import('../lib/stale-copy.mjs')).staleCopy(path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..')):null;
 if(staleTarget){const {spawnSync}=await import('node:child_process');const r=spawnSync(process.execPath,[staleTarget,...process.argv.slice(2)],{stdio:'inherit'});process.exit(r.status??1);}
-else if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).then(data=>console.log(JSON.stringify({ok:true,data:process.argv.includes('--on-holder')?{holdingMachine:machineId(),result:data}:data},null,2))).catch(e=>{console.error(JSON.stringify({ok:false,code:e.code||'SIGN_IN_FAILED',error:safeMessage(e.message),...(e.detail?{detail:e.detail}:{})},null,2));process.exitCode=1;});
+else if(process.argv[1]&&realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url)))main(process.argv.slice(2)).then(data=>console.log(JSON.stringify({ok:true,data:process.argv.includes('--on-holder')?{holdingMachine:machineId(),result:data}:data},null,2))).catch(e=>{console.error(JSON.stringify({ok:false,code:e.code||'SIGN_IN_FAILED',error:safeMessage(e.message),...(e.detail?{detail:e.detail}:{})},null,2));process.exitCode=1;});

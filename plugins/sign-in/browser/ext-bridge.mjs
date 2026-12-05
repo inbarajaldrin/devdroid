@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
@@ -288,7 +289,7 @@ export function serve(accountsFile, endpoint = socketPath('control')) {
   listenPrivate(server,endpoint).then(()=>server.emit('private-ready')).catch(e=>server.emit('error',e));
   return server;
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(path.resolve(process.argv[1]))===realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   let file;
   if (args[0] === '--accounts') { args.shift(); file = args.shift(); }

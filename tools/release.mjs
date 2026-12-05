@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -40,7 +41,7 @@ export function bump(root,next) {
   for(const [file,contents]of writes)fs.writeFileSync(file,contents);
   return check(root);
 }
-if(process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1])){
+if(process.argv[1]&&realpathSync(fileURLToPath(import.meta.url))===realpathSync(path.resolve(process.argv[1]))){
   try{
     const root=fileURLToPath(new URL('../',import.meta.url)),[command,next,...extra]=process.argv.slice(2);
     if(extra.length||!(['bump','check','notes'].includes(command))||command!=='check'&&!next||command==='check'&&next)throw Error('Usage: node tools/release.mjs bump VERSION | check | notes VERSION');
