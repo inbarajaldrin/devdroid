@@ -472,6 +472,26 @@ class Workflow:
                 result.append(dict(match=keywords, answer=answer, confirm=bool(rule.get('confirm')), note=rule.get('note') or ''))
         return result
 
+    def answer_snapshot(self, rec, fields, saved, prefix=None):
+        answers = dict(self.question_answers(rec['id']))
+        aliases, ambiguous = {}, set()
+        for source in fields:
+            field = dict(source, name=prefix + ' / ' + source['name']) if prefix else source
+            cached = saved.get(self.cache_key(field, rec, personal=True)) or saved.get(self.cache_key(field, rec))
+            if not cached or cached.get('value') == 'Ask me every time':
+                continue
+            for name in (field['name'], source.get('field_name'), source.get('visible_name')):
+                if not isinstance(name, str) or not name:
+                    continue
+                name = normalize(name)
+                if name in aliases and aliases[name] != cached['value']:
+                    ambiguous.add(name)
+                aliases[name] = cached['value']
+        for name, value in aliases.items():
+            if name not in ambiguous:
+                answers.setdefault(name, value)
+        return answers
+
     def adapter_answer(self, rec, field, page, material, saved):
         """Resolve an opted-in site's data helper using an explicit workspace snapshot."""
         knowledge = material.get('site_knowledge') or {}
@@ -479,11 +499,7 @@ class Workflow:
         if not resolver or resolver.get('enabled') is False:
             return {'matched': False}
         from site_adapters import SiteAdapters
-        answers = dict(self.question_answers(rec['id']))
-        cached = saved.get(self.cache_key(field, rec, personal=True)) or saved.get(self.cache_key(field, rec))
-        if cached and cached.get('value') != 'Ask me every time':
-            answers.setdefault(field.get('field_name', field['name']), cached['value'])
-        snapshot = dict(profile=material['profile'], answers=answers, reuse_answers=self.earlier_answers(),
+        snapshot = dict(profile=material['profile'], answers=self.answer_snapshot(rec, [field], saved), reuse_answers=self.earlier_answers(),
                         fields=page.get('fields', []), state=page.get('site_state', page),
                         rules=material.get('screening_rules', []), company=rec.get('company'),
                         posting_text=(rec.get('posting') or {}).get('description') or rec.get('description') or '',
@@ -571,7 +587,8 @@ class Workflow:
     def field_rule(self, field):
         label = field['name']
         stored = read_json(self.answer_path('labels.json'), {}).get(label, {})
-        return {**stored, **{k:field[k] for k in ('scope','meaning','profile_key','disposition','resume','subject','human_only','value_map') if k in field}}
+        observed = {k:field[k] for k in ('scope','meaning','profile_key','disposition','resume','subject','human_only','value_map') if k in field}
+        return {**stored, **observed} if stored.get('origin') == 'classifier' else {**observed, **stored}
 
     def classify(self, field, material):
         rule = self.field_rule(field)
@@ -1096,6 +1113,126 @@ class Workflow:
             self.save(rec)
             raise Refused("SUBMISSION_UNCONFIRMED", "A navigation reached a confirmation. Inspect the recorded outcome; do not repeat the transition.")
 
+    def entry_profile(self, rec, page, bindings, material, prefix=None):
+        """Project explicit person mappings into this invocation's entry snapshot only."""
+        profile = copy.deepcopy(material['profile'])
+        if not isinstance(bindings, dict) or not isinstance(bindings.get('groups'), list):
+            raise Refused('ENTRY_PLAN_HOLD', 'The entry adapter returned no current group bindings.')
+        labels = read_json(self.answer_path('labels.json'), {})
+        answers = self.question_answers(rec['id'])
+        fields = {digest(field['selector']): field for field in page['fields']}
+        selected = {}
+        for group in bindings['groups']:
+            for entry in group.get('entries', []):
+                for binding in entry.get('fields', []):
+                    field = fields.get(digest(binding.get('selector')))
+                    if field is None:
+                        continue  # The pure planner reports incomplete native coverage.
+                    key = group['profile_path'] + '.' + str(entry['item_index']) + '.' + binding['item_path']
+                    name = prefix + ' / ' + field['name'] if prefix else field['name']
+                    rule = labels.get(name, labels.get(field['name'], {}))
+                    if rule.get('origin') == 'classifier':
+                        rule = {}
+                    if rule.get('human_only'):
+                        field['human_only'] = True
+                    if rule.get('disposition') == 'ask':
+                        value = answers.get(normalize(name), answers.get(normalize(field['name'])))
+                        if value is None:
+                            import questions
+                            paths = self.question_paths()
+                            if not any(q.get('status') == 'open' and q.get('posting_id') == rec['id'] and
+                                       (q.get('applies_to') or {}).get('entry_field') == name for q in questions.list_q(paths)):
+                                questions.add(paths, topic='application', title=name,
+                                    question='What should this application use for ' + name + '?', posting_id=rec['id'],
+                                    applies_to={'posting_id': rec['id'], 'entry_field': name, 'form_question': name})
+                            raise Refused('ENTRY_PLAN_HOLD', 'Answer your explicitly reserved entry field before filling: ' + field['name'])
+                    elif rule.get('profile_key'):
+                        key = rule['profile_key']
+                        value = profile_value(material['profile'], key)
+                        if value is None:
+                            raise Refused('ENTRY_PLAN_HOLD', 'Your chosen profile entry value is missing: ' + key)
+                    else:
+                        selected[digest(field['selector'])] = key
+                        continue
+                    selected[digest(field['selector'])] = key
+                    source = group['profile_path'] + '.' + str(entry['item_index']) + '.' + binding['item_path']
+                    node = profile
+                    parts = source.split('.')
+                    try:
+                        for part in parts[:-1]:
+                            node = node[int(part)] if isinstance(node, list) else node[part]
+                        last = int(parts[-1]) if isinstance(node, list) else parts[-1]
+                        if isinstance(node[last], dict) and 'value' in node[last]:
+                            node[last]['value'] = value
+                        else:
+                            node[last] = value
+                    except (KeyError, IndexError, ValueError, TypeError) as error:
+                        raise Refused('ENTRY_PLAN_HOLD', 'The chosen entry value has no declared profile destination.') from error
+        return profile, selected
+
+    def populate_entries(self, rec, page, prefix=None):
+        """Execute one observed entry action at a time through the owned browser."""
+        material = self.material(rec)
+        knowledge = material.get('site_knowledge') or {}
+        resolver = knowledge.get('entry_resolver')
+        if not resolver or resolver.get('enabled') is False or not page.get('repeaters'):
+            return page
+        from entry_plans import plan_entries
+        from site_adapters import SiteAdapters
+        step = self.step(page)
+        path = self.adir(rec['id']) / 'entry-progress.json'
+        journal = read_json(path, {'version': 1, 'steps': {}})
+        if journal.get('version') != 1 or not isinstance(journal.get('steps'), dict):
+            raise Refused('ENTRY_PLAN_HOLD', 'Inspect the unreadable entry progress before resuming this form.')
+        progress = journal['steps'].get(step['id'])
+        while True:
+            self.navigation_outcome(rec, page)
+            self.page(page, page['url'], allow_empty=True)
+            OpenCLIBrowser._safe(page)
+            if self.step(page) != step:
+                raise Refused('ENTRY_PLAN_HOLD', 'The application step changed while preparing its entries.')
+            current_material = self.material(rec)
+            if digest(current_material) != digest(material):
+                raise Refused('MATERIAL_CHANGED', 'Your facts or adapter knowledge changed while preparing entries.')
+            context = dict(profile=material['profile'], material=material,
+                           answers=self.answer_snapshot(rec, page['fields'], read_json(self.answer_path('saved.json'), {}), prefix),
+                           entry_sources=self.settings.get('entry_sources', {}))
+            raw = SiteAdapters().invoke(knowledge['site'], 'detail',
+                [*resolver['arguments'], '--input', json.dumps({'page': page}, default=date_scalar),
+                 '--context', json.dumps(context, default=date_scalar)], company=resolver['company'])['result']
+            if isinstance(raw, dict) and raw.get('ok') is True:
+                raw = raw.get('data')
+            profile, selected = self.entry_profile(rec, page, raw, material, prefix)
+            planned = plan_entries(page, profile, raw, progress=progress)
+            progress = planned['progress']
+            journal['steps'][step['id']] = progress
+            write_json(path, journal)
+            action = planned['next']
+            if action is None:
+                # Keep the explicit source mapping for the ordinary field planner.
+                by_selector = {digest(field['selector']): field for field in page['fields']}
+                for group in raw['groups']:
+                    for entry in group['entries']:
+                        for binding in entry['fields']:
+                            field = by_selector[digest(binding['selector'])]
+                            key = selected[digest(field['selector'])]
+                            value = profile_value(material['profile'], key)
+                            field.update(profile_key=key, disposition='profile',
+                                         value_map={str(value): field['value']})
+                return page
+            progress = dict(progress, after=action)
+            journal['steps'][step['id']] = progress
+            write_json(path, journal)  # The action is durable before its one external call.
+            if action['action'] == 'fill':
+                field = action['field']
+                self.browser.fill(field['name'], action['value'], field.get('type', 'text'))
+                page = self.browser.read()
+            elif action['action'] in ('add', 'save'):
+                page = self.browser.repeater(action['group_name'], action['action'],
+                    **({'entry': action['entry_selector']} if action['action'] == 'save' else {}))
+            else:
+                raise Refused('ENTRY_PLAN_HOLD', 'The entry planner returned an unsupported action.')
+
     def _journey(self, rec, page, url, account, input_digest):
         pid = rec["id"]
         material = self.material(rec)
@@ -1128,6 +1265,7 @@ class Workflow:
             if descriptor["id"] in {step["id"] for step in steps}:
                 raise Refused("STEP_CONTRACT", "A step repeated without a stable forward transition.")
             prefix = descriptor["label"] if page.get("step") and (page.get("next_control") or page.get("previous_control") or steps) else None
+            page = self.populate_entries(rec, page, prefix)
             if expected:
                 saved = next((step for step in old_fill.get('steps', []) if step['id'] == descriptor['id']), None)
                 observed = self.page(page, page['url'], prefix=prefix, allow_empty=True)

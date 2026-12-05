@@ -12,8 +12,12 @@
     const referenced=refs.map(id=>el.ownerDocument.getElementById(id));
     if(aria)return aria.trim();
     if(refs.length && referenced.every(n=>n && visible(n)))return referenced.map(text).join(' ');
-    const legends=Array.from(el.children).filter(n=>n.matches('legend,h2,h3,h4,[role=heading],label') && visible(n) && !n.querySelector(controls));
-    return legends.length===1?text(legends[0]):'';
+    const children=Array.from(el.children).filter(n=>visible(n) && !n.querySelector(controls));
+    for(const kind of ['legend','h2,h3,h4,[role=heading]','label']){
+      const names=children.filter(n=>n.matches(kind));
+      if(names.length)return names.length===1?text(names[0]):'';
+    }
+    return '';
   };
   const unit=el=>{
     if(!el.matches('input') || !['text','tel','number'].includes(el.type))return null;

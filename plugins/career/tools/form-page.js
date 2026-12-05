@@ -34,7 +34,9 @@
     }
     return {labels:[...new Set(labels)],ambiguous};
   };
-  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ').trim() || outerLabels(el).labels.map(labelText).join(' ') || questionLabel(el) || el.getAttribute('placeholder') || el.name || text(el);
+  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() ||
+    (el.matches('button,input[type=button],input[type=submit]') ? text(el) || el.value || el.name : '') ||
+    Array.from(el.labels || []).map(labelText).join(' ').trim() || outerLabels(el).labels.map(labelText).join(' ') || questionLabel(el) || el.getAttribute('placeholder') || el.name || text(el);
   const selector=el=>{
     if(dom.root(el)!==document)return dom.locator(el);
     if(el.id && dom.all('#'+CSS.escape(el.id)).length===1)return '#'+CSS.escape(el.id);
