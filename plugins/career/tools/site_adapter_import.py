@@ -27,6 +27,7 @@ from site_schema_reads import render_site_reads
 from site_answer_bindings import render_answer_bindings
 from site_binding_proofs import binding_contract,apply_catalog,binding_operable
 from site_material_bindings import render_material_bindings
+from site_material_policy import render_material_policy
 from site_entry_bindings import render_entry_bindings
 from site_stored_files import render_stored_files
 from site_dismiss_bindings import render_dismiss_controls
@@ -334,6 +335,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
     plan = plan_import(root)
     source = Source(root,{row['path']:row['sha256'] for row in plan['files']+plan['dependencies']})
     output, sites, pending, replacements, bindings, rewrites, ports, reader_ports = {}, {}, [], {}, [], {}, [], []
+    proposed_source_policy = None
     helper_trees={}
 
     def put(site, relative, text):
@@ -553,6 +555,9 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
     if (root/'linkedin_page.py').is_file() and any(isinstance(node,ast.FunctionDef) and node.name=='select_card'
             for node in source.module('linkedin_page')['tree'].body):
         candidates.append(('linkedin','stored-files',None,render_stored_files))
+    if (root/'apply.py').is_file() and any(isinstance(node,ast.FunctionDef) and node.name in ('pick_resume','portfolio_pdf')
+            for node in source.module('apply')['tree'].body):
+        candidates.append(('application-routing','material-policy','detail',render_material_policy))
     for site,variant,operation,renderer in candidates:
         validator=prepare_browser_port if variant=='stored-files' else prepare_port
         try:port=validator(source,site,variant,renderer(source,site))
@@ -578,7 +583,13 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         if port['commands']:capability['operations']=list(commands)
         else:capability.update(operation=operation,command=port['command']['name'])
         state.setdefault('capabilities',{})[{'anonymous':'anonymous','source-read':'source_reads','answer-bindings':'answer_bindings',
-            'material-bindings':'material_data','entry-bindings':'entry_bindings','stored-files':'stored_files'}[variant]]=capability
+            'material-bindings':'material_data','entry-bindings':'entry_bindings','stored-files':'stored_files',
+            'material-policy':'material_policy_data'}[variant]]=capability
+        if port.get('material_resolver'):
+            capability['status']='data-only'
+            proposed_source_policy=dict(port['material_resolver'],files=port['file_hashes'],
+                notes=[dict(path=name,sha256=port['file_hashes'][name]) for name in port['notes']],
+                source_files=port['source_files'],proof=port['proof'])
         if port['field_rules']:
             rules=state.setdefault('field_rules',[])
             rules.extend(rule for rule in port['field_rules'] if rule not in rules)
@@ -646,6 +657,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
     return dict(version=1, opencli=OPENCLI_VERSION, source=plan, sites=sites, mapping=mapping, core_replacements=replacements,
                 binding_templates=[dict(site=site,**state['binding_template']) for site,state in sites.items() if state.get('binding_template')],
                 binding_checks=bindings, rewrites=rewrites, ports=ports,reader_ports=reader_ports,pending=pending,
+                proposed_source_policy=proposed_source_policy,
                 code_complete=not pending and not any(check['status']=='requires-automation-proof' for check in bindings),
                 complete=not pending and all(binding_operable(check) for check in bindings),
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})

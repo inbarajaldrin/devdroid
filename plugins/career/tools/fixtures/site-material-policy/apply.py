@@ -1,3 +1,7 @@
+import re
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
+HARNESS = HERE.parent
 raise AssertionError("ORIGINAL_MATERIAL_POLICY_MUST_NOT_EXECUTE")
 SUBMIT_PERSON = "Fixture_Person"
 SUBMIT_KINDS = {"resume":"CV", "portfolio":"Portfolio", "cover_letter":"Cover_Letter"}

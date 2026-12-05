@@ -35,6 +35,52 @@ def test_artifact_validation_is_reusable_without_historical_source_or_retirement
         assert error.value.code=='ADAPTER_PORT_FORMAT'
 
 
+def test_material_policy_proposal_is_hashed_public_data_without_retiring_source_effects(tmp_path,public_runtime):
+    from site_material_policy import render_material_policy
+    from test_site_material_policy import snapshot,entry
+    source=tmp_path/'source';shutil.copytree(FIXTURES/'site-material-policy',source)
+    source_model=Source(source)
+    prepared=prepare_port(source_model,'application-routing','material-policy',render_material_policy(source_model))
+    assert prepared['material_resolver']['adapter']=='application-routing'
+    assert prepared['replacements']=={}
+    clis=tmp_path/'clis';receipt=convert(source,clis)
+    proposal=receipt['proposed_source_policy']
+    assert proposal['adapter']=='application-routing' and proposal['company']=='material-policy'
+    assert proposal['operations']==['resume','portfolio']
+    assert proposal['files']==prepared['file_hashes']
+    assert proposal['notes']==[{'path':'MATERIAL_POLICY.md','sha256':proposal['files']['MATERIAL_POLICY.md']}]
+    assert proposal['source_files']['apply.py']==hashlib.sha256((source/'apply.py').read_bytes()).hexdigest()
+    assert all(row['scope']=='material-selection-policy' and row['subset'] for row in proposal['proof'])
+    for name,expected in proposal['files'].items():
+        assert receipt['files']['application-routing/'+name]==expected
+    api=SiteAdapters(clis,runner=dependency_run)
+    knowledge=api.describe('application-routing',company='material-policy')
+    assert knowledge['commands']['detail']['name']=='material-policy' and not knowledge['registration_needs']
+    assert knowledge['capabilities']['material_policy_data']['status']=='data-only'
+    manifest=json.loads((clis/'application-routing/career.json').read_text())
+    assert 'material_resolver' not in manifest['platform'] and 'source_policy' not in manifest
+    result=api.invoke('application-routing','detail',['--input',json.dumps({'record':{},'resume_arg':'cv.pdf'}),
+        '--context',json.dumps(snapshot([entry('/career/cv.pdf')]))],company=proposal['company'])
+    assert result['result']['data']['logical_path']=='resume/cv.pdf'
+    pending={name for row in receipt['pending'] for name in row.get('definitions',[])}
+    assert {'pick_resume','portfolio_pdf'}<=pending and not receipt['complete']
+
+
+def test_material_policy_proposal_rejects_authority_metadata_and_missing_executable_closure(tmp_path,public_runtime):
+    import copy
+    from site_material_policy import render_material_policy
+    source=tmp_path/'source';shutil.copytree(FIXTURES/'site-material-policy',source);model=Source(source)
+    rendered=render_material_policy(model)
+    for change in ('authority','namespace','browser','missing-runtime','retirement'):
+        candidate=copy.deepcopy(rendered)
+        if change=='authority':candidate['material_resolver']['grant']=True
+        elif change=='namespace':candidate['material_resolver']['adapter']='other'
+        elif change=='browser':candidate['command']['browser']=True
+        elif change=='missing-runtime':candidate['files']['material-policy.js']="import './missing.mjs';\n"+candidate['files']['material-policy.js']
+        else:candidate['replacements']={'apply.py':['pick_resume']}
+        with pytest.raises(Refused):prepare_port(model,'application-routing','material-policy',candidate)
+
+
 def test_converted_saved_file_variant_routes_through_protected_or_owned_browser(tmp_path,public_runtime):
     source=tmp_path/'source';source.mkdir()
     original=Path(__file__).resolve().parents[1]/'fixtures/stored-files/linkedin_page.py'

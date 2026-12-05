@@ -155,6 +155,18 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
     if not isinstance(notes,list) or any(name not in files for name in notes):
         raise Refused('ADAPTER_PORT_FORMAT','Port notes must name emitted text files.')
     hashes={name:_sha(text.encode()) for name,text in sorted(files.items())}
+    material=rendered.get('material_resolver')
+    if material is not None:
+        if (browser or not isinstance(material,dict) or
+                set(material)!={'version','enabled','adapter','company','arguments','operations','context_schema'} or
+                type(material['version']) is not int or material['version']!=1 or material['enabled'] is not True or
+                material['adapter']!=site or material['company']!=variant or
+                material['arguments']!=['--helper','select-material'] or not isinstance(material['operations'],list) or
+                not material['operations'] or any(value not in ('resume','portfolio') for value in material['operations']) or
+                len(material['operations'])!=len(set(material['operations'])) or
+                not isinstance(material['context_schema'],dict) or command.get('access')!='read'):
+            raise Refused('ADAPTER_PORT_FORMAT','Material selection is an explicit public data reference, never source or browser authority.')
+        validate_port_artifacts(files,commands={'detail':dict(command,site=site)})
     observer=rendered.get('observer_descriptor')
     observer_spec=None
     if observer is not None:
@@ -171,7 +183,7 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
         raise Refused('ADAPTER_PORT_FORMAT','Saved-file role data belongs to an observed browser port.')
     return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command) if command else None,commands=commands,notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
-        field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),source_files=source_files,proof=proofs,
+        field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),material_resolver=material,source_files=source_files,proof=proofs,
         entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
         observer_descriptor=observer,observer_spec=observer_spec,stored_file_binding=binding,
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)

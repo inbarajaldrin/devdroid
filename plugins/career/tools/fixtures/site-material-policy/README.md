@@ -4,6 +4,9 @@ The fixture contains only the recognized source functions and literal naming/roo
 metadata, plus a fatal initializer. The renderer reads this as AST data. Generated
 helpers contain those complete function nodes, a memory-only path implementation,
 and a JSON dispatcher. They never import the fixture or access a host path.
+The source's `re`, `Path`, naming constants and root assignments must retain
+their recognized static bindings. Shadowing or mutating them withholds the data
+policy. An absent original operation is not an invented migration failure.
 
 `material-policy --helper select-material --input JSON --context JSON` accepts a
 legacy record and a complete admitted filesystem snapshot. Roots are virtual
@@ -26,3 +29,9 @@ upload, approval or current request. `stage_for_submission`,
 `pick_submission_resume` and Workday delegates stay pending. All proof rows are
 scoped subsets and `replacements` stays empty until the parent consumer's fresh
 inventory and complete staging effects are independently proved.
+
+Conversion installs one `application-routing` company layer named
+`material-policy`. Its receipt exposes `proposed_source_policy` with the full
+emitted file hashes, short-note hashes, raw source closure and scoped proof rows.
+This proposal does not activate settings, infer another adapter or install a
+platform resolver. The parent material consumer owns validation and activation.

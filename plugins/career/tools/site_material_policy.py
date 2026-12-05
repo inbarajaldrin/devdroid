@@ -11,6 +11,7 @@ import hashlib
 import json
 
 from site_schema_reads import _fingerprint
+from site_helper_extensions import _MUTATING
 
 
 _HASHES = {
@@ -202,14 +203,54 @@ if __name__=='__main__':
 '''
 
 
+def _bindings_match(tree):
+    """The virtual path replacement requires the original static global bindings."""
+    controlled={'re','Path','HERE','HARNESS','CAREER','FLAVORS','SUBMIT_PERSON','SUBMIT_KINDS'}
+    class Bindings(ast.NodeVisitor):
+        def __init__(self):self.counts={name:0 for name in controlled}
+        def bind(self,name):
+            if name in self.counts:self.counts[name]+=1
+        def visit_Name(self,node):
+            if isinstance(node.ctx,(ast.Store,ast.Del)):self.bind(node.id)
+        def visit_Import(self,node):
+            for name in node.names:self.bind(name.asname or name.name.split('.')[0])
+        def visit_ImportFrom(self,node):
+            for name in node.names:
+                if name.name=='*':
+                    for key in controlled:self.bind(key)
+                else:self.bind(name.asname or name.name)
+        def visit_FunctionDef(self,node):
+            self.bind(node.name)
+            for value in [*node.decorator_list,*node.args.defaults,*[item for item in node.args.kw_defaults if item is not None]]:
+                self.visit(value)
+        visit_AsyncFunctionDef=visit_FunctionDef
+        def visit_ClassDef(self,node):
+            self.bind(node.name)
+            for value in [*node.decorator_list,*node.bases,*node.keywords,*node.body]:self.visit(value)
+        def visit_Attribute(self,node):
+            if isinstance(node.ctx,(ast.Store,ast.Del)) and isinstance(node.value,ast.Name):self.bind(node.value.id)
+            self.generic_visit(node)
+        visit_Subscript=visit_Attribute
+        def visit_Call(self,node):
+            if isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name) and node.func.attr in _MUTATING:
+                self.bind(node.func.value.id)
+            self.generic_visit(node)
+    bindings=Bindings();bindings.visit(tree)
+    return (all(value==1 for value in bindings.counts.values()) and
+        any(isinstance(node,ast.Import) and any(name.name=='re' and name.asname is None for name in node.names) for node in tree.body) and
+        any(isinstance(node,ast.ImportFrom) and node.module=='pathlib' and not node.level and
+            any(name.name=='Path' and name.asname is None for name in node.names) for node in tree.body))
+
+
 def render_material_policy(source, site='application-routing'):
     if site!='application-routing':return dict(files={},command=None,pending=[],replacements={},proof=[])
     tree=source.module('apply')['tree']
     nodes={node.name:node for node in tree.body if isinstance(node,ast.FunctionDef)}
     values=source.module('apply')['values']
     recognized={name for name,expected in _HASHES.items() if name in nodes and _fingerprint(nodes[name])==expected}
-    layout=all(name in values and ast.dump(values[name])==ast.dump(ast.parse(text,mode='eval').body)
-               for name,text in [('CAREER','HARNESS.parent'),('FLAVORS',"CAREER / 'base' / 'cv' / 'flavors'")])
+    layout=_bindings_match(tree) and all(name in values and ast.dump(values[name])==ast.dump(ast.parse(text,mode='eval').body)
+               for name,text in [('HERE','Path(__file__).resolve().parent'),('HARNESS','HERE.parent'),
+                                 ('CAREER','HARNESS.parent'),('FLAVORS',"CAREER / 'base' / 'cv' / 'flavors'")])
     try:
         person=ast.literal_eval(values['SUBMIT_PERSON']);kinds=ast.literal_eval(values['SUBMIT_KINDS'])
         constants=(isinstance(person,str) and bool(person) and isinstance(kinds,dict) and
@@ -219,7 +260,7 @@ def render_material_policy(source, site='application-routing'):
                 if layout and constants and {'resolve_path','submission_name',root}<=recognized]
     pending=[dict(site=site,source='apply.py',code='ADAPTER_MATERIAL_POLICY_UNSUPPORTED',
         reason='Material selection requires its complete recognized source body, literal data and root layout.',definitions=[root])
-        for kind,root in [('resume','pick_resume'),('portfolio','portfolio_pdf')] if kind not in operations]
+        for kind,root in [('resume','pick_resume'),('portfolio','portfolio_pdf')] if root in nodes and kind not in operations]
     if not operations:return dict(files={},command=None,pending=pending,replacements={},proof=[])
     selected={'resolve_path','submission_name'}|({'pick_resume'} if 'resume' in operations else set())|({'portfolio_pdf'} if 'portfolio' in operations else set())
     sources={kind:dict(source='apply.py',symbol='pick_resume' if kind=='resume' else 'portfolio_pdf',

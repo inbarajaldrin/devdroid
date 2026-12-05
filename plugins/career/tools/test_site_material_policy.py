@@ -218,3 +218,20 @@ def test_scalar_material_policy_proof_cannot_retire_a_selection_or_staging_wrapp
     rendered['replacements']={'apply.py':['pick_resume']}
     with pytest.raises(Refused) as error:prepare_port(source,'application-routing','material-policy',rendered)
     assert error.value.code=='ADAPTER_PORT_PROOF'
+
+
+@pytest.mark.parametrize('change',['Path = FakePath','re = FakeRegex',"SUBMIT_KINDS['resume']='Different'",
+    "SUBMIT_KINDS.update({'resume':'Different'})",'def unrelated(value=(Path := FakePath)):pass'])
+def test_shadowed_or_mutated_source_globals_do_not_match_the_data_policy(source,change):
+    path=source.root/'apply.py';path.write_text(path.read_text()+'\n'+change+'\n')
+    rendered=render_material_policy(Source(source.root))
+    assert not rendered['files'] and rendered['command'] is None
+
+
+def test_absent_original_operation_does_not_invent_a_lost_feature(source):
+    path=source.root/'apply.py';tree=ast.parse(path.read_text())
+    tree.body=[node for node in tree.body if not isinstance(node,ast.FunctionDef) or node.name!='portfolio_pdf']
+    path.write_text(ast.unparse(tree))
+    rendered=render_material_policy(Source(source.root))
+    assert rendered['material_resolver']['operations']==['resume']
+    assert not rendered['pending'] and not rendered['replacements']
