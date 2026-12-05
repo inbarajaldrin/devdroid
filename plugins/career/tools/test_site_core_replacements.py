@@ -38,8 +38,10 @@ def test_error_policy_or_changed_wrapper_cannot_use_the_generic_failure_mapping(
     assert replacement('workday_page',node) is None
     for text in ('class Refused(RuntimeError):\n    def run(self):\n        policy()\n',
                  '@register\nclass DriverError(RuntimeError):\n    pass\n',
-                 'class Blocked(SomeSitePolicy):\n    pass\n'):
+                 'class Blocked(SomeSitePolicy):\n    pass\n',
+                 'class BrowserError(SomeSitePolicy):\n    pass\n'):
         assert replacement('workday_page',ast.parse(text).body[0]) is None
+    assert replacement('apply',ast.parse('class BrowserError(SomeSitePolicy):\n    pass\n').body[0]) is None
     source=tmp_path/'source';source.mkdir()
     (source/'workday_page.py').write_text('STATE="() => ({})"\n'+changed)
     result=convert(source,tmp_path/'clis')

@@ -156,7 +156,7 @@ def replacement(module, node, *, tree=None):
     failure=_generic_failure(module,node,tree)
     if failure:
         return dict(failure,source_symbol=node.name,source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),binding='shared-engine')
-    if node.name in ('Refused','DriverError','Blocked','DefinitionUnavailable','guarded'):
+    if node.name in ('Refused','DriverError','BrowserError','Blocked','DefinitionUnavailable','guarded'):
         return None
     if module=='apply' and node.name=='_adapter_then_review':
         if _operation_shape(node)!=_operation_shape(_REVIEW_WRAPPER):return None
