@@ -503,9 +503,9 @@ def test_recipe_saves_a_workspace_reader_and_structure(system):
     ready(system)
     system.dispatch("submit", "job-one")
     result = system.dispatch("recipe", "job-one", system="example-system", learning={"steps": ["Application"],
-                             "confirmation_pattern": "Application received"})
+                             "confirmation_pattern": "Application received"}, choice='yes', by='web')
     source = Path(result["path"]).read_text()
-    assert result["loaded"] is False and result["syntax_verified"]
+    assert result["loaded"] is True and result["syntax_verified"]
     assert "person@example.org" not in source and MATERIAL.strip() not in source
     runner = "import fs from 'node:fs'; const reader=eval(fs.readFileSync(process.argv[1],'utf8')); console.log(JSON.stringify(await reader(true,{}, {fields:[{name:'Example field'}]})));"
     loaded = subprocess.run(['node','--input-type=module','-e',runner,result['path']],text=True,capture_output=True,check=True)

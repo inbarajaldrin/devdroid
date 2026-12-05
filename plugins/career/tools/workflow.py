@@ -1431,6 +1431,13 @@ class Workflow:
                                               confirmation_txt=f"applications/{rec['id']}/confirmation.txt")
         self.event(rec, "Submitted; confirmation saved" if by == 'agent'
                    else "You confirmed the submission; confirmation saved")
+        from recipes import offer
+        try:
+            recipe_offer = offer(self, rec)
+            if recipe_offer:
+                rec['recipeOffer'] = recipe_offer
+        except (Refused, OSError, ValueError) as error:
+            rec['recipe_offer_error'] = {'code': getattr(error, 'code', 'RECIPE_OFFER'), 'error': str(error)}
         self.save(rec)
         try:
             self.browser.close()
@@ -1477,30 +1484,9 @@ class Workflow:
         write_json(self.root / "data/active.json", {})
         return rec
 
-    def recipe(self, rec, system, learning=None):
-        if rec.get('status') not in ('applied','under_review','interview','offer','rejected','closed'):
-            raise Refused('LEARN_FIRST','Save a recipe after a confirmed application.')
-        slug(system)
-        learning = learning or {}
-        if not isinstance(learning,dict) or set(learning)-{'steps','confirmation_pattern','page_script'}:
-            raise Refused('BAD_RECIPE','Supply learned steps, confirmation evidence and a page reader.')
-        if not isinstance(learning.get('steps',[]),list) or any(not isinstance(step,str) for step in learning.get('steps',[])) or not isinstance(learning.get('confirmation_pattern',''),str):
-            raise Refused('BAD_RECIPE','Use step-name strings and a confirmation-pattern string.')
-        path = self.root / 'recipes' / system
-        if path.exists():raise Refused('RECIPE_EXISTS','Review and edit your existing page script in place.')
-        source = learning.get('page_script', '(async (hashFiles, catalog, core) => core)')
-        if not isinstance(source,str):raise Refused('BAD_RECIPE','A page reader must be a JavaScript function expression.')
-        learned = {'fields':[{k:row.get(k) for k in ('name','type','write','compare')} for row in self.fill(rec['id'])['rows']],
-                   **{key:value for key,value in learning.items() if key!='page_script'}}
-        path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-        with tempfile.TemporaryDirectory(dir=path.parent,prefix='.recipe-') as temporary:
-            staged = Path(temporary)
-            write_json(staged / 'learning.json',learned)
-            write_text(staged / 'page.js',source)
-            checked = subprocess.run(['node','--check',str(staged / 'page.js')],capture_output=True,text=True)
-            if checked.returncode:raise Refused('BAD_RECIPE','The page reader failed its JavaScript syntax check.')
-            os.replace(staged,path)
-        return {'path':str(path / 'page.js'),'loaded':False,'syntax_verified':True}
+    def recipe(self, rec, system=None, learning=None, choice=None, by='agent'):
+        from recipes import save
+        return save(self, rec, system=system, learning=learning, choice=choice, by=by)
 
     def chat(self, text=None, by="web", reply=False, resolve=None, posting_id=None, field_name=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:

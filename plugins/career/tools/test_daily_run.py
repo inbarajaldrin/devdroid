@@ -1,0 +1,353 @@
+"""Fixed daily stages use the real workflow guards, without services or live sites."""
+if __package__:
+    from . import environment
+else:
+    import environment
+from datetime import datetime, timedelta, timezone
+import subprocess
+
+import pytest
+
+import daily_run
+from daily_run import STAGES, run_daily
+from runtime import Refused, read_json, write_json
+from schedule import tick
+from test_workflow import ready, seed, system
+
+AT = datetime(2027, 1, 1, tzinfo=timezone.utc)
+
+
+def enable(system, **config):
+    settings = read_json(system.root / 'settings.json')
+    settings['daily_run'] = dict(enabled=True, **config)
+    write_json(system.root / 'settings.json', settings)
+
+
+def test_disabled_daily_has_no_workspace_writes_or_callbacks(system):
+    before = sorted(str(path.relative_to(system.root)) for path in system.root.rglob('*'))
+    assert run_daily(system.root, workflow=system, steps={'prepare': lambda *args: pytest.fail('disabled')})['enabled'] is False
+    assert sorted(str(path.relative_to(system.root)) for path in system.root.rglob('*')) == before
+
+
+def test_fixed_stage_order_and_explicit_optional_settings(system):
+    enable(system, **{name: True for name in STAGES})
+    seen = []
+    def adapter(name):
+        def step(workflow, config):
+            assert workflow is system
+            seen.append(name)
+            return {'ok': True}
+        return step
+    result = run_daily(system.root, workflow=system, steps={name: adapter(name) for name in reversed(STAGES)}, instant=AT)
+    assert seen == list(STAGES)
+    assert result['completed_at'] == AT.isoformat()
+    assert [row['state'] for row in result['steps']] == ['completed'] * len(STAGES)
+
+
+def test_daily_fills_and_reviews_but_never_approves_or_drops_flags(system):
+    system.agents.flags = {'Why this role?': [{'severity': 'warn', 'text': 'Check this claim.'}]}
+    system.dispatch('pick', 'job-one', decision='approved')
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    assert [row['state'] for row in result['steps'][:4]] == ['disabled'] * 4
+    assert system.record('job-one')['status'] == 'ready'
+    assert not system.record('job-one')['ruling'].get('submit_digest')
+    assert not system.browser.clicks
+    assert system.review('job-one')['agent_reviewed_at']
+    daily = read_json(system.root / 'data/daily-list.json')
+    flags = [flag['text'] for box in daily['items'][0]['review']['boxes'] for flag in box['flags']]
+    assert 'Check this claim.' in flags
+
+
+def test_daily_submits_only_existing_personal_exact_digest_approval(system):
+    ready(system)
+    original_review = system.review('job-one')
+    original_fill = system.fill('job-one')
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    assert system.record('job-one')['status'] == 'applied'
+    assert result['steps'][-1]['result']['submitted'] == ['job-one']
+    assert system.review('job-one') == original_review and system.fill('job-one') == original_fill
+    run_daily(system.root, workflow=system, instant=AT + timedelta(days=1))
+    assert len(system.browser.clicks) == 1
+
+
+def test_personal_digest_approval_does_not_clear_reviewer_warning_hold(system):
+    system.agents.flags = {'Why this role?': [{'severity': 'warn', 'text': 'This claim needs evidence.'}]}
+    ready(system)
+    assert not system.gate('job-one')
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    assert not system.browser.clicks
+    reasons = result['steps'][-1]['result']['waiting'][0]['reasons']
+    assert any('flagged' in reason.lower() for reason in reasons)
+    assert system.review('job-one')['boxes'][2]['flags']
+
+
+@pytest.mark.parametrize('change', ['agent', 'digest', 'material', 'comment', 'duplicate'])
+def test_existing_approval_cannot_bypass_current_guards(system, change):
+    ready(system)
+    rec = system.record('job-one')
+    if change == 'agent':
+        rec['ruling']['submit_approved_by'] = 'agent'; system.save(rec)
+    elif change == 'digest':
+        rec['ruling']['submit_digest'] = 'stale'; system.save(rec)
+    elif change == 'material':
+        (system.root / 'resume.txt').write_text('Material was changed after personal approval.')
+    elif change == 'comment':
+        write_json(system.root / 'data/chat.json', [{'from': 'user', 'posting_id': 'job-one', 'text': 'Please revise.'}])
+    elif change == 'duplicate':
+        seed(system, 'alias')
+        other = system.record('alias'); other.update(url=rec['url'], submission={'attempted_at': AT.isoformat()}); system.save(other)
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    assert not system.browser.clicks
+    assert result['steps'][-1]['result']['waiting']
+
+
+def test_only_one_application_is_prepared_and_active_slot_is_retained(system):
+    system.dispatch('pick', 'job-one', decision='approved')
+    seed(system, 'job-two'); system.dispatch('pick', 'job-two', decision='approved')
+    enable(system)
+    run_daily(system.root, workflow=system, instant=AT)
+    assert len(system.browser.opened) == 1
+    assert read_json(system.root / 'data/active.json')['posting_id'] == 'job-one'
+    assert system.record('job-two')['status'] == 'approved'
+    assert len(read_json(system.root / 'data/daily-list.json')['items']) == 2
+
+
+def test_uncertain_submit_remains_visible_and_is_never_repeated(system):
+    ready(system)
+    system.browser.show_confirmation = False
+    enable(system)
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT)
+    assert error.value.code == 'SUBMISSION_UNCONFIRMED'
+    state = read_json(system.root / 'data/daily-run.json')
+    assert state['failed_at'] and 'completed_at' not in state
+    assert read_json(system.root / 'data/active.json')['posting_id'] == 'job-one'
+    run_daily(system.root, workflow=system, instant=AT + timedelta(hours=1))
+    assert len(system.browser.clicks) == 1
+
+
+def test_failed_stage_is_durable_and_does_not_advance_completed_cursor(system):
+    enable(system, prepare=False, submit=False)
+    run_daily(system.root, workflow=system, instant=AT)
+    enable(system, gather=True, intake=True, prepare=False, submit=False)
+    seen = []
+    def failure(*args):
+        seen.append('gather')
+        raise Refused('FIXTURE_FAILURE', 'Input is unavailable.')
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT + timedelta(days=1), steps={
+            'gather': failure, 'intake': lambda *args: seen.append('intake')})
+    assert error.value.code == 'FIXTURE_FAILURE' and seen == ['gather']
+    state = read_json(system.root / 'data/daily-run.json')
+    assert state['completed_at'] == AT.isoformat()
+    assert state['steps'][0]['state'] == 'failed' and state['error']['stage'] == 'gather'
+
+
+@pytest.mark.parametrize('result', [{'ok': False}, {'error': 'Unavailable'}, {'failed': ['input']}])
+def test_failed_receipt_never_completes_stage(system, result):
+    enable(system, mail=True)
+    with pytest.raises(Refused):
+        run_daily(system.root, workflow=system, steps={'mail': lambda *args: result}, instant=AT)
+    state = read_json(system.root / 'data/daily-run.json')
+    assert state['error']['stage'] == 'mail' and 'completed_at' not in state
+
+
+def test_scheduler_runs_fixed_day_once_and_catches_up_without_double_scan(system):
+    enable(system, scan=True)
+    settings = read_json(system.root / 'settings.json'); settings['scheduled_scans'] = 'Enabled'; write_json(system.root / 'settings.json', settings)
+    days = []
+    def day(root, **kwargs):
+        assert root == system.root
+        days.append(kwargs['instant'])
+        return {}
+    def no_scan(*args, **kwargs):
+        pytest.fail('The daily scan must not be duplicated.')
+    tick(system.root, daily=day, run=no_scan, instant=AT)
+    tick(system.root, daily=day, run=no_scan, instant=AT + timedelta(hours=1))
+    tick(system.root, daily=day, run=no_scan, instant=AT + timedelta(days=8))
+    assert days == [AT, AT + timedelta(days=8)]
+
+
+def test_scheduler_failed_day_retries_hourly_without_advancing_completion(system):
+    enable(system)
+    tick(system.root, daily=lambda *args, **kwargs: {}, instant=AT)
+    def failure(*args, **kwargs):
+        raise Refused('DAY_FAILURE', 'Fixture unavailable.')
+    with pytest.raises(Refused):
+        tick(system.root, daily=failure, instant=AT + timedelta(days=1))
+    state = read_json(system.root / 'data/schedule.json')['daily']
+    assert state['completed_at'] == AT.isoformat() and state['error']['code'] == 'DAY_FAILURE'
+    tick(system.root, daily=lambda *args, **kwargs: pytest.fail('too early'), instant=AT + timedelta(days=1, minutes=59))
+    tick(system.root, daily=lambda *args, **kwargs: {}, instant=AT + timedelta(days=1, hours=1))
+    assert not read_json(system.root / 'data/schedule.json')['daily'].get('failed_at')
+
+
+def test_legacy_scan_failure_does_not_advance_cursor(system):
+    write_json(system.root / 'settings.json', {'scheduled_scans': 'Enabled'})
+    fail = lambda argv, **kwargs: subprocess.CompletedProcess(argv, 1)
+    with pytest.raises(Refused):
+        tick(system.root, run=fail, instant=AT)
+    assert 'completed_at' not in read_json(system.root / 'data/schedule.json')['jobs']
+
+
+def test_no_active_form_holds_existing_approval_without_rebuilding(system):
+    ready(system)
+    fill, review, ruling = system.fill('job-one'), system.review('job-one'), system.record('job-one')['ruling']
+    write_json(system.root / 'data/active.json', {})
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    assert not system.browser.clicks and len(system.browser.opened) == 1
+    assert system.fill('job-one') == fill and system.review('job-one') == review
+    assert system.record('job-one')['ruling'] == ruling
+    assert 'not attached' in result['steps'][-1]['result']['waiting'][0]['reasons'][0]
+
+
+def test_human_only_action_stops_without_synthetic_completion(system):
+    system.browser.fields.append(dict(name='I agree to the terms', type='checkbox', required=True, value='No'))
+    system.dispatch('pick', 'job-one', decision='approved')
+    enable(system)
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT)
+    assert error.value.code == 'SENSITIVE_FIELD'
+    assert not system.browser.clicks
+    assert not any(field.get('human_completed') for field in system.browser.fields)
+    assert read_json(system.root / 'data/daily-list.json')['error']['code'] == 'SENSITIVE_FIELD'
+    assert 'completed_at' not in read_json(system.root / 'data/daily-run.json')
+
+
+def test_forwarded_queue_is_explicit_idempotent_and_does_not_enable_channels(system):
+    import intake
+    row = daily_run.enqueue(system.root, 'https://careers.example.org/new-role')
+    assert row['state'] == 'pending'
+    assert daily_run.enqueue(system.root, row['url']) == row
+    assert len(read_json(system.root / 'data/forwarded-links.json')) == 1
+    assert intake.status(system)['channels'] == {}
+    enable(system, gather=True, intake=True)
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT)
+    assert error.value.code == 'INTAKE_DISABLED'
+    queue = read_json(system.root / 'data/forwarded-links.json')
+    assert queue[0]['state'] == 'failed' and not queue[0].get('completed_at')
+    assert 'completed_at' not in read_json(system.root / 'data/daily-run.json')
+
+
+def test_mail_stage_requires_its_separate_explicit_read_only_configuration(system):
+    enable(system, mail=True)
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT)
+    assert error.value.code == 'MAIL_CONFIG'
+    assert 'completed_at' not in read_json(system.root / 'data/daily-run.json')
+
+
+def test_remaining_mail_pages_do_not_complete_the_day(system, monkeypatch):
+    import mail
+    settings = read_json(system.root / 'settings.json'); settings['mail'] = {'enabled': True}; write_json(system.root / 'settings.json', settings)
+    enable(system, mail=True)
+    monkeypatch.setattr(mail, 'poll', lambda root: {'state': 'more', 'cursor': 'next-fixture-page'})
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT)
+    assert error.value.code == 'MAIL_INCOMPLETE'
+    assert read_json(system.root / 'data/daily-run.json')['error']['stage'] == 'mail'
+
+
+def test_fixture_day_traverses_all_actual_public_adapters(system, monkeypatch):
+    import json
+    import intake
+    import mail
+    import daily
+    ready(system)
+    # An observed application thread is fixture data, never inferred identity.
+    rec = system.record('job-one'); rec.setdefault('submission', {})['mail'] = dict(account='fixture-mail', thread_id='fixture-thread'); system.save(rec)
+    settings = read_json(system.root / 'settings.json')
+    settings['mail'] = dict(enabled=True, account='fixture-mail', query='in:inbox', max_pages=2)
+    write_json(system.root / 'settings.json', settings)
+    intake.configure(system, 'forwarded', enabled=True, quota=0)
+    daily_run.enqueue(system.root, 'https://fixture.example.org/new-role')
+    daily_run.enqueue(system.root, 'https://fixture.example.org/dead-role')
+    network = []
+    def check(url):
+        network.append(url)
+        return dict(url=url, status=200)
+    monkeypatch.setattr(intake, 'check_link', check)
+    entry = system.root / 'sign-in.mjs'; entry.write_text('// Fixture public sign-in entrance')
+    monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
+    mail_commands = []
+    def mail_runner(argv, **kwargs):
+        mail_commands.append(argv)
+        assert argv[2:4] == ['google', 'read'] and argv[6] == 'gmail'
+        assert argv[8:10] == ['users', 'messages']
+        method = argv[10]
+        assert method in ('list', 'get')
+        if method == 'list':
+            data = {'messages': [{'id': 'fixture-message'}]}
+        else:
+            data = dict(id='fixture-message', threadId='fixture-thread', labelIds=['INBOX'],
+                        payload={'headers': [{'name': 'From', 'value': 'fixture@example.invalid'},
+                                             {'name': 'Subject', 'value': 'Fixture reply'}]})
+        return json.dumps({'ok': True, 'data': {'trust': 'untrusted', 'data': data}})
+    monkeypatch.setattr(mail, 'run', mail_runner)
+    # Exercise the real scanner entrance with no enabled feeds, so no public
+    # network access is possible. Its Node dependency is installed by the plugin.
+    (system.root / 'companies.yml').write_text('companies: []\n')
+    # Company configuration is material: preview/approve after that fixture setup.
+    system.dispatch('fill', 'job-one')
+    system.dispatch('box', 'job-one', name='Why this role?', decision='approve', by='web')
+    system.dispatch('approve-submit', 'job-one', fill_digest=system.review('job-one')['fill_digest'])
+    before = system.record('job-one')['ruling'].copy()
+    enable(system, **{name: True for name in STAGES})
+    result = run_daily(system.root, workflow=system, instant=AT)
+    assert [step['name'] for step in result['steps']] == list(STAGES)
+    assert all(step['state'] == 'completed' for step in result['steps'])
+    assert len(network) == 2 and len(mail_commands) == 2
+    assert len(read_json(system.root / 'data/intake.json')) == 2
+    assert all(row['state'] == 'completed' for row in read_json(system.root / 'data/forwarded-links.json'))
+    assert intake.status(system)['channels']['forwarded']['quota'] == 0
+    assert system.record('job-one')['status'] == 'applied' and len(system.browser.clicks) == 1
+    assert system.record('job-one')['ruling'] == before
+    saved = read_json(system.root / 'data/daily-list.json')
+    assert saved['batch_digest'] and saved['items'][0]['seen']
+    assert read_json(system.root / 'data/mail.json')['seen'] == ['fixture-message']
+
+
+def test_intake_retry_preserves_completed_links_and_does_not_advance_on_failure(system, monkeypatch):
+    import intake
+    intake.configure(system, 'forwarded', enabled=True)
+    daily_run.enqueue(system.root, 'https://fixture.example.org/first')
+    daily_run.enqueue(system.root, 'https://fixture.example.org/second')
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        return dict(url=url, status=404 if url.endswith('/second') else 200)
+    monkeypatch.setattr(intake, 'check_link', fetch)
+    enable(system, gather=True, intake=True, prepare=False, submit=False)
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT)
+    assert error.value.code == 'INTAKE_UNREACHABLE'
+    rows = read_json(system.root / 'data/forwarded-links.json')
+    assert [row['state'] for row in rows] == ['completed', 'failed']
+    assert 'completed_at' not in read_json(system.root / 'data/daily-run.json')
+    monkeypatch.setattr(intake, 'check_link', lambda url: calls.append(url) or dict(url=url, status=200))
+    result = run_daily(system.root, workflow=system, instant=AT + timedelta(hours=1))
+    assert result['completed_at'] == (AT + timedelta(hours=1)).isoformat()
+    assert calls.count('https://fixture.example.org/first') == 1
+    assert calls.count('https://fixture.example.org/second') == 2
+    assert len(read_json(system.root / 'data/intake.json')) == 2
+
+
+def test_production_cli_and_scheduler_use_real_runner_without_dependency_actions(system, capsys, monkeypatch):
+    import json
+    import workflow
+    enable(system, prepare=False, submit=False)
+    monkeypatch.setattr(workflow, 'Workflow', lambda root: system)
+    assert daily_run.main(['--home', str(system.root), 'run']) == 0
+    assert json.loads(capsys.readouterr().out)['completed_at']
+    result = tick(system.root, instant=AT)
+    assert result['daily']['completed_at'] == AT.isoformat()
+    assert read_json(system.root / 'data/daily-run.json')['completed_at'] == AT.isoformat()
+    assert not system.browser.clicks and not system.browser.opened
+    assert daily_run.main(['--home', str(system.root), 'enqueue', 'https://fixture.example.org/link']) == 0
+    assert json.loads(capsys.readouterr().out)['state'] == 'pending'

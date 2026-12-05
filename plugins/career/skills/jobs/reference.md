@@ -101,3 +101,101 @@ Use `career.py pick ID approved`, `fill ID`, `apply-edits ID`, `approve-submit I
 The local HTTP API and clients share this workflow. `GET /postings`, `/questions`, `/answers`, `/notifications`, `/settings`, `/models`, `/batch` and `/stamp` expose workspace state. Posting actions use `POST /postings/ID/ACTION`. Questions and chat save events before delivery; `questions.py pending --all` lists unread events. Your API token stays in `.private/` and is never included in public links.
 
 After a scan, run `tools/posting_guard.py records --write` on new records. Your agent writes `summary_ai` and sourced `company_info` from guarded text, then curates the ordered Today batch with `career.py batch`. Selection is not approval. `index.py` queries known records; `urgency.py` updates urgency from your settings. Keep deployment configuration, signing identity and paired device in the workspace, and activate only the services you request.
+
+## Saved page recipes
+
+A positive, snapshotted application confirmation can return `recipeOffer` asking
+whether to save a reusable reader for that company and login. Put that question to
+the person. Confirmation never creates a recipe or a personal skill. A saved `no`
+suppresses future offers; `ask` offers again; `yes` permits an explicit recipe-save
+command. Existing readers are preserved. The global `recipes: Disabled` choice
+also suppresses offers.
+
+Save only the person's actual choice:
+
+```sh
+python3 tools/recipes.py --home /path/to/career POSTING --choice yes
+python3 tools/career.py --home /path/to/career recipe POSTING RECIPE --learning-file /path/to/learning.json
+```
+
+The choice entrance also accepts `no` and `ask`. The learning object accepts
+`steps` (strings), `confirmation_pattern` (string) and `page_script` (a JavaScript
+function expression). Without `page_script`, the reader returns `core`. Saving
+requires a confirmed application, a saved yes, valid structure and a compilable
+function. Known profile values, filled answers, resume text, email addresses and
+credential-bearing URLs are refused in the saved structure or source. Scripts
+should read current values from `core`; do not embed personal values or page
+snapshots. Compilation verifies the function; actual output is checked by the
+normal browser reader and workflow when the recipe runs.
+
+An explicit save writes `recipes/RECIPE/{page.js,learning.json}`, attaches the
+reader to the company and application, and returns `loaded: true`. Future reads,
+read-backs and guarded submission use that same reader. The native reader's
+human-only controls, unreadable controls, errors and challenges remain
+independent stops. Script and company changes participate in the material digest
+and require a fresh application review and personal approval. Existing recipe
+folders and attached page readers refuse replacement through this command.
+
+## Fixed daily run
+
+`python3 tools/daily_run.py --home /path/to/career run` executes the fixed order:
+queued-link gathering, link intake, company scan, read-only mail, application
+preparation/review, then guarded submission. It uses the same public intake,
+mail, daily-preview and Workflow entrances as manual work. It never approves an
+application, clears reviewer warnings or coordinator replies, completes consent,
+releases another application, or treats a quota as a target.
+
+The run is off until `settings.json` contains `daily_run.enabled: true`. Its
+boolean stage settings are `gather`, `intake`, `scan`, `mail`, `prepare` and
+`submit`. After enabling the run, prepare and submit default to true; gathering,
+intake, scans and mail default to false. For example:
+
+```json
+{"daily_run":{"enabled":true,"gather":false,"intake":false,"scan":false,"mail":false,"prepare":true,"submit":true}}
+```
+
+Queue only links the person has explicitly forwarded:
+
+```sh
+python3 tools/daily_run.py --home /path/to/career enqueue https://careers.example.org/role --channel forwarded
+```
+
+Enqueueing stores a pending link in `data/forwarded-links.json`. It does not enable
+its channel or fetch the link. The intake stage calls `intake.add` for each
+pending link; independently enable the named `settings.intake_channels` entry
+first. Channel quotas remain reporting data. Successful or duplicate links are
+checkpointed individually, failures retain their error, and retries use intake's
+existing deduplication. Gathering reports this explicit queue and channel
+accounting; it does not invent searches or fill quotas.
+
+Scheduled mail additionally requires `settings.mail.enabled: true` and that
+module's explicit sign-in account, Gmail query and page limit. Only its read-only
+Google route is used. If the page limit leaves a mail cursor, the day fails with
+`MAIL_INCOMPLETE`; the next run continues that cursor. No mail is sent, marked
+read or labelled.
+
+Preparation fills and reviews at most one application, retains the active slot,
+and saves the public daily preview with its batch and item digests in
+`data/daily-list.json`. A stopped fill also saves that list and its error. Existing
+reviewer warnings, personal actions, unanswered coordinator questions and
+comments remain holds. Ready fills are not rebuilt just to obtain fresh approval.
+Submission requires an existing personal approval of the exact current
+fill/review digest, no daily holds, the active application slot, and every normal
+core gate. Nonactive approved fills wait for a personal resume/review. Intent and
+uncertain submissions are never replayed.
+
+`tools/schedule.py` runs the enabled day once every 24 hours, catches up after
+sleep, and retries failures on the next hourly wake. When the daily scan stage is
+enabled it replaces that wake's standalone company scan. Otherwise the existing
+`scheduled_scans` choice remains independent. Stage attempts, results and failures
+stay in `data/daily-run.json`; scheduler receipts stay in `data/schedule.json`.
+Neither completed timestamp advances on a failed stage. Human-review holds are
+successful observations with visible reasons, not submission permission. Setup
+and these commands do not activate services.
+
+For fixture integrations, `run_daily(root, workflow=..., steps=..., instant=...)`
+accepts a Workflow and selected adapter replacements. Each callback receives
+`(workflow, daily_run_config)` and returns JSON data or raises a refusal. Stage
+order is fixed; unconfigured optional stages are skipped. Tests should inject
+only external dependencies when verifying the actual intake, mail, scanner,
+daily-preview and guarded-submit integration.
