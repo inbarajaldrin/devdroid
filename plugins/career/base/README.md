@@ -143,6 +143,10 @@ requests snapshot the exact fill, review and material after the daily preview's
 box decisions validate. The coordinator can pass the ID to worker execution;
 the request ledger remains the authority for each named application.
 
+Worker count and per-site limits are shared across all request queues and CLI
+processes in the workspace. A changed limit takes effect after current owners
+finish. See `docs/application-workers.md` in the plugin for admission and recovery.
+
 ## Build and joint switch
 
 `screens.shell_hash()` covers only `base/app/{Sources,Resources}` and

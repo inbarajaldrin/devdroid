@@ -5,6 +5,10 @@ else:
     import environment
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess
+import sys
 from threading import Event, Lock
 
 import pytest
@@ -126,3 +130,126 @@ def test_queue_does_not_invent_submit_authority(tmp_path):
     result = WorkerQueue(tmp_path, action_callback=callback).run(jobs('one'), action='submit')
     assert observed == [None]
     assert result['applications'][0]['error']['code'] == 'CURRENT_REQUEST_REQUIRED'
+
+
+@pytest.mark.parametrize('count,first_site,second_site', [(1, 'one', 'two'), (2, 'one', 'one')])
+def test_independent_request_queues_share_workspace_limits(tmp_path, count, first_site, second_site):
+    started, release, forbidden = Event(), Event(), Event()
+    settings = {'roles': {'worker': {'count': count, 'per_site': 1}}}
+    def first(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+    def second(*args, **kwargs):
+        forbidden.set()
+    with ThreadPoolExecutor(max_workers=2) as requests:
+        a = requests.submit(WorkerQueue(tmp_path, settings=settings, action_callback=first).run,
+                            jobs(first_site), action='fill')
+        assert started.wait(3)
+        b = requests.submit(WorkerQueue(tmp_path, settings=settings, action_callback=second).run,
+                            jobs(second_site), action='fill')
+        try:
+            assert not forbidden.wait(.25), 'Another request bypassed the workspace worker/site limit'
+        finally:
+            release.set()
+        assert a.result(timeout=5)['ok'] and b.result(timeout=5)['ok']
+    assert forbidden.is_set()
+
+
+@pytest.mark.parametrize('per_site', [2, None])
+def test_independent_queues_can_use_configured_parallel_same_site_slots(tmp_path, per_site):
+    both, guard = Event(), Lock()
+    seen = []
+    def callback(*args, **kwargs):
+        with guard:
+            seen.append(True)
+            if len(seen) == 2:
+                both.set()
+        assert both.wait(3)
+    settings = {'roles': {'worker': {'count': 2, 'per_site': per_site}}}
+    with ThreadPoolExecutor(max_workers=2) as requests:
+        futures = [requests.submit(WorkerQueue(tmp_path, settings=settings, action_callback=callback).run,
+                                   jobs('same'), action='fill') for _ in range(2)]
+        assert all(future.result(timeout=5)['ok'] for future in futures)
+
+
+def test_waiting_request_cancels_before_factory_or_action(tmp_path):
+    started, release, cancelled = Event(), Event(), Event()
+    def first(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+    def forbidden(*args, **kwargs):
+        pytest.fail('Cancelled admission must not create a context or call an action')
+    settings = {'roles': {'worker': {'count': 1}}}
+    with ThreadPoolExecutor(max_workers=2) as requests:
+        a = requests.submit(WorkerQueue(tmp_path, settings=settings, action_callback=first).run,
+                            jobs('one'), action='fill')
+        assert started.wait(3)
+        b = requests.submit(WorkerQueue(tmp_path, settings=settings, action_callback=forbidden,
+                            workflow_factory=forbidden).run, jobs('two'), action='fill', cancel_event=cancelled)
+        cancelled.set()
+        try:
+            assert b.result(timeout=3)['applications'][0]['state'] == 'cancelled'
+        finally:
+            release.set()
+        assert a.result(timeout=3)['ok']
+
+
+def test_changed_policy_waits_for_existing_owners_then_uses_new_limits(tmp_path):
+    started, release, second = Event(), Event(), Event()
+    def first(*args, **kwargs):
+        started.set()
+        assert release.wait(5)
+    def next_callback(*args, **kwargs):
+        second.set()
+    with ThreadPoolExecutor(max_workers=2) as requests:
+        a = requests.submit(WorkerQueue(tmp_path, action_callback=first,
+                            settings={'roles': {'worker': {'count': 3, 'per_site': 1}}}).run,
+                            jobs('one'), action='fill')
+        assert started.wait(3)
+        b = requests.submit(WorkerQueue(tmp_path, action_callback=next_callback,
+                            settings={'roles': {'worker': {'count': 2, 'per_site': None}}}).run,
+                            jobs('two'), action='fill')
+        try:
+            assert not second.wait(.2)
+        finally:
+            release.set()
+        assert a.result(timeout=5)['ok']
+        assert b.result(timeout=5)['policy'] == {'count': 2, 'per_site': None}
+    assert second.is_set()
+
+
+@pytest.mark.parametrize('crash', [False, True])
+def test_separate_processes_share_slots_and_exit_releases_without_replaying_work(tmp_path, crash):
+    child = """
+import environment
+import sys
+from worker_queue import WorkerQueue
+def action(*args, **kwargs):
+    print('admitted', flush=True)
+    sys.stdin.readline()
+WorkerQueue(sys.argv[1], settings={'roles': {'worker': {'count': 1}}},
+            action_callback=action).run([{'id': 'other-request', 'site': 'one'}], action='fill')
+"""
+    process = subprocess.Popen([sys.executable, '-c', child, str(tmp_path)],
+        cwd=Path(__file__).parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    entered = Event()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as requests:
+            assert requests.submit(process.stdout.readline).result(timeout=5).strip() == 'admitted'
+            future = requests.submit(WorkerQueue(tmp_path, action_callback=lambda *a, **k: entered.set(),
+                settings={'roles': {'worker': {'count': 1}}}).run, jobs('two'), action='fill')
+            try:
+                assert not entered.wait(.2), 'A separate CLI request bypassed an active workspace owner'
+            finally:
+                if crash:
+                    process.kill()
+                else:
+                    process.stdin.write('finish\n'); process.stdin.flush()
+                process.wait(timeout=5)
+            assert future.result(timeout=5)['ok']
+        assert entered.is_set()
+    finally:
+        if process.poll() is None:
+            process.kill(); process.wait(timeout=5)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            stream.close()
