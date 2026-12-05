@@ -23,6 +23,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
   check|observe|finish|open|sign-in-status|cancel-sign-in ACCOUNT [--site SITE]
     open: [--device laptop|phone] [--approve] [--inspect-only] [--notify NAME_OR_ID] [--controlled] [--agent-machine STABLE_ID]
     open: sign in through plain Chrome on the login's profile; --controlled explicitly watches in the controlled browser
+  display LOGIN [--site SITE] (holder display diagnostics for the verified browser context; never opens Chrome)
   bridge|show|wake|bridge-down ACCOUNT
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
@@ -57,7 +58,7 @@ export function parse(argv){
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],'review-needed':[0,[]],
-    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
+    display:[1,['site']],check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin']],carry:[1,['to']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site','session','cookie-names']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
@@ -129,6 +130,7 @@ async function dispatch(argv,dependencies={}){
   }
   if(cmd==='open')return open(file,name,a,o.site,o,dependencies);
   if(cmd==='bridge')return bridge(file,name,a);
+  if(cmd==='display')return (await import('../lib/display.mjs')).displayDiagnostic(file,name,a,o.site,dependencies.display);
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
   if(cmd==='run')return (await import('../lib/adapters.mjs')).runAdapter(file,name,a,o.site,rest,{taskSession:o.session});
