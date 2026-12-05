@@ -400,6 +400,11 @@ def test_reviewer_flags_reuse_profile_facts_and_draft_for_the_distinct_role(syst
     assert {box["label"] for box in review["boxes"] if box["state"] == "pending"} == {"Why this role?", "Start date"}
     for name in ("Why this role?", "Start date"):
         system.dispatch("box", "job-one", name=name, decision="approve")
+    with pytest.raises(Refused, match='reviewer warning'):
+        system.dispatch('approve-submit', 'job-one', fill_digest=system.review('job-one')['fill_digest'])
+    date_box = next(box for box in system.review('job-one')['boxes'] if box['name'] == 'Start date')
+    system.dispatch('box', 'job-one', name='Start date', decision='edit', value=date_box['value'])
+    system.dispatch('apply-edits', 'job-one')
     system.dispatch("approve-submit", "job-one", fill_digest=system.review("job-one")["fill_digest"])
     system.dispatch("submit", "job-one")
     seed(system, "job-two")

@@ -197,7 +197,7 @@ class Workflow:
                     missing.append(f"review or apply edit: {box['label']}")
                 if any(f.get("severity") == "block" for f in box.get("flags", [])):
                     missing.append(f"blocked box: {box['label']}")
-                if any(f.get('severity') == 'warn' for f in box.get('flags', [])):
+                if any(f.get('severity') == 'warn' and f.get('source') != 'workflow' for f in box.get('flags', [])):
                     missing.append(f"resolve the reviewer warning: {box['label']}")
             for path in (self.root / "data/questions").glob("*.json"):
                 question = read_json(path)
@@ -1333,6 +1333,7 @@ class Workflow:
         self.invalidate(rec)
         self.event(rec, "person's edits applied and read back by the working agent")
         self.save(rec)
+        self.close_help_questions(rec)
         return review
 
     def approve(self, rec, by="web", note=None, fill_digest=None):
