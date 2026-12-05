@@ -4,7 +4,6 @@ if __package__:
 else:
     import environment
 import copy
-import json
 import subprocess
 import sys
 
@@ -12,7 +11,8 @@ import pytest
 
 import questions
 from runtime import CODE, Refused, read_json, write_json
-from test_workflow import api, system, ready, MATERIAL
+from current_requests import CurrentRequests
+from test_workflow import api, system, ready, MATERIAL, current_request
 
 
 def fields(doc):
@@ -67,7 +67,11 @@ def test_chat_page_cursor_and_manual_applied_route_do_not_forge_submission(syste
     assert api('POST','/postings/job-one/applied',{'by':'phone'})[0]==409
     assert system.record('job-one')['status']=='ready' and not system.browser.clicks
     system.browser.show_confirmation=False
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    request_id = current_request(system)
+    with pytest.raises(Refused) as uncertain:
+        system.dispatch('submit','job-one', current_request_id=request_id)
+    assert uncertain.value.code == 'SUBMISSION_UNCONFIRMED' and len(system.browser.clicks) == 1
+    assert CurrentRequests(system.root).read(request_id)['applications']['job-one']['state'] == 'uncertain'
     system.browser.show_confirmation=True
     assert api('POST','/postings/job-one/applied',{'by':'phone'})[0]==200
     rec=api('GET','/postings/job-one')[1]
@@ -110,7 +114,9 @@ def test_mixed_flat_motivation_evidence_is_repaired_by_source_and_old_missing_pl
     system.dispatch('fill','job-one')
     assert system.review('job-one')['boxes'][0]['value']==value
     assert system.review('job-one')['boxes'][0]['source']=='draft'
-    assert len(calls)==2 and sum(r=='reviewer' for r,c in system.agents.tasks)==1
+    assert len(calls)==2 and sum(r=='reviewer' for r,c in system.agents.tasks)==2
+    reviews = [context['filled_form'] for role, context in system.agents.tasks if role == 'reviewer']
+    assert reviews[0]['rows'][0]['missing'] and reviews[1]['rows'][0]['value'] == value
     paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
     assert not questions.list_q(paths,'open')
     assert not system.browser.clicks
@@ -134,58 +140,59 @@ def test_mixed_evidence_repair_is_bounded_and_never_accepts_role_quotes_for_pers
     assert next(row for row in system.fill('job-one')['rows'] if row['name']==name).get('draft_note')
 
 
-@pytest.mark.skipif(sys.platform != 'darwin', reason='Native Foundation decoding requires macOS')
-def test_native_models_decode_the_actual_server_responses(system, api, tmp_path):
-    ready(system)
-    system.dispatch('submit','job-one')
-    system.dispatch('chat',text='Synthetic app reply.',reply=True)
-    paths=questions.Paths(questions=system.root/'data/questions',postings=system.root/'data/postings',profile=system.root/'profile.yml',applications=system.root/'data/applications')
-    questions.add(paths,topic='profile',title='Office preferences',question='Which offices?',kind='multiselect',options=['Northport','Eastfield'])
-    payload={key:api('GET',path)[1] for key,path in {
-        'postings':'/postings','preview':'/postings/job-one/preview','review':'/postings/job-one/review',
-        'chat':'/chat/page','questions':'/questions','stamp':'/stamp'}.items()}
-    data=tmp_path/'client.json';data.write_text(json.dumps(payload))
-    sources=CODE/'skills/jobs/examples/app/Sources'
-    dates=(sources/'Dates.swift').read_text().split('/// Everything the inbox')[0].replace('import SwiftUI','import Foundation')
-    (tmp_path/'Dates.swift').write_text(dates)
-    main=tmp_path/'main.swift'
+@pytest.mark.skipif(sys.platform != 'darwin', reason='Native Foundation protocol proof requires macOS')
+def test_shipped_native_pairing_checks_the_actual_authenticated_screen_protocol(system, api, tmp_path, monkeypatch):
+    import threading
+    from http.server import ThreadingHTTPServer
+    import screens
+    import serve
+
+    # Compile the actual Foundation boundary used by the shipped WKWebView shell.
+    # The native runner never calls PairingStore or any Keychain operation.
+    sources = CODE / 'base/app/Sources'
+    source = (sources / 'CareerApp.swift').read_text()
+    connection = tmp_path / 'ShellConnection.swift'
+    connection.write_text('import Foundation\n' + source[source.index('enum ShellError:'):source.index('\nstruct ShellView:')])
+    main = tmp_path / 'main.swift'
     main.write_text('''import Foundation
-let raw = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
-let object = try JSONSerialization.jsonObject(with: raw) as! [String:Any]
-func decode<T:Decodable>(_ key:String,_ type:T.Type) throws -> T {
-    try JSONDecoder.career.decode(type,from:JSONSerialization.data(withJSONObject:object[key]!))
+@main struct CheckShell {
+    static func main() async throws {
+        let origin = CommandLine.arguments[1], mode = CommandLine.arguments[2]
+        let token = mode == "unauthorized" ? "wrong-fixture-token" : "synthetic-api-token"
+        let pairing = Pairing(host: origin + "/api", token: token)
+        let request = try pairing.request("screens")
+        assert(request.url?.absoluteString == origin + "/api/screens")
+        assert(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + token)
+        assert(pairing.webURL?.absoluteString == origin + "/web/")
+        assert(Pairing(host: origin + "/web/api", token: token).webURL == pairing.webURL)
+        assert(Pairing(host: origin + "/unrelated", token: token).serverURL == nil)
+        assert(Pairing(host: origin + "/api?unexpected=value", token: token).serverURL == nil)
+        do {
+            try await pairing.checkProtocol()
+            assert(mode == "valid")
+        } catch ShellError.rejected {
+            assert(mode == "unauthorized")
+        } catch ShellError.incompatible {
+            assert(mode == "incompatible")
+        }
+        print("Thin shell protocol: " + mode)
+    }
 }
-let postings = try decode("postings",[Posting].self)
-assert(postings.count == 1 && postings[0].application?.state == "submitted")
-assert(postings[0].application?.timeline?.first?.text.isEmpty == false)
-let preview = try decode("preview",PreviewDoc.self)
-assert(preview.submitted == true && preview.fillDigest?.isEmpty == false)
-assert(preview.sections?.first?.groups.first?.fields.isEmpty == false)
-let review = try decode("review",ReviewDoc.self)
-assert(review.boxes.count == 4 && !review.boxes[0].key.isEmpty)
-let questions = try decode("questions",[Question].self)
-let chat = try decode("chat",ChatPage.self)
-let stamp = try decode("stamp",DataStamp.self)
-assert(questions[0].kindValue == .multiselect)
-assert(chat.messages.count == 1)
-assert(!stamp.stamp.isEmpty)
-let eur = try JSONDecoder.career.decode(PayNormalized.self, from: Data(#"{"hourly":[40,55],"yearly":[40000,55000],"unit":"hour","currency":"EUR","basis":"stated"}"#.utf8))
-assert(eur.hourlyText == "EUR 40-55/hr" && eur.yearlyText == "EUR 40K-55K/yr")
-assert(!eur.hourlyConverted && eur.yearlyConverted)
-assert(eur.spoken == "Pay: 40 to 55 EUR an hour, about 40 to 55 thousand EUR a year. Conversions use the workspace's pay settings.")
-for currency in [nil, "USD", "CAD", "€"] as [String?] {
-    let pay = PayNormalized(hourly:[40, 40], yearly:[40000, 40000], unit:"year", currency:currency)
-    let prefix = currency == nil || currency == "USD" ? "$" : currency! + " "
-    assert(pay.hourlyText == prefix + "40/hr" && pay.yearlyText == prefix + "40K/yr")
-    assert(pay.hourlyConverted && !pay.yearlyConverted)
-    assert(pay.spoken.contains(currency ?? "USD") && !pay.spoken.contains("dollars"))
-}
-print("Native client responses decoded")
 ''')
-    binary=tmp_path/'client-model-tests'
-    result=subprocess.run(['xcrun','swiftc','-module-cache-path',str(tmp_path/'modules'),
-                           str(sources/'Models.swift'),str(tmp_path/'Dates.swift'),str(main),'-o',str(binary)],text=True,capture_output=True)
-    assert result.returncode==0,result.stderr
-    result=subprocess.run([str(binary),str(data)],text=True,capture_output=True)
-    assert result.returncode==0,result.stderr
-    assert result.stdout.strip()=='Native client responses decoded'
+    binary = tmp_path / 'shell-protocol-tests'
+    result = subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-module-cache-path', str(tmp_path / 'modules'),
+        str(sources / 'Pairing.swift'), str(connection), str(main), '-o', str(binary)], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    # api configures the real handler with fixture storage and bearer token.
+    server = ThreadingHTTPServer(('127.0.0.1', 0), serve.Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+    try:
+        origin = 'http://127.0.0.1:' + str(server.server_port)
+        for mode in ('valid', 'unauthorized', 'incompatible'):
+            if mode == 'incompatible': monkeypatch.setattr(screens, 'PROTOCOL', 2)
+            result = subprocess.run([str(binary), origin, mode], text=True, capture_output=True, timeout=20)
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.strip() == 'Thin shell protocol: ' + mode
+        assert not system.browser.opened and not system.browser.clicks
+    finally:
+        server.shutdown(); server.server_close(); thread.join()
