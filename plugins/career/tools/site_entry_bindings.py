@@ -17,6 +17,22 @@ CONTEXT_SCHEMA = dict(version=1, required=['profile', 'answers'],
                     entry_sources='optional object; work_history: profile chooses the runtime profile over different material jobs'),
     coverage='Only current fields with exact reference identity and observed repeater membership are bound; each page group must explicitly certify observed_complete:true.')
 
+# Canonical AST of the reviewed Workday function whose work/education branches
+# fill inline without an entry Save. A different AST needs its own proof.
+_WORKDAY_INLINE_SHA256 = '640a59d3effc1518a56d55c3675fe314d610ddb0bdeba5b9c6361535e13bc280'
+
+
+def _inline_completion(function):
+    digest = hashlib.sha256(ast.unparse(function).encode()).hexdigest()
+    if digest != _WORKDAY_INLINE_SHA256:
+        return None
+    for node in ast.walk(function):
+        name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else node.value if isinstance(node, ast.Constant) else None
+        if isinstance(name, str) and 'save' in name.lower():
+            return None
+    return dict(mode='inline', evidence='Workday apply_workday.py:fill_my_experience AST sha256:' + digest +
+        ' has no entry Save in any branch; inline completion requires full native readback of every bound field by the core planner.')
+
 
 def _subscript(node, variable):
     if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == variable:
@@ -250,11 +266,19 @@ def resolve_entries(context, arguments):
                         hold('Saved Field of Study overrides the profile; explicit projection required', selector=field['selector']); continue
                 planned['fields'].append(dict(selector=field['selector'], item_path=item_path, **({'when':condition} if condition else {})))
             save = entry.get('save_control')
-            if save is not None:
+            if 'save_control' not in entry:
+                hold('Entry completion needs an explicit current Save observation',
+                     code='ADAPTER_ENTRY_COMPLETION_UNPROVEN', selector=entry['selector'])
+            elif save is not None:
                 if not isinstance(save,dict) or not locator(save.get('selector')):
                     hold('Entry Save lacks its current control contract', selector=entry['selector'])
                 else:
                     planned['save'] = save
+            elif INLINE_COMPLETION is not None:
+                planned['completion'] = INLINE_COMPLETION
+            else:
+                hold('Inline completion lacks exact known Workday source proof',
+                     code='ADAPTER_ENTRY_COMPLETION_UNPROVEN', selector=entry['selector'])
             plan['entries'].append(planned)
         if len(result['holds']) == problems_before:
             candidates.append(plan)
@@ -322,7 +346,8 @@ def render_entry_bindings(source, site):
     tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(),*expansion.constants.values(),
         *[n for n in expansion.functions.values() if n is not None]],type_ignores=[]))
     _verify(tree,expansion)
-    code = 'from __future__ import annotations\nimport json\n' + ast.unparse(tree) + '\nRULES = ' + repr(rules) + '\n' + RUNNER
+    code = ('from __future__ import annotations\nimport json\n' + ast.unparse(tree) + '\nRULES = ' + repr(rules) +
+            '\nINLINE_COMPLETION = ' + repr(_inline_completion(function)) + '\n' + RUNNER)
     proof = dict(source='apply_workday.py',symbol='fill_my_experience',
         source_sha256=hashlib.sha256(ast.unparse(function).encode()).hexdigest(),status='verified',
         subset='current observed entry field bindings',

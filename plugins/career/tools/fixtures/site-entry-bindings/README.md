@@ -20,8 +20,7 @@ exactly one current repeater-entry owner; every entry control must be covered.
 Profile entries and observed entries must have the same count and order. An
 explicit `observed_complete: true` on each current page repeater is required and
 propagated to its binding. Equal profile and page entry counts never certify
-completeness. An
-unknown control, missing entry, root ambiguity or legacy nth-only reference
+completeness. An unknown control, missing entry, root ambiguity or legacy nth-only reference
 holds the plan. An adapter maps source `company` to canonical `employer` with
 explicit provenance. Conflicting values hold. Different supplied material jobs
 require `entry_sources.work_history: "profile"` to select the chosen profile.
@@ -38,6 +37,17 @@ They return `ADAPTER_ENTRY_REFERENCE_UNSUPPORTED` until an exact current native
 locator is observed. The renderer never constructs a CSS ID selector or chooses
 a root from those hints. These references are a conservative hold path, not a
 claim that every legacy Workday page is operable.
+
+The exact reviewed Workday `fill_my_experience` AST has no entry Save branch.
+Only that canonical AST hash can produce `completion: {mode: "inline",
+evidence: "...source and hash..."}`, and only for a current entry whose
+`save_control` is explicitly null. This declares an inline completion contract;
+the core must still read back every bound value before calling the entry
+complete. A missing Save observation or a different source AST holds without
+inferring inline behavior. A present Save keeps its actual observed descriptor
+and receives no inline declaration. This proof applies only to the Workday
+entry subset; it neither retires the whole function nor applies to another
+provider.
 
 Run `/tmp/career-schedule-test-venv/bin/python -m pytest -q
 plugins/career/tools/test_site_entry_bindings.py` from the repository root.

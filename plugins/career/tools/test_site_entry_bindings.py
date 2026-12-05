@@ -80,6 +80,9 @@ def test_current_entries_use_exact_observed_fields_and_profile_paths(program, ob
     old_end, = [f for f in work['entries'][1]['fields'] if f['item_path']=='end']
     assert old_end['selector'] == '#old-end' and old_end['when'] == dict(path='current',equals=False)
     assert edu['entries'][0]['save'] == observed['page']['repeaters'][1]['entries'][0]['save_control']
+    assert 'completion' not in edu['entries'][0]
+    assert all(e['completion']['mode']=='inline' and 'sha256:' in e['completion']['evidence'] for e in work['entries'])
+    assert all('save' not in e for e in work['entries'])
     assert {f['item_path'] for f in edu['entries'][0]['fields']} == {'school','degree','field','gpa','start','end'}
 
 
@@ -155,6 +158,37 @@ def test_material_conflict_requires_explicit_profile_choice(program,observed):
     assert result(program,observed)['holds']==[]
 
 
+def test_missing_save_observation_does_not_establish_inline_completion(program,observed):
+    observed['page']['repeaters'][0]['entries'][0].pop('save_control')
+    data=result(program,observed)
+    assert data['groups']==[]
+    assert any(h['code']=='ADAPTER_ENTRY_COMPLETION_UNPROVEN' for h in data['holds'])
+
+
+@pytest.mark.parametrize('statement',["if False:\n    p.save_entry()", "unrelated = True"])
+def test_unknown_or_save_branch_source_cannot_gain_inline_completion(tmp_path,observed,statement):
+    source=tmp_path/'source';shutil.copytree(FIXTURE,source)
+    file=source/'apply_workday.py'
+    tree=ast.parse(file.read_text())
+    function=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='fill_my_experience')
+    function.body[-1:-1]=ast.parse(statement).body
+    file.write_text(ast.unparse(tree)+'\n')
+    rendered=render_entry_bindings(Source(source),'workday')
+    assert rendered['pending']==[] and rendered['replacements']=={}
+    program=tmp_path/'program';program.mkdir()
+    for name,text in rendered['files'].items():(program/name).write_text(text)
+    data=result((program,rendered),observed)
+    assert data['groups']==[]
+    assert any(h['code']=='ADAPTER_ENTRY_COMPLETION_UNPROVEN' for h in data['holds'])
+    # An actual observed Save keeps its own completion path for changed source.
+    save=observed['page']['repeaters'][1]['entries'][0]['save_control']
+    for group in observed['page']['repeaters']:
+        for entry in group['entries']:
+            entry['save_control']=dict(save,selector=entry['selector']+'-save')
+    data=result((program,rendered),observed)
+    assert data['holds']==[] and all('completion' not in e and 'save' in e for g in data['groups'] for e in g['entries'])
+
+
 def test_prompt_field_uses_exact_native_search_ownership(program,observed):
     page=observed['page']
     field=next(f for f in page['fields'] if f['selector']=='#edu-school')
@@ -227,4 +261,7 @@ def test_entry_bindings_through_public_opencli(program,observed,tmp_path,browser
     actual=json.loads(process.stdout)['result']
     assert actual==result(program,observed)
     assert bool(actual['holds'])==(scenario!='complete')
-    if scenario=='complete':assert all(g['observed_complete'] is True for g in actual['groups'])
+    if scenario=='complete':
+        assert all(g['observed_complete'] is True for g in actual['groups'])
+        assert all(e['completion']['mode']=='inline' for e in actual['groups'][0]['entries'])
+        assert 'completion' not in actual['groups'][1]['entries'][0]
