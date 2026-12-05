@@ -299,6 +299,14 @@ numeric or container board values; the normalized schema's literal-board input
 still accepts only strings. No YAML package, user configuration or original
 filesystem is read by this helper.
 
+Source-specific material choices are not generic record storage. When its pure
+closure is accepted, `submission_name` is emitted in the adapter's
+`application-routing data-apply` command with its source-owned naming constants.
+Copy/refresh wrappers (`stage_for_submission`, `pick_submission_resume`) and
+`resolve_key` retain their pending state until their full effects have an
+executable port or specific core proof. A generic file-copy or profile-lookup
+facility does not establish their filename, refresh or answer-policy semantics.
+
 Without an additional source policy, the workflow reads an enabled definition
 before planning and binds metadata by exact native id/key, then by an
 unambiguous label. Native options, locators,

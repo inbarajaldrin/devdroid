@@ -1,9 +1,12 @@
 """Distinguish generic failure reporting from operations needing browser proof."""
 import environment
 import ast
+import json
+from integrations import run as dependency_run
 
 from site_adapter_import import convert
 from site_core_replacements import replacement
+from test_site_companies import public_runtime
 
 GUARD='''
 def guarded(fn):
@@ -75,3 +78,53 @@ def test_empty_error_with_shadowed_builtin_base_keeps_the_policy_pending(tmp_pat
         (root/'apply_workday.py').write_text(binding+'\nclass Blocked(RuntimeError):\n    pass\n')
         result=convert(root,tmp_path/('clis-'+str(index)))
         assert not result['complete'] and any('Blocked' in row.get('definitions',[]) for row in result['pending'])
+
+
+def test_source_material_choices_are_not_generic_record_or_fact_wrappers():
+    for name in ('submission_name','stage_for_submission','pick_submission_resume','resolve_key'):
+        node=ast.parse('def '+name+'(*args,**kwargs):\n    return source_material_policy(*args,**kwargs)\n').body[0]
+        assert replacement('apply',node) is None
+
+
+def test_source_submission_filename_runs_as_actual_public_data_and_effects_stay_pending(tmp_path,public_runtime):
+    from site_adapters import SiteAdapters
+    source=tmp_path/'source';source.mkdir()
+    original='''raise AssertionError("ORIGINAL_MODULE_MUST_NOT_EXECUTE")
+import re
+from pathlib import Path
+import shutil
+SUBMIT_PERSON = 'Fixture_Person'
+SUBMIT_KINDS = {'resume':'CV','portfolio':'WorkSample','cover_letter':'Letter'}
+
+def submission_name(kind: str, company: str | None) -> str:
+    co = re.sub('[^A-Za-z0-9]+', '_', company or '').strip('_')
+    return f'{SUBMIT_PERSON}_{SUBMIT_KINDS[kind]}' + (f'_{co}' if co else '') + '.pdf'
+
+def stage_for_submission(src: Path, rec: dict, kind: str='resume', adir: Path | None=None, generic: bool=False) -> Path:
+    dest = (adir or app_dir(rec)) / submission_name(kind, None if generic else rec.get('company'))
+    if Path(src).resolve() == dest.resolve():
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not dest.is_file() or dest.read_bytes() != Path(src).read_bytes():
+        shutil.copy2(src, dest)
+    return dest
+
+def pick_submission_resume(arg, rec, adir=None, generic=False):
+    return stage_for_submission(pick_resume(arg, rec)[0], rec, 'resume', adir, generic=generic)
+
+def resolve_key(key, profile, field, ats, resume, rec):
+    return source_specific_answer(key, profile, field, ats, resume, rec)
+'''
+    (source/'apply.py').write_text(original)
+    destination=tmp_path/'clis';receipt=convert(source,destination)
+    pending={name for item in receipt['pending'] for name in item.get('definitions',[])}
+    assert {'stage_for_submission','pick_submission_resume','resolve_key'} <= pending
+    assert 'submission_name' not in pending
+    assert not {'submission_name','stage_for_submission','pick_submission_resume','resolve_key'} & set(receipt['core_replacements'].get('apply.py',{}))
+    adapter=SiteAdapters(root=destination,runner=dependency_run)
+    for arguments,expected in [({'kind':'resume','company':'Acme / Research & Co'},'Fixture_Person_CV_Acme_Research_Co.pdf'),
+            ({'kind':'resume','company':None},'Fixture_Person_CV.pdf'),
+            ({'kind':'portfolio','company':'Acme'},'Fixture_Person_WorkSample_Acme.pdf')]:
+        result=adapter.invoke('application-routing','detail',['--helper','submission_name','--input',json.dumps(arguments)])
+        assert result['result']==dict(ok=True,data=expected)
+    assert (source/'apply.py').read_text()==original

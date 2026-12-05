@@ -128,12 +128,12 @@ APPLICATION = {
 }
 
 SHARED = {
-    'records': set('mark_filled now_iso parse_iso slug record_path read_record update_record close_questions refresh_tracker refresh_answers_index app_dir rel_career resolve_path pick_resume submission_name stage_for_submission pick_submission_resume load_profile chat_paths commented_boxes rebuild_review user_approved_boxes cell print_rows fields_table write_fill kept_note load_fill _fill_stamp'.split()),
+    'records': set('mark_filled now_iso parse_iso slug record_path read_record update_record close_questions refresh_tracker refresh_answers_index app_dir rel_career resolve_path pick_resume load_profile chat_paths commented_boxes rebuild_review user_approved_boxes cell print_rows fields_table write_fill kept_note load_fill _fill_stamp'.split()),
     'workflow': set('ready_to_submit apply_refusal confirm_pending profile_drift submit_blockers comment_blockers review_blockers competition_refusal approve_submit open_form cmd_apply cmd_approve_submit cmd_submit cmd_read cmd_questions cmd_submit_and_close cmd_close build_parser main release_fill_tab'.split()),
     'browser': set('Browser BrowserError Refused not_dispatched session_name keeps_bridge reveal'.split()),
     'fill': set('plan_fill execute dom_matches verify probe_options refill_rows fill_combobox fill_number open_dropdown gesture_target'.split()),
     'submit': set('_click_submit submit_control'.split()),
-    'facts': set('norm norm_label pnode pget match_key match_field match_rule parse_answers_md find_answer questions_md norm_option unique choose_option is_free_text_question resolve_key split_choices how_for as_date user_left_empty needs_user open_questions'.split()),
+    'facts': set('norm norm_label pnode pget match_key match_field match_rule parse_answers_md find_answer questions_md norm_option unique choose_option is_free_text_question split_choices how_for as_date user_left_empty needs_user open_questions'.split()),
     'navigation': set('_guard_word_rx guard_names _clickable is_submit_control facts_from_entry is_dangerous is_data_entry safe_click'.split()),
 }
 
