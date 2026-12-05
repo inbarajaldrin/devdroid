@@ -51,6 +51,8 @@ class ProcessBoundary:
         self.granted, self.target_ok = True, True
         self.truncated = False
         self.scope, self.upload = 'dialog', None
+        self.fields = []
+        self.after_proof = None
 
     def __call__(self, argv):
         self.calls.append(argv)
@@ -64,6 +66,7 @@ class ProcessBoundary:
                 data = dict(account=argv[3], site=argv[5], status='browser-context', contextId=self.context_id,
                     action=action, origin=url.scheme+'://'+url.netloc,
                     resource=url.scheme+'://'+url.netloc+(url.path or '/'), granted=self.granted)
+                if self.after_proof: self.after_proof(action)
         else:
             assert argv[:6] == ['/fixture/opencli', '--profile', 'fixture-context', 'browser', '--session', 'owned-files']
             assert argv[argv.index('--tab') + 1] == 'owned-tab'
@@ -75,6 +78,8 @@ class ProcessBoundary:
                 else:
                     data = dict(scope=self.scope, url=self.url, surface=deepcopy(self.surface),
                                 cards=[deepcopy(self.card)], truncated=self.truncated, upload=deepcopy(self.upload))
+                    if 'fields:inventory.fields' in source:
+                        data = dict(saved=data, fields=deepcopy(self.fields))
             else:
                 self.writes.append(argv)
                 raise AssertionError('This refusal test must stop before native mutation')
@@ -210,6 +215,34 @@ def test_account_upload_needs_fresh_upload_grant_and_never_dialog_fallback(owned
     assert error.value.code == 'BROWSER_CONTEXT' and not boundary.writes
     actions = [argv[argv.index('--action')+1] for argv in boundary.calls if '--action' in argv]
     assert 'upload' in actions
+
+
+@pytest.mark.parametrize('fields', [None, [None], [{}], [dict(type='text', autocomplete='', name='Name', context='', options=[], value='not allowed')]])
+def test_missing_or_value_bearing_control_inventory_holds_before_native_work(owned, rendered, fields):
+    browser, boundary = owned
+    actor = facade(browser, rendered)
+    boundary.fields = fields
+    with pytest.raises(Refused) as error: actor.select(deepcopy(boundary.card))
+    assert error.value.code == 'STORED_FILE_OBSERVATION' and not boundary.writes
+
+
+@pytest.mark.parametrize('action', ['select', 'upload'])
+def test_auth_arriving_during_authorization_holds_on_fresh_snapshot(owned, rendered, tmp_path, action):
+    browser, boundary = owned
+    if action == 'upload':
+        boundary.scope = 'account'; boundary.surface['kind'] = 'account'
+        boundary.upload = dict(selector='#resume-upload-button', tag='input', type='file', locator=locator('#resume-upload-button'))
+    actor = facade(browser, rendered, scope=boundary.scope)
+    def auth_after_grant(proven):
+        if proven == ('fill' if action == 'select' else 'upload'):
+            boundary.fields = [dict(type='password', autocomplete='current-password', name='Password', context='', options=[])]
+    boundary.after_proof = auth_after_grant
+    with pytest.raises(Refused) as error:
+        if action == 'select': actor.select(deepcopy(boundary.card))
+        else:
+            path = tmp_path / 'CV.pdf'; path.write_bytes((FIXTURES / 'sample.pdf').read_bytes())
+            actor.upload(path)
+    assert error.value.code == 'STORED_FILE_HUMAN_SIGN_IN' and not boundary.writes
 
 
 def test_selection_binding_needs_consistent_core_selection_evidence(owned, rendered):
@@ -391,6 +424,41 @@ def test_actual_implicit_owned_form_remains_selectable(reader, intercepted, tmp_
     with pytest.raises(Refused) as error: dialog.selection_binding(chosen)
     assert error.value.code == 'STORED_FILE_FORM_ASSOCIATION_UNSUPPORTED'
     assert reader.command('eval', 'window.fixtureWrites') == ['upload:CV.pdf', 'select:uploaded-radio']
+    assert not reader.posts
+
+
+@pytest.mark.parametrize('kind', ['password', 'otp'])
+def test_visible_auth_overlay_same_url_stops_saved_card_selection(reader, intercepted, tmp_path, monkeypatch, rendered, kind):
+    entry = tmp_path / 'sign-in.mjs'; entry.write_text('// Isolated context fixture')
+    monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
+    browser = OpenCLIBrowser(dict(live_browser_writes='Enabled', account='synthetic',
+        timing=dict(settle_stable_seconds=0.01, poll_seconds=0.01)), root=tmp_path, runner=reader.runner)
+    browser.open(URL, 'synthetic', 'linkedin', 'owned-files')
+    account = facade(browser, rendered, scope='account'); context = account.context()
+    store = StoredFiles(tmp_path / 'career'); path = tmp_path / 'CV.pdf'; path.write_bytes((FIXTURES / 'sample.pdf').read_bytes())
+    store.ensure(path, context, account)
+    dialog = facade(browser, rendered)
+    previous = dialog.observe()
+    reader.command('eval', '''(kind=>{const overlay=document.createElement('section');overlay.id='authentication';
+      overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');
+      overlay.style.cssText='position:fixed;top:5px;right:5px;width:240px;padding:10px;background:white;z-index:1000';
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent=kind==='password'?'Password':'Verification code';input.id='auth-control';
+      input.type=kind==='password'?'password':'text';input.autocomplete=kind==='password'?'current-password':'one-time-code';
+      input.value='SYNTHETIC-AUTH-VALUE-NOT-FOR-OBSERVATION';label.append(input);overlay.append(label);document.body.append(overlay);
+      return true;})(''' + json.dumps(kind) + ')')
+    assert reader.command('eval', 'location.href') == previous['url']
+    from dismiss_controls import observer_source
+    fields = reader.command('eval', '(' + observer_source() + ')(' + json.dumps(dict(
+        surface_selector=':not(*)', control_selector=':not(*)', blocking_selectors=[])) + ').fields')
+    assert fields and all(set(field) == {'type', 'autocomplete', 'name', 'context', 'options'} for field in fields)
+    assert 'SYNTHETIC-AUTH-VALUE-NOT-FOR-OBSERVATION' not in json.dumps(fields)
+    stopped = None
+    try: store.choose(path, context, dialog)
+    except Refused as error: stopped = error
+    assert reader.command('eval', 'window.fixtureWrites') == ['upload:CV.pdf']
+    assert stopped is not None and stopped.code in ('STORED_FILE_HUMAN_SIGN_IN', 'SENSITIVE_FIELD')
+    assert reader.command('eval', "document.querySelector('#uploaded-radio').checked") is False
     assert not reader.posts
 
 

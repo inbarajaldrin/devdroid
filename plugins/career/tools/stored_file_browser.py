@@ -107,15 +107,35 @@ class StoredFileBrowser:
 
     def _expression(self):
         from site_adapters import validate_observer_descriptor
+        from dismiss_controls import observer_source
         try:
             validate_observer_descriptor(self.descriptor, self._descriptor_digest, site=self._adapter_site)
         except Refused:
             _hold('DESCRIPTOR', 'The installed observer descriptor changed after validation.')
-        return ('(' + self.descriptor['observer']['source'] + ')(' + json.dumps(self.scope) + ',' +
-                json.dumps(self.descriptor['config']) + ',(' + root_source() + ')(document))')
+        saved = ('(' + self.descriptor['observer']['source'] + ')(' + json.dumps(self.scope) + ',' +
+                 json.dumps(self.descriptor['config']) + ',(' + root_source() + ')(document))')
+        # Reuse only the value-free inventory, without reading dismiss targets.
+        inventory = observer_source() + '(' + json.dumps(dict(surface_selector=':not(*)',
+            control_selector=':not(*)', blocking_selectors=[])) + ')'
+        return '(()=>{const saved=' + saved + ';const inventory=' + inventory + ';return {saved,fields:inventory.fields};})()'
+
+    def _read_observation(self):
+        from field_policy import credential_control
+        result = self._command('eval', self._expression())
+        if (not isinstance(result, dict) or not isinstance(result.get('saved'), dict) or
+                not isinstance(result.get('fields'), list) or len(result['fields']) > 10000):
+            _hold('OBSERVATION', 'The native saved-file observation returned no complete authentication inventory.')
+        for field in result['fields']:
+            if (not isinstance(field, dict) or set(field) != {'type', 'autocomplete', 'name', 'context', 'options'} or
+                    any(not isinstance(field[key], str) for key in ('type', 'autocomplete', 'name', 'context')) or
+                    not isinstance(field['options'], list) or any(not isinstance(value, str) for value in field['options'])):
+                _hold('OBSERVATION', 'The native control inventory is incomplete or contains unsupported data.')
+            if credential_control(field):
+                _hold('HUMAN_SIGN_IN', 'Visible authentication controls require the person before saved-file actions.')
+        return result['saved']
 
     def _snapshot(self):
-        observed = self._command('eval', self._expression())
+        observed = self._read_observation()
         if not isinstance(observed, dict) or observed.get('scope') != self.scope:
             _hold('OBSERVATION', 'The installed observer did not describe the requested surface.')
         url = observed.get('url')
@@ -126,7 +146,7 @@ class StoredFileBrowser:
         self._check_state()
         if proof != self._owned['context']:
             _hold('CONTEXT_CHANGED', 'The fresh sign-in proof differs from the owned browser context.')
-        observed = self._command('eval', self._expression())
+        observed = self._read_observation()
         if not isinstance(observed, dict) or observed.get('url') != url or observed.get('scope') != self.scope:
             _hold('CONTEXT_CHANGED', 'The owned URL changed while its context was being proved.')
         if observed.get('challenge') or observed.get('signed_out'):
