@@ -2,7 +2,7 @@
   ".claude-plugin/plugin.json": "78d58fc1cdc9a0b99c4c60410e7eb328b592367f000b555655b4e8cbaebd0fbd",
   "LICENSE": "0210b8b66cf00358242cb921ba2be3a46dfe0190159b1b952388a3880ce1ff54",
   "NOTICE": "8ca32a9d5cb11994b4a8269f83de444e7d2d326aa201d9521646e573c5378ea6",
-  "README.md": "6108160cd7a96d61d33b830168dca70fcfd3a5d2deca71fbe376064a9d44bd4d",
+  "README.md": "4badcf57e8cfdf15fde38647de0f06817ebf2353ad054bd43dd81122f3c23357",
   "accounts.example.json": "324a4d757c71daad0b58262a0290ea25e30e55cf5d799a68726fb187fa52464d",
   "adapters/manifest.json": "4cbf8a7d65528e5b99b8abdddb42c250136654968b3987d55e1c365e7d2e1d4d",
   "browser/adapter-request.mjs": "09f88752d883ebd94b7ed090d88666fd71e8d6e23f3ca4a187030c576752e925",
