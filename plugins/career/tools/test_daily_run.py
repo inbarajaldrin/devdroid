@@ -399,6 +399,13 @@ def test_production_discovery_filter_and_curate_use_configured_role_command(syst
     assert calls == ['gather'] * count + ['filter'] * count + ['curate'] * count
     shown = read_json(system.root / 'data/today.json')
     assert len(shown['items']) == 2 and [row['rank'] for row in shown['items']] == [1, 2]
+    import tap_actions
+    assert [row['id']for row in tap_actions.preview(system)['items']]==[row['id']for row in shown['items']]
+    public=system.dispatch('batch')
+    assert public['open']==2
+    assert [row['why']for row in public['items']]==['Known role summary','Known role summary']
+    assert all(system.record(row['id'])['company_info']=='Known company'for row in shown['items'])
+    assert all(not system.record(row['id']).get('ruling')for row in shown['items'])
     assert len(read_json(system.root / 'data/intake.json')) == 1
     assert not system.browser.opened and not system.browser.writes and not system.browser.clicks
     assert not system.agents.tasks  # Only production role command execution was injected.

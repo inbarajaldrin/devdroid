@@ -156,7 +156,7 @@ def eligible_postings(workflow):
         reason = None
         if rec.get('kind', 'job') != 'job':
             reason = 'not a job'
-        elif rec.get('status') in ('closed', 'variant', 'skipped', 'applied', 'interview', 'rejected', 'offer') or rec.get('closed') is True:
+        elif rec.get('status') not in ('new','enriched','queued') or rec.get('closed') is True:
             reason = 'closed or outside the open pipeline'
         elif has_attempt(rec) or keys & attempted:
             reason = 'application already attempted'
@@ -204,7 +204,7 @@ def curate(workflow, config):
     for result in role['results']:
         rows = result.get('items')
         if (not isinstance(rows, list) or any(not isinstance(item, dict) or item.get('id') not in ids
-                or not isinstance(item.get('summary'), str) or not isinstance(item.get('company_info'), (str, dict)) for item in rows)
+                or (not isinstance(item.get('summary'), str) or not item['summary'].strip()) or not isinstance(item.get('company_info'), (str, dict)) for item in rows)
                 or len({item['id'] for item in rows}) != len(rows)):
             raise Refused('CURATOR_PROTOCOL', 'Curation must return unique candidate ids with summaries and company info.')
         for item in rows:
@@ -219,7 +219,24 @@ def curate(workflow, config):
         items = items[:config['target']]
     result = dict(at=config['_instant'], target=config['target'], role=role, excluded=changed,
                   items=[dict(item, rank=rank) for rank, item in enumerate(items, 1)])
-    write_json(workflow.root / 'data/today.json', result)
+    # Today uses the same ordered batch as the web, phone and tap entrances.
+    from batch import change
+    with locked(workflow.root):
+        published=[]
+        for item in result['items']:
+            with locked(workflow.root / '.application' / item['id'],blocking=False):
+                record=workflow.record(item['id'])
+                if record.get('status') not in ('new','enriched'):
+                    result['excluded'].append(dict(id=item['id'],reason='candidate changed before publication'))
+                    continue
+                record['summary_ai']={**(record.get('summary_ai') or {}),'text':item['summary'],'at':config['_instant']}
+                record['company_info']=item['company_info']
+                workflow.save(record)
+                published.append(item)
+        result['items']=[dict(item,rank=rank)for rank,item in enumerate(published,1)]
+        change(workflow,'set' if published else 'clear',
+               items=[dict(id=item['id'],why=item['summary'])for item in published], note='Daily curated roles')
+        write_json(workflow.root / 'data/today.json', result)
     return result
 
 
