@@ -74,6 +74,12 @@ def preview(workflow, ids=None):
         return _preview(workflow, ids)
 
 
+def submit(workflow, items, batch_digest, by='web', *, dispatcher=None):
+    """Validate the displayed list and dispatch its current exact submission request."""
+    import tap_actions
+    return tap_actions.submit(workflow, items, batch_digest, by=by, dispatcher=dispatcher)
+
+
 def approve(workflow, items, batch_digest, by='web'):
     if by not in PERSON_BY:
         raise Refused('PERSON_APPROVAL', 'The person must approve the displayed daily list.')

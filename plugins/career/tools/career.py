@@ -8,7 +8,7 @@ from pathlib import Path
 from runtime import HOME, Refused, read_json
 
 
-def main(argv=None):
+def main(argv=None, *, action_dispatcher=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -50,6 +50,7 @@ def main(argv=None):
     daily = command.add_subparsers(dest="operation", required=True)
     daily.add_parser("preview").add_argument("ids", nargs="*")
     daily.add_parser("approve").add_argument("--preview-file", type=Path, required=True)
+    daily.add_parser("submit").add_argument("--preview-file", type=Path, required=True)
     command = commands.add_parser("intake", help="Manage independent opt-in link intake channels")
     intake = command.add_subparsers(dest="operation", required=True)
     intake.add_parser("status")
@@ -137,9 +138,11 @@ def main(argv=None):
                 result = daily.preview(workflow, args["ids"] or None)
             else:
                 shown = json.loads(args["preview_file"].read_text())
+                print(json.dumps(shown, indent=2, ensure_ascii=False))
                 if not sys.stdin.isatty() or input("Type yes to approve every exact displayed application: ") != "yes":
                     raise Refused("PERSON_APPROVAL", "Approve the daily list in the app or type yes in a terminal.")
-                result = daily.approve(workflow, shown.get("items"), shown.get("batch_digest"), by="terminal-person")
+                result = daily.submit(workflow, shown.get("items"), shown.get("batch_digest"),
+                                      by="terminal-person", dispatcher=action_dispatcher)
         elif action == "intake":
             import intake
             if operation == "configure":
@@ -188,8 +191,16 @@ def main(argv=None):
             result = workflow.dispatch(action, **args)
         except AskError as error:
             raise Refused("BAD_DECISION", str(error)) from error
+    elif action in ('submit', 'approve-submit'):
+        import tap_actions
+        shown = workflow.preview(pid)
+        print(json.dumps(shown, indent=2, ensure_ascii=False))
+        if not sys.stdin.isatty() or input("Type yes to submit this exact displayed application now: ") != 'yes':
+            raise Refused('CURRENT_REQUEST_REQUIRED', 'Submit in the app or personally confirm the displayed application in a terminal.')
+        result = tap_actions.single(workflow, pid, args.get('fill_digest', shown.get('fill_digest')),
+                                    seen=shown.get('seen'), by='terminal-person', dispatcher=action_dispatcher)
     else:
-        if action in ("approve-submit", "box", "pick", "resolve-uncertain"):
+        if action in ("box", "pick", "resolve-uncertain"):
             if not sys.stdin.isatty() or input("Type yes to record this personal decision: ") != "yes":
                 raise Refused("PERSON_APPROVAL", "The person must decide in the app or type yes in a terminal.")
             args["by"] = "terminal-person"

@@ -286,6 +286,7 @@ class Handler(BaseHTTPRequestHandler):
     files_root: Path
     qpaths: ask.Paths
     deliver = True         # deliver stored answers/comments through /ask; tests may turn it off
+    action_dispatcher = None  # explicit alternate coordinator; otherwise orchestration.Orchestrator.event
 
     # Failed-auth timestamps per client IP (sliding window); shared by every listener in the process.
     _auth_fails: dict = {}
@@ -569,6 +570,10 @@ class Handler(BaseHTTPRequestHandler):
                 import daily
                 ids = qs.get('ids', [None])[0]
                 return self._json(200, daily.preview(self.store.workflow(), ids.split(',') if ids else None))
+            if parts == ["today"]:
+                import tap_actions
+                ids = qs.get('ids', [None])[0]
+                return self._json(200, tap_actions.preview(self.store.workflow(), ids.split(',') if ids else None))
             if parts == ["intake"]:
                 import intake
                 return self._json(200, intake.status(self.store.workflow()))
@@ -683,6 +688,26 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if parts in (["today", "apply"], ["daily", "submit"]):
+            try:
+                body = self._read_body()
+                if not isinstance(body, dict):
+                    return self._error(400, 'Supply a JSON object')
+                import tap_actions
+                workflow = self.store.workflow()
+                dispatch = type(self).action_dispatcher
+                result = (tap_actions.today(workflow, body.get('ids'), by=body.get('by', 'web'),
+                                           seen=body.get('seen'), dispatcher=dispatch)
+                          if parts[0] == 'today' else
+                          tap_actions.submit(workflow, body.get('items'), body.get('batch_digest'),
+                                             by=body.get('by', 'web'), dispatcher=dispatch))
+                return self._json(202, result)
+            except Refused as error:
+                return self._json(409, dict(error=str(error), code=error.code))
+            except KeyError:
+                return self._error(404, 'No such application')
+            except (ValueError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
         if parts in (["daily", "preview"], ["daily", "approve"], ["intake"], ["intake", "channels"], ["mail", "poll"]):
             try:
                 body = self._read_body()
@@ -813,9 +838,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(400, "skipping needs a reason")
                 rec = self.store.rule(pid, decision, reason, by)
             elif action == "approve-submit":
-                note = body.get("note")
-                note = str(note).strip()[:500] if note not in (None, "") else None
-                rec = self.store.approve_submit(pid, by, note, body.get("fill_digest"))
+                import tap_actions
+                return self._json(202, tap_actions.single(self.store.workflow(), pid, body.get('fill_digest'),
+                    seen=body.get('seen'), by=by, dispatcher=type(self).action_dispatcher))
             elif action == "confirm":
                 from runtime import PERSON_BY
                 if by not in PERSON_BY:
