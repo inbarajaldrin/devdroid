@@ -17,7 +17,7 @@ from site_adapters import OPENCLI_VERSION, SiteAdapters, identifier, inside
 from site_adapter_import import Source, _copy_js, _extension, _javascript, _page_program, digest
 
 SITE_KEYS={'ats','board','workday','careers_url','sign_in_site','feed','feed_recipe','feed_recipes','page_script',
-           'domain','require_domain','search','search_arguments','search_config','searches','note','notes'}
+           'search','search_arguments','search_config','searches','note','notes'}
 SETTINGS_KEYS={'feed','feed_recipe','feed_recipes','page_script','page_scripts','recipes','adapters',
                'site_adapters','search_arguments','search_config','platforms'}
 
@@ -91,8 +91,7 @@ def _search_module(login,domain,configuration,recipe,knowledge,company_key):
     return prefix+'cli({...'+json.dumps(metadata)+''',func:async(args)=>{
       const {readFeed}=await import(args['feed-core']);
       const options={root:fileURLToPath(new URL('./companies/COMPANY/',import.meta.url)),settings:JSON.parse(args['feed-settings'])};
-      const filter=rows=>configuration.require_domain?rows.filter(row=>(configuration.domain_terms||[]).some(term=>String(row.title).toLowerCase().includes(String(term).toLowerCase()))):rows;
-      if(recipe)return filter(await readFeed(recipe,options));
+      if(recipe)return await readFeed(recipe,options);
       const api=typeof detectApi==='function'?detectApi(configuration):null;
       if(!api)throw Object.assign(Error('This company source needs an observed feed mapping'),{code:'ADAPTER_FEED_MAPPING_REQUIRED'});
       if(api.type==='workday'){
@@ -106,11 +105,11 @@ def _search_module(login,domain,configuration,recipe,knowledge,company_key):
           const rows=await readFeed(feed,{...options,parser:json=>(json.jobPostings||[]).map(row=>parseWorkdayPost(row,api))});
           for(const row of rows)byURL.set(row.url,row);
         }
-        return filter([...byURL.values()]);
+        return [...byURL.values()];
       }
       const parser=PARSERS[api.type];
       if(!parser)throw Object.assign(Error('The source has no parser for this site'),{code:'ADAPTER_FEED_MAPPING_REQUIRED'});
-      return filter(await readFeed({url:api.url},{...options,parser}));
+      return await readFeed({url:api.url},{...options,parser});
     }});
 '''.replace('COMPANY',company_key).replace('PAGE',str(workday_page)).replace('MAX',str(workday_max))
 
@@ -193,7 +192,6 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         configuration={k:copy.deepcopy(v) for k,v in original.items() if k in SITE_KEYS or k=='name'}
         for moved in ('feed','feed_recipe','page_script'):configuration.pop(moved,None)
         configuration['ats']=original.get('ats') or adapter
-        configuration['domain_terms']=copy.deepcopy(result.get('title_filter',{}).get('domain',[]))
         fulltime=result.get('title_filter_fulltime',{}).get('workday_search')
         if fulltime is not None:configuration['fulltime_terms']=copy.deepcopy(fulltime)
         recipe=original.get('feed_recipe',original.get('feed'))
@@ -213,8 +211,6 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         row_pending=[]
         for extra in ('feed_recipes','search','search_config','searches'):
             if original.get(extra):row_pending.append(dict(index=index,name=name,adapter=adapter,reason='Additional source search configuration needs an explicit executable mapping',field=extra,code='ADAPTER_SEARCH_MAPPING_REQUIRED'))
-        if original.get('require_domain') and not configuration['domain_terms']:
-            row_pending.append(dict(index=index,name=name,adapter=adapter,reason='The company requires domain terms but no observed domain filter is configured',code='ADAPTER_DOMAIN_FILTER_REQUIRED'))
         supported=bool(recipe and recipe.get('url')) or bool(knowledge and
             (configuration.get('ats') in knowledge.get('parser_names',[]) and configuration.get('board') or
              configuration.get('ats')=='workday' and all((configuration.get('workday') or {}).get(k) for k in ('host','tenant','site')) and knowledge.get('workday_parser')))

@@ -138,7 +138,10 @@ the same private stage. It returns canonical `companies`, cleaned `settings`,
 `company_mapping`, changed `files`, hashed `source_files`, `pending`,
 `binding_pending`, `resolved_base_bindings`, and `complete`. Inputs are unchanged.
 Each canonical company selects `login`, `adapter`, and `adapter_company`; feeds,
-parsers, page readers, domain rules and company notes live under OpenCLI.
+parsers, page readers and company notes live under OpenCLI. Company `domain`
+(personal technology focus) and `require_domain` (the user's title-filter choice)
+remain in canonical companies and are applied by the core scanner. These fields
+never supply an application hostname.
 `source_root` resolves legacy paths; recognized scanner declarations are parsed
 as syntax without executing the old scanner. Explicit declarative feed
 `templates` may be supplied by platform. Unknown sources remain typed pending.

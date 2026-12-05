@@ -54,7 +54,8 @@ def test_observed_ats_feed_runs_through_public_opencli_without_an_account(compan
     receipt=convert_companies(config,clis,source_root=company_source)
     assert config==original and receipt['complete']
     company=receipt['companies']['companies'][0]
-    assert company=={'name':'Example','tier':1,'login':'example','adapter':'greenhouse','adapter_company':'example'}
+    assert company=={'name':'Example','tier':1,'domain':'robotics','require_domain':True,
+                     'login':'example','adapter':'greenhouse','adapter_company':'example'}
     assert not receipt['company_mapping'][0]['registration_needs']
     assert receipt['source_files']['tools/scan.mjs']
     api=SiteAdapters(clis)
@@ -64,7 +65,9 @@ def test_observed_ats_feed_runs_through_public_opencli_without_an_account(compan
     result,request=public_search(api,'greenhouse','example',tmp_path,{'jobs':[
         {'title':'Robotics Intern','absolute_url':'https://jobs.example.invalid/one','location':{'name':'Fixture City'}},
         {'title':'Another Intern','absolute_url':'https://jobs.example.invalid/two'}]})
-    assert [row['title'] for row in result['result']['data']]==['Robotics Intern']
+    # The scanner applies the personal title filter after the adapter read.
+    assert [row['title'] for row in result['result']['data']]==['Robotics Intern','Another Intern']
+    assert 'domain' not in json.loads((clis/'greenhouse/companies/example/source.json').read_text())
     assert request['url']=='https://boards-api.greenhouse.io/v1/boards/observed-board/jobs'
     assert not (public_runtime/'accounts.json').exists()
     for name,expected in receipt['files'].items():assert hashlib.sha256((clis/name).read_bytes()).hexdigest()==expected
@@ -108,7 +111,7 @@ def test_unknown_company_sources_are_individual_typed_pending_entries(tmp_path):
     receipt=convert_companies({'companies':[{'name':'Unmapped','ats':'custom','careers_url':'https://unknown.example.invalid','domain':'robotics'}]},tmp_path/'clis')
     assert not receipt['complete'] and receipt['pending'][0]['code']=='ADAPTER_FEED_MAPPING_REQUIRED'
     assert receipt['company_mapping'][0]['index']==0 and not receipt['company_mapping'][0]['registration_needs']
-    assert 'domain' not in receipt['companies']['companies'][0]
+    assert receipt['companies']['companies'][0]['domain']=='robotics'
 
 
 def test_two_companies_bind_one_platform_to_explicit_distinct_browser_origins(tmp_path):
