@@ -1,9 +1,6 @@
-"""Classify personal browser actions independently of where an answer came from."""
+"""Authentication stops and explicit user field policy, independent of answer source."""
 import re
 
-ACTION = re.compile(r'\b(?:agree(?:ment)?|accept(?:ance)?|acknowledge(?:ment)?|certif(?:y|ication)|authori[sz]e|sign|consent|attest|swear|affirm)\b', re.I)
-REQUEST = re.compile(r'\b(?:i|hereby|please|you|your|by typing|sign here|sign below)\b', re.I)
-LEGAL_OBJECT = re.compile(r'\b(?:terms|privacy|policy|disclosure|declaration|background check|processing|signature|certification|selection criteria|export control|above|true)\b', re.I)
 HUMAN_SCOPE_FIELDS = ('name','selector','type','options','required','visible_name','section','context')
 
 
@@ -23,16 +20,10 @@ def completed_human_choice(field, confirmed):
 
 
 def action_text(text, *, context=False, choice=False):
-    text = re.sub(r'\s+', ' ', str(text or '')).strip(' *?!.').casefold()
+    text = re.sub(r'\s+', ' ', re.sub(r'[_-]+', ' ', str(text or ''))).strip(' *?!.').casefold()
     if not text:
         return False
-    if LEGAL_OBJECT.search(text) and re.match(r'^i\b.*\b(?:have read|read|understand|understood)\b', text):
-        return True
-    if ACTION.search(text) and (choice or REQUEST.search(text) or LEGAL_OBJECT.search(text)):
-        return True
     if re.search(r'\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two[- ]factor|one[- ]time)\b', text):
-        return True
-    if re.search(r'\b(?:create|register|sign up)\b.*\baccount\b', text):
         return True
     if re.search(r'\b(?:security question|verification token|verification number|authentication token)\b', text):
         return True
@@ -40,28 +31,23 @@ def action_text(text, *, context=False, choice=False):
         return True
     if re.search(r'\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b', text):
         return True
-    if text in ('verification','authentication','pin','code'):
-        return True
-    if not context and (re.search(r'\b(?:signature|initials|declaration|certification|consent)\b', text) or
-                        re.fullmatch(r'(?:candidate )?(?:data (?:privacy|processing)|privacy (?:notice|policy)|terms(?:\s*(?:&|and)\s*conditions)?|gdpr|i understand)', text)):
-        return True
-    if not context and ACTION.search(text) and (LEGAL_OBJECT.search(text) or re.match(r'^(?:please|i|sign|agree(?:ment)?|accept(?:ance)?|acknowledge(?:ment)?|confirm your acceptance)\b', text)):
+    if text in ('pin','code'):
         return True
     return False
 
 
-def personal_control(field):
-    if field.get('human_only') or field.get('type') == 'password':
-        return True
-    label = ' '.join(str(field.get(key, '')) for key in ('name','visible_name'))
-    context = ' '.join(str(field.get(key, '')) for key in ('section','context'))
-    if re.search(r'\b(?:user\s*name|code)\b', label, re.I) and re.search(r'\b(?:sign[- ]?in|log[- ]?in|authentication|verification)\b', context, re.I):
+def credential_control(field):
+    """Immutable authentication evidence, excluding configurable human-only choices."""
+    if field.get('type') == 'password' or re.search(r'password|one-time-code', str(field.get('autocomplete', '')), re.I):
         return True
     options=field.get('options') or []
-    choice=bool(field.get('required') and (options or re.match(r'^(?:do|are|will|would|have|can)\s+you\b', str(field.get('name','')), re.I)))
-    if any(action_text(field.get(key,''), choice=choice) for key in ('name','visible_name','section')):
+    if any(action_text(field.get(key,'')) for key in ('name','visible_name','section')):
         return True
     return any(action_text(option, choice=True) for option in options) or action_text(field.get('context',''), context=True)
+
+
+def personal_control(field):
+    return bool(field.get('human_only')) or credential_control(field)
 
 
 def multiselect_value(value, options):
