@@ -326,7 +326,8 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
             recipe=copy.deepcopy(recipe);recipe['parser']='imports/'+relative
         source_hash=digest(json.dumps(original,sort_keys=True,ensure_ascii=False,default=str).encode())
         relative=adapter+'/companies/'+layer_key+'/'
-        put(relative+'source.json',json.dumps(configuration,ensure_ascii=False,indent=2)+'\n')
+        configuration_text=json.dumps(configuration,ensure_ascii=False,indent=2)+'\n'
+        put(relative+'source.json',configuration_text)
         notes='# '+name+'\n\n'+str(original.get('note') or original.get('notes') or '')+'\n'
         if row_pending:notes+='\nThe source needs an observed feed mapping before search can run.\n'
         if row_limitations:notes+='\nThis target has no automated search. Use its preserved '+row_limitations[0]['channel']+' channel; the target remains enabled.\n'
@@ -340,6 +341,15 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
                    source='companies/'+layer_key+'/source.json',migration=dict(source_sha256=source_hash))
         layer['capabilities']={'search':{'status':'implemented' if supported else 'unsupported' if row_limitations else 'pending',
                                        'code':None if supported else 'ADAPTER_SEARCH_UNSUPPORTED' if row_limitations else 'ADAPTER_FEED_MAPPING_REQUIRED'}}
+        schema_binding=None
+        if adapter=='greenhouse' and base['platform'].get('schema_resolver'):
+            board=configuration.get('board')
+            if board is not None and not isinstance(board,str):
+                raise Refused('ADAPTER_COMPANY_FORMAT','A Greenhouse board must be its configured string or null.')
+            resolver=copy.deepcopy(base['platform']['schema_resolver'])
+            resolver['input_defaults']={} if board is None else {'board':board}
+            layer['schema_resolver']=resolver
+            schema_binding=dict(path=relative+'source.json',sha256=digest(configuration_text.encode()),field='board',value=board)
         if original.get('search_arguments'):
             if not isinstance(original['search_arguments'],list) or any(not isinstance(arg,str) for arg in original['search_arguments']):
                 raise Refused('ADAPTER_COMPANY_FORMAT','Search arguments must be a list of strings.')
@@ -414,6 +424,7 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
         pending.extend(row_pending)
         limitations.extend(row_limitations)
         mapping.append(dict(index=index,name=name,login=login,adapter=adapter,adapter_company=layer_key,
+            **({'schema_resolver_binding':schema_binding} if schema_binding else {}),
             command_site=namespace,source_sha256=source_hash,registration_needs=[],binding_pending=[row for row in row_pending if row.get('code')=='ADAPTER_DOMAIN_UNBOUND'],pending=row_pending,limitations=row_limitations,capabilities=layer['capabilities'],
             files=[path for path in output if path.startswith(relative) or path==adapter+'/company-'+layer_key+'.js']))
 

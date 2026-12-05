@@ -522,6 +522,8 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         if port['field_resolver']:
             resolver=dict(port['field_resolver'],files=port['file_hashes'])
             state['field_resolver']=resolver
+        if port['schema_resolver']:
+            state['schema_resolver']=dict(port['schema_resolver'],files=port['file_hashes'])
         if port['entry_resolver']:
             state['entry_resolver']=dict(port['entry_resolver'],files=port['file_hashes'],rules=port['entry_rules'],normalizations=port['normalizations'])
         for path,symbols in port['replacements'].items():retired.update((path,symbol) for symbol in symbols)
@@ -562,7 +564,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
             platform=dict(version=1, commands=state['commands'], notes=['NOTES.md',*state.get('extra_notes',[])],capabilities=state.get('capabilities',{}),
-                **{key:state[key] for key in ('field_resolver','entry_resolver','observer_descriptor') if state.get(key)},
+                **{key:state[key] for key in ('field_resolver','entry_resolver','schema_resolver','observer_descriptor') if state.get(key)},
                 **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
     # Validate every target before writing any output; staging is the updater's transaction.

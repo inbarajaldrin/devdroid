@@ -230,3 +230,89 @@ def test_converted_anonymous_variant_keeps_optional_backend_inactive(tmp_path,mo
     result=api.invoke('indeed','search',['fixture'],company='anonymous')
     assert result['result']['data'][0]['title']=='Fixture' and calls.is_file()
     assert 'sources' not in (company['settings'] or {})
+
+
+@pytest.fixture
+def normalized_schema_source(tmp_path):
+    root=tmp_path/'legacy';root.mkdir()
+    shutil.copytree(FIXTURES/'company-import-source',root,dirs_exist_ok=True)
+    tools=root/'tools'
+    shutil.copytree(FIXTURES/'site-schema-reads',tools,dirs_exist_ok=True)
+    for module in ('apply','workable_page'):
+        file=tools/(module+'.py')
+        file.write_text(file.read_text()+'\n'+(tools/'core'/(module+'.py')).read_text())
+    return root
+
+
+def test_converted_normalized_schema_descriptor_hashes_complete_emitted_closure(normalized_schema_source,tmp_path,public_runtime):
+    clis=tmp_path/'clis';receipt=convert(normalized_schema_source/'tools',clis)
+    for site in ('greenhouse','ashby','lever','workable'):
+        port=next(row for row in receipt['ports'] if row['site']==site and row['variant']=='source-read')
+        manifest=json.loads((clis/site/'career.json').read_text())
+        resolver=manifest['platform']['schema_resolver']
+        assert resolver==dict(port['schema_resolver'],files=port['file_hashes'])
+        assert resolver['company']=='source-read' and resolver['arguments']==['--helper','core-schema']
+        assert 'source-schema.js' in resolver['files']
+        for name,expected in resolver['files'].items():
+            assert hashlib.sha256((clis/site/name).read_bytes()).hexdigest()==expected==receipt['files'][site+'/'+name]
+        knowledge=SiteAdapters(clis).describe(site)
+        assert knowledge['schema_resolver']==resolver
+        assert not knowledge['registration_needs']
+    assert 'schema_resolver' not in json.loads((clis/'smartrecruiters/career.json').read_text())['platform']
+    assert not any(set(row.get('definitions',[])) & {'greenhouse_prefill','ashby_prefill','form_definition','definition_blockers'}
+        for port in receipt['ports'] for row in [dict(definitions=sum(port['replacements'].values(),[]))])
+    (clis/'greenhouse/source-schema-parser.py').write_text('# changed parser\n')
+    with pytest.raises(Refused) as error:SiteAdapters(clis).describe('greenhouse')
+    assert error.value.code=='ADAPTER_RESOLVER_CHANGED'
+
+
+@pytest.mark.parametrize('board',[None,'','fixture-board',' literal board '])
+def test_company_schema_defaults_bind_literal_board_and_keep_native_page_identity(normalized_schema_source,tmp_path,public_runtime,board):
+    import subprocess
+    clis=tmp_path/'clis';base=convert(normalized_schema_source/'tools',clis)
+    config={'companies':[dict(name='Example & Sons',ats='greenhouse',board=board,
+        careers_url='https://jobs.example.invalid/apply?gh_jid=42',domain='robotics',require_domain=True)]}
+    before=json.loads(json.dumps(config))
+    receipt=convert_companies(config,clis,source_root=normalized_schema_source)
+    assert config==before
+    row=receipt['companies']['companies'][0];mapping=receipt['company_mapping'][0]
+    assert row['domain']=='robotics' and row['require_domain'] is True and 'board' not in row
+    knowledge=SiteAdapters(clis).describe(row['adapter'],company=row['adapter_company'])
+    resolver=knowledge['schema_resolver']
+    original=json.loads((clis/'greenhouse/career.json').read_text())['platform']['schema_resolver']
+    defaults={} if board is None else {'board':board}
+    assert resolver==dict(original,input_defaults=defaults)
+    binding=mapping['schema_resolver_binding']
+    assert binding==dict(path='greenhouse/companies/example-sons/source.json',field='board',value=board,
+        sha256=receipt['files']['greenhouse/companies/example-sons/source.json'])
+    assert json.loads((clis/binding['path']).read_text())['board']==board
+    assert not knowledge['registration_needs']
+    payload=dict(url='https://jobs.example.invalid/apply?gh_jid=42',page_fields=[dict(
+        key='name',name='Native name',kind='text',selector='#native',value='Kept')],**defaults)
+    preload=tmp_path/'schema-fetch.mjs';log=tmp_path/'schema-requests.json'
+    responses=json.loads((FIXTURES/'site-schema-reads/cases.json').read_text())['greenhouse']['responses']
+    preload.write_text("import fs from 'node:fs';const responses="+json.dumps(responses)+",calls=[];globalThis.fetch=async(url,init)=>{calls.push(String(url));fs.writeFileSync("+json.dumps(str(log))+",JSON.stringify(calls));return new Response(JSON.stringify(responses.shift().json),{status:200});};")
+    def run(argv,**kwargs):
+        result=subprocess.run([argv[0],'--import',str(preload),*argv[1:]],text=True,capture_output=True)
+        assert result.returncode==0,result.stderr
+        return result.stdout
+    api=SiteAdapters(clis,runner=run)
+    result=api.invoke('greenhouse','detail',[*resolver['arguments'],'--input',json.dumps(payload)],company=resolver['company'])['result']['data']
+    if board:
+        assert result['status']=='available'
+        assert json.loads(log.read_text())==['https://boards-api.greenhouse.io/v1/boards/'+board.replace(' ','%20')+'/jobs/42?questions=true']
+        assert result['page_fields'][0]['selector']=='#native' and result['page_fields'][0]['value']=='Kept'
+        assert all('selector' not in field for field in result['fields'])
+    else:
+        assert result['status']=='unavailable' and result['fields'] is None and not log.exists()
+    assert base['pending']  # Schema availability does not retire whole source wrappers.
+
+
+@pytest.mark.parametrize('board',[True,1,[],{}])
+def test_company_schema_board_rejects_nonliteral_data_without_publishing(normalized_schema_source,tmp_path,public_runtime,board):
+    clis=tmp_path/'clis';convert(normalized_schema_source/'tools',clis)
+    before={file.relative_to(clis):file.read_bytes() for file in clis.rglob('*') if file.is_file()}
+    with pytest.raises(Refused) as error:
+        convert_companies({'companies':[dict(name='Bad Board',ats='greenhouse',board=board)]},clis,source_root=normalized_schema_source)
+    assert error.value.code=='ADAPTER_COMPANY_FORMAT'
+    assert before=={file.relative_to(clis):file.read_bytes() for file in clis.rglob('*') if file.is_file()}

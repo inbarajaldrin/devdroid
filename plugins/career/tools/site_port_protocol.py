@@ -147,7 +147,7 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
         observer_spec=dict(path=artifact,sha256=hashes[artifact])
     return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command) if command else None,commands=commands,notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
-        field_resolver=rendered.get('field_resolver'),source_files=source_files,proof=proofs,
+        field_resolver=rendered.get('field_resolver'),schema_resolver=rendered.get('schema_resolver'),source_files=source_files,proof=proofs,
         entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
         observer_descriptor=observer,observer_spec=observer_spec,
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)
