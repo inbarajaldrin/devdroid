@@ -91,4 +91,5 @@ def prepare_port(source,site,variant,rendered):
     return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command),notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
         field_resolver=rendered.get('field_resolver'),source_files=source_files,proof=proofs,
+        entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)

@@ -34,6 +34,35 @@ def test_shared_site_routing_and_required_field_helpers_execute_in_user_adapter(
     assert not api.describe('application-routing')['registration_needs']
 
 
+def test_converted_material_variant_reads_only_explicit_snapshot(tmp_path,public_runtime):
+    source=tmp_path/'source';shutil.copytree(FIXTURES/'site-material-bindings',source)
+    clis=tmp_path/'clis';receipt=convert(source,clis)
+    context=json.loads((source/'snapshot.json').read_text())
+    api=SiteAdapters(clis,runner=dependency_run)
+    result=api.invoke('workday','detail',['--helper','skills_from_tex','--context',json.dumps(context)],company='material-bindings')
+    assert 'ROS 2' in result['result']['data'] and 'context outside bold' not in result['result']['data']
+    assert not any('skills_from_tex' in row.get('definitions',[]) for row in receipt['pending'])
+    assert any(port['variant']=='material-bindings' for port in receipt['ports'])
+    assert not result['knowledge']['registration_needs']
+
+
+def test_converted_entry_descriptor_hashes_subset_without_retiring_whole_experience(tmp_path,public_runtime):
+    source=tmp_path/'source';shutil.copytree(FIXTURES/'site-entry-bindings',source)
+    clis=tmp_path/'clis';receipt=convert(source,clis)
+    api=SiteAdapters(clis,runner=dependency_run);knowledge=api.describe('workday')
+    resolver=knowledge['entry_resolver'];fixture=json.loads((source/'current-page.json').read_text())
+    result=api.invoke('workday','detail',[*resolver['arguments'],'--context',json.dumps(fixture['context']),
+        '--input',json.dumps({'page':fixture['page']})],company=resolver['company'])
+    assert result['result']['data']['groups'] and not result['result']['data']['holds']
+    assert all(group['observed_complete'] is True for group in result['result']['data']['groups'])
+    check=next(check for check in receipt['binding_checks'] if check['symbol']=='fill_my_experience')
+    assert check['status']=='requires-automation-proof' and not receipt['complete']
+    assert next(port for port in receipt['ports'] if port['variant']=='entry-bindings')['replacements']=={}
+    (clis/'workday/entry-bindings.py').write_text('# altered\n')
+    with pytest.raises(Refused) as error:api.describe('workday')
+    assert error.value.code=='ADAPTER_RESOLVER_CHANGED'
+
+
 def test_converted_answer_resolver_uses_hashed_files_and_actual_public_command(tmp_path,public_runtime,snapshot):
     source=tmp_path/'source';shutil.copytree(FIXTURES/'site-answer-bindings',source)
     clis=tmp_path/'clis';receipt=convert(source,clis)

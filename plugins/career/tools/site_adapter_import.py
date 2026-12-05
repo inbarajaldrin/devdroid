@@ -24,6 +24,8 @@ from site_public_search import render_public_search
 from site_schema_reads import render_site_reads
 from site_answer_bindings import render_answer_bindings
 from site_binding_proofs import binding_contract,apply_catalog,binding_operable
+from site_material_bindings import render_material_bindings
+from site_entry_bindings import render_entry_bindings
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -460,6 +462,11 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         if (root/(module+'.py')).is_file() and any(isinstance(node,ast.FunctionDef) and node.name==symbol
                 for node in source.module(module)['tree'].body):
             candidates.append((site,'answer-bindings','detail',render_answer_bindings))
+    for symbol,variant,renderer in [('parse_exp_tex','material-bindings',render_material_bindings),
+                                  ('fill_my_experience','entry-bindings',render_entry_bindings)]:
+        if (root/'apply_workday.py').is_file() and any(isinstance(node,ast.FunctionDef) and node.name==symbol
+                for node in source.module('apply_workday')['tree'].body):
+            candidates.append(('workday',variant,'detail',renderer))
     for site,variant,operation,renderer in candidates:
         try:port=prepare_port(source,site,variant,renderer(source,site))
         except Refused as error:
@@ -474,13 +481,16 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             capabilities={operation:dict(status='implemented')})
         capability=dict(status='implemented',company=variant,operation=operation,command=port['command']['name'],
             dependencies=port['dependencies'])
-        state.setdefault('capabilities',{})[{'anonymous':'anonymous','source-read':'source_reads','answer-bindings':'answer_bindings'}[variant]]=capability
+        state.setdefault('capabilities',{})[{'anonymous':'anonymous','source-read':'source_reads','answer-bindings':'answer_bindings',
+            'material-bindings':'material_data','entry-bindings':'entry_bindings'}[variant]]=capability
         if port['field_rules']:
             rules=state.setdefault('field_rules',[])
             rules.extend(rule for rule in port['field_rules'] if rule not in rules)
         if port['field_resolver']:
             resolver=dict(port['field_resolver'],files=port['file_hashes'])
             state['field_resolver']=resolver
+        if port['entry_resolver']:
+            state['entry_resolver']=dict(port['entry_resolver'],files=port['file_hashes'],rules=port['entry_rules'],normalizations=port['normalizations'])
         for path,symbols in port['replacements'].items():retired.update((path,symbol) for symbol in symbols)
         ports.append({key:value for key,value in port.items() if key!='files'})
     shared=[name for row in pending if row.get('source')=='apply.py' for name in row.get('definitions',[])
@@ -518,7 +528,9 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             notes += '\nAuthenticated search reads use sign-in’s protected same-origin GET request. The request token remains inside sign-in; filters and pagination stay in the site command.\n'
         put(site, 'NOTES.md', notes)
         put(site, 'career.json', json.dumps(dict(version=1, opencli=OPENCLI_VERSION, site=site,
-            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'],capabilities=state.get('capabilities',{}), **({'field_resolver':state['field_resolver']} if state.get('field_resolver') else {}), **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
+            platform=dict(version=1, commands=state['commands'], notes=['NOTES.md'],capabilities=state.get('capabilities',{}),
+                **{key:state[key] for key in ('field_resolver','entry_resolver') if state.get(key)},
+                **({'field_rules':'field-rules.json'} if state.get('field_rules') else {}), **({'reader': state['reader']} if 'reader' in state else {})), companies=state.get('companies',{}), applications={}), indent=2) + '\n')
         put(site, 'package.json', '{"type":"module","private":true}\n')
     # Validate every target before writing any output; staging is the updater's transaction.
     for row in plan['files']+plan['dependencies']:

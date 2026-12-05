@@ -288,6 +288,21 @@ and persist the returned record. Matcher unit tests alone publish no browser
 claims. Run `pytest tools/test_site_binding_proofs.py` for the matcher contract;
 run the referenced concrete browser fixtures before recording their evidence.
 
+Workday's `material-bindings` detail variant exposes `material-data --helper OP
+--input JSON --context SNAPSHOT`. Material is an explicit complete inventory of
+relative text keys; the detached helpers use no host filesystem or source
+imports. Profile-description choices and the original driver/skills fallback
+branches remain intact.
+
+The optional hashed `entry_resolver` follows the same descriptor rules as the
+field resolver and selects `company="entry-bindings"`. `resolve-entries` takes
+the current page in input and an explicit chosen profile snapshot in context.
+It returns source-backed current group/entry/field bindings or typed holds.
+Groups require explicit observed completeness, exact native ownership and full
+current control coverage; legacy identity hints never invent selectors. These
+data bindings do not establish whole-experience automation or create future
+controls. The engine owns one Add/fill/Save action followed by a fresh read.
+
 Settings maps `feed_recipes`, `page_scripts`, `search_arguments`, `search_config`
 and `searches` with an exact company-name key move into that company's layer.
 Conflicting company/settings definitions refuse. Unowned structured settings

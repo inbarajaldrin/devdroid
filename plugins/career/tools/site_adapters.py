@@ -42,6 +42,27 @@ def validate_manifest(manifest,site):
     return generated
 
 
+def resolver_descriptor(directory,descriptor):
+    if descriptor is None:return None
+    if (not isinstance(descriptor,dict) or type(descriptor.get('version')) is not int or descriptor['version']!=1 or
+            not isinstance(descriptor.get('enabled',True),bool) or not isinstance(descriptor.get('arguments'),list) or
+            any(not isinstance(arg,str) or '\0' in arg for arg in descriptor['arguments'])):
+        raise Refused('ADAPTER_RESOLVER_FORMAT','Data resolvers require version 1 and an explicit argument list.')
+    if not descriptor.get('enabled',True):return None
+    identifier(descriptor.get('company'))
+    files=descriptor.get('files')
+    if not isinstance(files,dict) or not files:
+        raise Refused('ADAPTER_RESOLVER_FORMAT','Data resolvers must hash their executable file closure.')
+    for relative,expected in files.items():
+        if not isinstance(expected,str) or not re.fullmatch(r'[0-9a-f]{64}',expected):
+            raise Refused('ADAPTER_RESOLVER_FORMAT','Resolver files need exact SHA-256 digests.')
+        try:actual=hashlib.sha256(inside(directory,relative).read_bytes()).hexdigest()
+        except OSError as error:raise Refused('ADAPTER_RESOLVER_CHANGED','A resolver dependency is unavailable.') from error
+        if actual!=expected:
+            raise Refused('ADAPTER_RESOLVER_CHANGED','A resolver dependency differs from its declared digest.')
+    return dict(descriptor)
+
+
 def normalizer_source():
     try:
         return compose_normalizer(Path(__file__).with_name('site-state.js').read_text().strip().removesuffix(';'))
@@ -107,7 +128,7 @@ class SiteAdapters:
                 if selected in group:
                     layers.append((kind + '/' + selected, group[selected]))
         commands, notes, versions, reader, field_rules, login, capabilities, searches, enabled = {}, [], [], None, [], site, {}, [], True
-        field_resolver=None
+        resolvers={}
         for name, layer in layers:
             if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
                     isinstance(layer.get('version'), bool) or layer['version'] < 1 or
@@ -136,29 +157,8 @@ class SiteAdapters:
                 if not isinstance(layer['capabilities'],dict):
                     raise Refused('ADAPTER_FORMAT','Adapter capabilities must be an operation map.')
                 capabilities.update(layer['capabilities'])
-            if 'field_resolver' in layer:
-                descriptor=layer['field_resolver']
-                if descriptor is None:
-                    field_resolver=None
-                elif (not isinstance(descriptor,dict) or type(descriptor.get('version')) is not int or descriptor['version']!=1 or
-                        not isinstance(descriptor.get('enabled',True),bool) or not isinstance(descriptor.get('arguments'),list) or
-                        any(not isinstance(arg,str) or '\0' in arg for arg in descriptor['arguments'])):
-                    raise Refused('ADAPTER_RESOLVER_FORMAT','Field resolvers require version 1 and an explicit argument list.')
-                elif not descriptor.get('enabled',True):
-                    field_resolver=None
-                else:
-                    identifier(descriptor.get('company'))
-                    files=descriptor.get('files')
-                    if not isinstance(files,dict) or not files:
-                        raise Refused('ADAPTER_RESOLVER_FORMAT','Field resolvers must hash their executable file closure.')
-                    for relative,expected in files.items():
-                        if not isinstance(expected,str) or not re.fullmatch(r'[0-9a-f]{64}',expected):
-                            raise Refused('ADAPTER_RESOLVER_FORMAT','Field resolver files need exact SHA-256 digests.')
-                        try:actual=hashlib.sha256(inside(directory,relative).read_bytes()).hexdigest()
-                        except OSError as error:raise Refused('ADAPTER_RESOLVER_CHANGED','A field resolver dependency is unavailable.') from error
-                        if actual!=expected:
-                            raise Refused('ADAPTER_RESOLVER_CHANGED','A field resolver dependency differs from its declared digest.')
-                    field_resolver=dict(descriptor)
+            for kind in ('field_resolver','entry_resolver'):
+                if kind in layer:resolvers[kind]=resolver_descriptor(directory,layer[kind])
             files = layer.get('notes', [])
             if not isinstance(files, list):
                 raise Refused('ADAPTER_FORMAT', 'Layer notes must be a list of relative paths.')
@@ -223,7 +223,8 @@ class SiteAdapters:
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
             entry['required_for'].append(operation)
         return dict(site=site, login=login, opencli=OPENCLI_VERSION, generated_opencli=generated_opencli,commands=commands, layers=versions, notes=notes,
-                    reader=reader, field_rules=field_rules, field_resolver=field_resolver,domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled)
+                    reader=reader, field_rules=field_rules, field_resolver=resolvers.get('field_resolver'),entry_resolver=resolvers.get('entry_resolver'),
+                    domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled)
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
         if command not in COMMANDS:
