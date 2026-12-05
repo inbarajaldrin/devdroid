@@ -106,6 +106,22 @@ def validate_observer_descriptor(value,expected_sha256,*,site=None):
     return json.loads(json.dumps(value))
 
 
+def validate_stored_file_binding(value,observer_descriptor):
+    """Validate optional role data against the independently validated observer."""
+    if value is None:return None
+    if (not isinstance(value,dict) or set(value)!={'version','enabled','material_role','name','observer_sha256'} or
+            type(value['version']) is not int or value['version']!=1 or type(value['enabled']) is not bool or
+            value['material_role'] not in ('resume','portfolio','cover_letter') or
+            not isinstance(value['name'],str) or not value['name'].strip() or
+            not isinstance(value['observer_sha256'],str) or not re.fullmatch(r'[0-9a-f]{64}',value['observer_sha256'])):
+        raise Refused('ADAPTER_STORED_FILE_BINDING','Use an explicit material role and observer-source digest for the saved-file field.')
+    if value['enabled'] and (not isinstance(observer_descriptor,dict) or
+            not isinstance(observer_descriptor.get('observer'),dict) or
+            observer_descriptor['observer'].get('sha256')!=value['observer_sha256']):
+        raise Refused('ADAPTER_STORED_FILE_BINDING','The saved-file field must name the installed observer source digest.')
+    return dict(value)
+
+
 def normalizer_source():
     try:
         return compose_normalizer(Path(__file__).with_name('site-state.js').read_text().strip().removesuffix(';'))
@@ -174,6 +190,7 @@ class SiteAdapters:
         resolvers={}
         observer_descriptor=None
         observer_file=None
+        stored_file_binding=None
         for name, layer in layers:
             if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
                     isinstance(layer.get('version'), bool) or layer['version'] < 1 or
@@ -218,6 +235,7 @@ class SiteAdapters:
                     raise Refused('ADAPTER_OBSERVER_CHANGED','The saved-file observer differs from its manifest digest.')
                 observer_descriptor=validate_observer_descriptor(value,value.get('sha256') if isinstance(value,dict) else None,site=site)
                 observer_file=dict(path=str(path),sha256=spec['sha256'])
+            if 'stored_file_binding' in layer:stored_file_binding=layer['stored_file_binding']
             files = layer.get('notes', [])
             if not isinstance(files, list):
                 raise Refused('ADAPTER_FORMAT', 'Layer notes must be a list of relative paths.')
@@ -281,9 +299,10 @@ class SiteAdapters:
             domain=command.get('domain') if isinstance(command.get('domain'),str) else None
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
             entry['required_for'].append(operation)
+        stored_file_binding=validate_stored_file_binding(stored_file_binding,observer_descriptor)
         return dict(site=site, login=login, opencli=OPENCLI_VERSION, generated_opencli=generated_opencli,commands=commands, layers=versions, notes=notes,
                     reader=reader, field_rules=field_rules, field_resolver=resolvers.get('field_resolver'),entry_resolver=resolvers.get('entry_resolver'),schema_resolver=resolvers.get('schema_resolver'),
-                    observer_descriptor=observer_descriptor,observer_file=observer_file,
+                    observer_descriptor=observer_descriptor,observer_file=observer_file,stored_file_binding=stored_file_binding,
                     domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled)
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):

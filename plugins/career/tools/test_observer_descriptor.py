@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from runtime import Refused, write_json
-from site_adapters import SiteAdapters, resolver_descriptor, validate_observer_descriptor
+from site_adapters import SiteAdapters, resolver_descriptor, validate_observer_descriptor,validate_stored_file_binding
 from site_adapter_import import Source
 from site_stored_files import render_stored_files
 
@@ -29,6 +29,45 @@ def test_generated_observer_uses_one_canonical_contract_and_returns_a_copy(descr
     checked=validate_observer_descriptor(descriptor,descriptor['sha256'],site='linkedin')
     checked['config']['SETTINGS_INPUT']='#different'
     assert descriptor==before
+
+
+def binding(descriptor):
+    return dict(version=1,enabled=True,material_role='resume',name='Resume',observer_sha256=descriptor['observer']['sha256'])
+
+
+def test_saved_file_binding_is_data_and_uses_source_not_descriptor_hash(descriptor):
+    original=binding(descriptor)
+    checked=validate_stored_file_binding(original,descriptor)
+    checked['name']='Changed'
+    assert original['name']=='Resume'
+    with pytest.raises(Refused):validate_stored_file_binding(dict(original,observer_sha256=descriptor['sha256']),descriptor)
+    assert validate_stored_file_binding(dict(original,enabled=False),None)['enabled'] is False
+
+
+@pytest.mark.parametrize('change',['version','enabled','role','name','hash','extra','missing-observer'])
+def test_malformed_or_stale_saved_file_binding_refuses(descriptor,change):
+    value=binding(descriptor)
+    if change=='version':value['version']=True
+    elif change=='enabled':value['enabled']=1
+    elif change=='role':value['material_role']='guess from filename'
+    elif change=='name':value['name']=' '
+    elif change=='hash':value['observer_sha256']='0'*64
+    elif change=='extra':value['authority']=True
+    else:descriptor=None
+    with pytest.raises(Refused) as error:validate_stored_file_binding(value,descriptor)
+    assert error.value.code=='ADAPTER_STORED_FILE_BINDING'
+
+
+def test_installed_binding_is_checked_after_effective_layer_observer(tmp_path,descriptor):
+    directory=tmp_path/'linkedin';directory.mkdir()
+    raw=json.dumps(descriptor).encode();(directory/'observer.json').write_bytes(raw)
+    spec=dict(path='observer.json',sha256=sha(raw))
+    manifest=dict(version=1,site='linkedin',platform=dict(version=1,commands={},stored_file_binding=binding(descriptor)),
+                  companies={'fixture':dict(version=1,commands={},observer_descriptor=spec)})
+    write_json(directory/'career.json',manifest)
+    api=SiteAdapters(tmp_path)
+    assert api.describe('linkedin',company='fixture')['stored_file_binding']==binding(descriptor)
+    with pytest.raises(Refused):api.describe('linkedin')
 
 
 @pytest.mark.parametrize('change',['version','site','origin','domain','config','source','source-sha','self-sha','extra','surrogate'])
