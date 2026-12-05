@@ -22,6 +22,12 @@ choice.source and the global resume_pdf. source_origin records that precedence.
 For generation, choice.source selects the drafting text independently of the
 global resume text. Only the semantic target projection enters the drafter input
 and policy fingerprint; application ledger and material evidence do not.
+verify(workflow, rec, receipt, *, roles=None) only reads current inputs and returns
+{role: validated_file_entry}; it never prepares, drafts or builds. None verifies
+the receipt's selected files; explicit roles require those files. Engine reuse
+requires record.materials.<role>_pdf to select the exact prepared path. Explicit
+choice snapshots remain valid only while no settings configuration overrides
+them. Settings-origin receipts bind configuration presence and relevant values.
 
 Literal UTF-8 text is the only generation input format supported here. A fixed,
 explicitly pinned renderer treats it as data. TeX, code and unknown formats hold
@@ -303,6 +309,8 @@ def prepare(workflow, rec, *, choices=None, roles=None, run=None):
     directory = parent / uuid.uuid4().hex
     directory.mkdir(parents=True, mode=0o700)
     receipt = dict(version=1, posting_id=pid, state='held', directory=str(directory), roles=requested,
+                   choices_origin='settings' if choices is None else 'explicit',
+                   choices_configured='application_materials' in settings,
                    prepared_directory=str(parent/'prepared'), files={}, holds=[], choices=config)
     strategy = None
     if 'resume' in requested:
@@ -404,8 +412,93 @@ def choose(receipt, field_role):
     if not isinstance(entry, dict):
         raise Refused('MATERIAL_SOURCE_REQUIRED', 'No file was selected for '+field_role+'.')
     path = Path(entry['path'])
-    base = Path(receipt.get('prepared_directory', receipt['directory']))
+    base_value = receipt.get('prepared_directory') or receipt.get('directory')
+    if not isinstance(base_value, str):
+        raise Refused('MATERIAL_RECEIPT', 'Prepared material has no containment directory.')
+    base = Path(base_value)
     if (any(part.is_symlink() for part in (path, *path.parents)) or
             not path.resolve().is_relative_to(base.resolve()) or _sha(_bytes(path)) != entry.get('sha256')):
         raise Refused('MATERIAL_CHANGED', 'Prepared material bytes changed; prepare and review them again.')
     return copy.deepcopy(entry)
+
+
+def _relevant_config(config, role):
+    choice = _object(config.get(role, {}), role+' choice')
+    policies = _object(config.get('policies', {}), 'Material policies')
+    recipes = _object(config.get('recipes', {}), 'Material recipes')
+    return dict(choice={key:value for key,value in choice.items() if key!='evidence'},
+                policy=policies.get(role), recipe=recipes.get(choice.get('recipe')) if choice.get('mode')=='generate' else None)
+
+
+def verify(workflow, rec, receipt, *, roles=None):
+    """Validate stored preparation for exact reuse, with no writes or generation.
+
+An unavailable or stale dependency is a typed refusal, never an invitation to
+rerender during approved restoration. Receipt/proof fields are data, not grants.
+"""
+    try:
+        root = Path(workflow.root).resolve()
+        receipt = _object(receipt, 'Material receipt')
+        pid = slug(rec.get('id'))
+        if type(receipt.get('version')) is not int or receipt['version'] != 1 or receipt.get('posting_id') != pid:
+            raise Refused('MATERIAL_RECEIPT', 'Use the preparation receipt for this exact posting.')
+        declared = receipt.get('roles')
+        files = _object(receipt.get('files'), 'Prepared files')
+        requested = list(files) if roles is None else roles
+        for selected in (declared, requested):
+            if (not isinstance(selected, list) or not selected or
+                    any(not isinstance(role, str) or role not in ROLES for role in selected) or len(set(selected)) != len(selected)):
+                raise Refused('MATERIAL_ROLE', 'Receipt and requested roles must be nonempty lists of distinct material roles.')
+        if any(role not in declared for role in files) or any(role not in declared for role in requested):
+            raise Refused('MATERIAL_ROLE', 'Requested files must belong to the receipt role scope.')
+        adir = Path(workflow.adir(pid)).resolve()
+        base = adir / 'materials/prepared'
+        if (not adir.is_relative_to(root / 'data/applications') or
+                not isinstance(receipt.get('prepared_directory'), str) or Path(receipt['prepared_directory']) != base):
+            raise Refused('MATERIAL_RECEIPT', 'Prepared files must belong to this canonical application directory.')
+        settings = _object(read_json(root/'settings.json', workflow.settings), 'Settings')
+        reviewed = _object(receipt.get('choices'), 'Reviewed material choices')
+        origin = receipt.get('choices_origin')
+        if origin not in ('settings','explicit'):
+            raise Refused('MATERIAL_RECEIPT', 'Preparation choices have no validated origin.')
+        if origin == 'settings' and (type(receipt.get('choices_configured')) is not bool or
+                                    receipt['choices_configured'] != ('application_materials' in settings)):
+            raise Refused('MATERIAL_POLICY_CHANGED', 'Material configuration was added or removed after preparation.')
+        config = _object(settings.get('application_materials', reviewed if origin=='explicit' else {}), 'Current material choices')
+        strategy = _strategy(root, settings) if 'resume' in requested else None
+        material = _object(rec.get('materials'), 'Record materials')
+        evidence = _object(material.get('evidence') or {}, 'Record material evidence')
+        selected_paths = {role:material.get(role+'_pdf') for role in ROLES}
+        for role in ROLES:
+            choice = config.get(role, {})
+            if not selected_paths[role] and isinstance(choice, dict) and choice.get('mode') == 'ready':
+                selected_paths[role] = choice.get('source')
+        if not selected_paths['resume']:
+            selected_paths['resume'] = settings.get('resume_pdf')
+        validated = {}
+        for role in requested:
+            if _relevant_config(config, role) != _relevant_config(reviewed, role):
+                raise Refused('MATERIAL_POLICY_CHANGED', 'Current material choices differ from the reviewed preparation.')
+            entry = choose(receipt, role)
+            policy_digest = entry.get('policy_digest')
+            if not isinstance(policy_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', policy_digest):
+                raise Refused('MATERIAL_RECEIPT', 'Prepared material has no policy fingerprint.')
+            name = entry.get('name')
+            if (not isinstance(name, str) or Path(name).name != name or
+                    Path(entry['path']) != base/role/policy_digest/entry['sha256']/name):
+                raise Refused('MATERIAL_RECEIPT', 'Prepared material does not have its immutable identity path.')
+            if not material.get(role+'_pdf') or _source(root, material[role+'_pdf']) != Path(entry['path']):
+                raise Refused('MATERIAL_SELECTION_CHANGED', 'The record no longer selects the exact prepared '+role+' file.')
+            choice = _object(config.get(role, {}), role+' choice')
+            if choice.get('mode') == 'generate':
+                _recipe(_object(config.get('recipes', {}).get(choice.get('recipe')), 'Build recipe'))
+            if _policy_digest(workflow, rec, role, strategy, choice, config.get('policies', {}).get(role), config) != policy_digest:
+                raise Refused('MATERIAL_POLICY_CHANGED', 'Current material inputs do not match the prepared policy evidence.')
+            _constraints(root, role, Path(entry['path']), rec, selected_paths, config.get('policies', {}).get(role))
+            proof = evidence.get(role)
+            if proof is not None and (not isinstance(proof, dict) or proof.get('sha256') != entry['sha256'] or proof.get('policy_digest') != policy_digest):
+                raise Refused('MATERIAL_POLICY_CHANGED', 'Record evidence disagrees with the prepared identity.')
+            validated[role] = entry
+        return validated
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise Refused('MATERIAL_VERIFY', 'Stored material preparation cannot be verified without fresh preparation.') from error

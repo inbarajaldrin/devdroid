@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from application_materials import prepare, choose
+from application_materials import prepare, choose, verify
 import integrations
 from integrations import Agents, run as dependency_run
 from runtime import Refused, read_json, write_json
@@ -508,3 +508,130 @@ def test_only_cover_letter_can_generate_without_any_resume_policy(case,tmp_path,
     assert receipt['state']=='ready',receipt['holds']
     assert receipt['strategy'] is None and set(receipt['files'])=={'cover_letter'}
     assert choose(receipt,'cover_letter')['mode']=='generated'
+
+
+def stored(rec,receipt):
+    for role,entry in receipt['files'].items():
+        rec['materials'][role+'_pdf']=entry['path']
+        rec['materials'].setdefault('evidence',{})[role]={'sha256':entry['sha256'],'policy_digest':entry['policy_digest']}
+    return receipt
+
+
+def snapshot(root):
+    return {str(path.relative_to(root)):(path.stat().st_mode,sha(path) if path.is_file() else None)
+            for path in root.rglob('*')}
+
+
+def test_verify_is_pure_with_copied_receipt_and_current_record_paths(case,monkeypatch):
+    import application_materials
+    workflow,rec,paths=case
+    receipt=stored(rec,prepare(workflow,rec))
+    copied=copy.deepcopy(receipt);copied.pop('directory')
+    before=snapshot(workflow.root)
+    def refuse(*args,**kwargs):pytest.fail('Verification cannot write, prepare, draft or build')
+    monkeypatch.setattr(application_materials,'prepare',refuse)
+    monkeypatch.setattr(application_materials,'_generate',refuse)
+    monkeypatch.setattr(application_materials,'write_json',refuse)
+    monkeypatch.setattr(application_materials,'write_text',refuse)
+    monkeypatch.setattr(application_materials.subprocess,'run',refuse)
+    monkeypatch.setattr(workflow.agents,'task',refuse)
+    selected=verify(workflow,rec,copied)
+    assert set(selected)==set(paths) and snapshot(workflow.root)==before
+    assert selected['resume']['path']==receipt['files']['resume']['path']
+    selected['resume']['name']='caller mutation'
+    assert copied['files']['resume']['name']!='caller mutation'
+
+
+@pytest.mark.parametrize('change', ['posting','role-scope','origin','root','record-path','bytes','evidence'])
+def test_verify_rejects_wrong_scope_identity_and_changed_bytes(case,change):
+    workflow,rec,paths=case
+    receipt=stored(rec,prepare(workflow,rec))
+    if change=='posting':receipt['posting_id']='other-posting'
+    if change=='role-scope':receipt['roles']=['cover_letter']
+    if change=='origin':receipt.pop('choices_origin')
+    if change=='root':receipt['prepared_directory']=str(workflow.root/'other/prepared')
+    if change=='record-path':rec['materials']['resume_pdf']=str(paths['resume']) # Same bytes are insufficient.
+    if change=='bytes':Path(receipt['files']['resume']['path']).write_bytes(b'changed')
+    if change=='evidence':rec['materials']['evidence']['resume']['policy_digest']='f'*64
+    before=snapshot(workflow.root)
+    with pytest.raises(Refused):verify(workflow,rec,receipt,roles=['resume'])
+    assert snapshot(workflow.root)==before
+
+
+def test_verify_without_preparation_receipt_cannot_infer_freshness_from_pdf(case):
+    workflow,rec,paths=case
+    with pytest.raises(Refused):verify(workflow,rec,{})
+
+
+def test_verify_subset_ignores_unused_resume_policy_and_unrelated_config(case):
+    workflow,rec,paths=case
+    settings=read_json(workflow.root/'settings.json')
+    settings['application_materials']={'cover_letter':{'mode':'ready'}}
+    write_json(workflow.root/'settings.json',settings)
+    receipt=stored(rec,prepare(workflow,rec,roles=['cover_letter']))
+    settings.update(resume_mode='irrelevant changed strategy',resume_pdf='missing-unused.pdf')
+    settings['application_materials']['resume']={'mode':'invalid-unused'}
+    write_json(workflow.root/'settings.json',settings)
+    assert set(verify(workflow,rec,receipt))=={'cover_letter'}
+    with pytest.raises(Refused) as error:verify(workflow,rec,receipt,roles=['resume'])
+    assert error.value.code=='MATERIAL_ROLE'
+
+
+@pytest.mark.parametrize('change', ['delete','choice','policy','strategy','target'])
+def test_verify_recomputes_current_settings_origin_policy(case,change):
+    workflow,rec,paths=case
+    settings=read_json(workflow.root/'settings.json');settings['application_materials']={'resume':{'mode':'ready'}}
+    write_json(workflow.root/'settings.json',settings)
+    receipt=stored(rec,prepare(workflow,rec))
+    if change=='delete':settings.pop('application_materials')
+    if change=='choice':settings['application_materials']['resume']['instructions']='New selected work.'
+    if change=='policy':settings['application_materials']['policies']={'resume':{'enabled':False}}
+    if change=='strategy':settings['resume_strategy']={'strategy':'as-is','instructions':'New CV instructions.'}
+    if change=='target':rec['company_info']={'text':'Changed employer facts'}
+    write_json(workflow.root/'settings.json',settings)
+    with pytest.raises(Refused) as error:verify(workflow,rec,receipt,roles=['resume'])
+    assert error.value.code=='MATERIAL_POLICY_CHANGED'
+
+
+def test_verify_ignores_proof_only_choice_changes_and_rechecks_cross_role_constraints(case):
+    workflow,rec,paths=case
+    settings=read_json(workflow.root/'settings.json')
+    settings['application_materials']={'portfolio':{'mode':'ready','evidence':{'note':'old proof metadata'}},
+        'policies':{'portfolio':{'enabled':True,'distinct_from':['resume'],'reject_names':[]}}}
+    write_json(workflow.root/'settings.json',settings)
+    receipt=stored(rec,prepare(workflow,rec,roles=['portfolio']))
+    settings['application_materials']['portfolio']['evidence']={'note':'new proof metadata'}
+    write_json(workflow.root/'settings.json',settings)
+    assert set(verify(workflow,rec,receipt))=={'portfolio'}
+    rec['materials']['resume_pdf']=rec['materials']['portfolio_pdf']
+    with pytest.raises(Refused) as error:verify(workflow,rec,receipt)
+    assert error.value.code=='MATERIAL_POLICY'
+
+
+@pytest.mark.parametrize('change', ['none','source','profile','model','recipe','renderer','configured'])
+def test_verify_generated_proof_reads_current_inputs_without_reinvoking_tools(case,tmp_path,monkeypatch,change):
+    import application_materials
+    workflow,rec,paths=case
+    choices,agent,renderer=generate_choices(workflow,tmp_path)
+    monkeypatch.setattr(integrations,'run',dependency_run)
+    receipt=stored(rec,prepare(workflow,rec,choices=choices))
+    if change=='source':(workflow.root/'resume/source.txt').write_text(TEXT+' Changed source facts.')
+    if change=='profile':workflow.material=lambda record,*,resume_source=None:{'profile':{'changed':True},'resume':Path(resume_source).read_text(),'posting':record}
+    settings=read_json(workflow.root/'settings.json')
+    if change=='model':settings['roles']['drafter']['model']='changed-model'
+    if change in ('recipe','configured'):
+        settings['application_materials']=copy.deepcopy(choices)
+        if change=='recipe':settings['application_materials']['recipes']['chosen']['timeout_seconds']=11
+    if change=='renderer':renderer.write_text('# changed renderer\n')
+    write_json(workflow.root/'settings.json',settings)
+    before=snapshot(workflow.root)
+    def refuse(*a,**kw):pytest.fail('verify cannot generate or call an app')
+    monkeypatch.setattr(workflow.agents,'task',refuse)
+    monkeypatch.setattr(application_materials,'_generate',refuse)
+    monkeypatch.setattr(application_materials.subprocess,'run',refuse)
+    if change in ('none','configured'):
+        selected=verify(workflow,rec,receipt,roles=['resume'])
+        assert selected['resume']['path']==receipt['files']['resume']['path']
+    else:
+        with pytest.raises(Refused):verify(workflow,rec,receipt,roles=['resume'])
+    assert snapshot(workflow.root)==before
