@@ -3,13 +3,33 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
-const [entry]=process.argv.slice(2);
+const [entry,mode]=process.argv.slice(2);
 const {packageRoot}=await import(pathToFileURL(path.resolve(path.dirname(entry),'../lib/adapters.mjs')).href);
 const {parse}=createRequire(path.join(packageRoot(),'package.json'))('acorn');
 const source=fs.readFileSync(0,'utf8'),tree=parse(source,{ecmaVersion:'latest',sourceType:'module'});
 const wanted=new Set(['detectApi','PARSERS','WORKDAY_PAGE','WORKDAY_MAX_PAGES','workdaySearchTerms']);
 const result={};
 const visit=(node,work)=>{if(!node||typeof node!=='object')return;work(node);for(const value of Object.values(node)){if(Array.isArray(value))for(const item of value)visit(item,work);else if(value&&typeof value==='object')visit(value,work);}};
+if(mode==='commands'){
+  const constants=new Map();
+  for(const statement of tree.body)if(statement.type==='VariableDeclaration'&&statement.kind==='const'){
+    for(const declaration of statement.declarations)if(declaration.id.type==='Identifier'&&declaration.init?.type==='Literal')constants.set(declaration.id.name,declaration.init.value);
+  }
+  const literal=node=>node?.type==='Literal'?node.value:node?.type==='Identifier'?constants.get(node.name):undefined;
+  const commands=[];
+  visit(tree,node=>{
+    if(node.type!=='CallExpression'||node.callee.type!=='Identifier'||node.callee.name!=='cli'||node.arguments[0]?.type!=='ObjectExpression')return;
+    const command={};
+    for(const property of node.arguments[0].properties){
+      const key=property.key?.name||property.key?.value;
+      if(['site','name','domain','browser','access','description'].includes(key)&&property.type==='Property'&&!property.computed){
+        const value=literal(property.value);if(value!==undefined)command[key]=value;
+      }
+    }
+    commands.push(command);
+  });
+  process.stdout.write(JSON.stringify(commands));
+}else{
 for(const node of tree.body){
   if(node.type==='FunctionDeclaration'&&wanted.has(node.id?.name))result[node.id.name]=source.slice(node.start,node.end);
   if(node.type==='FunctionDeclaration'&&node.id?.name==='detectApi'){
@@ -33,3 +53,4 @@ for(const node of tree.body){
 }
 if(!result.detectApi||!result.PARSERS)throw Error('The source scanner has no recognized feed schema declarations');
 process.stdout.write(JSON.stringify(result));
+}

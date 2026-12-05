@@ -6,16 +6,25 @@ import subprocess
 
 import pytest
 
-from runtime import Refused
+from runtime import CODE, Refused
 from site_adapter_import import assert_complete, convert
 
 
 @pytest.fixture
-def search_adapters(tmp_path):
+def search_adapters(tmp_path,monkeypatch,browser_dependencies):
+    package=tmp_path/'signin/opencli/node_modules/@jackwener/opencli'
+    package.parent.mkdir(parents=True);package.symlink_to(browser_dependencies['opencli'],target_is_directory=True)
+    monkeypatch.setenv('SIGN_IN_HOME',str(tmp_path/'signin'))
+    monkeypatch.setenv('SIGN_IN_SCRIPT',str(CODE.parent/'sign-in/scripts/sign-in.mjs'))
     root=Path(__file__).parent/'fixtures/search-import-source'
     clis=tmp_path/'.opencli/clis'
     receipt=convert(root,clis)
     assert_complete(receipt)
+    from site_adapters import SiteAdapters
+    for site,domain in [('linkedin','www.linkedin.com'),('indeed','www.indeed.com'),('handshake','asu.joinhandshake.com')]:
+        knowledge=SiteAdapters(clis).describe(site)
+        assert knowledge['commands']['search']['domain']==domain
+        assert any(need['domains']==[domain] and 'search' in need['required_for'] for need in knowledge['registration_needs'])
     return clis,receipt
 
 

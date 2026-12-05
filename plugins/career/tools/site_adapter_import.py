@@ -10,6 +10,7 @@ import ast
 import hashlib
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from runtime import Refused
@@ -23,6 +24,16 @@ ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def _command_metadata(text):
+    from integrations import script
+    entry=script('SIGN_IN_SCRIPT','scripts/sign-in.mjs','.devdroid/browser/runtime/scripts/sign-in.mjs')
+    result=subprocess.run(['node',str(Path(__file__).with_name('site-feed-knowledge.mjs')),entry,'commands'],
+        input=text,capture_output=True,text=True,timeout=15)
+    if result.returncode:
+        raise Refused('ADAPTER_SOURCE_METADATA','Read adapter declarations with the installed OpenCLI syntax parser; source code was not executed.')
+    return json.loads(result.stdout)
 
 
 def _sources(root):
@@ -329,10 +340,20 @@ def convert(source_tools, destination_clis, *, domains=None):
             # Preserve local module layout and its complete static JS import closure.
             _copy_js(root / 'opencli_adapters' / site, relative.relative_to(Path('opencli_adapters') / site), site, put, rewrites=rewrites)
             sites.setdefault(site, dict(commands={}, sources=[]))['sources'].append(row['path'])
-            for command in re.findall(r'\bname\s*:\s*[\'"]([a-z][a-z0-9-]*)[\'"]', text):
+            for metadata in _command_metadata(text):
+                command=metadata.get('name')
                 canonical = 'detail' if command == 'job' else command
                 if canonical in ('search', 'detail'):
-                    sites[site]['commands'][canonical] = dict(name=command, help='Read site data through its preserved OpenCLI command.')
+                    if metadata.get('site')!=site:
+                        raise Refused('ADAPTER_NAMESPACE','The source command namespace must match its site directory.')
+                    declared=metadata.get('domain') or domains.get(site)
+                    spec=dict(name=command,help=metadata.get('description') or 'Read site data through its preserved OpenCLI command.',
+                        browser=metadata.get('browser',True),transport='sign-in')
+                    if declared:spec['domain']=declared
+                    if spec['browser'] is False and metadata.get('access')=='read':spec['transport']='public'
+                    if spec['browser'] is not False and not declared:
+                        pending.append(dict(site=site,source=row['path'],reason='Missing verified domain',command=command))
+                    sites[site]['commands'][canonical] = spec
             continue
         module = relative.stem
         if module in ('form_page', 'render_page'):

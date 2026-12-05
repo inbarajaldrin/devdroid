@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from runtime import Refused
+from runtime import CODE, Refused
 from site_adapters import SiteAdapters
 from site_adapter_import import convert, plan_import
 from test_form_reader import reader
@@ -149,7 +149,11 @@ def test_notes_cannot_escape_with_paths_or_symlinks(adapters, tmp_path):
 
 
 @pytest.fixture
-def source(tmp_path):
+def source(tmp_path,monkeypatch,browser_dependencies):
+    signin=tmp_path/'signin';package=signin/'opencli/node_modules/@jackwener/opencli'
+    package.parent.mkdir(parents=True);package.symlink_to(browser_dependencies['opencli'],target_is_directory=True)
+    monkeypatch.setenv('SIGN_IN_HOME',str(signin))
+    monkeypatch.setenv('SIGN_IN_SCRIPT',str(CODE.parent/'sign-in/scripts/sign-in.mjs'))
     source = tmp_path / 'source'
     source.mkdir()
     (source / 'form_page.py').write_text('BASE = "const text = x => x.textContent;"\n')
@@ -193,6 +197,19 @@ def test_missing_domain_is_pending_and_local_js_escape_refuses(source, tmp_path)
         convert(source, tmp_path / 'second')
     assert error.value.code == 'ADAPTER_PATH'
     assert not (tmp_path / 'second').exists()
+
+
+def test_native_registration_metadata_is_parsed_without_source_execution(source):
+    from site_adapter_import import _command_metadata
+    result=_command_metadata('''
+throw Error("Original module initialization must not execute");
+const origin="jobs.example.invalid";
+const unrelated={domain:"api.example.invalid",name:"search"};
+cli({site:"example",name:"search",domain:origin,browser:true,access:"read",
+     description:"Read fixture jobs",args:[{name:"query"}],func:async()=>[]});
+''')
+    assert result==[{'site':'example','name':'search','domain':'jobs.example.invalid','browser':True,
+                    'access':'read','description':'Read fixture jobs'}]
 
 
 def test_source_change_during_conversion_writes_no_output(source,tmp_path,monkeypatch):

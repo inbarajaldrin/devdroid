@@ -111,6 +111,12 @@ confirmation, backups, installation and rollback.
 Call `site_adapter_import.assert_complete(receipt)` before switch-over; it raises
 `ADAPTER_PORT_REQUIRED` for unresolved source behavior.
 
+Native JavaScript command declarations are read with the installed pinned
+OpenCLI syntax parser, without importing their modules. Literal command
+namespaces, browser/public access and declared application domains enter the
+manifest and registration receipt. Browser commands without a known domain
+remain pending; public read commands need no account registration.
+
 `source.dependencies` hashes the local Python import closure as well as direct
 entry files. Conversion verifies those inputs again before writing staged output.
 `core_replacements` records source symbols, source digests, semantic targets and
