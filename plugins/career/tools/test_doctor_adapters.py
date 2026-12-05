@@ -13,7 +13,7 @@ import yaml
 import doctor
 import ota
 from runtime import read_json, write_json
-from site_adapters import OPENCLI_VERSION
+from site_adapters import OPENCLI_VERSION, SiteAdapters
 
 
 class HealthFixture:
@@ -132,6 +132,48 @@ def test_manual_unsupported_capability_is_visible_without_employer_context(healt
     row = adapter_row(result, 'Manual employer')
     assert row['limitations']['search']['channel'] == 'email'
     assert not row['live_verified'] and not result['live_verified'] and not health.contexts()
+
+
+@pytest.mark.parametrize('public_search', [True, False])
+def test_generic_engine_facilities_remain_future_capabilities_without_employer_context(health, public_search):
+    commands = {'search': command('search', browser=False, transport='public')} if public_search else {}
+    health.adapter('generic', commands=commands, capabilities={'search': dict(status='implemented' if public_search else 'unsupported')})
+    health.targets([dict(name='Future employer', adapter='generic')])
+    settings = read_json(health.root / 'settings.json')
+    settings.pop('account')
+    write_json(health.root / 'settings.json', settings)
+    knowledge = SiteAdapters().describe('generic')
+    for operation in ('form', 'formfill', 'submit'):
+        assert knowledge['commands'][operation]['engine_only'] is True
+        assert knowledge['commands'][operation]['browser'] is True
+    assert not knowledge['registration_needs']
+    result = health.inspect()
+    assert_healthy(result)
+    row = adapter_row(result, 'Future employer')
+    assert {'form', 'formfill', 'submit'}.issubset(row['operations'])
+    assert row['limitations']['form']['status'] == 'core-at-observed-application-origin'
+    assert row['limitations']['form']['registration'] == 'on-first-application'
+    assert not row['browser_required'] and not row['live_verified']
+    assert not result['live_verified'] and not health.contexts()
+
+
+@pytest.mark.parametrize('valid_proof', [True, False])
+def test_generic_engine_commands_do_not_hide_explicit_browser_binding_proof(health, valid_proof):
+    health.adapter('mixed', commands={'form': command('source-form', browser=True, domain='apply.invalid')})
+    health.targets([dict(name='Observed employer', adapter='mixed')])
+    knowledge = SiteAdapters().describe('mixed')
+    assert knowledge['commands']['form']['name'] == 'source-form'
+    assert not knowledge['commands']['form'].get('engine_only')
+    assert all(knowledge['commands'][operation]['engine_only'] for operation in ('formfill', 'submit'))
+    assert knowledge['registration_needs'] == [dict(account='jobs', site='mixed', domains=['apply.invalid'], required_for=['form'])]
+    if not valid_proof:
+        health.proof_changes = dict(origin='https://unrelated.invalid')
+    result = health.inspect()
+    assert result['ok'] is valid_proof
+    assert adapter_row(result, 'Observed employer')['browser_required']
+    assert len(health.contexts()) == 1
+    if not valid_proof:
+        assert not result['live_verified']
 
 
 def test_only_eighteen_observed_browser_targets_need_contexts_among_seventy_three(health):
