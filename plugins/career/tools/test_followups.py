@@ -273,6 +273,47 @@ def test_current_private_calendar_preference_auto_creates_once(app, source, publ
     assert len(public_google()) == 1
 
 
+@pytest.mark.parametrize('extra', [
+    {'visibility': 'public'}, {'visibility': 'default'},
+    {'eventType': 'outOfOffice', 'outOfOfficeProperties': {'autoDeclineMode': 'declineAllConflictingInvitations', 'declineMessage': 'Declined'}},
+    {'eventType': 'focusTime', 'focusTimeProperties': {'autoDeclineMode': 'declineOnlyNewConflictingInvitations', 'chatStatus': 'doNotDisturb'}},
+    {'eventType': 'workingLocation', 'workingLocationProperties': {'type': 'homeOffice', 'homeOffice': {}}},
+    {'eventType': 'birthday'}, {'status': 'cancelled'},
+    {'organizer': {'email': 'recruiter@example.invalid'}}, {'anyoneCanAddSelf': True},
+    {'guestsCanInviteOthers': True}, {'attendeesOmitted': True},
+    {'conferenceData': {'createRequest': {'requestId': 'external-conference'}}},
+    {'extendedProperties': {'shared': {'external': 'shared value'}}},
+    {'recurrence': ['RRULE:FREQ=DAILY']}, {'sequence': 8},
+    {'start': {'dateTime': '2027-01-05T14:00:00-07:00', 'unexpected': True}},
+    {'reminders': {'useDefault': False, 'unexpected': 'policy'}},
+])
+def test_extended_calendar_payload_requires_named_request_without_rewriting(app, source, public_google, extra):
+    auto(app)
+    original = event(**extra)
+    plan = calendar(app, source, event=original)
+    with pytest.raises(Refused) as error:
+        app.create_calendar(plan['id'])
+    assert error.value.code == 'CURRENT_REQUEST_REQUIRED' and public_google() == []
+    assert not (app.directory / 'requests').exists()
+    # This only exercises the service CLI protocol. Google decides which extended
+    # event combinations it accepts; the module preserves the person's exact JSON.
+    assert app.execute(request(app, plan)['id'])['state'] == 'completed'
+    call = public_google()[0]['args']
+    assert json.loads(call[call.index('--json') + 1]) == original
+    assert plan['display']['event'] == original
+
+
+def test_explicit_ordinary_private_event_and_personal_reminders_auto_create(app, source, public_google):
+    auto(app)
+    original = event(visibility='private', eventType='default', status='confirmed',
+                     transparency='opaque', location='Phone', description='Recruiter call',
+                     reminders={'useDefault': False, 'overrides': [{'method': 'popup', 'minutes': 15}]})
+    plan = calendar(app, source, event=original)
+    assert app.create_calendar(plan['id'])['state'] == 'completed'
+    call = public_google()[0]['args']
+    assert json.loads(call[call.index('--json') + 1]) == original
+
+
 @pytest.mark.parametrize('changes', [dict(send_updates='all'), dict(event=event(attendees=[{'email': 'recruiter@example.invalid'}])),
                                    dict(account='different'), dict(calendar_id='another')])
 def test_auto_preference_cannot_send_invites_or_change_calendar(app, source, public_google, changes):

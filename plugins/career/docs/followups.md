@@ -73,6 +73,19 @@ attendees or notifications cannot use automatic creation. A person can still
 request the exact displayed event through `request`/`execute`, including explicitly
 named invitations and notifications.
 
+Automatic creation also stays within an ordinary private calendar entry: summary,
+description, location, start/end, private/confidential visibility, default event
+type, confirmed/tentative status, availability, color and personal reminders.
+Omitted visibility uses the chosen private calendar's default. Explicit public or
+default visibility, special event types, automatic decline/Chat policies,
+conferencing, recurrence, shared metadata and other extensions need a current
+request. The module holds the automatic action and preserves the original JSON;
+it does not rewrite it to private or prohibit an explicitly requested extension.
+Google's [Events discovery schema](https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest)
+(revision `20261202`, read 2026-12-05) defines `default` as the ordinary event type,
+special focus/out-of-office properties with decline policies, event visibility and
+personal reminder shapes. Extended provider acceptance remains Google's decision.
+
 ## Dispatch and recovery
 
 Private plans, observations, current requests and receipts live under

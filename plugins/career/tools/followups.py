@@ -49,6 +49,46 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def _ordinary_private_event(event):
+    """Bound the saved private-entry choice; extended events need their own request.
+
+    Google Calendar v3 Events discovery revision 20261202:
+    https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest
+    This is an automatic-action scope, not a restriction on explicitly requested JSON.
+    """
+    ordinary = {'summary', 'description', 'location', 'start', 'end', 'visibility',
+                'eventType', 'status', 'transparency', 'colorId', 'reminders', 'attendees'}
+    if not set(event).issubset(ordinary) or event.get('attendees', []) != []:
+        return False
+    for key, allowed in (('visibility', ('private', 'confidential')),
+                         ('eventType', ('default',)), ('status', ('confirmed', 'tentative')),
+                         ('transparency', ('opaque', 'transparent'))):
+        if key in event and event[key] not in allowed:
+            return False
+    if any(key in event and not isinstance(event[key], str) for key in ('summary', 'description', 'location', 'colorId')):
+        return False
+    for key in ('start', 'end'):
+        value = event.get(key)
+        if not isinstance(value, dict) or not set(value).issubset({'date', 'dateTime', 'timeZone'}):
+            return False
+        if ('date' in value) == ('dateTime' in value) or not all(_text(v) for v in value.values()):
+            return False
+    if 'reminders' in event:
+        reminders = event['reminders']
+        if (not isinstance(reminders, dict) or not set(reminders).issubset({'useDefault', 'overrides'})
+                or type(reminders.get('useDefault')) is not bool):
+            return False
+        overrides = reminders.get('overrides', [])
+        if not isinstance(overrides, list) or len(overrides) > 5 or reminders['useDefault'] and overrides:
+            return False
+        for reminder in overrides:
+            if (not isinstance(reminder, dict) or set(reminder) != {'method', 'minutes'}
+                    or reminder['method'] not in ('email', 'popup') or type(reminder['minutes']) is not int
+                    or not 0 <= reminder['minutes'] <= 40320):
+                return False
+    return True
+
+
 class Followups:
     def __init__(self, root, *, agents=None, runner=None):
         self.root = material_root(Path(root))
@@ -340,7 +380,7 @@ class Followups:
                  and plan['command']['account'] == preference['account']
                  and plan['display']['calendar_id'] == preference['calendar_id']
                  and plan['display']['send_updates'] == 'none'
-                 and plan['display']['event'].get('attendees', []) == [],
+                 and _ordinary_private_event(plan['display']['event']),
                  'CURRENT_REQUEST_REQUIRED', 'This calendar change needs a current request naming the event and recipients.')
         return preference
 
