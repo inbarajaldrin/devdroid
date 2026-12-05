@@ -132,7 +132,10 @@ and container conflicts refuse. Existing list neighbors and unrelated facts
 inside touched containers are retained. Missing list entries are not invented
 to bridge a gap. If a touched container contains a native YAML value that cannot
 survive the existing JSON answer protocol, attachment holds rather than silently
-converting an unrelated fact; review that container explicitly. A guidance-only attachment accepts `[]` and returns no
+converting an unrelated fact; this includes nested numeric, boolean or null
+mapping keys that JSON encoders would turn into strings. Only affected selected
+containers hold; native keys outside the patch remain in the original profile.
+Review an affected container explicitly. A guidance-only attachment accepts `[]` and returns no
 `profile_answer`.
 
 The returned packet is:

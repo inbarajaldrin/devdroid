@@ -334,3 +334,37 @@ def test_confirmed_list_paths_use_numeric_order_without_inventing_gaps(setup,tmp
     selected=[row['path'] for row in reversed(suggested['result']['proposals'])]
     packet=attach(root,suggested=suggested,paths=selected)
     assert packet['profile_answer']['facts']['work_history']==[{'summary':str(index)} for index in range(11)]
+
+
+@pytest.mark.parametrize('key',['2024','true','null','3.5'])
+@pytest.mark.parametrize('nested_list',[False,True])
+def test_selected_list_patch_holds_instead_of_coercing_unselected_native_mapping_keys(setup,tmp_path,key,nested_list):
+    workflow,_,_=setup;root=workflow.root
+    metrics='metrics:\n    '+key+': 3' if not nested_list else 'metrics:\n  - '+key+': 3'
+    (root/'profile.yml').write_text('work_history:\n- summary: Previous\n  '+metrics+'\n')
+    _,suggested,_=receipts(workflow,tmp_path,guidance=False)
+    before=snapshot(root)
+    with pytest.raises(Refused) as error:attach(root,suggested=suggested,paths=['work_history.0.summary'])
+    assert error.value.code=='CV_SETUP_FACTS'
+    assert snapshot(root)==before and O.plan(root)['next_step']=='profile'
+
+
+def test_native_keys_outside_the_selected_patch_are_preserved_by_existing_transaction(setup,tmp_path):
+    workflow,_,view=setup;root=workflow.root
+    (root/'profile.yml').write_text('metrics:\n  2024: 3\nwork_history:\n- summary: Previous\n')
+    _,suggested,_=receipts(workflow,tmp_path,guidance=False)
+    packet=attach(root,suggested=suggested,paths=['work_history.0.summary'])
+    assert 'metrics' not in packet['profile_answer']['facts']
+    view=O.answer(root,'profile',packet['profile_answer'],expected_revision=view['revision'])
+    A.configure(root,expected_revision=view['revision'],by='web',steps=['profile'])
+    assert yaml.safe_load((root/'profile.yml').read_text())['metrics']=={2024:3}
+
+
+def test_string_mapping_keys_keep_their_types_through_public_profile_confirmation(setup,tmp_path):
+    workflow,_,view=setup;root=workflow.root
+    (root/'profile.yml').write_text('work_history:\n- summary: Previous\n  metrics:\n    "2024": 3\n')
+    _,suggested,_=receipts(workflow,tmp_path,guidance=False)
+    packet=attach(root,suggested=suggested,paths=['work_history.0.summary'])
+    view=O.answer(root,'profile',packet['profile_answer'],expected_revision=view['revision'])
+    A.configure(root,expected_revision=view['revision'],by='web',steps=['profile'])
+    assert yaml.safe_load((root/'profile.yml').read_text())['work_history'][0]['metrics']=={'2024':3}

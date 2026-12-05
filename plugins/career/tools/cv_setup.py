@@ -320,6 +320,23 @@ def guidance(home, *, extraction_id, tools_id=None, source=None, recipe=None, st
     return _operate(root,'guidance',source,capture,action)
 
 
+def _lossless_json_value(value, ancestors=frozenset()):
+    if type(value) in (dict,list):
+        if id(value) in ancestors:
+            raise Refused('CV_SETUP_FACTS', 'The selected patch contains a native container JSON cannot preserve.')
+        ancestors = ancestors | {id(value)}
+        if type(value) is dict:
+            if any(type(key) is not str for key in value):
+                raise Refused('CV_SETUP_FACTS', 'The selected patch contains native mapping keys JSON would convert; review that container explicitly.')
+            children = value.values()
+        else:
+            children = value
+        for child in children:
+            _lossless_json_value(child,ancestors)
+    elif value is not None and type(value) not in (str,int,float,bool):
+        raise Refused('CV_SETUP_FACTS', 'The selected patch contains native values JSON would convert; review that container explicitly.')
+
+
 def _fact_patch(profile, proposals, accepted):
     rows = {row['path']:row['value'] for row in proposals}
     if (not isinstance(accepted,list) or any(not isinstance(path,str) or path not in rows for path in accepted)
@@ -358,6 +375,7 @@ def _fact_patch(profile, proposals, accepted):
             else:
                 raise Refused('CV_SETUP_FACTS', 'The selected path conflicts with existing profile structure or skips list entries.')
     try:
+        _lossless_json_value(facts)
         _json(facts)
     except (ValueError,TypeError) as error:
         raise Refused('CV_SETUP_FACTS', 'The selected patch cannot preserve an existing container through JSON profile answers; review that container explicitly.') from error
