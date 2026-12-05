@@ -83,6 +83,11 @@ def test_unavailable_is_not_verified_empty_or_unsupported():
     assert error.value.code=='APPLICATION_SCHEMA_UNAVAILABLE'
 
 
+def test_no_fill_retains_the_existing_no_verified_fill_gate(system):
+    require_values(None)
+    assert 'no verified fill' in system.gate('job-one')
+
+
 def test_observation_alone_never_proves_an_answer():
     instance=schema([definition()])
     instance.observe({'fields':[{'id':'email','name':'Email'}]})

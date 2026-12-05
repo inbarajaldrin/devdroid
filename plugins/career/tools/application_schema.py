@@ -125,6 +125,9 @@ class ApplicationSchema:
 
 def require_values(fill):
     """Check only read-back rows from this fill, never old observations or plans."""
+    if fill is None:return
+    if not isinstance(fill,dict):
+        raise Refused('APPLICATION_SCHEMA_RECEIPT','Rebuild the application from its readable fill contract.')
     saved=fill.get('schema')
     if saved is None:return
     if not isinstance(saved,dict) or saved.get('version')!=1:
