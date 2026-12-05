@@ -774,7 +774,7 @@ class OpenCLIBrowser:
 
     @staticmethod
     def _safe(page):
-        from workflow import personal_control, ACCOUNT_CONTROL
+        from workflow import personal_control
         if page.get("challenge") or page.get("signed_out") or page.get("blocked"):
             raise Refused("HUMAN_SIGN_IN", "The person must handle the challenge or sign-in.")
         if page.get("unreadable"):

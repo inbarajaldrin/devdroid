@@ -48,7 +48,6 @@ def normalize(value):
 
 
 
-ACCOUNT_CONTROL = re.compile(r"\b(?:create|register|sign\s*up|enroll)\b|\b(?:consent|terms|agree|accept|acknowledge|certify)\b", re.I)
 AUTH_FACT = re.compile(
     r"\b(?:authori[sz]ed|eligible|permitted|legally able)\s+to\s+work\b|\bright\s+to\s+work\b|"
     r"\b(?:authorization to work|work eligibility|employment authorization|immigration status|green card)\b|\bwork\s+(?:authorization|authorisation|permit)\b|\bsponsor(?:ship|ed)?\b|\bvisa\b|\bcitizen(?:ship)?\b|\bnationality\b|\bpermanent\s+resident\b|\b(?:us|u\.s\.)\s+citizen\b", re.I)
@@ -380,7 +379,7 @@ class Workflow:
             try:
                 event["receipt"] = self.agents.message(
                     f"[Career {action}] {pid}. Read the workspace record and pending edits. "
-                    "Use career.py; only the application's exact approval authorizes submit.")
+                    "Use career.py; submitting requires the current request ID naming the exact application. Saved approvals never authorize a submit.")
             except Refused as error:
                 event["delivery_error"] = {"code": error.code, "error": str(error)}
             write_json(path, events)

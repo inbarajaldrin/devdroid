@@ -27,7 +27,7 @@ class Contexts(StrictBrowser):
         self.after_open = None
 
     def open(self, url, account, site, handle):
-        active = read_json(self.workflow.root / 'data/active.json')
+        active = self.workflow.active_state()
         assert active['url'] == url and active['account'] == account and active['proof_site'] == site
         assert active['posting_id'] == handle.removeprefix('career-')
         self.fields = copy.deepcopy(self.templates.get(url, self.blank))
@@ -41,11 +41,11 @@ class Contexts(StrictBrowser):
         page['submission_terms'] = self.terms.get(self.url, '')
         return page
 
-    def submit(self, name, approved=None):
-        pid = read_json(self.workflow.root / 'data/active.json')['posting_id']
+    def submit(self, name, approved=None, context=None):
+        pid = self.workflow.active_state()['posting_id']
         assert self.url == self.workflow.record(pid)['url']
         self.submitted.append(pid)
-        return super().submit(name, approved=approved)
+        return super().submit(name, approved=approved, context=context)
 
 
 def prepare_two(workflow, *, park_last=False):
@@ -83,7 +83,7 @@ def test_park_preserves_complete_unapproved_ready_artifacts(system):
     rec = system.record('job-one')
     system.dispatch('park', 'job-one')
     assert artifacts(system, 'job-one') == saved and system.record('job-one') == rec
-    assert not read_json(system.root / 'data/active.json') and not system.browser.alive
+    assert not system.active_state('job-one') and not system.browser.alive
     assert not rec['ruling'].get('submit_digest')
 
 
@@ -104,11 +104,11 @@ def test_park_refusals_keep_owned_slot(system, change):
         def close():
             raise Refused('CLOSE_UNCERTAIN', 'The fixture cannot verify its tab closed.')
         system.browser.close = close
-    slot = read_json(system.root / 'data/active.json')
+    slot = system.active_state('job-one')
     saved = artifacts(system, 'job-one')
     with pytest.raises(Refused):
         system.dispatch('park', 'job-one')
-    assert read_json(system.root / 'data/active.json') == slot and system.browser.alive
+    assert system.active_state('job-one') == slot and system.browser.alive
     assert artifacts(system, 'job-one') == saved and not system.browser.clicks
 
 
@@ -124,7 +124,7 @@ def test_exact_restore_preserves_review_fill_ruling_and_snapshot_bytes(system):
     assert all(path.read_bytes() == content for path, content in shots.items())
     assert system.agents.tasks == tasks and not browser.clicks
     assert browser.opened[-1] == (system.record('job-one')['url'], 'demo', 'example-company')
-    assert read_json(system.root / 'data/active.json')['posting_id'] == 'job-one'
+    assert system.active_state('job-one')['posting_id'] == 'job-one'
 
 
 @pytest.mark.parametrize('change', ['review', 'approval', 'material', 'identity', 'url', 'intent', 'duplicate'])
@@ -150,7 +150,7 @@ def test_stale_approved_restore_refuses_before_browser_open(system, change):
     with pytest.raises(Refused):
         system.dispatch('resume-approved', 'job-one', fill_digest=expected[0], review_digest=expected[1])
     assert browser.opened == opens and not browser.clicks
-    assert not read_json(system.root / 'data/active.json')
+    assert not system.active_state('job-one')
 
 
 @pytest.mark.parametrize('change', ['terms', 'context', 'value'])
@@ -166,7 +166,7 @@ def test_changed_live_context_revokes_approval_and_requires_review(system, chang
         resume(system)
     assert error.value.code == 'FORM_CHANGED'
     assert not system.record('job-one')['ruling'].get('submit_digest') and not browser.clicks
-    assert read_json(system.root / 'data/active.json')['posting_id'] == 'job-one'
+    assert system.active_state('job-one')['posting_id'] == 'job-one'
 
 
 @pytest.mark.parametrize('change', ['review', 'decision'])

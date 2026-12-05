@@ -225,6 +225,13 @@ def ready(workflow, pid="job-one"):
     workflow.dispatch("approve-submit", pid, fill_digest=workflow.review(pid)["fill_digest"])
 
 
+def current_request(workflow, pid='job-one'):
+    """An explicit fixture user request for the saved preview, separate from ready()."""
+    from current_requests import CurrentRequests
+    requests=CurrentRequests(workflow.root)
+    return requests.issue(workflow,[requests.snapshot(workflow,pid)],by='phone')['id']
+
+
 @pytest.fixture
 def api(system, monkeypatch):
     store = serve.Store(system.root / "data/postings", system.root / "data/applications")
@@ -236,6 +243,7 @@ def api(system, monkeypatch):
         postings=system.root / "data/postings", profile=system.root / "profile.yml",
         applications=system.root / "data/applications"), raising=False)
     monkeypatch.setattr(serve.Handler, "deliver", False)
+    monkeypatch.setattr(serve.Handler, 'action_dispatcher', staticmethod(lambda kind,payload,**kw:{'ok':True,'state':'queued'}))
     server = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -269,8 +277,9 @@ def test_first_end_to_end_slice_across_app_api_and_agent(system, api):
     system.dispatch("apply-edits", "job-one")
     assert [task[0] for task in system.agents.tasks].count("reviewer") == 1
     assert api("GET", "/postings/job-one/approve-submit")[1]["allowed"] is True
-    assert api("POST", "/postings/job-one/approve-submit", {"by": "phone", "fill_digest":system.review("job-one")["fill_digest"]})[0] == 200
-    applied = system.dispatch("submit", "job-one")
+    code,receipt=api("POST", "/postings/job-one/approve-submit", {"by": "phone", "fill_digest":system.review("job-one")["fill_digest"]})
+    assert code==202
+    applied = system.dispatch("submit", "job-one",current_request_id=receipt['request_id'])
     assert applied["status"] == "applied" and applied["submission"]["confirmed_at"]
     assert system.browser.clicks == ["Submit application"]
     assert system.browser.closed == 1
@@ -288,13 +297,13 @@ def test_stale_approval_and_readback_mismatch_block_submit(system):
     ready(system)
     system.browser.fields[0]["value"] = "changed@example.org"
     with pytest.raises(Refused, match="page does not match"):
-        system.dispatch("submit", "job-one")
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert not system.browser.clicks
     system.dispatch("box", "job-one", name="Email", decision="edit", value="corrected@example.org")
     assert "submit_digest" not in system.record("job-one")["ruling"]
     system.dispatch("apply-edits", "job-one")
-    with pytest.raises(Refused, match="Approve this exact"):
-        system.dispatch("submit", "job-one")
+    with pytest.raises(Refused, match="Approve this exact|no longer current|differ from"):
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
 
 
 def test_profile_and_questions_changes_hold_an_already_approved_application(system):
@@ -305,15 +314,15 @@ def test_profile_and_questions_changes_hold_an_already_approved_application(syst
         posting_id="job-one", applies_to={"form_question": "Why this role?", "posting_id": "job-one"})
     questions.answer(paths, question["id"], "A corrected answer from the person.", by="phone")
     with pytest.raises(Refused, match="Questions correction"):
-        system.dispatch("submit", "job-one")
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert not system.browser.clicks
     system.dispatch("box", "job-one", name="Why this role?", decision="edit", value="A corrected answer from the person.")
     system.dispatch("apply-edits", "job-one")
     assert not system.gate("job-one")
     system.dispatch("approve-submit", "job-one", fill_digest=system.review("job-one")["fill_digest"])
     (system.root / "profile.yml").write_text('contact:\n  email: changed@example.org\n')
-    with pytest.raises(Refused, match="material changed"):
-        system.dispatch("submit", "job-one")
+    with pytest.raises(Refused, match="material changed|differ from"):
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
 
 
 @pytest.mark.parametrize("words,pending", [(24, False), (25, True)])
@@ -358,7 +367,7 @@ def test_snapshot_and_delivery_failure_are_explicit(system):
     ready(system)
     system.browser.snapshot = lambda: b"not-an-image"
     with pytest.raises(Refused, match="PNG confirmation"):
-        system.dispatch("submit", "job-one")
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert system.record("job-one")["status"] == "submission_unconfirmed"
     system.browser.snapshot = png
     system.text.offline = True
@@ -371,10 +380,10 @@ def test_uncertain_submit_never_repeats_and_can_recover_confirmation(system):
     ready(system)
     system.browser.show_confirmation = False
     with pytest.raises(Refused, match="No positive confirmation"):
-        system.dispatch("submit", "job-one")
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert system.record("job-one")["status"] == "submission_unconfirmed"
     with pytest.raises(Refused):
-        system.dispatch("submit", "job-one")
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert len(system.browser.clicks) == 1
     system.browser.show_confirmation = True
     assert system.dispatch("confirm", "job-one")["status"] == "applied"
@@ -389,7 +398,7 @@ def test_final_site_changes_refuse_before_submit(system, change):
     if change == "required": system.browser.fields[0]["required"] = False
     if change == "control": system.browser.control = {"name": "Different submit", "enabled": True}
     if change == "url": system.browser.url = "https://careers.example.org/another-application"
-    with pytest.raises(Refused): system.dispatch("submit", "job-one")
+    with pytest.raises(Refused): system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert not system.browser.clicks
 
 
@@ -406,7 +415,7 @@ def test_reviewer_flags_reuse_profile_facts_and_draft_for_the_distinct_role(syst
     system.dispatch('box', 'job-one', name='Start date', decision='edit', value=date_box['value'])
     system.dispatch('apply-edits', 'job-one')
     system.dispatch("approve-submit", "job-one", fill_digest=system.review("job-one")["fill_digest"])
-    system.dispatch("submit", "job-one")
+    system.dispatch("submit", "job-one",current_request_id=current_request(system))
     seed(system, "job-two")
     system.agents.flags = {}
     before = len([role for role, context in system.agents.tasks if role == "drafter"])
@@ -417,17 +426,16 @@ def test_reviewer_flags_reuse_profile_facts_and_draft_for_the_distinct_role(syst
     assert next(box for box in review["boxes"] if box["name"] == "Why this role?")["state"] == "pending"
 
 
-def test_threshold_and_single_active_form(system):
-    settings = system.settings | {"review_min_words": 100}
-    write_json(system.root / "settings.json", settings)
+def test_threshold_and_independent_active_forms(system):
+    settings = system.settings | {'review_min_words':100}
+    write_json(system.root/'settings.json',settings)
     ready(system)
-    seed(system, "job-two")
-    system.dispatch("pick", "job-two", decision="approved")
-    with pytest.raises(Refused, match="active application"):
-        system.dispatch("fill", "job-two")
-    system.dispatch("release", "job-one")
-    system.dispatch("fill", "job-two")
-    assert not system.gate("job-two")
+    seed(system,'job-two')
+    system.dispatch('pick','job-two',decision='approved')
+    system.dispatch('fill','job-two')
+    assert not system.gate('job-two')
+    assert system.active_state('job-one')['posting_id']=='job-one'
+    assert system.active_state('job-two')['posting_id']=='job-two'
 
 
 def test_chat_holds_application_and_retains_offline_message(system, api):
@@ -435,7 +443,7 @@ def test_chat_holds_application_and_retains_offline_message(system, api):
     system.agents.offline = True
     code, message = api("POST", "/chat", {"text": "Change my answer first", "posting_id": "job-one"})
     assert code == 200 and message["delivery_error"]["code"] == "OFFLINE"
-    with pytest.raises(Refused): system.dispatch("submit", "job-one")
+    with pytest.raises(Refused): system.dispatch("submit", "job-one",current_request_id=current_request(system))
     system.agents.offline = False
     system.dispatch("chat", text="Read and resolved.", reply=True, resolve=message["n"])
     assert len(api("GET", "/chat")[1]) == 2
@@ -505,19 +513,11 @@ def test_linux_and_mac_setup_only_stage_services_and_catch_up(tmp_path):
     assert len(calls) == 2
 
 
-def test_recipe_saves_a_workspace_reader_and_structure(system):
-    ready(system)
-    system.dispatch("submit", "job-one")
-    result = system.dispatch("recipe", "job-one", system="example-system", learning={"steps": ["Application"],
-                             "confirmation_pattern": "Application received"}, choice='yes', by='web')
-    source = Path(result["path"]).read_text()
-    assert result["loaded"] is True and result["syntax_verified"]
-    assert "person@example.org" not in source and MATERIAL.strip() not in source
-    runner = "import fs from 'node:fs'; const reader=eval(fs.readFileSync(process.argv[1],'utf8')); console.log(JSON.stringify(await reader(true,{}, {fields:[{name:'Example field'}]})));"
-    loaded = subprocess.run(['node','--input-type=module','-e',runner,result['path']],text=True,capture_output=True,check=True)
-    assert json.loads(loaded.stdout)['fields']==[{'name':'Example field'}]
-    assert read_json(Path(result['path']).parent/'learning.json')['steps']==['Application']
-    with pytest.raises(Refused): system.dispatch("recipe", "job-one", system="example-system")
+def test_site_knowledge_cannot_be_written_as_a_workspace_recipe(system):
+    with pytest.raises(Refused) as error:
+        system.dispatch('recipe','job-one',system='example-system')
+    assert error.value.code=='OPENCLI_ADAPTER_REQUIRED'
+    assert not (system.root/'recipes').exists()
 
 
 @pytest.mark.parametrize("url", ["http://careers.example.org/jobs/1", "https://user:secret@careers.example.org/jobs/1"])
@@ -540,7 +540,8 @@ def test_delivery_failure_is_visible_in_the_app_response_and_backlog(system,api)
     system.dispatch('fill','job-one')
     system.dispatch('box','job-one',name='Why this role?',decision='approve')
     code,record=api('POST','/postings/job-one/approve-submit',{'by':'phone','fill_digest':system.review('job-one')['fill_digest']})
-    assert code==200 and record['coordination_pending']==3
+    assert code==202 and record['request_id']
+    assert api('GET','/events')[1]['pending']==2
 
 
 def test_a_box_changed_after_the_one_review_keeps_no_stale_flags(system):
@@ -582,5 +583,5 @@ def test_the_drafter_reuses_earlier_answers_and_approvals_join_them(system):
     system.dispatch('apply-edits','job-one')
     box=next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')
     system.dispatch('box','job-one',name='Why this role?',decision='approve')
-    entries=read_json(system.root/'data/earlier_answers.json',{})['entries']
+    entries=read_json(system.answer_path('earlier.json'),{})['entries']
     assert any(e['answer']==long_answer and e['status']=='approved' for e in entries)

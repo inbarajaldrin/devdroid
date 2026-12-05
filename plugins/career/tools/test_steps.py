@@ -9,6 +9,7 @@ import json
 import pytest
 
 import questions
+from test_workflow import current_request
 from runtime import Refused, read_json
 from test_workflow import Browser, system
 
@@ -71,7 +72,7 @@ class Steps(Browser):
             self.drop_after=None;self.alive=False;raise Refused('TAB_MISSING','Fake reboot after a transition.')
         return self.read()
 
-    def submit(self,name,approved=None):
+    def submit(self,name,approved=None,context=None):
         if self.at!=len(self.pages)-1:raise Refused('STEP_CONTROL','Cannot submit from a prior step.')
         if name!=self.read()['submit_control']['name']:raise Refused('STEP_CONTROL','Wrong submit.')
         self.clicks.append(name);self.confirmation=True
@@ -99,7 +100,7 @@ def test_steps_apply_fill_review_approval_submit_cover_all_steps(system):
     assert [step['id'] for step in fill['steps']]==['contact','replies','review'] and fill['complete']
     assert read_json(system.adir('job-one')/'steps.json')['current']=='review'
     approve(system)
-    assert system.dispatch('submit','job-one')['status']=='applied' and len(system.browser.clicks)==1
+    assert system.dispatch('submit','job-one',current_request_id=current_request(system))['status']=='applied' and len(system.browser.clicks)==1
 
 
 def test_edit_on_prior_step_is_applied_without_another_review(system):
@@ -108,20 +109,20 @@ def test_edit_on_prior_step_is_applied_without_another_review(system):
     system.dispatch('apply-edits','job-one')
     assert system.browser.pages[1]['fields'][0]['value']=='edited@example.org'
     assert [role for role,_ in system.agents.tasks].count('reviewer')==1
-    approve(system);system.dispatch('submit','job-one')
+    approve(system);system.dispatch('submit','job-one',current_request_id=current_request(system))
 
 
 def test_prior_step_tampering_never_uses_the_old_submit_approval(system):
     picked(system);approve(system)
     system.browser.pages[1]['fields'][0]['value']='changed@example.org'
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=current_request(system))
     assert not system.browser.clicks and not system.record('job-one').get('submission',{}).get('attempted_at')
 
 
 def test_new_step_invalidates_approval_without_re_reviewing_existing_steps(system):
     picked(system);approve(system)
     system.browser.pages.insert(2,{'id':'extra','label':'Extra','fields':[{'name':'Start date','type':'text','required':True,'value':''}]})
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=current_request(system))
     review=system.review('job-one')
     assert next(b for b in review['boxes'] if b['name']=='Extra / Start date')['state']=='pending'
     assert 'submit_digest' not in system.record('job-one')['ruling']
@@ -149,4 +150,4 @@ def test_reboot_between_steps_resumes_saved_drafts_and_releases_dead_tab(system)
     review=system.dispatch('fill','job-one')
     assert review['agent_reviewed_at'] and [role for role,_ in system.agents.tasks].count('drafter')==1
     system.browser.alive=False;system.dispatch('release','job-one')
-    assert not read_json(system.root/'data/active.json')
+    assert not system.active_state('job-one')
