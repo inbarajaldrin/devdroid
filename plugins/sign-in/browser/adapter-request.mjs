@@ -5,7 +5,8 @@ export function createRequestGateway({origin,readCookies,perform,assertPage}){
   const secrets=new Set();
   const remember=value=>{
     for(const token of [value,value.replace(/^"|"$/g,'')])if(token){
-      for(const variant of [token,encodeURIComponent(token),JSON.stringify(token).slice(1,-1),
+      for(const variant of [token,encodeURIComponent(token),encodeURIComponent(encodeURIComponent(token)),JSON.stringify(token).slice(1,-1),
+        token.split('').map(c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')).join(''),
         Buffer.from(token).toString('base64'),Buffer.from(token).toString('base64url')])secrets.add(variant);
     }
   };
@@ -30,12 +31,18 @@ export function createRequestGateway({origin,readCookies,perform,assertPage}){
     insist(typeof input==='string'&&url?.protocol==='https:'&&!url.username&&!url.password&&url.origin===origin,
       'ADAPTER_REQUEST_ORIGIN','Adapter requests must use the registered HTTPS origin');
     url.hash='';
-    const headers=options.headers||{};
-    insist(headers&&typeof headers==='object'&&!Array.isArray(headers)&&
+    const suppliedHeaders=options.headers||{};
+    insist(suppliedHeaders&&typeof suppliedHeaders==='object'&&!Array.isArray(suppliedHeaders),
+      'ADAPTER_REQUEST_HEADERS','Only the fixed read-protocol header is accepted');
+    const headers={...suppliedHeaders};
+    insist(
       Object.entries(headers).every(([key,value])=>key==='x-restli-protocol-version'&&value==='2.0.0'),
       'ADAPTER_REQUEST_HEADERS','Only the fixed read-protocol header is accepted');
-    const csrf=options.csrfCookie;
-    insist(csrf&&typeof csrf==='object'&&!Array.isArray(csrf)&&
+    const suppliedCookie=options.csrfCookie;
+    insist(suppliedCookie&&typeof suppliedCookie==='object'&&!Array.isArray(suppliedCookie),
+      'ADAPTER_REQUEST_CSRF','Choose a named request cookie and the exact csrf-token header');
+    const csrf={...suppliedCookie};
+    insist(
       Object.keys(csrf).every(key=>['name','header','stripQuotes'].includes(key))&&
       typeof csrf.name==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(csrf.name)&&csrf.header==='csrf-token'&&
       (csrf.stripQuotes===undefined||typeof csrf.stripQuotes==='boolean'),

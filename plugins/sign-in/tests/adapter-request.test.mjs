@@ -56,13 +56,25 @@ test('redirects and unrequested response URLs refuse without a retry',async()=>{
 
 test('response and capture reflections redact raw, quoted, encoded and nested request tokens',async()=>{
   const reflected={plain:token,quoted:'"'+token+'"',url:'https://portal.example.invalid/?x='+encodeURIComponent('"'+token+'"'),
-    nested:[{arbitrary:token}],encoded:Buffer.from(token).toString('base64'),unchanged:'Fixture engineer'};
+    nested:[{arbitrary:token}],encoded:Buffer.from(token).toString('base64'),
+    unicode:token.split('').map(c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0')).join(''),unchanged:'Fixture engineer'};
   const {gateway}=fixture({perform:async request=>({url:request.url,status:200,redirected:false,text:JSON.stringify(reflected)})});
   const result=await gateway.request('/api/jobs',options);
   const text=JSON.stringify(result);
   for(const value of [token,encodeURIComponent('"'+token+'"'),Buffer.from(token).toString('base64')])assert.equal(text.includes(value),false);
   assert.equal(result.data.unchanged,'Fixture engineer');
+  assert.equal(result.data.unicode,'[redacted]');
   assert.equal(gateway.sanitize({headers:{'csrf-token':token},opaque:token}).opaque,'[redacted]');
+});
+
+test('request configuration is snapshotted before asynchronous cookie reads',async()=>{
+  const supplied={...options,headers:{...options.headers},csrfCookie:{...options.csrfCookie}};
+  const {gateway,calls}=fixture({assertPage:async()=>{
+    supplied.headers.authorization='unapproved';supplied.headers['x-restli-protocol-version']='changed';
+    supplied.csrfCookie.name='changed';
+  }});
+  await gateway.request('/api/jobs',supplied);
+  assert.deepEqual(calls.requests[0].headers,{'x-restli-protocol-version':'2.0.0','csrf-token':token});
 });
 
 test('failures never reveal request tokens or exception details',async()=>{
