@@ -22,10 +22,25 @@ does not free a potentially running descendant's slot. Release does not replay t
 application. Existing request receipts still determine whether that application
 needs inspection. Slot files must not be removed while workers are running.
 
-Each batch snapshots its resolved count and per-site limits. A queue with different
-limits waits until current slot owners finish before using the changed policy.
-Running actions are not interrupted by a configuration change. There is no
-arrival-order guarantee between independent queues.
+The queue refreshes resolved role limits before each new admission. Active
+callbacks retain the policy captured by their existing slots and reservations.
+A changed positive count or per-site limit waits until local callbacks drain;
+the workspace admission gate also waits for live and durable owners of another
+policy to finish. If executor capacity changes, the queue shuts down and recreates
+the public executor only after local active work drains. It never mutates private
+executor fields or replaces company agent identities. There is no arrival-order
+guarantee between independent queues.
+
+Count zero or explicit role disabling during a batch holds all not-yet-admitted
+rows with `state: "held"` and `error.code: "ROLE_DISABLED"`. No workflow or agent
+is created for those rows. Active callbacks finish normally without a synthetic
+cancellation event. Held rows are not automatically revived if settings later
+change; a new request may select them. Initial disabled batches still refuse with
+`ROLE_DISABLED`. Invalid live role configuration also holds pending rows with its
+typed error while active work finishes. The top-level `policy` reports the latest
+valid limits observed before an admission decision; individual active owners
+retain their captured policies. Callers preserve held rows and their error codes
+alongside failed and cancelled results.
 
 Cancellation stops admission and workflow construction for waiting applications.
 Running callbacks receive the existing cancellation event and finish cooperatively.

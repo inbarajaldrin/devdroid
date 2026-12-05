@@ -103,7 +103,11 @@ FD continues counting until its callback finishes. Parent FD exit without closur
 leaves the active durable reservation counted. Changed limits wait until all
 active owners, durable or live, finish under their captured policy. Count zero
 pauses new queue admission; existing owned work can close its reservation while
-paused. Waiting cancellation constructs no workflow and sends no agent message.
+paused. Limits are refreshed before each candidate admission, including pending
+work in a running batch. A pause holds those pending rows with `ROLE_DISABLED`
+while old captured owners finish. Positive changes still wait for this durable
+old-policy barrier after local callbacks drain. Waiting cancellation constructs
+no workflow and sends no agent message.
 
 ## Fixture checks
 

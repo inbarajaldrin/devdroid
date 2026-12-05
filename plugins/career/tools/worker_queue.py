@@ -321,13 +321,18 @@ class WorkerQueue:
         finally:
             self._run_lock.release()
 
-    def _run(self, applications, *, action, current_request_id, cancel_event):
+    def _configuration(self):
         role = RoleCatalog(self.root, self.settings).get('worker')
-        if not role['enabled']:
-            raise Refused('ROLE_DISABLED', 'The worker role is disabled; choose another applying arrangement.')
         count, per_site = role['count'], role.get('per_site', 1)
         if per_site is not None and (type(per_site) is not int or per_site < 1):
             raise Refused('ROLE_CONFIG', 'Worker per_site must be a positive integer or null for unlimited.')
+        return role['enabled'], dict(count=count, per_site=per_site)
+
+    def _run(self, applications, *, action, current_request_id, cancel_event):
+        enabled, policy = self._configuration()
+        if not enabled:
+            raise Refused('ROLE_DISABLED', 'The worker role is disabled; choose another applying arrangement.')
+        count, per_site = policy['count'], policy['per_site']
         rows = [deepcopy(row) for row in applications]
         ids = set()
         for row in rows:
@@ -363,39 +368,70 @@ class WorkerQueue:
                                           cancel_event=cancel_event)
             return {'id': row['id'], 'state': 'completed', 'result': result}
 
-        with ExitStack() as leases, ThreadPoolExecutor(max_workers=count, thread_name_prefix='career-worker') as executor:
-            while pending or active:
-                if cancel_event.is_set():
-                    for index, row in pending:
-                        results[index] = {'id': row['id'], 'state': 'cancelled'}
-                    pending.clear()
-                for index, row in list(pending):
-                    if len(active) >= count or cancel_event.is_set():
-                        break
-                    if per_site is not None and sites[row['site']] >= per_site:
+        def hold_pending(code):
+            for index, row in pending:
+                results[index] = dict(id=row['id'], state='held', error=dict(code=code,
+                    message='Worker admission is held by current role settings; no pending action was launched.'))
+            pending.clear()
+
+        with ExitStack() as leases:
+            capacity = count
+            executor = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix='career-worker')
+            try:
+                while pending or active:
+                    if cancel_event.is_set():
+                        for index, row in pending:
+                            results[index] = {'id': row['id'], 'state': 'cancelled'}
+                        pending.clear()
+                    for index, row in list(pending):
+                        if cancel_event.is_set():
+                            break
+                        try:
+                            enabled, policy = self._configuration()
+                        except (Refused, OSError, ValueError) as error:
+                            hold_pending(error.code if isinstance(error, Refused) else 'ROLE_CONFIG')
+                            break
+                        if not enabled:
+                            hold_pending('ROLE_DISABLED')
+                            break
+                        if policy != admission.policy:
+                            # Existing callbacks keep their captured policy. No new
+                            # local work starts until they have all finished.
+                            if active:
+                                break
+                            if capacity != policy['count']:
+                                executor.shutdown(wait=True)
+                                capacity = policy['count']
+                                executor = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix='career-worker')
+                            admission = _Admission(self.root, policy['count'], policy['per_site'])
+                        if len(active) >= policy['count']:
+                            break
+                        if policy['per_site'] is not None and sites[row['site']] >= policy['per_site']:
+                            continue
+                        lease = admission.acquire(row['site'], row.get('company_key'))
+                        if lease is None:
+                            continue
+                        leases.enter_context(lease)
+                        pending.remove((index, row))
+                        sites[row['site']] += 1
+                        active[executor.submit(execute, row, lease)] = (index, row, lease)
+                    if not active:
+                        if pending:
+                            cancel_event.wait(.05)
                         continue
-                    lease = admission.acquire(row['site'], row.get('company_key'))
-                    if lease is None:
-                        continue
-                    leases.enter_context(lease)
-                    pending.remove((index, row))
-                    sites[row['site']] += 1
-                    active[executor.submit(execute, row, lease)] = (index, row, lease)
-                if not active:
-                    if pending:
-                        cancel_event.wait(.05)
-                    continue
-                completed, _ = wait(active, timeout=.05, return_when=FIRST_COMPLETED)
-                for future in completed:
-                    index, row, lease = active.pop(future)
-                    lease.close()
-                    sites[row['site']] -= 1
-                    try:
-                        results[index] = future.result()
-                    except Exception as error:
-                        # Dependency exceptions may contain secrets or page text.
-                        results[index] = {'id': row['id'], 'state': 'failed',
-                                          'error': {'code': error.code if isinstance(error, Refused) else 'WORKER_FAILED',
-                                                    'message': 'Application worker failed; inspect its local evidence before retrying.'}}
+                    completed, _ = wait(active, timeout=.05, return_when=FIRST_COMPLETED)
+                    for future in completed:
+                        index, row, lease = active.pop(future)
+                        lease.close()
+                        sites[row['site']] -= 1
+                        try:
+                            results[index] = future.result()
+                        except Exception as error:
+                            # Dependency exceptions may contain secrets or page text.
+                            results[index] = {'id': row['id'], 'state': 'failed',
+                                              'error': {'code': error.code if isinstance(error, Refused) else 'WORKER_FAILED',
+                                                        'message': 'Application worker failed; inspect its local evidence before retrying.'}}
+            finally:
+                executor.shutdown(wait=True)
         return {'ok': all(row['state'] == 'completed' for row in results), 'applications': results,
-                'policy': {'count': count, 'per_site': per_site}}
+                'policy': policy}
