@@ -75,7 +75,11 @@ def tick(root=HOME, run=subprocess.run, instant=None, daily=None, mail_poll=None
         if not isinstance(mail_config, dict):
             raise Refused('MAIL_CONFIG', 'Mail settings must be an object.')
         if mail_config.get('enabled') is True:
-            tasks.append(('mail', None, mail_config))
+            task = ('mail', None, mail_config)
+            if config.get('enabled') and not config.get('mail'):
+                tasks.insert(0, task)  # Independent mail still precedes that wake's summary.
+            else:
+                tasks.append(task)
         if settings.get("scheduled_scans") == "Enabled" and not (config.get('enabled') and config.get('scan')):
             tasks.append(('jobs', ["node", str(CODE / "tools/scan.mjs")], settings.get('scan', {})))
         for name, command, options in tasks:

@@ -360,3 +360,12 @@ def test_uncertain_summary_publication_is_visible_and_never_replayed(system, mon
     assert read_json(system.root / 'data/daily-summary.json')['state'] == 'attempting'
     run_daily(system.root, workflow=system, instant=AT + timedelta(hours=1))
     assert len(calls) == 1 and read_json(system.root / 'data/daily-summary.json')['state'] == 'attempting'
+
+
+def test_harness_click_receipt_excludes_application_and_all_url_aliases(system):
+    from test_workflow import seed
+    rec = system.record('job-one'); rec['submission'] = {'clicked_at': AT.isoformat()}; system.save(rec)
+    seed(system, 'alias')
+    alias = system.record('alias'); alias['url'] = rec['url'] + '?utm_source=fixture'; system.save(alias)
+    ids, excluded = daily_run.eligible_postings(system)
+    assert ids == [] and {row['id'] for row in excluded} == {'job-one', 'alias'}

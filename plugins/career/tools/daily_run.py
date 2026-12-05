@@ -144,9 +144,11 @@ def eligible_postings(workflow):
     """Return currently open candidates and the reasons other records are excluded."""
     from index import norm_url
     rows = records(workflow)
+    def has_attempt(rec):
+        return any((rec.get('submission') or {}).get(key) for key in ('attempted_at', 'clicked_at', 'confirmed_at')) or rec.get('applied_at')
     attempted = set()
     for rec in rows:
-        if (rec.get('submission') or {}).get('attempted_at') or rec.get('applied_at') or rec.get('status') in ('applied', 'interview', 'rejected', 'offer'):
+        if has_attempt(rec) or rec.get('status') in ('applied', 'interview', 'rejected', 'offer'):
             attempted.update(workflow.application_keys(rec))
     selected, excluded, seen = [], [], set()
     for rec in rows:
@@ -156,7 +158,7 @@ def eligible_postings(workflow):
             reason = 'not a job'
         elif rec.get('status') in ('closed', 'variant', 'skipped', 'applied', 'interview', 'rejected', 'offer') or rec.get('closed') is True:
             reason = 'closed or outside the open pipeline'
-        elif (rec.get('submission') or {}).get('attempted_at') or rec.get('applied_at') or keys & attempted:
+        elif has_attempt(rec) or keys & attempted:
             reason = 'application already attempted'
         elif keys & seen:
             reason = 'duplicate'

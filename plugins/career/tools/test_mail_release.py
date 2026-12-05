@@ -244,3 +244,48 @@ def test_summary_compares_actual_instants_across_timezones(system):
         {'subject': 'Interview', 'at': '2027-01-01T07:00:01-05:00'},
         {'subject': 'Earlier', 'at': '2027-01-01T16:59:59+05:00'}]})
     assert [e['subject'] for e in mail.summary(system.root, since='2027-01-01T12:00:00Z')] == ['Interview']
+
+
+@pytest.mark.parametrize('payload', [[], {'payload': None}, {'payload': {'headers': [None]}}, {'labelIds': 'INBOX'}, {'snippet': 12}])
+def test_malformed_google_payload_is_typed_and_preserves_dedup_position(system, monkeypatch, payload):
+    setup_mail(system, monkeypatch)
+    def runner(argv, **kwargs):
+        if argv[10] == 'list':
+            return '[]' if payload == [] else envelope({'messages': [{'id': 'bad'}]})
+        return envelope(dict(id='bad', **payload))
+    with pytest.raises(Refused) as error:
+        mail.poll(system.root, runner=runner, instant=AT)
+    assert error.value.code == 'MAIL_PROTOCOL'
+    state = mail.status(system.root)
+    assert state['seen'] == [] and state['cursor'] is None and not state.get('last_completed_at')
+
+
+def test_imported_harness_confirmation_and_reply_threads_keep_matching_account_scope(system, tmp_path, monkeypatch):
+    setup_mail(system, monkeypatch)
+    source, original = source_record(tmp_path)
+    original.pop('last_ok'); write_json(source, original)
+    mail.import_watcher(system.root, source, account=ACCOUNT)
+    rec = system.record('job-one')
+    rec['submission'] = {'clicked_at': '2026-09-01T12:00:00Z', 'confirmed_at': '2026-09-01T12:01:00Z'}
+    rec['replies'] = [{'gmail_id': 'earlier-id', 'thread_id': 'known-thread', 'date': '2026-10-01', 'class': 'Update'}]
+    system.save(rec)
+    def runner(argv, **kwargs):
+        if argv[10] == 'list':
+            params = json.loads(argv[-1])
+            assert params['q'] == f'({QUERY}) after:{int(datetime(2026, 9, 1, 12, tzinfo=timezone.utc).timestamp()) - 1}'
+            return envelope({'messages': [{'id': 'fresh'}]})
+        return envelope(message('fresh'))
+    result = mail.poll(system.root, runner=runner, instant=AT)
+    assert result['events'][0]['outcome'] == 'matched' and result['events'][0]['candidates'] == ['job-one']
+    assert mail.status(system.root)['watcher_account'] == ACCOUNT
+    assert mail._match(message('fresh'), [rec], 'other-account', watcher_account=ACCOUNT)['outcome'] == 'uncertain'
+
+
+def test_independent_mail_precedes_summary_when_daily_mail_stage_is_off(system, monkeypatch):
+    setup_mail(system, monkeypatch)
+    settings = read_json(system.root / 'settings.json'); settings['daily_run'] = {'enabled': True, 'mail': False, 'remind': True}; write_json(system.root / 'settings.json', settings)
+    import workflow
+    monkeypatch.setattr(workflow, 'Workflow', lambda root: system)
+    monkeypatch.setattr(mail, 'run', lambda argv, **kwargs: envelope({'messages': [{'id': 'fresh'}]}) if argv[10] == 'list' else envelope(message('fresh')))
+    tick(system.root, instant=AT)
+    assert [event['message_id'] for event in read_json(system.root / 'data/daily-summary.json')['mail']] == ['fresh']

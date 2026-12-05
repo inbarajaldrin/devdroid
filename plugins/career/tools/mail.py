@@ -81,7 +81,8 @@ def import_watcher(root, watcher_path, *, account, query=None):
         ids = list(original['announced'])
         state = dict(contract=digest([account, query]), config=dict(account=account, query=query),
                      cursor=None, seen=ids, seen_by_account={account: ids}, events=[],
-                     watcher_import=fingerprint, watcher=original, window_start=original.get('last_ok'),
+                     watcher_import=fingerprint, watcher=original, watcher_account=account,
+                     window_start=original.get('last_ok'),
                      last_polled_at=original.get('last_run'), last_completed_at=original.get('last_ok'))
         write_json(root / '.private/mail.json', state)
         return state
@@ -103,7 +104,7 @@ def _oldest_open(records):
             continue
         submission = rec.get('submission') or {}
         # Harness records also use applied_at; dates are user data, not a fixed lookback cap.
-        value = submission.get('attempted_at') or submission.get('confirmed_at') or rec.get('applied_at')
+        value = submission.get('attempted_at') or submission.get('clicked_at') or submission.get('confirmed_at') or rec.get('applied_at')
         if value is None:
             continue
         try:
@@ -120,6 +121,8 @@ def _read(account, method, params, runner):
             'users', 'messages', method, '--params', json.dumps(params)]
     try:
         receipt = json.loads(runner(argv, timeout=30))
+        if not isinstance(receipt, dict):
+            raise ValueError()
         wrapped = receipt['data'] if receipt.get('ok') is True else None
         if not isinstance(wrapped, dict) or wrapped.get('trust') != 'untrusted' or not isinstance(wrapped.get('data'), dict):
             raise ValueError()
@@ -128,27 +131,41 @@ def _read(account, method, params, runner):
         raise Refused('MAIL_PROTOCOL', 'Sign-in returned no verified read-only Google payload.') from error
 
 
-def _match(message, records, account):
+def _match(message, records, account, *, watcher_account=None):
+    payload, labels, snippet = message.get('payload', {}), message.get('labelIds', []), message.get('snippet', '')
+    if (not isinstance(payload, dict) or not isinstance(payload.get('headers', []), list)
+            or any(not isinstance(header, dict) for header in payload.get('headers', []))
+            or not isinstance(labels, list) or any(not isinstance(label, str) for label in labels)
+            or not isinstance(snippet, str)):
+        raise Refused('MAIL_PROTOCOL', 'Gmail returned malformed message metadata; progress was not advanced.')
     headers = {}
-    for header in message.get('payload', {}).get('headers', []):
+    for header in payload.get('headers', []):
         name, value = header.get('name'), header.get('value')
         if isinstance(name, str) and isinstance(value, str):
             headers.setdefault(name.lower(), []).append(value)
     get = lambda name: ' '.join(headers.get(name, []))
     references = set(re.findall(r'<[^<>\s]+>', get('references') + ' ' + get('in-reply-to')))
     candidates = []
-    if not any(label in ('SENT', 'DRAFT') for label in message.get('labelIds', [])) and get('from'):
+    if not any(label in ('SENT', 'DRAFT') for label in labels) and get('from'):
         for rec in records:
             known = (rec.get('submission') or {}).get('mail') or {}
-            if known.get('account') != account:
-                continue
+            threads, message_ids = set(), set()
+            if known.get('account') == account:
+                if known.get('thread_id'):
+                    threads.add(known['thread_id'])
+                message_ids.update(known.get('message_ids', []))
+            # Harness replies contain exact Gmail thread IDs. Only the explicitly
+            # imported watcher account may use that account-less legacy evidence.
+            if watcher_account == account:
+                threads.update(reply['thread_id'] for reply in rec.get('replies', [])
+                               if isinstance(reply, dict) and isinstance(reply.get('thread_id'), str))
             # These identifiers are saved from a known application, never public identity evidence.
-            if (known.get('thread_id') and known['thread_id'] == message.get('threadId')) or references.intersection(known.get('message_ids', [])):
+            if message.get('threadId') in threads or references.intersection(message_ids):
                 candidates.append(rec['id'])
     outcome = 'matched' if len(candidates) == 1 else 'ambiguous' if candidates else 'uncertain'
     return dict(message_id=message['id'], thread_id=message.get('threadId'), outcome=outcome,
                 candidates=candidates, subject=get('subject'), sender=get('from'), date=get('date'),
-                category=category(get('subject') + ' ' + (message.get('snippet') or '')), untrusted=True)
+                category=category(get('subject') + ' ' + snippet), untrusted=True)
 
 
 def _config(root):
@@ -268,7 +285,8 @@ def poll(root, *, runner=None, instant=None, notifier=None):
         query = selected['query']
         if state.get('window_start'):
             query = f"({query}) after:{int(_timestamp(state['window_start']).timestamp()) - 1}"
-        records = [r for r in records if (r.get('submission') or {}).get('attempted_at') or r.get('applied_at')]
+        records = [r for r in records if any((r.get('submission') or {}).get(key)
+                   for key in ('attempted_at', 'clicked_at', 'confirmed_at')) or r.get('applied_at')]
         state['attempted_at'] = instant.isoformat()
         write_json(path, state)
         observed = []
@@ -290,7 +308,8 @@ def poll(root, *, runner=None, instant=None, notifier=None):
                         metadataHeaders=['From', 'Subject', 'Date', 'References', 'In-Reply-To']), runner)
                     if message.get('id') != mid:
                         raise Refused('MAIL_PROTOCOL', 'The fetched message identity changed.')
-                    event = dict(_match(message, records, account), at=instant.isoformat(), account=account)
+                    event = dict(_match(message, records, account, watcher_account=state.get('watcher_account')),
+                                 at=instant.isoformat(), account=account)
                     state['events'].append(event)
                     state['seen'].append(mid)
                     state['seen_by_account'].setdefault(account, []).append(mid)

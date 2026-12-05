@@ -109,7 +109,9 @@ on the staged destination. The actual harness schema is:
 The entire source record, including unknown extension fields, stays in
 `watcher`; `watcher_import` identifies that exact import. Announced IDs become
 account-scoped seen IDs, `last_ok` becomes the read-window checkpoint and last
-completed time, and `last_run` becomes the last observed poll time. There is no
+completed time, and `last_run` becomes the last observed poll time. The explicit
+`watcher_account` scopes exact legacy `replies[].thread_id` references from
+imported postings; changing mailboxes cannot reuse those account-less references. There is no
 invented Gmail page token. Repeating the same import preserves any newer cursor;
 a different import or existing mail state refuses replacement. The source is
 never changed. Malformed or timezone-free timestamps refuse; a watcher with no successful
@@ -119,6 +121,8 @@ An existing `data/mail.json` is read without mutation until the next state write
 creates `.private/mail.json`, preserving the old file and all unknown metadata.
 An active old page token keeps its original query until that pass completes.
 New users start at their oldest known open application's submission/applied date.
+Harness `submission.clicked_at` and `confirmed_at` are supported alongside
+`attempted_at` and `applied_at`.
 After a complete pass, the checkpoint advances to the poll's start time; a
 one-second overlap plus account-scoped seen IDs prevents boundary loss and
 repeat observations. Partial failures retain the same read window and page token.
