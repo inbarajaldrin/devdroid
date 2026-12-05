@@ -31,8 +31,8 @@ def source(tmp_path):
     return Source(root)
 
 
-def run_read(tmp_path, source, site, *, helper='schema', arguments=None, responses=None):
-    generated = render_site_reads(source, site)
+def run_read(tmp_path, source, site, *, helper='schema', arguments=None, responses=None, generated=None):
+    generated = render_site_reads(source, site) if generated is None else generated
     assert generated['command'] and not generated['pending'], generated
     clis = tmp_path / 'clis'
     layer = clis / site; layer.mkdir(parents=True, exist_ok=True)
@@ -97,7 +97,46 @@ def test_public_source_schema_command(source, site, tmp_path, public_runtime):
     assert set(generated['source_modules']) == {module+'.py' for module in source.modules}
     assert before == {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in before}
     assert not (public_runtime / 'accounts.json').exists()
-    assert 'SOURCE_SCHEMA_FIXTURE_MUST_NOT_EXECUTE' not in generated['files']['source-schema.js']
+    assert all('SOURCE_SCHEMA_FIXTURE_MUST_NOT_EXECUTE' not in text for text in generated['files'].values())
+
+
+def test_detached_lever_parser_has_only_selected_ast_and_survives_source_removal(source, tmp_path, public_runtime):
+    generated = render_site_reads(source, 'lever')
+    parser = ast.parse(generated['files']['source-schema-parser.py'])
+    original = {node.name:ast.unparse(node) for node in source.module('apply_lever')['tree'].body
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+    selected = {node.name:ast.unparse(node) for node in parser.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+    assert set(selected) == {'_Node', '_Tree', 'public_fields'}
+    assert selected == {name:original[name] for name in selected}
+    imports = [ast.unparse(node) for node in parser.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+    assert imports == ['import json', 'import re', 'import sys', 'from html.parser import HTMLParser']
+    shutil.rmtree(source.root)
+    # Isolated Python must use its stdlib, even beside an adapter-local module.
+    layer = tmp_path / 'clis/lever'; layer.mkdir(parents=True)
+    (layer / 'json.py').write_text('raise AssertionError("ADAPTER_LOCAL_JSON_MUST_NOT_IMPORT")\n')
+    result, calls, _ = run_read(tmp_path, source, 'lever', helper='public_fields',
+        arguments={'page_html':(FIXTURES / 'lever.html').read_text()}, responses=[], generated=generated)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)['data'] == CASES['lever']['expected']['fields']
+    assert not calls and not (public_runtime / 'accounts.json').exists()
+
+
+def test_detached_stdlib_parser_preserves_html_character_reference_rules(source, tmp_path, public_runtime):
+    html = '<li class="application-question"><div class="application-label">A&#129; &CounterClockwiseContourIntegral; &#xD800; &#0;</div><input name=x></li>'
+    result, calls, _ = run_read(tmp_path, source, 'lever', helper='public_fields', arguments={'page_html':html}, responses=[])
+    assert result.returncode == 0, result.stderr
+    field, = json.loads(result.stdout)['data']
+    assert field['label'] == 'A\x81 ∳ � �' and field['aid'] == 'x'
+    assert not calls
+
+
+def test_detached_parser_failure_cannot_invent_a_card_field(source, tmp_path, public_runtime):
+    html = '''<input name="cards[c][baseTemplate]" value='{"fields":[]}'>
+      <li class="application-question"><input name="cards[c][field1]"></li>'''
+    result, calls, _ = run_read(tmp_path, source, 'lever', helper='public_fields', arguments={'page_html':html}, responses=[])
+    assert result.returncode != 0 and not result.stdout
+    assert json.loads(result.stderr)['code'] == 'ADAPTER_SCHEMA_PARSE'
+    assert not calls
 
 
 @pytest.mark.parametrize('site,helper,arguments,expected', [
