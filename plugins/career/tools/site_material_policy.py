@@ -1,0 +1,246 @@
+"""Detach recognized material selection into an explicit inventory data command.
+
+The returned descriptor belongs to application-routing/material-policy. It is
+not a same-site resolver and makes no copy, refresh, upload or approval claim.
+Only the admitted snapshot is visible to the generated source functions.
+"""
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+
+from site_schema_reads import _fingerprint
+
+
+_HASHES = {
+    'resolve_path':'7857ea1dad20564f7e5f56e7abfb3ce1824ceb975ddd78d3f87a4646699d73da',
+    'pick_resume':'2f7031bf17b3a6504f9805ff3a39b0f839066043013bffda7fd2b27caa215e29',
+    'submission_name':'475216984024dac7a936cbcf86860bb2ab3ffccbc55d6028a312eca1ca756ff5',
+    'portfolio_pdf':'717dd149aaec1eb14d2a58276c3349fa8d416b64bc263e7a63f1d780c3468e32',
+}
+_DESCRIPTION = 'Select a material from an explicit complete inventory; no filesystem or upload actions.'
+_CONTEXT_SCHEMA = dict(type='object',required=['filesystem'],additionalProperties=False,properties={
+    'filesystem':dict(type='object',required=['version','complete','roots','entries'],
+        additionalProperties=False,properties={
+            'version':dict(const=1),'complete':dict(const=True),
+            'roots':dict(type='object',required=['career','harness','cwd','home'],additionalProperties=False,
+                properties={name:dict(type='string') for name in ('career','harness','cwd','home')}),
+            'entries':dict(type='array',items=dict(type='object',additionalProperties=False,
+                required=['path','canonical','logical_path','mtime','size','sha256'],properties={
+                    'path':dict(type='string'),'canonical':dict(type='string'),'logical_path':dict(type='string'),
+                    'mtime':dict(type='number'),'size':dict(type='integer',minimum=0),
+                    'sha256':dict(type='string',pattern='^[0-9a-f]{64}$')})),
+            'glob_observations':dict(type='array',items=dict(type='object',additionalProperties=False,
+                required=['root','pattern','paths'],properties={'root':dict(type='string'),'pattern':dict(type='string'),
+                    'paths':dict(type='array',items=dict(type='string'))}))},
+        description='Complete admitted virtual roots and ordered file metadata; glob observations are required only when read.')})
+
+
+_RUNTIME = r'''
+import json, sys, re, math, hashlib
+from pathlib import PurePosixPath
+from types import SimpleNamespace
+
+class ContextRequired(Exception):
+    pass
+
+def need(message):
+    raise ContextRequired(message)
+
+def data_digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+def absolute(value, name):
+    if not isinstance(value,str) or not value or '\\' in value or '\0' in value:
+        need(name+' needs an explicit virtual POSIX path')
+    path=PurePosixPath(value)
+    if not path.is_absolute() or str(path)!=value:
+        need(name+' needs an exact absolute virtual path')
+    return path
+
+class Inventory:
+    def __init__(self,value):
+        if (not isinstance(value,dict) or set(value)-{'version','complete','roots','entries','glob_observations'} or
+            type(value.get('version')) is not int or value['version']!=1 or value.get('complete') is not True):
+            need('Supply a complete version 1 filesystem inventory')
+        roots=value.get('roots')
+        if not isinstance(roots,dict) or set(roots)!={'career','harness','cwd','home'}:
+            need('Supply every explicit legacy virtual root')
+        self.roots={name:absolute(path,'root '+name) for name,path in roots.items()}
+        if any(str(path)=='/' or '..' in path.parts for path in self.roots.values()):
+            need('Admitted virtual roots must be canonical scoped directories')
+        if self.roots['harness'].parent!=self.roots['career']:
+            need('The recognized source CAREER is HARNESS.parent')
+        rows=value.get('entries')
+        if not isinstance(rows,list):need('Supply ordered observed file entries')
+        self.entries={};canonical={};logical={}
+        for row in rows:
+            if not isinstance(row,dict) or set(row)!={'path','canonical','logical_path','mtime','size','sha256'}:
+                need('Every file needs exact path/canonical/logical/mtime/size/sha256 metadata')
+            path=absolute(row['path'],'file path');resolved=absolute(row['canonical'],'canonical file')
+            if '..' in resolved.parts or not self.admitted(resolved) or resolved in self.roots.values() or path in self.roots.values():
+                need('Canonical files must stay inside admitted directory roots')
+            key=row['logical_path']
+            if (not isinstance(key,str) or not key or '\\' in key or '\0' in key or PurePosixPath(key).is_absolute() or
+                any(part in ('','.','..') for part in key.split('/'))):need('Supply an exact owned logical file key')
+            if (type(row['size']) is not int or row['size']<0 or type(row['mtime']) not in (int,float) or
+                not math.isfinite(row['mtime']) or not isinstance(row['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',row['sha256'])):
+                need('File size, finite mtime and SHA-256 must be explicitly observed')
+            identity=(key,row['size'],row['sha256'],row['mtime'])
+            if str(path) in self.entries or canonical.get(str(resolved),identity)!=identity or logical.get(key,str(resolved))!=str(resolved):
+                need('File aliases and canonical identities must be unambiguous')
+            canonical[str(resolved)]=identity;logical[key]=str(resolved)
+            self.entries[str(path)]=dict(row)
+        self.canonical={}
+        for row in self.entries.values():self.canonical[row['canonical']]=row
+        self.globs=value.get('glob_observations')
+
+    def admitted(self,path):
+        return any(path.is_relative_to(root) for root in self.roots.values())
+
+    def row(self,path):
+        key=str(path)
+        if key in self.entries:return self.entries[key]
+        if key in self.canonical:return self.canonical[key]
+        if '..' in path.parts or not self.admitted(path):need('This path resolution was not observed in the complete admitted inventory')
+        return None
+
+    def glob(self,root,pattern):
+        if not isinstance(self.globs,list):need('Supply the observed glob only when the source fallback reads it')
+        found=[]
+        for observation in self.globs:
+            if not isinstance(observation,dict) or set(observation)!={'root','pattern','paths'}:
+                need('Glob observations need exact root, pattern and ordered paths')
+            if observation['root']==str(root) and observation['pattern']==pattern:found.append(observation)
+        if len(found)!=1 or not isinstance(found[0]['paths'],list):need('This exact ordered glob observation is missing or ambiguous')
+        paths=found[0]['paths']
+        if len(paths)!=len(set(paths)):need('An observed glob cannot repeat a file')
+        result=[]
+        for value in paths:
+            path=absolute(value,'glob file')
+            if not path.is_relative_to(root) or str(path) not in self.entries or not path.match(pattern):
+                need('Glob paths must be exact admitted matching file entries under their observed root')
+            result.append(MemoryPath(value))
+        return result
+
+class MemoryPath:
+    def __init__(self,value):
+        if isinstance(value,MemoryPath):self.path=value.path
+        elif isinstance(value,(str,PurePosixPath)):self.path=PurePosixPath(value)
+        else:need('Source path arguments must be explicit strings')
+    def __str__(self):return str(self.path)
+    def __hash__(self):return hash(self.path)
+    def __eq__(self,other):return isinstance(other,MemoryPath) and self.path==other.path
+    def __truediv__(self,other):return MemoryPath(self.path/(other.path if isinstance(other,MemoryPath) else other))
+    @property
+    def name(self):return self.path.name
+    @classmethod
+    def cwd(cls):return cls(FS.roots['cwd'])
+    def is_absolute(self):return self.path.is_absolute()
+    def expanduser(self):
+        value=str(self.path)
+        if value=='~' or value.startswith('~/'):return MemoryPath(FS.roots['home']/value[2:])
+        if value.startswith('~'):need('The referenced user home was not explicitly observed')
+        return self
+    def absolute(self):return self.path if self.path.is_absolute() else FS.roots['cwd']/self.path
+    def is_file(self):return FS.row(self.absolute()) is not None
+    def resolve(self):
+        row=FS.row(self.absolute())
+        if row is None:need('Canonical resolution requires an explicitly observed file')
+        return MemoryPath(row['canonical'])
+    def stat(self):
+        row=FS.row(self.absolute())
+        if row is None:need('File mtime was not observed')
+        return SimpleNamespace(st_mtime=row['mtime'])
+    def rglob(self,pattern):return FS.glob(self.absolute(),pattern)
+
+Path=MemoryPath
+'''
+
+_DISPATCH = r'''
+def run(payload):
+    global FS, CAREER, HARNESS, FLAVORS
+    if payload.get('helper','select-material')!='select-material':need('Use the declared select-material helper')
+    context=json.loads(payload.get('context','{}'));args=json.loads(payload.get('input','{}'))
+    if not isinstance(context,dict) or set(context)!={'filesystem'}:need('Supply the explicit filesystem context only')
+    if (not isinstance(args,dict) or set(args)-{'kind','resume_arg','record','generic','resume'} or
+        not isinstance(args.get('record'),dict) or type(args.get('generic',False)) is not bool):
+        need('Supply the exact legacy record and material selection inputs')
+    kind=args.get('kind','resume')
+    if kind not in OPERATIONS:raise ContextRequired('ADAPTER_MATERIAL_POLICY_UNSUPPORTED: this source operation is not recognized')
+    for key in ('resume_arg','resume'):
+        if args.get(key) is not None and not isinstance(args[key],str):need(key+' must be a string or null')
+    FS=Inventory(context['filesystem']);CAREER=Path(FS.roots['career']);HARNESS=Path(FS.roots['harness'])
+    FLAVORS=CAREER/'base'/'cv'/'flavors'
+    record=args['record']
+    if record.get('materials') is not None and not isinstance(record['materials'],dict):need('Legacy materials must be an object when present')
+    company=record.get('company')
+    if company is not None and not isinstance(company,str):need('Legacy company must be a string or null')
+    if kind=='resume':path,how=pick_resume(args.get('resume_arg'),record)
+    else:
+        resume=args.get('resume')
+        if resume is not None and not Path(resume).is_file():need('The explicit resume comparison path was not observed')
+        path=portfolio_pdf(record,Path(resume) if resume is not None else None)
+        how='materials.portfolio_pdf' if path else 'no admissible portfolio in the explicit source inventory'
+    row=FS.row(path.absolute()) if path else None
+    name=submission_name(kind,None if args.get('generic',False) else company) if row else None
+    return dict(version=1,status='selected' if row else 'unavailable',kind=kind,
+        logical_path=row['logical_path'] if row else None,how=how,submission_name=name,
+        sha256=row['sha256'] if row else None,size=row['size'] if row else None,
+        inventory_digest=data_digest(dict(context=context,input=args)),source=SOURCES[kind],
+        pending_effects=['stage-copy','submission-source-refresh'])
+
+if __name__=='__main__':
+    try:
+        result=run(json.load(sys.stdin))
+        print(json.dumps(dict(data=result),allow_nan=False))
+    except Exception as error:
+        code='ADAPTER_MATERIAL_POLICY_UNSUPPORTED' if str(error).startswith('ADAPTER_MATERIAL_POLICY_UNSUPPORTED:') else 'ADAPTER_CONTEXT_REQUIRED'
+        print(json.dumps(dict(error=dict(code=code,message=str(error)))))
+        sys.exit(1)
+'''
+
+
+def render_material_policy(source, site='application-routing'):
+    if site!='application-routing':return dict(files={},command=None,pending=[],replacements={},proof=[])
+    tree=source.module('apply')['tree']
+    nodes={node.name:node for node in tree.body if isinstance(node,ast.FunctionDef)}
+    values=source.module('apply')['values']
+    recognized={name for name,expected in _HASHES.items() if name in nodes and _fingerprint(nodes[name])==expected}
+    layout=all(name in values and ast.dump(values[name])==ast.dump(ast.parse(text,mode='eval').body)
+               for name,text in [('CAREER','HARNESS.parent'),('FLAVORS',"CAREER / 'base' / 'cv' / 'flavors'")])
+    try:
+        person=ast.literal_eval(values['SUBMIT_PERSON']);kinds=ast.literal_eval(values['SUBMIT_KINDS'])
+        constants=(isinstance(person,str) and bool(person) and isinstance(kinds,dict) and
+                   {'resume','portfolio','cover_letter'}<=set(kinds) and all(isinstance(k,str) and isinstance(v,str) and v for k,v in kinds.items()))
+    except (KeyError,TypeError,ValueError):constants=False
+    operations=[kind for kind,root in [('resume','pick_resume'),('portfolio','portfolio_pdf')]
+                if layout and constants and {'resolve_path','submission_name',root}<=recognized]
+    pending=[dict(site=site,source='apply.py',code='ADAPTER_MATERIAL_POLICY_UNSUPPORTED',
+        reason='Material selection requires its complete recognized source body, literal data and root layout.',definitions=[root])
+        for kind,root in [('resume','pick_resume'),('portfolio','portfolio_pdf')] if kind not in operations]
+    if not operations:return dict(files={},command=None,pending=pending,replacements={},proof=[])
+    selected={'resolve_path','submission_name'}|({'pick_resume'} if 'resume' in operations else set())|({'portfolio_pdf'} if 'portfolio' in operations else set())
+    sources={kind:dict(source='apply.py',symbol='pick_resume' if kind=='resume' else 'portfolio_pdf',
+        source_sha256=hashlib.sha256(ast.unparse(nodes['pick_resume' if kind=='resume' else 'portfolio_pdf']).encode()).hexdigest()) for kind in operations}
+    program='from __future__ import annotations\n'+_RUNTIME+'\n'
+    program+='SUBMIT_PERSON = '+repr(person)+'\nSUBMIT_KINDS = '+repr(kinds)+'\nOPERATIONS = '+repr(operations)+'\nSOURCES = '+repr(sources)+'\n'
+    program+='\n\n'.join(ast.unparse(node) for node in tree.body if isinstance(node,ast.FunctionDef) and node.name in selected)+'\n'+_DISPATCH
+    metadata=dict(site=site,name='material-policy',browser=False,access='read',description=_DESCRIPTION)
+    js="import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\n"
+    js+='cli({...'+json.dumps(metadata)+",args:[{name:'helper',default:'select-material'},{name:'input',default:'{}'},{name:'context',default:'{}'}],func:async(args)=>{\n"
+    js+="const child=spawnSync('python3',['-I',fileURLToPath(new URL('./material-policy.py',import.meta.url))],{input:JSON.stringify(args),encoding:'utf8',maxBuffer:16*1024*1024});\n"
+    js+="let body;try{body=JSON.parse(child.stdout||'{}');}catch{};if(child.error||child.status!==0||!body||!Object.hasOwn(body,'data'))throw Object.assign(new Error(body?.error?.message||'Material policy requires its explicit inventory'),{code:body?.error?.code||'ADAPTER_CONTEXT_REQUIRED'});return body.data;}});\n"
+    notes=('Material selection reads an explicit complete virtual inventory only. Its ordered glob observation is required only for the source fallback. '
+        'SHA/size/mtime are declared snapshot evidence, not a new observation or file-content proof. No original initializer, host path, copy or upload runs. '
+        'The parent must bind fresh source inventory and staging/native bytes. Source stage_for_submission, pick_submission_resume and Workday delegates remain pending. '
+        'Unknown user homes, unobserved path resolutions and absent glob coverage hold with ADAPTER_CONTEXT_REQUIRED.\n')
+    proof=[dict(source='apply.py',symbol=name,source_sha256=hashlib.sha256(ast.unparse(nodes[name]).encode()).hexdigest(),
+        status='verified',scope='material-selection-policy',subset='explicit-inventory-data-only',
+        proof=['test_site_material_policy.py']) for name in sorted(selected)]
+    return dict(files={'material-policy.py':program,'material-policy.js':js,'MATERIAL_POLICY.md':notes},
+        command=dict(name='material-policy',site=site,browser=False,access='read',transport='public',help=_DESCRIPTION),
+        material_resolver=dict(version=1,enabled=True,adapter=site,company='material-policy',arguments=['--helper','select-material'],
+            operations=operations,context_schema=_CONTEXT_SCHEMA),
+        source_modules=['apply.py'],proof=proof,replacements={},pending=pending,context_schema=_CONTEXT_SCHEMA)

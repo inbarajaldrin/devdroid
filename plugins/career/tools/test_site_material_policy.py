@@ -1,0 +1,220 @@
+"""Exact recognized material source bodies run only on explicit snapshot data."""
+import environment
+import ast
+import copy
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from integrations import run as dependency_run
+from runtime import Refused
+from site_adapter_import import Source
+from site_adapters import SiteAdapters
+from site_material_policy import render_material_policy
+from site_port_protocol import prepare_port
+from test_site_companies import public_runtime
+
+
+FIXTURE=Path(__file__).parent/'fixtures/site-material-policy'
+DEFAULT='/career/base/cv/flavors/Aldrin Inbaraj - CV (2-page).pdf'
+
+
+@pytest.fixture
+def source(tmp_path):
+    root=tmp_path/'source';shutil.copytree(FIXTURE,root)
+    return Source(root)
+
+
+def entry(path,mtime=1,*,logical=None,canonical=None,size=10,sha=None):
+    return dict(path=path,canonical=canonical or path,logical_path=logical or 'resume/'+Path(path).name,
+        mtime=mtime,size=size,sha256=sha or hashlib.sha256(path.encode()).hexdigest())
+
+
+def snapshot(rows=(),glob_paths=None):
+    fs=dict(version=1,complete=True,roots=dict(career='/career',harness='/career/harness',cwd='/cwd',home='/home'),entries=list(rows))
+    if glob_paths is not None:fs['glob_observations']=[dict(root='/career/base/cv/flavors',pattern='*.pdf',paths=glob_paths)]
+    return dict(filesystem=fs)
+
+
+def execute_rendered(source,tmp_path,args,context):
+    rendered=render_material_policy(source)
+    target=tmp_path/'generated';target.mkdir(exist_ok=True)
+    path=target/'material-policy.py';path.write_text(rendered['files']['material-policy.py'])
+    result=subprocess.run(['python3','-I',str(path)],input=json.dumps(dict(helper='select-material',input=json.dumps(args),context=json.dumps(context))),
+        text=True,capture_output=True)
+    assert not result.stderr,result.stderr
+    return result.returncode,json.loads(result.stdout)
+
+
+def public(source,tmp_path):
+    rendered=render_material_policy(source)
+    prepared=prepare_port(source,'application-routing','material-policy',rendered)
+    clis=tmp_path/'clis';site=clis/'application-routing';site.mkdir(parents=True)
+    for name,text in prepared['files'].items():(site/name).write_text(text)
+    (site/'package.json').write_text('{"type":"module"}')
+    descriptor={**rendered['material_resolver'],'files':prepared['file_hashes']}
+    manifest=dict(version=1,site='application-routing',platform=dict(version=1,commands={},notes=[]),
+        companies={'material-policy':dict(version=1,commands={'detail':prepared['command']},notes=prepared['notes'])})
+    (site/'career.json').write_text(json.dumps(manifest))
+    return SiteAdapters(clis,runner=dependency_run),descriptor,prepared
+
+
+@pytest.mark.parametrize('arg,materials,rows,wanted,how',[
+    ('given.pdf',{'resume_pdf':'record.pdf'},[entry('/career/given.pdf'),entry('/career/record.pdf')],'resume/given.pdf','--resume'),
+    ('missing.pdf',{'resume_pdf':'record.pdf'},[entry('/career/record.pdf')],None,'--resume missing.pdf not found'),
+    (None,{'resume_pdf':'record.pdf'},[entry('/career/record.pdf'),entry(DEFAULT)],'resume/record.pdf','materials.resume_pdf'),
+    (None,{'resume_pdf':'missing.pdf'},[entry(DEFAULT)],None,'materials.resume_pdf missing.pdf not found'),
+    (None,{},[entry(DEFAULT),entry('/career/base/cv/flavors/newest.pdf',50)],'resume/'+Path(DEFAULT).name,'default 2-page CV'),
+])
+def test_argument_record_and_personal_default_precedence_never_read_fallback_glob(source,tmp_path,arg,materials,rows,wanted,how):
+    status,body=execute_rendered(source,tmp_path,dict(record={'company':'Example','materials':materials},resume_arg=arg),snapshot(rows))
+    assert status==0,body
+    assert body['data']['logical_path']==wanted and how in body['data']['how']
+    assert body['data']['status']==('selected' if wanted else 'unavailable')
+    assert body['data']['pending_effects']==['stage-copy','submission-source-refresh']
+    if wanted:assert body['data']['submission_name']=='Fixture_Person_CV_Example.pdf'
+
+
+@pytest.mark.parametrize('paths,wanted',[
+    (['older.pdf','first.pdf','second.pdf'],'first.pdf'),
+    (['older.pdf','second.pdf','first.pdf'],'second.pdf'),
+    ([],None),
+])
+def test_observed_glob_order_and_mtime_preserve_exact_source_fallback(source,tmp_path,paths,wanted):
+    rows=[entry('/career/base/cv/flavors/'+name,1 if name=='older.pdf' else 50) for name in paths]
+    context=snapshot(rows,[row['path'] for row in rows])
+    status,body=execute_rendered(source,tmp_path,dict(record={'company':'Example'}),context)
+    assert status==0,body
+    assert body['data']['logical_path']==('resume/'+wanted if wanted else None)
+    assert ('latest PDF' if wanted else 'no resume') in body['data']['how']
+
+
+@pytest.mark.parametrize('rows,wanted',[
+    ([entry('/career/file.pdf'),entry('/career/harness/file.pdf'),entry('/cwd/file.pdf')],'/career/file.pdf'),
+    ([entry('/career/harness/file.pdf'),entry('/cwd/file.pdf')],'/career/harness/file.pdf'),
+    ([entry('/cwd/file.pdf')],'/cwd/file.pdf'),
+])
+def test_relative_resolution_uses_exact_legacy_career_harness_cwd_order(source,tmp_path,rows,wanted):
+    for row in rows:row['logical_path']=row['path'][1:]
+    status,body=execute_rendered(source,tmp_path,dict(record={},resume_arg='file.pdf'),snapshot(rows))
+    assert status==0,body
+    assert body['data']['logical_path']==wanted[1:]
+
+
+def test_explicit_home_and_canonical_path_aliases_are_data_only(source,tmp_path):
+    rows=[entry('/home/cv.pdf',canonical='/career/owned.pdf',logical='resume/owned.pdf'),
+          entry('/career/owned.pdf',logical='resume/owned.pdf',sha=hashlib.sha256(b'/home/cv.pdf').hexdigest())]
+    status,body=execute_rendered(source,tmp_path,dict(record={},resume_arg='~/cv.pdf'),snapshot(rows))
+    assert status==0,body
+    assert body['data']['logical_path']=='resume/owned.pdf'
+    assert body['data']['sha256']==rows[0]['sha256'] and body['data']['size']==10
+
+
+@pytest.mark.parametrize('exclusion',['same-resume','record-resume','source-resume','submission-name','unrelated'])
+def test_portfolio_source_exclusions_are_preserved(source,tmp_path,exclusion):
+    portfolio='/career/work.pdf';rows=[entry(portfolio),entry('/career/cv.pdf')]
+    materials={'portfolio_pdf':portfolio};args=dict(kind='portfolio',record=dict(company='Example',materials=materials))
+    if exclusion=='same-resume':args['resume']=portfolio
+    elif exclusion=='record-resume':materials['resume_pdf']=portfolio
+    elif exclusion=='source-resume':materials['resume_source']=portfolio
+    elif exclusion=='submission-name':
+        portfolio='/career/fIxTuRe_PeRsOn_CV_ExAmPlE.PDF';rows=[entry(portfolio)];materials['portfolio_pdf']=portfolio
+    status,body=execute_rendered(source,tmp_path,args,snapshot(rows))
+    assert status==0,body
+    assert body['data']['status']==('selected' if exclusion=='unrelated' else 'unavailable')
+    if exclusion=='unrelated':assert body['data']['submission_name']=='Fixture_Person_Portfolio_Example.pdf'
+
+
+@pytest.mark.parametrize('bad',['incomplete','mtime-bool','mtime-nan','size-bool','size-negative','sha','duplicate','canonical-conflict','missing-glob','wrong-glob','outside-glob','unknown-root'])
+def test_unobserved_or_malformed_inventory_has_a_typed_context_hold(source,tmp_path,bad):
+    row=entry('/career/base/cv/flavors/latest.pdf');context=snapshot([row],[row['path']]);args=dict(record={})
+    if bad=='incomplete':context['filesystem']['complete']=False
+    elif bad=='mtime-bool':row['mtime']=True
+    elif bad=='mtime-nan':row['mtime']=float('nan')
+    elif bad=='size-bool':row['size']=True
+    elif bad=='size-negative':row['size']=-1
+    elif bad=='sha':row['sha256']='NOT_A_DIGEST'
+    elif bad=='duplicate':context['filesystem']['entries'].append(dict(row))
+    elif bad=='canonical-conflict':context['filesystem']['entries'].append({**row,'path':'/career/alias.pdf','size':11})
+    elif bad=='missing-glob':context['filesystem'].pop('glob_observations')
+    elif bad=='wrong-glob':context['filesystem']['glob_observations'][0]['pattern']='*.PDF'
+    elif bad=='outside-glob':context['filesystem']['glob_observations'][0]['paths']=['/career/not-observed.pdf']
+    else:args['resume_arg']='/outside/not-admitted.pdf'
+    status,body=execute_rendered(source,tmp_path,args,context)
+    assert status==1 and body['error']['code']=='ADAPTER_CONTEXT_REQUIRED'
+    assert 'data' not in body
+
+
+def test_full_input_snapshot_and_declared_entry_metadata_are_digest_bound(source,tmp_path):
+    row=entry('/career/cv.pdf',size=123);context=snapshot([row]);args=dict(record={'company':'Company / Research & Co'},resume_arg='cv.pdf')
+    status,body=execute_rendered(source,tmp_path,args,context)
+    assert status==0,body
+    result=body['data']
+    expected=hashlib.sha256(json.dumps(dict(context=context,input=args),sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+    assert result['inventory_digest']==expected
+    assert result['sha256']==row['sha256'] and result['size']==123
+    assert result['submission_name']=='Fixture_Person_CV_Company_Research_Co.pdf'
+    args['generic']=True
+    _,other=execute_rendered(source,tmp_path,args,context)
+    assert other['data']['submission_name']=='Fixture_Person_CV.pdf' and other['data']['inventory_digest']!=expected
+
+
+def test_actual_public_opencli_uses_only_generated_source_closure_and_explicit_inventory(source,tmp_path,public_runtime):
+    api,descriptor,prepared=public(source,tmp_path)
+    assert descriptor['adapter']=='application-routing' and descriptor['company']=='material-policy'
+    assert descriptor['operations']==['resume','portfolio']
+    assert not prepared['replacements']
+    assert all(proof['scope']=='material-selection-policy' and proof['subset'] for proof in prepared['proof'])
+    expected={node.name:ast.dump(node) for node in source.module('apply')['tree'].body if isinstance(node,ast.FunctionDef)}
+    generated=ast.parse(prepared['files']['material-policy.py'])
+    assert all(ast.dump(node)==expected[node.name] for node in generated.body if isinstance(node,ast.FunctionDef) and node.name in expected)
+    site=api.root/'application-routing'
+    (site/'json.py').write_text('raise AssertionError("ADAPTER_LOCAL_MODULE_MUST_NOT_LOAD")')
+    shutil.rmtree(source.root)
+    row=entry('/career/cv.pdf',sha='1'*64,size=5)
+    result=api.invoke('application-routing','detail',['--helper','select-material','--input',json.dumps(dict(record={'company':'Example'},resume_arg='cv.pdf')),
+        '--context',json.dumps(snapshot([row]))],company='material-policy')
+    assert result['result']['data']['logical_path']=='resume/cv.pdf'
+    assert result['result']['data']['sha256']=='1'*64 and result['result']['data']['size']==5
+    assert not result['knowledge']['registration_needs']
+    assert not list(tmp_path.rglob('host-created.pdf'))
+    rows=[entry('/career/base/cv/flavors/older.pdf',1),entry('/career/base/cv/flavors/latest.pdf',20)]
+    result=api.invoke('application-routing','detail',['--input',json.dumps(dict(record={'company':'Example'})),
+        '--context',json.dumps(snapshot(rows,[row['path'] for row in rows]))],company='material-policy')
+    assert result['result']['data']['logical_path']=='resume/latest.pdf'
+    result=api.invoke('application-routing','detail',['--input',json.dumps(dict(kind='portfolio',record={'materials':{'portfolio_pdf':'work.pdf'}})),
+        '--context',json.dumps(snapshot([entry('/career/work.pdf')]))],company='material-policy')
+    assert result['result']['data']['logical_path']=='resume/work.pdf'
+    with pytest.raises(Refused) as error:
+        api.invoke('application-routing','detail',['--input','{"record":{}}','--context',json.dumps(snapshot([]))],company='material-policy')
+    assert error.value.code=='ADAPTER_CONTEXT_REQUIRED'
+
+
+@pytest.mark.parametrize('changed,available', [('pick_resume',['portfolio']),('portfolio_pdf',['resume']),('resolve_path',[]),('submission_name',[])])
+def test_changed_complete_source_bodies_withhold_only_their_dependent_operations(source,changed,available):
+    path=source.root/'apply.py';tree=ast.parse(path.read_text())
+    node=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name==changed)
+    node.body.append(ast.parse('raise ValueError("Changed source behavior")').body[0])
+    path.write_text(ast.unparse(tree))
+    rendered=render_material_policy(Source(source.root))
+    assert rendered.get('material_resolver',{}).get('operations',[])==available
+    assert rendered['replacements']=={}
+    if not available:assert not rendered['files'] and rendered['command'] is None
+
+
+def test_unknown_constant_or_root_layout_never_executes_an_initializer(source):
+    path=source.root/'apply.py';text=path.read_text().replace('"Fixture_Person"','read_private_profile()')
+    path.write_text(text)
+    rendered=render_material_policy(Source(source.root))
+    assert rendered['command'] is None and not rendered['files']
+
+
+def test_scalar_material_policy_proof_cannot_retire_a_selection_or_staging_wrapper(source):
+    rendered=render_material_policy(source)
+    rendered['replacements']={'apply.py':['pick_resume']}
+    with pytest.raises(Refused) as error:prepare_port(source,'application-routing','material-policy',rendered)
+    assert error.value.code=='ADAPTER_PORT_PROOF'
