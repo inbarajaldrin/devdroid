@@ -47,11 +47,12 @@ async function until(work, deadline = 30000) {
 // its own unfocused window behind theirs.
 // On KDE Plasma and GNOME a window class of their own lets the desktop keep login windows from taking focus.
 export function launchArgs(b, { ownClass = false } = {}) {
-  const headless = b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY);
+  const headless = b.disposable || (b.headless ?? (process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY));
   return [`--user-data-dir=${b.profileDir}`,
     '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--host-resolver-rules=MAP localhost 127.0.0.1',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+    ...(b.disposable ? ['--use-mock-keychain','--password-store=basic','--disable-background-networking','--disable-sync','--disable-component-update'] : []),
     ...(ownClass && !headless ? [`--class=${WINDOW_CLASS}`] : []),
     ...(headless ? ['--headless=new', 'about:blank'] : ['--no-startup-window'])];
 }
@@ -168,7 +169,8 @@ export async function up(name, b, dependencies = {}) {
     const output = fs.openSync(logFile, 'a', 0o600);
     try {
       pipe = d.pipe();
-      const launched = await d.launch(chrome, launchArgs(b, { ownClass: ['kde-plasma', 'gnome'].includes(await d.desktop()) }), { pipe, logFile, pid: () => d.pid(b.profileDir, d.execute, b.port), stdio: ['ignore', output, output, ...pipe.stdio] });
+      const launched = await d.launch(chrome, launchArgs(b, { ownClass: ['kde-plasma', 'gnome'].includes(await d.desktop()) }), { pipe, logFile, pid: () => d.pid(b.profileDir, d.execute, b.port), stdio: ['ignore', output, output, ...pipe.stdio],
+        ...(b.disposable ? {env:{...process.env,HOME:os.userInfo().homedir}} : {}) });
       pid = launched.pid; startedAt = Date.now();
       const start=await d.ownership(b.profileDir,pid,b.port);
       insist(start,'BRIDGE_OWNERSHIP_UNKNOWN','Launched process could not be positively identified; inspect it before retrying');

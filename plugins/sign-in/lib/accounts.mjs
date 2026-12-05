@@ -25,7 +25,8 @@ export function validate(file) {
     const b=a.bridge;
     keys(a.machine,['id','exclusive','ssh','cli','accounts','label']);
     // Older records carry offscreen; it is accepted and ignored, since windows always open on screen.
-    keys(b,['name','profileDir','port','offscreen','headless','driveBlocked','contextIds','migrated']);
+    keys(b,['name','profileDir','port','offscreen','headless','driveBlocked','contextIds','migrated','disposable']);
+    insist(b.disposable===undefined||typeof b.disposable==='boolean','ACCOUNTS_FORMAT','Disposable browser choice must be boolean');
     insist(b&&b.name===name&&path.isAbsolute(b.profileDir||'')&&Number.isInteger(b.port)&&b.port>=1024&&b.port<=65535,'ACCOUNTS_FORMAT','Bridge name must match account; absolute profile and valid port required');
     for(const [set,value]of [[names,name],[ports,b.port],[profiles,canonical(b.profileDir)]]){const key=a.machine.id+':'+value;insist(!set.has(key),'ACCOUNTS_CONFLICT','Account name, port or profile collides');set.add(key);}
     insist(a.sites&&Object.hasOwn(a.sites,a.primary),'ACCOUNTS_FORMAT','Choose a primary site');
@@ -64,7 +65,7 @@ export const load=file=>upgradeRulings(validate(read(file)));
 export function accountAt(data,name){insist(Object.hasOwn(data.accounts,name),'ACCOUNT_UNKNOWN','Unknown account');return data.accounts[name];}
 export function siteAt(a,site=a.primary){insist(Object.hasOwn(a.sites,site),'SITE_UNKNOWN','Unknown site');return [site,a.sites[site]];}
 export function drivable(a){insist(!a.bridge.driveBlocked,'DRIVE_BLOCKED','This account is drive-blocked; only the user can change that ruling');}
-export async function addSite(file,name,site,origin,{shared=false}={}){
+export async function addSite(file,name,site,origin,{shared=false,disposable=false}={}){
   insist(slug(site)&&webURL(origin),'USAGE','Supply --site NAME and --origin HTTPS_ORIGIN');
   const url=new URL(origin);
   insist(url.pathname==='/'&&!url.search&&!url.hash,'USAGE','Supply only an HTTPS origin, without a path, query or fragment');
@@ -87,6 +88,7 @@ export async function addSite(file,name,site,origin,{shared=false}={}){
     let port=19340;while(locals.some(a=>a.bridge.port===port))port++;
     insist(port<=65535,'ACCOUNTS_CONFLICT','No configured bridge port remains');
     data.accounts[name]={label:name,machine:{id:machineId(),ssh:null,cli:path.join(HOME,'runtime/scripts/sign-in.mjs'),accounts:path.resolve(file)},bridge:{name,profileDir,port,driveBlocked:false,contextIds:[]},primary:site,sites:{[site]:{signInUrl:identity.url,identity}},permissions:[]};
+    if(disposable)data.accounts[name].bridge.disposable=true;
     validate(data);if(fs.existsSync(file))atomicJSON(file,data);else writeNew(file,data);
     return {login:name,account:name,site,origin:url.origin,...identityAssurance(identity),signInRequired:true};
   });
