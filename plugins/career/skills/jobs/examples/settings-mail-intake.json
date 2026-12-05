@@ -2,12 +2,15 @@
   "scheduled_scans": "Disabled",
   "daily_run": {
     "enabled": true,
-    "gather": true,
+    "gather": false,
     "intake": true,
     "scan": false,
     "mail": true,
-    "prepare": false,
-    "submit": false
+    "filter": false,
+    "curate": false,
+    "remind": false,
+    "interval_seconds": 86400,
+    "timezone": "UTC"
   },
   "intake_channels": {
     "forwarded": {
@@ -19,6 +22,8 @@
     "enabled": true,
     "account": "REPLACE_WITH_EXISTING_SIGN_IN_ACCOUNT",
     "query": "in:inbox",
-    "max_pages": 10
+    "max_pages": 10,
+    "interval_seconds": 86400,
+    "immediate_categories": []
   }
 }

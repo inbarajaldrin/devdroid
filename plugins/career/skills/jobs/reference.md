@@ -140,3 +140,127 @@ python3 -m pytest plugins/career/tools/test_onboarding.py -q
 ```
 
 These verify planning, answers, persistence, ordering, concurrency, learning, canonical roles and CLI behavior. They start no browser, model, real sign-in, service, mailbox or employer application. See [disposable form probes](../../docs/form-probes.md) for guest-only browser diagnostics and [the prompt-field contract](../../tools/fixtures/prompt-fields.md) for custom-control adapter evidence.
+
+## Scheduled discovery, Today and mail
+
+`python3 tools/daily_run.py --home WORKSPACE run` executes the fixed stages
+`gather → intake → scan → filter → curate → mail → remind`. Every stage is an
+explicit setting; the run starts only when `daily_run.enabled` is true.
+Scheduled work finds and filters jobs, curates Today to the user's chosen target,
+checks mail and records one summary per local day. The user's current request
+triggers application work through the coordinator. Legacy `prepare` and `submit`
+settings have no execution path in the scheduler.
+
+Run-agent discovery, relevance and curation use the configured
+`Orchestrator.run_role("run-agent", context)` entrance. Its model, reasoning
+effort, role count, disabled setting and merged role follow the user's role
+configuration. Curation requires `daily_run.target` to be explicitly chosen: a
+nonnegative integer or `null` for no target. An intake channel's optional quota
+is independent reporting data and never limits discovery or application volume.
+
+Run and mail cadences are independent choices: `interval_seconds`, optional daily
+`at: "HH:MM"`, and an IANA `timezone`. The wake command is
+`python3 tools/schedule.py`. Completion timestamps advance only on success;
+pending mail pages and failures retry at the configured `retry_seconds`.
+
+Queue a forwarded link through the durable intake entrance:
+
+```sh
+python3 tools/daily_run.py --home WORKSPACE enqueue https://careers.example.org/role --channel forwarded
+```
+
+This saves the link without fetching it or changing channel settings. Enable
+that channel separately before scheduling intake. See
+[the daily and mail interfaces](../../docs/daily-mail.md) for settings,
+role output contracts, watcher import, cursor recovery and synthetic checks.
+
+
+## Daily review, forwarded links and mail replies
+
+The Today web screen offers **Review daily applications** for prepared forms. It shows each answer, attachment hash, completed consent box, terms and exact fill digest. One personal tap approves precisely those previews through the existing box and submit gates. Reviewer warnings, unacknowledged workflow notices, pending edits, unresolved application comments and open or unread coordinator questions hold the list. A workflow notice stops holding after explicit personal box approval when no edit, missing fact or further personal review remains; reviewer warnings still hold. Changed material, answers, boxes or fills require a new preview; stale requests save no decisions. The approval entrance makes no browser writes, submissions, notifications or coordinator calls. It does not complete consent or other personal actions.
+
+```sh
+python3 tools/career.py --home /path/to/workspace daily preview job-one job-two > /path/to/workspace/daily-preview.json
+python3 tools/career.py --home /path/to/workspace daily approve --preview-file /path/to/workspace/daily-preview.json
+```
+
+Terminal approval requires the person to type yes. Without ids, preview selects ready applications from the saved batch. HTTP uses authenticated `GET /daily` (optional `?ids=job-one,job-two`) or `POST /daily/preview {ids:[...]}`, followed by `POST /daily/approve {items:[{id,seen}],batch_digest,by:"web"}`. The response contains the complete fill, review and client preview for each application. Use the returned digests unchanged.
+
+Each intake channel defaults off and has an independent setting in `settings.json`: `intake_channels.CHANNEL = {"enabled":false,"quota":null}`. Quotas report accepted links today; they never enable a channel, create a goal, authorize a fill or submit, or stop/expand a search. Forwarded links need a live public HTTPS destination. Credentials, unsafe redirects and dead links refuse. Known posting URLs, normalized tracking variants and saved application variants deduplicate. New records are explicitly untrusted, with company and role left unknown until reviewed.
+
+```sh
+python3 tools/career.py --home /path/to/workspace intake configure forwarded --enabled yes --quota 5
+python3 tools/career.py --home /path/to/workspace intake add https://careers.example.org/job/123 --channel forwarded
+python3 tools/career.py --home /path/to/workspace intake status
+```
+
+HTTP equivalents are `GET /intake`, `POST /intake/channels {channel,enabled,quota}` and `POST /intake {url,channel}`. Saved answers keep their existing `GET /answers` and `POST /answers/ID` entrances. Matching meaning and scope control reuse across forms; country facts stay in their country, differing polarity stays distinct, and Ask me every time persists. Answer changes revoke existing approvals and require form read-back again.
+
+Read-only mail polling defaults off. To select an already connected sign-in account explicitly, set `mail = {"enabled":true,"account":"ACCOUNT","query":"in:inbox","max_pages":10}` in workspace settings. `career.py mail poll` calls only sign-in's documented `google read ACCOUNT --service gmail -- users messages list|get --params JSON` route, fetching metadata headers, never bodies or attachments. It does not send, label or mark read. `career.py mail status` and authenticated `GET /mail` show durable observations; `POST /mail/poll {}` requests a read.
+
+A known application's `submission.mail = {"account":"ACCOUNT","thread_id":"GMAIL_THREAD_ID","message_ids":["<known-outbound-message-id>"]}` supplies exact reply references. Save these from known application correspondence. Subject, sender and job data do not establish a match. Sent/draft messages do not match; zero or multiple matches stay uncertain or ambiguous. Mail observations never change application status. Subject and metadata snippet provide untrusted category hints; interviews, assessments and messages needing answers appear first, then rejections and viewed notices. Full bodies and attachments are not fetched.
+
+`.private/mail.json` retains the account/query contract, page cursor, seen IDs,
+observations, read window and failures. Existing `data/mail.json` is read without
+writes and copied into private state on the next successful state write, retaining
+the original. An existing harness watcher imports through
+`mail.import_watcher(root, watcher_path, account=ACCOUNT, query=QUERY)` on the
+migration destination, keeping its entire record, announced IDs and timestamp
+position. New users read back to their oldest known open application; subsequent
+reads advance from the saved checkpoint with a one-second overlap and ID dedup.
+
+Account/query changes use `mail.accept_config(root, old_contract=DIGEST,
+account=ACCOUNT, query=QUERY, by=SOURCE)`. The exact displayed old contract and
+requested settings must match; the prior cursor is archived and observations and
+account-scoped IDs survive. `SOURCE` records provenance and may name an agent
+acting on the user's configuration request. Acceptance changes neither settings
+nor polling enablement. The CLI `career.py mail accept-config` displays the
+change and asks for confirmation. Partial failures retain both page cursor and
+read window for a duplicate-free retry.
+
+Mail checking and immediate notification categories are the user's choices.
+Replies are recorded for the summary; drafting and sending happen when the user
+asks, and sending requires the current request. Calendar entries, assessments and
+employer choices impose no additional career policy. The scheduled reader has
+no reply/send entrance.
+
+Agent adapters use `intake.add(workflow, url, fetcher=..., channel="forwarded")`
+and `mail.poll(root, runner=..., instant=..., notifier=...)`. Scheduled callbacks
+receive `(workflow, config)` for fixed discovery/mail/summary stages only. Tests
+inject external dependencies and never use an actual mailbox or employer page.
+
+For an explicitly chosen **mail and forwarded-link intake only** daily run, use
+[settings-mail-intake.json](examples/settings-mail-intake.json) as a settings
+fragment. Merge its listed keys into the person's existing `settings.json`,
+merging nested objects and preserving every unlisted setting, channel and mail
+option; do not replace the whole settings file or the plugin's default example.
+Replace `REPLACE_WITH_EXISTING_SIGN_IN_ACCOUNT` with the person's explicitly
+chosen, already connected account before enabling this configuration. Every
+stage boolean is stated: intake and mail are on; gathering, scanning,
+filtering, curation and reminders are off. Gathering uses the run agent for
+new discovery, so this intake-only fragment leaves it off. The forwarded channel is independently
+enabled, with no reporting quota. `scheduled_scans: "Disabled"` also turns off
+the independent standalone scan; `daily_run.scan: false` alone would leave it
+eligible. This fragment enables no service and grants no application approval.
+Queue only explicitly forwarded links with `daily_run.py --home WORKSPACE
+enqueue HTTPS_URL --channel forwarded`, then use `daily_run.py --home WORKSPACE
+run` for a requested run. For an activated harness, both the outer Career folder
+and its `harness/` folder work as `WORKSPACE` or the scheduler's `CAREER_HOME`;
+both resolve settings, locks, queued links and run state inside `harness/`.
+
+For a separate, explicitly enabled application-preparation workflow, the public
+sequence is `career.py pick A approved`, `career.py fill A`, `career.py park A`,
+then `career.py pick B approved` and `career.py fill B`, with the same workspace
+selected through `--home` on every command. Park requires a complete, read-back,
+agent-reviewed form without a submission approval or attempt; any refusal keeps
+its slot. The person makes each pick through its terminal prompt or the app.
+Preview both with `career.py daily preview A B` saved to a workspace
+file, let the person inspect it, then let the person run `career.py daily approve
+--preview-file FILE` and type yes. Approval does not submit. A separately enabled
+runner submit stage processes active B first, then reopens A through
+`resume-approved` only if the exact saved fill/review, current material, identity,
+live content and personal decision remain valid. The runner supplies the current
+saved digests; they are not the daily preview's `seen` or `batch_digest` values.
+Warnings, unanswered coordination and changed contexts hold for personal review;
+attempted or uncertain submissions are never resumed. The mail/intake-only
+fragment above deliberately disables both application stages.
