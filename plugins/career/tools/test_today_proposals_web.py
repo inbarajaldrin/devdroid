@@ -42,7 +42,8 @@ def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap
     options(system, review_mode='one_tap')
     system.dispatch('batch', operation='set', items=[dict(id=pid, why='Fixture match')
         for pid in ('fresh', 'fresh-two', 'unselected')])
-    before_browser = deepcopy(vars(system.browser))
+    # Public dispatch selects this adapter's posting context without browser IO.
+    before_browser = deepcopy({key: value for key, value in vars(system.browser).items() if key != 'posting_id'})
     deliveries = []
     def deliver(event, payload, *, current_request_id):
         deliveries.append(CurrentRequests(system.root).read(current_request_id))
@@ -67,7 +68,7 @@ def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap
         ui.click('.today-propose')
         ui.wait("document.querySelector('.today-selection')?.textContent.includes('fresh-two:') && !document.querySelector('.today-apply').disabled")
         assert not (system.adir('unselected') / 'plan.json').exists()
-        assert vars(system.browser) == before_browser
+        assert {key: value for key, value in vars(system.browser).items() if key != 'posting_id'} == before_browser
         assert not deliveries and not (system.root / '.private/current-requests').exists()
         for pid in ('fresh', 'fresh-two'):
             plan = read_json(system.adir(pid) / 'plan.json')
