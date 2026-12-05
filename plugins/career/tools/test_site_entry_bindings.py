@@ -321,7 +321,8 @@ def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
         platform=dict(version=1,commands={},reader=dict(path='reader.js',sha256=hashlib.sha256(read_source.encode()).hexdigest()),entry_resolver=resolver),
         companies={'entry-bindings':dict(version=1,commands={'detail':rendered['command']})}))
     base=make_system(tmp_path)
-    profile=base.profile();profile['work_history']=[dict(title='Engineer',employer='Example Co',current=current,end=None if current else '2021-12')]
+    profile=base.profile();profile['work_history']=[dict(title='Engineer',employer='Example Co',end=None if current else '2021-12')]
+    if current is not None:profile['work_history'][0]['current']=current
     (tmp_path/'profile.yml').write_text(yaml.safe_dump(profile))
     settings=read_json(tmp_path/'settings.json');settings.update(live_browser_writes='Enabled',notifications='Disabled')
     write_json(tmp_path/'settings.json',settings)
@@ -347,6 +348,10 @@ def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
 def test_generated_entry_bindings_drive_actual_core_journey(generated_journey):
     workflow,reader,current=generated_journey
     workflow.dispatch('fill','job-one')
+    assert_generated_fill(workflow,reader,current)
+
+
+def assert_generated_fill(workflow,reader,current):
     fill=workflow.fill('job-one')
     assert fill['complete'] and all(row['verified'] for row in fill['rows'])
     assert reader.command('eval',"[document.getElementById('job-title').value,document.getElementById('job-employer').value,document.getElementById('job-current').checked,window.checks,window.adds,window.finalClicks]")==['Engineer','Example Co',current,int(current),0,0]
@@ -355,6 +360,33 @@ def test_generated_entry_bindings_drive_actual_core_journey(generated_journey):
     else:
         assert reader.command('eval',"[document.getElementById('end-month').value,document.getElementById('end-year').value]")==['12','2021']
     assert not reader.posts and not (workflow.root/'.private/current-requests').exists()
+
+
+@pytest.mark.parametrize('generated_journey',[None],indirect=True)
+@pytest.mark.parametrize('phone_answer,current',[('No',False),('Yes',True)])
+def test_generated_entry_unknown_current_requires_boolean_question_and_explicit_resume(generated_journey,phone_answer,current):
+    import questions
+    from runtime import Refused
+    workflow,reader,_=generated_journey
+    def untouched():
+        assert reader.command('eval',"[document.getElementById('job-title').value,document.getElementById('job-employer').value,document.getElementById('job-current').checked,document.getElementById('end-month').value,document.getElementById('end-year').value,window.checks,window.adds,window.finalClicks]")==['','',False,'','',0,0,0]
+        assert not (workflow.root/'.private/current-requests').exists()
+    with pytest.raises(Refused) as error:workflow.dispatch('fill','job-one')
+    assert error.value.code=='ENTRY_PLAN_HOLD'
+    assert 'current' not in workflow.profile()['work_history'][0]
+    untouched()
+    questions_for_fact=[q for q in questions.list_q(workflow.question_paths())
+                        if (q.get('applies_to')or{}).get('profile_key')=='work_history.0.current']
+    question,=questions_for_fact
+    assert question['kind']=='yesno' and question['applies_to']['profile_value_type']=='boolean'
+    assert question['applies_to']['entry_fact'] is True
+    answered=questions.answer(workflow.question_paths(),question['id'],phone_answer,by='phone')
+    assert answered.get('applied') and not answered.get('apply_error')
+    assert answered['answer_source']=='phone' and answered['answer']==phone_answer
+    assert workflow.profile()['work_history'][0]['current'] is current
+    untouched()  # Answering a data question does not resume the browser journey.
+    workflow.dispatch('fill','job-one')
+    assert_generated_fill(workflow,reader,current)
 
 
 @pytest.mark.parametrize('scenario',['complete','uncertified','legacy-id','unknown-current'])
