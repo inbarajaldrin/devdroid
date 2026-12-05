@@ -13,8 +13,9 @@ not prevent another eligible site from taking a free slot.
 
 The workspace's `.private/worker-slots/` contains scheduling metadata and kernel
 locks. An active worker holds its slot file open and exclusively locked through
-its callback. Unlocked slots are reusable regardless of old metadata. Capacity
-is released when the last owning descriptor closes, including after a crash.
+its callback. Unlocked slots are reusable regardless of old metadata. For work
+without a durable reservation, capacity is released when the last owning
+descriptor closes, including after a crash.
 Slots are not inherited across exec. A callback that forks without exec can
 retain capacity until its descendant closes the inherited descriptor; the queue
 does not free a potentially running descendant's slot. Release does not replay the interrupted
@@ -28,7 +29,9 @@ arrival-order guarantee between independent queues.
 
 Cancellation stops admission and workflow construction for waiting applications.
 Running callbacks receive the existing cancellation event and finish cooperatively.
-Exceptions release capacity and remain isolated in application receipts. Waiting
+Exceptions close their FD slots and remain isolated in application receipts.
+Active durable company reservations continue to consume capacity until the
+parent verifies terminal work and closes them. Waiting
 uses checked lock attempts and cancellation events; it creates no browser, agent
 session or submission grant.
 
@@ -41,3 +44,9 @@ outcome rules.
 configuration changes, cancellation and separate-process normal/crash release.
 `test_work_requests.py` checks the same queue inside real request execution with
 fixture workflows. These checks do not perform employer-site actions.
+
+Rows may include an explicit `company_key` for company serialization across
+sites and processes. [Durable company admission](company-admission.md) documents
+reservation callbacks, token-based FD deduplication, crash reconciliation and
+read-only inventory. A company agent ACK or parent FD exit does not release its
+active durable reservation.

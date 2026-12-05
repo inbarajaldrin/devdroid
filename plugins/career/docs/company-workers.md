@@ -89,7 +89,9 @@ is held while callbacks validate, verify or project an event.
 
 Q18 remains the parent's `WorkerQueue` admission: default three across the
 workspace, configurable count, default one per explicit adapter site shared
-across companies. This module creates no second capacity pool. The parent holds
+across companies. This module creates no second capacity pool. The parent uses
+[durable company admission](company-admission.md) to retain ownership across FD
+loss and to reconcile interrupted dispatches. The parent holds
 workspace/site admission through the actual verified result. **A queued /ask ACK
 does not release admission.** Poll `receipt(dispatch_id)` on checked receipt
 changes/cancellation; no polling path may redispatch. A receipt's `verified`
@@ -155,6 +157,14 @@ known session is persisted before post-call errors, and journal callbacks receiv
 `session-known`, `acceptance` or `unknown`, and `error` events. Custom message
 command templates cannot supply stock acceptance evidence and are refused for
 named workers. No `/ask` logic is cloned.
+
+`Agents(settings, root=None, *, message_runner=None)` accepts an optional
+`subprocess.run`-compatible runner for the stock `/ask` command only. It receives
+the real argv with `text=True, capture_output=True` and returns a
+`subprocess.CompletedProcess`; metadata/outcome files still determine delivery.
+The default uses the existing dependency wrapper around `subprocess.run`. Task
+transport and custom message templates keep their existing runner. Fixtures can
+inject this boundary while exercising real CompanyWorkers and Agents code.
 
 [Q21a context evidence](company-worker-context.md) documents the verified native
 Claude setting. `context_configuration(selected_role)` is the public pure
