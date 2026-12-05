@@ -1,4 +1,4 @@
-(async (hashFiles = true) => {
+(async (hashFiles = true, choiceCatalog = {}) => {
   const visible = el => {
     if (!el || !el.getClientRects().length || el.closest('details:not([open])')) return false;
     for (let node=el;node;node=node.parentElement) {
@@ -20,7 +20,7 @@
     };
     return el?read(el).replace(/\s+/g,' ').trim():'';
   };
-  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ').trim() || el.getAttribute('placeholder') || el.name || text(el);
+  const name=el=>el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || Array.from(el.labels || []).map(labelText).join(' ').trim() || questionLabel(el) || el.getAttribute('placeholder') || el.name || text(el);
   const selector=el=>{
     if(el.id && document.querySelectorAll('#'+CSS.escape(el.id)).length===1)return '#'+CSS.escape(el.id);
     const parts=[];
@@ -39,6 +39,8 @@
       const controls=Array.from(container.querySelectorAll('input,select,textarea')).filter(c=>c.type!=='hidden');
       if(controls.some(c=>!group.includes(c)))break;
       if(!group.every(c=>container.contains(c)))continue;
+      const labels=Array.from(container.querySelectorAll('label')).filter(label=>visible(label) && !label.querySelector('input,select,textarea') && !group.some(control=>Array.from(control.labels || []).includes(label)));
+      if(labels.length===1 && labelText(labels[0]))return labelText(labels[0]);
       const previous=node.previousElementSibling;
       if(previous && visible(previous) && !previous.matches('input,select,textarea') && !previous.querySelector('input,select,textarea,button')){
         const label=labelText(previous);if(label)return label;
@@ -56,6 +58,18 @@
   };
   const choiceVisible=el=>visible(el) || Array.from(el.labels || []).some(visible);
   const nativeUpload=el=>el.type==='file' && formOf(el)===activeForm && !el.disabled && !el.parentElement.closest('[hidden],[aria-hidden=true]') && (Array.from(el.labels || []).some(visible) || el.getAttribute('aria-label'));
+  const selectShell=el=>{
+    if(!el.matches('input.select__input[role=combobox][aria-autocomplete=list][aria-expanded]') || !el.id)return null;
+    const shell=el.closest('.select-shell');
+    return shell?.querySelectorAll('input[role=combobox]').length===1 && shell.querySelectorAll('.select__control').length===1 ? shell : null;
+  };
+  const choiceList=el=>{
+    const ids=(el.getAttribute('aria-controls') || '').trim().split(/\s+/);
+    if(ids.length!==1 || !ids[0])return null;
+    const list=document.getElementById(ids[0]);
+    return list?.getAttribute('role')==='listbox' && belongs(list) ? list : null;
+  };
+  const ownedMenus=new Set(Array.from(document.querySelectorAll('input[role=combobox]')).filter(el=>belongs(el) && visible(el) && selectShell(el)).map(choiceList).filter(Boolean));
   const widgetHelper=el=>{
     if(humanAction.test([name(el),questionLabel(el),precedingContext(el)].join(' ')))return false;
     // A hidden validity proxy belongs to its sole labelled combobox, not another answer.
@@ -90,14 +104,35 @@
       continue;
     }
     const type=el.tagName==='TEXTAREA'?'textarea':el.tagName==='SELECT'?'select':el.type || 'text';
-    if(el.getAttribute('role')==='combobox' && el.tagName!=='SELECT')unread(el,'Unread combobox: '+name(el));
+    const shell=selectShell(el);
+    if(el.getAttribute('role')==='combobox' && el.tagName!=='SELECT' && !shell)unread(el,'Unread combobox: '+name(el));
     if(el.tagName==='SELECT' && el.multiple)unread(el,'Unread multiple selection: '+name(el));
     const legend=el.closest('fieldset')?.querySelector('legend');
     const associated=Array.from(el.labels || []).map(labelText).join(' ').trim();
     const inferred=associated?'':questionLabel(el);
     let field={name:el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || associated || inferred || name(el),visible_name:associated || inferred,selector:selector(el),form:formKey(el),type,required:el.required || el.getAttribute('aria-required')==='true',value:el.value || '',section:text(legend),context:text(legend),human_only:type==='password' || /password|one-time-code/.test(el.autocomplete || '')};
     if(field.human_only && type!=='checkbox')field.value='';
-    if(multi){
+    if(shell){
+      const list=choiceList(el),key=selector(el),label=field.name,search=el.value || '';
+      if(shell.querySelector('.select__multi-value,.select__value-container--is-multi') || list?.getAttribute('aria-multiselectable')==='true')unread(el,'Unread multiple selection: '+label);
+      const optionKey=node=>node?.getAttribute('data-value') || Array.from(node?.querySelector('.iti__flag')?.classList || []).find(c=>/^iti__[a-z]{2}$/.test(c)) || '';
+      const live=Array.from(list?.querySelectorAll('[role=option]') || []).filter(option=>visible(option) && option.getAttribute('aria-disabled')!=='true').map(option=>({label:text(option),selector:selector(option),key:optionKey(option)}));
+      if(live.some(option=>!option.label) || new Set(live.map(option=>option.label)).size!==live.length)unread(el,'Ambiguous dropdown options: '+label);
+      const toggles=Array.from(shell.querySelectorAll('.select__indicators button[aria-label]')).filter(button=>!button.closest('.select__clear-indicator'));
+      const requires_search=toggles.length===0;
+      const cached=choiceCatalog[key],cachedQuery=cached?.query || '';
+      const inspected=!!(cached?.label===label && Array.isArray(cached.options) && cached.options.length && (search ? cachedQuery===search : !requires_search || cachedQuery));
+      const catalog=inspected?cached.options:live;
+      const selected=shell.querySelector('.select__single-value'),selected_key=optionKey(selected),selectedText=text(selected);
+      const keyed=selected_key && catalog.filter(option=>option.key===selected_key);
+      const value=selected_key ? keyed.length===1?keyed[0].label:'' : selectedText;
+      const emptyProxy=Array.from(shell.querySelectorAll('input[aria-hidden=true][required][tabindex="-1"]')).some(proxy=>!proxy.value);
+      const selection_known=shell.querySelectorAll('.select__single-value').length>1 ? false : selected ? !!value && (!selectedText || selectedText===value) : emptyProxy || !!shell.querySelector('.select__placeholder');
+      if(!selection_known)unread(el,'Unread selected dropdown identity: '+label);
+      const loading=[shell,list].some(root=>root && visible(root) && (root.getAttribute('aria-busy')==='true' || Array.from(root.querySelectorAll('[aria-busy=true],.select__loading-indicator,.select__menu-notice--loading')).some(visible)));
+      field={...field,type:'combobox',value,options:catalog.map(option=>option.label),choice:{label,open_selector:selector(shell.querySelector('.select__control')),search_selector:key,clear_selector:shell.querySelector('.select__clear-indicator')?selector(shell.querySelector('.select__clear-indicator')):null,
+        requires_search,search,query:search || (inspected?cachedQuery:''),expanded:el.getAttribute('aria-expanded')==='true',live,loading,ready:!!list && visible(list) && !loading,inspected,selected_key,selection_known},write:{command:'inspect-choice'}};
+    }else if(multi){
       const key=formKey(el)+':'+el.name;if(groups.has(key))continue;groups.add(key);
       field={...field,name:text(multi.label),visible_name:text(multi.label),context:text(multi.label),type:'multiselect',human_only:false,options:multi.options,value:multi.group.filter(r=>r.checked).map(name).join('; '),required:multi.group.some(r=>r.required) || multi.container?.getAttribute('aria-required')==='true' || /\*/.test(text(multi.label)),option_selectors:Object.fromEntries(multi.group.map(r=>[name(r),selector(r)]))};
       field.write={command:'toggle-options'};
@@ -117,14 +152,14 @@
     }else if(type==='checkbox'){field.value=el.checked?'Yes':'No';field.write={command:'check'};}
     else field.write={command:['date','month','number','time','datetime-local','week','color','range'].includes(type)?'type':'fill'};
     field.compare={mode:type==='tel'?'digits':'exact'};
-    field.context+=' '+precedingContext(el);
+    field.context+=' '+precedingContext(shell || el);
     const accessible=el.getAttribute('aria-label');
     if(accessible && field.visible_name && accessible.replace(/[\s*]+/g,' ').trim().toLowerCase()!==field.visible_name.replace(/[\s*]+/g,' ').trim().toLowerCase())unread(el,'Visible and accessible labels disagree: '+field.visible_name);
     field.human_only ||= humanAction.test([field.name,field.visible_name,field.context].join(' '));
     fields.push(field);
   }
   for(const el of document.querySelectorAll('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){
-    if(belongs(el) && visible(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea') && (el.tagName==='IFRAME' || el.isContentEditable || !el.hasAttribute('contenteditable')))unread(el,'Unread widget: '+name(el));
+    if(belongs(el) && visible(el) && !ownedMenus.has(el) && !el.matches('input,select,textarea') && !el.querySelector('input,select,textarea') && (el.tagName==='IFRAME' || el.isContentEditable || !el.hasAttribute('contenteditable')))unread(el,'Unread widget: '+name(el));
   }
   for(const el of document.querySelectorAll('[aria-pressed]'))if(belongs(el) && visible(el))unread(el,'Unread button answer: '+name(el));
   for(const el of (activeForm || document.body).querySelectorAll('*'))if(belongs(el) && visible(el) && (el.shadowRoot?.querySelector('input,select,textarea,button,[role=combobox],[role=listbox],[contenteditable=true]') || el.tagName.includes('-') && el.matches('[tabindex]:not([tabindex="-1"]),[role=button]')))unread(el,'Custom or shadow control requires a workspace reader');
@@ -132,7 +167,8 @@
   for(const field of fields)if(repeated.has(field.name) && field.section)field.name=field.section+' / '+field.name;
   const controls=Array.from(document.querySelectorAll('button,input[type=submit],a[href]')).filter(el=>visible(el) && belongs(el)).map(el=>{
     const label=el.tagName==='INPUT'?el.value || '':text(el);
-    return {name:label,visible_name:label,accessible_name:el.getAttribute('aria-label') || label,selector:selector(el),form:formKey(el),enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true',tag:el.tagName.toLowerCase(),in_form:!!formOf(el),href:el.href || null,blocking:!!el.closest('dialog,[aria-modal=true],[role=alertdialog]')};
+    const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(document.getElementById(id))).join(' ').trim() || label;
+    return {name:label || accessible,visible_name:label,accessible_name:accessible,selector:selector(el),form:formKey(el),enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true',tag:el.tagName.toLowerCase(),in_form:!!formOf(el),href:el.href || null,blocking:!!el.closest('dialog,[aria-modal=true],[role=alertdialog]')};
   });
   for(const c of controls)if(c.visible_name && c.visible_name.toLowerCase()!==c.accessible_name.toLowerCase())unreadable.push('Visible and accessible control names disagree');
   const body=document.body?.innerText || '',heading=text(Array.from(document.querySelectorAll('h1,h2,legend,[aria-current=step]')).find(visible)) || document.title || 'Application';
