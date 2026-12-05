@@ -105,6 +105,14 @@ an employer account or manufacturing a signed-in identity. Permission is
 rechecked at the sign-in browser boundary before every native write.
 
 `site_adapter_import.plan_import(source_tools)` returns a hashed source inventory.
+`snapshot_import_source(source_tools, destination)` copies only that Python and
+JavaScript tool closure into an empty directory outside the source tree. It
+replans before publishing the copy to detect source/dependency drift, and returns
+`source`, per-file `files` digests and `total_bytes`. Source initializers are never
+executed; records, media and unreferenced tools are excluded. This receipt proves
+the copied bytes only. Conversion, whole-effect fixtures and migration admission
+still require their own evidence. Use a private scratch destination for proof
+work; this helper does not publish OpenCLI adapters or move a career workspace.
 `convert(source_tools, destination_clis, domains={site: verified_hostname})`
 reads source without importing or running it and creates files only in the
 caller-provided staging directory. It refuses existing output files and escaping

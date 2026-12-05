@@ -11,9 +11,11 @@ import hashlib
 import json
 import re
 import subprocess
+import os
+import tempfile
 from pathlib import Path
 
-from runtime import Refused
+from runtime import Refused, assert_writable
 from site_adapters import OPENCLI_VERSION, identifier, inside
 from site_helper_port import port_helpers
 from site_helper_extensions import helper_tree
@@ -79,6 +81,42 @@ def plan_import(source_tools):
         dependencies=sorted([dict(path=name,sha256=digest(inside(root,name).read_bytes()),kind='python-dependency') for name in sorted(dependencies-entries)]+
             [dict(path=str(path.relative_to(root)),sha256=digest(raw),kind='opencli-dependency') for path,raw in js_dependencies.items()
              if str(path.relative_to(root)) not in entries],key=lambda row:row['path']))
+
+
+def snapshot_import_source(source_tools, destination):
+    """Copy only the planned tool closure as bytes into an isolated directory.
+
+    No source module is imported or executed. A second static plan detects
+    changed code, newly discovered dependencies and new entry points before
+    publication. The returned receipt is copy provenance, not port proof.
+    """
+    root, target = Path(source_tools).resolve(), Path(destination).resolve()
+    if root == target or root.is_relative_to(target) or target.is_relative_to(root):
+        raise Refused('ADAPTER_DESTINATION', 'Copy source tools outside the original tool tree.')
+    assert_writable(target)
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise Refused('ADAPTER_EXISTS', 'Preserve the existing destination and choose an empty code snapshot directory.')
+    plan = plan_import(root)
+    rows = plan['files'] + plan['dependencies']
+    contents = {}
+    for row in rows:
+        raw = inside(root, row['path']).read_bytes()
+        if digest(raw) != row['sha256']:
+            raise Refused('ADAPTER_SOURCE_CHANGED', 'Source changed while reading the tool snapshot; no copy was published.')
+        contents[row['path']] = raw
+    if plan_import(root) != plan:
+        raise Refused('ADAPTER_SOURCE_CHANGED', 'The source tool closure changed during the snapshot; no copy was published.')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.' + target.name + '-', dir=target.parent) as private:
+        stage = Path(private)
+        for relative, raw in contents.items():
+            path = inside(stage, relative)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+            path.chmod(0o600)
+        os.replace(stage, target)
+    return dict(version=1, source=plan, files={name:digest(raw) for name,raw in sorted(contents.items())},
+                total_bytes=sum(map(len,contents.values())))
 
 
 class Source:
