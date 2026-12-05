@@ -6,6 +6,7 @@ reviewed with the plan and journaled before invocation. Failed homes are retaine
 from __future__ import annotations
 
 import argparse
+import copy
 from dataclasses import dataclass
 import hashlib
 import json
@@ -17,6 +18,10 @@ import subprocess
 import sys
 import tempfile
 import uuid
+import re
+from urllib.parse import urlsplit
+
+import yaml
 
 import runtime
 from runtime import CODE, Refused, locked, now, read_json, write_json, write_text
@@ -104,7 +109,8 @@ def _mappings(source, harness):
     return selected
 
 
-def preview(source, *, destination=None, require_phone=True, operations=None, mail_account=None, mail_query=None):
+def preview(source, *, destination=None, require_phone=True, operations=None, mail_account=None, mail_query=None,
+            company_templates=None, site_mapping=None):
     source, destination = _roots(source, destination or standard_home())
     harness = (source / 'harness/data/postings').is_dir()
     from workspace import Workspace
@@ -120,33 +126,375 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
             'counts': counts, 'mappings': mappings,
             'require_phone': require_phone, 'operations': operations,
             'mail_account': mail_account, 'mail_query': mail_query,
+            'company_templates': copy.deepcopy(company_templates), 'site_mapping': copy.deepcopy(site_mapping),
             'archive_paths': ([m['source'] for m in _mappings(source, True)] +
                               ['harness/tools', 'harness/app', 'harness/web']) if harness
                              else [m['source'] for m in _mappings(source, False)],
             'preservation': 'All source bytes backed up; non-job projects stay in the original folder.'}
     if type(require_phone) is not bool:
         raise Refused('MIGRATION_CHOICE', 'Confirm whether the existing paired phone must switch with the web app.')
-    if harness and (source / 'harness/tools').is_dir():
-        plan['adapters'] = _adapter_preview(source / 'harness/tools')
+    for option in (company_templates, site_mapping):
+        if option is not None and not isinstance(option, dict):
+            raise Refused('MIGRATION_OPTIONS', 'Company templates and site mapping must be objects.')
+    material = source / 'harness' if harness else source
+    tools = material / 'tools'
+    config, settings, companies_present = _source_config(material)
+    if tools.is_dir() or companies_present or _site_settings(settings) or _platforms_present(material):
+        plan['adapters'] = _adapter_preview(material, tools if tools.is_dir() else None,
+                                             config, settings, companies_present,
+                                             templates=company_templates, site_mapping=site_mapping)
+    plan['registration_needs'] = plan.get('adapters', {}).get('registration_needs', [])
+    if harness:
+        intents = _legacy_intents(source)
+        changes = []
+        for original in Workspace(source).records('postings'):
+            normalized = _harness_record(source, original, intents)
+            if normalized.get('status') != original.get('status'):
+                changes.append({'id':original['id'], 'from':original.get('status'), 'to':normalized.get('status'),
+                                'attempted':bool((normalized.get('submission') or {}).get('attempted_at'))})
+        plan['record_transformations'] = {'statuses':changes, 'fresh_pick_required':True, 'legacy_approvals_are_history':True}
     plan['digest'] = digest(plan)
     return plan
 
 
-def _adapter_preview(source_tools):
-    from site_adapter_import import plan_import, convert
+SITE_KEYS = {'ats', 'board', 'workday', 'careers_url',
+             'note', 'notes', 'feed', 'feed_recipe', 'feed_recipes', 'page_script', 'page_scripts',
+             'search', 'searches', 'search_config', 'search_arguments', 'platforms', 'sign_in_site'}
+SETTINGS_SITE_KEYS = {'feed', 'feed_recipe', 'feed_recipes', 'page_script', 'page_scripts',
+                      'recipes', 'adapters', 'site_adapters', 'search_arguments', 'search_config', 'platforms'}
+
+
+def _source_config(material):
+    try:
+        path = material / 'companies.yml'
+        config = yaml.safe_load(path.read_text()) if path.exists() else {'companies': []}
+        settings = read_json(material / 'settings.json', {})
+        if not isinstance(config, dict) or not isinstance(config.get('companies', []), list) or not isinstance(settings, dict):
+            raise ValueError()
+        json.dumps([config, settings], allow_nan=False)
+        return config, settings, path.exists()
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as error:
+        raise Refused('MIGRATION_COMPANIES', 'Preserve and repair the source companies/settings before importing.') from error
+
+
+def _platforms_present(material):
+    return any((material / name).is_file() for name in ('platforms.yml', 'platforms.yaml', 'platforms.json'))
+
+
+def _site_settings(settings):
+    sources = settings.get('sources')
+    return bool(SETTINGS_SITE_KEYS.intersection(settings) or isinstance(sources, dict)
+                or isinstance(sources, list) and any(isinstance(row, dict) for row in sources))
+
+
+def _staged_files(stage):
+    rows = inventory(stage)
+    if any(row['kind'] == 'symlink' for row in rows):
+        raise Refused('MIGRATION_ADAPTERS', 'Executable adapter staging must not contain links.')
+    return {row['path']: row['sha256'] for row in rows if row['kind'] == 'file'}
+
+
+def _registrations(rows):
+    """Normalize exact declared registration metadata, never identity or permissions."""
+    from site_adapters import identifier
+    if not isinstance(rows, list):
+        raise Refused('MIGRATION_REGISTRATIONS', 'Provide the declared jobs registration list.')
+    grouped = {}
+    for row in rows:
+        if (not isinstance(row, dict) or row.get('account') != 'jobs'
+                or not isinstance(row.get('domains'), list) or not row['domains']
+                or any(not isinstance(host, str) or not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+', host) for host in row['domains'])
+                or not isinstance(row.get('required_for'), list) or not row['required_for']
+                or any(op not in ('search', 'detail', 'form', 'formfill', 'submit') for op in row['required_for'])
+                or row.get('registered', True) is not True):
+            raise Refused('MIGRATION_REGISTRATIONS', 'Registrations need jobs, a site key, exact declared domains and browser operations.')
+        site = identifier(row.get('site'))
+        value = grouped.setdefault(site, {'account':'jobs', 'site':site, 'domains':set(), 'required_for':set()})
+        value['domains'].update(row['domains'])
+        value['required_for'].update(row['required_for'])
+    return [{**grouped[site], 'domains':sorted(grouped[site]['domains']),
+             'required_for':sorted(grouped[site]['required_for'])} for site in sorted(grouped)]
+
+
+def _observed_site_mapping(company, material, config):
+    proposals = (company or {}).get('proposed_site_mapping', {})
+    if not isinstance(proposals, dict):
+        raise Refused('MIGRATION_BINDINGS', 'Observed site proposals must be a mapping.')
+    for name, proposal in proposals.items():
+        if (not isinstance(proposal, dict) or not isinstance(proposal.get('domains'), list) or not proposal['domains']
+                or not isinstance(proposal.get('domain_evidence'), list) or not proposal['domain_evidence']
+                or material is None or config is None):
+            raise Refused('MIGRATION_BINDINGS', 'Observed app hosts require source-root evidence in the preview.')
+        proven = set()
+        for evidence in proposal['domain_evidence']:
+            if (not isinstance(evidence, dict) or not isinstance(evidence.get('path'), str)
+                    or type(evidence.get('company_index')) is not int or not 0 <= evidence['company_index'] < len(config.get('companies', []))):
+                raise Refused('MIGRATION_BINDINGS', 'Observed host evidence must identify its source and company index.')
+            from site_adapters import inside
+            path = inside(material, evidence['path'])
+            original = config['companies'][evidence['company_index']]
+            if (not path.is_file() or path.is_symlink() or checksum(path) != evidence.get('sha256')
+                    or (company.get('source_files') or {}).get(evidence['path']) != evidence.get('sha256')
+                    or original.get('name') != name):
+                raise Refused('MIGRATION_BINDINGS', 'Observed app host evidence differs from the exact source bytes/company.')
+            if evidence.get('kind') == 'company':
+                data = yaml.safe_load(path.read_text())
+                index = evidence.get('index')
+                if (not isinstance(data, dict) or type(index) is not int or not isinstance(data.get('companies'), list)
+                        or not 0 <= index < len(data['companies']) or data['companies'][index] != original
+                        or evidence.get('field') not in ('workday.host', 'careers_url')):
+                    raise Refused('MIGRATION_BINDINGS', 'Company host evidence needs its original row and declared application field.')
+                value = original
+                for key in evidence['field'].split('.'):
+                    value = value.get(key) if isinstance(value, dict) else None
+            elif evidence.get('kind') == 'posting':
+                data = read_json(path)
+                if (Path(evidence['path']).parent != Path('data/postings') or path.suffix != '.json'
+                        or not isinstance(data, dict) or data.get('company') != name
+                        or evidence.get('field') not in ('url', 'apply_url', 'application_url')):
+                    raise Refused('MIGRATION_BINDINGS', 'Posting host evidence needs the original company application URL.')
+                value = data.get(evidence['field'])
+            else:
+                raise Refused('MIGRATION_BINDINGS', 'App-host evidence must be an actual company or posting record.')
+            if not isinstance(value, str) or value != evidence.get('value') or any(c in value for c in '\r\n\t\0'):
+                raise Refused('MIGRATION_BINDINGS', 'Observed evidence must preserve its exact source field value.')
+            observed = urlsplit(value if '://' in value else 'https://' + value)
+            if (observed.scheme != 'https' or observed.username or observed.password
+                    or observed.hostname != evidence.get('domain') or evidence['domain'] not in proposal['domains']):
+                raise Refused('MIGRATION_BINDINGS', 'Observed host evidence must be a declared HTTPS application host.')
+            proven.add(evidence['domain'])
+        if proven != set(proposal['domains']):
+            raise Refused('MIGRATION_BINDINGS', 'Every proposed application host needs its own source evidence.')
+    return proposals
+
+
+def _base_binding_state(base, company, stage, site_mapping, *, material=None, config=None):
+    """Cover only exact missing-domain reader items; retain the original receipt."""
+    pending = base.get('pending', []) if base else []
+    if not isinstance(pending, list) or any(not isinstance(row, dict) for row in pending):
+        raise Refused('MIGRATION_BINDINGS', 'Base pending entries must identify their source modules.')
+    proofs = company.get('resolved_base_bindings', []) if company else []
+    if not isinstance(proofs, list):
+        raise Refused('MIGRATION_BINDINGS', 'Resolved bindings must be an explicit list.')
+    canonical = company.get('companies', {}).get('companies', []) if company else []
+    sources = {row['path']:row['sha256'] for row in (base or {}).get('source', {}).get('files', [])}
+    explicit = {} if site_mapping is None else site_mapping
+    observed = _observed_site_mapping(company, material, config)
+    covered = set()
+    namespaces = {}
+    from site_adapters import SiteAdapters, inside
+    for proof in proofs:
+        if not isinstance(proof, dict) or type(proof.get('index')) is not int or not 0 <= proof['index'] < len(canonical):
+            raise Refused('MIGRATION_BINDINGS', 'A resolved reader needs its exact original company index.')
+        row = canonical[proof['index']]
+        requested = explicit.get(row['name'], {})
+        chosen = requested if isinstance(requested, dict) and 'domains' in requested else observed.get(row['name'], requested)
+        reader = proof.get('reader')
+        if (not isinstance(chosen, dict) or not isinstance(chosen.get('domains'), list) or len(chosen['domains']) != 1
+                or proof.get('domains') != chosen['domains'] or not isinstance(proof.get('source'), str) or proof['source'] not in sources
+                or proof.get('source_sha256') != sources[proof['source']]
+                or proof.get('adapter') != row.get('adapter') or proof.get('login') != row.get('login')
+                or proof.get('site') != row.get('login') or proof.get('adapter_company') != row.get('adapter_company')
+                or proof.get('command_site') != chosen.get('command_site', row.get('adapter_company'))
+                or not isinstance(proof.get('required_for'), list) or any(not isinstance(op, str) for op in proof['required_for']) or sorted(proof['required_for']) != ['form', 'formfill', 'submit']
+                or not isinstance(reader, dict) or not isinstance(reader.get('sha256'), str)):
+            raise Refused('MIGRATION_BINDINGS', 'A reader binding must match explicit app hosts, company namespace and exact source bytes.')
+        file = inside(stage, reader.get('path'))
+        if not file.is_file() or checksum(file) != reader['sha256']:
+            raise Refused('MIGRATION_BINDINGS', 'A generated reader template differs from the binding proof.')
+        described = SiteAdapters(stage).describe(row['adapter'], company=row['adapter_company'])
+        actual_reader = described.get('reader') or {}
+        if (actual_reader.get('sha256') != reader['sha256'] or
+                actual_reader.get('path') != str(file)):
+            raise Refused('MIGRATION_BINDINGS', 'The proven template must be the effective company reader.')
+        if described.get('login') != proof['login']:
+            raise Refused('MIGRATION_BINDINGS', 'Effective company login differs from its binding proof.')
+        for operation in proof['required_for']:
+            command = described['commands'].get(operation, {})
+            if (command.get('site') != proof['command_site'] or command.get('domain') != proof['domains'][0]
+                    or command.get('transport', 'sign-in') != 'sign-in' or command.get('browser') is False):
+                raise Refused('MIGRATION_BINDINGS', 'Generated browser commands do not match the proven namespace and origin.')
+        previous = namespaces.setdefault(proof['command_site'], proof['index'])
+        if previous != proof['index']:
+            raise Refused('MIGRATION_BINDINGS', 'Company browser namespaces must be unique even when login aliases are shared.')
+        key = (proof['source'], proof['adapter'], proof['index'])
+        if key in covered:
+            raise Refused('MIGRATION_BINDINGS', 'A source/company binding must be unambiguous.')
+        covered.add(key)
+    unresolved = []
+    for item in pending:
+        required = [index for index,row in enumerate(canonical) if row.get('adapter') == item.get('site')]
+        if (item.get('reason') == 'Missing verified domain' and required and
+                all((item.get('source'), item.get('site'), index) in covered for index in required)):
+            continue
+        unresolved.append(item)
+    checks = (base or {}).get('binding_checks', [])
+    if any(check.get('status') != 'verified' for check in checks):
+        unresolved.append({'reason':'Unproved base visible read/fill/guard checks', 'binding_checks':checks})
+    if base and base.get('complete') is not True and not pending and not checks:
+        unresolved.append({'reason':'Base converter did not prove completion.'})
+    return {'unresolved_base_pending':unresolved, 'resolved_base_bindings':proofs}
+
+
+def _convert_adapters(material, tools, stage, config, settings, companies_present, *, templates=None, site_mapping=None):
+    base = None
+    if tools is not None:
+        from site_adapter_import import convert
+        base = convert(tools, stage)
+        if not isinstance(base, dict) or base.get('files') != _staged_files(stage):
+            raise Refused('MIGRATION_ADAPTERS', 'Site converter files differ from its receipt.')
+    company = None
+    if companies_present or _site_settings(settings) or _platforms_present(material):
+        from site_company_import import convert_companies
+        company = convert_companies(copy.deepcopy(dict(config, settings=settings)), stage, source_root=material,
+                                    templates=copy.deepcopy(templates), site_mapping=copy.deepcopy(site_mapping))
+        if (not isinstance(company, dict) or not isinstance(company.get('companies'), dict)
+                or not isinstance(company.get('company_mapping'), list) or not isinstance(company.get('files'), dict)
+                or 'settings' in company and not isinstance(company['settings'], dict)):
+            raise Refused('MIGRATION_COMPANIES', 'Company conversion returned no canonical config and mapping receipt.')
+        if company.get('complete') is True:
+            canonical = company['companies'].get('companies', [])
+            original = config.get('companies', [])
+            mapping = company['company_mapping']
+            if (not isinstance(canonical, list) or len(canonical) != len(original)
+                    or any(not isinstance(row, dict) or type(row.get('index')) is not int for row in mapping)
+                    or sorted(row['index'] for row in mapping) != list(range(len(original)))
+                    or any(not isinstance(row, dict) or SITE_KEYS.intersection(row) for row in canonical)):
+                raise Refused('MIGRATION_COMPANIES', 'Every company needs a canonical mapping without legacy site code.')
+            for row in mapping:
+                index = row['index']
+                if (any(row.get(key) != canonical[index].get(key) for key in ('name', 'login', 'adapter', 'adapter_company'))
+                        or row.get('name') != original[index].get('name')
+                        or not isinstance(row.get('source_sha256'), str) or not re.fullmatch(r'[0-9a-f]{64}', row['source_sha256'])
+                        or row.get('pending') or row.get('binding_pending')):
+                    raise Refused('MIGRATION_COMPANIES', 'Canonical company bindings must match their complete source mapping.')
+            if 'settings' not in company and _site_settings(settings):
+                raise Refused('MIGRATION_COMPANIES', 'Legacy site settings require an explicit cleaned settings receipt.')
+    final = _staged_files(stage)
+    declared = dict(base['files'] if base else {})
+    if company:
+        declared.update(company['files'])
+    if declared != final:
+        raise Refused('MIGRATION_BYTES', 'Combined company/site file hashes differ from private staging.')
+    registrations = []
+    if company:
+        for row in [*company['company_mapping'], *company.get('platform_mapping', [])]:
+            if not isinstance(row, dict):
+                raise Refused('MIGRATION_COMPANIES', 'Company mappings must be objects.')
+            declared = row.get('registration_needs', [])
+            if not isinstance(declared, list):
+                raise Refused('MIGRATION_REGISTRATIONS', 'Company registration needs must be a list.')
+            registrations.extend(need for need in declared if need.get('domains'))
+    # Also inspect effective company layers, including inherited browser commands.
+    if company and company.get('complete') is True:
+        from site_adapters import SiteAdapters
+        for row in company['companies'].get('companies', []):
+            if row.get('adapter'):
+                described = SiteAdapters(stage).describe(row['adapter'], company=row.get('adapter_company'))
+                registrations.extend(described.get('registration_needs', []))
+    bindings = _base_binding_state(base, company, stage, site_mapping, material=material, config=config)
+    # Platform-only protected searches also need exact site registration metadata.
+    used = {row.get('adapter') for row in (company or {}).get('companies', {}).get('companies', [])}
+    binding_pending = []
+    from site_adapters import SiteAdapters
+    for manifest in stage.glob('*/career.json'):
+        if manifest.parent.name in used:
+            continue
+        described = SiteAdapters(stage).describe(manifest.parent.name)
+        for need in described.get('registration_needs', []):
+            if need.get('domains'):
+                registrations.append(need)
+            else:
+                binding_pending.append({'source':manifest.relative_to(stage).as_posix(), 'site':need.get('site'),
+                                        'required_for':need.get('required_for'), 'reason':'Missing declared browser origin',
+                                        'code':'BINDING_PENDING'})
+    complete = (not bindings['unresolved_base_pending'] and not binding_pending
+                and (company is None or company.get('complete') is True and not company.get('pending')))
+    cadence = (company or {}).get('platform_settings', {}).get('cadence', {})
+    if not isinstance(cadence, dict):
+        raise Refused('MIGRATION_SETTINGS', 'Preserved source cadence must be an exact mapping.')
+    source_selections = _platform_selections(company, settings)
+    audit = {'companies':len((company or {}).get('company_mapping', [])),
+             'platforms':len((company or {}).get('platform_mapping', [])),
+             'limitations':len((company or {}).get('limitations', [])),
+             'source_cadence_keys':list(cadence), 'source_cadence_sha256':digest(cadence),
+             'source_selections':len(source_selections or []), 'source_selections_sha256':digest(source_selections)}
+    return {'conversion':base, 'company_conversion':company, 'files':final, **bindings, 'audit':audit,
+            'source_selections':source_selections,
+            'binding_pending':binding_pending, 'complete':complete,
+            'registration_needs':_registrations(registrations)}
+
+
+def _adapter_preview(material, tools, config, settings, companies_present, *, templates=None, site_mapping=None):
     root = _safe_root(Path.home() / '.opencli/clis')
     with tempfile.TemporaryDirectory(prefix='career-import-preview-') as scratch:
-        receipt = convert(source_tools, Path(scratch))
-        files = {row['path']: row['sha256'] for row in inventory(scratch) if row['kind'] == 'file'}
-        if not isinstance(receipt, dict) or receipt.get('files') != files:
-            raise Refused('MIGRATION_ADAPTERS', 'Converter files differ from its preview receipt.')
+        receipt = _convert_adapters(material, tools, Path(scratch), config, settings, companies_present,
+                                    templates=templates, site_mapping=site_mapping)
     targets = {}
-    for relative in files:
+    for relative in receipt['files']:
         path = _safe_root(root / relative)
         if not path.is_relative_to(root) or (path.exists() and not path.is_file()):
             raise Refused('MIGRATION_ADAPTERS', 'Invalid adapter publication path.')
         targets[relative] = {'sha256': checksum(path), 'mode': stat.S_IMODE(path.stat().st_mode)} if path.exists() else None
-    return {'source': plan_import(source_tools), 'conversion': receipt, 'targets': targets}
+    return {**receipt, 'source_tools':tools.relative_to(material).as_posix() if tools is not None else None,
+            'targets':targets}
+
+
+def _settings_changes(current, original, cleaned):
+    result = dict(current)
+    for key in original.keys() - cleaned.keys():
+        result.pop(key, None)
+    for key, value in cleaned.items():
+        if key not in original or value != original[key]:
+            if isinstance(value, dict) and isinstance(original.get(key), dict) and isinstance(result.get(key), dict):
+                result[key] = _settings_changes(result[key], original[key], value)
+            else:
+                result[key] = value
+    return result
+
+
+def _platform_selections(company, settings):
+    """Included legacy platforms are choices; optional backend advertisements are not."""
+    if 'sources' in settings or not (company or {}).get('platform_mapping'):
+        return None
+    from site_adapters import identifier
+    selected = []
+    for row in company['platform_mapping']:
+        if (not isinstance(row, dict) or not isinstance(row.get('name'), str) or not row['name']
+                or type(row.get('enabled')) is not bool or not isinstance(row.get('channel'), str)):
+            raise Refused('MIGRATION_SOURCES', 'Platform choices need their original name, enabled choice and method.')
+        selected.append({'name':row['name'], 'adapter':identifier(row.get('adapter')),
+                         'enabled':row['enabled'], 'channel':row['channel']})
+    return selected
+
+
+def _apply_company_config(stage, receipt, original_settings):
+    company = receipt.get('company_conversion')
+    if company is None:
+        return
+    write_text(stage / 'companies.yml', yaml.safe_dump(company['companies'], sort_keys=False, allow_unicode=True))
+    current = read_json(stage / 'settings.json', {})
+    if 'settings' in company:
+        current = _settings_changes(current, original_settings, company['settings'])
+    if receipt.get('source_selections') is not None:
+        current['sources'] = copy.deepcopy(receipt['source_selections'])
+    cadence = company.get('platform_settings', {}).get('cadence', {})
+    if cadence:
+        if current.get('source_cadence') not in (None, cadence):
+            raise Refused('MIGRATION_SETTINGS', 'Source cadence choices conflict; preserve both and review before switching.')
+        current['source_cadence'] = copy.deepcopy(cadence)
+    if receipt['registration_needs']:
+        current['account'] = 'jobs'
+    write_json(stage / 'settings.json', current)
+
+
+def _registration_proof(needs, carry):
+    if not needs:
+        return []
+    actual = _registrations(carry.get('registrations'))
+    if actual != needs:
+        raise Refused('MIGRATION_REGISTRATIONS', 'Carry must prove exactly the previewed jobs site/domain registrations before switching. Registration is not signed-in identity or submit permission.')
+    return actual
 
 
 @dataclass
@@ -180,6 +528,122 @@ def _verify(source, backup, expected):
         raise Refused('MIGRATION_BYTES', 'Source or backup bytes changed; preserve this attempt and preview again.')
 
 
+def _legacy_intents(raw):
+    result = []
+    for file in (raw / 'applications').rglob('submit-intent.json'):
+        try:
+            value = read_json(file)
+        except (OSError, ValueError) as error:
+            raise Refused('MIGRATION_RECORD', 'Preserve and inspect an unreadable submission tombstone.') from error
+        if not isinstance(value, dict):
+            raise Refused('MIGRATION_RECORD', 'Submission tombstones must be objects; preserve them for review.')
+        result.append((file.relative_to(raw).as_posix(), value))
+    return result
+
+
+def _harness_record(source, original, intents):
+    """Keep attempts immutable and make unattempted legacy picks require a fresh tap."""
+    from workspace import application_dir, submission_record
+    rec = copy.deepcopy(original)
+    ruling = rec.get('ruling') or {}
+    if not isinstance(ruling, dict) or not isinstance(rec.get('submission') or {}, dict):
+        raise Refused('MIGRATION_RECORD', 'Preserve and review malformed legacy ruling/submission evidence.')
+    material = rec.get('materials') or {}
+    if not isinstance(material, dict):
+        raise Refused('MIGRATION_RECORD', 'Application material links must be an object.')
+    folder = None
+    if any(material.get(k) for k in ('application_dir', 'form_fill_json', 'review_json', 'form_answers_md')) or rec.get('title') and rec.get('first_seen'):
+        folder = application_dir(source, rec).relative_to(source).as_posix()
+    if folder and (source / folder).is_dir() and not material.get('application_dir'):
+        rec['materials'] = dict(material, application_dir=folder)
+    observed = []
+    for relative, intent in intents:
+        if Path(relative).parent.as_posix() == folder or intent.get('posting_id') == rec['id']:
+            observed.append({'path':relative, 'record':copy.deepcopy(intent)})
+            if any(intent.get(k) for k in ('attempted_at', 'clicked_at', 'submitted_at', 'confirmed_at')):
+                merged = dict(rec.get('submission') or {})
+                for key, value in intent.items():
+                    merged.setdefault(key, value)
+                rec['submission'] = merged
+    rec = submission_record(source, rec)
+    metadata = {'version':1, 'source_layout':'harness', 'legacy_status':original.get('status'),
+                'legacy_ruling':copy.deepcopy(ruling),
+                'legacy_selection':{key:copy.deepcopy(original[key]) for key in ('selection', 'selected', 'picked', 'selected_at', 'selected_by', 'rulings') if key in original}}
+    if observed:
+        metadata['submission_tombstones'] = observed
+    if 'career_import' in rec:
+        metadata['previous'] = rec['career_import']
+    rec['career_import'] = metadata
+    if not (rec.get('submission') or {}).get('attempted_at') and rec.get('status') in ('queued', 'approved'):
+        rec['status'] = 'new'
+        rec['ruling'] = {}
+    else:
+        rec['ruling'] = copy.deepcopy(ruling)
+    for key in ('submit_digest', 'submit_approved_at', 'submit_approved_by', 'submit_request', 'submit_request_id'):
+        rec['ruling'].pop(key, None)
+    return rec
+
+
+def _archive_legacy_forms(stage, rec):
+    """Move obsolete active schemas to history; submission tombstones stay active."""
+    from workspace import application_dir
+    folder = application_dir(stage, rec)
+    fill = read_json(folder / 'form_fill.json')
+    review = read_json(folder / 'review.json')
+    bad_fill = (folder / 'form_fill.json').is_file() and (not isinstance(fill, dict) or fill.get('posting_id') != rec['id'] or
+        not isinstance(fill.get('rows'), list) or any(not isinstance(row, dict) or not row.get('name') for row in fill['rows']))
+    bad_review = (folder / 'review.json').is_file() and (not isinstance(review, dict) or not isinstance(review.get('boxes'), list) or
+        bool(review['boxes']) and (not review.get('fill_digest') or any(not isinstance(box, dict) or not box.get('name') for box in review['boxes'])))
+    historical_navigation = any((folder / name).is_file() for name in ('plan.json', 'steps.json'))
+    if not bad_fill and not bad_review and not historical_navigation:
+        return
+    active = {name:(folder / name).read_bytes() for name in ('form_fill.json', 'review.json', 'plan.json', 'steps.json') if (folder / name).is_file()}
+    fingerprint = digest({name:hashlib.sha256(data).hexdigest() for name,data in active.items()})
+    history = folder / 'history/imported' / fingerprint
+    if history.exists():
+        raise Refused('MIGRATION_HISTORY', 'An imported form history destination already exists; retain it before continuing.')
+    history.mkdir(parents=True, mode=0o700)
+    archived = []
+    for name, data in active.items():
+        old = folder / name
+        target = history / name
+        old_relative = 'applications/' + old.relative_to(stage / 'data/applications').as_posix()
+        new_relative = 'applications/' + target.relative_to(stage / 'data/applications').as_posix()
+        old.rename(target)
+        for key, value in (rec.get('materials') or {}).items():
+            if value == old_relative:
+                rec['materials'][key] = new_relative
+        archived.append({'original':old_relative, 'history':new_relative, 'sha256':hashlib.sha256(data).hexdigest()})
+    metadata = rec.get('career_import')
+    if not isinstance(metadata, dict):
+        metadata = {'version':1, 'source_layout':'career', **({'previous':metadata} if metadata is not None else {})}
+        rec['career_import'] = metadata
+    metadata['archived_artifacts'] = archived
+
+
+def _archive_browser_contexts(stage):
+    paths = [stage / name for name in ('data/active.json', '.private/active.json', '.private/browser-context.json',
+             '.private/browser_context.json', '.private/browser-contexts.json', '.private/browser-session.json')]
+    paths.extend((stage / '.private/application-sessions').glob('*.json'))
+    paths.extend((stage / '.private/current-requests').glob('*.json'))
+    paths = [path for path in paths if path.is_file()]
+    if not paths:
+        return
+    fingerprint = digest({path.relative_to(stage).as_posix():checksum(path) for path in paths})
+    history = stage / '.private/history/imported-browser' / fingerprint
+    history.mkdir(parents=True, mode=0o700)
+    rows = []
+    for path in paths:
+        relative = path.relative_to(stage)
+        target = history / relative
+        if target.exists():
+            raise Refused('MIGRATION_HISTORY', 'A browser context history destination already exists.')
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        rows.append({'original':relative.as_posix(), 'history':target.relative_to(stage).as_posix(), 'sha256':checksum(path)})
+        path.rename(target)
+    write_json(history / 'manifest.json', {'version':1, 'authority':'historical only; original browser quiesced; current requests must be issued again', 'files':rows})
+
+
 def _native(stage, plan, raw):
     for mapping in plan['mappings']:
         original, copied = raw / mapping['source'], stage / mapping['target']
@@ -202,12 +666,19 @@ def _native(stage, plan, raw):
         services.rename(stage / '.private/imported-services')
     prepare(stage, service_home=plan['destination'], preserve=True)
     _resume_paths(stage, plan)
+    _archive_browser_contexts(stage)
     if plan['layout'] != 'harness':
+        for path in (stage / 'data/postings').glob('*.json'):
+            record = read_json(path)
+            _archive_legacy_forms(stage, record)
+            if (record.get('career_import') or {}).get('archived_artifacts'):
+                write_json(path, record)
         return
-    from workspace import Workspace, submission_record
+    from workspace import Workspace
     source = Path(plan['source'])
+    intents = _legacy_intents(raw)
     for path in (stage / 'data/postings').glob('*.json'):
-        rec = submission_record(source, read_json(path))
+        rec = _harness_record(source, read_json(path), intents)
         # Absolute artifact links become portable; raw records stay byte-exact in the backup.
         materials = rec.get('materials') or {}
         for key, value in materials.items():
@@ -219,10 +690,7 @@ def _native(stage, plan, raw):
                     materials[key] = old.relative_to(source / 'harness').as_posix()
                 else:
                     raise Refused('MIGRATION_PATH', 'An application artifact points outside the source; review it before importing.')
-        # Saved approvals are evidence, never a current request.
-        ruling = rec.get('ruling') or {}
-        for key in ('submit_digest', 'submit_approved_at', 'submit_approved_by', 'submit_request'):
-            ruling.pop(key, None)
+        _archive_legacy_forms(stage, rec)
         write_json(path, rec)
     write_json(stage / 'data/chat.json', Workspace(source).listing('chat'))
     write_json(stage / '.private/import.json', {'version': 1, 'layout': 'harness', 'source': str(source)})
@@ -292,7 +760,7 @@ def _archive(context, modes, *, restore=False):
 def _effect(operations, name, context, journal, save):
     journal['effects'].append({'name': name, 'state': 'started', 'at': now()})
     save()
-    result = getattr(operations, name)(dict(context))
+    result = getattr(operations, name)(copy.deepcopy(context))
     if not isinstance(result, dict) or result.get('ok') is not True:
         raise Refused('MIGRATION_' + name.upper(), 'Migration ' + name + ' did not report success.')
     journal['effects'][-1].update(state='complete', result=result)
@@ -305,7 +773,7 @@ def _readiness(operations, context, require_phone):
         from screens import readiness
         result = readiness(Path(context['home']), require_phone=require_phone)
     else:
-        result = operations.readiness(dict(context))
+        result = operations.readiness(copy.deepcopy(context))
     if (not isinstance(result, dict) or result.get('ready') is not True
             or result.get('protocol') != 1 or result.get('web_ready') is not True
             or (require_phone and result.get('phone_ready') is not True)):
@@ -330,11 +798,13 @@ def _validate_operations(operations):
 def check_readiness(plan, *, operations):
     _validate_plan(plan)
     _validate_operations(operations)
+    if 'adapters' in plan and plan['adapters'].get('complete') is not True:
+        raise Refused('MIGRATION_ADAPTERS', 'Resolve every pending site/company binding before updating.')
     source, destination = _roots(plan['source'], plan['destination'])
     context = {'source': str(source), 'destination': str(destination),
                'home': str(source / 'harness' if plan['layout'] == 'harness' else source),
-               'require_phone': plan['require_phone']}
-    return {'ok': True, **_readiness(operations, context, plan['require_phone'])}
+               'require_phone': plan['require_phone'], 'registration_needs':plan.get('registration_needs', [])}
+    return {'ok': True, 'registration_needs':plan.get('registration_needs', []), **_readiness(operations, context, plan['require_phone'])}
 
 
 def migrate(plan, *, confirmation, operations):
@@ -346,12 +816,13 @@ def migrate(plan, *, confirmation, operations):
     source, destination = _roots(plan['source'], plan['destination'])
     if preview(source, destination=destination, require_phone=plan['require_phone'],
                operations=plan['operations'], mail_account=plan.get('mail_account'),
-               mail_query=plan.get('mail_query')) != plan:
+               mail_query=plan.get('mail_query'), company_templates=plan.get('company_templates'),
+               site_mapping=plan.get('site_mapping')) != plan:
         raise Refused('MIGRATION_STALE', 'Source changed after preview; review a fresh plan.')
     parent = _safe_root(destination.parent)
     context = {'source': str(source), 'destination': str(destination),
                'home': str(source / 'harness' if plan['layout'] == 'harness' else source),
-               'require_phone': plan['require_phone']}
+               'require_phone': plan['require_phone'], 'registration_needs':plan.get('registration_needs', [])}
     _readiness(operations, context, plan['require_phone'])
     with locked(parent / '.career-migration', blocking=False):
         return _migrate(plan, source, destination, operations)
@@ -375,7 +846,9 @@ def _migrate(plan, source, destination, operations):
     raw = stage / '.private/backups' / attempt.name / 'source'
     context = {'source': str(source), 'destination': str(destination), 'home': str(stage),
                'attempt': str(attempt), 'require_phone': plan['require_phone'],
-               'evidence': str(attempt / 'receipt.json')}
+               'evidence': str(attempt / 'receipt.json'),
+               'registration_needs':plan.get('registration_needs', []),
+               'company_mapping':plan.get('adapters', {}).get('company_conversion', {}).get('company_mapping', []) if plan.get('adapters', {}).get('company_conversion') else []}
     journal = {'version': 1, **context, 'plan': plan, 'status': 'started', 'effects': [], 'created_at': now()}
     pointer = runtime.WORKSPACE_CONFIG
     _safe_root(pointer)
@@ -398,30 +871,34 @@ def _migrate(plan, source, destination, operations):
         _copy(source, raw)
         _verify(source, raw, plan['files'])
         _native(stage, plan, raw)
-        _watcher(stage, plan)
         from workspace import Workspace
         if Workspace(stage).inspect()['counts'] != plan['counts']:
             raise Refused('MIGRATION_COUNTS', 'Imported record counts differ from the preview.')
         if 'adapters' in plan:
-            from site_adapter_import import convert
+            material = source / 'harness' if plan['layout'] == 'harness' else source
+            relative_tools = plan['adapters']['source_tools']
+            config, settings, companies_present = _source_config(material)
             adapter_stage = stage / '.private/opencli-stage'
             adapter_stage.mkdir(mode=0o700)
-            receipt = convert(source / 'harness/tools', adapter_stage)
-            staged = {row['path']: row['sha256'] for row in inventory(adapter_stage) if row['kind'] == 'file'}
+            receipt = _convert_adapters(material, material / relative_tools if relative_tools else None,
+                                        adapter_stage, config, settings, companies_present,
+                                        templates=plan.get('company_templates'), site_mapping=plan.get('site_mapping'))
             journal['adapters'] = receipt
             save()
-            if (not isinstance(receipt, dict) or receipt.get('files') != staged or receipt.get('complete') is not True
-                    or receipt != plan['adapters']['conversion']):
-                raise Refused('MIGRATION_ADAPTERS', 'Adapter conversion has pending evidence; retain and resolve every item before switching.')
-            journal['adapters'] = receipt
-            save()
+            expected = {k:v for k,v in plan['adapters'].items() if k not in ('targets', 'source_tools')}
+            if receipt != expected or receipt['complete'] is not True:
+                raise Refused('MIGRATION_ADAPTERS', 'Site/company conversion has pending or changed evidence; retain and resolve it before switching.')
+            _apply_company_config(stage, receipt, settings)
+        _watcher(stage, plan)
         journal['readiness'] = _readiness(operations, context, plan['require_phone'])
         save()
         _verify(source, raw, plan['files'])
         verified_home = inventory(stage)
         journal['verified_home'] = verified_home
         save()
-        _effect(operations, 'carry', context, journal, save)
+        carried = _effect(operations, 'carry', context, journal, save)
+        journal['registrations'] = _registration_proof(plan.get('registration_needs', []), carried)
+        save()
         # Copy verification precedes any publication, browser handover or service switch.
         if 'adapters' in plan:
             adapter_changes = _publish_adapters(adapter_stage, attempt, journal, save, plan['adapters']['targets'])
@@ -562,7 +1039,8 @@ def command_operations(commands):
         def invoke(context):
             argv = list(commands[name])
             for key, value in context.items():
-                argv = [part.replace('{' + key + '}', str(value)) for part in argv]
+                rendered = json.dumps(value, separators=(',', ':')) if isinstance(value, (list, dict, bool)) else str(value)
+                argv = [part.replace('{' + key + '}', rendered) for part in argv]
             result = subprocess.run(argv, text=True, capture_output=True, timeout=600,
                                     env=dict(os.environ, CAREER_HOME=context['home']))
             if result.returncode:
@@ -582,6 +1060,8 @@ def main(argv=None):
     parser.add_argument('--operations', type=Path, help='JSON of reviewed argv arrays, included in the preview')
     parser.add_argument('--mail-account', help='Explicit sign-in mail account for the existing watcher')
     parser.add_argument('--mail-query', help='Reviewed mail query retained with the import')
+    parser.add_argument('--company-templates', type=Path, help='Explicit JSON company/feed templates included in the preview')
+    parser.add_argument('--site-mapping', type=Path, help='Explicit JSON company-to-site mapping included in the preview')
     parser.add_argument('--web-only', action='store_true', help='Explicitly confirm no existing paired phone needs switching')
     args = parser.parse_args(argv)
     if args.action == 'preview':
@@ -589,7 +1069,9 @@ def main(argv=None):
             parser.error('preview requires --source')
         result = preview(args.source, require_phone=not args.web_only,
                          operations=read_json(args.operations) if args.operations else None,
-                         mail_account=args.mail_account, mail_query=args.mail_query)
+                         mail_account=args.mail_account, mail_query=args.mail_query,
+                         company_templates=read_json(args.company_templates) if args.company_templates else None,
+                         site_mapping=read_json(args.site_mapping) if args.site_mapping else None)
     elif args.action == 'ready':
         if not args.plan:
             parser.error('ready requires --plan')

@@ -252,7 +252,7 @@ def test_adapters_private_conversion_then_verified_publication(move, adapter_imp
     published = Path.home() / '.opencli/clis/employer/commands.js'
     assert published.read_text().startswith('// converted fixture')
     receipt = read_json(Path(result['receipt']))
-    assert receipt['adapters']['complete']
+    assert receipt['adapters']['conversion']['complete']
     assert published.is_file() and not (source / 'harness/tools/employer.py').stat().st_mode & stat.S_IWUSR
 
 
@@ -265,7 +265,7 @@ def test_pending_conversion_retains_report_and_does_not_carry_or_publish(move, a
     assert not (Path.home() / '.opencli').exists()
     assert 'carry' not in [n for n, _ in calls]
     receipt = read_json(next(target.parent.glob('career-migrations/*/receipt.json')))
-    assert receipt['adapters']['pending'] == adapter_import
+    assert receipt['adapters']['conversion']['pending'] == adapter_import
 
 
 def test_adapter_rollback_restores_overwritten_bytes_and_retains_new_versions(move, adapter_import):

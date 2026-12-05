@@ -80,6 +80,15 @@ For `/devdroid:update`, set `CAREER_MIGRATION_OPERATIONS` before planning. Optio
 `CAREER_MIGRATION_WEB_ONLY=confirmed` become part of the reviewed plan. Missing
 operation commands hold the update before plugin/runtime mutations.
 
+Optional `--company-templates FILE` and `--site-mapping FILE` accept reviewed JSON
+objects; the updater exposes these as `CAREER_MIGRATION_COMPANY_TEMPLATES` and
+`CAREER_MIGRATION_SITE_MAPPING`. Their exact values participate in the preview
+digest. Explicit application hosts can be bound per company through
+`site_mapping[name].domains`; careers/feed API hosts never stand in for an
+unproved application origin. Observed company/posting application URLs may propose
+bindings only with their exact source path, raw SHA-256, row and field value in the
+receipt. Explicit caller domains take precedence over these proposals.
+
 After the person confirms the exact standalone preview, apply with its digest:
 
 ```sh
@@ -95,8 +104,9 @@ This maintenance confirmation never approves an application or a mail send.
 
 `MigrationOperations(quiesce, carry, switch, health, rollback, readiness=None)` uses
 callbacks receiving a context with `source`, `destination`, `home`, `attempt`,
-`evidence`, `require_phone`. Before creating an attempt, readiness receives only
-source/destination/home/require_phone. Each effect returns `{ "ok": true }` on
+`evidence`, `require_phone`, `registration_needs`, and `company_mapping`. Before
+creating an attempt, readiness receives source/destination/home/require_phone and
+registration needs. Each effect returns `{ "ok": true }` on
 verified success. Readiness returns the `screens.readiness` contract. The default
 readiness implementation is that function; tests inject fixture operations.
 
@@ -114,6 +124,11 @@ service configuration, schedule, proxy and account ownership.
 - `carry` uses sign-in's latest runtime and the shared `jobs` login. Record source
   browser ownership and sites first; offline carry visits no employer. Retain its
   rollback evidence. No credentials, codes or CAPTCHAs are handled by agents.
+  It also returns `registrations` matching the preview's exact
+  `[{account:"jobs",site,domains,required_for}]`. These are effective sign-in keys
+  and declared browser hosts, including platform searches and company overrides.
+  Public feeds require no registrations. This proves registration configuration;
+  it does not claim signed-in identity or application approval.
 - `switch` activates the installed plugin's server and swaps web/proxy, mail and
   background jobs together with the ready phone. New service commands use installed
   `CODE/tools`, standard home data and real OS `HOME`. Inactive templates created by
@@ -137,6 +152,35 @@ The preview includes conversion receipts and existing OpenCLI target hashes/mode
 changed personal adapter files require a fresh preview. Pending conversion items
 stop the switch. Existing OpenCLI files are backed up
 before publication; failure retains the published versions and restores originals.
+
+Site and company converters share one private staging root. Their combined receipt
+hashes the final file union; company layers may update an existing platform
+manifest. Canonical company rows retain personal focus `domain`, `require_domain`,
+tier, referrals and enabled choices. Executable feed/parser/page configuration,
+saved searches and site notes live in OpenCLI layers, with all raw source bytes in
+the private backup. General settings stay in Career. Unsupported manual targets
+remain visible with nonblocking capability limitations; failed configured code
+conversion and unknown browser origins hold the switch. Exact per-company reader
+proofs can resolve matching base missing-domain items only when every required
+company binding is proved. The original base pending receipt is retained.
+
+When original `settings.sources` is absent, included legacy platforms become
+`{name,adapter,enabled,channel}` source selections. Inclusion preserves the legacy
+default selection; explicit `enabled:false` remains false. Existing sources,
+including an empty list, are preserved exactly. An advertised optional anonymous
+backend never adds a selected source. Saved query choices remain in the adapter
+and receipt. Exact legacy cadence mappings become `settings.source_cadence`;
+conflicting choices require review instead of an invented interval or reset.
+
+Unattempted harness `queued` and `approved` records become `new` for Today. Their
+old selection, rulings and status remain in `career_import` history, while a fresh
+personal Today tap is required before filling. Attempted and terminal records and
+submission tombstones retain their no-replay protection. Incompatible fill/review
+schemas and old navigation plans move to application
+`history/imported/<digest>/`; material links point to that evidence. Old browser
+contexts and current requests move to `.private/history/imported-browser/` after
+quiescence. They cannot resume authority in the new engine. No submit-intent file
+is moved or cleared, and every original artifact also remains in the raw backup.
 
 ## Failure and recovery
 
