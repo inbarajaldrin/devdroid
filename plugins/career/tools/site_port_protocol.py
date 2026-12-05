@@ -126,7 +126,7 @@ def _prepare_port(source,site,variant,rendered,*,browser=False):
         if 'subset' in proof:
             if not isinstance(proof['subset'],str) or not proof['subset'].strip():
                 raise Refused('ADAPTER_PORT_PROOF','Partial symbol evidence must name its proved subset.')
-        else:
+        elif proof.get('scope','whole-symbol')=='whole-symbol':
             exact[module+'.py',node.name]=dict(proof)
     replacements={}
     for name,symbols in rendered.get('replacements',{}).items():

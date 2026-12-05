@@ -75,7 +75,7 @@ def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_pa
     original=Source(source);rendered=render_stored_files(original,'linkedin')
     with pytest.raises(Refused) as error:prepare_port(original,'linkedin','stored-files',rendered)
     assert error.value.code=='ADAPTER_PORT_FORMAT'
-    for change in ('submit','public','domain','proof','mixed','wrong-domain','name','missing-file','missing-runtime','observer-hash','observer-file','binding-hash','binding-role','binding-extra','binding-no-observer','subset-retirement'):
+    for change in ('submit','public','domain','proof','mixed','wrong-domain','name','missing-file','missing-runtime','observer-hash','observer-file','binding-hash','binding-role','binding-extra','binding-no-observer','subset-retirement','scope-retirement'):
         modified=deepcopy(rendered)
         if change=='submit':modified['commands']['submit']=modified['commands']['formfill']
         if change=='public':modified['commands']['formfill']['transport']='public'
@@ -93,8 +93,14 @@ def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_pa
         if change=='binding-extra':modified['stored_file_binding']['grant']=True
         if change=='binding-no-observer':modified.pop('observer_descriptor')
         if change=='subset-retirement':modified['replacements']['linkedin_page.py'].append('choose_resume')
+        if change=='scope-retirement':
+            next(proof for proof in modified['proof'] if proof['symbol']=='select_card')['scope']='schema-policy-metadata'
         with pytest.raises(Refused) as error:prepare_browser_port(original,'linkedin','stored-files',modified)
-        if change=='subset-retirement':assert error.value.code=='ADAPTER_PORT_PROOF'
+        if change in ('subset-retirement','scope-retirement'):assert error.value.code=='ADAPTER_PORT_PROOF'
+    whole=deepcopy(rendered)
+    for proof in whole['proof']:
+        if 'subset' not in proof:proof['scope']='whole-symbol'
+    assert prepare_browser_port(original,'linkedin','stored-files',whole)['replacements']==rendered['replacements']
 
 
 def test_shared_site_routing_and_required_field_helpers_execute_in_user_adapter(tmp_path,public_runtime):
