@@ -37,8 +37,15 @@ tool list only after explaining what that lets the agent do. Do not invent a cho
 continuation. Names can contain slashes. A failed lookup never starts a substitute
 for a live session. Named agents use @name.
 
-Swipe-replies win over commands, /help and all ordinary triggers. A genuine reply from the user
-to a UUID-addressed stamp remains addressed by its UUID/name/host.
+An untagged swipe-reply wins over commands, /help and all ordinary triggers. A genuine
+untagged reply from the user to a UUID-addressed stamp reaches its exact UUID/name/host.
+When the user's swipe-reply includes agent tags, only the tagged agents receive it,
+with the replied-to message as quoted context. To include the replied-to agent, tag it too.
+For example, swipe-reply to plan47's message with `@plan29 what do you think?`:
+only plan29 receives it, with plan47's message attached. If no tag matches, nobody
+receives the swipe and the user gets the unmatched-tag notice, without a fallback.
+Without an agent tag, swipe controls (`send`, `confirm`, `discard`, `renew`, `resend`,
+`allow`, `ask`, `deny`) and `/rename` keep their usual behavior.
 New stamps use the same readable name-first, UUID-last format, with @host.
 Standing/home return addresses are also retained behind each sent message ID.
 Plain messages keep their exact return address behind their ID. Unknown peer quotes
@@ -47,23 +54,24 @@ Phone/LID aliases are learned from WhatsApp and checked for both incoming and ou
 messages. An unresolved address cannot evade a protected contact's chosen mode.
 
 Without a rule, the user can route by swipe-reply or a unique roster @name. A
-swipe-reply in a shared chat holds its answer as a private draft; an @name request
+swipe-reply without tags in a shared chat holds its answer as a private draft; an @name request
 uses answer mode. A swipe never changes the saved chat mode. Otherwise a keyword anywhere
 in the message, a WhatsApp mention of the linked account, @name or every:true can wake the
 target.
 With ownerEvery:true, untagged messages from the user wake the target; other people's chatter does not.
 Defaults: a chat holding only the user's numbers uses ownerEvery:true; a chat with other people uses a wake word, a mention and @name (keywords:["@ai"], mention:true), so plain talk there wakes nothing. Set every or ownerEvery there only when the user asks.
 Tagging means calling the agent. In a chat that wakes an agent on every message,
-agent tags send the message only to the tagged agents. The chat's target receives it
-only when tagged by its name or a configured keyword such as `@ai`. Without an agent
+the user's agent tags send their message only to the tagged agents. Other people's
+@words keep the chat's existing delivery and access checks. The chat's target receives
+the user's tagged message only when tagged by its name or a configured keyword such as `@ai`. Without an agent
 tag, the chat's triggers work as usual. Configured @names and unique roster @names
 count; WhatsApp mentions of people keep their usual behavior. Each agent receives
 the message once. For example, in a chat that wakes plan47 on every message,
 `@plan29 status` reaches only plan29; `@plan47 @plan29 status` reaches both.
 In keyword-only chats, `@ai` still calls the target and other agent tags call their agents.
 Each delivery follows the chat's saved answer mode and
-permissions and answers with that agent's normal name or label. Swipe-replies call only
-the agent replied to; chat commands and /help keep their precedence.
+permissions and answers with that agent's normal name or label. Chat commands and
+/help keep their precedence outside swipe-replies.
 In any chat, the user can tag either harness by its own name: `example-worker-87`
 answers to @example-worker-87. An unnamed agent answers to its folder, such as
 @example-folder. Spaces and punctuation become hyphens; letters are lowercase. Tags begin with a letter, digit or underscore and continue with letters, digits, underscores, slashes or hyphens. A name that normalizes to nothing falls back to the folder, then the id.

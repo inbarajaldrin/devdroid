@@ -83,23 +83,20 @@ test('the chat trigger and every running tag call each agent once',async t=>{
 });
 for(const trigger of ['ownerEvery','every']){
   test(trigger+' routes tags exclusively and includes the chat target only when tagged',async t=>{
-    for(const sender of trigger==='every'?['owner@lid','friend@lid']:['owner@lid'])await t.test(sender,async t=>{
-      const f=callsFixture(t,{triggers:{[trigger]:true,keywords:['@ai','status'],mention:true},named:{alias:helperTarget,default:chatTarget}});
-      let n=0;
-      for(const [text,ids] of [
-        ['@alias status',[helperTarget.id]],
-        ['@helper status',sender==='owner@lid'?[helperTarget.id]:[]],
-        ['@chat-agent @helper status',sender==='owner@lid'?[chatTarget.id,helperTarget.id]:[]],
-        ['@default @alias status',[chatTarget.id,helperTarget.id]],
-        ['@ai @alias status',[chatTarget.id,helperTarget.id]],
-        ['@missing @alias status',[helperTarget.id]],
-      ]){
-        f.asks.length=0;
-        await f.e.receive({id:'tags-'+(++n),chat:'team@g.us',senders:[sender],text,mentionsOwn:true});
-        assert.deepEqual(f.asks.map(a=>a.target.id).sort(),ids.slice().sort(),text);
-        if(sender==='friend@lid')assert.deepEqual(f.sends,[]);
-      }
-    });
+    const f=callsFixture(t,{triggers:{[trigger]:true,keywords:['@ai','status'],mention:true},named:{alias:helperTarget,default:chatTarget}});
+    let n=0;
+    for(const [text,ids] of [
+      ['@alias status',[helperTarget.id]],
+      ['@helper status',[helperTarget.id]],
+      ['@chat-agent @helper status',[chatTarget.id,helperTarget.id]],
+      ['@default @alias status',[chatTarget.id,helperTarget.id]],
+      ['@ai @alias status',[chatTarget.id,helperTarget.id]],
+      ['@missing @alias status',[helperTarget.id]],
+    ]){
+      f.asks.length=0;
+      await f.e.receive({id:'tags-'+(++n),chat:'team@g.us',senders:['owner@lid'],text,mentionsOwn:true});
+      assert.deepEqual(f.asks.map(a=>a.target.id).sort(),ids.slice().sort(),text);
+    }
   });
   test(trigger+' sends unmatched tags to nobody and names them in a notice',async t=>{
     const f=callsFixture(t,{private:true,triggers:{[trigger]:true,ownerContext:true}});
@@ -139,12 +136,53 @@ test('one called agent failing does not block another or hold its accepted deliv
   const failures=Object.values(f.e.state.failures);assert.equal(failures.length,1);
   assert.equal(read(failures[0].file).id,failed.id);
 });
-test('swipes, chat commands and help keep precedence over tags',async t=>{
+test('chat commands and help keep precedence over tags',async t=>{
   const f=callsFixture(t,{triggers:{ownerEvery:true},commands:{'/check':{type:'instruction',host:'local',text:'Check status'}}});
-  await f.e.receive({id:'swipe',chat:'team@g.us',senders:['owner@lid'],text:'@helper @ai status',quotedOwn:true,quotedTarget:chatTarget});
-  assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id]);
-  await f.msg('team@g.us','/check @helper');assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id,chatTarget.id]);
-  await f.msg('team@g.us','/help');assert.equal(f.asks.length,2);
+  await f.msg('team@g.us','/check @helper');assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id]);
+  await f.msg('team@g.us','/help');assert.equal(f.asks.length,1);
+});
+test('the user tags swipe recipients and each receives the complete quoted context',async t=>{
+  for(const triggers of [{keywords:['@ai','status'],mention:true},{every:true},{ownerEvery:true,ownerContext:true}])await t.test(JSON.stringify(triggers),async t=>{
+    const f=callsFixture(t,{triggers,named:{alias:helperTarget}}),body='The complete plan.\n'.repeat(1200)+'Final instruction.';
+    f.e.state.sent.quoted={id:'quoted',chat:'team@g.us',target:chatTarget,body,bodyComplete:true,file:'/tmp/plan.pdf',kind:'file',status:'sent'};
+    let n=0;
+    for(const [text,ids] of [
+      ['@helper status',[helperTarget.id]],
+      ['@alias status',[helperTarget.id]],
+      ['@alias /rename new-name',[helperTarget.id]],
+      ['/rename new-name @missing',[]],
+      ['@ai status',triggers.keywords?[chatTarget.id]:[]],
+      ['@helper @chat-agent @helper status',[helperTarget.id,chatTarget.id]],
+      ['@helper @missing status',[helperTarget.id]],
+      ['@missing status',[]],
+      ['status',[chatTarget.id]],
+    ]){
+      f.asks.length=0;f.sends.length=0;
+      await f.e.receive({id:'swipe-'+(++n),chat:'team@g.us',senders:['owner@lid'],text,quotedId:'quoted',quotedText:'`Claude · chat-agent`\n\nshort bubble',mentionsOwn:true});
+      assert.deepEqual(f.asks.map(a=>a.target.id).sort(),ids.slice().sort(),text);
+      for(const a of f.asks){assert.ok(a.prompt.includes(body));assert.match(a.prompt,/\/tmp\/plan.pdf/);}
+      if(text.includes('@missing') || text.includes('@ai') && !triggers.keywords){assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/Unknown agent tag:/);}
+    }
+  });
+});
+test('tagged swipes route without a chat rule and leave other people on their exact reply route',async t=>{
+  const f=callsFixture(t);
+  await f.e.receive({id:'unruled-swipe',chat:'other@g.us',senders:['owner@lid'],text:'@helper what do you think?',quotedOwn:true,quotedTarget:chatTarget,quotedText:'The original plan.'});
+  assert.deepEqual(f.asks.map(a=>a.target.id),[helperTarget.id]);assert.match(f.asks[0].prompt,/The original plan\./);
+  await f.e.receive({id:'other-person-swipe',chat:'team@g.us',senders:['friend@lid'],text:'@helper follow up',quotedId:'known',quotedText:'The original plan.'});
+  // Only a sent record can authorize another person's reply route.
+  f.e.state.sent.known={id:'known',chat:'team@g.us',target:chatTarget,body:'The original plan.',bodyComplete:true,status:'sent'};
+  await f.e.receive({id:'authorized-swipe',chat:'team@g.us',senders:['friend@lid'],text:'@helper follow up',quotedId:'known'});
+  assert.deepEqual(f.asks.map(a=>a.target.id),[helperTarget.id,chatTarget.id]);assert.deepEqual(f.sends,[]);
+});
+test('a tag in a proposal swipe calls its agent instead of confirming or renaming the proposal',async t=>{
+  const f=callsFixture(t);f.e.wa.createGroup=async()=>{throw new Error('A tagged reply must not create a group');};
+  const proposal=await f.e.request({cmd:'group-create',subject:'Plan',target:chatTarget});
+  const notice=Object.values(f.e.state.sent).find(s=>s.approvalId===proposal.proposalId);
+  await f.e.receive({id:'tagged-confirm',chat:notice.chat,senders:['owner@lid'],quotedId:notice.id,text:'confirm @helper'});
+  assert.equal(f.e.state.proposals[proposal.proposalId].status,'held');
+  assert.equal(f.e.state.proposals[proposal.proposalId].data.subject,'Plan');
+  assert.deepEqual(f.asks.map(a=>a.target.id),[helperTarget.id]);assert.ok(f.asks[0].prompt.includes(notice.body));
 });
 test('each called agent answers with its own label through the saved chat mode',async t=>{
   for(const mode of ['answer','draft','listen','tell-me'])await t.test(mode,async t=>{
@@ -286,11 +324,11 @@ test('unknown-only input tells the owner; non-owner and secondary-account input 
   await f.msg('team@g.us','@unknown status','friend@lid');assert.equal(f.sends.length,1);
   f.e.config.account='us';await f.msg('other@g.us','@unknown status');assert.equal(f.sends.length,1);
 });
-test('unknown tags are reported in swipes and commands without changing who they call',async t=>{
+test('unknown tags are reported while swipes call their tags and commands keep their target',async t=>{
   const f=callsFixture(t,{commands:{'/check':{type:'instruction',host:'local',text:'Check status'}}});
   await f.e.receive({id:'swipe-unknown',chat:'team@g.us',senders:['owner@lid'],text:'@helper @missing status',quotedOwn:true,quotedTarget:chatTarget});
   await f.msg('team@g.us','/check @helper @missing');
-  assert.deepEqual(f.asks.map(a=>a.target.id),[chatTarget.id,chatTarget.id]);
+  assert.deepEqual(f.asks.map(a=>a.target.id),[helperTarget.id,chatTarget.id]);
   assert.equal(f.sends.filter(s=>s.text.includes('Unknown agent tag: @missing')).length,2);
 });
 test('a failed unknown-tag notice does not prevent a matched delivery',async t=>{

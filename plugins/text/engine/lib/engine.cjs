@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
-const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly, headerOK } = require('./rules.cjs');
+const { validate, match, help, stamp, parseStamp, legacyRoute,indexedRoute, targetOK, isOwner, bare, ownerOnly, headerOK, agentTags } = require('./rules.cjs');
 const { insist, Refusal } = require('./errors.cjs');
 const { read, write } = require('./store.cjs');
 const { quotedStub, quotedBlock, quoteBody } = require('./quoted.cjs');
@@ -984,6 +984,7 @@ class Engine {
     return { ok: true, draftId: id, held: true, asking: where };
   }
   async control(m) {
+    if (isOwner(m,this.config) && (m.quotedId || m.quotedOwn) && agentTags(m).length) return null;
     const timer = await this.timerControl(m);
     if (timer) return timer;
     const group = await this.groupControl(m);
@@ -1181,7 +1182,7 @@ class Engine {
     this.agentCache={at:this.now(),list};return list;
   }
   // Tags add their agents once each to the routes selected by the chat rule. Configured names
-  // keep the rule's access checks; only the user may call arbitrary roster names. Swipes and commands win.
+  // keep the rule's access checks; only the user may call arbitrary roster names. Commands win.
   async addressed(m, decision, trustedRelay) {
     // With two numbers in one chat, both engines see the message; only the main number's engine answers @name.
     if((this.config.account || 'main')!=='main' && !trustedRelay)return null;
@@ -1191,7 +1192,7 @@ class Engine {
     let unknownTags=[],unknownTagReasons=[];
     let targets=trustedRelay && Array.isArray(m.ownerAddresses) && m.ownerAddresses.every(targetOK) ? m.ownerAddresses : trustedRelay && targetOK(m.ownerAddress) ? [m.ownerAddress] : null;
     if(!targets){
-      const words=agents.tags(m.text);
+      const words=agentTags(m);
       if(!words.length)return null;
       const {agents:roster}=await this.agentList();
       targets=callTags?[...new Set(words.map(word=>agents.resolve(roster,word)).filter(Boolean))].map(a=>({kind:'live',agent:a.agent,host:a.host,id:a.sessionId,name:a.name})):[];
@@ -1563,7 +1564,7 @@ class Engine {
         return { ok: true, ignored: 'foreign-host' };
       }
       if (decision.kind === 'none') {
-        if (decision.own && decision.reason === 'no-match' && (this.state.sent[m.quotedId] || m.quotedOwn) && m.quotedText?.trimStart().startsWith(String.fromCharCode(96)) && this.now() - (this.state.hints.last || 0) > 60000) {
+        if (decision.own && decision.reason === 'no-match' && !decision.unknownTags?.length && (this.state.sent[m.quotedId] || m.quotedOwn) && m.quotedText?.trimStart().startsWith(String.fromCharCode(96)) && this.now() - (this.state.hints.last || 0) > 60000) {
           this.state.hints.last = this.now(); this.save();
           // Only this engine's own frames earn a hint. A chat holding just the user gets it in place.
           const here=this.rules().rules.find(r=>r.chat===m.chat)?.private;

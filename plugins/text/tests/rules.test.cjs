@@ -16,9 +16,9 @@ test('all wake triggers and strict keyword boundaries', () => {
   assert.equal(run({ text: 'chatter' }, { ...rule, triggers: { every: true } }).trigger, 'every');
   assert.equal(run({ text: 'chatter' }).reason, 'no-match');
 });
-test('swipe always targets exact original agent, including home/standing; no rule guesses', () => {
+test('an untagged swipe targets the exact original agent, including home/standing; no rule guesses', () => {
   for (const t of [target, { ...target, host: 'box', kind: 'standing', id: 'example/worker' }, { kind: 'home', agent: 'codex', homeKey:'fixture-choice', rolePrompt:'Instructions chosen in the fixture setup conversation.', permissions:{sandbox:'read-only',approvalPolicy:'on-request'}, host: 'box', cwd: '/project' }]) {
-    const r = run({ text: '@codex hi', quotedOwn: true, quotedTarget: t, quotedText: stamp(t, 'example/worker', 'hello') }, null);
+    const r = run({ text: 'hi', quotedOwn: true, quotedTarget: t, quotedText: stamp(t, 'example/worker', 'hello') }, null);
     assert.deepEqual(r.target, t);
   }
   assert.equal(run({ text: '@ai hello' }, null).kind, 'none');
