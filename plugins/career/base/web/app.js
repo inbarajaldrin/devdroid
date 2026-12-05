@@ -3234,18 +3234,21 @@
           error.textContent = 'Choose the requested preference explicitly.'; return;
         }
         SETUP.busy = true; SETUP.error = ''; SETUP.receipt = null; invalidateSetupProposal(); drawSetup();
-        try { SETUP.plan = await api('/onboarding/' + operation, {method: 'POST', body: {
-          revision: plan.revision, ...(operation === 'review-mode' ? {mode: value} : {window: Number(value)})} }); }
+        try {
+          SETUP.plan = await api('/onboarding/' + operation, {method: 'POST', body: {
+            revision: plan.revision, by: BY, ...(operation === 'review-mode' ? {mode: value} : {window: Number(value)})} });
+          SETUP.receipt = SETUP.plan.configuration;
+        }
         catch (failure) { SETUP.error = failure.message; }
         SETUP.busy = false; drawSetup();
       }
       out.push(h('details', {class: 'card'}, h('summary', null, 'Review preferences'),
-        h('p', null, `Current interview choice: ${plan.review_mode}; learning window: ${plan.learning_window}.`),
+        h('p', null, `Current choice: ${plan.review_mode}; learning window: ${plan.learning_window}. Explicit preference changes apply immediately.`),
         plan.offer_one_tap ? h('p', null, 'Your saved learning observations support offering one tap. Choose it explicitly if you want to switch.') : null,
         h('label', {class: 'setup-field'}, 'Review mode', mode), h('button', {type: 'button', class: 'btn setup-mode', disabled: SETUP.busy,
-          onclick: () => preference('review-mode', mode.value)}, 'Save requested review mode'),
+          onclick: () => preference('review-mode', mode.value)}, 'Apply requested review mode'),
         h('label', {class: 'setup-field'}, 'Learning window', learningInput), h('button', {type: 'button', class: 'btn setup-window', disabled: SETUP.busy,
-          onclick: () => preference('learning-window', learningInput.value)}, 'Save requested learning window')));
+          onclick: () => preference('learning-window', learningInput.value)}, 'Apply requested learning window')));
       out.push(h('button', {type: 'button', class: 'btn setup-preview', disabled: SETUP.busy, onclick: async () => {
         if (SETUP.busy) return;
         SETUP.busy = true; SETUP.error = ''; invalidateSetupProposal(); drawSetup();

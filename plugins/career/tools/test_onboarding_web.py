@@ -158,18 +158,16 @@ def test_visible_web_setup_saves_previews_applies_and_explicitly_confirms_roles(
         ui.eval("document.querySelector('[aria-label=\"Requested review mode\"]').value='one_tap';true")
         ui.click('.setup-mode')
         ui.wait("document.querySelector('.setup-revision').textContent.includes('Revision '+" + str(revision + 1) + ")")
-        assert read_json(root / 'settings.json')['review_mode'] == 'two_tap'
-        ui.preview(); ui.apply()
         assert read_json(root / 'settings.json')['review_mode'] == 'one_tap'
+        assert ui.eval("document.querySelector('.setup-applied').textContent.includes('review mode')")
         ui.eval("[...document.querySelectorAll('.setup-page summary')].find(summary=>summary.textContent==='Review preferences').click();true")
         assert ui.eval("document.querySelector('[aria-label=\"Requested learning window\"]').value") == ''
         revision = onboarding.plan(root)['revision']
         ui.eval("document.querySelector('[aria-label=\"Requested learning window\"]').value='6';true")
         ui.click('.setup-window')
         ui.wait("document.querySelector('.setup-revision').textContent.includes('Revision '+" + str(revision + 1) + ")")
-        assert read_json(root / 'settings.json')['learning_window'] == 3
-        ui.preview(); ui.apply()
         assert read_json(root / 'settings.json')['learning_window'] == 6
+        assert ui.eval("document.querySelector('.setup-applied').textContent.includes('learning window')")
     finally: reader.command('open', 'about:blank')
 
 
