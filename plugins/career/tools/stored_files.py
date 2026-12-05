@@ -219,6 +219,8 @@ class StoredFiles:
             self._bound(adapter, context)
             adapter.select(deepcopy(card))
         after = self._observe(adapter, context)
+        if after['scope'] != before['scope']:
+            _hold('CONTEXT_CHANGED', 'The file surface changed during selection; choose again on the current application surface.')
         selected = [card for card in after['cards'] if card['selected']]
         if len(selected) != 1 or _identity(selected[0]) != receipt['card']:
             _hold('SELECTION_MISMATCH', 'The selected asset differs from the exact verified upload receipt.')
@@ -226,7 +228,8 @@ class StoredFiles:
             _hold('BYTES_CHANGED', 'The local material changed during selection.')
         self._bound(adapter, context)
         result = deepcopy(receipt)
-        result['selection'] = dict(card=_identity(selected[0]), context=context, observed_at=now())
+        result['selection'] = dict(card=_identity(selected[0]), context=context,
+                                   scope=after['scope'], observed_at=now())
         return result
 
     def verify_selection(self, receipt, path, context, adapter):
@@ -239,7 +242,14 @@ class StoredFiles:
         context, material = _context(context), _material(path)
         if owned['context'] != context or owned['material'] != material:
             _hold('REUPLOAD_REQUIRED', 'This upload receipt belongs to different bytes or browser context.')
-        selected = [card for card in self._observe(adapter, context)['cards'] if card['selected']]
+        selection = receipt.get('selection')
+        if (not isinstance(selection, dict) or selection.get('scope') not in ('account', 'application', 'dialog') or
+                selection.get('context') != context or selection.get('card') != owned['card']):
+            _hold('RECEIPT', 'Supply the selection evidence from choose, including its observed scope.')
+        observed = self._observe(adapter, context)
+        if observed['scope'] != selection['scope']:
+            _hold('CONTEXT_CHANGED', 'The file surface differs from the recorded selection scope; choose again on the current application surface.')
+        selected = [card for card in observed['cards'] if card['selected']]
         if len(selected) != 1 or _identity(selected[0]) != owned['card']:
             _hold('SELECTION_MISMATCH', 'The current selected card differs from the owned upload receipt.')
         return deepcopy(owned)

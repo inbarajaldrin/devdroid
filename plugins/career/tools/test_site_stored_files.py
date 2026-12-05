@@ -170,6 +170,12 @@ def test_local_chrome_opencli_upload_and_exact_card_selection(chrome, tmp_path):
     observed = chrome.observe()
     assert observed['cards'][1]['ref']['tag'] == 'label'
     selected = store.choose(path, context, chrome)
+    assert selected['selection']['scope'] == 'dialog' and selected['saved_in'] == 'account'
+    assert store.verify_selection(selected, path, context, chrome)['id'] == receipt['id']
+    chrome.request('scope', scope='account')
+    with pytest.raises(Refused) as error: store.verify_selection(selected, path, context, chrome)
+    assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED'
+    chrome.request('scope', scope='dialog')
     assert store.verify_selection(selected, path, context, chrome)['id'] == receipt['id']
     assert chrome.request('fixture', script='window.fixtureWrites') == ['upload:CV.pdf', 'select:uploaded-radio']
     # The visible radio path also uses the same real native OpenCLI command.

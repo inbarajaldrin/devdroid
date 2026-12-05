@@ -153,6 +153,52 @@ def test_context_is_checked_before_selection_and_after_readback(subject):
     assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED'
 
 
+@pytest.mark.parametrize('before,after', [('application', 'dialog'), ('dialog', 'application'), ('account', 'dialog')])
+def test_scope_change_during_selection_holds_even_for_same_verified_asset(subject, before, after):
+    store, path, browser = subject
+    owned = store.ensure(path, CONTEXT, browser)
+    browser.scope = before
+    browser.after_select = lambda b: setattr(b, 'scope', after)
+    with pytest.raises(Refused) as error:
+        store.choose(path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED'
+    assert json.loads(store.path.read_text())['receipts'][owned['id']] == owned
+    assert len([action for action in browser.actions if action[0] == 'upload']) == 1
+
+
+def test_account_upload_can_be_selected_in_dialog_but_fresh_guard_requires_selection_scope(subject):
+    store, path, browser = subject
+    owned = store.ensure(path, CONTEXT, browser)
+    browser.scope = 'dialog'
+    chosen = store.choose(path, CONTEXT, browser)
+    assert chosen['id'] == owned['id'] and chosen['saved_in'] == 'account'
+    assert chosen['selection']['scope'] == 'dialog'
+    assert store.verify_selection(chosen, path, CONTEXT, browser) == owned
+    browser.scope = 'application'
+    with pytest.raises(Refused) as error:
+        store.verify_selection(chosen, path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_CONTEXT_CHANGED'
+    # A new selection can use the same owned upload on the new surface.
+    fresh = store.choose(path, CONTEXT, browser)
+    assert fresh['id'] == owned['id'] and fresh['selection']['scope'] == 'application'
+    assert store.verify_selection(fresh, path, CONTEXT, browser) == owned
+    assert [action[0] for action in browser.actions] == ['upload', 'select']
+
+
+def test_fresh_guard_requires_complete_selection_evidence(subject):
+    store, path, browser = subject
+    chosen = store.choose(path, CONTEXT, browser, allow_upload=True)
+    for key in ['scope', 'context', 'card']:
+        incomplete = deepcopy(chosen)
+        incomplete['selection'].pop(key)
+        with pytest.raises(Refused) as error:
+            store.verify_selection(incomplete, path, CONTEXT, browser)
+        assert error.value.code == 'STORED_FILE_RECEIPT'
+    with pytest.raises(Refused) as error:
+        store.verify_selection({key: value for key, value in chosen.items() if key != 'selection'}, path, CONTEXT, browser)
+    assert error.value.code == 'STORED_FILE_RECEIPT'
+
+
 def test_no_implicit_upload_and_no_submit_or_auth_entrance(subject):
     store, path, browser = subject
     with pytest.raises(Refused) as error:

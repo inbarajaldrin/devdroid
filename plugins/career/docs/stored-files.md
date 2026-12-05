@@ -30,7 +30,22 @@ The engine supplies a trusted adapter boundary with these methods:
   and uniquely new server asset. An uncertain result is never retried.
 * `select(card)` selects only that freshly observed card through sign-in's
   native click/check methods. The engine rechecks context before the mutation
-  and verifies a single exact selected asset afterward.
+  and verifies a single exact selected asset and unchanged scope afterward.
+
+`choose` returns `selection={card, context, scope, observed_at}` alongside the
+owned upload receipt. Preserve this selection evidence in the application record.
+`verify_selection` requires it and freshly compares the observation's scope as
+well as the selected asset. Missing selection evidence refuses; a changed scope
+returns `STORED_FILE_CONTEXT_CHANGED` and requires a new `choose` on the current
+surface. Its return value is the owned upload receipt; keep the original
+selection evidence for later checks.
+
+An account upload receipt can be chosen in a dialog or application without
+another upload. Scope binds each selection, not the reusable upload receipt.
+The scope strings classify surfaces; they do not identify a particular job or
+dialog instance. The parent's current application guard must own that actual
+surface identity and preserve the chosen evidence; an adapter CLI argument is
+not authority to rebind it.
 
 Receipts are owner-only and bind the absolute material path, name, byte count,
 SHA-256, site/account/proof, asset identity and observed date text. The registry
