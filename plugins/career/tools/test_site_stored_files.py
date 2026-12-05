@@ -15,6 +15,7 @@ import pytest
 
 from runtime import Refused
 from site_adapter_import import Source
+from site_adapters import SiteAdapters
 from site_stored_files import render_stored_files
 from stored_files import StoredFiles, _sha, load_registry, save_registry
 
@@ -30,13 +31,24 @@ def source(tmp_path):
     return Source(root)
 
 
-def test_renderer_publishes_executable_browser_commands_and_keeps_whole_effects_pending(source):
+def test_renderer_publishes_executable_browser_commands_and_keeps_whole_effects_pending(source, tmp_path):
     before = {p.name: p.read_bytes() for p in source.root.iterdir()}
     rendered = render_stored_files(source, 'linkedin')
     assert set(rendered['commands']) == {'form', 'formfill'}
     for key, command in rendered['commands'].items():
         assert command['browser'] and command['transport'] == 'sign-in'
         assert command['name'] == 'stored-file-' + ('state' if key == 'form' else 'action')
+        text = rendered['files'][command['name'] + '.js']
+        declared, _ = json.JSONDecoder().raw_decode(text.split('cli({...', 1)[1])
+        assert command['domain'] == declared['domain'] == 'www.linkedin.com'
+    root = tmp_path / 'clis'
+    layer = root / 'linkedin'; layer.mkdir(parents=True)
+    (layer / 'career.json').write_text(json.dumps(dict(version=1, site='linkedin',
+        platform=dict(version=1, commands=rendered['commands']))))
+    knowledge = SiteAdapters(root).describe('linkedin')
+    assert knowledge['domains'] == ['www.linkedin.com']
+    assert knowledge['registration_needs'] == [dict(account='jobs', site='linkedin',
+        domains=['www.linkedin.com'], required_for=['form', 'formfill'])]
     assert rendered['replacements'] == {'linkedin_page.py': ['load_registry', 'save_registry', '_sha', 'select_card']}
     assert rendered['pending'][0]['definitions'] == ['ensure_account_resume', 'choose_resume']
     for proof in rendered['proof']:

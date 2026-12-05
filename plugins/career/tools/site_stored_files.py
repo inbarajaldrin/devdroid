@@ -90,7 +90,7 @@ def render_stored_files(source, site):
         result['files'][name + '.js'] = ("import {cli} from '@jackwener/opencli/registry';\n"
             "import {observe,act} from './stored-file-runtime.mjs';\ncli({..." + json.dumps(metadata) +
             ',func:async(page,args)=>' + call + '});\n')
-        result['commands'][key] = dict(name=name, site=site, browser=True, transport='sign-in',
+        result['commands'][key] = dict(name=name, site=site, domain=metadata['domain'], browser=True, transport='sign-in',
                                        access=access, help=metadata['description'])
     proofs = {
         'load_registry': ['test_site_stored_files.py::test_detached_legacy_primitive_parity'],
