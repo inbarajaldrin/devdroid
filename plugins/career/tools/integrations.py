@@ -161,8 +161,21 @@ console.log(JSON.stringify({owners:actual.owners,noticeChat:actual.noticeChat,ow
 
 class Agents:
     """Fresh workers use stock CLIs; messages to the coordinator use /ask."""
-    def __init__(self, settings, *, root=None):
+    def __init__(self, settings, root=None, *, message_runner=None):
         self.settings, self.root = settings, Path(root) if root is not None else None
+        self.message_runner = message_runner
+
+    def _run_message(self, argv):
+        """Adapt an optional subprocess runner at the stock /ask process boundary."""
+        if self.message_runner is None:
+            return run(argv)
+        try:
+            result = self.message_runner(argv, text=True, capture_output=True)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Refused('DEPENDENCY_UNAVAILABLE', f'Dependency command failed: {type(error).__name__}') from error
+        if result.returncode:
+            raise Refused('DEPENDENCY_REFUSED', 'The agent message command refused; inspect its delivery evidence before retrying.')
+        return result.stdout
 
     @staticmethod
     def _receipt(path):
@@ -339,7 +352,7 @@ class Agents:
                             *[key + '=' + value for key, value in context_env.items()], *argv]
                 failure = None
                 try:
-                    run(argv)
+                    self._run_message(argv)
                 except BaseException as error:
                     failure = error
                 identifier, receipt, evidence_error = session, {}, None
