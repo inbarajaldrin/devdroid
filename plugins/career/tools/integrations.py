@@ -306,11 +306,60 @@ class OpenCLIBrowser:
         write_json(self._path(handle), self.state)
         return self.read()
 
+    def _guest_proof(self, account, accounts):
+        """Disposable context ownership is distinct from a signed-in identity."""
+        self._allowed()
+        accounts = Path(accounts).resolve()
+        if not accounts.is_relative_to(self.root.resolve()) or not account.startswith('probe-'):
+            raise Refused('PROBE_PROFILE', 'Guest probes require a disposable probe login inside their workspace.')
+        record = read_json(accounts, {}).get('accounts', {}).get(account, {})
+        if record.get('bridge', {}).get('disposable') is not True:
+            raise Refused('PROBE_PROFILE', 'Guest probes require mock-keychain disposable browsers.')
+        profile = Path(record.get('bridge', {}).get('profileDir', '/')).resolve()
+        if not profile.is_relative_to(self.root.resolve()):
+            raise Refused('PROBE_PROFILE', 'The probe profile must belong to its disposable workspace.')
+        entry = script('SIGN_IN_SCRIPT', 'scripts/sign-in.mjs', '.devdroid/browser/runtime/scripts/sign-in.mjs')
+        receipt = json.loads(self.runner(['node', entry, '--accounts', str(accounts), 'bridge', account]))
+        proof = receipt.get('data', {}) if receipt.get('ok') is True else {}
+        if (proof.get('name') != account or proof.get('port') != record['bridge'].get('port') or
+                not isinstance(proof.get('pid'), int) or not isinstance(proof.get('contextId'), str) or not proof['contextId']):
+            raise Refused('PROBE_PROFILE', 'Sign-in did not verify ownership of the disposable browser.')
+        return proof['contextId']
+
+    def open_guest(self, url, account, accounts, handle):
+        from runtime import company_url
+        company_url(url)
+        self.state = None
+        record = read_json(accounts, {}).get('accounts', {}).get(account, {})
+        profile = Path(record.get('bridge', {}).get('profileDir', '/'))
+        if profile.exists() and any(profile.iterdir()):
+            raise Refused('PROBE_PROFILE', 'Start a guest probe with a fresh Chrome profile.')
+        context = self._guest_proof(account, accounts)
+        self.state = {'context':context, 'account':account, 'accounts':str(Path(accounts).resolve()),
+                      'handle':handle, 'origin':url, 'guest_probe':True}
+        result = self._command('open', url, target=False)
+        if not isinstance(result, dict) or not result.get('page'):
+            raise Refused('TAB_MISSING', 'OpenCLI returned no probe tab.')
+        self.state['tab'] = result['page']
+        write_json(self._path(handle), self.state)
+        return self.read(transition=True)
+
+    def bind_guest(self, handle):
+        state = read_json(self._path(handle), {})
+        if state.get('guest_probe') is not True:
+            raise Refused('PROBE_PROFILE', 'No owned guest probe session was saved.')
+        self.state = state
+        if self._guest_proof(state['account'], state['accounts']) != state['context']:
+            raise Refused('PROBE_PROFILE', 'The disposable probe context changed.')
+        return self.read(transition=True)
+
     def bind(self, handle):
         self._allowed()
         state = read_json(self._path(handle))
         if not state:
             raise Refused("TAB_MISSING", "The saved browser session is unavailable; resume the job.")
+        if state.get('guest_probe'):
+            raise Refused('PROBE_ONLY', 'A guest probe cannot attach as a signed-in application.')
         context = self._proof(state["account"], state["site"])
         if context != state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed; do not attach the old application to another account.")
@@ -482,11 +531,11 @@ class OpenCLIBrowser:
         if transition:
             if not isinstance(page, dict):
                 raise Refused("BROWSER_PROTOCOL", "The navigation returned no readable outcome.")
-            page["identity_verified"] = urlsplit(page.get("url", "")).scheme == "https" and urlsplit(page.get("url", "")).netloc == urlsplit(self.state["origin"]).netloc
+            page["identity_verified"] = not self.state.get('guest_probe') and urlsplit(page.get("url", "")).scheme == "https" and urlsplit(page.get("url", "")).netloc == urlsplit(self.state["origin"]).netloc
             return page
         if not isinstance(page, dict) or company_url(page.get("url", "")) != company_url(self.state["origin"]):
             raise Refused("IDENTITY_OR_PAGE", "The application left its verified employer origin.")
-        page["identity_verified"] = True
+        page["identity_verified"] = not self.state.get('guest_probe')
         from workflow import personal_control
         humans = [f for f in page.get("fields", []) if personal_control(f)]
         scope = {"url":page["url"], "step":page.get("step"), "fields":[{k:f.get(k) for k in ("name","selector","type","options","required")} for f in humans]}
@@ -658,6 +707,8 @@ class OpenCLIBrowser:
         return self._submission_guard(name, approved, dry_run=False)
 
     def _submission_guard(self, name, approved, *, dry_run):
+        if self.state and self.state.get('guest_probe'):
+            raise Refused('PROBE_ONLY', 'Guest probes can fill and inspect; submission is disabled.')
         if approved is None:
             raise Refused("GATE", "Submission requires the approved rows, not just a button name.")
         rows, prefix, url, contract = approved
