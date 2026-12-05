@@ -64,13 +64,11 @@ def test_icon_accessibility_names_and_visible_mismatches(reader):
 
 
 @pytest.mark.parametrize('label', ['aria-label="Create account"', 'aria-labelledby="account-label"'])
-def test_icon_only_account_names_remain_human_actions(reader, label):
+def test_icon_only_account_names_remain_observable_controls(reader, label):
     page = reader(f'<span id="account-label">Create account</span><form><button {label}><svg height="20" width="20"></svg></button></form>')
     assert not page['unreadable']
     assert page['controls'][0]['name'] == 'Create account'
-    with pytest.raises(Refused) as error:
-        OpenCLIBrowser._safe(page)
-    assert error.value.code == 'HUMAN_ACCOUNT'
+    assert not page['controls'][0].get('human_only')
 
 
 def test_custom_interactions_and_embedded_forms_remain_unreadable(reader):
@@ -220,13 +218,11 @@ def test_button_answers_preserve_ambiguity_and_unrelated_hidden_controls(reader)
     assert any('Unrelated' in reason for reason in page['unreadable'])
 
 
-def test_button_consent_questions_remain_human_only(reader):
+def test_button_consent_questions_remain_fillable_answers(reader):
     html = (RECORDED / 'ashby-questions.html').read_text().replace('Onsite Work Requirement', 'I agree to the privacy terms')
     page = reader(html)
-    assert page['fields'][-1]['human_only']
-    with pytest.raises(Refused) as error:
-        OpenCLIBrowser._safe(page)
-    assert error.value.code == 'SENSITIVE_FIELD'
+    assert not page['fields'][-1]['human_only']
+    OpenCLIBrowser._safe(page)
 
 
 def test_adjacent_autocomplete_requires_one_question_and_explicit_selection(reader):

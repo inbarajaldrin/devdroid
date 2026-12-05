@@ -207,9 +207,10 @@ def test_filename_and_additional_native_files_cannot_replace_byte_proof(reader,t
 
 
 @pytest.mark.parametrize('mutation',[
-    "page.challenge=true", "page.signed_out=true", "page.blocked=true", "page.account_creation=true", "page.confirmation='Received'",
+    "page.challenge=true", "page.signed_out=true", "page.blocked=true", "page.confirmation='Received'",
     "page.unreadable=['Unknown control']", "page.errors=['Required answer']", "page.heading='Changed'", "page.submission_terms='Changed terms'",
-    "page.fields[0].human_only=true", "page.safety_fields[0].human_only=true", "page.safety_controls=[{tag:'button',in_form:true,name:'Create account',visible_name:'Create account'}]",
+    "page.fields[0].human_only=true", "page.safety_fields[0].human_only=true", "page.safety_controls=[{tag:'button',in_form:true,name:'Verify authentication code'}]",
+    "page.safety_controls=[{tag:'button',in_form:true,name:'Explicit user control',human_only:true}]",
     "page.fields[0].context='Changed'", "page.fields[0].write={command:'type'}", "page.fields[0].compare={mode:'digits'}", "page.fields.pop()",
     "page.fields.find(field=>field.type==='file').upload_pending=true", "page.fields.find(field=>field.type==='file').upload_id=hashFiles?'one':'two'",
 ])
@@ -414,3 +415,14 @@ def test_guard_disconnects_observer_after_success_or_read_error(reader,tmp_path,
     assert receipt==({'career_submit':False,'code':'FORM_CHANGED'} if reader_error else {'career_preflight':True,'nonce':approved['nonce']})
     assert reader.command('eval','document.body.dataset.guardDisconnected')=='yes'
     assert clicks(reader)==0
+
+
+@pytest.mark.parametrize('control', ['I agree to the terms', 'Certify answers', 'Create account', 'Electronic signature'])
+def test_legal_and_account_metadata_do_not_override_exact_approved_preflight(reader, tmp_path, control):
+    approved = prepare(reader, tmp_path)
+    source = '(async hashFiles=>{const page=await ' + reader_source() + '(hashFiles);page.account_creation=true;page.safety_controls=[{tag:"button",in_form:true,name:' + json.dumps(control) + '}];return page;})'
+    assert reader.command('eval', submit_source({**approved, 'dry_run': True}, source)) == {
+        'career_preflight': True, 'nonce': approved['nonce']}
+    assert clicks(reader) == 0
+    changed = source.replace('page.account_creation=true;', 'page.account_creation=true;page.submission_terms="Changed consent terms";')
+    assert_refused(reader, approved, source=changed)

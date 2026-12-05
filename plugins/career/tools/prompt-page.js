@@ -3,7 +3,8 @@
   // The caller supplies observed DOM relationships, never a hostname recipe.
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
   const named=el=>String(label(el) || '').trim();
-  const human=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|signature|consent|certification|declaration|agree|accept|acknowledge|certify|terms|verification|authentication|register|sign\s*up)\b/i;
+  const human=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+  const authenticationText=value=>human.test(String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,''));
   const unknown=[],handled=[];
   const refuse=reason=>({field:null,handled:[],unknown:[{selector:root?selector(root):null,reason}]});
   const identity=item=>({key:item.key ?? null,label:item.label});
@@ -25,7 +26,7 @@
     const option={...identity({key:item.key,label:named(el)}),selector:selector(el),kind:item.kind,parent:path.map(identity),
       visible_name:text(el),accessible_name:el.getAttribute('aria-label') || text(el),
       enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true',
-      human_only:!!item.human_only || humanOnly(el) || human.test([named(el),text(el)].join(' ')),
+      human_only:!!item.human_only || humanOnly(el) || [named(el),text(el)].some(authenticationText),
       non_submitting:item.non_submitting===true,evidence:typeof item.evidence==='string'?item.evidence:''};
     if(!validIdentity(option) || !option.selector)return refuse('Prompt option lacks an exact identity');
     live.push(option);
@@ -47,7 +48,7 @@
   const busy=[root,popup].filter(Boolean).some(el=>el.getAttribute('aria-busy')==='true' || Array.from(el.querySelectorAll('[aria-busy=true],[role=progressbar]')).some(visible));
   const no_results=!!(noResults && popup?.contains(noResults) && visible(noResults));
   const stopped=humanOnly(root) || humanOnly(search) || search.disabled || search.readOnly || /password|one-time-code/.test(search.autocomplete) ||
-    human.test([name,context,...path.map(p=>p.label),...selected.map(c=>c.label)].join(' ')) || live.some(o=>o.human_only) || chips.some(c=>humanOnly(c.element));
+    [name,context,...path.map(p=>p.label),...selected.map(c=>c.label)].some(authenticationText) || live.some(o=>o.human_only) || chips.some(c=>humanOnly(c.element));
   // Chip nodes are selections, not live options, even if they carry role=option.
   handled.push(root,search,...chips.map(c=>c.element));
   if(popup)handled.push(popup,...options.map(o=>o.element));

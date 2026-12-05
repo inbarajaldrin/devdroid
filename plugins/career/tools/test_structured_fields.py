@@ -127,10 +127,19 @@ def test_ambiguous_dates_consume_no_native_fields(reader, replacement):
 def test_date_human_stops_propagate_from_parts_context_and_native_policy(reader, change):
     html = RECORDED
     if change == 'part':html = html.replace('aria-label="Year" placeholder="YYYY" required', 'aria-label="Year" autocomplete="one-time-code" placeholder="YYYY" required')
-    if change == 'context':html = html.replace('<legend>From</legend>', '<legend>Declaration date</legend>')
+    if change == 'context':html = html.replace('<legend>From</legend>', '<legend>Authentication code</legend>')
     page = read_structured(reader, html, stopped=['start-year'] if change == 'persisted' else [])
     assert next(f for f in page['fields'] if f['type'] == 'date-parts')['human_only']
     with pytest.raises(Refused):OpenCLIBrowser._safe(page)
+
+
+def test_declaration_date_parts_can_be_filled_and_read_back(reader, tmp_path, monkeypatch):
+    html = RECORDED.replace('<legend>From</legend>', '<legend>Declaration date</legend>')
+    browser, _ = open_structured(reader, tmp_path, monkeypatch, html)
+    date = current_date(browser)
+    assert not date['human_only'] and 'Declaration date' in date['context']
+    write_date_parts(browser, date, '2024-11')
+    assert current_date(browser)['value'] == '2024-11'
 
 
 def test_invalid_partial_readback_is_distinct_from_an_empty_date(reader):

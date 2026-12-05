@@ -42,12 +42,13 @@
       }
     }
     const page=await readForm(false);
-    if (page.url!==careerApproved.url || page.unreadable.length || page.challenge || page.signed_out || page.blocked || page.account_creation || page.confirmation) return refuse();
+    if (page.url!==careerApproved.url || page.unreadable.length || page.challenge || page.signed_out || page.blocked || page.confirmation) return refuse();
     for (const raw of page.safety_fields || []) {
       if (raw.human_only && !(['checkbox','radio'].includes(raw.type) && page.fields.some(f=>same(locator(f),locator(raw)) && f.human_completed && f.type===raw.type)))return refuse();
     }
-    const personalAction=/\b(?:create|register|sign\s*up|enroll|consent|terms|agree|accept|acknowledge|certify|signature|password|verification|captcha)\b/i;
-    if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && personalAction.test(c.name+' '+c.visible_name)))return refuse();
+    const authenticationAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+    if ((page.safety_controls || []).some(c=>c.tag!=='a' && (c.in_form || c.blocking) && (c.human_only ||
+        [c.name,c.visible_name,c.accessible_name].some(value=>authenticationAction.test(String(value || '').replace(/[_-]/g,' ').trim())))))return refuse();
     const activeForm=formOf(initialControl);
     const invalid=activeForm ? dom.all('input:invalid,select:invalid,textarea:invalid').filter(el=>formOf(el)===activeForm && !
       page.fields.some(f=>f.type==='multiselect' && f.value && Object.values(f.option_selectors).some(s=>dom.resolve(s)===el))) : [];

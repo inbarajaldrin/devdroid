@@ -121,13 +121,51 @@ def test_real_file_bytes_identity_and_processing_mismatch(reader,tmp_path):
 
 
 @pytest.mark.parametrize('selector,kind',[
-    ('input#password','text'),('input#code','text'),('input#consent','checkbox'),
-    ('input#legal','text'),('input#account','text'),('button#arbitrary','text')])
+    ('input#password','text'),('input#code','text'),('button#arbitrary','text')])
 def test_dom_safety_cannot_be_bypassed_by_benign_field_metadata(reader,selector,kind):
     reader(FIXTURE);browser=FixtureBrowser(reader)
     with pytest.raises(Refused) as error:write_root_field(browser,field(selector,kind,True),'Yes' if kind=='checkbox' else 'Example')
     assert error.value.code in ('SENSITIVE_FIELD','ROOT_ACTION_UNSUPPORTED')
     assert reader.command('eval','document.body.dataset.changes || "0"')=='0'
+
+
+@pytest.mark.parametrize('selector,kind,value', [
+    ('input#consent','checkbox','Yes'),('input#legal','text','Fixture Person'),('input#account','text','fixture-user')])
+def test_native_legal_and_account_values_can_be_filled(reader, selector, kind, value):
+    reader(FIXTURE)
+    receipt = write_root_field(FixtureBrowser(reader), field(selector, kind, True), value)
+    assert receipt['verified'] and receipt['value'] == value
+    assert reader.command('eval','document.body.dataset.changes') == '1'
+
+
+def test_identity_number_is_fillable_unless_user_reserves_it(reader):
+    page = reader('<form><label>Social security number<input id=identity></label></form>')
+    field = page['fields'][0]
+    assert not field['human_only']
+    assert write_root_field(FixtureBrowser(reader), field, 'Fixture identifier')['value'] == 'Fixture identifier'
+    with pytest.raises(Refused):
+        write_root_field(FixtureBrowser(reader), {**field, 'human_only': True}, 'Changed identifier')
+
+
+def test_explicit_user_human_only_prevents_native_write(reader):
+    reader(FIXTURE)
+    with pytest.raises(Refused) as error:
+        write_root_field(FixtureBrowser(reader), field('input#legal', human_only=True, nested=True), 'Fixture Person')
+    assert error.value.code == 'SENSITIVE_FIELD'
+    assert reader.command('eval','document.body.dataset.changes || "0"') == '0'
+
+
+@pytest.mark.parametrize('attributes', [
+    'type=password', 'autocomplete=one-time-code', 'autocomplete=current-password',
+    'autocomplete=new-password', 'aria-label="Email verification code"', 'name=verification_code',
+])
+def test_native_authentication_cannot_be_hidden_by_benign_request_metadata(reader, attributes):
+    page = reader('<form><label>Response<input id=response ' + attributes + '></label></form>')
+    assert page['fields'][0]['human_only']
+    with pytest.raises(Refused) as error:
+        write_root_field(FixtureBrowser(reader), {'name':'Response','type':'text','selector':'#response'}, 'Fixture input')
+    assert error.value.code == 'SENSITIVE_FIELD'
+    assert reader.command('eval', 'document.querySelector("input").value') == ''
 
 
 def test_ambiguous_closed_roots_changed_type_and_mismatch_refuse(reader):
@@ -168,18 +206,21 @@ def test_hidden_disabled_and_unrecorded_widgets_refuse(reader):
     assert reader.command('eval','document.body.dataset.changes || "0"')=='0'
 
 
-@pytest.mark.parametrize('html',[
-    '<form aria-label="Sign in"><label>Email<input id="target" type="email"></label></form>',
-    '<form><label>Preferred name<input id="pin"></label></form>',
-    '<form><label>Sign here<input id="target"></label></form>',
-    '<form><label>Selection<select id="target"><option>Choose</option><option>I accept</option></select></label></form>',
+@pytest.mark.parametrize('html,protected',[
+    ('<form aria-label="Sign in"><label>Email<input id="target" type="email"></label></form>', False),
+    ('<form><label>Preferred name<input id="pin"></label></form>', True),
+    ('<form><label>Sign here<input id="target"></label></form>', False),
+    ('<form><label>Selection<select id="target"><option>Choose</option><option>I accept</option></select></label></form>', False),
 ])
-def test_account_signature_and_code_identity_stop_in_actual_dom(reader,html):
+def test_only_authentication_identity_requires_personal_action_in_actual_dom(reader,html,protected):
     reader(html);browser=FixtureBrowser(reader)
     kind='select' if '<select' in html else 'email' if 'type="email"' in html else 'text'
-    current={'name':'Synthetic field','type':kind,'selector':'#pin' if 'id="pin"' in html else '#target','options':['Choose','Other'] if kind=='select' else []}
-    with pytest.raises(Refused) as error:write_root_field(browser,current,'Choose' if kind=='select' else 'Example')
-    assert error.value.code=='SENSITIVE_FIELD'
+    current={'name':'Synthetic field','type':kind,'selector':'#pin' if 'id="pin"' in html else '#target','options':['Choose','I accept'] if kind=='select' else []}
+    if protected:
+        with pytest.raises(Refused) as error:write_root_field(browser,current,'Example')
+        assert error.value.code=='SENSITIVE_FIELD'
+    else:
+        assert write_root_field(browser,current,'Choose' if kind=='select' else 'Example')['verified']
 
 
 def test_bad_receipt_and_personal_metadata_refuse_before_eval():

@@ -72,6 +72,7 @@ def test_search_result_cannot_be_reused_after_buffer_or_page_changes(reader, tmp
 def test_search_never_writes_personal_controls(tmp_path, monkeypatch):
     browser = OpenCLIBrowser({}, root=tmp_path)
     monkeypatch.setattr(browser, '_field', lambda name: {'name':'Consent', 'type':'combobox',
+        'human_only':True,
         'selector':'#consent', 'choice':{'requires_search':True,'search_selector':'#consent'},
         'write':{'command':'inspect-choice'}})
     monkeypatch.setattr(browser, '_command', lambda *args: pytest.fail('personal write'))
@@ -140,9 +141,9 @@ def test_text_only_validation_is_visible_to_the_submission_guard(reader):
     assert page['errors'] == ['Use a valid email']
 
 
-def test_selection_criteria_acknowledgment_is_a_personal_action():
+def test_selection_criteria_acknowledgment_follows_user_field_policy():
     from field_policy import personal_control
-    assert personal_control({'name':'Export controls', 'type':'radio', 'required':True,
+    assert not personal_control({'name':'Export controls', 'type':'radio', 'required':True,
                              'options':['I have read and understand the selection criteria.']})
 
 
@@ -194,7 +195,7 @@ def test_entry_cli_preserves_dispatch_action_and_bounded_operation(tmp_path, mon
 def test_composite_grouping_retains_a_previously_stopped_native_part(reader, tmp_path, monkeypatch):
     from runtime import write_json
     reader('<h1>Application</h1><form><fieldset><legend>From</legend><input id=month aria-label=Month placeholder=MM><input id=year aria-label=Year placeholder=YYYY></fieldset><button>Submit application</button></form>')
-    write_json(tmp_path / '.private/human-stops.json', ['Month'])
+    write_json(tmp_path / '.private/auth-stops.json', ['Month'])
     with pytest.raises(Refused) as error:
         attached(reader, tmp_path, monkeypatch)
     assert error.value.code == 'SENSITIVE_FIELD'
@@ -215,7 +216,7 @@ def test_identically_named_radio_groups_in_separate_roots_stay_independent(reade
 def test_outer_shadow_label_keeps_visible_consent_and_benign_names(reader):
     page=reader('''<h1>Application</h1><form><label for=agreement>I agree to the terms and consent to data processing</label><demo-answer id=agreement></demo-answer><button>Submit application</button></form>
       <script>document.querySelector('demo-answer').attachShadow({mode:'open'}).innerHTML='<input type=checkbox aria-label=Response checked required>';</script>''')
-    assert page['fields'][0]['human_only']
+    assert not page['fields'][0]['human_only']
     assert any('labels disagree' in reason for reason in page['unreadable'])
     with pytest.raises(Refused):OpenCLIBrowser._safe(page)
     page=reader('''<form><label for=name>Full name</label><demo-answer id=name></demo-answer></form>
@@ -226,6 +227,7 @@ def test_outer_shadow_label_keeps_visible_consent_and_benign_names(reader):
 
 def test_human_confirmation_expires_with_legal_context(reader, tmp_path, monkeypatch):
     from runtime import write_json
+    write_json(tmp_path / 'field-rules.json', {'I agree': {'human_only': True}})
     reader('<h1>Application</h1><form><fieldset><legend>Consent to process contact details</legend><label>I agree<input type=checkbox checked required></label></fieldset><button>Submit application</button></form>')
     with pytest.raises(Refused):
         attached(reader,tmp_path,monkeypatch)
@@ -252,6 +254,7 @@ def test_human_confirmation_expires_with_legal_context(reader, tmp_path, monkeyp
 
 def test_native_acknowledgment_radio_requires_personal_confirmation_in_guard(reader, tmp_path, monkeypatch):
     from runtime import read_json, write_json
+    write_json(tmp_path / 'field-rules.json', {'Selection criteria': {'human_only': True}})
     reader('<h1>Application</h1><form><fieldset><legend>Selection criteria</legend><label><input type=radio name=criteria checked required>I have read and understand the selection criteria.</label></fieldset><button>Submit application</button></form>')
     with pytest.raises(Refused):attached(reader,tmp_path,monkeypatch)
     browser=OpenCLIBrowser({'live_browser_writes':'Enabled','account':'synthetic'},root=tmp_path,runner=reader.runner)

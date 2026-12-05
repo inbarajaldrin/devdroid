@@ -181,7 +181,7 @@ def test_unproven_or_unfocused_commit_never_presses_enter(reader, tmp_path, monk
     if problem != 'empty':fill_buffer(browser, reader)
     if problem == 'focus':reader.command('eval', 'document.getElementById("unrelated").focus();true')
     writes = len(mutations(calls))
-    expected = {'label': 'I agree to the terms'} if problem == 'sensitive-answer' else EXPECTED
+    expected = {'label': 'Email verification code'} if problem == 'sensitive-answer' else EXPECTED
     with pytest.raises(Refused):commit_prompt_search(browser, prompt(browser), expected)
     assert len(mutations(calls)) == writes
     assert reader.command('eval', 'window.promptCommits') == 0
@@ -248,3 +248,19 @@ def test_commit_preserves_every_previously_selected_chip(reader, tmp_path, monke
     assert actual['choice_identity'] == actual['choice']['prompt']['chips']
     assert actual['value'] == 'Systems; Robotics'
     assert reader.command('eval', 'window.submits') == 0
+
+
+def test_legal_prompt_choices_remain_fillable_without_clearing_explicit_stops(reader):
+    html = HTML.replace('Field of Study', 'Certification selection').replace('Engineering', 'I agree to the terms')
+    page = read_prompt(reader, html)
+    field = next(f for f in page['fields'] if f.get('choice', {}).get('prompt'))
+    assert not field['human_only'] and not field['choice']['live'][0]['human_only']
+    stopped = read_prompt(reader, html, stopped=['engineering'])
+    assert next(f for f in stopped['fields'] if f.get('choice', {}).get('prompt'))['human_only']
+
+
+@pytest.mark.parametrize('hint', ['Email verification code', 'One-time code', 'Password'])
+def test_authentication_prompt_names_and_options_still_stop(reader, hint):
+    page = read_prompt(reader, HTML.replace('Engineering', hint))
+    field = next(f for f in page['fields'] if f.get('choice', {}).get('prompt'))
+    assert field['human_only'] and field['choice']['live'][0]['human_only']

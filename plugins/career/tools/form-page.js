@@ -11,7 +11,8 @@
     return r.right+scrollX>0 && r.bottom+scrollY>0 && r.left+scrollX<Math.max(document.documentElement.scrollWidth,innerWidth);
   };
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
-  const humanAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|signature|consent|certification|declaration|agree|accept|acknowledge|certify|terms|verification|authentication)\b/i;
+  const humanAction=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+  const authenticationText=value=>humanAction.test(String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,''));
   const labelText=el=>{
     const read=node=>{
       if(node.nodeType===Node.TEXT_NODE)return node.textContent;
@@ -42,6 +43,7 @@
     return parts.join(' > ');
   };
   const formOf=el=>el.form || dom.closest(el,'form');
+  const userStopped=el=>humanStops.includes(name(el)) || humanStops.includes('selector:'+location.origin+'|'+(typeof selector(el)==='string'?selector(el):JSON.stringify(selector(el))));
   const forms=dom.all('form').filter(el=>visible(el) && !dom.closest(el,'footer,nav'));
   const activeForm=forms.length===1?forms[0]:null;
   const belongs=el=>!dom.closest(el,'footer,nav') && (!formOf(el) || formOf(el)===activeForm);
@@ -118,7 +120,7 @@
     });
   };
   const widgetHelper=el=>{
-    if(humanAction.test([name(el),questionLabel(el),precedingContext(el)].join(' ')))return false;
+    if([name(el),el.name,el.id,el.autocomplete,questionLabel(el),precedingContext(el)].some(authenticationText) || userStopped(el))return false;
     // An optional resume parser is a separate opt-in tool, never an application answer.
     if(el.matches('input[type=file][tabindex="-1"]') && !el.required && !name(el) && !el.files?.length){
       const panel=el.parentElement;
@@ -143,8 +145,7 @@
   };
   const unreadable=[],unknown=[],fields=[],radios=new Set(),groups=new Set();
   const structured=(__STRUCTURED_FIELDS__)({queryAll:dom.all,visible,selector,label:name,
-    humanOnly:el=>el.type==='password' || humanAction.test([name(el),precedingContext(el)].join(' ')) ||
-      humanStops.includes(name(el)) || humanStops.includes('selector:'+location.origin+'|'+(typeof selector(el)==='string'?selector(el):JSON.stringify(selector(el))))});
+    humanOnly:el=>el.type==='password' || [name(el),el.name,el.id,el.autocomplete,precedingContext(el)].some(authenticationText) || userStopped(el)});
   const dateParts=new Set(structured.handled.filter(belongs));
   for(const field of structured.fields)if(dateParts.size && field.write.parts.every(part=>{
     try{return dateParts.has(dom.resolve(part.selector));}catch{return false;}
@@ -226,7 +227,7 @@
       field={...field,name:answer.question.name,visible_name:answer.question.name,context:answer.question.context,selector:selector(answer.container),proxy_selector:selector(el),type:'radio',value:selected.length===1?text(selected[0]):'',options:answer.options,option_selectors:Object.fromEntries(answer.buttons.map(button=>[text(button),selector(button)])),required:el.required || answer.container.getAttribute('aria-required')==='true' || answer.question.container.getAttribute('aria-required')==='true',write:{command:'choose-option',option:true}};
     }else if(multi){
       const key=JSON.stringify(dom.locator(el).roots)+':'+JSON.stringify(formKey(el))+':'+el.name;if(groups.has(key))continue;groups.add(key);
-      field={...field,name:text(multi.label),visible_name:text(multi.label),context:text(multi.label),type:'multiselect',human_only:false,options:multi.options,value:multi.group.filter(r=>r.checked).map(name).join('; '),required:multi.group.some(r=>r.required) || multi.container?.getAttribute('aria-required')==='true' || /\*/.test(text(multi.label)),option_selectors:Object.fromEntries(multi.group.map(r=>[name(r),selector(r)]))};
+      field={...field,name:text(multi.label),visible_name:text(multi.label),context:text(multi.label),type:'multiselect',human_only:multi.group.some(r=>userStopped(r) || [name(r),r.name,r.id,r.autocomplete].some(authenticationText)),options:multi.options,value:multi.group.filter(r=>r.checked).map(name).join('; '),required:multi.group.some(r=>r.required) || multi.container?.getAttribute('aria-required')==='true' || /\*/.test(text(multi.label)),option_selectors:Object.fromEntries(multi.group.map(r=>[name(r),selector(r)]))};
       field.write={command:'toggle-options'};
     }else if(type==='radio'){
       const key=JSON.stringify(dom.locator(el).roots)+':'+JSON.stringify(formKey(el))+':'+el.name;if(radios.has(key))continue;radios.add(key);
@@ -235,6 +236,7 @@
       const question=text(legend) || (groupName && name(groupName)) || questionLabel(el,group);
       if(!question || group.some(r=>!name(r)) || new Set(group.map(name)).size!==group.length)unread(el,'Ambiguous radio question: '+el.name);
       field={...field,name:question || el.name,visible_name:question || '',context:question || '',options:group.map(name),option_selectors:Object.fromEntries(group.map(r=>[name(r),selector(r)])),value:group.some(r=>r.checked)?name(group.find(r=>r.checked)):'',required:group.some(r=>r.required) || /[✱*]\s*$/.test(question)};
+      field.human_only ||= group.some(r=>userStopped(r) || [name(r),r.name,r.id,r.autocomplete].some(authenticationText));
       field.write={command:'check',option:true};
     }else if(type==='select'){
       field.options=Array.from(el.options).map(text);field.value=el.value?text(el.selectedOptions[0]):'';field.write={command:'select'};
@@ -247,7 +249,12 @@
     field.context+=' '+precedingContext(answer?answer.question.container:autocomplete?autocomplete.question.container:shell || el);
     const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim();
     if(accessible && field.visible_name && accessible.replace(/[\s*]+/g,' ').trim().toLowerCase()!==field.visible_name.replace(/[\s*]+/g,' ').trim().toLowerCase())unread(el,'Visible and accessible labels disagree: '+field.visible_name);
-    field.human_only ||= humanAction.test([field.name,field.visible_name,field.context].join(' '));
+    const authentication=[field.name,field.visible_name,field.context,...(field.options || []),el.name,el.id,el.autocomplete].some(authenticationText);
+    field.human_only ||= authentication || userStopped(el) || humanStops.includes(field.name);
+    if(authentication && !['checkbox','radio','multiselect'].includes(field.type)){
+      field.value='';
+      if(field.choice)field.choice.search='';
+    }
     fields.push(field);
   }
   for(const el of dom.all('[role=combobox],[role=listbox],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=radio],[role=slider],[role=spinbutton],[contenteditable],[aria-required=true],iframe')){

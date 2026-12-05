@@ -3,7 +3,8 @@
   const all=(css, scope=root)=>Array.from(queryAll(css, scope));
   const text=el=>(el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
   const named=el=>String(label(el) || '').trim();
-  const human=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|one[- ]time|signature|consent|certification|declaration|agree|accept|acknowledge|certify|terms|verification|authentication|register|sign\s*up)\b/i;
+  const human=/\b(?:password|passphrase|passcode|captcha|authenticator|otp|totp|2fa|mfa|two factor|one time|security question)\b|\b(?:verification|authentication|confirmation|security|login|access|email|sms|sign in|\d+ digit)\s+(?:code|token)\b|\bverification number\b|\bcode\b.*\b(?:sent|emailed|texted)\b|\bcode\s+from\s+your\b|^(?:code|pin)$/i;
+  const authenticationText=value=>human.test(String(value || '').replace(/[_-]/g,' ').replace(/\s+/g,' ').replace(/^[\s*?!.:]+|[\s*?!.:]+$/g,''));
   const controls='input:not([type=hidden]),select,textarea,[contenteditable=true]';
   const groupName=el=>{
     const aria=el.getAttribute('aria-label');
@@ -42,7 +43,7 @@
       }
       const context=[section,name,...surrounding,...all('p,small',group).filter(visible).map(text)].filter(Boolean).join(' ');
       const parts=members.map(el=>({unit:unit(el),selector:selector(el),command:el.type==='number'?'type':'fill'}));
-      const stopped=humanOnly(group) || human.test(context) || members.some(el=>humanOnly(el) || el.disabled || el.readOnly || human.test([named(el),...Array.from(el.labels || []).map(text),el.autocomplete].join(' ')));
+      const stopped=humanOnly(group) || authenticationText(context) || members.some(el=>humanOnly(el) || el.disabled || el.readOnly || [named(el),...Array.from(el.labels || []).map(text),el.autocomplete].some(authenticationText));
       const values=Object.fromEntries(members.map(el=>[unit(el),el.value]));
       const empty=members.every(el=>!el.value);
       const y=Number(values.year),m=Number(values.month),d=values.day===undefined?1:Number(values.day);

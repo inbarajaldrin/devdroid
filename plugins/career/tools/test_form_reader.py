@@ -48,14 +48,16 @@ def test_named_checkbox_group_is_one_multiselect_with_stock_ticks_and_guarded_re
     with pytest.raises(Exception): browser.preflight_submit('Submit application',approved=([row],None,after['url'],after))
 
 
-def test_checkbox_groups_cannot_disguise_terms_or_standalone_consent(reader):
+def test_checkbox_groups_preserve_terms_and_standalone_consent_as_fillable_answers(reader):
     from integrations import OpenCLIBrowser
     from runtime import Refused
     page=reader(OFFICE_GROUP.replace('Which offices are you willing to work in?','I agree to the terms and consent to data processing'))
-    with pytest.raises(Refused,match='person'): OpenCLIBrowser._safe(page)
+    assert not page['fields'][0]['human_only']
+    OpenCLIBrowser._safe(page)
     page=reader('<h1>Application</h1><form><label><input type="checkbox" required>I agree to the terms</label><button>Submit application</button></form>')
     assert page['fields'][0]['type']=='checkbox'
-    with pytest.raises(Refused): OpenCLIBrowser._safe(page)
+    assert not page['fields'][0]['human_only']
+    OpenCLIBrowser._safe(page)
 
 
 @pytest.fixture(scope='module')
@@ -222,7 +224,9 @@ def test_duplicate_labels_keep_their_section_and_signature_context(reader):
     page=reader('''<h1>Application</h1><form><p>By typing your name you agree to this declaration.</p><label>Full name<input></label><button>Submit application</button></form>''')
     from integrations import OpenCLIBrowser
     from runtime import Refused
-    with pytest.raises(Refused):OpenCLIBrowser._safe(page)
+    assert not page['fields'][0]['human_only']
+    assert 'declaration' in page['fields'][0]['context']
+    OpenCLIBrowser._safe(page)
 
 
 def test_reader_keeps_consent_context_with_its_own_control(reader):
@@ -230,7 +234,7 @@ def test_reader_keeps_consent_context_with_its_own_control(reader):
     from workflow import personal_control
     email=next(f for f in page['fields'] if f['name']=='Email')
     assert not personal_control(email)
-    assert personal_control(next(f for f in page['fields'] if f['type']=='checkbox'))
+    assert not personal_control(next(f for f in page['fields'] if f['type']=='checkbox'))
 
 
 def test_reader_label_wrapping_select_does_not_include_its_options(reader):
