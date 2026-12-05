@@ -329,6 +329,8 @@ class Workflow:
             self._operation_pid = previous
 
     def _dispatch(self, action, pid=None, **body):
+        if action == 'propose':
+            return self.propose(self.record(pid),**body)
         if action == "batch":
             with locked(self.root, blocking=False):
                 return self.batch(**body)
@@ -690,6 +692,10 @@ class Workflow:
         paths = self.question_paths()
         if not any((q.get('applies_to') or {}).get('job_site') and q.get('posting_id')==rec['id'] and q.get('status')=='open' for q in questions.list_q(paths)):
             questions.add(paths, topic='application', title='Choose this company login', question='Name the verified login you use for this company in companies.yml.', context=rec.get('url',''), posting_id=rec['id'], applies_to={'posting_id':rec['id'],'job_site':True})
+
+    def propose(self, rec, template_id=None):
+        from proposals import propose
+        return propose(self,rec['id'],template_id=template_id)
 
     def park(self, rec):
         """Close an owned, complete unapproved form while retaining its review."""

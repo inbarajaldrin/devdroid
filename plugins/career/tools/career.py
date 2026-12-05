@@ -46,9 +46,10 @@ def main(argv=None, *, action_dispatcher=None):
         batch.add_argument("--note")
     batches.add_parser("show")
     batches.add_parser("clear")
-    for action in ("fill", "park", "resume-approved", "apply-edits", "approve-submit", "submit", "confirm", "release", "gate", "review", "preview"):
+    for action in ("fill", "propose", "park", "resume-approved", "apply-edits", "approve-submit", "submit", "confirm", "release", "gate", "review", "preview"):
         command = commands.add_parser(action)
         command.add_argument("id")
+        if action == 'propose': command.add_argument('--template-id')
         if action == "approve-submit":
             command.add_argument("--digest", dest="fill_digest", required=True)
         if action == 'resume-approved':

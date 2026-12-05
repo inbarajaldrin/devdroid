@@ -63,3 +63,20 @@ def test_daily_reminder_reopens_named_coordinator_without_submission_authority(s
     before=len(system.agents.messages)
     assert remind(system,{'_instant':datetime(2026,12,4,7,tzinfo=timezone.utc).isoformat()})['state']=='already_recorded'
     assert len(system.agents.messages)==before
+
+
+def test_requested_proposals_share_the_real_http_cli_entrance_without_nested_locks(system,api,monkeypatch,capsys):
+    from test_workflow import ready,seed
+    import workflow
+    ready(system)
+    seed(system,'job-two')
+    writes=list(system.browser.writes);clicks=list(system.browser.clicks)
+    status,result=api('POST','/postings/job-two/propose',{'template_id':'job-one'})
+    assert status==200 and result['state']=='proposed',result
+    assert result['live_verified'] is False and result['approved_content']['rows']
+    assert result['approved_content']['url']==system.record('job-two')['url']
+    assert system.browser.writes==writes and system.browser.clicks==clicks
+    monkeypatch.setattr(workflow,'Agents',lambda settings,root=None:system.agents)
+    assert career.main(['--home',str(system.root),'propose','job-two','--template-id','job-one'])==0
+    assert json.loads(capsys.readouterr().out)['state']=='proposed'
+    assert not (system.root/'.private/current-requests').exists()
