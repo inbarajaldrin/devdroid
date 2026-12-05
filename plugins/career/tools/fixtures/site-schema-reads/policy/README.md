@@ -57,3 +57,14 @@ An unavailable native-only prefill has `fields:null`, remains pending/noncomplet
 and still requires a fresh definition and exact native binding before completion
 or submission. The renderer describes this source policy; the parent core owns
 its implementation and final guards. No high wrapper is retired by these tests.
+
+The separate company snapshot tests port the complete `greenhouse_board_for`
+lookup, including its exact `norm` dependency. `source-schema-company.py`
+contains those selected functions; only the local YAML import binds a fixed
+JSON shim and file reads consume the explicit snapshot. No YAML package, host
+file or original initializer is loaded. A falsey company short-circuits before
+reading data; truthy company requires `companies`, where null means a known
+absent file and a list means the known present inventory. Lookup keeps ordered
+first match, exact ATS, original board truthiness and Python string conversion.
+The full lookup proof can retire only `greenhouse_board_for`; normalization is
+dependency evidence, while prefill/definition wrappers remain nonretiring.

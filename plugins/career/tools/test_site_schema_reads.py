@@ -684,3 +684,98 @@ def test_definition_key_transform_requires_the_exact_existing_required_gaps_clos
     assert 'policy' not in rendered['schema_resolver']
     assert not any(row.get('subset') for row in rendered['proof'])
     assert 'required_gaps' not in rendered['replacements'].get('apply.py',[])
+
+
+@pytest.fixture
+def board_source(policy_source):
+    path=policy_source.root/'apply.py'
+    path.write_text(path.read_text()+'\n'+(FIXTURES/'policy/company-normalization.py').read_text())
+    return Source(policy_source.root)
+
+
+@pytest.mark.parametrize('company,companies,expected',[
+    (None,None,None),('',[],None),('Acme',None,None),('Acme',[],None),
+    (' ACME\u00a0“Research” (required) ',[{'name':'Acme Research','ats':'greenhouse','board':'actual-token'}],'actual-token'),
+    ('Acme',[{'name':'Acme','ats':'Greenhouse','board':'wrong'},{'name':'Acme','ats':'greenhouse','board':''},
+             {'name':'Acme','ats':'greenhouse','board':'first'},{'name':'Acme','ats':'greenhouse','board':'last'}],'first'),
+    ('Acme',[{'name':'Acme','ats':'greenhouse','board':0},{'name':'Acme','ats':'greenhouse','board':7}],'7'),
+    ('Acme',[{'name':'Acme','ats':'greenhouse','board':False},{'name':'Acme','ats':'greenhouse','board':True}],'True'),
+    ('Acme',[{'name':'Acme','ats':'greenhouse','board':[]},{'name':'Acme','ats':'greenhouse','board':['one','two']}],"['one', 'two']"),
+    ('Acme',[{'name':'Acme','ats':'greenhouse','board':{}},{'name':'Acme','ats':'greenhouse','board':{'one':True}}],"{'one': True}"),
+    ('Acme',[{'name':'Acme','ats':'greenhouse','board':1.0}],'1.0'),
+    ('Acme',[{'name':'Acme','ats':'greenhouse','board':9007199254740993}],'9007199254740993'),
+    ('Acme',[{'name':'Acme','ats':'greenhouse','board':{'2':'second','1':'first'}}],"{'2': 'second', '1': 'first'}"),
+])
+def test_company_board_snapshot_through_actual_public_cli(board_source,tmp_path,public_runtime,company,companies,expected):
+    result,calls,rendered=run_read(tmp_path,board_source,'greenhouse',helper='greenhouse_board_for',
+        arguments=dict(company=company,companies=companies),responses=[])
+    assert result.returncode==0,result.stderr
+    assert json.loads(result.stdout)['data']==expected and not calls
+    assert 'greenhouse_board_for' in rendered['replacements']['apply.py']
+    assert not {'greenhouse_prefill','form_definition','definition_blockers'} & set(rendered['replacements']['apply.py'])
+    proof=next(row for row in rendered['proof'] if row['symbol']=='greenhouse_board_for' and 'subset' not in row)
+    assert proof['source_sha256']==hashlib.sha256(ast.unparse(_policy_node(board_source,'apply','greenhouse_board_for')).encode()).hexdigest()
+
+
+@pytest.mark.parametrize('arguments,expected',[
+    ({'company':None},None),({'company':''},None),({'company':'','companies':False},None),
+])
+def test_company_board_short_circuit_does_not_read_snapshot(board_source,tmp_path,public_runtime,arguments,expected):
+    result,calls,_=run_read(tmp_path,board_source,'greenhouse',helper='greenhouse_board_for',arguments=arguments,responses=[])
+    assert result.returncode==0 and json.loads(result.stdout)['data']==expected and not calls
+
+
+@pytest.mark.parametrize('arguments',[
+    {'company':'Acme'}, {'company':'Acme','companies':False}, {'company':'Acme','companies':{}},
+    {'company':'Acme','companies':[None]}, {'company':7,'companies':[]}, {'companies':[]},
+    {'company':'Acme','companies':[],'path':'/outside.yaml'},
+])
+def test_company_board_missing_or_malformed_snapshot_is_typed(board_source,tmp_path,public_runtime,arguments):
+    result,calls,_=run_read(tmp_path,board_source,'greenhouse',helper='greenhouse_board_for',arguments=arguments,responses=[])
+    assert result.returncode!=0 and 'ADAPTER_CONTEXT_REQUIRED' in result.stdout+result.stderr and not calls
+
+
+@pytest.mark.parametrize('change',['norm-body','lookup-body','norm-alias','norm-escape','re-mutation','re-alias','re-subscript','str-shadow','star-import'])
+def test_company_lookup_drift_keeps_raw_schema_without_retirement(board_source,tmp_path,public_runtime,change):
+    path=board_source.root/'apply.py';tree=ast.parse(path.read_text())
+    if change in ('norm-body','lookup-body'):
+        name='norm' if change=='norm-body' else 'greenhouse_board_for'
+        next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name==name).body.append(ast.Pass())
+        path.write_text(ast.unparse(tree))
+    else:path.write_text(path.read_text()+'\n'+{'norm-alias':'norm = lambda x: x','norm-escape':'norm_alias = norm\nnorm_alias.__code__ = (lambda x: x).__code__','re-mutation':'re.sub = lambda *a: "changed"',
+        're-alias':'re_alias = re\nre_alias.sub = lambda *a: "changed"','re-subscript':'re.__dict__["sub"] = lambda *a: "changed"',
+        'str-shadow':'str = lambda x: "changed"','star-import':'from opaque import *'}[change]+'\n')
+    changed=Source(board_source.root);rendered=render_site_reads(changed,'greenhouse')
+    assert 'source-schema-company.py' not in rendered['files'] and 'greenhouse_board_for' not in rendered['replacements']['apply.py']
+    data,calls,_=core_read(tmp_path,changed,'greenhouse')
+    assert data['status']=='available' and len(calls)==1
+
+
+def test_company_snapshot_program_keeps_full_source_body_and_never_needs_originals(board_source,tmp_path,public_runtime):
+    rendered=render_site_reads(board_source,'greenhouse')
+    tree=ast.parse(rendered['files']['source-schema-company.py'])
+    emitted={node.name:node for node in tree.body if isinstance(node,ast.FunctionDef)}
+    original=copy.deepcopy(_policy_node(board_source,'apply','greenhouse_board_for'))
+    local=next(index for index,node in enumerate(original.body) if isinstance(node,ast.Import))
+    original.body[local]=ast.Assign(targets=[ast.Name(id='yaml',ctx=ast.Store())],value=ast.Name(id='_snapshot_yaml',ctx=ast.Load()))
+    ast.fix_missing_locations(original)
+    assert ast.dump(original,include_attributes=False)==ast.dump(emitted['greenhouse_board_for'],include_attributes=False)
+    assert ast.dump(_policy_node(board_source,'apply','norm'),include_attributes=False)==ast.dump(emitted['norm'],include_attributes=False)
+    assert {node.names[0].name for node in tree.body if isinstance(node,ast.Import)}=={'json','re','sys'}
+    assert 'SOURCE_MUST_NOT_EXECUTE' not in rendered['files']['source-schema-company.py']
+    rendered['files']['json.py']='raise AssertionError("ADAPTER_LOCAL_JSON_MUST_NOT_EXECUTE")\n'
+    shutil.rmtree(board_source.root)
+    result,calls,_=run_read(tmp_path,board_source,'greenhouse',helper='greenhouse_board_for',
+        arguments=dict(company='Acme',companies=[dict(name='Acme',ats='greenhouse',board='exact')]),responses=[],generated=rendered)
+    assert result.returncode==0 and json.loads(result.stdout)['data']=='exact' and not calls,result.stderr
+
+
+def test_company_lookup_whole_proof_and_dependency_scope_survive_port_validation(board_source):
+    from site_port_protocol import prepare_port
+    rendered=render_site_reads(board_source,'greenhouse')
+    port=prepare_port(board_source,'greenhouse','source-read',rendered)
+    assert 'greenhouse_board_for' in port['replacements']['apply.py']
+    assert port['file_hashes']['source-schema-company.py']==hashlib.sha256(rendered['files']['source-schema-company.py'].encode()).hexdigest()
+    forged=copy.deepcopy(rendered);forged['replacements']['apply.py'].append('norm')
+    with pytest.raises(Refused) as error:prepare_port(board_source,'greenhouse','source-read',forged)
+    assert error.value.code=='ADAPTER_PORT_PROOF'

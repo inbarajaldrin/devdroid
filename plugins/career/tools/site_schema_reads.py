@@ -6,6 +6,7 @@ source initializer, network reader, browser code or credential access is run.
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import json
 
@@ -79,6 +80,46 @@ _POLICIES = {
         metadata=['required'], api_only='report', url='current', unavailable='native-only'),
         definition_fallback='none')
 }
+
+_BOARD_HASHES = dict(greenhouse_board_for=_POLICY_HASHES['greenhouse_board_for'],
+    norm='03a9ff24d8e13de0e029bdc904d4284112ad4e2c747ca666459a446b02ad2855')
+
+
+def _board_closure(tree):
+    definitions=_definitions(tree)
+    selected={name:definitions.get(name) for name in _BOARD_HASHES}
+    try:
+        if any(node is None or _fingerprint(node)!=_BOARD_HASHES[name] for name,node in selected.items()):return None
+    except (ValueError,TypeError):return None
+    watched={'norm','greenhouse_board_for','re','str'}
+    flags={'I','IGNORECASE','A','ASCII','L','LOCALE','M','MULTILINE','S','DOTALL','X','VERBOSE','U','UNICODE','NOFLAG','T','TEMPLATE','DEBUG'}
+    methods={'compile','sub','search','match','fullmatch','findall','finditer','split','escape'}
+    for node in tree.body:
+        if node in selected.values():continue
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):
+            if node.name in watched:return None
+            continue
+        parents={child:parent for parent in ast.walk(node) for child in ast.iter_child_nodes(parent)}
+        for part in ast.walk(node):
+            if isinstance(part,ast.Name) and part.id in watched and isinstance(part.ctx,(ast.Store,ast.Del)):return None
+            if isinstance(part,(ast.Attribute,ast.Subscript)) and isinstance(part.ctx,(ast.Store,ast.Del)) and any(
+                    isinstance(value,ast.Name) and value.id in watched for value in ast.walk(part)):return None
+            if isinstance(part,ast.Name) and part.id=='re' and isinstance(part.ctx,ast.Load):
+                member=parents.get(part)
+                if not isinstance(member,ast.Attribute) or member.value is not part:return None
+                if member.attr in flags:continue
+                call=parents.get(member)
+                if member.attr not in methods or not isinstance(call,ast.Call) or call.func is not member:return None
+            if isinstance(part,ast.Name) and part.id in ('norm','greenhouse_board_for') and isinstance(part.ctx,ast.Load):
+                call=parents.get(part)
+                if not isinstance(call,ast.Call) or call.func is not part:return None
+            if isinstance(part,(ast.Import,ast.ImportFrom)):
+                for item in part.names:
+                    if item.name=='*':return None
+                    bound=item.asname or item.name.split('.')[0]
+                    if bound in watched and not (isinstance(part,ast.Import) and item.name=='re' and bound=='re'):return None
+            if isinstance(part,ast.Call) and any(isinstance(arg,ast.Name) and arg.id in watched for arg in part.args):return None
+    return selected
 
 _CONTEXT_SCHEMA = dict(type='object', required=['url'], additionalProperties=False, properties={
     'url': dict(type='string', description='Current form URL, or the caller-selected primary URL for an explicit phase.'),
@@ -189,6 +230,7 @@ def render_site_reads(source, site):
     policy = dict(_POLICIES[site], definition_key_transform=dict(op='strip-suffix', suffix='[]')) if policy_ready else None
     if policy is not None:
         output['schema_resolver']['policy'] = json.loads(json.dumps(policy))
+    board_nodes=_board_closure(source.module('apply')['tree']) if site=='greenhouse' else None
     values = {}
     for (module, name), node in nodes.items():
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -214,18 +256,23 @@ def render_site_reads(source, site):
     constants = 'const CONFIG = '+json.dumps(values, ensure_ascii=True)+';\n'
     constants += 'const CORE_SITE = '+json.dumps(site)+'; const CORE_READY = '+json.dumps(core_ready)+';\n'
     constants += 'const SCHEMA_POLICY = '+json.dumps(policy)+';\n'
+    constants += 'const BOARD_READY = '+json.dumps(board_nodes is not None)+';\n'
     metadata = dict(site=site, name='source-schema', browser=False, access='read', navigateBefore=False,
         description='Read the observed public application schema without an account.', args=[
             dict(name='public-core', type='string', required=True, help='Shared publicFetch module URL'),
             dict(name='helper', type='string', default='schema', help='Original source helper name, schema, or normalized core-schema'),
             dict(name='input', type='string', default='{}', help='JSON arguments for the public schema read')])
     imports = "import {cli} from '@jackwener/opencli/registry';\n"
-    if site == 'lever' or core_ready:
+    if site == 'lever' or core_ready or board_nodes:
         imports += "import {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\n"
     script = imports+constants+_COMMON+_PROGRAMS[site]+_NORMALIZED
     script += '\ncli({...'+json.dumps(metadata)+''',func:async(args)=>{
       const input=JSON.parse(args.input);
       if(!input || typeof input!=='object' || Array.isArray(input))throw Error('Supply a JSON argument object');
+      if(args.helper==='greenhouse_board_for') {
+        if(!BOARD_READY)throw Object.assign(Error('The company lookup closure is not recognized'),{code:'ADAPTER_CONTEXT_REQUIRED'});
+        return companyBoard(args.input);
+      }
       const {publicFetch}=await import(args['public-core']);
       if(typeof publicFetch!=='function')throw Error('The public core must export publicFetch');
       return args.helper==='core-schema'?coreSchema(input,publicFetch):run(args.helper,input,publicFetch);
@@ -283,6 +330,26 @@ def render_site_reads(source, site):
                 'ashby': "ashby_fields(payload['job'])", 'workable': "shortcode(payload['url'])"}[site]
         parser += "\n\nif __name__ == '__main__':\n    payload = json.load(sys.stdin)\n    print(json.dumps("+call+", ensure_ascii=False))\n"
         output['files']['source-schema-parser.py'] = parser
+    if board_nodes:
+        helper=copy.deepcopy(board_nodes['greenhouse_board_for'])
+        class SnapshotImport(ast.NodeTransformer):
+            def visit_Import(self,node):
+                return ast.copy_location(ast.Assign(targets=[ast.Name(id='yaml',ctx=ast.Store())],value=ast.Name(id='_snapshot_yaml',ctx=ast.Load())),node)
+        helper=ast.fix_missing_locations(SnapshotImport().visit(helper))
+        program='from __future__ import annotations\nimport json\nimport re\nimport sys\n\n'
+        program+=_COMPANY_SNAPSHOT+'\n'+ast.unparse(board_nodes['norm'])+'\n\n'+ast.unparse(helper)+'\n'+_COMPANY_MAIN
+        output['files']['source-schema-company.py']=program
+        output['replacements'].setdefault('apply.py',[]).append('greenhouse_board_for')
+        for name,node in board_nodes.items():
+            proof=dict(source='apply.py',symbol=name,source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),
+                status='verified',proof=['test_site_schema_reads.py::test_company_board_snapshot_through_actual_public_cli'])
+            if name!='greenhouse_board_for':proof.update(scope='dependency',subset='normalization for greenhouse_board_for')
+            output['proof'].append(proof)
+        output['files']['source-schema-notes.md']+=('\n`--helper greenhouse_board_for --input {"company":"Name","companies":[]}` '
+            'runs the recognized ordered company lookup on explicit DATA. `companies:null` means a known absent file; '
+            'omission is missing context for a nonempty company. Empty company does not read the snapshot. '
+            'Only normalized name equality, exact ATS, truthy board and original Python string conversion select a board. '
+            'No YAML, original module, credentials or host filesystem is read. This helper does not retire prefill workflows.\n')
     output['notes'] = ['source-schema-notes.md']
     output['command'] = dict(name='source-schema', site=site, browser=False, access='read', transport='public',
         help=metadata['description'], public_core=True)
@@ -307,6 +374,57 @@ function detached(payload){
   if(result.error||result.status!==0)throw Object.assign(Error('The detached public form parser refused its input'),{code:'ADAPTER_SCHEMA_PARSE'});
   return JSON.parse(result.stdout);
 }
+function companyBoard(payload){
+  const result=spawnSync('python3',['-I',fileURLToPath(new URL('./source-schema-company.py',import.meta.url))],
+    {input:payload,encoding:'utf8',timeout:10000,maxBuffer:8*1024*1024});
+  if(result.error||result.status!==0)throw Object.assign(Error('The detached company lookup refused its input'),{code:'ADAPTER_SCHEMA_PARSE'});
+  const value=JSON.parse(result.stdout);
+  if(value.ok!==true)throw Object.assign(Error(value.error.message),{code:value.error.code});
+  return value.data;
+}
+'''
+
+_COMPANY_SNAPSHOT = '''
+SNAPSHOT = {}
+
+class ContextError(RuntimeError):
+    code = 'ADAPTER_CONTEXT_REQUIRED'
+
+def inventory():
+    if 'companies' not in SNAPSHOT:
+        raise ContextError('Supply the explicit companies snapshot or null for a known absent file.')
+    value = SNAPSHOT['companies']
+    if value is not None and (not isinstance(value, list) or any(not isinstance(row, dict) for row in value)):
+        raise ContextError('Companies must be an explicit list of objects or null.')
+    return value
+
+class CompaniesFile:
+    def is_file(self):
+        return inventory() is not None
+
+    def read_text(self):
+        return json.dumps({'companies': inventory()})
+
+class SnapshotYaml:
+    safe_load = staticmethod(json.loads)
+
+_snapshot_yaml = SnapshotYaml()
+COMPANIES_PATH = CompaniesFile()
+Path = CompaniesFile
+'''
+
+_COMPANY_MAIN = '''
+if __name__ == '__main__':
+    try:
+        SNAPSHOT = json.load(sys.stdin)
+        if not isinstance(SNAPSHOT, dict) or set(SNAPSHOT) - {'company', 'companies'} or 'company' not in SNAPSHOT:
+            raise ContextError('Supply only the explicit company and companies data.')
+        company = SNAPSHOT['company']
+        if company is not None and not isinstance(company, str):
+            raise ContextError('Company must be a string or null.')
+        print(json.dumps({'ok': True, 'data': greenhouse_board_for(company)}))
+    except ContextError as error:
+        print(json.dumps({'ok': False, 'error': {'code': error.code, 'message': str(error)}}))
 '''
 
 _LEVER = r'''

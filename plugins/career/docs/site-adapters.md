@@ -288,6 +288,17 @@ exact staged bytes. No board is derived from a feed API hostname or personal
 technology focus. Callable schema reads alone do not retire the source's
 high-level prefill or definition-blocker workflow.
 
+When its complete source closure is recognized, `source-schema` also exposes
+`--helper greenhouse_board_for --input {"company":"Name","companies":[]}`.
+This data-only helper uses an explicit ordered company snapshot. A null or
+empty company returns null without reading it; a nonempty company requires
+`companies` (null for a known absent file, or a list of records). Normalized
+name matching, exact `ats: "greenhouse"`, first truthy board and original
+Python string conversion are retained. This raw lookup can return strings from
+numeric or container board values; the normalized schema's literal-board input
+still accepts only strings. No YAML package, user configuration or original
+filesystem is read by this helper.
+
 Without an additional source policy, the workflow reads an enabled definition
 before planning and binds metadata by exact native id/key, then by an
 unambiguous label. Native options, locators,
