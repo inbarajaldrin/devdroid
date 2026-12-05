@@ -13,7 +13,11 @@ from root_actions import root_source
 from runtime import CODE
 from site_adapter_import import Source
 from site_stored_files import render_stored_files
+from stored_file_browser import StoredFileBrowser
+from stored_files import StoredFiles
+from integrations import OpenCLIBrowser
 from test_form_reader import reader
+from test_stored_file_browser import intercepted
 
 
 HTML = (CODE / 'tools/fixtures/stored-file-guard.html').read_text()
@@ -190,3 +194,39 @@ def test_guard_consumes_the_shared_observer_full_same_dom_result(reader, rendere
       const observed=readSavedCards('dialog',config,dom);
     '''.replace('ROOT', root_source()).replace('OBSERVER', descriptor['observer']['source']).replace('CONFIG', json.dumps(descriptor['config'])).replace('INITIAL', initial).replace('CHANGE', change)
     check(reader, expected=expected, setup=setup)
+
+
+@pytest.mark.parametrize('enclosed_form', [False, True], ids=['implicit-no-form', 'implicit-owned-form'])
+def test_guard_accepts_actual_owned_facade_selection_binding_without_another_action(reader, intercepted, tmp_path, monkeypatch, rendered_observer, enclosed_form):
+    entry = tmp_path / 'sign-in.mjs'; entry.write_text('// Synthetic external runtime/context entrance')
+    monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
+    browser = OpenCLIBrowser(dict(live_browser_writes='Enabled', account='synthetic',
+        timing=dict(settle_stable_seconds=0.01, poll_seconds=0.01)), root=tmp_path, runner=reader.runner)
+    browser.open('https://www.linkedin.com/jobs/application-settings/', 'synthetic', 'linkedin', 'guard-handoff')
+    descriptor = rendered_observer['observer_descriptor']
+    account = StoredFileBrowser(browser, descriptor, expected_sha256=descriptor['sha256'], scope='account')
+    path = tmp_path / 'CV.pdf'; path.write_bytes((CODE / 'fixtures/stored-files/sample.pdf').read_bytes())
+    context = account.context(); store = StoredFiles(tmp_path / 'career')
+    uploaded = store.ensure(path, context, account)
+    if enclosed_form:
+        reader.command('eval', '''(()=>{const dialog=document.querySelector('dialog'),form=document.createElement('form');
+          form.id='owned-application';dialog.before(form);form.append(dialog);return true;})()''')
+    dialog = StoredFileBrowser(browser, descriptor, expected_sha256=descriptor['sha256'])
+    chosen = store.choose(path, context, dialog)
+    approved = dialog.selection_binding(chosen)
+    assert store.verify_selection(chosen, path, context, dialog)['id'] == uploaded['id']
+    writes = reader.command('eval', 'window.fixtureWrites')
+    assert writes == ['upload:CV.pdf', 'select:uploaded-radio']
+    expression = '''(()=>{
+      const dom=(ROOT)(document), observed=(OBSERVER)('dialog',CONFIG,dom);
+      return (GUARD)(APPROVED,observed,dom);
+    })()'''.replace('ROOT', root_source()).replace('OBSERVER', descriptor['observer']['source']).replace('CONFIG', json.dumps(descriptor['config'])).replace('GUARD', GUARD).replace('APPROVED', json.dumps(approved))
+    assert reader.command('eval', expression) is True
+    reader.command('eval', "document.querySelector('#old-radio').checked=true;true")
+    assert reader.command('eval', expression) is False
+    reader.command('eval', '''(()=>{document.querySelector('#uploaded-radio').checked=true;
+      const form=document.createElement('form');form.id='foreign-application';document.body.append(form);
+      document.querySelectorAll('dialog input[type=radio]').forEach(input=>input.setAttribute('form',form.id));return true;})()''')
+    assert reader.command('eval', expression) is False
+    assert reader.command('eval', 'window.fixtureWrites') == writes
+    assert not reader.posts
