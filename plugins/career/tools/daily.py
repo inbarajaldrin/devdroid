@@ -23,7 +23,11 @@ def _holds(workflow, pid, rec, fill, review):
     reasons = [str(value) for value in (rec.get('preview_notes') or []) +
                ((rec.get('summary_ai') or {}).get('flags') or [])]
     for box in review.get('boxes', []):
-        if any(flag.get('severity') != 'info' for flag in box.get('flags', [])):
+        acknowledged = (box.get('state') == 'approved' and box.get('approved_by') in PERSON_BY
+                        and not any(box.get(key) for key in ('needs_apply', 'requires_person', 'missing')))
+        if any(flag.get('severity') != 'info' and not (
+                flag.get('severity') == 'warn' and flag.get('source') == 'workflow' and acknowledged)
+               for flag in box.get('flags', [])):
             reasons.append('Review flagged answer individually: ' + box['name'])
         if box.get('needs_apply'):
             reasons.append('Apply the edited answer: ' + box['name'])

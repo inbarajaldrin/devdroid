@@ -111,3 +111,49 @@ def test_daily_stages_and_publishes_external_application_artifacts(system, tmp_p
     assert system.record('job-one')['materials']['application_dir'] == str(external)
     assert all(box['state'] == 'approved' for box in read_json(external / 'review.json')['boxes'])
     assert not original.exists()
+
+
+@pytest.mark.parametrize('source,severity,state,by,pending,expected', [
+    ('workflow', 'warn', 'pending', None, None, True),
+    ('workflow', 'warn', 'approved', 'web', None, False),
+    ('workflow', 'warn', 'approved', 'auto', None, True),
+    ('workflow', 'warn', 'approved', 'web', 'needs_apply', True),
+    ('workflow', 'warn', 'approved', 'web', 'requires_person', True),
+    ('workflow', 'warn', 'approved', 'web', 'missing', True),
+    ('reviewer', 'warn', 'approved', 'web', None, True),
+    (None, 'warn', 'approved', 'web', None, True),
+    ('workflow', 'block', 'approved', 'web', None, True),
+    ('workflow', 'info', 'approved', 'web', None, False),
+])
+def test_daily_distinguishes_personally_acknowledged_workflow_notices(
+        system, source, severity, state, by, pending, expected):
+    system.dispatch('pick', 'job-one', decision='approved')
+    system.dispatch('fill', 'job-one')
+    review = system.review('job-one')
+    box = next(box for box in review['boxes'] if box['name'] == 'Why this role?')
+    box.update(flags=[dict(source=source, severity=severity, text='Fixture notice')], state=state,
+               approved_by=by, needs_apply=False, requires_person=False, missing=False)
+    if pending:
+        box[pending] = True
+    write_json(system.adir('job-one') / 'review.json', review)
+    assert bool(daily.holds(system, 'job-one')) == expected
+
+
+def test_personal_box_approval_clears_workflow_notice_without_editing_the_value(system):
+    system.dispatch('pick', 'job-one', decision='approved')
+    system.dispatch('fill', 'job-one')
+    review = system.review('job-one')
+    box = next(box for box in review['boxes'] if box['name'] == 'Why this role?')
+    value = box['value']
+    box['flags'] = [dict(source='workflow', severity='warn', text='Confirm this proposed fact.')]
+    write_json(system.adir('job-one') / 'review.json', review)
+    shown = daily.preview(system, ['job-one'])
+    with pytest.raises(Refused) as error:
+        daily.approve(system, shown['items'], shown['batch_digest'])
+    assert error.value.code == 'DAILY_HOLD'
+    system.dispatch('box', 'job-one', name=box['name'], decision='approve', by='web')
+    box = next(box for box in system.review('job-one')['boxes'] if box['name'] == 'Why this role?')
+    assert box['value'] == value and box['flags'] and not box.get('needs_apply')
+    shown = daily.preview(system, ['job-one'])
+    assert not shown['items'][0]['holds']
+    assert daily.approve(system, shown['items'], shown['batch_digest'])['approved'] == ['job-one']

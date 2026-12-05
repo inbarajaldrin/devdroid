@@ -105,7 +105,7 @@ After a scan, run `tools/posting_guard.py records --write` on new records. Your 
 
 ## Daily review, forwarded links and mail replies
 
-The Today web screen offers **Review daily applications** for prepared forms. It shows each answer, attachment hash, completed consent box, terms and exact fill digest. One personal tap approves precisely those previews through the existing box and submit gates. Warnings, pending edits, unresolved application comments and open or unread coordinator questions hold the list. Changed material, answers, boxes or fills require a new preview; stale requests save no decisions. The approval entrance makes no browser writes, submissions, notifications or coordinator calls. It does not complete consent or other personal actions.
+The Today web screen offers **Review daily applications** for prepared forms. It shows each answer, attachment hash, completed consent box, terms and exact fill digest. One personal tap approves precisely those previews through the existing box and submit gates. Reviewer warnings, unacknowledged workflow notices, pending edits, unresolved application comments and open or unread coordinator questions hold the list. A workflow notice stops holding after explicit personal box approval when no edit, missing fact or further personal review remains; reviewer warnings still hold. Changed material, answers, boxes or fills require a new preview; stale requests save no decisions. The approval entrance makes no browser writes, submissions, notifications or coordinator calls. It does not complete consent or other personal actions.
 
 ```sh
 python3 tools/career.py --home /path/to/workspace daily preview job-one job-two > /path/to/workspace/daily-preview.json
