@@ -9,6 +9,7 @@ import {main,parse} from '../scripts/sign-in.mjs';
 import {migrate} from '../lib/migrate.mjs';
 import {writeNew,read} from '../lib/core.mjs';
 import {loginOrigins,carryHere,carryFromTesting,firstOpen,readMarker} from '../lib/carry.mjs';
+import {socketPath} from '../browser/private-cdp.mjs';
 
 test('explicit shared site preserves the existing profile, evidence and grants; duplicates refuse',async t=>{
   const {file,a}=config(t),before=structuredClone(a);
@@ -23,6 +24,15 @@ test('explicit shared site preserves the existing profile, evidence and grants; 
   const saved=fs.readFileSync(file,'utf8');
   await assert.rejects(addSite(file,'work','employer','https://elsewhere.invalid',{shared:true}),{code:'SITE_EXISTS'});
   assert.equal(fs.readFileSync(file,'utf8'),saved);
+});
+
+test('a disposable login leaves another accounts file control socket untouched',async t=>{
+  const dir=temp(t),occupied=socketPath(19340),existed=fs.existsSync(occupied);
+  if(!existed){fs.writeFileSync(occupied,'synthetic occupied control');t.after(()=>fs.rmSync(occupied,{force:true}));}
+  const file=path.join(dir,'accounts.json');
+  await addSite(file,'probe-next','visitor','https://employer.example.invalid',{disposable:true});
+  const a=load(file).accounts['probe-next'];
+  assert.ok(a.bridge.port>19340);assert.equal(a.bridge.disposable,true);assert.ok(fs.existsSync(occupied));
 });
 
 test('targeted migration imports jobs alongside other logins without touching any profile',async t=>{

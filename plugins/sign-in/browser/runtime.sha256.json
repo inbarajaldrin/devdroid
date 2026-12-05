@@ -37,7 +37,7 @@
   "google/rulings.mjs": "e89acfa479e83ff43ad5669899a80f07603feb0ece8b20fb5dcac640458fb61b",
   "google/website.mjs": "f059cee5d23a3f1dad847287d04086557ea4148bc91e49e44137da5d98d5827c",
   "google/workspace.mjs": "9ae12a9bf8219f7c8547553ff5d3614e9dea9c699bfa93d0c448a75243e2d6cf",
-  "lib/accounts.mjs": "dfc39c5bbe32ae3156d7b5f9eaefcd4604259c78fa02fd54f1d1e27cf0cac135",
+  "lib/accounts.mjs": "938f91da255815849867f54e7dc65806dfc1861eaae744acaac83bb4c72a1913",
   "lib/adapters.mjs": "741b5252cd0636c03fc873a5754a4d060feedd718ce67b1af3533faee371a907",
   "lib/approval.mjs": "ac0bdfb1125b96667c7516282e5ccecae50f6a20e29d726c4e71ed43f40cd9ed",
   "lib/ask-location.cjs": "0b1a3919c50ec731c39cb61f47f64603ff8323f7730fb73e5e2d7e046fde9c64",
@@ -74,7 +74,7 @@
   "scripts/test.mjs": "b0aa677fd259d21d929874954bce489ec8589dbdf1ab07a6e628aa1ffa895e59",
   "skills/sign-in/SKILL.md": "a978861d43cb4efc99503278984015216001755ab4f9fc223e08201674f8313e",
   "skills/sign-in/references/google.md": "92d2f90749febeb4b5b19300ada98a486faf5dd564089efba9afb2d0db135c0c",
-  "skills/sign-in/references/operations.md": "f3f5fa76351a3407319774e902095c6a08ff6c7cdd9a11b29300e0e676d85112",
+  "skills/sign-in/references/operations.md": "085bffe58309a1df1b740739bdde92b712e7c3226bcf2302957f9e3384ca541c",
   "skills/sign-in/references/retired-identities.json": "3dee96bb05dfb5d66bbb6f8c94758016aecab255dadba83357510bb8b1c6060e",
   "skills/sign-in/references/site-skill-template.md": "e4cfaebd847e0b4bc8a723c5b378d40c9b882449a60858da622f60d1a1153574",
   "skills/sign-in/references/site-skills.md": "fe85744052035e7b6f00494dae11fbcb2680038313f583aad59ddbb20fd11ab5"

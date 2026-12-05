@@ -563,6 +563,8 @@ never edits an instructions file; ask before any separate edit.
 
 # Local checks
 
+Public form probes may create a separate accounts file with `add-site probe-NAME --site visitor --origin HTTPS_ORIGIN --disposable`. Disposable browsers use fresh profiles, always run headless with `--use-mock-keychain` and `--password-store=basic`, and launch Chrome with the real account HOME. Isolate runtime/config/cache paths explicitly; never hide the login keychain with a fake Chrome HOME or change the user's keychain. Their browser ownership is not evidence of a signed-in identity. A new login avoids private control sockets already used by another accounts file and never removes them.
+
 ```sh
 node --test <plugin>/tests/*.test.mjs
 node <plugin>/scripts/runtime-check.mjs

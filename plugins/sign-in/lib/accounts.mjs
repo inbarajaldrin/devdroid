@@ -6,6 +6,7 @@ import { identityFields, kinds, validMarker, identityAssurance } from '../browse
 import { validCookies } from './cookies.mjs';
 import extension,{retiredKinds} from '../extensions.mjs';
 import {upgradeRulings} from './rulings.mjs';
+import {socketPath} from '../browser/private-cdp.mjs';
 export const ACTIONS = ['read', 'export', 'edit', 'fill', 'post', 'submit', 'send', 'delete', 'follow', 'buy', 'upload'];
 export const genericIdentity = i=>({kind:'generic',url:i.url,expected:{}});
 export function canonical(file,seen=new Set()) {
@@ -85,7 +86,7 @@ export async function addSite(file,name,site,origin,{shared=false,disposable=fal
     const locals=Object.values(data.accounts).filter(a=>local(a.machine));
     const profileDir=path.join(path.dirname(file),'profiles',name);
     insist(!fs.existsSync(profileDir),'MIGRATION_REQUIRED','A profile already exists here; migrate it rather than reuse it');
-    let port=19340;while(locals.some(a=>a.bridge.port===port))port++;
+    let port=19340;while(locals.some(a=>a.bridge.port===port)||fs.existsSync(socketPath(port)))port++;
     insist(port<=65535,'ACCOUNTS_CONFLICT','No configured bridge port remains');
     data.accounts[name]={label:name,machine:{id:machineId(),ssh:null,cli:path.join(HOME,'runtime/scripts/sign-in.mjs'),accounts:path.resolve(file)},bridge:{name,profileDir,port,driveBlocked:false,contextIds:[]},primary:site,sites:{[site]:{signInUrl:identity.url,identity}},permissions:[]};
     if(disposable)data.accounts[name].bridge.disposable=true;
