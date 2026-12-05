@@ -259,6 +259,15 @@ They cannot authorize browser operations or submission. Missing branch data
 raises `ADAPTER_CONTEXT_REQUIRED`. Preserved user adapter holds and confirmation
 preferences remain optional user knowledge, separate from the core Q6 line.
 
+Static readers without an employer host are emitted as hashed, engine-only
+templates with `binding_templates` evidence and first-application context
+requirements. They do not invent registrations or run directly. Browser
+replacement checks remain independent. The source experience bundle requires
+`requires-automation-proof` covering upload, work/education population, skills
+and links; a callable repeater primitive alone does not establish that effect.
+Pure shared URL-routing and required-field helpers are executable public data
+commands in the user `application-routing` adapter.
+
 Settings maps `feed_recipes`, `page_scripts`, `search_arguments`, `search_config`
 and `searches` with an exact company-name key move into that company's layer.
 Conflicting company/settings definitions refuse. Unowned structured settings

@@ -19,6 +19,21 @@ from test_site_public_search import install_library_interpreter
 FIXTURES=Path(__file__).parent/'fixtures'
 
 
+def test_shared_site_routing_and_required_field_helpers_execute_in_user_adapter(tmp_path,public_runtime):
+    source=tmp_path/'source';shutil.copytree(FIXTURES/'site-routing-source',source)
+    clis=tmp_path/'clis';receipt=convert(source,clis)
+    assert not receipt['pending']
+    api=SiteAdapters(clis,runner=dependency_run)
+    def helper(name,values):
+        return api.invoke('application-routing','detail',['--helper',name,'--input',json.dumps(values)])['result']['data']
+    assert helper('detect_ats',{'url':'https://www.linkedin.com/jobs/view/123'})=='linkedin'
+    assert helper('css_id',{'i':':r6:'})=='#\\:r6\\:'
+    target='https://jobs.lever.co/example/fixture'
+    assert helper('form_url',{'rec':{'url':'https://www.linkedin.com/jobs/view/123','posting':{'apply_url':target}}})==target
+    assert helper('required_gaps',{'defined':[{'key':'one','label':'Required','required':True}], 'rows':[]})==['Required: not in the fill']
+    assert not api.describe('application-routing')['registration_needs']
+
+
 def test_converted_answer_resolver_uses_hashed_files_and_actual_public_command(tmp_path,public_runtime,snapshot):
     source=tmp_path/'source';shutil.copytree(FIXTURES/'site-answer-bindings',source)
     clis=tmp_path/'clis';receipt=convert(source,clis)

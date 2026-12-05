@@ -191,13 +191,27 @@ def test_converter_maps_hashes_preserves_closure_and_refuses_overwrite(source, t
 
 def test_missing_domain_is_pending_and_local_js_escape_refuses(source, tmp_path):
     receipt = convert(source, tmp_path / 'first')
-    assert any(row['reason'] == 'Missing verified domain' for row in receipt['pending'])
+    assert not any(row['reason'] == 'Missing verified domain' for row in receipt['pending'])
+    assert receipt['binding_templates'][0]['domain_binding']=='observed-owned-context-at-use'
+    assert (tmp_path/'first/example/page-reader.js').is_file()
+    knowledge=SiteAdapters(tmp_path/'first',normalizer=FIXTURE_NORMALIZER).describe('example')
+    assert knowledge['commands']['form']['engine_only'] and not knowledge['registration_needs']
     assert not (tmp_path / 'first/example/career-form.js').exists()
     (source / 'opencli_adapters/searchboard/parse.js').write_text("import '../../escape.js';")
     with pytest.raises(Refused) as error:
         convert(source, tmp_path / 'second')
     assert error.value.code == 'ADAPTER_PATH'
     assert not (tmp_path / 'second').exists()
+
+
+def test_experience_orchestration_is_not_proven_by_a_repeater_primitive(tmp_path):
+    source=tmp_path/'source';source.mkdir()
+    (source/'apply_workday.py').write_text('def fill_my_experience(page,ctx,step):\n    return page.populate(ctx)\n')
+    receipt=convert(source,tmp_path/'clis')
+    check=next(check for check in receipt['binding_checks'] if check['symbol']=='fill_my_experience')
+    assert check['status']=='requires-automation-proof'
+    assert check['expected_effects']==['resume-upload','work-history-population','education-population','skills','links']
+    assert not check['proof'] and not receipt['code_complete'] and not receipt['complete']
 
 
 def test_ported_alias_data_helper_runs_publicly_and_hides_internal_closure_names(source,tmp_path):

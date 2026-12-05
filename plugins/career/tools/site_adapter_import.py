@@ -302,15 +302,17 @@ def convert(source_tools, destination_clis, *, domains=None):
             state['commands'].setdefault('detail', dict(name='data-'+stem,browser=False,transport='public',help='Site data helpers: '+', '.join(ported['helpers'])))
         return ported
 
-    def core_symbols(module, nodes):
+    def core_symbols(module, nodes, ported=()):
         mapped = {}
         for node in nodes:
+            if getattr(node,'name',None) in ported:continue
             spec = replacement(module, node)
             if spec:
                 mapped[node.name] = spec
-                if spec['binding'] == 'requires-visible-proof':
+                if spec['binding'] in ('requires-visible-proof','requires-automation-proof'):
                     bindings.append(dict(source=module+'.py', symbol=node.name, source_sha256=spec['source_sha256'],
-                        site=module.removesuffix('_page').replace('_','-'), facility=spec['target'], status='requires-visible-proof', proof=spec['proof']))
+                        site=module.removeprefix('apply_').removesuffix('_page').replace('_','-'), facility=spec['target'],
+                        status=spec['binding'],proof=spec['proof'],expected_effects=spec.get('expected_effects',[])))
         if mapped:
             replacements.setdefault(module+'.py',{}).update(mapped)
         return set(mapped)
@@ -410,19 +412,20 @@ def convert(source_tools, destination_clis, *, domains=None):
         put(site, 'migration/' + module + '.json', json.dumps(dict(version=1, entry=relative.name, modules=evidence), ensure_ascii=False, indent=2) + '\n')
         definitions = [n.name for n in source.module(module)['tree'].body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
         ported = port_data(site, module)
-        mapped = core_symbols(module,source.module(module)['tree'].body)
+        mapped = core_symbols(module,source.module(module)['tree'].body,ported['helpers'])
         unresolved = [name for name in definitions if name not in ported['helpers'] and name not in mapped]
         if unresolved:
             pending.append(dict(site=site, source=row['path'], reason='Python helpers require a port onto the shared career engine', definitions=unresolved))
         if module.endswith('_page'):
             program = _page_program(source, module, state.get('field_rules'))
             domain = domains.get(site)
+            if program:
+                extension=_extension(program)+'\n'
+                put(site,'page-reader.js',extension)
+                state['reader']=dict(path='page-reader.js',sha256=digest(extension.encode()),normalizer='site-state-v1')
             if program and domain:
                 if not isinstance(domain, str) or not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+', domain):
                     raise Refused('ADAPTER_DOMAIN', 'Supply a verified site hostname without a scheme, port or path.')
-                extension = _extension(program) + '\n'
-                put(site, 'page-reader.js', extension)
-                state['reader'] = dict(path='page-reader.js', sha256=digest(extension.encode()), normalizer='site-state-v1')
                 prelude, _, scripts = _page_parts(source, module)
                 read_names = ('STATE', 'FIELDS', 'READ', 'CHIP_DELETES', 'OPTIONS', 'FILES', 'MENU', 'MENU_VALUE', 'DIALOG_TEXT')
                 helpers = {name.lower().replace('_', '-'): '((arg) => {' + prelude + '\nreturn (' + scripts[name] + ')(arg);})'
@@ -432,8 +435,13 @@ def convert(source_tools, destination_clis, *, domains=None):
                 state['commands']['formfill'] = dict(name='formfill', help='Fill an observed field using OpenCLI under the site fill grant.')
                 state['commands']['submit'] = dict(name='submit', help='Submit only through the engine current-request ledger and guarded browser hook.')
                 for operation in ('form','formfill','submit'):state['commands'][operation]['domain']=domain
-            else:
-                pending.append(dict(site=site, source=row['path'], reason='Missing verified domain' if not domain else 'No supported static state reader', domain_suggestions=_domain(source, module)))
+            elif program:
+                state.setdefault('capabilities',{})['form']=dict(status='core-at-observed-application-origin',registration='on-first-application')
+                state['binding_template']=dict(source=row['path'],source_sha256=row['sha256'],reader_sha256=state['reader']['sha256'],
+                    engine_only=True,domain_binding='observed-owned-context-at-use')
+            elif unresolved or mapped:
+                pending.append(dict(site=site,source=row['path'],reason='No supported static state reader',
+                    definitions=list(dict.fromkeys(unresolved+list(mapped))),domain_suggestions=_domain(source,module)))
 
     # Port recognized source behavior before deciding which definitions remain.
     retired=set()
@@ -474,6 +482,16 @@ def convert(source_tools, destination_clis, *, domains=None):
             state['field_resolver']=resolver
         for path,symbols in port['replacements'].items():retired.update((path,symbol) for symbol in symbols)
         ports.append({key:value for key,value in port.items() if key!='files'})
+    shared=[name for row in pending if row.get('source')=='apply.py' for name in row.get('definitions',[])
+            if ('apply.py',name) not in retired and any(isinstance(node,ast.FunctionDef) and node.name==name
+                for node in source.module('apply')['tree'].body)] if (root/'apply.py').is_file() else []
+    if shared:
+        data=port_data('application-routing','apply',shared)
+        if data['helpers']:
+            sites['application-routing']['sources'].append('apply.py')
+            retired.update(('apply.py',name) for name in data['helpers'])
+        elif not sites['application-routing']['sources']:
+            sites.pop('application-routing')
     remaining=[]
     for row in pending:
         if 'definitions' not in row:remaining.append(row);continue
@@ -512,7 +530,9 @@ def convert(source_tools, destination_clis, *, domains=None):
     mapping = {row['path']: [name for name in sorted(output) if name.split('/')[0] in
                [site for site, state in sites.items() if row['path'] in state['sources'] or row['path'] in state.get('dependencies',[])]] for row in plan['files']+plan['dependencies']}
     return dict(version=1, opencli=OPENCLI_VERSION, source=plan, sites=sites, mapping=mapping, core_replacements=replacements,
-                binding_checks=bindings, rewrites=rewrites, ports=ports,pending=pending, code_complete=not pending, complete=not pending and not bindings,
+                binding_templates=[dict(site=site,**state['binding_template']) for site,state in sites.items() if state.get('binding_template')],
+                binding_checks=bindings, rewrites=rewrites, ports=ports,pending=pending,
+                code_complete=not pending and not any(check['status']=='requires-automation-proof' for check in bindings),complete=not pending and not bindings,
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})
 
 

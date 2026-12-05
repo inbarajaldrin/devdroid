@@ -97,5 +97,10 @@ def replacement(module, node):
         spec = dict(FACILITIES['browser'])
     else:
         return None
-    return dict(spec, source_symbol=node.name, source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),
-                binding='requires-visible-proof' if module.endswith('_page') else 'shared-engine')
+    binding='requires-visible-proof' if module.endswith('_page') else 'shared-engine'
+    if module=='apply_workday' and node.name=='fill_my_experience':
+        binding='requires-automation-proof'
+        spec=dict(spec,semantic='Run experience population through the common workflow only after resume upload, repeated work/education entries, skills and links have whole-effect automation proof.',
+            expected_effects=['resume-upload','work-history-population','education-population','skills','links'],
+            proof=[])
+    return dict(spec, source_symbol=node.name, source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(),binding=binding)
