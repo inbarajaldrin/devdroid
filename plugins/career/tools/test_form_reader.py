@@ -5,6 +5,7 @@ else:
     import environment
 import json
 import os
+import pwd
 from pathlib import Path
 import subprocess
 import ssl
@@ -76,7 +77,7 @@ def reader(tmp_path_factory,browser_dependencies):
     log=(root/'chrome.log').open('w')
     env=dict(os.environ,HOME=str(root),TMPDIR=str(root),OPENCLI_CONFIG_DIR=str(root/'config'),OPENCLI_CACHE_DIR=str(root/'cache'))
     env.pop('OPENCLI_DAEMON_PORT',None)
-    process=subprocess.Popen([chrome,'--headless=new','--window-size=1280,900','--ignore-certificate-errors','--no-first-run','--disable-background-networking','--disable-extensions','--disable-sync','--disable-component-update','--disable-breakpad','--disable-crash-reporter','--metrics-recording-only','--password-store=basic','--use-mock-keychain','--remote-debugging-port=0','--user-data-dir='+str(profile),'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1','about:blank'],env=env,stdout=log,stderr=log)
+    process=subprocess.Popen([chrome,'--headless=new','--window-size=1280,900','--ignore-certificate-errors','--no-first-run','--disable-background-networking','--disable-extensions','--disable-sync','--disable-component-update','--disable-breakpad','--disable-crash-reporter','--metrics-recording-only','--password-store=basic','--use-mock-keychain','--remote-debugging-port=0','--user-data-dir='+str(profile),'--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1','about:blank'],env=dict(env,HOME=pwd.getpwuid(os.getuid()).pw_dir),stdout=log,stderr=log)
     try:
         deadline=time.monotonic()+20
         while True:
