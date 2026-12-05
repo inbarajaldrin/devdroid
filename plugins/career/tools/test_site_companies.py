@@ -209,3 +209,14 @@ def test_careers_url_board_slug_uses_observed_source_detection(company_source,tm
         {'jobs':[{'title':'Fixture','jobUrl':'https://jobs.ashbyhq.com/observed-board/one'}]})
     assert request['url']=='https://api.ashbyhq.com/posting-api/job-board/observed-board?includeCompensation=true'
     assert result['result']['data'][0]['title']=='Fixture'
+
+
+def test_source_literal_host_constrains_observed_company_subdomain_binding(tmp_path):
+    source=tmp_path/'legacy';(source/'tools').mkdir(parents=True)
+    (source/'tools/meta_page.py').write_text('HOST="careers.example.invalid"\nSTATE="() => ({title: \\"Apply\\"})"\nFIELDS="() => []"\n')
+    config={'companies':[{'name':'Recorded','ats':'custom','careers_url':'https://www.careers.example.invalid/roles'}]}
+    (source/'companies.json').write_text(json.dumps(config))
+    receipt=convert_companies(config,tmp_path/'clis',source_root=source)
+    assert receipt['complete'] and len(receipt['limitations'])==1
+    assert receipt['resolved_base_bindings'][0]['domains']==['www.careers.example.invalid']
+    assert receipt['proposed_site_mapping']['Recorded']['domain_evidence'][0]['field']=='careers_url'

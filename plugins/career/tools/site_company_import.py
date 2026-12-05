@@ -71,7 +71,8 @@ def _application_domain(adapter,value,company,hosts):
         return domain if domain in ('jobs.lever.co','jobs.eu.lever.co') and path==company.get('board') else None
     if adapter=='workable':
         return domain if domain=='apply.workable.com' and path==company.get('board') else None
-    return domain if adapter.replace('-','_') in hosts.get(domain,set()) else None
+    return domain if any(adapter.replace('-','_') in platforms and (domain==host or domain.endswith('.'+host))
+                         for host,platforms in hosts.items()) else None
 
 
 def _binding_proposal(adapter,company,index,companies,postings,hosts):
