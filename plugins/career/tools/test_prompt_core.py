@@ -13,11 +13,10 @@ from test_workflow import system
 SCRIPT = '''(hashFiles,catalog,core,helpers) => {
   const root=document.querySelector('#prompt'),search=document.querySelector('#search'),popup=document.querySelector('#popup');
   const visible=el=>!!el && !el.hidden && !!el.getClientRects().length;
-  const selector=el=>'#'+el.id;
+  const selector=el=>el.id?'#'+el.id:'#chips > span:nth-of-type('+([...el.parentElement.children].filter(node=>node.tagName===el.tagName).indexOf(el)+1)+')';
   const result=helpers.prompt({root,search,popup,visible,selector,
     label:el=>el.getAttribute('aria-label') || el.textContent.trim(),
-    chips:[...root.querySelectorAll('[data-automation-id=selectedItem]')].map((element,i)=>{
-      element.id ||= 'chip-'+i;return {element,key:element.dataset.key};}),
+    chips:[...root.querySelectorAll('[data-automation-id=selectedItem]')].map(element=>({element,key:element.dataset.key})),
     options:[...popup.querySelectorAll('[data-automation-id=promptLeafNode]')].map(element=>({element,key:element.dataset.key,kind:element.dataset.kind,
       non_submitting:true,evidence:'Fixture-owned handler changes this prompt without submitting.'})),
     path:JSON.parse(root.dataset.path),commit:{command:'keys',key:'Enter',search_selector:'#search',non_submitting:true,evidence:'Fixture-owned Enter handler selects one chip.'}});
@@ -29,8 +28,8 @@ SCRIPT = '''(hashFiles,catalog,core,helpers) => {
 }'''
 
 
-def prepared(reader, tmp_path, monkeypatch):
-    reader((Path(__file__).with_name('fixtures') / 'recorded-prompt.html').read_text())
+def prepared(reader, tmp_path, monkeypatch, html=None):
+    reader(html or (Path(__file__).with_name('fixtures') / 'recorded-prompt.html').read_text())
     script = tmp_path / 'recipes/prompt.js'
     script.parent.mkdir()
     script.write_text(SCRIPT)
@@ -51,10 +50,25 @@ def test_public_prompt_cascade_keeps_chip_identity_in_guarded_review(reader, tmp
     rows = [{**field,'options':field.get('options',[]),'missing':False,'human_completed':False} for field in page['fields']]
     approved = (rows,None,page['url'],page)
     assert browser.preflight_submit('Submit application', approved)['career_preflight']
+    reader.command('fill','#search','Unselected search')
+    with pytest.raises(Refused):
+        browser.preflight_submit('Submit application', approved)
+    reader.command('fill','#search','')
     reader.command('eval', 'document.querySelector("[data-automation-id=selectedItem]").dataset.key="different-identity";true')
     with pytest.raises(Refused):
         browser.preflight_submit('Submit application', approved)
     assert reader.command('eval', 'window.submits') == 0
+
+
+def test_enter_only_prompt_stages_query_without_claiming_an_answer(reader, tmp_path, monkeypatch):
+    html=(Path(__file__).with_name('fixtures') / 'recorded-prompt.html').read_text().replace('<div id="popup" role="listbox">','<div id="popup" role="listbox" hidden>')
+    browser=prepared(reader,tmp_path,monkeypatch,html)
+    result=browser.search_choices('Field of Study','Robotics')
+    assert result['state']=='search-buffer-ready' and result['selected'] is False
+    assert next(f for f in browser.read()['fields'] if f['name']=='Field of Study')['value']==''
+    browser.prompt_action('Field of Study','commit',{'key':'robotics','label':'Robotics'})
+    assert next(f for f in browser.read()['fields'] if f['name']=='Field of Study')['value']=='Robotics'
+    assert reader.command('eval','window.submits')==0
 
 
 def test_public_prompt_enter_commit_reads_back_exact_chip(reader, tmp_path, monkeypatch):
@@ -74,6 +88,9 @@ def test_workflow_verification_binds_chip_key_even_when_visible_label_is_unchang
     with pytest.raises(Refused) as error:
         Workflow.verify(None,[row],{'Study':field})
     assert error.value.code=='READBACK_MISMATCH'
+    field=copy.deepcopy(row);field['choice']={'search':'Not selected'}
+    with pytest.raises(Refused) as error:Workflow.verify(None,[row],{'Study':field})
+    assert error.value.code=='FORM_CHANGED'
 
 
 def test_workflow_prompt_actions_hold_personally_approved_contexts(system, monkeypatch):

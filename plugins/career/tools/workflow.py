@@ -1313,6 +1313,8 @@ class Workflow:
             raise Refused("FORM_CHANGED", "Named fields changed; rebuild the fill and its review.")
         for row in rows:
             field = fields[row["name"]]
+            if field.get('choice', {}).get('search'):
+                raise Refused('FORM_CHANGED', 'Finish or clear the unselected search buffer before review: '+row['name'])
             if row.get("missing"):
                 row.update(verified=False, status="needs user")
                 continue

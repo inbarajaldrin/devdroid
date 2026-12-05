@@ -519,10 +519,21 @@ class OpenCLIBrowser:
                 raise Refused('FORM_UNREADABLE', 'Search choices must have unique visible labels.')
             observed = json.dumps(options, sort_keys=True)
             instant = time.monotonic()
-            if state.get('ready') and not state.get('loading') and options:
+            prompt = state.get('prompt')
+            commit = prompt.get('commit') if isinstance(prompt, dict) else None
+            commit = commit if isinstance(commit, dict) else {}
+            staged = ((current.get('write') or {}).get('command') == 'inspect-prompt' and not options and
+                      commit.get('command') == 'keys' and commit.get('key') == 'Enter' and
+                      commit.get('search_selector') == state.get('search_selector') and
+                      commit.get('non_submitting') is True and isinstance(commit.get('evidence'), str) and
+                      bool(commit['evidence'].strip()))
+            if not state.get('loading') and (state.get('ready') and options or staged):
                 if observed != previous:
                     quiet_since = instant
                 elif quiet_since is not None and instant - quiet_since >= self.timing('choice_stable_seconds'):
+                    if staged:
+                        return {'state':'search-buffer-ready', 'field':name, 'query':query,
+                                'commit':commit, 'selected':False}
                     self.state.setdefault('choice_catalog', {})[selector] = {'label':choice['label'], 'query':query, 'options':options}
                     write_json(self._path(self.state['handle']), self.state)
                     return options

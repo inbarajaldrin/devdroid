@@ -58,6 +58,7 @@
     const hashes=new Map(hashed.fields.map(field=>[field.name,field.sha256]));
     const uploadIds=new Map(hashed.fields.map(field=>[field.name,field.upload_id]));
     for (const field of page.fields) {
+      if (field.choice?.search) return refuse();
       const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
       const earlier=hashed.fields.find(other=>other.name===field.name);
       if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
