@@ -96,6 +96,23 @@ def test_web_page_serves_without_a_token(srv):
     assert st == 200 and body == b""
 
 
+def test_mod_worker_has_isolated_eval_policy_without_relaxing_main_page(srv,tmp_path,monkeypatch):
+    assets=tmp_path/'web';assets.mkdir()
+    (assets/'mods-worker.js').write_text('self.onmessage=()=>self.postMessage({ok:true});')
+    (assets/'app.js').write_text('// base client')
+    monkeypatch.setattr(S,'WEB_ROOT',assets)
+    status,headers,body=_req(srv,'GET','/web/mods-worker.js')
+    assert status==200 and headers['content-type'].startswith('text/javascript')
+    assert headers['content-security-policy']==S.MOD_WORKER_CSP
+    assert "connect-src 'none'" in headers['content-security-policy']
+    assert "worker-src 'none'" in headers['content-security-policy']
+    assert headers['x-content-type-options']=='nosniff' and TOKEN.encode() not in body
+    status,headers,_=_req(srv,'GET','/web/app.js')
+    assert status==200 and headers['content-security-policy']==S.WEB_CSP
+    assert 'unsafe-eval' not in headers['content-security-policy']
+    assert _req(srv,'GET','/web/mods-worker.js/other')[0]==404
+
+
 def test_web_api_needs_the_token(srv):
     for path in ("/web/api/health", "/web/api/postings", "/web/api/questions", f"/web/api/postings/{SAMPLE_ID}",
                  "/web/api/files/profile.yml", "/web/api/files/data/postings/SCHEMA.md", "/web/api", "/web/api/"):

@@ -49,6 +49,8 @@ AUTH_FAIL_LIMIT, AUTH_FAIL_WINDOW = 20, 600      # 401s per client IP per 10 min
 WEB_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
            "media-src 'self' blob:; frame-src 'self' blob:; object-src blob:; connect-src 'self'; "
            "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+MOD_WORKER_CSP = ("default-src 'none'; script-src 'unsafe-eval'; connect-src 'none'; "
+                  "worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 DEFAULT_PORT = 7490
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,200}$")
 TAILSCALE_BINS = ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
@@ -426,7 +428,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Content-Security-Policy", WEB_CSP)
+        self.send_header("Content-Security-Policy", MOD_WORKER_CSP if name == 'mods-worker.js' else WEB_CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
