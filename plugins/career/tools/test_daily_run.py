@@ -248,13 +248,13 @@ def selected_harness(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('material_input', [False, True], ids=['Career-root', 'harness-root'])
-def test_enqueue_and_scheduled_intake_share_normalized_harness_state(selected_harness, tmp_path, monkeypatch, capsys, material_input):
+def test_enqueue_and_scheduled_intake_share_normalized_native_state(selected_harness, tmp_path, monkeypatch, capsys, material_input):
     import intake
-    from test_harness_writer import activate
     root = selected_harness
-    activate(root, tmp_path)
-    material = root / 'harness'
-    selected, alternate = (material, root) if material_input else (root, material)
+    material = tmp_path / 'standard-home'
+    material.mkdir()
+    alias = material / '..' / material.name
+    selected, alternate = (material, alias) if material_input else (alias, material)
     settings = dict(scheduled_scans='Disabled', daily_run=dict(enabled=True, gather=True, intake=True,
                     scan=False, mail=False, prepare=False, submit=False),
                     intake_channels={'forwarded': {'enabled': True, 'quota': None}}, roles={'run-agent': {'enabled': False}})
@@ -279,13 +279,13 @@ def test_enqueue_and_scheduled_intake_share_normalized_harness_state(selected_ha
 
 
 @pytest.mark.parametrize('material_input', [False, True], ids=['Career-root', 'harness-root'])
-def test_standalone_scan_uses_plugin_code_and_normalized_shared_retry_state(selected_harness, tmp_path, material_input):
+def test_standalone_scan_uses_plugin_code_and_normalized_native_retry_state(selected_harness, tmp_path, material_input):
     from runtime import CODE
-    from test_harness_writer import activate
     root = selected_harness
-    activate(root, tmp_path)
-    material = root / 'harness'
-    selected, alternate = (material, root) if material_input else (root, material)
+    material = tmp_path / 'standard-home'
+    material.mkdir()
+    alias = material / '..' / material.name
+    selected, alternate = (material, alias) if material_input else (alias, material)
     write_json(material / 'settings.json', {'scheduled_scans': 'Enabled'})
     settings_bytes = (material / 'settings.json').read_bytes()
     calls = []

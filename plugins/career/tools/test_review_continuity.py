@@ -25,7 +25,10 @@ def test_approving_typed_correction_keeps_it_and_requires_readback(system):
     assert system.gate('job-one')
     system.dispatch('apply-edits', 'job-one')
     system.dispatch('approve-submit', 'job-one', fill_digest=system.review('job-one')["fill_digest"])
-    system.dispatch('submit', 'job-one')
+    from current_requests import CurrentRequests
+    requests=CurrentRequests(system.root)
+    current=requests.issue(system,[requests.snapshot(system,'job-one')],by='web')
+    system.dispatch('submit', 'job-one',current_request_id=current['id'])
     assert next(field['value'] for field in system.browser.fields if field['name'] == 'Why this role?') == updated
 
 

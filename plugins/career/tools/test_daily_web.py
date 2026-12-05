@@ -35,7 +35,7 @@ def test_web_daily_preview_and_personal_tap(system, tmp_path, mode):
         filled(system); filled(system, 'job-two')
         consent = dict(name='I accept the terms', label='I accept the terms', type='checkbox', value='Yes',
                        required=True, options=['Yes', 'No'], human_completed=True, verified=True,
-                       source='person answer', state='pending', flags=[], needs_apply=False)
+                       disposition='ask', meaning='Acceptance of displayed terms', scope='application', source='person answer', state='pending', flags=[], needs_apply=False)
         fill = system.fill('job-two'); fill['rows'].append(consent)
         fill['submission_terms'] = 'Fixture terms accepted personally in the form.'
         write_json(system.adir('job-two') / 'form_fill.json', fill)

@@ -523,15 +523,6 @@ class Workflow:
                 rules = read_json(path, {})
                 rules[field['name']] = rule
                 write_json(self.answer_path('labels.json',write=True), rules)
-        with locked(self.root / '.human-stops'):
-            stop_path = self.root / '.private/human-stops.json'
-            stops = read_json(stop_path, [])
-            label = field.get('field_name',field['name'])
-            if field.get('human_only') or rule.get('human_only'):
-                if label not in stops:
-                    stops.append(label)
-                    write_json(stop_path,stops)
-            rule['human_only'] = label in stops
         if rule.get('profile_key') is not None and (not isinstance(rule['profile_key'],str) or not rule['profile_key'].strip()):
             raise Refused('FIELD_MEANING','A profile mapping names a confirmed profile key.')
         if rule.get('value_map') is not None and not isinstance(rule['value_map'],dict):
@@ -650,7 +641,7 @@ class Workflow:
         if not path.is_file():
             raise Refused("RESUME_REQUIRED", "Resume material is unavailable.")
         mode = self.settings.get("resume_mode")
-        selected = ((rec or {}).get("materials") or {}).get("resume_pdf") if mode == "tailored per application" else self.settings.get("resume_pdf")
+        selected = ((rec or {}).get("materials") or {}).get("resume_pdf") or self.settings.get("resume_pdf")
         pdf = Path(selected).expanduser().resolve() if selected else None
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
@@ -752,8 +743,8 @@ class Workflow:
         url = (rec.get("posting") or {}).get("apply_url") or rec.get("url")
         company_url(url)
         account = self.settings.get("account")
-        if self.settings.get("resume_mode") not in ("one resume", "tailored per application"):
-            raise Refused("SETUP_CHOICE_REQUIRED", "Choose one resume or tailored per application in Questions.")
+        if not isinstance(self.settings.get('resume_mode'),str) or not self.settings['resume_mode'].strip():
+            raise Refused('SETUP_CHOICE_REQUIRED', 'Choose your CV strategy during setup.')
         proof_site = self.proof_site(rec)
         if proof_site and approved is None:
             rec['login'] = rec['site'] = proof_site
@@ -837,8 +828,7 @@ class Workflow:
                     (node.get('role_url') and node['role_url'] != ((rec.get('posting') or {}).get('apply_url') or rec.get('url')))):
                 value = None
             if field.get('resume') and field.get('write', {}).get('command') == 'upload':
-                tailored = self.settings.get('resume_mode') == 'tailored per application'
-                resume = (rec.get('materials') or {}).get('resume_pdf') if tailored else self.settings.get('resume_pdf')
+                resume = (rec.get('materials') or {}).get('resume_pdf') or self.settings.get('resume_pdf')
                 if not resume or not Path(resume).expanduser().is_file():
                     raise Refused('UPLOAD_REQUIRED', 'Choose the resume file for this application.')
                 value, key = str(Path(resume).expanduser().resolve()), 'resume'
@@ -1412,7 +1402,7 @@ class Workflow:
             if box["type"] != "multiselect" and box["options"] and value not in box["options"] and not (value == '' and not box['required']):
                 raise Refused("OPTION_MISMATCH", "Choose an exact option.")
             box.update(value=value, needs_apply=True, flags=[], source="user edit")
-        elif any(flag["severity"] == "block" for flag in box["flags"]):
+        elif self.settings.get('review_policy',{}).get('reviewer_flags',True) and any(flag["severity"] == "block" for flag in box["flags"]):
             raise Refused("BLOCKED_BOX", "Edit the blocked answer before approval.")
         box.update(state="approved", approved_by=by, requires_person=False)
         box['intentional_empty'] = not box['required'] and box['value'] == ''

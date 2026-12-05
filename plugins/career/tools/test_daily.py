@@ -33,7 +33,7 @@ def test_daily_http_approves_exact_previews_and_displayed_completed_consent(syst
     filled(system, 'job-two')
     fill = system.fill('job-two')
     fill['rows'].append(dict(name='I accept the terms', type='checkbox', value='Yes', human_completed=True,
-                             verified=True, required=True, source='person answer', options=[]))
+                             verified=True, required=True, disposition='ask', meaning='Acceptance of displayed terms', scope='application', source='person answer', options=[]))
     write_json(system.adir('job-two') / 'form_fill.json', fill)
     review = system.review('job-two'); review['fill_digest'] = digest(fill)
     write_json(system.adir('job-two') / 'review.json', review)
@@ -89,7 +89,7 @@ def test_current_daily_holds_do_not_partially_approve(system, api, hold):
         write_json(system.root / 'data/questions/pending.json', dict(id='pending', title='Confirm answer', status='answered',
                    posting_id='job-two', answer='Changed', needs_reading=True, applies_to={'form_question':'Start date'}))
     else:
-        doc = system.fill('job-two'); doc['rows'][0].update(name='I agree to terms', type='checkbox', human_completed=False)
+        doc = system.fill('job-two'); doc['rows'][0].update(name='I agree to terms', type='checkbox', human_completed=False, human_only=True)
         write_json(system.adir('job-two') / 'form_fill.json', doc)
         review = system.review('job-two'); review['fill_digest'] = digest(doc)
         write_json(system.adir('job-two') / 'review.json', review)

@@ -556,8 +556,8 @@ class OpenCLIBrowser:
 
     def _remember_stops(self, page):
         if not isinstance(page,dict) or not isinstance(page.get('fields'),list):return
-        from workflow import personal_control
-        with locked(self.root / '.human-stops'):
+        from field_policy import credential_control
+        with locked(self.root / '.auth-stops'):
             stops = read_json(self.root / '.private/auth-stops.json', [])
             previous = list(stops)
             for field in page.get('fields', []):
@@ -565,11 +565,11 @@ class OpenCLIBrowser:
                 selector = field.get('selector')
                 identity = 'selector:'+urlsplit(page['url']).scheme+'://'+urlsplit(page['url']).netloc+'|'+(selector if isinstance(selector, str) else json.dumps(selector,sort_keys=True,separators=(',',':'),ensure_ascii=False))
                 keys = [field['name'], raw.get('name'), identity]
-                stopped = personal_control(field) or any(key in stops for key in keys if key)
+                stopped = credential_control(field) or any(key in stops for key in keys if key)
                 if stopped:
                     for key in keys:
                         if key and key not in stops:stops.append(key)
-                field['human_only'] = bool(stopped)
+                field['human_only'] = bool(field.get('human_only') or stopped)
             if stops != previous:write_json(self.root / '.private/auth-stops.json',stops)
 
     def _adapter(self, operation, execute, *, context=None):

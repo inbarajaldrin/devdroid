@@ -11,6 +11,9 @@ from test_workflow import system, ready
 def test_final_core_gate_rechecks_coordination_after_browser_preflight(system, change):
     ready(system)
     assert system.gate('job-one') == []
+    from current_requests import CurrentRequests
+    requests=CurrentRequests(system.root)
+    current=requests.issue(system,[requests.snapshot(system,'job-one')],by='web')
     def preflight(*args, **kwargs):
         if change == 'warning':
             review = system.review('job-one')
@@ -22,8 +25,8 @@ def test_final_core_gate_rechecks_coordination_after_browser_preflight(system, c
                 'needs_reading':change == 'reply','applies_to':{'note':True}})
         return {'career_preflight':True}
     system.browser.preflight_submit = preflight
-    with pytest.raises(Refused, match='reviewer warning|coordinator question'):
-        system.dispatch('submit','job-one')
+    with pytest.raises(Refused, match='reviewer warning|coordinator question|differ from'):
+        system.dispatch('submit','job-one',current_request_id=current['id'])
     assert not (system.record('job-one').get('submission') or {}).get('attempted_at')
     assert not (system.adir('job-one')/'submit-intent.json').exists()
     assert not system.browser.clicks

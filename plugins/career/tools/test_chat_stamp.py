@@ -9,17 +9,16 @@ from test_existing_workspace import harness
 from test_workflow import api, make_system
 
 
-@pytest.fixture(params=['native', 'harness'])
-def system(request, harness, tmp_path, monkeypatch):
-    if request.param == 'harness':
-        monkeypatch.setattr(runtime, 'WRITER_CONFIG', tmp_path / 'private/writers.json')
-        write_json(runtime.WRITER_CONFIG, {'version':1, 'workspaces':{str(harness):{'writer':'career'}}})
-        root = harness / 'harness'
-        (root / 'data/chat/thread.jsonl').write_text('')
-    else:
-        root = tmp_path / 'native'
-        root.mkdir()
-    return make_system(root)
+@pytest.fixture(params=['native', 'imported'])
+def system(request, tmp_path):
+    root = tmp_path / request.param
+    root.mkdir()
+    workflow = make_system(root)
+    if request.param == 'imported':
+        rec = workflow.record('job-one')
+        rec['materials'] = {'application_dir':'applications/example/2026-12_engineer'}
+        workflow.save(rec)
+    return workflow
 
 
 def test_stamp_changes_for_chat_only_updates_and_preserves_other_state(system, api):

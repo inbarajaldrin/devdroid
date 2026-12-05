@@ -6,7 +6,6 @@ import runtime
 from integrations import Agents
 from runtime import Refused, write_json
 from test_existing_workspace import harness, snapshot
-from test_harness_writer import writer_registry
 
 
 @pytest.mark.parametrize('entrance', ['task', 'message'])
@@ -28,8 +27,8 @@ def test_agent_helpers_refuse_before_configuration_or_dependency_actions(harness
     assert not (root / '.private').exists()
 
 
-@pytest.mark.parametrize('layout', ['native', 'harness'])
-def test_native_and_enabled_harness_keep_agent_command_behavior(harness, tmp_path, monkeypatch, layout):
+@pytest.mark.parametrize('layout', ['native'])
+def test_native_home_keeps_agent_command_behavior(harness, tmp_path, monkeypatch, layout):
     root = tmp_path / 'native' if layout == 'native' else harness / 'harness'
     root.mkdir(exist_ok=True)
     if layout == 'harness':

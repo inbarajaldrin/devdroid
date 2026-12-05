@@ -10,7 +10,6 @@ import pytest
 import runtime
 from runtime import CODE, Refused
 from test_existing_workspace import harness, snapshot
-from test_harness_writer import activate, writer_registry
 
 
 def child_env(harness, tmp_path):
@@ -31,9 +30,10 @@ def test_runtime_public_policy_checks_targets_and_resolves_layout(harness, tmp_p
     assert json.loads(result.stdout)['applications'] == str(harness / 'applications')
     assert before == snapshot(harness)
     monkeypatch.setattr(runtime, 'WRITER_CONFIG', Path(env['HOME']) / '.devdroid/career-writers.json')
-    activate(harness, tmp_path)
-    result = subprocess.run([sys.executable, script, '--require-writer', str(harness)], env=env, capture_output=True, text=True, check=True)
-    assert json.loads(result.stdout)['ok']
+    runtime.WRITER_CONFIG.parent.mkdir(parents=True,exist_ok=True)
+    runtime.WRITER_CONFIG.write_text(json.dumps({'version':1,'workspaces':{str(harness):{'writer':'career'}}}))
+    result = subprocess.run([sys.executable, script, '--require-writer', str(harness)], env=env, capture_output=True, text=True)
+    assert result.returncode == 1 and json.loads(result.stderr)['code']=='WORKSPACE_READ_ONLY'
     assert before == snapshot(harness)
 
 
@@ -72,12 +72,13 @@ def test_node_scan_direct_cli_and_exported_main_require_writer(harness, tmp_path
     assert before == snapshot(harness)
     registry_path.unlink()
     monkeypatch.setattr(runtime, 'WRITER_CONFIG', Path(env['HOME']) / '.devdroid/career-writers.json')
-    activate(harness, tmp_path)
+    runtime.WRITER_CONFIG.parent.mkdir(parents=True,exist_ok=True)
+    runtime.WRITER_CONFIG.write_text(json.dumps({'version':1,'workspaces':{str(harness):{'writer':'career'}}}))
     registry = runtime.WRITER_CONFIG.read_bytes()
     result = subprocess.run([node, '--input-type=module', '-e', invoke], env=env, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    assert len(list((harness / 'harness/data/postings').glob('*.json'))) == 2
-    assert (harness / 'harness/data/pipeline.md').is_file()
+    assert result.returncode != 0 and 'read-only' in result.stderr
+    assert len(list((harness / 'harness/data/postings').glob('*.json'))) == 1
+    assert not (harness / 'harness/data/pipeline.md').exists()
     assert not (harness / 'data').exists()
     assert registry == runtime.WRITER_CONFIG.read_bytes()
 

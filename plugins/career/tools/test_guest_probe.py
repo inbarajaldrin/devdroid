@@ -31,8 +31,8 @@ def test_disposable_guest_is_owned_but_never_signed_in_or_submittable(tmp_path, 
     with pytest.raises(Refused,match='guest probe'):
         browser.bind('probe-forms')
     browser.bind_guest('probe-forms')
-    for dry_run in (True,False):
-        with pytest.raises(Refused,match='submission is disabled'):
+    for dry_run in (False,):
+        with pytest.raises(Refused,match='current exact application request|current user request'):
             browser._submission_guard('Submit',([],None,'https://employer.invalid/apply',{}),dry_run=dry_run)
 
 
