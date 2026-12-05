@@ -42,7 +42,7 @@ def validate_manifest(manifest,site):
     return generated
 
 
-def resolver_descriptor(directory,descriptor):
+def resolver_descriptor(directory,descriptor,*,kind=None):
     if descriptor is None:return None
     if (not isinstance(descriptor,dict) or type(descriptor.get('version')) is not int or descriptor['version']!=1 or
             not isinstance(descriptor.get('enabled',True),bool) or not isinstance(descriptor.get('arguments'),list) or
@@ -54,6 +54,11 @@ def resolver_descriptor(directory,descriptor):
             defaults.get('channel') is not None and not isinstance(defaults['channel'],str)):
         raise Refused('ADAPTER_RESOLVER_FORMAT','Resolver context defaults support only a data-only channel string or null.')
     identifier(descriptor.get('company'))
+    if 'input_defaults' in descriptor:
+        defaults=descriptor['input_defaults']
+        if (kind!='schema_resolver' or not isinstance(defaults,dict) or set(defaults)-{'board'} or
+                defaults.get('board') is not None and not isinstance(defaults['board'],str)):
+            raise Refused('ADAPTER_RESOLVER_FORMAT','Schema input defaults support only an explicit board string or null.')
     files=descriptor.get('files')
     if not isinstance(files,dict) or not files:
         raise Refused('ADAPTER_RESOLVER_FORMAT','Data resolvers must hash their executable file closure.')
@@ -191,8 +196,8 @@ class SiteAdapters:
                 if not isinstance(layer['capabilities'],dict):
                     raise Refused('ADAPTER_FORMAT','Adapter capabilities must be an operation map.')
                 capabilities.update(layer['capabilities'])
-            for kind in ('field_resolver','entry_resolver'):
-                if kind in layer:resolvers[kind]=resolver_descriptor(directory,layer[kind])
+            for kind in ('field_resolver','entry_resolver','schema_resolver'):
+                if kind in layer:resolvers[kind]=resolver_descriptor(directory,layer[kind],kind=kind)
             if 'observer_descriptor' in layer:
                 spec=layer['observer_descriptor']
                 if not isinstance(spec,dict) or set(spec)!={'path','sha256'}:
@@ -271,7 +276,7 @@ class SiteAdapters:
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
             entry['required_for'].append(operation)
         return dict(site=site, login=login, opencli=OPENCLI_VERSION, generated_opencli=generated_opencli,commands=commands, layers=versions, notes=notes,
-                    reader=reader, field_rules=field_rules, field_resolver=resolvers.get('field_resolver'),entry_resolver=resolvers.get('entry_resolver'),
+                    reader=reader, field_rules=field_rules, field_resolver=resolvers.get('field_resolver'),entry_resolver=resolvers.get('entry_resolver'),schema_resolver=resolvers.get('schema_resolver'),
                     observer_descriptor=observer_descriptor,observer_file=observer_file,
                     domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled)
 

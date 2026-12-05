@@ -67,6 +67,30 @@ def adapters(tmp_path):
     return SiteAdapters(tmp_path / 'clis'), site, manifest
 
 
+@pytest.mark.parametrize('board', [None, '', ' board '])
+def test_schema_descriptor_preserves_explicit_data_and_checks_closure(adapters,board):
+    api,site,manifest=adapters
+    resolver=dict(version=1,enabled=True,company='source-read',arguments=['--helper','core-schema'],
+                  files={'reader.js':hashlib.sha256((site/'reader.js').read_bytes()).hexdigest()},
+                  input_defaults={'board':board})
+    manifest['platform']['schema_resolver']=resolver
+    (site/'career.json').write_text(json.dumps(manifest))
+    assert api.describe('example')['schema_resolver']==resolver
+    (site/'reader.js').write_text('changed')
+    with pytest.raises(Refused) as error:api.describe('example')
+    assert error.value.code=='ADAPTER_RESOLVER_CHANGED'
+
+
+@pytest.mark.parametrize('defaults',[{'url':'https://other.invalid/'},{'profile':{}},{'board':False},[]])
+def test_schema_descriptor_rejects_other_defaults(adapters,defaults):
+    api,site,manifest=adapters
+    manifest['platform']['schema_resolver']=dict(version=1,company='source-read',arguments=[],
+        files={'reader.js':hashlib.sha256((site/'reader.js').read_bytes()).hexdigest()},input_defaults=defaults)
+    (site/'career.json').write_text(json.dumps(manifest))
+    with pytest.raises(Refused) as error:api.describe('example')
+    assert error.value.code=='ADAPTER_RESOLVER_FORMAT'
+
+
 def test_layer_precedence_notes_and_reader_digest(adapters):
     api, site, manifest = adapters
     knowledge = api.describe('example', company='acme', application='role')
