@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8">
+<style>
+dialog {position:static;display:block;margin:8px;padding:8px}
+.card {margin:8px;padding:8px;border:1px solid #999}
+label {display:inline-block;min-width:28px;min-height:20px}
+</style>
+<form id="application">
+  <dialog open id="application-dialog">
+    <h2 id="dialog-header">Apply to Synthetic Fixture</h2>
+    <section class="jobs-easy-apply-content">
+      <fieldset id="saved-group"><legend>Stored application documents</legend>
+        <div class="card" id="older" data-file-id="urn:fixture:older">
+          <input id="older-radio" type="radio" name="stored-document" required>
+          <label id="older-label" for="older-radio">Choose document</label>
+          <p>CV.pdf</p><p>12/5/2026</p>
+        </div>
+        <div class="card" id="selected" data-file-id="urn:fixture:selected">
+          <input id="selected-radio" type="radio" name="stored-document" checked style="display:none">
+          <label id="selected-label" for="selected-radio">Choose document</label>
+          <p>CV.pdf</p><p>12/5/2026</p>
+        </div>
+      </fieldset>
+      <label for="full-name">Full name</label><input id="full-name" required>
+    </section>
+  </dialog>
+</form>
+<script>
+window.fixtureClicks=0;
+document.addEventListener('click',()=>window.fixtureClicks++);
+</script>
