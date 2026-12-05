@@ -150,6 +150,7 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
 
 
 def _complete(root, request, directory, receipt):
+    previous_state, previous_applications = receipt.get('state'), receipt.get('applications')
     requests = CurrentRequests(root)
     from worker_queue import company_reservations
     reservations = {row['scope']['application_id']:row for row in company_reservations(root)
@@ -183,7 +184,8 @@ def _complete(root, request, directory, receipt):
              'partial' if states & DONE else 'held')
     receipt.update(state=state, applications=applications)
     if state == 'running': receipt.pop('finished_at',None)
-    else: receipt['finished_at']=now()
+    elif state != previous_state or applications != previous_applications or not receipt.get('finished_at'):
+        receipt['finished_at']=now()
     write_json(directory / 'receipt.json', receipt)
     return receipt
 
@@ -215,7 +217,10 @@ def execute(root, request_id, *, workflow_factory=None, queue=None, agent_runner
                     or saved.get('intent') != request['intent'] or (saved.get('state') != 'running' and
                     [item.get('id') for item in saved.get('applications', [])] != list(request['applications']))):
                 raise Refused('WORK_REQUEST_RECEIPT', 'Inspect the invalid execution receipt; do not repeat this request.')
-            return _complete(root, request, directory, saved) if saved.get('state') == 'running' else saved
+            from worker_queue import company_reservations
+            reconcile = saved.get('state') == 'running' or (saved.get('state') == 'uncertain' and any(
+                row['scope']['current_request_id'] == request_id for row in company_reservations(root)))
+            return _complete(root, request, directory, saved) if reconcile else saved
         receipt = dict(version=1, request_id=request_id, intent=request['intent'], state='running', started_at=now())
         write_json(directory / 'receipt.json', receipt)
         from company_work import CompanyWork

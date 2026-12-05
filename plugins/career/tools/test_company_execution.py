@@ -88,3 +88,20 @@ def test_restart_reconciles_reserved_dispatch_without_second_ask_or_engine_call(
     final=work_requests.execute(workflow.root,request,agent_runner=cli)
     assert final['state']=='completed' and len(cli.calls)==1
     assert len(workflow.browser.opened)==1 and not workflow.browser.clicks
+
+
+def test_lost_ask_ack_after_actual_engine_work_can_finish_and_reconcile_without_replay(search):
+    workflow=picked(search);request=issue(workflow,'fill');cli=search[2].agent_runner;cli.mode='work-lost-ack'
+    initial=execute(search,request)
+    assert initial['state']=='uncertain' and workflow.fill('job-one')['complete']
+    before=list(workflow.browser.writes)
+    did=cli.calls[0]['scope']['dispatch_id']
+    broker=CompanyWork(workflow.root,workflow_factory=search[2])
+    assert broker.workers.receipt(did)['state']=='uncertain'
+    final=broker.finish(did,{'attempt_nonce':'initial'})
+    assert final['verified'] and final['state']=='completed'
+    completed=execute(search,request)
+    assert completed['state']=='completed' and completed['applications'][0]['state']=='filled'
+    assert execute(search,request)==completed and len(cli.calls)==1
+    assert workflow.browser.writes==before and not workflow.browser.clicks
+    assert company_reservations(workflow.root)[0]['state']=='closed'

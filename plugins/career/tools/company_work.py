@@ -177,8 +177,9 @@ class CompanyWork:
         attempts = self._attempt(dispatch_id, 'initial').parent
         with locked(attempts, blocking=False):
             record = self.workers.receipt(dispatch_id)
-            # The sidecar's repeated verified-result check provides finish idempotency.
-            scope = record['scope'] if record.get('verified') else self.workers.scope(dispatch_id)
+            # record_result revalidates ownership and actual evidence, including
+            # after a lost transport ACK. scope() remains strict for new work.
+            scope = record['scope']
             final = self.workers.record_result(scope, result)
             if final.get('verified') and final['state'] != 'uncertain':
                 close_company(self.root, scope)

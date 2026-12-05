@@ -38,17 +38,18 @@ class CompanyCLI:
             self.calls.append(dict(argv=deepcopy(argv),scope=scope,session=session))
         metadata={id_key:session,'status':'accepted'}
         outcome=dict(version=1,kind='accepted',code='TURN_ACCEPTED' if app=='codex' else 'ENQUEUED',**metadata)
-        if self.mode=='lost-ack':
+        if self.mode in ('lost-ack','work-lost-ack'):
             outcome.update(kind='unknown',code='ACCEPTANCE_UNKNOWN')
         write_json(argv[argv.index('--metadata')+1],metadata)
         write_json(argv[argv.index('--outcome')+1],outcome)
-        if self.mode=='work':
+        if self.mode in ('work','work-lost-ack'):
             from company_work import run
             result=run(self.root,scope['dispatch_id'],workflow_factory=self.workflow_factory)
-            run(self.root,scope['dispatch_id'],operation='finish',
-                result={'attempt_nonce':result['nonce'],'notes':['Fixture agent inspected the actual engine receipt.']},
-                workflow_factory=self.workflow_factory)
-        return subprocess.CompletedProcess(argv,1 if self.mode=='lost-ack' else 0,json.dumps(metadata),'')
+            if self.mode=='work':
+                run(self.root,scope['dispatch_id'],operation='finish',
+                    result={'attempt_nonce':result['nonce'],'notes':['Fixture agent inspected the actual engine receipt.']},
+                    workflow_factory=self.workflow_factory)
+        return subprocess.CompletedProcess(argv,1 if self.mode in ('lost-ack','work-lost-ack') else 0,json.dumps(metadata),'')
 
 
 def company_cli(root, monkeypatch, *, workflow_factory=None):
