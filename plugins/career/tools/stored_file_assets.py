@@ -7,6 +7,8 @@ expected_sha256=engine_hash) reads the retained exact lease without uploading,
 closing or creating receipts. Action refusals expose attempt_id after an attempt is recorded.
 The lock covers the actual registered site/account/context across applications;
 only the original five-field application lease may rebind a retained asset tab.
+A reserved application-pending parent may prepare assets before its first load;
+its phase must remain reserved while the browser lends the account surface.
 
 An upload-possible record is durable before native dispatch. Missing byte/card
 acknowledgements remain uncertain; inspection never promotes historical evidence
@@ -103,8 +105,9 @@ class StoredFileAssets:
         if not isinstance(browser, OpenCLIBrowser) or browser.root.absolute() != self.root:
             _hold('PARENT', 'The browser and receipt registry must belong to the same engine root.')
         parent = _identity(browser)
-        if browser.state.get('purpose', 'application') != 'application':
-            _hold('PARENT', 'An account surface cannot borrow another account surface.')
+        purpose = browser.state.get('purpose', 'application')
+        if purpose != 'application' and not (purpose == 'application-pending' and browser.state.get('phase') == 'reserved'):
+            _hold('PARENT', 'Borrow an application or its exact reserved pending parent.')
         descriptor = validate_observer_descriptor(descriptor, expected)
         try:
             origin = urlsplit(browser.state.get('origin', ''))
@@ -247,7 +250,12 @@ class StoredFileAssets:
             _hold('MATERIAL_CHANGED', 'The local material changed since this attempt.', row['id'])
         if row['state'] == 'upload-possible':
             _hold('UNCERTAIN', 'No upload acknowledgement was recorded for this attempt; a prior receipt cannot resolve it.', row['id'])
-        receipt = self.store.ensure(row['material']['path'], facade.context(), _ReadOnly(facade))
+        try:
+            receipt = self.store.ensure(row['material']['path'], facade.context(), _ReadOnly(facade))
+        except Refused as error:
+            if error.code != 'STORED_FILE_BYTES_CHANGED':
+                raise
+            _hold('MATERIAL_CHANGED', 'The local bytes changed during the current receipt observation.', row['id'])
         if row['state'] == 'evidence-received':
             before = row['before']
             if (not isinstance(before, dict) or not isinstance(before.get('cards'), list) or

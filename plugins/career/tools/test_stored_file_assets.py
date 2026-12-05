@@ -59,27 +59,35 @@ class NativeBoundary:
 
 
 @pytest.fixture
-def native(reader, tmp_path, monkeypatch, browser_dependencies, rendered):
+def native(reader, tmp_path, monkeypatch, browser_dependencies, rendered, request):
     entry = tmp_path / 'sign-in.mjs'; entry.write_text('// Owned fixture context boundary')
     monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
     settings = dict(live_browser_writes='Enabled', account='synthetic',
                     timing=dict(settle_stable_seconds=.01, poll_seconds=.01))
     boundary = NativeBoundary(reader, tmp_path, browser_dependencies['opencli'])
     browser = OpenCLIBrowser(settings, root=tmp_path, runner=boundary)
-    browser.open(APP, 'synthetic', 'personal-linkedin', 'owned-application')
+    if getattr(request, 'param', 'application') == 'pending':
+        browser.reserve_application(APP, 'synthetic', 'personal-linkedin', 'reserved-application')
+    else:
+        browser.open(APP, 'synthetic', 'personal-linkedin', 'owned-application')
     path = tmp_path / 'CV.pdf'; path.write_bytes((FIXTURES / 'sample.pdf').read_bytes())
     assets = StoredFileAssets(tmp_path)
     descriptor = rendered['observer_descriptor']
     yield browser, boundary, assets, path, descriptor
     # Fixture cleanup owns all created native targets; never a personal profile.
     sessions = read_json(boundary.sessions, {})
+    for handle, tab in sessions.items():
+        owner = OpenCLIBrowser(settings, root=tmp_path, runner=boundary)
+        owner.state = dict(handle=handle, tab=tab)
+        if boundary.command(owner, 'eval', 'location.href').startswith('https://www.linkedin.com/'):
+            boundary.command(owner, 'eval', 'localStorage.clear();true')
+            break  # about:blank has no origin storage to clear.
     for handle, tab in list(sessions.items()):
         if tab == reader.env['CAREER_FIXTURE_TARGET']: continue
         cleanup = OpenCLIBrowser(settings, root=tmp_path, runner=boundary)
         cleanup.state = dict(handle=handle, tab=tab)
         try: boundary.command(cleanup, 'tab', 'close', tab)
         except Refused: pass
-    boundary.command(browser, 'eval', 'localStorage.clear();true')
     assert not reader.posts
     requests = read_json(Path(str(boundary.sessions)+'.requests'), [])
     assert requests and all(request['method'] == 'GET' for request in requests)
@@ -395,3 +403,68 @@ def test_historical_receipt_cannot_resolve_unacknowledged_new_upload(native):
     assert boundary.count('upload') == 2 and read_json(boundary.sessions) == before
     assert assets.store.path.read_bytes() == registry
     assert len([a for a in boundary.dispatches if a[6:8] == ['tab','close']]) == 1
+
+
+@pytest.mark.parametrize('phase', [None, 'preflight', 'opening', 'creation-uncertain',
+                                  'navigation-preflight', 'navigation-dispatched', 'navigation-uncertain', 'loaded'])
+def test_pending_parent_admission_requires_reserved_phase_before_io(owned, rendered, tmp_path, phase):
+    browser, boundary = owned
+    browser.state.update(purpose='application-pending', phase=phase)
+    path = tmp_path / 'CV.pdf'; path.write_bytes(b'synthetic approved file')
+    descriptor = rendered['observer_descriptor']
+    with pytest.raises(Refused) as error:
+        StoredFileAssets(tmp_path).ensure(browser, path, descriptor, expected_sha256=descriptor['sha256'])
+    assert error.value.code == 'STORED_FILE_ASSETS_PARENT'
+    assert not boundary.calls and not list(tmp_path.glob('.private/stored-file-assets/*/journal.json'))
+
+
+@pytest.mark.parametrize('native', ['pending'], indirect=True)
+def test_actual_reserved_blank_parent_ensures_asset_before_first_application_load(native):
+    browser, boundary, assets, path, descriptor = native
+    parent = deepcopy(browser.state)
+    assert parent['purpose'] == 'application-pending' and parent['phase'] == 'reserved'
+    assert boundary.command(browser, 'eval', 'location.href') == 'about:blank'
+    audit = Path(str(boundary.sessions)+'.requests')
+    assert not [row for row in read_json(audit, []) if row['url'] == APP]
+    receipt = ensure(native)
+    row = active(native)
+    assert row['state'] == 'closed' and row['parent'] == {k:parent[k] for k in StoredFileBrowser.KEYS}
+    assert receipt['saved_in'] == 'account' and receipt['material']['path'] == str(path)
+    assert browser.state == parent and boundary.command(browser, 'eval', 'location.href') == 'about:blank'
+    assert read_json(boundary.sessions) == {parent['handle']:parent['tab']}
+    assert not browser._path(row['handle']).exists() and boundary.count('upload') == 1
+    assert not [entry for entry in read_json(audit, []) if entry['url'] == APP]
+    assert ensure(native) == receipt and boundary.count('upload') == 1
+    try:
+        page = browser.load_application()
+    except Refused as error:
+        # Core radio accounting requires the engine's installed saved-file
+        # projection. The service proves ordering without inventing that binding.
+        assert error.code == 'FORM_UNREADABLE', error.code
+    else:
+        assert page['url'] == APP and page['identity_verified']
+    assert browser.state['tab'] == parent['tab'] and browser.state['purpose'] == 'application'
+    requests = read_json(audit, [])
+    assert len([entry for entry in requests if entry['url'] == APP]) == 1
+    assert boundary.count('open') == 1 and boundary.count('upload') == 1
+    assert all(entry['method'] == 'GET' for entry in requests)
+
+
+@pytest.mark.parametrize('native', ['pending'], indirect=True)
+def test_actual_reserved_parent_lost_upload_ack_holds_without_loading_application(native):
+    browser, boundary, assets, path, descriptor = native
+    parent = deepcopy(browser.state)
+    boundary.fail = 'upload'
+    with pytest.raises(Refused) as error: ensure(native)
+    assert error.value.code == 'FIXTURE_ACK_LOST'
+    row = active(native)
+    assert row['state'] == 'upload-possible' and row['evidence'] is None
+    with pytest.raises(Refused) as repeated: ensure(native)
+    assert repeated.value.code == 'STORED_FILE_ASSETS_UNCERTAIN'
+    report = inspect(native, row['id'])
+    assert report['receipt'] is None and report['hold'] == 'STORED_FILE_ASSETS_UNCERTAIN'
+    assert browser.state == parent and boundary.command(browser, 'eval', 'location.href') == 'about:blank'
+    assert browser._path(row['handle']).is_file() and not row['close_started']
+    assert boundary.count('upload') == 1 and boundary.count('open') == 0
+    assert not [entry for entry in read_json(Path(str(boundary.sessions)+'.requests'), []) if entry['url'] == APP]
+    assert not assets.store.path.exists()
