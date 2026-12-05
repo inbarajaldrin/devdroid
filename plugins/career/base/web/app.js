@@ -3012,11 +3012,11 @@
   // The workspace owns the read cursor, shared by every paired web/phone client.
   const CHAT_POLL_OPEN = 4000, CHAT_POLL_CLOSED = 30000;
   const C = { messages: [], last: 0, loaded: false, open: false, sending: false, error: null, timer: null,
-    seen: 0, readRevision: 0, readTarget: null, threadToken: null, polling: false, reading: false, generation: 0 };
+    seen: 0, readRevision: 0, readTarget: null, renderedTarget: null, threadToken: null, polling: false, reading: false, generation: 0 };
   const chatReady = () => {
     if (C.context !== S.token) {
       C.context = S.token; C.generation++; C.messages = []; C.last = 0; C.loaded = false;
-      C.seen = 0; C.readRevision = 0; C.readTarget = null; C.threadToken = null;
+      C.seen = 0; C.readRevision = 0; C.readTarget = null; C.renderedTarget = null; C.threadToken = null;
       C.polling = false; C.reading = false; C.notifications = null;
     }
     return !!S.token && !S.authRefused;
@@ -3033,7 +3033,7 @@
   }
 
   async function chatMarkRead() {
-    const target = C.readTarget;
+    const target = C.renderedTarget;
     if (!C.open || !C.loaded || C.error || document.visibilityState !== 'visible' || C.reading ||
         !target || target.through <= C.seen || !C.messages.some(m => m.from === 'agent' && m.n === target.through)) return;
     const context = C.context, generation = C.generation;
@@ -3042,14 +3042,14 @@
     try {
       const receipt = await api('/chat/read', {method: 'POST', body: {...target, by: BY}});
       if (!chatCurrent(context, generation)) return;
-      if (C.readTarget?.through === target.through && C.readTarget?.seen === target.seen) chatReadState(receipt);
+      if (C.renderedTarget?.through === target.through && C.renderedTarget?.seen === target.seen) chatReadState(receipt);
       accepted = true;
     } catch (error) {
       if (chatCurrent(context, generation)) C.error = error.message;
     } finally {
       if (chatCurrent(context, generation)) {
         C.reading = false; chatChrome();
-        if (accepted && C.readTarget !== target) chatMarkRead();
+        if (accepted && C.renderedTarget !== target) chatMarkRead();
       }
     }
   }
@@ -3177,7 +3177,7 @@
           !Number.isSafeInteger(r.read_target?.through) || r.read_target.through < 0 || r.read_target.through > r.last ||
           !Number.isSafeInteger(r.read_through) || r.read_through < 0 || r.read_through > r.read_target.through ||
           !/^[a-f0-9]{64}$/.test(r.read_target?.seen || '')) throw new Error('Reload the conversation to read its shared unread state.');
-      if (r.reset) C.messages = [];
+      if (r.reset) { C.messages = []; C.renderedTarget = null; }
       const added = chatMerge(r.messages);
       chatReadState(r, r.reset);
       C.threadToken = r.thread_token; C.readTarget = r.read_target;
@@ -3249,6 +3249,7 @@
     for (const issue of C.notifications?.issues || []) kids.push(h('div',{class:'warn-line small'},'WhatsApp: '+issue));
     if (C.error) kids.push(h('div', { class: 'warn-line small' }, icon('alert'), C.error));
     body.replaceChildren(...kids);
+    C.renderedTarget = C.readTarget;
     if (scroll || nearEnd) body.scrollTop = body.scrollHeight;
     chatMarkRead();
   }

@@ -103,3 +103,50 @@ def test_reading_on_one_client_clears_another_and_fresh_storage_keeps_server_sta
             server.shutdown(); server.server_close()
         for thread in threads:
             thread.join()
+
+
+def test_pending_diagnostics_cannot_acknowledge_a_reply_before_it_renders(reader, system, api):
+    first = system.dispatch('chat', text='Rendered first reply', reply=True)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), serve.Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        reader.command('open', f'http://127.0.0.1:{server.server_port}/web/')
+        reader.command('eval', "localStorage.setItem('careerapp.token','synthetic-api-token');location.reload();true")
+        wait(reader.command, "document.querySelector('#chat-badge')?.textContent==='1'")
+        reader.command('eval', """(() => {
+          const original=window.fetch.bind(window);window.readAttempts=[];
+          window.fetch=async(url,options)=>{
+            const path=String(url);
+            if(path.endsWith('/chat/read')) {
+              const target=JSON.parse(options.body);window.readAttempts.push(target.through);
+              const response=await original(url,options);
+              if(window.readAttempts.length===1) {
+                window.ackWaiting=true;await new Promise(resolve=>window.releaseAck=resolve);
+              }
+              return response;
+            }
+            const response=await original(url,options);
+            if(path.endsWith('/notifications') && window.delayDiagnostics) {
+              window.diagnosticsWaiting=true;await new Promise(resolve=>window.releaseDiagnostics=resolve);
+            }
+            return response;
+          };
+          document.querySelector('#chat-fab').click();return true;
+        })()""")
+        wait(reader.command, 'window.ackWaiting===true')
+        second = system.dispatch('chat', text='Reply awaiting actual rendering', reply=True)
+        reader.command('eval', "window.delayDiagnostics=true;document.dispatchEvent(new Event('visibilitychange'));true")
+        wait(reader.command, 'window.diagnosticsWaiting===true')
+        assert not reader.command('eval', "document.querySelector('#chat-body').textContent.includes('Reply awaiting actual rendering')")
+        reader.command('eval', 'window.releaseAck();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))')
+        assert reader.command('eval', 'window.readAttempts') == [first['n']]
+        assert api('GET', '/chat/page')[1]['read_through'] == first['n']
+        reader.command('eval', 'window.delayDiagnostics=false;window.releaseDiagnostics();true')
+        wait(reader.command, "document.querySelector('#chat-body').textContent.includes('Reply awaiting actual rendering')")
+        wait(reader.command, 'window.readAttempts.length===2')
+        assert reader.command('eval', 'window.readAttempts') == [first['n'], second['n']]
+        assert not system.browser.writes and not system.browser.clicks
+    finally:
+        reader.command('open', 'about:blank')
+        server.shutdown(); server.server_close(); thread.join()
