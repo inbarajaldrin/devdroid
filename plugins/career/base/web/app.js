@@ -58,27 +58,124 @@
   function saveToken(t) { try { localStorage.setItem(TOKEN_KEY, t); return true; } catch { return false; } }
   function dropToken() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ } }
 
-  const modExtensions = slot => (S.screens?.mods?.enabled || []).flatMap(mod =>
+  const MODS = {runtime: null, active: [], status: [], context: null, desired: null, pending: false};
+  Object.defineProperty(window, 'CareerMods', {value: Object.freeze({api_version: 2,
+    status: () => structuredClone([...MODS.status, ...(S.screens?.mods?.disabled || [])])})});
+  function modData() {
+    const text = value => typeof value === 'string' ? value.slice(0, 4000) : '';
+    return {version: 2, client: BY,
+      postings: S.postings.map(p => ({id: p.id, company: text(p.company), title: text(p.title),
+        status: text(p.status), location: text(p.location), first_seen: text(p.first_seen), fit: fitOf(p) || null,
+        application_state: text(p.application?.state) || null,
+        materials: MATERIAL_ROWS.filter(([key]) => !!p.materials?.[key]).map(([key]) => key)})),
+      questions: S.questions.map(q => ({id: q.id, title: text(q.title), topic: text(q.topic),
+        status: text(q.status), kind: text(q.kind), posting_id: text(q.posting_id) || null}))};
+  }
+  function scheduleMods() {
+    const mods = (S.screens?.mods?.enabled || []).filter(mod => mod.api_version === 2);
+    if (!mods.length && !MODS.runtime && !MODS.active.length && !MODS.status.length) return;
+    const data = modData(), key = JSON.stringify([S.token, S.authRefused, mods, data]);
+    if (MODS.desired?.key === key) return;
+    MODS.desired = {key, token: S.token, mods, data};
+    if (!MODS.pending) runMods();
+  }
+  async function runMods() {
+    const job = MODS.desired;
+    MODS.pending = true;
+    try {
+      if (MODS.context !== job.token) {
+        MODS.runtime?.dispose(); MODS.runtime = null; MODS.active = []; MODS.status = []; MODS.context = job.token;
+      }
+      let result = {active: [], status: []};
+      if (job.token && !S.authRefused && job.mods.length) {
+        const {createModsRuntime} = await import('/web/mods-runtime.js');
+        MODS.runtime ||= createModsRuntime();
+        result = await MODS.runtime.update(job.mods, job.data);
+      } else { MODS.runtime?.dispose(); MODS.runtime = null; }
+      if (MODS.desired.key === job.key && S.token === job.token) {
+        MODS.active = result.active; MODS.status = result.status;
+      }
+    } catch (error) {
+      if (MODS.desired.key === job.key && S.token === job.token) {
+        MODS.active = [];
+        MODS.status = job.mods.map(mod => ({id: mod.id, file: mod.runtime?.file || mod.module,
+          state: 'disabled', reason: String(error.message || error)}));
+      }
+    } finally {
+      MODS.pending = false;
+      if (MODS.desired.key !== job.key) runMods();
+      else {
+        renderModTabs();
+        window.dispatchEvent(new CustomEvent('career:mods-status', {detail: {api_version: 2, status: structuredClone(MODS.status)}}));
+        render({data: true});
+      }
+    }
+  }
+  const modPresentations = () => (S.screens?.mods?.enabled || []).map(mod => mod.api_version === 2 ?
+    MODS.active.find(entry => entry.id === mod.id) : mod).filter(Boolean);
+  const modWording = (key, fallback) => MODS.active.filter(mod => Object.hasOwn(mod.wording || {}, key)).at(-1)?.wording[key] || fallback;
+  const modExtensions = slot => (S.screens?.mods?.enabled || []).filter(mod => mod.api_version === 1).flatMap(mod =>
     (mod[slot] || []).map(extension => ({ ...extension, mod: mod.id })));
+  const modFailures = () => [...(S.screens?.mods?.disabled || []), ...MODS.status.filter(mod => mod.state === 'disabled')];
+  function modStyle(node, style = {}) {
+    for (const [key, value] of Object.entries(style)) node.style[key] = typeof value === 'number' && key !== 'fontWeight' ? value + 'px' : String(value);
+    return node;
+  }
+  function modBlock(block) {
+    if (block.type === 'text') return h('p', null, block.text);
+    if (block.type === 'row' || block.type === 'stack') return h('div', {class: block.type === 'row' ? 'hstack' : 'stack'},
+      block.children.map(child => modBlock(child)));
+    const posting = S.byId.get(block.id);
+    if (block.type === 'posting') return posting ? postingRow(posting) : h('p', null, 'Posting unavailable');
+    if (block.type === 'materials') return posting ? materialsCard(posting) : h('p', null, 'Materials unavailable');
+    const labels = {'posting.open': 'Open posting', 'posting.preview': 'Review application preview',
+      'posting.approve': 'Approve posting', 'posting.skip': 'Skip posting', 'question.open': 'Open question', refresh: 'Refresh data'};
+    return h('button', {type: 'button', class: 'btn small', 'data-mod-action': block.name, 'data-record': block.id || '', onclick: event => {
+      if (!event.isTrusted || !S.token || S.authRefused) return;
+      if (block.name === 'refresh') return refreshAll({announce: true});
+      if (block.name === 'question.open' && S.qById.has(block.id)) return go('#/questions/' + encodeURIComponent(block.id));
+      const actual = S.byId.get(block.id);
+      if (!actual) return toast('Reload the current record before acting.', 'error');
+      if (block.name === 'posting.open') return go(postingHash(actual.id));
+      if (block.name === 'posting.preview') return go(previewHash(actual.id));
+      if (block.name === 'posting.approve' || block.name === 'posting.skip') return rule(actual, block.name === 'posting.skip' ? 'skipped' : 'approved');
+    }}, labels[block.name]);
+  }
+  function modPanels(tab, onlyMod = null) {
+    return MODS.active.filter(mod => !onlyMod || mod.id === onlyMod).flatMap(mod => (mod.layout || []).filter(panel => panel.tab === tab).map(panel =>
+      modStyle(h('section', {class: 'card mod-panel', 'data-mod-panel': mod.id + '--' + panel.id},
+        h('h2', null, panel.title), panel.blocks.map(block => modBlock(block))), mod.style)));
+  }
   function renderModTabs() {
     const nav = $('nav.tabs');
     for (const old of nav.querySelectorAll('[data-mod-tab]')) old.remove();
     for (const tab of modExtensions('tabs')) nav.append(h('a', {
       href: '#/mod/' + tab.mod + '--' + tab.id, 'data-mod-tab': tab.id }, tab.label));
+    for (const mod of MODS.active) for (const tab of mod.tabs) nav.append(h('a', {
+      href: '#/mod/' + mod.id + '--' + tab.id, 'data-mod-tab': mod.id + '--' + tab.id}, tab.label));
   }
   function renderModPage(main, id) {
     const tab = modExtensions('tabs').find(tab => tab.mod + '--' + tab.id === id);
+    const module = MODS.active.find(mod => mod.tabs.some(tab => mod.id + '--' + tab.id === id));
+    if (module) {
+      const own = module.tabs.find(tab => module.id + '--' + tab.id === id);
+      main.replaceChildren(h('section', {class: 'single stack'}, h('h1', null, own.label), modPanels('mod/' + own.id, module.id)));
+      S.view = 'mod'; return;
+    }
     main.replaceChildren(h('section', {class: 'single stack'},
       h('h1', null, tab?.label || 'Mod unavailable'), h('p', null, tab?.text || 'Check the flagged mods in Today.')));
     S.view = 'mod';
   }
   function renderModPanels(pane, tab) {
+    for (const node of pane.querySelectorAll(':scope > [data-mod-panel],:scope > .mod-disabled')) node.remove();
     for (const panel of modExtensions('panels').filter(panel => (panel.tab || 'today') === tab)) {
-      pane.append(h('section', {class: 'card mod-panel'}, h('h2', null, panel.label), h('p', null, panel.text)));
+      pane.append(h('section', {class: 'card mod-panel', 'data-mod-panel': panel.mod + '--' + panel.id}, h('h2', null, panel.label), h('p', null, panel.text)));
     }
-    if (tab === 'today' && S.screens?.mods?.disabled?.length) pane.append(h('details', {class: 'card mod-disabled'},
-      h('summary', null, `${S.screens.mods.disabled.length} mods disabled`),
-      S.screens.mods.disabled.map(mod => h('p', null, `${mod.file}: ${mod.reason}`))));
+    pane.append(...modPanels(tab));
+    const failures = modFailures();
+    if (tab === 'today' && failures.length) pane.append(h('details', {class: 'card mod-disabled'},
+      h('summary', null, `${failures.length} mods disabled`),
+      failures.map(mod => h('p', null, `${mod.file}: ${mod.reason}`))));
   }
   function modRowExtras(p) {
     return h('span', {class: 'mod-columns'}, modExtensions('columns').map(column =>
@@ -890,6 +987,7 @@
 
   // ---------- render ----------
   function render(opts = {}) {
+    scheduleMods();
     const prev = S.route;
     S.route = parseRoute();
     // A merged follow-up id (an old WhatsApp link) shows the thread that holds it; the URL is fixed in place.
@@ -1644,16 +1742,21 @@
   const cmp = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 
   function groupByCompany(rows) {
-    const m = new Map();
-    const field = (S.screens?.mods?.enabled || []).filter(mod => mod.grouping).at(-1)?.grouping.field || 'company';
-    for (const p of rows) { const value = String(p[field] || 'Unspecified'); if (!m.has(value)) m.set(value, []); m.get(value).push(p); }
+    const m = new Map(), chosen = modPresentations().filter(mod => mod.grouping).at(-1);
+    const groups = Array.isArray(chosen?.grouping) ? chosen.grouping : null;
+    const field = chosen?.grouping?.field || 'company';
+    for (const p of rows) {
+      const group = groups?.find(group => group.posting_ids.includes(p.id));
+      const value = group ? chosen.id + ':' + group.id : String(p[field] || 'Unspecified');
+      if (!m.has(value)) m.set(value, {company: group?.label || value, key: value, order: group ? groups.indexOf(group) : null, rows: []});
+      m.get(value).rows.push(p);
+    }
     const rank = (p) => { const f = fitOf(p); return f ? FIT_RANK[f] : 3; };
-    return Array.from(m, ([company, list]) => ({
-      company,
-      rows: list.sort((a, b) => rank(a) - rank(b) || cmp(a.title, b.title)),
-      direct: list.filter((p) => fitOf(p) === 'direct').length,
-      logo: list.map(logoOf).find(Boolean) || null,
-    })).sort((a, b) => b.direct - a.direct || cmp(a.company, b.company));
+    return Array.from(m.values(), group => ({...group,
+      rows: group.rows.sort((a, b) => rank(a) - rank(b) || cmp(a.title, b.title)),
+      direct: group.rows.filter((p) => fitOf(p) === 'direct').length,
+      logo: group.rows.map(logoOf).find(Boolean) || null,
+    })).sort((a, b) => groups ? a.order - b.order : b.direct - a.direct || cmp(a.company, b.company));
   }
 
   function renderInbox(pane) {
@@ -1671,6 +1774,7 @@
       body = h('div', { class: 'list-body' });
       pane.replaceChildren(search, body);
     }
+    search.placeholder = modWording('listings.search', 'Company or title  ( / )');
     const state = loadState('postings', 'postings');
     if (state) return body.replaceChildren(state);
 
@@ -1682,7 +1786,7 @@
     const out = [];
 
     if (!all.length) {
-      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, 'No postings yet'), 'Your agent has not found anything to review.'));
+      out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, modWording('listings.empty', 'No postings yet')), 'Your agent has not found anything to review.'));
     } else if (!mine.length) {
       out.push(h('div', { class: 'empty' }, h('div', { class: 'big' }, searching ? 'No matches here' : 'No job postings'), searching ? `Nothing matches “${S.query.trim()}”.` : ''));
     }
@@ -1704,10 +1808,10 @@
       for (const [key, title] of SECTIONS) {
         const rows = mine.filter((p) => sectionOf(p.status) === key);
         if (!rows.length) continue;
-        out.push(h('div', { class: 'sec-head' }, `${title} · ${rows.length}`));
+        out.push(h('div', { class: 'sec-head' }, `${modWording('listings.' + key, title)} · ${rows.length}`));
         const box = h('div', { class: 'group' });
         for (const g of groupByCompany(rows)) {
-          const gk = key + '|' + g.company;
+          const gk = key + '|' + g.key;
           const open = searching ? !S.searchCollapsed.has(gk) : S.opened.has(gk);
           const hot = g.rows.map(datesOf).filter(actSoon);
           const level = hot.some((d) => d.level === 'now') ? 'now' : 'week';

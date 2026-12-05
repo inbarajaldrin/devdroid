@@ -1,0 +1,7 @@
+{
+  "api_version": 2,
+  "id": "personal",
+  "label": "Personal view",
+  "module": "personal.js",
+  "tabs": [{"id": "focus", "label": "My focus"}]
+}

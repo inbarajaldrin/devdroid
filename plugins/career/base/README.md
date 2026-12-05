@@ -51,7 +51,7 @@ prompt stays unchanged. The response displays the actual resolved role and
 updates the source editor. Configuring roles does not execute models or apply
 to jobs.
 
-## Mod interface 1
+## Mod interface 1 (compatible)
 
 Put JSON files in `mods/web/` under the user's career folder. The phone loads
 these same mods, plus optional additions in `mods/phone/`. IDs must be unique
@@ -84,6 +84,13 @@ invalid schema or duplicate ID disables the file and reports its reason in
 Today and the mod API. Files are never rewritten or deleted by loading or
 updating the base. Each file is limited to 256 KB and each extension list to
 50 entries. The loader refuses symlinks outside the mod directory.
+
+Version 2 also accepts a manifest with a local JavaScript `module`. Its isolated
+worker computes grouping, wording, bounded styles and mod-owned layouts from
+versioned DATA/ACTIONS snapshots. The base renders those results and owns every
+authenticated action, preview and file link. See the [user mod interface](../docs/mods.md)
+for the exact contract, examples, failure reporting and reload behavior. This
+extension interface does not select a different base screen layout.
 
 ## Current user actions
 

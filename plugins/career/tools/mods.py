@@ -1,4 +1,5 @@
-"""Versioned, declarative client extensions. Loading never rewrites user files."""
+"""Versioned client extensions; loading reads data/source but never executes it."""
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -6,7 +7,8 @@ from urllib.parse import urlsplit
 
 from runtime import Refused
 
-API_VERSION = 1
+API_VERSION = 2
+SUPPORTED_VERSIONS = (1, 2)
 ID = re.compile(r'^[a-z][a-z0-9-]{0,63}$')
 FIELDS = {'company', 'title', 'status', 'location', 'first_seen', 'id'}
 SLOTS = {'tabs', 'panels', 'columns', 'actions', 'grouping'}
@@ -19,10 +21,31 @@ def _text(value, name):
 
 
 def validate(doc):
-    if not isinstance(doc, dict) or type(doc.get('api_version')) is not int or doc['api_version'] != API_VERSION:
-        raise ValueError('Incompatible mod API; supported version is 1')
+    if not isinstance(doc, dict) or type(doc.get('api_version')) is not int or doc['api_version'] not in SUPPORTED_VERSIONS:
+        raise ValueError('Incompatible mod API; supported versions are 1 and 2')
     if not isinstance(doc.get('id'), str) or not ID.fullmatch(doc['id']):
         raise ValueError('Invalid mod id')
+    if doc['api_version'] == 2:
+        if set(doc) - {'id', 'api_version', 'label', 'enabled', 'module', 'tabs'}:
+            raise ValueError('Unknown mod property')
+        if 'enabled' in doc and type(doc['enabled']) is not bool:
+            raise ValueError('enabled must be boolean')
+        _text(doc.get('label', doc['id']), 'label')
+        module = _text(doc.get('module'), 'module')
+        if (Path(module).is_absolute() or '\\' in module or '\0' in module or
+                any(part in ('', '.', '..') for part in module.split('/')) or not module.endswith('.js')):
+            raise ValueError('Choose a relative JavaScript module inside its mod directory')
+        tabs = doc.get('tabs', [])
+        if not isinstance(tabs, list) or len(tabs) > 50:
+            raise ValueError('Invalid tabs')
+        ids = set()
+        for tab in tabs:
+            if (not isinstance(tab, dict) or set(tab) != {'id', 'label'} or
+                    not isinstance(tab['id'], str) or not ID.fullmatch(tab['id']) or tab['id'] in ids):
+                raise ValueError('Invalid or duplicate extension id')
+            ids.add(tab['id'])
+            _text(tab['label'], 'label')
+        return doc
     if set(doc) - (SLOTS | {'id', 'api_version', 'label', 'enabled'}):
         raise ValueError('Unknown mod property')
     if 'enabled' in doc and type(doc['enabled']) is not bool:
@@ -67,7 +90,7 @@ def load(root, client='web'):
     if client not in ('web', 'phone'):
         raise Refused('MOD_CLIENT', 'Choose web or phone.')
     root = Path(root).resolve() / 'mods'
-    enabled, disabled, ids = [], [], set()
+    enabled, disabled, ids, routes = [], [], set(), set()
     if root.is_symlink():
         return dict(api_version=API_VERSION, enabled=[], disabled=[dict(file='mods', reason='Mod directory must stay inside the workspace')])
     # The phone displays the web base and its mods; phone-specific additions are optional.
@@ -86,6 +109,20 @@ def load(root, client='web'):
                     raise ValueError('Duplicate mod id')
                 ids.add(doc['id'])
                 if doc.get('enabled', True):
+                    own_routes = {doc['id'] + '--' + tab['id'] for tab in doc.get('tabs', [])}
+                    if routes.intersection(own_routes):
+                        raise ValueError('Duplicate mod tab route')
+                    if doc['api_version'] == 2:
+                        module = directory / doc['module']
+                        if (not module.resolve().is_relative_to(directory.resolve()) or
+                                any(part.is_symlink() for part in (module, *module.parents)) or
+                                not module.is_file() or module.stat().st_size > 256_000):
+                            raise ValueError('Mod module must be a local regular file under 256 KB without links')
+                        raw = module.read_bytes()
+                        if not raw or len(raw) > 256_000:
+                            raise ValueError('Mod module must be nonempty and under 256 KB')
+                        doc['runtime'] = dict(source=raw.decode('utf-8'), sha256=hashlib.sha256(raw).hexdigest(), file=name)
+                    routes.update(own_routes)
                     enabled.append(doc)
                 else:
                     disabled.append(dict(file=name, reason='Disabled by user'))
