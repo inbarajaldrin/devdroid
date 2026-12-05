@@ -118,6 +118,11 @@ def test_core_shadow_fields_upload_and_composite_date_readback(reader, tmp_path,
     assert fields['Full Name']['value'] == 'Fictional Applicant'
     assert fields['From']['value'] == '2024-02'
     assert fields['Resume']['sha256'] == receipt['sha256']
+    page = browser.read()
+    rows = [{**field,'options':field.get('options',[]),'missing':False,'human_completed':False,
+             **({'upload_name':receipt['name'],'upload_sha256':receipt['sha256']} if field['type']=='file' else {})}
+            for field in page['fields']]
+    assert browser.preflight_submit('Submit application',(rows,None,page['url'],page))['career_preflight']
 
 
 def test_application_modal_is_readable_and_unrelated_overlay_still_blocks(reader):
