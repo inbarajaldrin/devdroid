@@ -92,12 +92,14 @@ def test_unresolved_effect_never_repeats_the_click(lost):
     browser = Observations(lost=lost, closes=False)
     with pytest.raises(Refused) as error:dismiss(browser, browser.action)
     assert error.value.code == 'DISMISS_OUTCOME_UNCERTAIN' and browser.clicks == 1
+    assert error.value.dismiss_click_attempted is True
 
 
 def test_denied_grant_refuses_before_click():
     browser = Observations(denied=True)
     with pytest.raises(Refused) as error:dismiss(browser, browser.action)
     assert error.value.code == 'BROWSER_CONTEXT' and browser.clicks == 0
+    assert error.value.dismiss_click_attempted is False
 
 
 @pytest.mark.parametrize('hidden', [False, True])
@@ -111,6 +113,7 @@ def test_pending_reconciliation_observes_hidden_or_holds_without_grant_or_click(
     else:
         with pytest.raises(Refused) as error:dismiss(browser, action, allow_click=False)
         assert error.value.code == 'DISMISS_OUTCOME_UNCERTAIN'
+        assert error.value.dismiss_click_attempted is False
     assert browser.grants == 0 and browser.clicks == 0
 
 
@@ -135,13 +138,13 @@ def native(tmp_path, monkeypatch, reader):
     directory.mkdir(parents=True)
     calls = []
 
-    def install(surface, *, extra='', fields='', proven=True, surface_selector='#surface', denied=False):
+    def install(surface, *, extra='', fields='', proven=True, surface_selector='#surface', denied=False, timeout=2):
         html = (FIXTURES / 'banner.html').read_text().replace('__SURFACE__', surface).replace('__EXTRA__', extra).replace('__FIELDS__', fields)
         reader(html)
         source = ((FIXTURES / 'reader.js').read_text().replace('__OBSERVER__', observer_source())
             .replace('__SURFACE_SELECTOR__', json.dumps(surface_selector)).replace('__PROVEN__', json.dumps(proven))
             .replace('__EVIDENCE__', json.dumps('Fixture reviewed bounded handler SHA256 ' + hashlib.sha256(surface.encode()).hexdigest()))
-            .replace('__TIMEOUT__', '2'))
+            .replace('__TIMEOUT__', json.dumps(timeout)))
         (directory / 'reader.js').write_text(source)
         write_json(directory / 'career.json', dict(version=1, site='dismiss-fixture', platform=dict(version=1,
             commands={}, reader=dict(path='reader.js', sha256=hashlib.sha256(source.encode()).hexdigest()))))
@@ -245,4 +248,20 @@ def test_native_pending_reconciliation_never_clicks_visible_or_already_hidden_su
     assert dismiss(browser, action, allow_click=False)['state'] == 'already-hidden'
     assert native.reader.command('eval', '[window.dismissals,window.finalClicks]') == [1, 0]
     assert not [call for call in native.calls if 'click' in call or '--action' in call]
+    assert not native.reader.posts
+
+
+def test_native_exception_phase_distinguishes_denied_grant_from_nonclosing_click(native):
+    browser, action = native(button(), denied=True)
+    with pytest.raises(Refused) as denied:dismiss(browser, action)
+    assert denied.value.dismiss_click_attempted is False
+    assert native.reader.command('eval', '[window.dismissals,window.finalClicks]') == [0, 0]
+    assert not [call for call in native.calls if 'click' in call]
+    html = button().replace("document.querySelector('#surface').remove();window.dismissals++", 'window.dismissals++')
+    browser, action = native(html, timeout=.01)
+    with pytest.raises(Refused) as attempted:dismiss(browser, action)
+    assert attempted.value.code == 'DISMISS_OUTCOME_UNCERTAIN'
+    assert attempted.value.dismiss_click_attempted is True
+    assert native.reader.command('eval', '[window.dismissals,window.finalClicks]') == [1, 0]
+    assert len([call for call in native.calls if 'click' in call]) == 1
     assert not native.reader.posts

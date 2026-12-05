@@ -34,3 +34,9 @@ For a pending or uncertain journal intent, call the same public helper with
 read checks: a hidden settled surface returns `already-hidden`; a visible or
 unsettled surface raises `DISMISS_OUTCOME_UNCERTAIN` without a write-grant call
 or click. It does not require the old action to be re-emitted by a fresh reader.
+
+Every exception raised by the public helper carries `dismiss_click_attempted`.
+It is false until immediately before the native click command is invoked, and
+true thereafter. A denied initial site grant is therefore distinguishable from
+an attempted click with an uncertain effect. Read-only reconciliation failures
+report false for that invocation; callers must preserve any earlier uncertainty.

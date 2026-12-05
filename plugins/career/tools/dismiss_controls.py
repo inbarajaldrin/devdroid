@@ -151,7 +151,18 @@ def dismiss(browser, action, *, allow_click=True):
     A reader need not retain removed DOM text: the captured action stays local.
     Completion is data, never approval or permission to perform another action.
     Set allow_click=False to reconcile a journaled uncertain action by reads only.
+    Raised exceptions report whether the native click call was attempted; that
+    flag never proves the click's effect or clears an earlier uncertain intent.
     """
+    phase = {'attempted': False}
+    try:
+        return _dismiss(browser, action, allow_click=allow_click, phase=phase)
+    except Exception as error:
+        error.dismiss_click_attempted = phase['attempted']
+        raise
+
+
+def _dismiss(browser, action, *, allow_click, phase):
     if type(allow_click) is not bool:
         _refuse('DISMISS_CONTRACT', 'The click allowance must be an explicit boolean.')
     action = deepcopy(action)
@@ -171,6 +182,7 @@ def dismiss(browser, action, *, allow_click=True):
     if not visible:
         return dict(ok=True, state='already-hidden', action_id=action['id'], page=page, click_receipt_lost=False)
     lost = False
+    phase['attempted'] = True
     try:
         browser._command('click', action['control']['selector'])
     except (Refused, OSError, TimeoutError):
