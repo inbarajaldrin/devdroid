@@ -173,3 +173,20 @@ def choose_option(options: list[str], desired: str | None, alternatives: list | 
     return None
 
 raise RuntimeError("Original source fixture must never execute")
+
+_MONTHS = ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december')
+
+def as_date(value) -> str | None:
+    """'January 2027 (any term …)' or '2027-01-15' or '01/15/2027' as MM/DD/YYYY (a month alone: its first day); None
+    when the text names no date."""
+    v = str(value or '')
+    m = re.search('\\b(20\\d\\d)-(\\d{1,2})-(\\d{1,2})\\b', v)
+    if m:
+        return f'{int(m.group(2)):02d}/{int(m.group(3)):02d}/{m.group(1)}'
+    m = re.search('\\b(\\d{1,2})/(\\d{1,2})/(20\\d\\d)\\b', v)
+    if m:
+        return f'{int(m.group(1)):02d}/{int(m.group(2)):02d}/{m.group(3)}'
+    m = re.search('\\b(' + '|'.join(_MONTHS) + ')\\s+(20\\d\\d)\\b', v, re.I)
+    if m:
+        return f'{_MONTHS.index(m.group(1).lower()) + 1:02d}/01/{m.group(2)}'
+    return None

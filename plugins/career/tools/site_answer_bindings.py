@@ -14,7 +14,9 @@ ROOTS = {
     'bamboohr': ('apply_bamboohr', ('date_available', 'highest_finished')),
     'smartrecruiters': ('apply_smartrecruiters', ('answer',)),
     'workday': ('apply_workday', ('prefill_source', 'education_entries', 'my_information_specs', 'resolve')),
+    'linkedin': ('apply_linkedin', ('decide',)),
 }
+_LINKEDIN_DECIDE_AST_SHA256 = '89888dc702ff972c3e68620cc9f12959a597056d268bd400053dcb86725279cd'
 CONTEXT_MODULE = '_career_bound_answer_context'
 CONTEXT_SOURCE = '''
 SNAPSHOT = {}
@@ -28,7 +30,8 @@ def required(name, kind):
 CONTEXT_SCHEMA = dict(version=1, authority='data-only; never browser identity, grants or submission authority',
     required=['profile'], properties=dict(profile='object', answers='object', reuse_answers='array',
     fields='array', state='object', rules='array', company='string or null', posting_text='string',
-    found_on='string or null', material='object'),
+    found_on='string or null', material='object', step_fields='array of actual observed source fields retaining fid, label, value, widget, required, pos and refs',
+    step_labels='array of actual current step label strings', channel='explicit observed UI channel string or null'),
     branch_required='Missing inputs are refused when their original resolver branch needs them; pass explicit empty objects/lists for known absence.')
 
 
@@ -74,17 +77,23 @@ class _BoundSource:
                 transform = _Reads(name)
                 tree = transform.visit(deepcopy(data['tree']))
                 # Literal enumerate arithmetic is data, not a module initializer.
-                if name == 'custom_apply':
+                if name in ('custom_apply', 'apply_linkedin'):
                     for node in tree.body:
                         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'MONTHS' for t in node.targets):
                             value = node.value
                             if (isinstance(value, ast.DictComp) and len(value.generators) == 1 and
                                     isinstance(value.generators[0].iter, ast.Call) and
                                     isinstance(value.generators[0].iter.func, ast.Name) and value.generators[0].iter.func.id == 'enumerate' and
-                                    ast.unparse(value.value) == 'i + 1' and ast.unparse(value.key) == 'm'):
+                                    ast.unparse(value.value) in ('i + 1', 'i') and ast.unparse(value.key) == 'm' and
+                                    ast.unparse(value.generators[0].target) == '(i, m)' and not value.generators[0].ifs and
+                                    not value.generators[0].is_async and len(value.generators[0].iter.args) in (1,2)):
                                 months = ast.literal_eval(value.generators[0].iter.args[0])
+                                start = ast.literal_eval(value.generators[0].iter.args[1]) if len(value.generators[0].iter.args) == 2 else 0
+                                if type(start) is not int or value.generators[0].iter.keywords:
+                                    raise Refused('ADAPTER_ANSWER_BINDING', 'Month enumeration needs literal source data.')
+                                offset = 1 if ast.unparse(value.value) == 'i + 1' else 0
                                 node.value = ast.Dict(keys=[ast.Constant(v) for v in months],
-                                                      values=[ast.Constant(i + 1) for i in range(len(months))])
+                                                      values=[ast.Constant(i + start + offset) for i in range(len(months))])
                 if transform.bindings:
                     tree.body.insert(0, ast.Import(names=[ast.alias(name=CONTEXT_MODULE, asname='_BOUND_CONTEXT')]))
                     self.bindings.extend(transform.bindings)
@@ -169,6 +178,47 @@ def reuse_entries(entries):
         normalized.append(entry)
     return normalized
 
+def linkedin_field(snapshot, field):
+    rows = required('step_fields', list)
+    if any(not isinstance(row, dict) or not isinstance(row.get('fid'), str) or not isinstance(row.get('label'), str) for row in rows):
+        raise ContextError('step_fields must retain actual observed source fid and label')
+    if len({row['fid'] for row in rows}) != len(rows):
+        raise ContextError('step_fields fid must be unique in the current observation')
+    def locator(value):
+        return isinstance(value, str) and bool(value) or isinstance(value, dict) and isinstance(value.get('selector'), str) and isinstance(value.get('roots'), list)
+    def exact(ref):
+        if not isinstance(ref, dict):
+            return ref if locator(ref) else None
+        if ref.get('nth') is not None or any(k in ref for k in ('id','root','root_path','root_id')):
+            return None
+        if locator(ref):
+            return ref
+        if 'roots' in ref:
+            return None
+        facts = ref.get('facts') or {}
+        if any(k in facts for k in ('root','roots','root_path','root_id')):
+            return None
+        return ref.get('sel') if locator(ref.get('sel')) else None
+    def same(a,b):
+        return locator(a) and locator(b) and json.dumps(a,sort_keys=True)==json.dumps(b,sort_keys=True)
+    target = field.get('selector')
+    targets = [target, (field.get('choice') or {}).get('search_selector'), (field.get('choice') or {}).get('open_selector')]
+    candidates = []
+    for row in rows:
+        refs = list((row.get('refs') or {}).values())
+        refs.extend(option.get('ref') for option in row.get('options') or [] if isinstance(option,dict))
+        grounded = any(same(exact(ref),native) for ref in refs for native in targets)
+        if field.get('fid') == row['fid'] and not locator(target):
+            grounded = True
+        if grounded:
+            candidates.append(row)
+    if len(candidates) != 1 or field.get('fid') is not None and field['fid'] != candidates[0]['fid']:
+        raise ContextError('Current native field needs one exact observed LinkedIn source fid; labels or nth cannot establish ownership')
+    row = candidates[0]
+    if not isinstance(row.get('widget'), str) or type(row.get('required')) is not bool:
+        raise ContextError('step_fields must retain observed widget and required facts')
+    return dict(field, fid=row['fid'], label=row['label'], widget=row['widget'], required=row['required'])
+
 def resolve_field(snapshot, arguments):
     from types import SimpleNamespace
     field = arguments.get('field')
@@ -201,6 +251,11 @@ def resolve_field(snapshot, arguments):
             res = BINDINGS['decide'](site, ctx, f)
     elif SITE == 'smartrecruiters':
         res = OPERATIONS['answer'](ctx, label, widget, texts)
+    elif SITE == 'linkedin':
+        f = linkedin_field(snapshot, f)
+        widget = f['widget']
+        key = BINDINGS['spec_for'](f['label'])
+        res = OPERATIONS['decide'](ctx, f)
     else:
         # The source's My Information specs precede its leftover-question resolver.
         spec = None
@@ -250,9 +305,11 @@ class CoreContext(dict):
             return required('reuse_answers', list)
         if key in ('profile', 'answers', 'fields', 'state', 'rules', 'posting_text'):
             return required(key, {'profile':dict, 'answers':dict, 'fields':list, 'state':dict, 'rules':list, 'posting_text':str}[key])
+        if SITE == 'linkedin' and key in ('step_fields','step_labels','channel'):
+            return required(key, {'step_fields':list,'step_labels':list,'channel':(str,type(None))}[key])
         return dict.__getitem__(self, key)
     def get(self, key, default=None):
-        if key in ('profile', 'answers', 'fields', 'state', 'rules', 'posting_text'):
+        if key in ('profile', 'answers', 'fields', 'state', 'rules', 'posting_text') or SITE == 'linkedin' and key in ('step_fields','step_labels','channel'):
             return self[key]
         return dict.get(self, key, default)
 
@@ -277,8 +334,12 @@ def run(payload):
         error = ValueError('Unknown bound answer operation')
         error.code = 'ADAPTER_OPERATION'
         raise error
-    if operation in ('date_available', 'answer'):
+    if operation in ('date_available', 'answer', 'decide'):
         arguments['ctx'] = CoreContext({key:value for key,value in snapshot.items() if key != 'reuse'})
+    if operation == 'decide':
+        if not isinstance(arguments.get('f'),dict):
+            raise ContextError('input.f must be the current observed source field')
+        arguments['f'] = linkedin_field(snapshot,arguments['f'])
     if operation == 'date_available' and 'f' not in arguments:
         fields = required('fields', list)
         if len(fields) != 1:
@@ -340,12 +401,18 @@ def render_answer_bindings(source, site):
         from site_adapter_import import Source
         source = Source(Path(source))
     root, operations = ROOTS[site]
+    if site == 'linkedin':
+        from site_schema_reads import _fingerprint
+        function = next((n for n in source.module(root)['tree'].body if isinstance(n,ast.FunctionDef) and n.name=='decide'),None)
+        if function is None or _fingerprint(function) != _LINKEDIN_DECIDE_AST_SHA256:
+            return dict(files={},command=None,source_modules=[root+'.py'],proof=[],replacements={},
+                pending=[dict(source=root+'.py',symbol='decide',reason='LinkedIn decide requires recognized full source AST')],context_schema=deepcopy(CONTEXT_SCHEMA))
     bound = _BoundSource(source)
     expansion = _Answers(bound, root)
     for operation in operations:
         expansion.reference(root, operation)
     bindings = {'choose': ast.unparse(expansion.reference('apply', 'choose_option'))}
-    if site in ('bamboohr', 'smartrecruiters'):
+    if site in ('bamboohr', 'smartrecruiters', 'linkedin'):
         bindings['mask_company'] = ast.unparse(expansion.reference('answers_index', 'mask_company'))
     field_rules = []
     if site == 'bamboohr':
@@ -374,6 +441,10 @@ def render_answer_bindings(source, site):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'spec' and len(node.args) >= 3:
                 aids.append(source.value(root, node.args[2]))
         bindings['information_aids'] = repr(aids)
+    elif site == 'linkedin':
+        bindings['spec_for'] = ast.unparse(expansion.reference(root,'spec_for'))
+        field_rules = [dict(pattern=rx,flags='i',**({'computed_key':key} if key.startswith('@') else {'profile_key':key}))
+                       for rx,key in source.value(root,source.module(root)['values']['SPECS'])]
     tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(), *expansion.constants.values(),
         *[node for node in expansion.functions.values() if node is not None]], type_ignores=[]))
     _verify(tree, expansion)
@@ -390,16 +461,47 @@ def render_answer_bindings(source, site):
     code += RUNNER.replace('__SNAPSHOT_NAME__', snapshot).replace('__DEFAULT__', repr(operations[0]))
     tests = ['test_site_answer_bindings.py::test_bound_answers_through_public_opencli',
              'test_site_answer_bindings.py::test_fallbacks_preserve_rules_reuse_and_sensitive_branches']
+    if site == 'linkedin':
+        tests = ['test_site_answer_bindings.py::test_linkedin_public_command_uses_actual_workflow_and_observed_source_fid',
+                 'test_site_answer_bindings.py::test_linkedin_dates_preserve_all_raw_metadata',
+                 'test_site_answer_bindings.py::test_linkedin_full_fallback_closure_and_exact_module_receipts']
     proof = []
     for operation in operations:
         original = next(node for node in source.module(root)['tree'].body if isinstance(node, ast.FunctionDef) and node.name == operation)
         proof.append(dict(source=root + '.py', symbol=operation,
             source_sha256=hashlib.sha256(ast.unparse(original).encode()).hexdigest(), status='verified', proof=tests))
     modules = sorted({name + '.py' for name, _ in (*expansion.functions, *expansion.constants) if name != CONTEXT_MODULE})
-    return dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations)},
+    result = dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations)},
         command=dict(name='bound-answers', site=site, browser=False, transport='public',
             help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations)),
         source_modules=modules, proof=proof, replacements={root + '.py': list(operations)}, pending=[],
         context_schema=deepcopy(CONTEXT_SCHEMA), field_rules=field_rules,
         field_resolver=dict(version=1, enabled=True, company='answer-bindings', arguments=['--helper','resolve-field'],
                             context_schema=deepcopy(CONTEXT_SCHEMA)))
+    if site == 'linkedin':
+        result['notes']=['BOUND_ANSWERS.md']
+        result['files']['BOUND_ANSWERS.md']='''# LinkedIn answer data
+
+The public default operation is decide. Pass --context with the explicit data
+snapshot and --input with {"f": observed_source_field}. Raw results retain the
+source value, alternatives, query, strict, confirm, note and profile metadata.
+The closure includes the complete custom_apply.resolve_reuse fallback.
+
+The source needs actual current step_fields (fid, label, value, widget,
+required, pos and refs), step_labels, and channel where its branch uses them.
+Profile, saved answers, canonical reuse_answers, rules and posting metadata
+remain explicit snapshots. This closure has no material/CV/job filesystem read.
+An explicit empty observation means known absence; missing context is refused.
+
+--helper resolve-field accepts a current native field and returns only the
+generic matched/value/meaning/source/missing preview contract. Its source fid
+must be grounded by exact current selector references, or explicitly supplied
+as the original source field's unique fid. Labels and global nth references
+cannot invent ownership or a native path across roots.
+
+This computational port replaces only apply_linkedin.decide. It does not retire
+write or retry_format, nor claim that the core consumes query/strict typeahead
+behavior. US-phone, blank, confirmation and sensitive/reuse branches remain
+source adapter logic. Data context grants no browser or submission authority.
+'''
+    return result

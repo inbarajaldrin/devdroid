@@ -14,6 +14,7 @@ import pytest
 from runtime import Refused
 from site_adapter_import import Source
 from site_answer_bindings import render_answer_bindings
+from test_form_reader import reader
 
 FIXTURE = Path(__file__).parent / 'fixtures/site-answer-bindings'
 
@@ -23,7 +24,7 @@ def programs(tmp_path_factory):
     directory = tmp_path_factory.mktemp('bound-answer-programs')
     source = Source(FIXTURE)
     result = {}
-    for site in ('bamboohr', 'smartrecruiters', 'workday'):
+    for site in ('bamboohr', 'smartrecruiters', 'workday', 'linkedin'):
         rendered = render_answer_bindings(source, site)
         root = directory / site; root.mkdir()
         for name, text in rendered['files'].items():
@@ -44,7 +45,8 @@ def snapshot():
                       {'school': 'Current University', 'degree': 'PhD', 'field': 'Robotics', 'in_progress': True}],
         'work_history': [{'title': 'Research Engineer', 'employer': 'Example Labs, Inc.'}],
         'tool_years': {'Python': '4'}},
-        answers={}, reuse_answers=[], fields=[], state={}, company='Fixture Corp', rules=[], posting_text='', found_on=None)
+        answers={}, reuse_answers=[], fields=[], state={}, company='Fixture Corp', rules=[], posting_text='', found_on=None,
+        step_fields=[],step_labels=[],channel='linkedin')
 
 
 def call(programs, site, operation, context, arguments=None):
@@ -311,4 +313,165 @@ def test_public_wrapper_accepts_actual_workflow_earlier_answers(programs, snapsh
     result = json.loads(reply.stdout)['result']
     assert result['matched'] is True and result['value'] == answer
     assert 'core snapshot reuse_answers (status: approved)' in result['source']
+    assert not workflow.browser.opened and not workflow.browser.clicks
+
+
+def linkedin_observation(snapshot,label,widget='text',options=(),value='',required=True):
+    field=dict(fid=widget+'|'+label+'#0',label=label,widget=widget,value=value,required=required,
+               refs={'input':{'sel':'#observed-target','nth':None}},options=[{'text':text} for text in options])
+    snapshot['step_fields']=[field];snapshot['step_labels']=[label]
+    return field
+
+
+def test_linkedin_dates_preserve_all_raw_metadata(programs,snapshot):
+    from datetime import date
+    field=linkedin_observation(snapshot,'Current date')
+    today=date.today()
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    assert raw==dict(value=today.strftime('%m/%d/%Y'),alternatives=[today.isoformat()],source="today's date",confirm=False)
+    field=linkedin_observation(snapshot,'How many weeks until you can start?')
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    days=max(0,(date(2032,5,1)-today).days)
+    assert raw['value']==str(max(0,round(days/7))) and raw['profile_key']=='answers.start_availability'
+    field=linkedin_observation(snapshot,'Available start date')
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    assert raw['value']=='05/01/2032' and str(days) in raw['alternatives']
+    assert raw['note'] and raw['profile_value']=='May 2032 (flexible)' and raw['confirm'] is False
+
+
+def test_linkedin_block_context_prevents_home_address_fallback(programs,snapshot):
+    snapshot['profile']['work_history'][0].update(location=dict(city='Employer City',state='Employer State'))
+    field=linkedin_observation(snapshot,'City')
+    snapshot['step_fields'].insert(0,dict(fid='company-anchor',label='Company Name',value='Example Labs, Inc.',pos=0))
+    field['pos']=1;snapshot['step_labels']=['Company Name','City']
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    assert raw['value']=='Employer City' and "employer's" in raw['source']
+    snapshot['answers']['City (Employment History)']='Chosen employer city'
+    assert data(programs,'linkedin','decide',snapshot,{'f':field})['value']=='Chosen employer city'
+    snapshot['answers']={}
+    field=linkedin_observation(snapshot,'City');snapshot['step_labels']=['City','Postal code']
+    assert data(programs,'linkedin','decide',snapshot,{'f':field})['value']=='Riverton'
+
+
+def test_linkedin_editor_scopes_education_and_descriptions(programs,snapshot):
+    snapshot['profile']['education']=[dict(school='Example University',degree='Bachelor',field='Computing',start='2015'),
+        dict(school='Example University',degree={'value':'Master of Science','alternatives':['MS']},field='Robotics (Honors)',start='2019')]
+    field=linkedin_observation(snapshot,'Degree')
+    snapshot['step_fields'].extend([dict(fid='school-editor',label='School',value='Example University'),dict(fid='start-year',label='Start year',value='2019')])
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    assert raw['value']=='Master of Science' and raw['alternatives']==['MS']
+    field=linkedin_observation(snapshot,'Description','textarea')
+    snapshot['step_fields'].append(dict(fid='title-editor',label='Your title',value='Research Assistant, Example Labs'))
+    snapshot['answers']={'Description':'Wrong entry wording','Description (Example Labs)':'Exact scoped wording'}
+    assert data(programs,'linkedin','decide',snapshot,{'f':field})['value']=='Exact scoped wording'
+    snapshot['answers']={};snapshot['profile']['work_history'][0]['description']='Profile role wording'
+    assert data(programs,'linkedin','decide',snapshot,{'f':field})['value']=='Profile role wording'
+
+
+def test_linkedin_channel_phone_and_typeahead_keep_query_strict(programs,snapshot):
+    snapshot['profile']['location'].update(state='Example State',state_code='ES',country='United States')
+    field=linkedin_observation(snapshot,'Mobile phone number')
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    assert raw['value']=='5551234567' and raw['source']=='profile: contact.phone_national'
+    field=linkedin_observation(snapshot,'Phone country code','select')
+    assert data(programs,'linkedin','decide',snapshot,{'f':field})['value']=='United States (+1)'
+    snapshot['profile']['contact']['phone']='+44 1234'
+    assert 'needs' in data(programs,'linkedin','decide',snapshot,{'f':field})
+    field=linkedin_observation(snapshot,'Location (city)','typeahead')
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    assert raw['value']=='Riverton, Example State, United States' and raw['query']=='Riverton' and raw['strict'] is True
+    assert raw['required'] is True and 'Riverton, ES' in raw['alternatives']
+
+
+def test_linkedin_full_reuse_fallback_and_missing_context_are_bound(programs,snapshot):
+    field=linkedin_observation(snapshot,'Which editor do you prefer?')
+    snapshot['reuse_answers']=[dict(question=field['label'],answer='Vim',company='Earlier Corp',role='Engineer',type='other',status='approved')]
+    raw=data(programs,'linkedin','decide',snapshot,{'f':field})
+    assert raw['value']=='Vim' and raw['reused']['company']=='Earlier Corp'
+    snapshot.pop('reuse_answers')
+    reply,payload=call(programs,'linkedin','decide',snapshot,{'f':field})
+    assert reply.returncode==2 and payload['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+@pytest.mark.parametrize('missing,label',[('step_fields','Current date'),('step_labels','City'),('channel','Phone number')])
+def test_linkedin_missing_ui_snapshot_is_typed(programs,snapshot,missing,label):
+    field=linkedin_observation(snapshot,label)
+    snapshot.pop(missing)
+    reply,payload=call(programs,'linkedin','decide',snapshot,{'f':field})
+    assert reply.returncode==2 and payload['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+def test_linkedin_native_resolver_requires_exact_observed_identity(programs,snapshot):
+    linkedin_observation(snapshot,'First name')
+    field=dict(name='First name',selector='#observed-target',id='observed-target',type='text')
+    raw=data(programs,'linkedin','resolve-field',snapshot,{'field':field})
+    assert raw['value']=='Casey' and raw['meaning']=='name.first_name'
+    field['selector']='#unobserved'
+    reply,payload=call(programs,'linkedin','resolve-field',snapshot,{'field':field})
+    assert reply.returncode==2 and payload['code']=='ADAPTER_CONTEXT_REQUIRED'
+    field['selector']='#observed-target';snapshot['step_fields'][0]['refs']['input']['nth']=0
+    assert call(programs,'linkedin','resolve-field',snapshot,{'field':field})[1]['code']=='ADAPTER_CONTEXT_REQUIRED'
+
+
+def test_linkedin_full_fallback_closure_and_exact_module_receipts(programs):
+    _,rendered=programs['linkedin']
+    assert rendered['source_modules']==['answers_index.py','apply.py','apply_linkedin.py','apply_workday.py','custom_apply.py']
+    assert rendered['replacements']=={'apply_linkedin.py':['decide']}
+    original=ast.parse((FIXTURE/'custom_apply.py').read_text())
+    compiled=ast.parse(rendered['files']['bound-answers.py'])
+    before=next(n for n in original.body if isinstance(n,ast.FunctionDef) and n.name=='resolve_reuse')
+    after=next(n for n in compiled.body if isinstance(n,ast.FunctionDef) and n.name.endswith('resolve_reuse'))
+    controls=(ast.If,ast.IfExp,ast.For,ast.Try,ast.ExceptHandler,ast.Return)
+    assert [type(n) for n in ast.walk(before) if isinstance(n,controls)]==[type(n) for n in ast.walk(after) if isinstance(n,controls)]
+    assert any(r.get('computed_key')=='@today' for r in rendered['field_rules'])
+    assert any(r.get('computed_key')=='@days_to_start' for r in rendered['field_rules'])
+    assert any(r.get('computed_key')=='@start_date' for r in rendered['field_rules'])
+
+
+def test_linkedin_unknown_root_is_pending_and_unsafe_fallback_is_never_trimmed(tmp_path):
+    source=tmp_path/'source';shutil.copytree(FIXTURE,source)
+    file=source/'apply_linkedin.py';tree=ast.parse(file.read_text())
+    root=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='decide')
+    root.body.append(ast.parse("return {'value':'unrecognized branch'}").body[0])
+    file.write_text(ast.unparse(tree))
+    rendered=render_answer_bindings(Source(source),'linkedin')
+    assert rendered['pending'] and rendered['files']=={} and rendered['replacements']=={}
+    shutil.copy2(FIXTURE/'apply_linkedin.py',file)
+    file=source/'custom_apply.py';tree=ast.parse(file.read_text())
+    root=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='resolve_reuse')
+    root.body.append(ast.parse("if label == 'late branch': return open('/tmp/never-read').read()").body[0])
+    file.write_text(ast.unparse(tree))
+    with pytest.raises(Refused) as error:render_answer_bindings(Source(source),'linkedin')
+    assert error.value.code=='ADAPTER_ANSWER_UNSAFE'
+
+
+def test_linkedin_public_command_uses_actual_workflow_and_observed_source_fid(programs,tmp_path,reader,browser_dependencies):
+    from test_workflow import make_system
+    workflow=make_system(tmp_path)
+    question='Which editor do you prefer?'
+    answer='I prefer Vim for editing Python and documentation because its keyboard workflow is familiar and lets me make precise changes while keeping my attention on the current task.'
+    workflow.add_earlier_answer('job-one',question,answer,'web')
+    schema=json.loads((FIXTURE.parent/'site-state/form.json').read_text())
+    source='async(hashes,catalog,core)=>{'+schema['BASE']+schema['DEFAULT_SITE_JS']+'\ncore.site_fields=('+schema['FIELDS']+')();return core;}'
+    page=reader('<h1>Application</h1><form><label for="editor">'+question+'</label><input id="editor"></form>',extension=source)
+    native,=page['fields'];observed,=page['site_fields']
+    assert observed['refs']['input']['sel']==native['selector'] and observed['fid']
+    context=dict(profile=workflow.profile(),answers={},reuse_answers=workflow.earlier_answers(),fields=page['fields'],state={},
+                 company=workflow.record('job-one')['company'],rules=[],posting_text='',found_on=None,
+                 step_fields=page['site_fields'],step_labels=[f['label'] for f in page['site_fields']],channel='linkedin')
+    root,_=programs['linkedin'];clis=tmp_path/'clis';shutil.copytree(root,clis/'linkedin')
+    runner=Path(__file__).parent/'testing/opencli_site_adapters.mjs'
+    args=dict(helper='resolve-field',context=json.dumps(context),input=json.dumps({'field':native}))
+    reply=subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'linkedin','bound-answers',json.dumps(args)],text=True,capture_output=True,timeout=30)
+    assert reply.returncode==0,reply.stderr
+    result=json.loads(reply.stdout)['result']
+    assert result['matched'] is True and result['value']==answer
+    assert 'core snapshot reuse_answers' in result['source']
+    raw_args=dict(context=json.dumps(context),input=json.dumps({'f':observed}))  # The public operation defaults to decide.
+    reply=subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'linkedin','bound-answers',json.dumps(raw_args)],text=True,capture_output=True,timeout=30)
+    assert reply.returncode==0,reply.stderr
+    raw=json.loads(reply.stdout)['result']
+    assert raw['value']==answer and raw['confirm'] is False and raw['alternatives']==[]
+    assert raw['reused']['question']==question and raw['source'].startswith('answers index:')
+    assert reader.command('eval','document.getElementById("editor").value')=='' and not reader.posts
     assert not workflow.browser.opened and not workflow.browser.clicks
