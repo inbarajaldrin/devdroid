@@ -131,6 +131,7 @@ export function careerUpdate(providers,env=process.env){
     if(env.CAREER_MIGRATION_MAIL_QUERY)args.push('--mail-query',env.CAREER_MIGRATION_MAIL_QUERY);
     if(env.CAREER_MIGRATION_COMPANY_TEMPLATES)args.push('--company-templates',env.CAREER_MIGRATION_COMPANY_TEMPLATES);
     if(env.CAREER_MIGRATION_SITE_MAPPING)args.push('--site-mapping',env.CAREER_MIGRATION_SITE_MAPPING);
+    if(env.CAREER_MIGRATION_BINDING_CATALOG)args.push('--binding-catalog',env.CAREER_MIGRATION_BINDING_CATALOG);
     if(env.CAREER_MIGRATION_WEB_ONLY==='confirmed')args.push('--web-only');
     migration=careerMigration(plugin,args,env);
     if(migration.version!==1||migration.source!==source||migration.destination!==workspace||typeof migration.digest!=='string')throw Error('Career importer returned an invalid preview.');

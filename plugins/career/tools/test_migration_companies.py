@@ -246,7 +246,7 @@ def test_real_public_company_hook_preserves_focus_and_requires_no_login(real_com
     assert result['ok'] and not any(row['registration_needs'] for row in plan['adapters']['company_conversion']['company_mapping'])
 
 
-def test_real_two_company_reader_closures_resolve_only_exact_platform_domain_pending(real_company_source):
+def test_real_two_company_reader_closures_preserve_template_and_exact_bound_origins(real_company_source):
     source, target, operations, calls, material, configure = real_company_source
     tools = material / 'tools'
     tools.mkdir()
@@ -259,7 +259,10 @@ def test_real_two_company_reader_closures_resolve_only_exact_platform_domain_pen
     plan = preview(source, site_mapping=mapping)
     adapter = plan['adapters']
     assert mapping == before
-    assert adapter['conversion']['pending'] and adapter['conversion']['complete'] is False
+    base = adapter['conversion']
+    assert not base['pending'] and base['complete']
+    template = next(row for row in base['binding_templates'] if row['source'] == 'workday_page.py')
+    assert template['engine_only'] and template['reader_sha256'] == base['files']['workday/page-reader.js']
     assert adapter['unresolved_base_pending'] == [] and adapter['complete']
     assert len(adapter['resolved_base_bindings']) == 2
     assert plan['registration_needs'] == [
@@ -314,7 +317,7 @@ def test_real_unknown_application_origin_is_pending_without_api_host_account_gue
     assert not calls and not target.exists()
 
 
-def test_one_company_binding_does_not_waive_shared_platform_or_unsupported_helpers(real_company_source):
+def test_company_binding_keeps_first_use_template_and_unsupported_helpers_pending(real_company_source):
     source, target, operations, calls, material, configure = real_company_source
     tools = material / 'tools'
     tools.mkdir()
@@ -325,7 +328,9 @@ def test_one_company_binding_does_not_waive_shared_platform_or_unsupported_helpe
     plan = preview(source, site_mapping={'Alpha':{'domains':['alpha.jobs.example.invalid']}})
     adapter = plan['adapters']
     assert len(adapter['resolved_base_bindings']) == 1 and not adapter['complete']
-    assert any(row.get('source') == 'workday_page.py' for row in adapter['unresolved_base_pending'])
+    template = next(row for row in adapter['conversion']['binding_templates'] if row['source'] == 'workday_page.py')
+    assert template['engine_only'] and template['reader_sha256'] == adapter['conversion']['files']['workday/page-reader.js']
+    assert any(row.get('name') == 'Beta' for row in adapter['company_conversion']['binding_pending'])
     assert any(row.get('source') == 'apply_unknown.py' for row in adapter['unresolved_base_pending'])
     assert plan['registration_needs'] == [{'account':'jobs','site':'alpha','domains':['alpha.jobs.example.invalid'],
                                             'required_for':['form','formfill','submit']}]

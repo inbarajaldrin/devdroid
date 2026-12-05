@@ -110,7 +110,7 @@ def _mappings(source, harness):
 
 
 def preview(source, *, destination=None, require_phone=True, operations=None, mail_account=None, mail_query=None,
-            company_templates=None, site_mapping=None):
+            company_templates=None, site_mapping=None, binding_catalog=None):
     source, destination = _roots(source, destination or standard_home())
     harness = (source / 'harness/data/postings').is_dir()
     from workspace import Workspace
@@ -127,6 +127,7 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
             'require_phone': require_phone, 'operations': operations,
             'mail_account': mail_account, 'mail_query': mail_query,
             'company_templates': copy.deepcopy(company_templates), 'site_mapping': copy.deepcopy(site_mapping),
+            'binding_catalog':copy.deepcopy(binding_catalog),
             'archive_paths': ([m['source'] for m in _mappings(source, True)] +
                               ['harness/tools', 'harness/app', 'harness/web']) if harness
                              else [m['source'] for m in _mappings(source, False)],
@@ -136,13 +137,21 @@ def preview(source, *, destination=None, require_phone=True, operations=None, ma
     for option in (company_templates, site_mapping):
         if option is not None and not isinstance(option, dict):
             raise Refused('MIGRATION_OPTIONS', 'Company templates and site mapping must be objects.')
+    if binding_catalog is not None:
+        try:
+            if not isinstance(binding_catalog, dict):
+                raise ValueError()
+            json.dumps(binding_catalog, allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise Refused('MIGRATION_OPTIONS', 'A reviewed binding catalog must be a JSON object.') from error
     material = source / 'harness' if harness else source
     tools = material / 'tools'
     config, settings, companies_present = _source_config(material)
     if tools.is_dir() or companies_present or _site_settings(settings) or _platforms_present(material):
         plan['adapters'] = _adapter_preview(material, tools if tools.is_dir() else None,
                                              config, settings, companies_present,
-                                             templates=company_templates, site_mapping=site_mapping)
+                                             templates=company_templates, site_mapping=site_mapping,
+                                             binding_catalog=binding_catalog)
     plan['registration_needs'] = plan.get('adapters', {}).get('registration_needs', [])
     if harness:
         intents = _legacy_intents(source)
@@ -331,16 +340,24 @@ def _base_binding_state(base, company, stage, site_mapping, *, material=None, co
     checks = (base or {}).get('binding_checks', [])
     if any(check.get('status') != 'verified' for check in checks):
         unresolved.append({'reason':'Unproved base visible read/fill/guard checks', 'binding_checks':checks})
+    deferred = [check for check in checks if check.get('status') == 'verified' and
+                (check.get('capability') != 'operable' or check.get('readability') == 'deferred')]
+    if deferred:
+        unresolved.append({'code':'DEFERRED_LIVE_CAPABILITY',
+                           'reason':'Safety evidence does not prove an operable application capability.',
+                           'binding_checks':deferred})
     if base and base.get('complete') is not True and not pending and not checks:
         unresolved.append({'reason':'Base converter did not prove completion.'})
     return {'unresolved_base_pending':unresolved, 'resolved_base_bindings':proofs}
 
 
-def _convert_adapters(material, tools, stage, config, settings, companies_present, *, templates=None, site_mapping=None):
+def _convert_adapters(material, tools, stage, config, settings, companies_present, *, templates=None, site_mapping=None,
+                      binding_catalog=None):
     base = None
     if tools is not None:
         from site_adapter_import import convert
-        base = convert(tools, stage)
+        catalog_option = {} if binding_catalog is None else {'binding_catalog':copy.deepcopy(binding_catalog)}
+        base = convert(tools, stage, **catalog_option)
         if not isinstance(base, dict) or base.get('files') != _staged_files(stage):
             raise Refused('MIGRATION_ADAPTERS', 'Site converter files differ from its receipt.')
     company = None
@@ -428,11 +445,12 @@ def _convert_adapters(material, tools, stage, config, settings, companies_presen
             'registration_needs':_registrations(registrations)}
 
 
-def _adapter_preview(material, tools, config, settings, companies_present, *, templates=None, site_mapping=None):
+def _adapter_preview(material, tools, config, settings, companies_present, *, templates=None, site_mapping=None,
+                     binding_catalog=None):
     root = _safe_root(Path.home() / '.opencli/clis')
     with tempfile.TemporaryDirectory(prefix='career-import-preview-') as scratch:
         receipt = _convert_adapters(material, tools, Path(scratch), config, settings, companies_present,
-                                    templates=templates, site_mapping=site_mapping)
+                                    templates=templates, site_mapping=site_mapping, binding_catalog=binding_catalog)
     targets = {}
     for relative in receipt['files']:
         path = _safe_root(root / relative)
@@ -847,7 +865,7 @@ def migrate(plan, *, confirmation, operations):
     if preview(source, destination=destination, require_phone=plan['require_phone'],
                operations=plan['operations'], mail_account=plan.get('mail_account'),
                mail_query=plan.get('mail_query'), company_templates=plan.get('company_templates'),
-               site_mapping=plan.get('site_mapping')) != plan:
+               site_mapping=plan.get('site_mapping'), binding_catalog=plan.get('binding_catalog')) != plan:
         raise Refused('MIGRATION_STALE', 'Source changed after preview; review a fresh plan.')
     parent = _safe_root(destination.parent)
     context = {'source': str(source), 'destination': str(destination),
@@ -912,7 +930,8 @@ def _migrate(plan, source, destination, operations):
             adapter_stage.mkdir(mode=0o700)
             receipt = _convert_adapters(material, material / relative_tools if relative_tools else None,
                                         adapter_stage, config, settings, companies_present,
-                                        templates=plan.get('company_templates'), site_mapping=plan.get('site_mapping'))
+                                        templates=plan.get('company_templates'), site_mapping=plan.get('site_mapping'),
+                                        binding_catalog=plan.get('binding_catalog'))
             journal['adapters'] = receipt
             save()
             expected = {k:v for k,v in plan['adapters'].items() if k not in ('targets', 'source_tools')}
@@ -1092,16 +1111,21 @@ def main(argv=None):
     parser.add_argument('--mail-query', help='Reviewed mail query retained with the import')
     parser.add_argument('--company-templates', type=Path, help='Explicit JSON company/feed templates included in the preview')
     parser.add_argument('--site-mapping', type=Path, help='Explicit JSON company-to-site mapping included in the preview')
+    parser.add_argument('--binding-catalog', type=Path, help='Reviewed JSON fixture proof catalog included in the preview')
     parser.add_argument('--web-only', action='store_true', help='Explicitly confirm no existing paired phone needs switching')
     args = parser.parse_args(argv)
     if args.action == 'preview':
         if not args.source:
             parser.error('preview requires --source')
+        catalog = read_json(args.binding_catalog) if args.binding_catalog else None
+        if args.binding_catalog and not isinstance(catalog, dict):
+            raise Refused('MIGRATION_OPTIONS', 'A reviewed binding catalog must be a JSON object.')
         result = preview(args.source, require_phone=not args.web_only,
                          operations=read_json(args.operations) if args.operations else None,
                          mail_account=args.mail_account, mail_query=args.mail_query,
                          company_templates=read_json(args.company_templates) if args.company_templates else None,
-                         site_mapping=read_json(args.site_mapping) if args.site_mapping else None)
+                         site_mapping=read_json(args.site_mapping) if args.site_mapping else None,
+                         binding_catalog=catalog)
     elif args.action == 'ready':
         if not args.plan:
             parser.error('ready requires --plan')
