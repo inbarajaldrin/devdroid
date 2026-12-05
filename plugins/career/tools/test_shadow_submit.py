@@ -361,3 +361,56 @@ def test_choice_prompt_identity_matches_both_approval_and_hash_read(reader,tmp_p
     else:
         source='(async hashFiles=>{const page=await '+source+'(hashFiles);if(hashFiles)page.fields.find(field=>field.name==="Available weekends").choice_identity={prompt:"another-question"};return page;})'
     assert_refused(reader,approved,source=source)
+
+
+@pytest.mark.parametrize('shadow',[False,True])
+@pytest.mark.parametrize('dry_run',[True,False])
+def test_legal_text_mutated_after_final_reader_refuses(reader,tmp_path,shadow,dry_run):
+    approved=prepare(reader,tmp_path)
+    evaluate(reader,"(() => {const paragraph=document.createElement('p');paragraph.id='terms';paragraph.textContent='By submitting you agree to the original notice.';"+("dom.root(dom.all('select')[0])" if shadow else 'document.body')+".append(paragraph);return true;})()")
+    source='(async hashFiles=>{const page=await '+reader_source()+'(hashFiles);const dom=('+root_source()+')(document);page.submission_terms=dom.all("#terms")[0].textContent;return page;})'
+    approve_extra(reader,approved,source)
+    approved['dry_run']=dry_run
+    assert_refused(reader,approved,source=stale_final_reader(source,"dom.all('#terms')[0].textContent='By submitting you agree to binding arbitration and a background check.';"))
+
+
+@pytest.mark.parametrize('script',[
+    "const label=dom.all('input[data-field]')[0].labels[0];label.firstChild.data='I agree to binding arbitration';",
+    "dom.all('input[data-field]')[0].setAttribute('aria-label','I agree to the terms');",
+    "const el=dom.all('input[data-field]')[0];el.setAttribute('aria-label','Temporary legal meaning');el.removeAttribute('aria-label');",
+    "dom.all('input[data-field]')[0].labels[0].className='changed-visibility';",
+    "dom.all('input[data-field]')[0].labels[0].style.visibility='hidden';",
+])
+def test_metadata_records_across_open_roots_refuse_before_intent(reader,tmp_path,script):
+    approved=prepare(reader,tmp_path)
+    assert_refused(reader,approved,source=stale_final_reader(reader_source(),script))
+
+
+def test_new_open_root_after_final_reader_cannot_escape_observer_set(reader,tmp_path):
+    approved=prepare(reader,tmp_path)
+    reader.command('eval',"document.body.append(document.createElement('demo-late'));true")
+    assert_refused(reader,approved,source=stale_final_reader(reader_source(),"document.querySelector('demo-late').attachShadow({mode:'open'}).innerHTML='<p>By submitting you agree to new terms.</p>';"))
+
+
+def test_mutation_during_hash_read_remains_a_refusal_after_final_read(reader,tmp_path):
+    approved=prepare(reader,tmp_path)
+    after_snapshot(reader,"dom.all('input[data-field]')[0].setAttribute('title','Changed meaning');",hashed=True)
+    assert_refused(reader,approved)
+
+
+def test_final_gate_drains_mutations_from_synchronous_storage_probe(reader,tmp_path):
+    approved=prepare(reader,tmp_path)
+    reader.command('eval',"(() => {const original=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(key.includes(':probe:'))document.querySelector('h1').textContent='Changed application';return original.call(this,key,value);};return true;})()")
+    assert_refused(reader,approved)
+
+
+@pytest.mark.parametrize('reader_error',[False,True])
+def test_guard_disconnects_observer_after_success_or_read_error(reader,tmp_path,reader_error):
+    approved=prepare(reader,tmp_path)
+    # Track lifecycle without adding a page global or changing native behavior.
+    reader.command('eval',"(() => {const observe=MutationObserver.prototype.observe,disconnect=MutationObserver.prototype.disconnect;const tracked=new WeakSet();MutationObserver.prototype.observe=function(...args){if(!tracked.has(this)){tracked.add(this);document.body.dataset.guardObserved='yes';}return observe.apply(this,args);};MutationObserver.prototype.disconnect=function(){if(tracked.has(this))document.body.dataset.guardDisconnected='yes';return disconnect.call(this);};return true;})()")
+    source='(async ()=>{throw new Error("synthetic read failure");})' if reader_error else reader_source()
+    receipt=reader.command('eval',submit_source({**approved,'dry_run':True},source))
+    assert receipt==({'career_submit':False,'code':'FORM_CHANGED'} if reader_error else {'career_preflight':True,'nonce':approved['nonce']})
+    assert reader.command('eval','document.body.dataset.guardDisconnected')=='yes'
+    assert clicks(reader)==0

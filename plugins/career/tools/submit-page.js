@@ -14,10 +14,21 @@
   const text = el => (el?.innerText || el?.textContent || '').replace(/\s+/g,' ').trim();
   const formOf = el => el.form || dom.closest(el,'form');
   const digest = async file => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).map(b=>b.toString(16).padStart(2,'0')).join('');
+  let observer;
   try {
     const initialControl=resolve(careerApproved.contract.submit_control);
     initialControl.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
     const elements=new Set(dom.all('*'));
+    const roots=new Set([document,...Array.from(elements).map(el=>el.shadowRoot).filter(Boolean)]);
+    let changed=false;
+    observer=new MutationObserver(records=>{if(records.length)changed=true;});
+    for (const root of roots) observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true});
+    const unchanged=()=>{
+      if (observer.takeRecords().length) changed=true;
+      if (changed) return false;
+      const current=new Set([document,...dom.all('*').map(el=>el.shadowRoot).filter(Boolean)]);
+      return current.size===roots.size && Array.from(current).every(root=>roots.has(root));
+    };
     const nativeControls=new Set(Array.from(elements).filter(el=>el.matches('input,select,textarea')));
     const nativeValues=new Map(Array.from(nativeControls).map(el=>[el,el.value]));
     const files=new Map(Array.from(nativeControls).filter(el=>el.matches('input[type=file]')).map(el=>[el,Array.from(el.files || [])]));
@@ -131,11 +142,14 @@
       sessionStorage.setItem(probe,careerApproved.nonce);
       if (sessionStorage.getItem(probe)!==careerApproved.nonce) return refuse('SUBMIT_STORAGE');
       sessionStorage.removeItem(probe);
+      if (!unchanged()) return refuse();
       if (careerApproved.dry_run) return {career_preflight:true,nonce:careerApproved.nonce};
       sessionStorage.setItem(key,careerApproved.nonce);
     } catch {return {career_submit:false,code:'SUBMIT_STORAGE'};}
+    if (!unchanged()) return refuse();
     // One DOM click, with no native-click fallback or retry. Intent is already durable on disk.
     el.click();
     return {career_submit:true,clicked:true,click_method:'guarded-dom',nonce:careerApproved.nonce};
   } catch {return refuse();}
+  finally {observer?.disconnect();}
 })()
