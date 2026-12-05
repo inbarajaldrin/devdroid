@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -70,6 +71,7 @@ def enqueue(root, url, channel='forwarded'):
 def gather(workflow, config):
     """Find links through the configured role and retain independent intake accounting."""
     from intake import status
+    sources = search_sources(workflow, config)
     role = run_role(workflow, config, 'gather', records(workflow),
                     {'links': [{'url': 'public HTTPS posting URL', 'channel': 'enabled intake channel'}]})
     for result in role['results']:
@@ -81,15 +83,129 @@ def gather(workflow, config):
     with locked(workflow.root / '.forwarded-links', blocking=False):
         rows = forwarded_queue(workflow.root)
         return dict(pending=[dict(id=row['id'], url=row['url'], channel=row['channel'])
-                             for row in rows if row['state'] != 'completed'], intake=status(workflow), role=role)
+                             for row in rows if row['state'] != 'completed'], intake=status(workflow), role=role, sources=sources)
+
+
+def source_inventory(root):
+    """Resolve only chosen sources; adapter files own queries and site knowledge."""
+    from site_adapters import SiteAdapters, identifier
+    settings = read_json(root / 'settings.json', {})
+    chosen = settings.get('sources', [])
+    if not isinstance(chosen, list):
+        raise Refused('SOURCES_CONFIG', 'Choose sources as names or source objects in settings.sources.')
+    result = []
+    for item in chosen:
+        row = dict(name=item) if isinstance(item, str) else dict(item) if isinstance(item, dict) else None
+        if row is None or not isinstance(row.get('enabled', True), bool):
+            raise Refused('SOURCES_CONFIG', 'Each chosen source needs a name or adapter and an optional boolean enabled.')
+        adapter = row.get('adapter') or re.sub(r'[^a-z0-9]+', '-', str(row.get('name', '')).lower()).strip('-')
+        identifier(adapter)
+        row.update(adapter=adapter, enabled=row.get('enabled', True))
+        if row['enabled']:
+            row['knowledge'] = SiteAdapters().describe(adapter, company=row.get('company'))
+        result.append(row)
+    return result
+
+
+def source_cadence(value):
+    """Translate preserved source intervals into the shared scheduler contract."""
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        from schedule import cadence
+        cadence(value)
+        return value
+    if isinstance(value, str):
+        match = re.fullmatch(r'every ([1-9][0-9]*) (hour|day|week)s?', value)
+        seconds = {'hour': 3600, 'day': 86400, 'week': 604800}
+        if value in ('daily', 'hourly', 'weekly'):
+            return {'interval_seconds': {'daily': 86400, 'hourly': 3600, 'weekly': 604800}[value]}
+        if match:
+            return {'interval_seconds': int(match[1]) * seconds[match[2]]}
+    raise Refused('SOURCES_CADENCE', 'Choose a source interval in scheduler settings; the preserved interval cannot be interpreted.')
+
+
+def search_sources(workflow, config):
+    """Run saved OpenCLI searches and queue observed links without application authority."""
+    from site_adapters import SiteAdapters
+    from schedule import due
+    from workflow import digest
+    from intake import safe_url
+    settings = read_json(workflow.root / 'settings.json', {})
+    instant = datetime.fromisoformat(config['_instant'])
+    path = workflow.root / '.private/search-sources.json'
+    state = read_json(path, {})
+    receipts = []
+    for source in source_inventory(workflow.root):
+        row = dict(adapter=source['adapter'], company=source.get('company'))
+        if not source['enabled']:
+            receipts.append(dict(row, state='disabled'))
+            continue
+        knowledge = source['knowledge']
+        capability = knowledge.get('capabilities', {}).get('search', {})
+        if capability.get('status') == 'unsupported':
+            receipts.append(dict(row, state='manual', notes=knowledge['notes']))
+            continue
+        queries = knowledge['searches']
+        if not queries:
+            raise Refused('SOURCES_QUERY', 'Choose saved queries in this source adapter before enabling its scheduled search.')
+        channel = slug(source.get('channel', 'search'))
+        if settings.get('intake_channels', {}).get(channel, {}).get('enabled') is not True:
+            receipts.append(dict(row, state='intake_disabled', channel=channel))
+            continue
+        options = source_cadence(source.get('cadence', (settings.get('source_cadence') or {}).get('platforms')))
+        key = digest([row, queries])
+        previous = state.get(key, {})
+        failed = bool(previous.get('error') or previous.get('attempted_at') != previous.get('completed_at'))
+        if not due(options, previous.get('attempted_at'), instant, failed=failed):
+            receipts.append(dict(row, state='not_due'))
+            continue
+        checkpoint = dict(row, attempted_at=config['_instant'], queries=[], channel=channel)
+        state[key] = checkpoint
+        write_json(path, state)
+        try:
+            for query in queries:
+                receipt = SiteAdapters().invoke(source['adapter'], 'search', query['arguments'], company=source.get('company'))
+                jobs = receipt['result']
+                if isinstance(jobs, dict) and jobs.get('ok') is True:
+                    jobs = jobs.get('data')
+                if not isinstance(jobs, list) or any(not isinstance(job, dict) or not isinstance(job.get('title'), str) for job in jobs):
+                    raise Refused('SOURCES_RECEIPT', 'Source search must return observed posting title and URL rows.')
+                links = []
+                for job in jobs:
+                    url = safe_url(job.get('url'))
+                    queued = enqueue(workflow.root, url, channel)
+                    with locked(workflow.root / '.forwarded-links', blocking=False):
+                        queue = forwarded_queue(workflow.root)
+                        target = next(item for item in queue if item['id'] == queued['id'])
+                        target['evidence'] = dict(adapter=source['adapter'], query=query['query'], posting=job)
+                        write_json(workflow.root / 'data/forwarded-links.json', queue)
+                    links.append(queued['id'])
+                checkpoint['queries'].append(dict(query=query['query'], links=links))
+                write_json(path, state)
+            checkpoint['completed_at'] = config['_instant']
+        except Exception as error:
+            checkpoint['error'] = dict(code=getattr(error, 'code', 'SOURCES_FAILED'), error=str(error))
+            write_json(path, state)
+            raise
+        write_json(path, state)
+        receipts.append(dict(checkpoint, state='completed'))
+    return receipts
 
 
 def run_role(workflow, config, stage, candidates, output_contract):
     """Use the same configured role entrance as every other agent-driven operation."""
     from orchestration import Orchestrator
-    result = Orchestrator(workflow.root, settings=read_json(workflow.root / 'settings.json', {})).run_role(
+    settings = read_json(workflow.root / 'settings.json', {})
+    import yaml
+    companies = workflow.root / 'companies.yml'
+    context = dict(profile=workflow.profile() if (workflow.root / 'profile.yml').is_file() else None, target_roles=settings.get('target_roles'),
+                   targets=settings.get('targets'), target_companies=settings.get('target_companies'),
+                   sources=source_inventory(workflow.root), source_cadence=settings.get('source_cadence'),
+                   companies=yaml.safe_load(companies.read_text()) if companies.is_file() else {})
+    result = Orchestrator(workflow.root, settings=settings).run_role(
         'run-agent', dict(stage=stage, target=config.get('target'), candidates=candidates,
-                          output_contract=output_contract))
+                          output_contract=output_contract, **context))
     if (not isinstance(result, dict) or result.get('state') not in ('completed', 'disabled')
             or not isinstance(result.get('results'), list)
             or any(not isinstance(row, dict) or row.get('ok') is False or row.get('error') for row in result['results'])):
@@ -109,7 +225,7 @@ def intake_links(workflow, config):
             row.update(state='running', attempted_at=now())
             write_json(path, rows)
             try:
-                receipt = add(workflow, row['url'], channel=row['channel'])
+                receipt = add(workflow, row['url'], channel=row['channel'], evidence=row.get('evidence'))
                 if not isinstance(receipt, dict) or receipt.get('state') not in ('accepted', 'duplicate'):
                     raise Refused('INTAKE_PROTOCOL', 'The intake entrance returned no accepted or duplicate receipt.')
             except Exception as error:

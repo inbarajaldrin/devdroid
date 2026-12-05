@@ -79,7 +79,7 @@ def status(workflow):
                          for name, config in channels.items()}, 'events': events}
 
 
-def add(workflow, url, *, fetcher=None, channel='forwarded'):
+def add(workflow, url, *, fetcher=None, channel='forwarded', evidence=None):
     channel = slug(channel)
     url = safe_url(url)
     config = read_json(workflow.root / 'settings.json', {}).get('intake_channels', {}).get(channel, {})
@@ -108,10 +108,19 @@ def add(workflow, url, *, fetcher=None, channel='forwarded'):
                      state='duplicate' if duplicate else 'accepted', posting_id=duplicate)
         if not duplicate:
             pid = 'forwarded-' + hashlib.sha256(norm_url(final).encode()).hexdigest()[:24]
-            write_json(workflow.root / 'data/postings' / (pid + '.json'),
-                       dict(id=pid, company='Unknown company', title='Forwarded link', kind='job', status='new',
+            rec = dict(id=pid, company='Unknown company', title='Forwarded link', kind='job', status='new',
                             url=final, first_seen=now(), source='forwarded', untrusted=True,
-                            posting={'apply_url':url}, intake_channel=channel))
+                            posting={'apply_url':url}, intake_channel=channel)
+            if evidence is not None:
+                if not isinstance(evidence, dict) or not isinstance(evidence.get('posting'), dict):
+                    raise Refused('INTAKE_EVIDENCE', 'Source evidence needs its observed posting object.')
+                # Site output is evidence, never a record status, login or approval.
+                observed = evidence['posting']
+                for key in ('title', 'company', 'location', 'description'):
+                    if isinstance(observed.get(key), str) and observed[key].strip():
+                        rec[key] = observed[key]
+                rec['source_evidence'] = evidence
+            write_json(workflow.root / 'data/postings' / (pid + '.json'), rec)
             event['posting_id'] = pid
         events = read_json(workflow.root / 'data/intake.json', [])
         events.append(event)

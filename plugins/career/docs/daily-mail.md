@@ -154,3 +154,10 @@ watcher snapshots, metadata and dependencies. They cover import, backfill, curso
 advance, partial failures, independent cadences, DST, summary ordering and the
 absence of scheduled application actions. They do not verify a live mailbox,
 employer site, service installation or phone deployment.
+# Chosen search sources
+
+The gather stage reads `settings.sources`. Each entry is a chosen adapter name (for example `linkedin`) or an object with `name`, `adapter`, optional `enabled`, `company`, `channel` and `cadence`. It does not discover or enable other installed adapters. The adapter owns saved query strings and notes; `SiteAdapters.describe(...).searches` supplies each query's command arguments. A source with an explicit manual capability is reported as manual. Missing adapters, missing queries and failed configured searches return a typed refusal.
+
+Search results pass through the enabled intake channel (default `search`), its liveness check and deduplication. Observed title, company, location and description remain untrusted evidence for filtering and curation; they cannot set a posting's status, login or approval. Disabled intake channels perform no source search. Quotas remain independent and do not enable channels.
+
+Per-source attempts and completion are saved in `.private/search-sources.json`. A source's `cadence` uses the shared scheduler interval object; preserved `source_cadence.platforms` also accepts `daily`, `hourly`, `weekly` or `every N days|hours|weeks`. Failed or interrupted reads use the scheduler retry interval. Changing saved queries gives them a new checkpoint. Source choices and notes, profile, company targets and preserved cadence are included in the configured run agent's stage context. The runner never fills or submits an application.
