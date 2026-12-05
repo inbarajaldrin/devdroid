@@ -2,7 +2,7 @@
 
 This is a future, personal maintenance action on the chosen switch-over day. Until then, the harness remains the sole writer and `/jobs` refuses all harness mutations. Installing or updating the plugin, choosing a workspace, importing a login, and carrying a browser profile do not enable the career writer. No shared lock coordinates the two systems. They must never run as concurrent writers.
 
-This procedure operates in place. Decisions about `/devdroid:update` reorganizing existing users and moving personal extensions outside plugin code are pending. Do not infer a migration layout from this procedure, move user extensions, or run `setup.prepare` against an existing harness. A future migration needs its own reviewed mapping, extension destinations, backup and rollback.
+This procedure operates in place. `/devdroid:update` must also support an explicitly approved, reversible reorganisation of existing harness users onto `/jobs`, with personal extensions outside plugin code. The destination layout and extension locations are pending decisions. This writer adapter does not choose or execute that migration. Do not infer a migration layout from this procedure, move user extensions, or run `setup.prepare` against an existing harness. The migration needs its own reviewed mapping, extension destinations, backup and rollback.
 
 ## Record the maintenance plan
 

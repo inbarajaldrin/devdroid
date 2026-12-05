@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import fcntl
 import json
 import os
 import re
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +16,7 @@ from urllib.parse import urlsplit
 CODE = Path(__file__).resolve().parent.parent
 WORKSPACE_CONFIG = Path.home() / ".devdroid/career-workspace.json"
 WRITER_CONFIG = Path.home() / ".devdroid/career-writers.json"
+_WRITE_SNAPSHOTS = contextvars.ContextVar('career_write_snapshots', default=())
 
 
 def workspace_home():
@@ -125,8 +128,35 @@ def harness_root(path):
 
 def assert_writable(path):
     root = harness_root(path)
-    if root and not writer_enabled(root):
+    if root and root not in _WRITE_SNAPSHOTS.get() and not writer_enabled(root):
         raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs until its explicit switch-over action.")
+
+
+@contextlib.contextmanager
+def writable_snapshot(root):
+    """Stage decisions in an isolated copy with the same layout, never a writer grant.
+
+    The source must already be writable. Only the newly created temporary root is
+    authorized in this execution context; registry entries and source files are
+    untouched. Symlinks are materialized so writes cannot follow them to source.
+    Absolute artifact paths retain their normal workspace-boundary refusal.
+    """
+    root = Path(root).expanduser().resolve()
+    material_root(root)  # Validate the selected workspace entrance.
+    source = harness_root(root) or root
+    assert_writable(source)
+    with tempfile.TemporaryDirectory(prefix='career-review-') as directory:
+        staged = Path(directory).resolve() / 'workspace'
+        try:
+            shutil.copytree(source, staged, symlinks=False,
+                            ignore=shutil.ignore_patterns('.workflow.lock', '.lock'))
+        except (OSError, shutil.Error) as error:
+            raise Refused('WORKSPACE_SNAPSHOT', 'Cannot build an isolated workspace copy; source decisions remain unchanged.') from error
+        token = _WRITE_SNAPSHOTS.set((*_WRITE_SNAPSHOTS.get(), staged))
+        try:
+            yield staged
+        finally:
+            _WRITE_SNAPSHOTS.reset(token)
 
 
 def writer_enabled(root):
