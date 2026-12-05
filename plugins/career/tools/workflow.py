@@ -857,7 +857,7 @@ class Workflow:
         pdf = Path(selected).expanduser().resolve() if selected else None
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
-        from application_materials import _source,_target,_source_alias
+        from application_materials import _source,_target,_source_alias,semantic_choices
         config=self.settings.get('application_materials',{})
         config_map=config if isinstance(config,dict) else {}
         materials=(rec or {}).get('materials') or {}
@@ -867,7 +867,7 @@ class Workflow:
             if not value:return None
             selected_path=_source(self.root,value)
             return dict(path=str(selected_path),sha256=hashlib.sha256(selected_path.read_bytes()).hexdigest() if selected_path.is_file() else None)
-        fingerprint.update(strategy=self.settings.get('resume_strategy'),choices=config,
+        fingerprint.update(strategy=self.settings.get('resume_strategy'),choices=semantic_choices(config),
             selection=read_json(self.root/'resume/selection.json',{}),
             files={role:file_input(materials.get(role+'_pdf') or (self.settings.get('resume_pdf') if role=='resume' else None) or
                 ((config_map.get(role) or {}).get('source') if isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='ready' else None))
@@ -964,7 +964,8 @@ class Workflow:
             old=prepared.get(role,{})
             same=(old.get('sha256'),old.get('policy_digest'))==(entry['sha256'],entry['policy_digest'])
             generation=({key:copy.deepcopy(entry[key]) for key in ('draft_sha256','draft_evidence','role','role_prompt_sha256',
-                'recipe','build_argv','source_path','source_sha256') if key in entry}
+                'recipe','build_argv','build','latex_source','document_scope','generation_context_digest',
+                'source_path','source_sha256') if key in entry}
                 if entry.get('mode')=='generated' else old.get('generation') if same else None)
             materials[role+'_pdf']=entry['path']
             evidence[role]={key:entry[key] for key in ('sha256','policy_digest')}
