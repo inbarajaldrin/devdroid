@@ -71,5 +71,31 @@
     if (resolve(result) !== el) fail('ROOT_LOCATOR', 'The root path did not resolve to its element.');
     return result;
   };
-  return {all, locator, resolve, parent, closest, contains, root};
+  const fieldAttribute = (el, attribute, strict=true) => {
+    if (!el?.matches('input,select,textarea')) return '';
+    const scope=root(el), form=el.form;
+    let value=null;
+    // Ancestor metadata belongs to one native control in the same root/form.
+    // A label, a neighbouring field or an outer component is not a key source.
+    for(let node=el;node && node!==form && node!==el.ownerDocument.body && root(node)===scope;node=node.parentElement) {
+      if(!node.hasAttribute(attribute))continue;
+      if(node!==el && node.closest('form')!==form) {
+        if(strict)fail('NATIVE_KEY_AMBIGUOUS','Ancestor field metadata belongs to another native form.');
+        return null;
+      }
+      const controls=node===el?[el]:Array.from(node.querySelectorAll('input,select,textarea')).filter(control=>control.type!=='hidden');
+      if(controls.length!==1 || controls[0]!==el) {
+        if(strict)fail('NATIVE_KEY_AMBIGUOUS','Field metadata must own exactly one native control.');
+        return null;
+      }
+      const candidate=node.getAttribute(attribute);
+      if(value!==null && candidate!==value) {
+        if(strict)fail('NATIVE_KEY_AMBIGUOUS','Nested field metadata disagrees about the native key.');
+        return null;
+      }
+      value=candidate;
+    }
+    return value===null?'':value;
+  };
+  return {all, locator, resolve, parent, closest, contains, root, fieldAttribute};
 }

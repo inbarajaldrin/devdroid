@@ -64,11 +64,24 @@
       const row=careerApproved.rows.find(row=>(row.field_name || row.name)===field.name);
       const earlier=hashed.fields.find(other=>other.name===field.name);
       if (!row || row.missing || row.type!==field.type || row.required!==field.required || !same(row.options,field.options || []) || (row.context || '')!==(field.context || '')) return refuse();
-      if (row.schema_binding && !same(row.schema_binding,{step:page.step?.id || 'application',name:field.name,selector:locator(field),id:field.id || '',key:field.key || ''}))return refuse();
+      if (row.schema_binding) {
+        const binding={step:page.step?.id || 'application',name:field.name,selector:locator(field),id:field.id || '',key:field.key || ''};
+        if(row.schema_binding.key_source) {
+          if(!['id','native_name','field_path'].includes(row.schema_binding.key_source))return refuse();
+          binding.key_source=row.schema_binding.key_source;
+          binding.native_key=field[binding.key_source] || '';
+        }
+        if(!same(row.schema_binding,binding))return refuse();
+      }
       if (row.human_completed && !field.human_completed) return refuse();
       if (!earlier || !same(locator(earlier),locator(field)) || !same(earlier.option_selectors,field.option_selectors)) return refuse();
       if (field.human_only && !(row.human_completed && field.human_completed && (field.type==='checkbox' && (!field.required || field.value==='Yes') || field.type==='radio' && (field.options || []).includes(field.value)))) return refuse();
       const el=resolve(field);
+      if(row.schema_binding?.key_source) {
+        const key=row.schema_binding.key_source;
+        const actual=key==='id' ? el.id : key==='native_name' ? (el.matches('input,select,textarea')?el.name:'') : dom.fieldAttribute(el,'data-field-path');
+        if((actual || '')!==row.schema_binding.native_key)return refuse();
+      }
       if (!el.isConnected || !elements.has(el) || el.disabled || el.matches(':disabled') || dom.closest(el,'[inert],[aria-disabled=true]')) return refuse();
       if (!same(row.write,field.write) || !same(row.compare,field.compare)) return refuse();
       if (!same(row.choice_identity,field.choice_identity) || !same(earlier.choice_identity,field.choice_identity)) return refuse();

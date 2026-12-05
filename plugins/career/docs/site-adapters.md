@@ -288,12 +288,50 @@ exact staged bytes. No board is derived from a feed API hostname or personal
 technology focus. Callable schema reads alone do not retire the source's
 high-level prefill or definition-blocker workflow.
 
-The workflow reads an enabled definition before planning and binds metadata by
-exact native id/key, then by an unambiguous label. Native options, locators,
+Without an additional source policy, the workflow reads an enabled definition
+before planning and binds metadata by exact native id/key, then by an
+unambiguous label. Native options, locators,
 required flags and the complete safety inventory stay authoritative for browser
 operations. API-required answers use a separate `schema_required` flag; required
 definitions absent from all observed steps hold the fill. Only verified answers
 in the current fill establish completed coverage.
+
+A source-gated `schema_resolver.policy` declares separate `prefill` and
+`definition` phases on the same command. The caller supplies each phase's
+primary URL, the raw record URL and, for a declared definition fallback, the
+already resolved application URL. Greenhouse preparation uses the raw record
+URL when present; Ashby and Workable preparation use the current page. A
+resolver without this policy continues to use the unphased contract.
+
+Policy matching uses the declared native key: `id`, `native_name` (the actual
+control name), or `field_path` (`data-field-path`). The latter may belong to a
+same-root ancestor owning exactly one native control in its actual form.
+Raw reads retain unresolved metadata without blocking an unrelated form. When
+the selected key policy consumes it, conflicting keys, multiple controls or
+cross-form inheritance hold. Composite
+groups do not inherit a member's key. Accessible labels and automation IDs do
+not supply these keys. The definition-only suffix rule can remove one terminal
+`[]` for comparison; raw keys and locators stay in the binding, and normalized
+collisions hold.
+
+Prefill label, empty-option and ATS-type hints are `schema_advisory` data;
+they never replace native options, types, labels or write actions. The mutable
+prefill metadata list controls required promotion during preparation. The
+final definition still requires verified answers for its required fields.
+Unobserved definitions remain in the receipt's `api_only` inventory, with
+`api_only_mode` recording the policy's `report` or `unknown` choice. They supply
+no invented native rows or selectors.
+
+An explicit `native-only` unavailable policy permits native preparation. It
+does not complete a fill: a fresh final definition must bind to this journey's
+verified readbacks, followed by a fresh last-page read after the public request.
+Unavailable final reads, changed definitions or changed native bindings hold.
+These metadata effects do not retire the source's complete prefill wrappers,
+compound group behavior or date writers.
+
+Proposals preserve these observed native key attributes from their templates.
+A template that does not record the required native key domain needs a fresh
+preview; labels or selectors cannot reconstruct a missing attribute observation.
 
 The saved definition, resolver closure and exact native bindings are part of
 the displayed approval content. Reopening an approved fill compares them before

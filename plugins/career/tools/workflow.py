@@ -549,11 +549,12 @@ class Workflow:
             raise Refused('ADAPTER_COVERAGE_RECEIPT','The data helper must return exact current-field coverage before computing an answer.')
         return value['claimed']
 
-    def application_schema(self,rec,url,*,saved=None,compare=False):
+    def application_schema(self,rec,url,*,saved=None,compare=False,phase='definition',definition_url=None):
         from application_schema import ApplicationSchema
         knowledge=self.adapter_knowledge(rec)
         resolver=(knowledge or {}).get('schema_resolver')
-        schema=ApplicationSchema(knowledge,rec,url) if resolver and resolver.get('enabled',True) else None
+        primary=definition_url if resolver and resolver.get('policy') is not None and phase=='definition' and definition_url else url
+        schema=ApplicationSchema(knowledge,rec,primary,phase=phase) if resolver and resolver.get('enabled',True) else None
         if compare:
             if schema:schema.compare(saved)
             elif saved is not None:raise Refused('FORM_CHANGED','The configured application definition changed; rebuild the reviewed fill.')
@@ -1173,7 +1174,7 @@ class Workflow:
         if guard["flags"] and self.policy()["posting_flags"]:
             raise Refused("UNTRUSTED_POSTING", "Posting or form text targets the agent; inspect the prompt-injection flags before continuing.")
         fields = {name:{**self.classify(field, material), 'required':bool(field.get('required')),
-                       **{key:field[key] for key in ('schema_key','schema_required','schema_binding') if key in field}}
+                       **{key:field[key] for key in ('id','native_name','field_path','schema_key','schema_required','schema_binding','schema_advisory') if key in field}}
                   for name,field in fields.items()}
         selected_files = self.verified_materials(rec)
         cache = read_json(self.answer_path('saved.json'), {})
@@ -1322,12 +1323,12 @@ class Workflow:
             if chosen_file and value != selected_files[field['material_role']]['path']:
                 raise Refused('MATERIAL_SELECTION_CHANGED','The field answer differs from the selected prepared document; review the document choice first.')
             row = {"name": name, "label": field.get("visible_name") or field.get("field_name",name), "type": field.get("type", "text"),
-                   **{key: field[key] for key in ('id', 'aid') if key in field},
+                   **{key: field[key] for key in ('id', 'aid','native_name','field_path') if key in field},
                    "required": bool(field.get("required")), "options": field.get("options", []),
                    **{key:field.get(key) for key in ("write","compare","scope","meaning","profile_key","disposition","resume","material_role","subject")},
                    "value": value, "source": source, "custom": not bool(key), "evidence": evidence, **({"draft_note": draft_note} if draft_note else {}),
                    "section":field.get("section", ""), "context":field.get("context", ""), "material_dependent":draft_attempted or source in ("draft", 'adapter data') or bool(source == "reused" and cached and not cached.get("personal")), "human_completed":bool(field.get("human_completed")), "missing": missing and (required or source == "missing" or field.get("disposition") == "ask")}
-            row.update({key:field[key] for key in ('schema_key','schema_required','schema_binding') if key in field})
+            row.update({key:field[key] for key in ('schema_key','schema_required','schema_binding','schema_advisory') if key in field})
             if 'choice_identity' in field:
                 row['choice_identity'] = copy.deepcopy(field['choice_identity'])
             if draft_attempted:row['draft_contract'] = DRAFT_CONTRACT
@@ -1629,13 +1630,14 @@ class Workflow:
         expected = getattr(self, 'approved_resume', None)
         if expected and ((digest(old_fill), digest(old_review)) != expected[:2] or old_ruling != expected[2]):
             raise Refused('STALE_APPROVAL', 'The approved decision changed while reopening its form.')
-        schema=self.application_schema(rec,page['url'],saved=(old_fill or {}).get('schema'),compare=bool(expected))
+        schema=self.application_schema(rec,page['url'],saved=(old_fill or {}).get('schema'),compare=bool(expected),
+                                       phase='definition' if expected else 'prefill',definition_url=(old_fill or {}).get('url') if expected else None)
         old_boxes = {box["name"]:box for box in old_review["boxes"]}
         journal_path = self.adir(pid) / "steps.json"
         page = self._dismiss_requested_surface(rec, page)
         if hasattr(self.browser, "first"):
             page = self.browser.first()
-        steps, rows = [], []
+        steps, rows, readbacks = [], [], []
         for _ in range(int(self.timing('max_steps'))):
             page = self._dismiss_requested_surface(rec, page)
             self.navigation_outcome(rec, page)
@@ -1661,7 +1663,7 @@ class Workflow:
             page = self.populate_entries(rec, page, prefix)
             if schema:
                 page=schema.observe(page)
-                if page.get('submit_control') and not page.get('next_control'):schema.require_coverage()
+                if schema.phase!='prefill' and page.get('submit_control') and not page.get('next_control'):schema.require_coverage()
             if expected:
                 saved = next((step for step in old_fill.get('steps', []) if step['id'] == descriptor['id']), None)
                 observed = self.page(page, page['url'], prefix=prefix, allow_empty=True)
@@ -1685,7 +1687,8 @@ class Workflow:
                     self.save(current)
                     raise Refused('FORM_CHANGED', 'A restored step, field, value or agreement changed; review it before filling again.')
             page_rows, after = self._fill_page(rec, page, page["url"], prefix,schema=schema)
-            if schema and after.get('submit_control') and not after.get('next_control'):schema.require_coverage()
+            if schema and schema.phase!='prefill' and after.get('submit_control') and not after.get('next_control'):schema.require_coverage()
+            readbacks.append((copy.deepcopy(after),copy.deepcopy(page_rows),prefix))
             rows.extend(page_rows)
             if len({row["name"] for row in rows}) != len(rows):
                 raise Refused("AMBIGUOUS_FIELDS", "Repeated step labels need distinct accessible names.")
@@ -1726,6 +1729,29 @@ class Workflow:
             raise Refused("FORM_UNREADABLE", "No named application fields were returned.")
         after = page
         complete = bool(after.get("submit_control") and not after.get("next_control"))
+        if schema and schema.phase=='prefill' and complete:
+            definition=self.application_schema(rec,url)
+            if definition is None:
+                raise Refused('FORM_CHANGED','The source definition was disabled during native preparation.')
+            if schema.definition['status']=='available' and schema.signature!=definition.signature:
+                raise Refused('FORM_CHANGED','The public definition changed between preparation and final readback.')
+            fresh=self.browser.read()
+            prior,last_rows,last_prefix=readbacks[-1]
+            native_keys=('name','selector','locator','id','key','native_name','field_path')
+            identities=lambda value:[{key:field.get(key) for key in native_keys} for field in value['fields']]
+            if (identities(fresh)!=identities(prior) or
+                    any(fresh.get(key)!=prior.get(key) for key in ('url','step','heading','next_control','submit_control','submission_terms'))):
+                raise Refused('FORM_CHANGED','Native field bindings changed during the final public definition read.')
+            readbacks[-1]=(fresh,last_rows,last_prefix)
+            rebound=definition.rebind(readbacks)
+            rows=[]
+            for entry,(observed,page_rows,prefix) in zip(steps,rebound):
+                self.verify(page_rows,self.page(observed,observed['url'],prefix=prefix,allow_empty=True))
+                entry['rows']=page_rows
+                rows.extend(page_rows)
+            schema=definition
+            from application_schema import require_values
+            require_values({'schema':schema.receipt(),'rows':rows})
         fields = {row["name"]:row for row in rows}
         if input_digest != self.material_digest(rec, include_rules=False):
             raise Refused('MATERIAL_CHANGED','Your material or page scripts changed while traversing the form. Resume before approving.')
@@ -2054,7 +2080,7 @@ class Workflow:
         entries = fill.get("steps") or [{"id":"application", "url":fill["url"], "prefix":None,
                                           "rows":fill["rows"], "next_control":None, "submit_control":fill.get("submit_control")}]
         observed = self.browser.read()
-        schema=self.application_schema(self.record(fill['posting_id']),observed['url'],saved=fill.get('schema'),compare=True)
+        schema=self.application_schema(self.record(fill['posting_id']),observed['url'],saved=fill.get('schema'),compare=True,definition_url=fill['url'])
         if schema:observed=schema.observe(observed)
         observed_id = self.step(observed)["id"]
         all_rows = {row["name"]:row for row in fill["rows"]}

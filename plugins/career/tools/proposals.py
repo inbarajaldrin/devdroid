@@ -170,7 +170,7 @@ def _page(step, origin, target):
     fields = []
     # Structural metadata only. An earlier applicant answer, completed personal
     # action, file value or verification can never seed a new application's facts.
-    keys = ('type', 'required', 'options', 'write', 'compare', 'context', 'section', 'choice_identity', 'id', 'aid', 'material_role', 'resume')
+    keys = ('type', 'required', 'options', 'write', 'compare', 'context', 'section', 'choice_identity', 'id', 'aid', 'native_name', 'field_path', 'material_role', 'resume')
     for row in step['rows']:
         field = {key: deepcopy(row[key]) for key in keys if key in row}
         field.update(name=row.get('field_name', row['name']), value='', human_completed=False)
@@ -254,6 +254,10 @@ def propose(workflow, pid, *, template_id=None):
                 rows, steps = [], []
                 for step in observed['steps']:
                     page=_page(step, observed['url'], _url(rec))
+                    if definition and definition.policy:
+                        native_key=definition.policy['prefill']['key_source']
+                        if any(native_key not in field for field in page['fields']):
+                            raise Refused('PROPOSAL_SCHEMA','Refresh the observed template with its actual native definition keys before proposing this source policy.')
                     if definition:page=definition.observe(page)
                     browser = PlanningBrowser(page)
                     planner.browser = browser

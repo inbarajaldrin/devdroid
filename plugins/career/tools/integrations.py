@@ -747,10 +747,11 @@ class OpenCLIBrowser:
           const rawNative=await BASE(hashFiles,catalog,STOPS);
           const canonical=value=>Array.isArray(value)?value.map(canonical):value && typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
           const sameSelector=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+          const ownedDom=(__SAVED_ROOT__)(document);
           let core=rawNative;
           const binding=__SAVED_BINDING__, descriptor=__SAVED_DESCRIPTOR__;
           if(binding?.enabled) {
-            const dom=(__SAVED_ROOT__)(document);
+            const dom=ownedDom;
             const observed=(__SAVED_OBSERVER__)('dialog',descriptor.config,dom);
             if(!observed || !Array.isArray(observed.cards))throw Object.assign(new Error('Missing saved-file inventory'),{code:'STORED_FILE_PROJECTION'});
             if(observed.cards.length || observed.truncated)core=(__SAVED_PROJECTION__)(rawNative,observed,binding,dom);
@@ -779,6 +780,15 @@ class OpenCLIBrowser:
           for(const key of ['challenge','signed_out','blocked','account_creation'])page[key]=!!(core[key] || page[key]);
           for(const field of page.fields) {
             const raw=core.fields.find(f=>sameSelector(f.selector,field.selector));
+            // These keys describe the actual owned control, never a source or
+            // classifier interpretation of its accessible label or aid.
+            const native=ownedDom.resolve(field.locator || field.selector);
+            field.id=native?.id || '';
+            field.native_name='';field.field_path='';
+            if(native?.matches('input,select,textarea')) {
+              field.native_name=native.name || '';
+              field.field_path=ownedDom.fieldAttribute(native,'data-field-path',false);
+            }
             if(raw?.human_only)field.human_only=true;
             const rule=RULES[field.name] || {};
             for(const key of ['scope','meaning','profile_key','disposition','resume','material_role','subject','value_map'])if(rule[key]!==undefined)field[key]=rule[key];
@@ -791,7 +801,7 @@ class OpenCLIBrowser:
               const step={id:page.step?.id || 'application',label:page.step?.label ?? 'Application'};
               const claims=__SAVED_ATTESTATIONS__.filter(item=>item.url===page.url && sameSelector(item.step,step) && sameSelector(item.field,current));
               if(claims.length>1)throw Object.assign(new Error('Ambiguous owned file binding'),{code:'STORED_FILE_PROJECTION'});
-              if(claims.length && (__SAVED_GUARD__)(claims[0].dom,field.saved_file.observation,(__SAVED_ROOT__)(document))) {
+              if(claims.length && (__SAVED_GUARD__)(claims[0].dom,field.saved_file.observation,ownedDom)) {
                 field.sha256=claims[0].sha256;field.upload_id=claims[0].receipt_id;
               }
             }
@@ -1313,7 +1323,8 @@ class OpenCLIBrowser:
                 raise Refused('STALE_REQUEST','The final native route differs from the current application request.')
             if requests is not None:
                 requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
-                owner.application_schema(owner.record(pid),url,saved=owner.fill(pid).get('schema'),compare=True)
+                filled=owner.fill(pid)
+                owner.application_schema(owner.record(pid),url,saved=filled.get('schema'),compare=True,definition_url=filled['url'])
                 requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
                 missing=owner.gate(pid,attempt_request=request_id if not dry_run else None)
                 if missing: raise Refused('GATE','; '.join(missing))

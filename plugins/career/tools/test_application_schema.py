@@ -70,6 +70,11 @@ def test_exact_ids_reserve_matches_before_label_fallback():
     with pytest.raises(Refused):instance.observe({'step':{'id':'other'},'fields':[{'id':'a','name':'Other'}]})
 
 
+def test_no_policy_ignores_nonstring_candidate_keys_before_using_actual_id():
+    instance=schema([definition()])
+    assert instance.observe({'fields':[{'id':'email','key':None,'name':'Email'}]})['fields'][0]['schema_key']=='email'
+
+
 @pytest.mark.parametrize('bad',[None,False,[definition(),definition()], [dict(definition(),required=1)], [dict(definition(),selector='#invented')]])
 def test_malformed_definitions_are_typed_refusals(bad):
     with pytest.raises(Refused) as error:schema(bad)
