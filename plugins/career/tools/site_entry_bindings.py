@@ -1,0 +1,323 @@
+"""Derive data-only Workday entry bindings from source AST and current page evidence."""
+from __future__ import annotations
+
+import ast
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+
+from runtime import Refused
+
+
+CONTEXT_SCHEMA = dict(version=1, required=['profile', 'answers'],
+    authority='Data snapshot only; no browser, authentication or submission authority.',
+    properties=dict(profile='object; chosen runtime work_history and education', answers='object; explicit saved answers',
+                    material='optional object; explicit jobs data',
+                    entry_sources='optional object; work_history: profile chooses the runtime profile over different material jobs'),
+    coverage='Only current fields with exact reference identity and observed repeater membership are bound.')
+
+
+def _subscript(node, variable):
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == variable:
+        return node.slice.value if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str) else None
+
+
+def _rules(function):
+    """Extract literal source aids and their adjacent entry expressions, never run a driver."""
+    rules = []
+    def add(aid, path, item_path, expression, **extra):
+        if not isinstance(aid, str) or not isinstance(item_path, str):
+            raise ValueError('nonliteral entry binding')
+        rules.append(dict(aid=aid, profile_path=path, item_path=item_path,
+                          source_expression=ast.unparse(expression), **extra))
+    for node in ast.walk(function):
+        if isinstance(node, ast.For) and isinstance(node.iter, (ast.Tuple, ast.List)):
+            names = [n.id if isinstance(n, ast.Name) else None for n in node.target.elts] if isinstance(node.target, ast.Tuple) else []
+            if names[:3] == ['aid', 'name', 'val']:
+                for row in node.iter.elts:
+                    aid, expression = ast.literal_eval(row.elts[0]), row.elts[2]
+                    key = _subscript(expression, 'j')
+                    extra = {}
+                    if isinstance(expression, ast.IfExp) and ast.unparse(expression) == "None if j['current'] else j['end']":
+                        key, extra = 'end', {'when': {'path': 'current', 'equals': False}}
+                    if key:
+                        add(aid, 'work_history', 'employer' if key == 'company' else key, expression, **extra)
+            if names == ['aid', 'name', 'k']:
+                for row in node.iter.elts:
+                    key = ast.literal_eval(row.elts[2])
+                    add(ast.literal_eval(row.elts[0]), 'education', key, ast.parse('str(e[k])[:4]', mode='eval').body, transform='year')
+        if isinstance(node, ast.If):
+            # These source branches pair a single value guard with literal by(aid,i).
+            key = next((_subscript(n, 'e') for n in ast.walk(node.test) if _subscript(n, 'e')), None)
+            current = any(_subscript(n, 'j') == 'current' for n in ast.walk(node.test))
+            calls = [n for n in ast.walk(node.test) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'by']
+            for call in calls:
+                if key in ('degree', 'field', 'gpa'):
+                    add(ast.literal_eval(call.args[0]), 'education', key, ast.parse("e[%r]" % key, mode='eval').body)
+                elif current:
+                    add(ast.literal_eval(call.args[0]), 'work_history', 'current', ast.parse("j['current']", mode='eval').body,
+                        when={'path':'current', 'equals':True})
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'school' for t in node.targets):
+            for call in ast.walk(node.value):
+                if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == 'by':
+                    add(ast.literal_eval(call.args[0]), 'education', 'school', ast.parse("e['school']", mode='eval').body)
+    keys = {(r['profile_path'], r['item_path']) for r in rules}
+    expected = {('work_history', k) for k in ('title','employer','description','current','start','end')} | {
+        ('education', k) for k in ('school','degree','field','gpa','start','end')}
+    if keys != expected or len({r['aid'] for r in rules}) != len(rules):
+        raise ValueError('Source entry branches need a supported exact mapping')
+    # A changed condition must be reviewed, rather than silently keep its former meaning.
+    expressions = {ast.unparse(n) for n in ast.walk(function)}
+    for expected_expression in ("sum((1 for k in jobs[:i] if not k['current']))", "None if j['current'] else j['end']", "str(e[k])[:4]",
+                                "A.find_answer(ctx.get('answers'), 'Field of Study') if i == 0 else None"):
+        if expected_expression not in expressions:
+            raise ValueError('Source conditional entry semantics changed: ' + expected_expression)
+    return rules
+
+
+RUNNER = r'''
+class ContextError(RuntimeError):
+    code = 'ADAPTER_CONTEXT_REQUIRED'
+
+def key(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'))
+
+def locator(value):
+    return isinstance(value, str) and bool(value.strip()) or isinstance(value, dict) and isinstance(value.get('selector'), str) and bool(value['selector'].strip()) and isinstance(value.get('roots'), list)
+
+def ref_selector(ref):
+    if locator(ref):
+        return ref
+    if not isinstance(ref, dict) or ref.get('nth') is not None:
+        return None
+    return ref.get('sel') if locator(ref.get('sel')) else None
+
+def controls(field):
+    parts = (field.get('write') or {}).get('parts') or []
+    if parts:
+        return [part.get('selector') for part in parts]
+    search = (field.get('choice') or {}).get('search_selector')
+    return [search or field.get('selector')]
+
+def raw(value):
+    return value.get('value') if isinstance(value, dict) else value
+
+def resolve_entries(context, arguments):
+    profile, answers, page = context.get('profile'), context.get('answers'), arguments.get('page')
+    if not isinstance(profile, dict) or not isinstance(answers, dict):
+        raise ContextError('Explicit profile and answers objects required')
+    if any(name in context and not isinstance(context[name],dict) for name in ('material','entry_sources')):
+        raise ContextError('material and entry_sources must be explicit objects')
+    if not isinstance(page, dict) or any(not isinstance(page.get(k), list) for k in ('fields','site_fields','repeaters')):
+        raise ContextError('input.page needs current fields, site_fields and repeaters')
+    result = dict(version=1, groups=[], holds=[])
+    def hold(reason, **facts):
+        result['holds'].append(dict(code='ADAPTER_ENTRY_HOLD', reason=reason, **facts))
+    fields, rows, repeaters = page['fields'], page['site_fields'], page['repeaters']
+    if any(not isinstance(v, dict) for values in (fields, rows, repeaters) for v in values):
+        raise ContextError('Page collections must contain objects')
+    rules = {r['aid']:r for r in RULES}
+    bound = {}
+    for row in rows:
+        rule = rules.get(row.get('aid'))
+        if not rule or row.get('visible') is False:
+            continue
+        refs = row.get('refs')
+        if not isinstance(refs, dict):
+            hold('Source field lacks exact current references', aid=row.get('aid')); continue
+        observed = [r for name,r in refs.items() if r is not None and name in ('input','box','button','search','month','day','year')]
+        selectors = [ref_selector(ref) for ref in observed]
+        if not selectors or any(s is None for s in selectors):
+            hold('References need exact selectors; global nth is not ownership', aid=row.get('aid')); continue
+        matches = [f for f in fields if {key(s) for s in selectors} == {key(s) for s in controls(f)}]
+        if len(matches) != 1:
+            hold('Source references do not identify one complete native field', aid=row.get('aid')); continue
+        field = matches[0]
+        if not locator(field.get('selector')):
+            hold('Native field has no exact selector', aid=row.get('aid')); continue
+        identity = key(field['selector'])
+        if identity in bound:
+            hold('Multiple source fields claim one native field', selector=field['selector'])
+            bound[identity] = None
+        else:
+            bound[identity] = (field, rule)
+    candidates = []
+    all_entries = []
+    for group in repeaters:
+        entries = group.get('entries')
+        if not locator(group.get('selector')) or not isinstance(entries, list) or not entries or any(not isinstance(e,dict) for e in entries):
+            hold('Repeater requires current explicit entries'); continue
+        for entry in entries:
+            all_entries.append((group,entry))
+    owners = {}
+    for identity, binding in bound.items():
+        if binding is None:
+            continue
+        field, rule = binding
+        selected = []
+        for group,entry in all_entries:
+            members = entry.get('field_selectors')
+            if not isinstance(members, list):
+                continue
+            member_keys = {key(s) for s in members}
+            if {key(s) for s in controls(field)} <= member_keys:
+                selected.append((group,entry))
+        if len(selected) != 1:
+            hold('Field needs one observed group and entry owner', selector=field['selector']); continue
+        owners[identity] = selected[0]
+    paths_seen = set()
+    for group in repeaters:
+        entries = group.get('entries') or []
+        relevant = [(identity,bound[identity]) for identity,(g,e) in owners.items() if g is group]
+        if not relevant:
+            if entries:
+                hold('Repeater has no source-backed current entry mapping', selector=group.get('selector'))
+            continue
+        paths = {binding[1]['profile_path'] for _,binding in relevant}
+        if len(paths) != 1:
+            hold('One repeater mixes source entry types', selector=group['selector']); continue
+        path = next(iter(paths))
+        items = profile.get(path)
+        if not isinstance(items, list):
+            hold('Chosen profile needs explicit entry data', profile_path=path); continue
+        if path in paths_seen:
+            hold('Multiple repeaters claim one profile collection', profile_path=path); continue
+        paths_seen.add(path)
+        if len(items) != len(entries) or any(not isinstance(i,dict) for i in items):
+            hold('Current entries do not completely cover the chosen profile', selector=group['selector'], profile_path=path); continue
+        if len({key(e.get('selector')) for e in entries}) != len(entries) or any(not locator(e.get('selector')) for e in entries):
+            hold('Entry selectors must be exact and distinct', selector=group['selector']); continue
+        plan = dict(selector=group['selector'], profile_path=path, entries=[])
+        problems_before = len(result['holds'])
+        jobs = (context.get('material') or {}).get('jobs')
+        if path == 'work_history' and jobs is not None:
+            normalized = [dict(j, employer=j.get('company')) if isinstance(j,dict) else j for j in jobs] if isinstance(jobs,list) else None
+            chosen = (context.get('entry_sources') or {}).get(path)
+            comparable = ('title','employer','description','current','start','end')
+            if normalized is None or len(normalized) != len(items) or any(not isinstance(j,dict) or any(raw(j.get(k)) != raw(i.get(k)) for k in comparable) for j,i in zip(normalized or [],items)):
+                if chosen != 'profile':
+                    hold('Material jobs differ from profile; choose a source explicitly', profile_path=path)
+        for index,(entry,item) in enumerate(zip(entries,items)):
+            members = entry.get('field_selectors')
+            selected = [binding for identity,binding in relevant if owners[identity][1] is entry]
+            covered = [s for field,rule in selected for s in controls(field)]
+            if not isinstance(members,list) or not members or len({key(s) for s in members}) != len(members) or {key(s) for s in members} != {key(s) for s in covered}:
+                hold('Entry control coverage is incomplete or ambiguous', selector=entry['selector']); continue
+            if len({rule['item_path'] for field,rule in selected}) != len(selected):
+                hold('Multiple controls claim one source entry value', selector=entry['selector']); continue
+            if not any(rule['item_path'] == ('title' if path == 'work_history' else 'school') for field,rule in selected):
+                hold('Entry lacks its source anchor', selector=entry['selector']); continue
+            planned = dict(selector=entry['selector'], item_index=index, fields=[])
+            for field,rule in selected:
+                item_path = rule['item_path']
+                value = raw(item.get(item_path))
+                condition = rule.get('when')
+                if condition:
+                    fact = raw(item.get(condition['path']))
+                    if not isinstance(fact, bool):
+                        hold('Source branch requires an explicit current boolean', selector=field['selector']); continue
+                    if fact != condition['equals']:
+                        if item_path == 'current' and field.get('value') not in (False, '', None):
+                            hold('Source only ticks current jobs; existing checkbox differs', selector=field['selector'])
+                        continue
+                if path == 'work_history' and item_path == 'employer' and 'company' in item and raw(item['company']) != value:
+                    hold('Canonical employer conflicts with source company', selector=field['selector']); continue
+                if value is None or value == '':
+                    hold('Observed entry field has no chosen profile value', selector=field['selector'], item_path=item_path); continue
+                if rule.get('transform') == 'year' and str(value) != str(value)[:4]:
+                    hold('Source year projection needs explicit projected material', selector=field['selector']); continue
+                if path == 'education' and item_path == 'gpa' and raw(item.get('gpa_scale')) not in (None,'','4','4.0'):
+                    hold('Source GPA scale projection needs explicit projected material', selector=field['selector']); continue
+                if path == 'education' and item_path == 'field' and index == 0 and answers:
+                    # Source answer matching must be preserved before emitting an item-path-only plan.
+                    override = find_answer(answers, 'Field of Study')
+                    if override and override != value:
+                        hold('Saved Field of Study overrides the profile; explicit projection required', selector=field['selector']); continue
+                planned['fields'].append(dict(selector=field['selector'], item_path=item_path, **({'when':condition} if condition else {})))
+            save = entry.get('save_control')
+            if save is not None:
+                if not isinstance(save,dict) or not locator(save.get('selector')):
+                    hold('Entry Save lacks its current control contract', selector=entry['selector'])
+                else:
+                    planned['save'] = save
+            plan['entries'].append(planned)
+        if len(result['holds']) == problems_before:
+            candidates.append(plan)
+    # Any unresolved source field could be an omitted required part of a group.
+    if not result['holds']:
+        result['groups'] = candidates
+    return result
+
+def run(payload):
+    if not isinstance(payload,dict) or not isinstance(payload.get('context'),dict) or not isinstance(payload.get('arguments'),dict):
+        raise ContextError('Explicit context and input objects required')
+    if payload.get('operation','resolve-entries') != 'resolve-entries':
+        error = ValueError('Unknown entry operation'); error.code='ADAPTER_OPERATION'; raise error
+    return resolve_entries(payload['context'],payload['arguments'])
+
+if __name__ == '__main__':
+    import sys
+    try:
+        print(json.dumps({'ok':True,'data':run(json.load(sys.stdin))}, ensure_ascii=False))
+    except Exception as error:
+        print(json.dumps({'ok':False,'code':getattr(error,'code','ADAPTER_ENTRY_FAILED'),
+                          'error':str(error) if getattr(error,'code',None) else 'Entry snapshot could not be resolved'}))
+        raise SystemExit(2)
+'''
+
+
+def _command(site):
+    config = dict(site=site, name='entry-bindings', browser=False, access='read',
+        description='Bind observed entry fields to an explicit chosen profile snapshot.',
+        args=[dict(name='helper',type='string',default='resolve-entries'),dict(name='context',type='string'),
+              dict(name='input',type='string',default='{}')])
+    return ("import {cli} from '@jackwener/opencli/registry';\nimport {spawnSync} from 'node:child_process';\n"
+        "import {fileURLToPath} from 'node:url';\ncli({..." + json.dumps(config) + ",func:async(args)=>{\n"
+        "let context,input;try{context=JSON.parse(args.context);input=JSON.parse(args.input||'{}');}catch{throw Object.assign(Error('Explicit snapshot JSON required'),{code:'ADAPTER_CONTEXT_REQUIRED'});}\n"
+        "const reply=spawnSync('python3',['-I',fileURLToPath(new URL('./entry-bindings.py',import.meta.url))],"
+        "{input:JSON.stringify({operation:args.helper,context,arguments:input}),encoding:'utf8',timeout:10000,maxBuffer:1048576});\n"
+        "let result;try{result=JSON.parse(reply.stdout);}catch{throw Object.assign(Error('Entry binding protocol failed'),{code:'ADAPTER_ENTRY_FAILED'});}\n"
+        "if(reply.error||reply.status!==0||result.ok!==true)throw Object.assign(Error(result.error||'Entry binding failed'),{code:result.code||'ADAPTER_ENTRY_FAILED'});\n"
+        "return result.data;}});\n")
+
+
+def render_entry_bindings(source, site):
+    """Render source-derived field meanings; source browser code is inert evidence only."""
+    result = dict(files={},command=None,source_modules=[],proof=[],replacements={},pending=[],context_schema=deepcopy(CONTEXT_SCHEMA))
+    if site != 'workday':
+        return result
+    if not hasattr(source,'module'):
+        from site_adapter_import import Source
+        source = Source(Path(source))
+    module = source.module('apply_workday')
+    function = next((n for n in module['tree'].body if isinstance(n,ast.FunctionDef) and n.name == 'fill_my_experience'),None)
+    if function is None:
+        result['pending'] = [dict(source='apply_workday.py',symbol='fill_my_experience',reason='Source entry function is absent')]
+        return result
+    try:
+        rules = _rules(function)
+    except (ValueError,TypeError,AttributeError,IndexError) as error:
+        result['pending'] = [dict(source='apply_workday.py',symbol='fill_my_experience',reason=str(error))]
+        return result
+    # Use the actual pure saved-answer matcher, not a second interpretation of its precedence.
+    from site_helper_extensions import _Expansion
+    from site_answer_bindings import _verify
+    expansion = _Expansion(source,'apply')
+    expansion.reference('apply','find_answer')
+    tree = ast.fix_missing_locations(ast.Module(body=[*expansion.imports.values(),*expansion.constants.values(),
+        *[n for n in expansion.functions.values() if n is not None]],type_ignores=[]))
+    _verify(tree,expansion)
+    code = 'from __future__ import annotations\nimport json\n' + ast.unparse(tree) + '\nRULES = ' + repr(rules) + '\n' + RUNNER
+    proof = dict(source='apply_workday.py',symbol='fill_my_experience',
+        source_sha256=hashlib.sha256(ast.unparse(function).encode()).hexdigest(),status='verified',
+        subset='current observed entry field bindings',
+        proof=['test_site_entry_bindings.py::test_entry_bindings_through_public_opencli',
+               'test_site_entry_bindings.py::test_ambiguous_or_incomplete_observations_hold'])
+    result.update(files={'entry-bindings.py':code,'entry-bindings.js':_command(site)},
+        command=dict(name='entry-bindings',site=site,browser=False,transport='public',help='Bind current observed Workday entry fields to the chosen profile snapshot.'),
+        source_modules=sorted({'apply_workday.py',*[name+'.py' for name,_ in (*expansion.functions,*expansion.constants)]}),proof=[proof],
+        entry_rules=rules, normalizations=[dict(source_key='company',profile_path='work_history',item_path='employer',
+            provenance='apply_workday.fill_my_experience j[company]; explicit canonical work_history employer mapping',conflict='hold')],
+        entry_resolver=dict(company='entry-bindings',arguments=['--helper','resolve-entries'],context_schema=deepcopy(CONTEXT_SCHEMA),version=1,enabled=True))
+    return result

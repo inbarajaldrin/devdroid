@@ -1,0 +1,453 @@
+{
+  "context": {
+    "profile": {
+      "work_history": [
+        {
+          "title": "Engineer",
+          "employer": "New Corp",
+          "description": "Build tools",
+          "current": true,
+          "start": "2022-01",
+          "end": null
+        },
+        {
+          "title": "Developer",
+          "employer": "Old Corp",
+          "description": "Make tools",
+          "current": false,
+          "start": "2020-01",
+          "end": "2021-12"
+        }
+      ],
+      "education": [
+        {
+          "school": "Example College",
+          "degree": "Bachelor",
+          "field": "Computing",
+          "gpa": "3.8",
+          "gpa_scale": "4",
+          "start": "2016",
+          "end": "2020"
+        }
+      ]
+    },
+    "answers": {}
+  },
+  "page": {
+    "fields": [
+      {
+        "name": "title",
+        "selector": "#new-title",
+        "id": "new-title",
+        "aid": "formField-jobTitle",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "employer",
+        "selector": "#new-employer",
+        "id": "new-employer",
+        "aid": "formField-companyName",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "description",
+        "selector": "#new-description",
+        "id": "new-description",
+        "aid": "formField-roleDescription",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "start",
+        "selector": "#new-start",
+        "type": "date-parts",
+        "write": {
+          "command": "date-parts",
+          "parts": [
+            {
+              "unit": "month",
+              "selector": "#new-start-month",
+              "command": "fill"
+            },
+            {
+              "unit": "year",
+              "selector": "#new-start-year",
+              "command": "fill"
+            }
+          ]
+        },
+        "compare": {
+          "mode": "exact"
+        }
+      },
+      {
+        "name": "title",
+        "selector": "#old-title",
+        "id": "old-title",
+        "aid": "formField-jobTitle",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "employer",
+        "selector": "#old-employer",
+        "id": "old-employer",
+        "aid": "formField-companyName",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "description",
+        "selector": "#old-description",
+        "id": "old-description",
+        "aid": "formField-roleDescription",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "start",
+        "selector": "#old-start",
+        "type": "date-parts",
+        "write": {
+          "command": "date-parts",
+          "parts": [
+            {
+              "unit": "month",
+              "selector": "#old-start-month",
+              "command": "fill"
+            },
+            {
+              "unit": "year",
+              "selector": "#old-start-year",
+              "command": "fill"
+            }
+          ]
+        },
+        "compare": {
+          "mode": "exact"
+        }
+      },
+      {
+        "name": "end",
+        "selector": "#old-end",
+        "type": "date-parts",
+        "write": {
+          "command": "date-parts",
+          "parts": [
+            {
+              "unit": "month",
+              "selector": "#old-end-month",
+              "command": "fill"
+            },
+            {
+              "unit": "year",
+              "selector": "#old-end-year",
+              "command": "fill"
+            }
+          ]
+        },
+        "compare": {
+          "mode": "exact"
+        }
+      },
+      {
+        "name": "school",
+        "selector": "#edu-school",
+        "id": "edu-school",
+        "aid": "formField-school",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "degree",
+        "selector": "#edu-degree",
+        "id": "edu-degree",
+        "aid": "formField-degree",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "field",
+        "selector": "#edu-field",
+        "id": "edu-field",
+        "aid": "formField-fieldOfStudy",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "gpa",
+        "selector": "#edu-gpa",
+        "id": "edu-gpa",
+        "aid": "formField-gradeAverage",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "start",
+        "selector": "#edu-start",
+        "id": "edu-start",
+        "aid": "formField-firstYearAttended",
+        "type": "text",
+        "value": ""
+      },
+      {
+        "name": "end",
+        "selector": "#edu-end",
+        "id": "edu-end",
+        "aid": "formField-lastYearAttended",
+        "type": "text",
+        "value": ""
+      }
+    ],
+    "site_fields": [
+      {
+        "aid": "formField-jobTitle",
+        "label": "title",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#new-title",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-companyName",
+        "label": "employer",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#new-employer",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-roleDescription",
+        "label": "description",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#new-description",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-startDate",
+        "label": "start",
+        "widget": "date",
+        "refs": {
+          "month": {
+            "sel": "#new-start-month",
+            "nth": null
+          },
+          "year": {
+            "sel": "#new-start-year",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-jobTitle",
+        "label": "title",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#old-title",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-companyName",
+        "label": "employer",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#old-employer",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-roleDescription",
+        "label": "description",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#old-description",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-startDate",
+        "label": "start",
+        "widget": "date",
+        "refs": {
+          "month": {
+            "sel": "#old-start-month",
+            "nth": null
+          },
+          "year": {
+            "sel": "#old-start-year",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-endDate",
+        "label": "end",
+        "widget": "date",
+        "refs": {
+          "month": {
+            "sel": "#old-end-month",
+            "nth": null
+          },
+          "year": {
+            "sel": "#old-end-year",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-school",
+        "label": "school",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#edu-school",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-degree",
+        "label": "degree",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#edu-degree",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-fieldOfStudy",
+        "label": "field",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#edu-field",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-gradeAverage",
+        "label": "gpa",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#edu-gpa",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-firstYearAttended",
+        "label": "start",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#edu-start",
+            "nth": null
+          }
+        }
+      },
+      {
+        "aid": "formField-lastYearAttended",
+        "label": "end",
+        "widget": "text",
+        "refs": {
+          "input": {
+            "sel": "#edu-end",
+            "nth": null
+          }
+        }
+      }
+    ],
+    "repeaters": [
+      {
+        "name": "Work",
+        "selector": "#work",
+        "entries": [
+          {
+            "selector": "#job-new",
+            "name": "job-new",
+            "field_selectors": [
+              "#new-title",
+              "#new-employer",
+              "#new-description",
+              "#new-start-month",
+              "#new-start-year"
+            ],
+            "save_control": null
+          },
+          {
+            "selector": "#job-old",
+            "name": "job-old",
+            "field_selectors": [
+              "#old-title",
+              "#old-employer",
+              "#old-description",
+              "#old-start-month",
+              "#old-start-year",
+              "#old-end-month",
+              "#old-end-year"
+            ],
+            "save_control": null
+          }
+        ],
+        "add_control": {
+          "selector": "#work-add"
+        }
+      },
+      {
+        "name": "Education",
+        "selector": "#education",
+        "entries": [
+          {
+            "selector": "#school-one",
+            "name": "school-one",
+            "field_selectors": [
+              "#edu-school",
+              "#edu-degree",
+              "#edu-field",
+              "#edu-gpa",
+              "#edu-start",
+              "#edu-end"
+            ],
+            "save_control": {
+              "selector": "#school-save",
+              "name": "Save",
+              "visible_name": "Save",
+              "accessible_name": "Save",
+              "tag": "button",
+              "type": "button",
+              "enabled": true,
+              "non_submitting": true,
+              "evidence": "Isolated fixture Save edits this entry only."
+            }
+          }
+        ],
+        "add_control": {
+          "selector": "#education-add"
+        }
+      }
+    ]
+  }
+}
