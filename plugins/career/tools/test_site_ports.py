@@ -98,6 +98,25 @@ def test_shared_site_routing_and_required_field_helpers_execute_in_user_adapter(
     assert not api.describe('application-routing')['registration_needs']
 
 
+def test_module_aliased_review_hash_executes_as_data_without_submit_authority(tmp_path,public_runtime):
+    source=tmp_path/'source';shutil.copytree(FIXTURES/'site-review-alias',source)
+    clis=tmp_path/'clis';receipt=convert(source,clis)
+    assert receipt['complete'] and not receipt['pending']
+    api=SiteAdapters(clis,runner=dependency_run)
+    expected=hashlib.sha256(b'Name: Fixture Person Signed: <date>').hexdigest()
+    texts=['Name: Fixture Person\nSigned: 12/5/2026\nFollow Example Co to stay up to date with their page\n2 hours ago',
+           '12/5/2026\n Name: Fixture Person \nSigned: 2026-12-05\nFollow Other Org to stay up to date with their page\n7 minutes ago']
+    for text in texts:
+        result=api.invoke('linkedin','detail',['--helper','review_key','--input',json.dumps({'text':text})])
+        assert result['result']['data']==expected
+        assert not result['knowledge']['registration_needs']
+    changed=api.invoke('linkedin','detail',['--helper','review_key','--input',json.dumps({'text':texts[0].replace('Fixture Person','Other Person')})])
+    assert changed['result']['data']!=expected
+    with pytest.raises(Refused) as error:api.invoke('linkedin','submit',context={'review_digest':expected})
+    assert error.value.code=='CURRENT_REQUEST_REQUIRED'
+    assert receipt['mapping']['custom_apply.py']
+
+
 def test_converted_material_variant_reads_only_explicit_snapshot(tmp_path,public_runtime):
     source=tmp_path/'source';shutil.copytree(FIXTURES/'site-material-bindings',source)
     clis=tmp_path/'clis';receipt=convert(source,clis)

@@ -132,6 +132,7 @@ class _Expansion:
                 if imported:
                     bindings.update(imported)
                 elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if node.name in bindings:tainted.add(node.name)
                     bindings[node.name] = ('symbol', module, node.name)
                     functions[node.name] = node
                 elif isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -140,7 +141,11 @@ class _Expansion:
                         if isinstance(target, ast.Name):
                             counts[target.id] = counts.get(target.id, 0) + 1
                             alias = bindings.get(node.value.id) if isinstance(node.value, ast.Name) else None
-                            bindings[target.id] = alias if alias and alias[0] in ('module', 'import') else ('symbol', module, target.id)
+                            if (isinstance(node.value,ast.Attribute) and isinstance(node.value.value,ast.Name) and
+                                    (owner:=bindings.get(node.value.value.id)) and owner[0]=='module'):
+                                alias=('symbol',owner[1],node.value.attr)
+                            if target.id in functions:tainted.add(target.id)
+                            bindings[target.id] = alias if alias and alias[0] in ('module', 'import', 'symbol') else ('symbol', module, target.id)
                             constants.setdefault(target.id, copy.deepcopy(node.value))
                         else:
                             tainted.update(part.id for part in ast.walk(target) if isinstance(part, ast.Name))
@@ -255,6 +260,7 @@ class _Expansion:
 
     def reference(self, module, name, *, composite=False):
         info = self.load(module)
+        if name in info['tainted']:return self.missing(module,name)
         node = info['functions'].get(name)
         if isinstance(node, ast.FunctionDef):
             key = (module, name)
@@ -304,13 +310,16 @@ class _Rewrite(ast.NodeTransformer):
                 binding = scope[name]
                 break
         else:
-            binding = self.expansion.load(self.module)['bindings'].get(name)
+            info=self.expansion.load(self.module)
+            binding = ('unknown',self.module,name) if name in info['tainted'] else info['bindings'].get(name)
         seen = set()
         while binding and binding[0] == 'symbol':
             if binding in seen:
                 return ('unknown', self.module, 'cyclic_alias')
             seen.add(binding)
-            target = self.expansion.load(binding[1])['bindings'].get(binding[2])
+            info=self.expansion.load(binding[1])
+            if binding[2] in info['tainted']:return ('unknown',binding[1],binding[2])
+            target = info['bindings'].get(binding[2])
             if target is None or target == binding:
                 break
             binding = target
@@ -322,7 +331,9 @@ class _Rewrite(ast.NodeTransformer):
         if isinstance(node, ast.Attribute):
             owner = self.expression_binding(node.value)
             if owner and owner[0] == 'module':
-                target = self.expansion.load(owner[1])['bindings'].get(node.attr)
+                info=self.expansion.load(owner[1])
+                if node.attr in info['tainted']:return ('unknown',owner[1],node.attr)
+                target = info['bindings'].get(node.attr)
                 return target or ('symbol', owner[1], node.attr)
         return None
 

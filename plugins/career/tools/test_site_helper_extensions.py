@@ -245,3 +245,44 @@ def test_imported_function_defaults_keep_dependency_definition_order(tmp_path):
                            {'shared': 'def default_value(): return "fixture default"'})
     result = port_helpers(helper_tree(source, 'subject'))
     assert run_generated(tmp_path, result, 'lookup', {}) == 'fixture default'
+
+
+def test_module_attribute_function_aliases_follow_detached_pure_closure(tmp_path):
+    source=custom_source(tmp_path,'''import shared as C
+review=C.digest
+other=review
+def public(text):return other(text)
+def parameter(C):return C.get('value')
+''',{'shared':'''import hashlib
+import core as AW
+digest=AW.digest
+raise RuntimeError('ORIGINAL_INITIALIZER')
+''','core':'''import hashlib
+def digest(text):return hashlib.sha256(text.strip().encode()).hexdigest()
+raise RuntimeError('ORIGINAL_INITIALIZER')
+'''})
+    before={name:ast.dump(data['tree'],include_attributes=True) for name,data in source.modules.items()}
+    result=port_helpers(helper_tree(source,'subject'),selected=['public','parameter'])
+    assert set(result['helpers'])=={'public','parameter'}
+    assert 'ORIGINAL_INITIALIZER' not in result['source']
+    assert run_generated(tmp_path,result,'public',{'text':' fixture '})==hashlib.sha256(b'fixture').hexdigest()
+    assert run_generated(tmp_path,result,'parameter',{'C':{'value':'local'}})=='local'
+    assert all(before[name]==ast.dump(source.modules[name]['tree'],include_attributes=True) for name in before)
+
+
+@pytest.mark.parametrize('subject,dependencies',[
+    ('import shared as C\nalias=C.value\nalias=C.other\ndef public():return alias()\n',
+     {'shared':'def value():return 1\ndef other():return 2\n'}),
+    ('import shared as C\nalias=C.value\ndef public():return alias()\n',
+     {'shared':'def value():return 1\nvalue=load_replacement()\n'}),
+    ('import bridge as C\ndef public():return C.alias()\n',
+     {'bridge':'import second as AW\nalias=AW.alias\n','second':'import bridge as C\nalias=C.alias\n'}),
+    ('import shared as C\nalias=C.value\ndef public():return alias()\n',
+     {'shared':'from pathlib import Path\ndef value():return Path("must-not-read").read_text()\n'}),
+    ('import shared as C\nalias=C.value\ndef public(C):return C.value()\n',
+     {'shared':'def value():return 1\n'}),
+])
+def test_mutated_cyclic_shadowed_or_io_function_alias_cannot_pass_purity_gate(tmp_path,subject,dependencies):
+    source=custom_source(tmp_path,subject,dependencies)
+    result=port_helpers(helper_tree(source,'subject'),selected=['public'])
+    assert 'public' not in result['helpers']
