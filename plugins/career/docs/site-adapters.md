@@ -85,6 +85,10 @@ including in the generated Python dispatcher. Unsupported transitive I/O stays
 pending; branches are never cut out to manufacture a pure result. Pure data
 commands declare `browser: false` and public read transport, so they need no
 speculative employer hostname, registration or browser context.
+Shared pure helpers also keep their exact accepted bodies before the converter
+considers a generic core replacement. They are callable data, not authorization
+or a claim that the workflow consumes every source policy. Browser and storage
+effects still need their own executable port or whole-effect proof.
 
 Submit always requires the callback and an engine-owned context with
 `current_request_id` (32 lowercase hexadecimal characters), nonempty `posting_id`,

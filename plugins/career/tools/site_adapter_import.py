@@ -451,8 +451,15 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
             replacements[row['path']] = dict(READ_JS='reader_source.native_reader_source',
                 browser='integrations.OpenCLIBrowser', application_state='workflow.Workflow')
             nodes = [n for n in source.module(module)['tree'].body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
-            mapped = core_symbols(module,nodes)
-            other = [n.name for n in nodes if n.name not in ('parse_greenhouse','ashby_fields') and n.name not in mapped]
+            # Preserve executable user policy before considering a common facility.
+            # A matching helper name does not establish equivalent answer semantics.
+            ported = port_data('application-routing', module)
+            if ported['helpers']:
+                sites['application-routing']['sources'].append(row['path'])
+            elif not sites['application-routing']['commands'] and not sites['application-routing']['sources']:
+                sites.pop('application-routing')
+            mapped = core_symbols(module,nodes,ported['helpers'])
+            other = [n.name for n in nodes if n.name not in ported['helpers'] and n.name not in mapped]
             if other:
                 pending.append(dict(site='shared', source=row['path'], reason='Verify remaining helpers against shared core replacements', definitions=other))
             continue

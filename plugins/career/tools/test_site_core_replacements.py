@@ -128,3 +128,41 @@ def resolve_key(key, profile, field, ats, resume, rec):
         result=adapter.invoke('application-routing','detail',['--helper','submission_name','--input',json.dumps(arguments)])
         assert result['result']==dict(ok=True,data=expected)
     assert (source/'apply.py').read_text()==original
+
+
+def test_shared_pure_policy_runs_verbatim_instead_of_claiming_generic_equivalence(tmp_path,public_runtime):
+    from site_adapters import SiteAdapters
+    source=tmp_path/'source';source.mkdir()
+    original='''raise AssertionError("ORIGINAL_MODULE_MUST_NOT_EXECUTE")
+
+def norm(value):
+    return str(value).strip().replace(' ', '_').upper()
+
+def choose_option(options, value, alternatives=None):
+    candidates = [norm(value)] + [norm(item) for item in alternatives or []]
+    matches = [index for index, option in enumerate(options) if norm(option) in candidates]
+    return matches[-1] if matches else None
+
+def profile_drift(profile, saved):
+    return [key for key, value in saved.items() if profile.get(key) != value]
+
+def stage_for_submission(path):
+    return original_filesystem_writer(path)
+'''
+    (source/'apply.py').write_text(original)
+    destination=tmp_path/'clis';receipt=convert(source,destination)
+    helpers={'norm','choose_option','profile_drift'}
+    assert not helpers & set(receipt['core_replacements']['apply.py'])
+    assert receipt['sites']['application-routing']['data_helpers']['apply']==sorted(helpers)
+    assert any('stage_for_submission' in row.get('definitions',[]) for row in receipt['pending'])
+    assert not receipt['complete'] and not receipt['binding_checks']
+    adapter=SiteAdapters(root=destination,runner=dependency_run)
+    cases=[('norm',{'value':'  source policy  '},'SOURCE_POLICY'),
+           ('choose_option',{'options':['Chosen value','Other','chosen value'],'value':'Chosen value'},2),
+           ('choose_option',{'options':['Other','Alternate'],'value':'Missing','alternatives':['Alternate']},1),
+           ('profile_drift',{'profile':{'title':'New'},'saved':{'title':'Old','name':'Saved'}},['title','name'])]
+    for helper,arguments,expected in cases:
+        result=adapter.invoke('application-routing','detail',['--helper',helper,'--input',json.dumps(arguments)])
+        assert result['result']==dict(ok=True,data=expected)
+    assert (source/'apply.py').read_text()==original
+    assert not receipt['sites']['application-routing'].get('field_resolver')
