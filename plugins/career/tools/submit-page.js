@@ -19,6 +19,7 @@
     initialControl.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
     const elements=new Set(dom.all('*'));
     const nativeControls=new Set(Array.from(elements).filter(el=>el.matches('input,select,textarea')));
+    const nativeValues=new Map(Array.from(nativeControls).map(el=>[el,el.value]));
     const files=new Map(Array.from(nativeControls).filter(el=>el.matches('input[type=file]')).map(el=>[el,Array.from(el.files || [])]));
     const hashed=await readForm(true);
     const nativeHashes=new Map();
@@ -57,9 +58,15 @@
       if (!same(row.choice_identity,field.choice_identity) || !same(earlier.choice_identity,field.choice_identity)) return refuse();
       const nativeType=el.tagName==='TEXTAREA'?'textarea':el.tagName==='SELECT'?'select':el.type;
       if (el.matches('input,select,textarea') && ['fill','type','select','check','uncheck'].includes(field.write?.command) && nativeType!==field.type) return refuse();
-      for (const part of field.write?.parts || []) {
+      const dateParts=field.write?.command==='date-parts';
+      if (dateParts && (field.date_parts_valid!==true || !Array.isArray(field.write.parts) || !field.write.parts.length ||
+          !Array.isArray(field.part_values) || field.part_values.length!==field.write.parts.length ||
+          field.part_values.some(value=>typeof value!=='string') || !same(earlier.part_values,field.part_values) ||
+          !same(earlier.write?.parts,field.write.parts))) return refuse();
+      for (const [index,part] of (field.write?.parts || []).entries()) {
         const member=dom.resolve(part.selector);
         if (!nativeControls.has(member) || !dom.contains(el,member) || member.disabled || member.matches(':disabled') || dom.closest(member,'[inert],[aria-disabled=true]')) return refuse();
+        if (dateParts && (member.value!==field.part_values[index] || nativeValues.get(member)!==field.part_values[index])) return refuse();
       }
       let value=field.value;
       if (field.write?.command==='upload') {
@@ -93,6 +100,11 @@
       } else if (field.write?.command==='choose-option') {
         const options=Object.entries(field.option_selectors || {}).map(([label,path])=>({label,el:dom.resolve(path)}));
         if (!same(options.map(option=>option.label),field.options) || options.some(option=>!elements.has(option.el) || !dom.contains(el,option.el))) return refuse();
+        if (options.some(option=>!option.el.matches('button') || text(option.el)!==option.label || !['true','false'].includes(option.el.getAttribute('aria-pressed')))) return refuse();
+        const selected=options.filter(option=>option.el.getAttribute('aria-pressed')==='true');
+        if (selected.length>1) return refuse();
+        value=selected[0]?.label || '';
+        if (value!==field.value) return refuse();
         const chosen=options.find(option=>option.label===value);
         if (value && (!chosen || chosen.el.disabled || chosen.el.matches(':disabled') || dom.closest(chosen.el,'[inert],[aria-disabled=true]'))) return refuse();
       }

@@ -262,7 +262,7 @@ def test_composite_date_container_and_member_disabled_checks(reader,tmp_path,dis
     approved=prepare(reader,tmp_path)
     reader.command('eval',"document.body.insertAdjacentHTML('beforeend','<fieldset id=date><legend>Start date</legend><label>Month<input id=month value=11></label><label>Year<input id=year value=2026></label></fieldset>');true")
     source='''(async hashFiles=>{const page=await BASE(hashFiles),group=document.querySelector('#date');
-      page.fields.push({name:'Start date',type:'date-parts',required:false,options:[],context:'',selector:'#date',value:group.querySelector('#year').value+'-'+group.querySelector('#month').value.padStart(2,'0'),date_parts_valid:true,write:{command:'date-parts',parts:[{unit:'month',selector:'#month',command:'fill'},{unit:'year',selector:'#year',command:'fill'}]},compare:{mode:'exact'}});return page;})'''.replace('BASE',reader_source())
+      page.fields.push({name:'Start date',type:'date-parts',required:false,options:[],context:'',selector:'#date',value:group.querySelector('#year').value+'-'+group.querySelector('#month').value.padStart(2,'0'),part_values:[group.querySelector('#month').value,group.querySelector('#year').value],date_parts_valid:true,write:{command:'date-parts',parts:[{unit:'month',selector:'#month',command:'fill'},{unit:'year',selector:'#year',command:'fill'}]},compare:{mode:'exact'}});return page;})'''.replace('BASE',reader_source())
     approve_extra(reader,approved,source)
     approved['dry_run']=True
     if disabled!='none':
@@ -281,3 +281,83 @@ def test_completed_personal_checkbox_matches_structural_shadow_locator(reader,tm
     approved['dry_run']=True
     assert reader.command('eval',submit_source(approved,source))=={'career_preflight':True,'nonce':approved['nonce']}
     assert clicks(reader)==0
+
+
+def composite_case(reader,tmp_path,kind):
+    approved=prepare(reader,tmp_path)
+    markup=('<fieldset id="date"><legend>Start date</legend><label>Month<input id="month" value="11"></label><label>Year<input id="year" value="2026"></label></fieldset>' if kind=='date' else
+            '<div id="answer"><button id="yes" type="button" aria-pressed="true">Yes</button><button id="no" type="button" aria-pressed="false">No</button></div>')
+    evaluate(reader,"(() => {const host=document.createElement('demo-composite');dom.root(dom.all('select')[0]).append(host);host.attachShadow({mode:'open'}).innerHTML="+json.dumps(markup)+";return true;})()")
+    extra=r'''const dom=(ROOTS)(document),path=el=>{const p=dom.locator(el);return p.roots.length?p:p.selector;};
+      const group=dom.all('#date,#answer')[0];
+      if(group.id==='date') {
+        const members=['month','year'].map(unit=>group.querySelector('#'+unit));
+        const part_values=members.map(el=>el.value);
+        const parts=members.map((el,index)=>({unit:['month','year'][index],selector:path(el),command:'fill'}));
+        page.fields.push({name:'Start date',selector:path(group),type:'date-parts',required:false,options:[],context:'',
+          value:part_values.every(value=>!value)?'':part_values[1]+'-'+part_values[0].padStart(2,'0'),part_values,date_parts_valid:true,write:{command:'date-parts',parts},compare:{mode:'exact'}});
+      } else {
+        const buttons=Array.from(group.querySelectorAll('button'));
+        page.fields.push({name:'Available weekends',selector:path(group),type:'radio',required:false,options:['Yes','No'],context:'',
+          value:buttons.find(el=>el.getAttribute('aria-pressed')==='true')?.textContent || '',option_selectors:Object.fromEntries(buttons.map(el=>[el.textContent,path(el)])),
+          choice_identity:{prompt:'synthetic-weekend-question'},write:{command:'choose-option',option:true},compare:{mode:'exact'}});
+      }'''.replace('ROOTS',root_source())
+    source='(async hashFiles=>{const page=await '+reader_source()+'(hashFiles);'+extra+'return page;})'
+    approve_extra(reader,approved,source)
+    return approved,source
+
+
+def stale_final_reader(source,script):
+    """Mutate only after the complete final composite snapshot already exists."""
+    return '(async hashFiles=>{const page=await '+source+'(hashFiles);if(!hashFiles){const dom=('+root_source()+')(document);'+script+'}return page;})'
+
+
+@pytest.mark.parametrize('dry_run',[True,False])
+@pytest.mark.parametrize('kind,script',[
+    ('date',"dom.all('#month')[0].value='12';"),
+    ('date',"dom.all('#year')[0].value='2027';"),
+    ('date',"const member=dom.all('#month')[0];member.replaceWith(member.cloneNode());"),
+    ('choice',"dom.all('#yes')[0].setAttribute('aria-pressed','false');dom.all('#no')[0].setAttribute('aria-pressed','true');"),
+    ('choice',"dom.all('#no')[0].setAttribute('aria-pressed','true');"),
+    ('choice',"dom.all('#yes')[0].setAttribute('aria-pressed','false');"),
+    ('choice',"dom.all('#yes')[0].removeAttribute('aria-pressed');"),
+    ('choice',"dom.all('#yes')[0].textContent='Changed answer';"),
+])
+def test_composite_values_mutated_after_final_reader_never_create_intent_or_click(reader,tmp_path,dry_run,kind,script):
+    approved,source=composite_case(reader,tmp_path,kind)
+    approved['dry_run']=dry_run
+    assert_refused(reader,approved,source=stale_final_reader(source,script))
+
+
+@pytest.mark.parametrize('kind',['date','choice'])
+def test_unchanged_composite_snapshot_preflights_then_clicks_once(reader,tmp_path,kind):
+    approved,source=composite_case(reader,tmp_path,kind)
+    assert reader.command('eval',submit_source({**approved,'dry_run':True},source))=={'career_preflight':True,'nonce':approved['nonce']}
+    assert clicks(reader)==0
+    assert reader.command('eval',submit_source(approved,source))['career_submit'] is True
+    assert clicks(reader)==1
+    assert reader.command('eval',submit_source(approved,source))['code']=='ALREADY_ATTEMPTED'
+    assert clicks(reader)==1
+
+
+@pytest.mark.parametrize('mutation',[
+    'delete field.part_values;',
+    'field.part_values=["11"];',
+    'field.part_values=[11,"2026"];',
+    'field.part_values=["12","2026"];',
+    'field.date_parts_valid=false;',
+])
+def test_composite_raw_value_contract_must_match_actual_native_parts(reader,tmp_path,mutation):
+    approved,source=composite_case(reader,tmp_path,'date')
+    source='(async hashFiles=>{const page=await '+source+'(hashFiles);const field=page.fields.find(field=>field.type==="date-parts");'+mutation+'return page;})'
+    assert_refused(reader,approved,source=source)
+
+
+@pytest.mark.parametrize('phase',['approved','earlier'])
+def test_choice_prompt_identity_matches_both_approval_and_hash_read(reader,tmp_path,phase):
+    approved,source=composite_case(reader,tmp_path,'choice')
+    if phase=='approved':
+        next(row for row in approved['rows'] if row['name']=='Available weekends')['choice_identity']={'prompt':'another-question'}
+    else:
+        source='(async hashFiles=>{const page=await '+source+'(hashFiles);if(hashFiles)page.fields.find(field=>field.name==="Available weekends").choice_identity={prompt:"another-question"};return page;})'
+    assert_refused(reader,approved,source=source)
