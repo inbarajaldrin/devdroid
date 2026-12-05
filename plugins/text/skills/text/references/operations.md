@@ -338,12 +338,20 @@ must be chosen for that agent rather than inferred from inbound text. Changing a
 refuses until they are applied to that agent or a new homeKey is chosen through a
 confirmed rule change; the old powers are never silently reused. Home IDs are
 saved after readiness/completion or an actual response, not just process creation.
-Claude UUIDs follow moved/forked sessions. Swipe-replies include the complete quoted
-body and saved attachment path unless the receiving agent's current conversation proves
+Claude UUIDs follow moved/forked sessions. The user's swipe-reply with agent tags
+reaches only those tagged agents; tag the replied-to agent too to include it.
+For example, swipe-reply to plan47's message with `@plan29 what do you think?`:
+only plan29 receives it, with plan47's message attached as quoted context. If no tag
+matches, nobody receives it and the user gets the unmatched-tag notice. An untagged
+swipe reaches only the replied-to agent; swipe controls (`send`, `confirm`, `discard`,
+`renew`, `resend`, `allow`, `ask`, `deny`) and `/rename` keep their usual behavior.
+Other people's swipe-replies keep their existing routing and access checks.
+Swipe-replies include the complete quoted body and saved attachment path unless
+the receiving agent's current conversation proves
 the complete message is already visible. Missing, ambiguous, unreadable or over-budget
 history includes the quote. If a legacy record lacks the full message, the delivery asks
 for it; obtain the missing text before relying on it. Quotes are never shortened to
-snippets, and reply-to routing stays the same for both harnesses.
+snippets. These routing and context rules apply to both harnesses.
 
 Codex uses `/ask --mid-turn --exact` for full thread UUIDs. Active turns are steered
 without interrupting; idle turns start normally. A typed turn-ended rejection allows

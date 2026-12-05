@@ -4,8 +4,14 @@ description: Talk with the user and other people over WhatsApp, and let their me
 ---
 
 WhatsApp is a conversation with a return address. Put the agent’s readable name on a
-message to the user so a swipe-reply reaches that agent through /ask. Answer a message
-using the `reply <id>` in its compact `[WhatsApp · chat · sender · mode · via <account> · reply <id>]`
+message to the user so an untagged swipe-reply reaches that agent through /ask.
+The user's swipe-reply with agent tags reaches only those agents, carrying the replied-to
+message as quoted context. To include the replied-to agent, tag it too. For example,
+swipe-reply to plan47's message with `@plan29 what do you think?`: only plan29 receives
+it, with plan47's message attached. If no tag matches, nobody receives it and the user
+gets the unmatched-tag notice. Untagged swipe controls and `/rename` keep their usual behavior.
+Answer a message using the `reply <id>` in its compact
+`[WhatsApp · chat · sender · mode · via <account> · reply <id>]`
 header, so the answer stays beside the right message. Run
 `node "<plugin>/scripts/text.cjs" respond --stdin` and feed literal JSON
 `{"deliveryId":"<id>","message":"your answer"}` through a tool’s stdin or a literal file.
@@ -60,10 +66,10 @@ through `/ask`. Older unnamed stopped agents stay off the roster. Resume failure
 are held with a reason through ordinary delivery handling. An unmatched @tag from the user gets
 a short notice in their own chat, or the notice chat for shared conversations; matched
 agents still receive the message. Saved wake words and configured names count as matches.
-In chats that wake an agent on every message, agent tags reach only the tagged agents.
+In chats that wake an agent on every message, the user's agent tags reach only the tagged agents.
 The chat's target receives the message only when tagged, including by a keyword such
 as @ai. Without an agent tag, messages keep waking the target. If no tag matches,
-nobody receives the message.
+nobody receives the message. Other people's @words keep the chat's existing delivery and access checks.
 Shortened display names have their full @name below the table for routing. A failed
 project group creation needs inspection and group-resolve when its receipt is unknown.
 If the group receipt is already saved, fix rule synchronization and confirm the same
