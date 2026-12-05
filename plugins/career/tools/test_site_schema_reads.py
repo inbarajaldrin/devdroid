@@ -779,3 +779,64 @@ def test_company_lookup_whole_proof_and_dependency_scope_survive_port_validation
     forged=copy.deepcopy(rendered);forged['replacements']['apply.py'].append('norm')
     with pytest.raises(Refused) as error:prepare_port(board_source,'greenhouse','source-read',forged)
     assert error.value.code=='ADAPTER_PORT_PROOF'
+
+
+@pytest.fixture
+def current_policy_source(policy_source):
+    path=policy_source.root/'apply.py'
+    lines=path.read_text().splitlines(keepends=True)
+    node=_policy_node(policy_source,'apply','greenhouse_prefill')
+    lines[node.lineno-1:node.end_lineno]=[(FIXTURES/'policy/greenhouse-current.py').read_text()]
+    path.write_text(''.join(lines))
+    return Source(policy_source.root)
+
+
+def test_current_greenhouse_policy_adds_only_declared_prefill_reference_fallback(current_policy_source):
+    rendered=render_site_reads(current_policy_source,'greenhouse')
+    expected=copy.deepcopy(POLICIES['greenhouse'])
+    expected['prefill'].update(url='current',fallback='record')
+    assert rendered['schema_resolver']['policy']==expected
+    proof=next(row for row in rendered['proof'] if row['symbol']=='greenhouse_prefill')
+    node=_policy_node(current_policy_source,'apply','greenhouse_prefill')
+    assert proof['scope']==proof['subset']=='schema-policy-metadata'
+    assert proof['source_sha256']==hashlib.sha256(ast.unparse(node).encode()).hexdigest()
+    assert 'greenhouse_prefill' not in rendered['replacements']['apply.py']
+
+
+@pytest.mark.parametrize('primary,record,board,status,expected_job',[
+    ('https://boards.greenhouse.io/fixture/jobs/42','https://boards.greenhouse.io/fixture/jobs/43',None,200,'42'),
+    ('https://example.invalid/application','https://boards.greenhouse.io/fixture/jobs/43',None,200,'43'),
+    ('https://example.invalid/application?gh_jid=42','https://boards.greenhouse.io/fixture/jobs/43','fixture',200,'42'),
+    ('https://boards.greenhouse.io/fixture/jobs/42','https://boards.greenhouse.io/fixture/jobs/43',None,503,'42'),
+    ('https://example.invalid/application','https://example.invalid/record',None,200,None),
+])
+def test_current_greenhouse_prefill_parses_current_then_record_before_one_fetch(current_policy_source,tmp_path,public_runtime,primary,record,board,status,expected_job):
+    arguments=dict(phase='prefill',url=primary,record_url=record)
+    if board is not None:arguments['board']=board
+    responses=copy.deepcopy(CASES['greenhouse']['responses']);responses[0]['status']=status
+    data,calls,_=core_read(tmp_path,current_policy_source,'greenhouse',arguments=arguments,responses=responses)
+    assert len(calls)==int(expected_job is not None)
+    if calls:assert '/jobs/'+expected_job+'?' in calls[0]['url']
+    assert data['status']==('available' if expected_job is not None and status==200 else 'unavailable')
+    assert data['evidence']['phase']=='prefill'
+
+
+@pytest.mark.parametrize('phase',[None,'definition'])
+def test_current_greenhouse_gate_keeps_definition_and_no_phase_fallback(current_policy_source,tmp_path,public_runtime,phase):
+    arguments=dict(url='https://example.invalid/application',record_url='https://boards.greenhouse.io/fixture/jobs/43')
+    if phase is not None:arguments['phase']=phase
+    data,calls,_=core_read(tmp_path,current_policy_source,'greenhouse',arguments=arguments)
+    assert data['status']=='available' and len(calls)==1 and '/jobs/43?' in calls[0]['url']
+
+
+def test_current_greenhouse_wrapper_drift_omits_only_policy(current_policy_source,tmp_path,public_runtime):
+    path=current_policy_source.root/'apply.py'
+    tree=ast.parse(path.read_text())
+    next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='greenhouse_prefill').body.append(ast.Pass())
+    path.write_text(ast.unparse(tree))
+    changed=Source(current_policy_source.root)
+    rendered=render_site_reads(changed,'greenhouse')
+    assert 'policy' not in rendered['schema_resolver']
+    assert not any(row['symbol']=='greenhouse_prefill' for row in rendered['proof'])
+    data,calls,_=core_read(tmp_path,changed,'greenhouse')
+    assert data['status']=='available' and len(calls)==1

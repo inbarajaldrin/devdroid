@@ -38,6 +38,15 @@ even if an explicitly supplied application URL equals the primary. Without phase
 the existing `record_url` fallback behavior is unchanged. Phase is returned in
 evidence, not added to the definition's source identity.
 
+The separate byte-captured `greenhouse-current.py` recognizes the full Greenhouse
+wrapper with `*more_urls`. Only that exact additional AST gate changes its
+prefill policy to `url:"current",fallback:"record"`. It parses the current URL,
+then the explicit raw record URL if no reference was found, before one fetch.
+An HTTP failure for a valid current reference never causes a record retry. The
+older gate, definition phase and no-phase reads keep their declared behavior.
+This two-reference application effect remains scoped metadata; arbitrary extra
+wrapper URLs and the complete wrapper are not retired by its recognition.
+
 Greenhouse native keys are actual DOM ids; Ashby keys are actual field paths;
 Workable keys use actual native names. Accessible labels and arbitrary AIDs are
 not native key proof. Workable's data-ui fallback needs a separately proven

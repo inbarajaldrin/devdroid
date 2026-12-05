@@ -63,6 +63,7 @@ _POLICY_HASHES = {
     'norm_label': _HASHES['apply']['norm_label'],
     'prepare': '1f5ddc3d47d45f1da1244934e9c696eb28284af62e3c9c8acd876a980732ca8a'
 }
+_CURRENT_GREENHOUSE_PREFILL = 'd9cde103ed9e5ac24788bdc505a3376694801f4471c881afff158b4337ca19c0'
 _POLICY_SHARED = ['form_definition', 'definition_blockers', 'required_gaps', 'norm_label']
 _POLICY_SOURCES = {
     'greenhouse': {'apply': [*_POLICY_SHARED, 'greenhouse_prefill', 'greenhouse_board_for']},
@@ -220,7 +221,10 @@ def render_site_reads(source, site):
         for name in names:
             node = definitions.get(name)
             try:
-                matched = node is not None and _fingerprint(node) == _POLICY_HASHES[name]
+                accepted = {_POLICY_HASHES[name]}
+                if site == 'greenhouse' and name == 'greenhouse_prefill':
+                    accepted.add(_CURRENT_GREENHOUSE_PREFILL)
+                matched = node is not None and _fingerprint(node) in accepted
             except (TypeError, ValueError):
                 matched = False
             if not matched:
@@ -228,6 +232,8 @@ def render_site_reads(source, site):
             else:
                 policy_nodes[module, name] = node
     policy = dict(_POLICIES[site], definition_key_transform=dict(op='strip-suffix', suffix='[]')) if policy_ready else None
+    if policy is not None and site == 'greenhouse' and _fingerprint(policy_nodes['apply', 'greenhouse_prefill']) == _CURRENT_GREENHOUSE_PREFILL:
+        policy['prefill'] = dict(policy['prefill'], url='current', fallback='record')
     if policy is not None:
         output['schema_resolver']['policy'] = json.loads(json.dumps(policy))
     board_nodes=_board_closure(source.module('apply')['tree']) if site=='greenhouse' else None
@@ -589,7 +595,7 @@ async function coreSchema(input,fetch){
     const page=hasPage?structuredClone(input.page_fields):null;
     if(CORE_SITE==='greenhouse'){
       const ref=detached({url,board:input.board})||
-        (phase!=='prefill'&&input.record_url?detached({url:input.record_url,board:input.board}):null);
+        ((phase!=='prefill'||SCHEMA_POLICY?.prefill.fallback==='record')&&input.record_url?detached({url:input.record_url,board:input.board}):null);
       if(!ref)return result('unavailable',null,'The URLs and explicit board contain no Greenhouse job reference.');
       source.definition='greenhouse_fields';
       const data=await fetch_greenhouse_schema({token:ref[0],job_id:ref[1]},readFetch);
