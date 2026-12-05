@@ -246,6 +246,7 @@ def _check_ask(question, kind, options, applies_to, context, posting_id):
     applies_to = applies_to or {"note": True}
     if not isinstance(applies_to, dict):
         raise AskError("--applies-to must be a JSON object")
+    _boolean_profile_target(kind, applies_to)
     if applies_to.get("form_question") and not (applies_to.get("posting_id") or posting_id):
         raise AskError("a form_question needs a posting_id")
     if applies_to.get("ruling") and applies_to["ruling"] != "approve":
@@ -446,6 +447,25 @@ def normalize_answer(q: dict, text) -> str:
     return a      # text, or a confirm-kind question answered with an edited replacement
 
 
+def _boolean_profile_target(kind, target):
+    if 'profile_value_type' not in target:
+        return False
+    if target['profile_value_type'] != 'boolean':
+        raise AskError('The explicit profile value type must be boolean.')
+    key = target.get('profile_key')
+    if not isinstance(key, str) or not key.strip() or any(not part or part.strip() != part for part in key.split('.')):
+        raise AskError('A typed profile answer needs an explicit dotted profile key.')
+    if kind != 'yesno':
+        raise AskError('A boolean profile fact needs a yesno question.')
+    return True
+
+
+def _boolean_profile_value(text):
+    if not isinstance(text, str) or text.strip() not in ('Yes', 'No'):
+        raise AskError('A boolean profile fact must be answered exactly Yes or No.')
+    return text.strip() == 'Yes'
+
+
 # ── delivery to the asking session ───────────────────────────────────
 
 def session_from_env() -> str | None:
@@ -625,6 +645,8 @@ def answer(paths: Paths, qid: str, text, by: str = "session", apply_now: bool = 
     by = str(by or "session")[:40]
     with locked(paths):
         q = read_q(paths, qid)
+        if _boolean_profile_target(q.get('kind'), q.get('applies_to') or {}):
+            _boolean_profile_value(text)
         validate_form_action(paths, q, text)
         q["answer"] = normalize_answer(q, text)
         if n is not None:
@@ -791,17 +813,18 @@ def _effect(paths: Paths, q: dict) -> str:
             return key + " saved"
     if to.get("profile_key"):
         key = str(to["profile_key"])
+        value = _boolean_profile_value(ans) if _boolean_profile_target(q.get('kind'), to) else ans
         if key.startswith("standard_answers."):
-            value = yaml.safe_load(paths.profile.read_text()) or {}
-            value.setdefault("standard_answers", {})[key[len("standard_answers."):]] = ans
-            _write_text(paths.profile, yaml.safe_dump(value, sort_keys=False))
+            profile = yaml.safe_load(paths.profile.read_text()) or {}
+            profile.setdefault("standard_answers", {})[key[len("standard_answers."):]] = value
+            _write_text(paths.profile, yaml.safe_dump(profile, sort_keys=False))
             return "standard answer corrected"
         only_clear = q.get("kind") == "confirm" and ans == "Confirmed"
         text = paths.profile.read_text(encoding="utf-8")
-        new, what = set_profile_value(text, key, None if only_clear else ans,
+        new, what = set_profile_value(text, key, None if only_clear else value,
                                       note=f"answered {q['answered_at'][:10]}")
         if new != text:
-            _check_yaml(new, key, None if only_clear else ans)
+            _check_yaml(new, key, None if only_clear else value)
             _write_text(paths.profile, new)
         return f"profile.yml {key}: {what}"
     if to.get("job_site"):
@@ -879,6 +902,8 @@ def _check_yaml(text: str, key: str, value) -> None:
         if cur.get("confirm"):
             raise AskError(f"profile edit check failed: {key} still has confirm: true")
         cur = cur.get("value")
+    if type(value) is bool and (type(cur) is not bool or cur is not value):
+        raise AskError(f"profile edit check failed: {key} needs an actual boolean")
     if value is not None and str(cur) != str(value):
         raise AskError(f"profile edit check failed: {key} reads back {cur!r}, wanted {value!r}")
 
@@ -1080,8 +1105,8 @@ def _locate(lines: list[str], parts: list[str]):
     raise AskError("profile.yml: empty key")
 
 
-def _yaml_scalar(v: str) -> str:
-    return json.dumps(str(v), ensure_ascii=False)   # a JSON string is a valid YAML double-quoted scalar
+def _yaml_scalar(v: str | bool) -> str:
+    return json.dumps(v if type(v) is bool else str(v), ensure_ascii=False)
 
 
 def _scan_scalar(s: str) -> int:
@@ -1156,19 +1181,37 @@ def _split_flow(inner: str) -> list[tuple[str, str]]:
     return out
 
 
-def set_profile_value(text: str, key: str, value: str | None, note: str = "answered") -> tuple[str, str]:
+def set_profile_value(text: str, key: str, value: str | bool | None, note: str = "answered") -> tuple[str, str]:
     """Set `key` (dotted, list indices allowed) to `value` and drop its `confirm: true`. value None = only drop
     the flag. Edits the lines in place; every comment and every other line is kept byte for byte."""
     # Empty inline parents cannot accept indented children.
-    if re.search(r":\s*\{\}\s*(?:#.*)?$", text, re.M):
+    if (re.search(r":\s*\{\}\s*(?:#.*)?$", text, re.M) or
+            type(value) is bool and re.search(r'^\s*-\s+\{\}\s*(?:#.*)?$', text, re.M)):
         data = yaml.safe_load(text) or {}
         node = data
         parts = key.split(".")
         for part in parts[:-1]:
-            if not isinstance(node, dict) or part not in node:
+            if isinstance(node, list) and part.isdigit() and int(part) < len(node):
+                node = node[int(part)]
+            elif isinstance(node, dict) and part in node:
+                node = node[part]
+            else:
                 raise AskError("profile.yml: missing intermediate key")
-            node = node[part]
         if isinstance(node, dict) and not node and value is not None:
+            if type(value) is bool:
+                lines = text.split('\n')
+                location = _locate(lines, parts)
+                if location[0] != 'missing':
+                    raise AskError('profile.yml: cannot preserve the empty mapping layout')
+                _, start, end, child = location
+                if start < end and re.fullmatch(r'\s*-\s+\{\}\s*(?:#.*)?', lines[start]):
+                    lines[start] = lines[start].replace('{}', parts[-1] + ': ' + _yaml_scalar(value), 1)
+                elif start and re.search(r':\s*\{\}\s*(?:#.*)?$', lines[start - 1]):
+                    lines[start - 1] = lines[start - 1].replace('{}', '', 1)
+                    lines.insert(start, f"{' ' * child}{parts[-1]}: {_yaml_scalar(value)}   # {note}")
+                else:
+                    raise AskError('profile.yml: cannot preserve the empty mapping layout')
+                return '\n'.join(lines), 'added = ' + repr(value)
             node[parts[-1]] = value
             return yaml.safe_dump(data, sort_keys=False), "added = " + repr(value)
     lines = text.split("\n")
