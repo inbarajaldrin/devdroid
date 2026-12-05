@@ -236,6 +236,9 @@ def test_human_confirmation_expires_with_legal_context(reader, tmp_path, monkeyp
     browser.state=read_json(browser._path('owned-choice'))
     with pytest.raises(Refused):browser.read()
     previous=browser.pending_human
+    foreign=tmp_path/'data/questions/foreign-confirmed.json'
+    write_json(foreign,{'status':'answered','answer':'Confirmed','applies_to':{'human_scope':{**previous,'url':'https://other-employer.invalid/private-role'}}})
+    assert 'other-employer.invalid' not in browser._reader()
     write_json(tmp_path/'data/questions/confirmed.json',{'status':'answered','answer':'Confirmed','applies_to':{'human_scope':previous}})
     page=browser.read()
     assert page['fields'][0]['human_completed']

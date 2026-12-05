@@ -419,11 +419,12 @@ class OpenCLIBrowser:
         prompt_reader = Path(__file__).with_name('prompt-page.js').read_text().strip()
         from field_policy import HUMAN_SCOPE_FIELDS
         confirmed_scopes = []
+        current_urls = {(self.state or {}).get(key) for key in ('origin','choice_url')} - {None}
         for path in (self.root / 'data/questions').glob('*.json'):
             question = read_json(path, {})
             if isinstance(question, dict) and question.get('status') == 'answered' and question.get('answer') == 'Confirmed':
                 scope = (question.get('applies_to') or {}).get('human_scope')
-                if isinstance(scope, dict) and isinstance(scope.get('fields'), list):
+                if isinstance(scope, dict) and scope.get('url') in current_urls and isinstance(scope.get('fields'), list):
                     confirmed_scopes.append(scope)
         source = """(async (hashFiles=true, catalog={}, workspaceReader=PAGE_SCRIPT) => {
           const core=await BASE(hashFiles,catalog,STOPS);
