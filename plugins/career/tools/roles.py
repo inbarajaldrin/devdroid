@@ -39,6 +39,30 @@ def fingerprint(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def context_configuration(selected):
+    """Validate explicit capacity at configuration time; unknown is not a claim.
+
+    model_context_tokens is optional provider evidence in the selected role.
+    No model catalog or provider capacity is inferred from a model name.
+    """
+    app = selected['app']
+    if app == 'codex':
+        return dict(requested_auto_compact_tokens=None, configured_auto_compact_tokens=None,
+                    effective_auto_compact_tokens=None, effective_availability='not-applicable',
+                    model_context_tokens=None, availability='not-applicable', context_env={})
+    if app != 'claude':
+        raise Refused('AGENT_CONFIG', 'Company agents require an explicitly chosen Claude or Codex app.')
+    capacity = selected.get('model_context_tokens')
+    if capacity is not None and (type(capacity) is not int or capacity < 1):
+        raise Refused('ROLE_CONTEXT_CONFIG', 'Model context capacity must be a positive token count or unknown.')
+    if capacity is not None and capacity < 400000:
+        raise Refused('ROLE_CONTEXT_CAPACITY', 'The selected model cannot provide a 400k auto-compact window; choose a supported model explicitly.')
+    return dict(requested_auto_compact_tokens=400000, configured_auto_compact_tokens=400000,
+                effective_auto_compact_tokens=None, effective_availability='unobserved',
+                model_context_tokens=capacity, availability='unknown' if capacity is None else 'supported',
+                context_env={'CLAUDE_CODE_AUTO_COMPACT_WINDOW': '400000'})
+
+
 class RoleCatalog:
     """User role files win over workspace settings and shipped recommendations.
 
@@ -123,6 +147,60 @@ class RoleCatalog:
             if not value['complete']:
                 raise Refused('ROLE_INCOMPLETE', 'Choose and confirm ' + ', '.join(value['missing']) + ' for ' + value['name'] + '.')
         return value
+
+    def _worker_depends_on(self, changed):
+        name, seen = 'worker', set()
+        while name not in seen:
+            if name in changed:
+                return True
+            seen.add(name)
+            try:
+                selected = self._load(name)
+                if not selected['enabled'] or not selected.get('merged_into'):
+                    return False
+                name = role_name(selected['merged_into'])
+            except Refused:
+                # An unrelated edit does not acquire validation of another role.
+                return False
+        return False
+
+    def validate_worker_context(self, *, changed_roles=None, settings=None, overrides=None):
+        """Pure capacity validation for current or staged effective worker choices.
+
+        settings, when supplied, is the complete staged settings object. overrides
+        maps role names to {settings: full_front_matter, prompt: text} for pending
+        role files. Neither the catalog, inputs nor workspace are mutated.
+        changed_roles=None checks the worker; otherwise only edits on its active
+        merge chain trigger validation. Disabled/incomplete workers and other
+        providers retain their choices without new role-configuration policy.
+        """
+        if changed_roles is not None:
+            if not isinstance(changed_roles,(list,tuple,set,frozenset)):
+                raise Refused('ROLE_CONFIG', 'Supply the changed role names as a collection.')
+            changed_roles = {role_name(name) for name in changed_roles}
+            if not changed_roles:
+                return None
+        candidate = copy.copy(self)
+        candidate.settings = copy.deepcopy(self.settings if settings is None else settings)
+        candidate._proposed = copy.deepcopy(self._proposed)
+        if (not isinstance(candidate.settings,dict) or not isinstance(candidate.settings.get('roles',{}),dict)
+                or not isinstance(candidate.settings.get('prompts',{}),dict)):
+            raise Refused('ROLE_CONFIG', 'Role settings and prompt mappings must be objects.')
+        if overrides is not None:
+            if not isinstance(overrides,dict):
+                raise Refused('ROLE_CONFIG', 'Supply pending role files as a mapping.')
+            for name, source in overrides.items():
+                role_name(name)
+                if (not isinstance(source,dict) or set(source)!={'settings','prompt'}
+                        or not isinstance(source['settings'],dict) or not isinstance(source['prompt'],str)):
+                    raise Refused('ROLE_CONFIG', 'A pending role file needs full front matter and prompt text.')
+                candidate._proposed[name] = (copy.deepcopy(source['settings']), source['prompt'])
+        if changed_roles is not None and not candidate._worker_depends_on(changed_roles):
+            return None
+        worker = candidate.get('worker')
+        if not worker['enabled'] or not worker['complete'] or worker.get('app') not in ('claude','codex'):
+            return None
+        return context_configuration(worker)
 
     def catalog(self):
         rows, current, overridden = [], {}, set()
@@ -209,9 +287,13 @@ class RoleCatalog:
         candidate = RoleCatalog(self.root, self.settings, defaults=self.defaults)
         candidate._proposed[name] = (settings, prompt)
         candidate.get(name)
+        context = candidate.validate_worker_context(changed_roles=[name])
         self._baseline_defaults()
         write_text(self._path(name, self.root / 'roles'), '---\n' + yaml.safe_dump(settings, sort_keys=False) + '---\n' + prompt)
-        return self.get(name)
+        result = self.get(name)
+        if context is not None:
+            result['worker_context'] = context
+        return result
 
     def configure(self, name, settings, *, confirmed, prompt=None):
         """Save explicitly confirmed source choices while preserving its prompt."""
@@ -232,8 +314,11 @@ class RoleCatalog:
             effective=candidate.get(name)
             if effective['enabled'] and not effective['complete']:
                 raise Refused('ROLE_INCOMPLETE','Choose and confirm '+', '.join(effective['missing'])+' for '+name+'.')
-            self._save(name,chosen,text)
-            return next(row for row in self.catalog()['roles'] if row['requested_role']==name)
+            saved = self._save(name,chosen,text)
+            result = next(row for row in self.catalog()['roles'] if row['requested_role']==name)
+            if 'worker_context' in saved:
+                result['worker_context'] = saved['worker_context']
+            return result
 
     def generate_claude(self):
         """Generate disposable definitions from the same resolved role catalog."""

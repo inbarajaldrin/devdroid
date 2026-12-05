@@ -9,7 +9,7 @@ import sys
 import uuid
 
 from integrations import Agents
-from roles import RoleCatalog
+from roles import RoleCatalog, context_configuration
 from runtime import CODE, Refused, assert_writable, locked, now, read_json, write_json
 
 
@@ -60,30 +60,6 @@ class _ActiveRoles(RoleCatalog):
         if selected['count'] == 0 and selected['editable_settings'].get('enabled', True) is True:
             selected['enabled'] = True
         return selected
-
-
-def context_configuration(selected):
-    """Validate explicit capacity at configuration time; unknown is not a claim.
-
-    model_context_tokens is optional provider evidence in the selected role.
-    No model catalog or provider capacity is inferred from a model name.
-    """
-    app = selected['app']
-    if app == 'codex':
-        return dict(requested_auto_compact_tokens=None, configured_auto_compact_tokens=None,
-                    effective_auto_compact_tokens=None, effective_availability='not-applicable',
-                    model_context_tokens=None, availability='not-applicable', context_env={})
-    if app != 'claude':
-        raise Refused('AGENT_CONFIG', 'Company agents require an explicitly chosen Claude or Codex app.')
-    capacity = selected.get('model_context_tokens')
-    if capacity is not None and (type(capacity) is not int or capacity < 1):
-        raise Refused('ROLE_CONTEXT_CONFIG', 'Model context capacity must be a positive token count or unknown.')
-    if capacity is not None and capacity < 400000:
-        raise Refused('ROLE_CONTEXT_CAPACITY', 'The selected model cannot provide a 400k auto-compact window; choose a supported model explicitly.')
-    return dict(requested_auto_compact_tokens=400000, configured_auto_compact_tokens=400000,
-                effective_auto_compact_tokens=None, effective_availability='unobserved',
-                model_context_tokens=capacity, availability='unknown' if capacity is None else 'supported',
-                context_env={'CLAUDE_CODE_AUTO_COMPACT_WINDOW': '400000'})
 
 
 class CompanyWorkers:
