@@ -74,6 +74,34 @@ def test_upload_ensure_choose_and_fresh_file_guard(subject):
     assert store.path.stat().st_mode & 0o777 == 0o600
 
 
+def test_owned_receipt_validation_is_readonly_and_does_not_attest_to_current_selection(subject):
+    store,path,browser=subject
+    owned=store.ensure(path,CONTEXT,browser);selected=store.choose(path,CONTEXT,browser)
+    before=store.path.read_bytes();actions=deepcopy(browser.actions)
+    browser.cards[0]['selected']=False
+    assert store.owned_upload(owned,path,CONTEXT)==owned
+    assert store.owned_selection(selected,path,CONTEXT)==owned
+    assert store.path.read_bytes()==before and browser.actions==actions
+    with pytest.raises(Refused) as error:store.verify_selection(selected,path,CONTEXT,browser)
+    assert error.value.code=='STORED_FILE_SELECTION_MISMATCH'
+    with pytest.raises(Refused):store.owned_selection(owned,path,CONTEXT)
+
+
+@pytest.mark.parametrize('operation',['ensure','verify_selection'])
+def test_local_bytes_are_rechecked_after_remote_observation_without_new_receipts(subject,operation):
+    store,path,browser=subject
+    owned=store.ensure(path,CONTEXT,browser);selected=store.choose(path,CONTEXT,browser)
+    before=store.path.read_bytes();actions=deepcopy(browser.actions);observe=browser.observe
+    def changed():
+        value=observe();path.write_bytes(b'Changed after the initial local hash.');return value
+    browser.observe=changed
+    with pytest.raises(Refused) as error:
+        if operation=='ensure':store.ensure(path,CONTEXT,browser)
+        else:store.verify_selection(selected,path,CONTEXT,browser)
+    assert error.value.code in ('STORED_FILE_BYTES_CHANGED','STORED_FILE_REUPLOAD_REQUIRED')
+    assert store.path.read_bytes()==before and browser.actions==actions
+
+
 def test_legacy_registry_never_becomes_current_upload_proof(subject):
     store, path, browser = subject
     legacy = store.root / '.private/resume-uploads.json'

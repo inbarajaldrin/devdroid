@@ -191,6 +191,8 @@ class StoredFiles:
             _hold('ACCOUNT_SCOPE', 'Ensure requires an observed account file surface; an application attachment is not an account asset.')
         known = self._known(material, context, before['cards'], saved_in='account')
         if known:
+            if _material(path) != material:
+                _hold('BYTES_CHANGED','The local material changed during the account observation.')
             return deepcopy(known[0])
         return self._upload(path, material, context, adapter, before, 'account')[0]
 
@@ -232,8 +234,8 @@ class StoredFiles:
                                    scope=after['scope'], observed_at=now())
         return result
 
-    def verify_selection(self, receipt, path, context, adapter):
-        """Fresh readback for the caller's current file guard; grants no submit authority."""
+    def owned_upload(self, receipt, path, context):
+        """Read-only registry and local-byte proof; this does not observe a browser."""
         if not isinstance(receipt, dict) or not isinstance(receipt.get('id'), str):
             _hold('RECEIPT', 'Supply a core-owned upload receipt id.')
         owned = self._read()['receipts'].get(receipt['id'])
@@ -242,14 +244,27 @@ class StoredFiles:
         context, material = _context(context), _material(path)
         if owned['context'] != context or owned['material'] != material:
             _hold('REUPLOAD_REQUIRED', 'This upload receipt belongs to different bytes or browser context.')
+        return deepcopy(owned)
+
+    def owned_selection(self, receipt, path, context):
+        """Validate choose's stored scope, without claiming current DOM selection."""
+        owned=self.owned_upload(receipt,path,context)
+        context=_context(context)
         selection = receipt.get('selection')
         if (not isinstance(selection, dict) or selection.get('scope') not in ('account', 'application', 'dialog') or
                 selection.get('context') != context or selection.get('card') != owned['card']):
             _hold('RECEIPT', 'Supply the selection evidence from choose, including its observed scope.')
+        return owned
+
+    def verify_selection(self, receipt, path, context, adapter):
+        """Fresh readback for the caller's current file guard; grants no submit authority."""
+        owned=self.owned_selection(receipt,path,context)
+        context=_context(context)
+        selection=receipt['selection']
         observed = self._observe(adapter, context)
         if observed['scope'] != selection['scope']:
             _hold('CONTEXT_CHANGED', 'The file surface differs from the recorded selection scope; choose again on the current application surface.')
         selected = [card for card in observed['cards'] if card['selected']]
         if len(selected) != 1 or _identity(selected[0]) != owned['card']:
             _hold('SELECTION_MISMATCH', 'The current selected card differs from the owned upload receipt.')
-        return deepcopy(owned)
+        return self.owned_selection(receipt,path,context)

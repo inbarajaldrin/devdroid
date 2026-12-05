@@ -10,6 +10,13 @@ selected card without mutating the page. The caller must run its own current
 request and exact application guard before submitting; this module has no submit
 or approval entrance.
 
+`owned_upload(receipt, path, context)` validates the private registry record and
+current local bytes without browser IO. `owned_selection` additionally validates
+the stored selection scope returned by `choose`. These read-only checks do not
+attest to current DOM selection; use `verify_selection` or the engine's same-DOM
+saved-file guard for that. Remote observations are followed by another local
+byte check before returning live selection proof.
+
 The engine supplies `context={site, account, proof}` with three nonempty strings.
 `proof` is the current opaque sign-in/browser context, not a timestamp invented
 by an adapter or page. A carry, new account or new proof requires a new upload.
