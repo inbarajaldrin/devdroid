@@ -110,3 +110,15 @@ def test_generated_claude_definitions_use_resolved_roles(tmp_path):
     assert 'model: fixture-model' in text and 'effort: high' in text and 'Chosen drafting prompt' in text
     catalog.save('drafter', {'enabled': False}, 'Disabled')
     assert catalog.generate_claude() == []
+
+
+def test_incomplete_generation_preserves_previous_definitions(tmp_path):
+    catalog = RoleCatalog(tmp_path)
+    catalog.save('drafter', selected(app='claude'), 'Chosen drafting prompt')
+    catalog.generate_claude()
+    path = tmp_path / '.private/generated-claude-agents/career-drafter.md'
+    before = path.read_bytes()
+    catalog.save('reviewer', {'app': 'claude'}, 'Incomplete reviewer')
+    with pytest.raises(Refused) as error:
+        catalog.generate_claude()
+    assert error.value.code == 'ROLE_INCOMPLETE' and path.read_bytes() == before

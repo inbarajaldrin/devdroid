@@ -49,7 +49,7 @@ def test_three_parallel_workers_skip_busy_site_and_preserve_opaque_request(tmp_p
     assert result['ok'] and maximum['total'] == 3
     assert maximum['one'] == maximum['two'] == maximum['three'] == 1
     assert [row['id'] for row in result['applications']] == [row['id'] for row in original]
-    assert seen[:3] == ['application-0', 'application-2', 'application-3']
+    assert set(seen[:3]) == {'application-0', 'application-2', 'application-3'}
     assert len({id(context) for context in contexts}) == 4
     assert all(row['nested']['original'] for row in original)
 

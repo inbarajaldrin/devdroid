@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from pathlib import Path
 
@@ -83,8 +82,8 @@ class RoleCatalog:
         if override.is_file() or name in self._proposed:
             chosen, prompt = self._proposed.get(name) or document(override)
             options.update(chosen)
-        elif name in self.settings.get('prompts', {}):
-            path = (self.root / self.settings['prompts'][name]).resolve()
+        elif name in self.settings.get('prompts', {}) or (isinstance(old, dict) and (self.root / 'prompts' / (name + '.md')).is_file()):
+            path = (self.root / self.settings.get('prompts', {}).get(name, 'prompts/' + name + '.md')).resolve()
             if not path.is_relative_to(self.root.resolve()) or not path.is_file():
                 raise Refused('ROLE_CONFIG', 'Role prompt files must exist inside the workspace.')
             prompt = path.read_text()
@@ -98,7 +97,7 @@ class RoleCatalog:
                    if not isinstance(options.get(key), str) or not options[key].strip()]
         if not prompt.strip():
             missing.append('prompt')
-        return {**options, 'name': name, 'prompt': prompt, 'count': count,
+        return {**options, 'name': name, 'session_name': options.get('session_name', options.get('name')), 'prompt': prompt, 'count': count,
                 'enabled': enabled and count > 0, 'missing': missing,
                 'complete': not missing, 'overridden': override.is_file() or bool(configured) or isinstance(old, dict) or name in self.settings.get('prompts', {}),
                 'default_digest': fingerprint(default) if default.is_file() else None}
@@ -153,11 +152,7 @@ class RoleCatalog:
         """Generate disposable definitions from the same resolved role catalog."""
         assert_writable(self.root)
         directory = self.root / '.private/generated-claude-agents'
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        generated = []
-        # Remove obsolete definitions only from this generated directory.
-        for path in directory.glob('career-*.md'):
-            path.unlink()
+        definitions = []
         for name in self.names():
             role = self.get(name)
             if not role['enabled'] or role.get('app') != 'claude':
@@ -165,7 +160,14 @@ class RoleCatalog:
             role = self.get(name, require_ready=True)
             header = {'name': 'career-' + name, 'description': 'Career ' + name,
                       'model': role['model'], 'effort': role['reasoning_effort']}
+            definitions.append((name, header, role['prompt']))
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        generated = []
+        # Validate every chosen role before replacing any generated definitions.
+        for path in directory.glob('career-*.md'):
+            path.unlink()
+        for name, header, prompt in definitions:
             path = directory / ('career-' + name + '.md')
-            write_text(path, '---\n' + yaml.safe_dump(header, sort_keys=False) + '---\n<!-- Generated from Career roles; edit roles/*.md. -->\n' + role['prompt'])
+            write_text(path, '---\n' + yaml.safe_dump(header, sort_keys=False) + '---\n<!-- Generated from Career roles; edit roles/*.md. -->\n' + prompt)
             generated.append(str(path))
         return generated

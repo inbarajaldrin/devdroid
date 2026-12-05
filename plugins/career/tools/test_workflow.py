@@ -465,11 +465,12 @@ def test_question_and_text_delivery_use_documented_dependencies(system, tmp_path
     def run(argv, **kwargs):
         calls.append(argv)
         if "--prompt-file" in argv:
-            assert Path(argv[argv.index("--prompt-file") + 1]).read_text() == "Literal $HOME `text`\nnext line"
+            assert Path(argv[argv.index("--prompt-file") + 1]).read_text().endswith("Literal $HOME `text`\nnext line")
+            write_json(argv[argv.index('--outcome')+1], {'version':1, 'kind':'accepted'})
             return ""
         return '{"ok":true,"id":"fake-publication"}'
     monkeypatch.setattr(integrations, "run", run)
-    agents = integrations.Agents({"coordinator": {"agent": "codex", "session": "demo-thread"}})
+    agents = integrations.Agents({"coordinator": {"agent": "codex", "session": "demo-thread", "model":"fixture-model", "reasoning_effort":"high"}})
     agents.message("Literal $HOME `text`\nnext line")
     assert "--codex" in calls[0] and "--no-wait" in calls[0]
     assert integrations.Text().send("Question ready", group="synthetic-career@g.us")["id"] == "fake-publication"

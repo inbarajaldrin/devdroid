@@ -26,6 +26,33 @@ def choice(value):
     return {'agent':value['agent'],'model':value['model'].strip()}
 
 
+def command(settings, selected, values):
+    """Render the configured CLI with the user's exact model and effort."""
+    provider = selected['app']
+    template = settings.get('agent_commands', {}).get(provider)
+    if (not isinstance(template, dict) or not isinstance(template.get('argv'), list)
+            or not template['argv'] or any(not isinstance(arg, str) for arg in template['argv'])):
+        raise Refused('AGENT_CONFIG', 'Set this role app command template in settings.json agent_commands.')
+    values = dict(values, model=selected['model'], reasoning_effort=selected['reasoning_effort'], app=provider)
+    try:
+        argv = [arg.format_map(values) for arg in template['argv']]
+    except (KeyError, ValueError) as error:
+        raise Refused('AGENT_CONFIG', 'Use model, reasoning_effort, app, output, root and role placeholders.') from error
+    if not any('{model}' in arg for arg in template['argv']):
+        raise Refused('AGENT_CONFIG', 'The command must pass the explicitly selected {model}.')
+    if not any('{reasoning_effort}' in arg for arg in template['argv']):
+        if provider == 'claude':
+            argv += ['--effort', selected['reasoning_effort']]
+        elif provider == 'codex':
+            at = len(argv) - 1 if argv[-1] == '-' else len(argv)
+            argv[at:at] = ['-c', 'model_reasoning_effort=' + json.dumps(selected['reasoning_effort'])]
+        else:
+            raise Refused('AGENT_CONFIG', 'Include {reasoning_effort} in this app command template.')
+    if template.get('result', 'stdout') not in ('stdout', 'file'):
+        raise Refused('AGENT_CONFIG', 'Choose stdout or file for agent command results.')
+    return argv, template.get('result', 'stdout')
+
+
 def available(agent, *, run=subprocess.run, popen=subprocess.Popen, settings=None):
     settings = {} if settings is None else settings
     listed = (settings.get('agent_commands',{}).get(agent) or {}).get('models')

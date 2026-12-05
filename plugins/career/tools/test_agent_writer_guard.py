@@ -36,10 +36,10 @@ def test_native_and_enabled_harness_keep_agent_command_behavior(harness, tmp_pat
         write_json(runtime.WRITER_CONFIG, {'version':1, 'workspaces':{str(harness):{'writer':'career'}}})
     (root / 'prompts').mkdir()
     (root / 'prompts/drafter.md').write_text('Synthetic prompt')
-    settings = {'drafter':{'agent':'synthetic-agent', 'model':'synthetic-model'},
-                'agent_commands':{'synthetic-agent':{'argv':['synthetic-agent', '{model}']}},
-                'coordinator':{'agent':'synthetic-agent', 'session':'synthetic-session'},
-                'message_command':['synthetic-message', '{prompt_file}']}
+    settings = {'drafter':{'agent':'synthetic-agent', 'model':'synthetic-model', 'reasoning_effort':'high'},
+                'agent_commands':{'synthetic-agent':{'argv':['synthetic-agent', '{model}', '{reasoning_effort}']}},
+                'coordinator':{'agent':'synthetic-agent', 'session':'synthetic-session', 'model':'synthetic-model', 'reasoning_effort':'high'},
+                'message_command':['synthetic-message', '{prompt_file}', '{model}', '{reasoning_effort}']}
     calls = []
     def run(argv, **kwargs):
         calls.append((argv, kwargs))

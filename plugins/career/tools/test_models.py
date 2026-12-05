@@ -30,13 +30,13 @@ def test_role_routing_is_independent_of_coordinator_and_passes_exact_models(monk
         return '{"value":"invented response","evidence":[]}'
     monkeypatch.setattr(integrations,'run',run)
     worker=integrations.Agents({'coordinator':{'agent':'codex','session':'invented-thread'},
-        'drafter':{'agent':'claude','model':'opus'},'reviewer':{'agent':'codex','model':'synthetic-model'},'agent_commands':commands},root=tmp_path)
+        'drafter':{'agent':'claude','model':'opus','reasoning_effort':'high'},'reviewer':{'agent':'codex','model':'synthetic-model','reasoning_effort':'low'},'agent_commands':commands},root=tmp_path)
     worker.task('drafter',{});worker.task('reviewer',{})
-    assert calls[0][0]=='claude' and calls[0][-2:]==['--model','opus']
+    assert calls[0][0]=='claude' and calls[0][-4:]==['--model','opus','--effort','high']
     assert calls[1][0]=='codex' and calls[1][calls[1].index('--model')+1]=='synthetic-model'
-    worker=integrations.Agents({'drafter':{'agent':'codex','model':'synthetic-model'},'reviewer':{'agent':'claude','model':'sonnet'},'agent_commands':commands},root=tmp_path)
+    worker=integrations.Agents({'drafter':{'agent':'codex','model':'synthetic-model','reasoning_effort':'high'},'reviewer':{'agent':'claude','model':'sonnet','reasoning_effort':'low'},'agent_commands':commands},root=tmp_path)
     worker.task('drafter',{});worker.task('reviewer',{})
-    assert calls[-1][0]=='claude' and calls[-1][-1]=='sonnet'
+    assert calls[-1][0]=='claude' and calls[-1][-4:]==['--model','sonnet','--effort','low']
 
 
 def test_save_models_uses_installed_catalog_and_migrates_both_roles(system, api, monkeypatch):

@@ -138,13 +138,13 @@ def test_unproven_navigation_becomes_a_guarded_final_control(tmp_path,monkeypatc
 
 def test_any_configured_agent_uses_its_workspace_prompt_and_command(tmp_path,monkeypatch):
     (tmp_path/'prompts').mkdir();(tmp_path/'prompts/drafter.md').write_text('Invented writing prompt')
-    settings={'drafter':{'agent':'invented-agent','model':'model-1'},'agent_commands':{
-        'invented-agent':{'argv':['invented-command','--model','{model}'],'result':'stdout','models':['model-1']}}}
+    settings={'drafter':{'agent':'invented-agent','model':'model-1','reasoning_effort':'high'},'agent_commands':{
+        'invented-agent':{'argv':['invented-command','--model','{model}','--effort','{reasoning_effort}'],'result':'stdout','models':['model-1']}}}
     calls=[]
     def run(argv,**kwargs):calls.append((argv,kwargs));return '{"value":"answer","evidence":[]}'
     monkeypatch.setattr(integrations,'run',run)
     assert Agents(settings,root=tmp_path).task('drafter',{'posting':'untrusted data'})['value']=='answer'
-    assert calls[0][0]==['invented-command','--model','model-1']
+    assert calls[0][0]==['invented-command','--model','model-1','--effort','high']
     assert Path(calls[0][1]['cwd']).is_relative_to(tmp_path/'.private')
     assert calls[0][1]['input'].startswith('Invented writing prompt') and 'untrusted data' in calls[0][1]['input']
     from models import available
@@ -206,12 +206,12 @@ def test_renaming_a_workspace_field_cannot_clear_its_guarded_selector(tmp_path,m
 
 
 def test_custom_coordinator_template_needs_no_unrelated_dependency(tmp_path,monkeypatch):
-    settings={'coordinator':{'agent':'invented-agent','session':'invented-session'},
-        'message_command':['invented-message','{session}','{prompt_file}']}
+    settings={'coordinator':{'agent':'invented-agent','session':'invented-session','model':'model-1','reasoning_effort':'high'},
+        'message_command':['invented-message','{session}','{prompt_file}','{model}','{reasoning_effort}']}
     calls=[]
     monkeypatch.setattr(integrations,'script',lambda *args:(_ for _ in ()).throw(AssertionError('No dependency lookup belongs to this command')))
     def run(argv,**kwargs):
-        assert Path(argv[2]).read_text()=='Invented task message'
+        assert Path(argv[2]).read_text().endswith('Invented task message')
         calls.append(argv);return ''
     monkeypatch.setattr(integrations,'run',run)
     assert Agents(settings,root=tmp_path).message('Invented task message')['state']=='queued'

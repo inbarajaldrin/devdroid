@@ -22,11 +22,14 @@ class Orchestrator:
         return RoleCatalog(self.root, self.settings).catalog()
 
     def run_role(self, name, context):
+        assert_writable(self.root)
         role = RoleCatalog(self.root, self.settings).get(name)
         if not role['enabled']:
             return {'state': 'disabled', 'role': name, 'results': []}
+        # Worker count sizes the application queue; each application has one worker.
+        count = 1 if name == 'worker' else role['count']
         return {'state': 'completed', 'role': name,
-                'results': [self.agents.task(name, context) for _ in range(role['count'])]}
+                'results': [self.agents.task(name, context) for _ in range(count)]}
 
     def event(self, kind, payload, *, current_request_id=None):
         """Deliver once through /ask; never retry or convert an event into authority."""
