@@ -385,7 +385,7 @@ class OpenCLIBrowser:
             raise Refused("OPENCLI_REFUSED", "OpenCLI did not confirm the operation. No command was retried.")
         return result["data"]
 
-    def _open_owned(self,url,account,site,handle,*,purpose='application',expected_context=None,new_tab=False):
+    def _open_owned(self,url,account,site,handle,*,purpose='application',expected_context=None,new_tab=False,lease_metadata=None):
         from runtime import company_url
         company_url(url)
         self._path(handle)
@@ -394,7 +394,7 @@ class OpenCLIBrowser:
         if expected_context is not None and context!=expected_context:
             raise Refused('IDENTITY_OR_PAGE','The owned browser context changed before opening the surface.')
         self.state = {"context":context, "handle":handle, "account":account, "site":site, "origin":url,
-                      'posting_id':getattr(self,'posting_id',None),'purpose':purpose}
+                      'posting_id':getattr(self,'posting_id',None),'purpose':purpose,**deepcopy(lease_metadata or {})}
         result = self._command('tab','new',url,target=False) if new_tab else self._command("open", url, target=False)
         if not isinstance(result, dict) or not isinstance(result.get("page"),str) or not result['page']:
             raise Refused("TAB_MISSING", "OpenCLI must return the identity of the application tab it opened.")
@@ -405,7 +405,7 @@ class OpenCLIBrowser:
         self._open_owned(url,account,site,handle)
         return self.wait_settled()
 
-    def _surface_view(self):
+    def _surface_view(self,observe_io=None):
         keys=('handle','tab','account','site','context')
         parent=deepcopy(self.state)
         if (not isinstance(parent,dict) or parent.get('guest_probe') or parent.get('purpose','application')!='application' or
@@ -419,7 +419,9 @@ class OpenCLIBrowser:
                 if not isinstance(self.state,dict) or any(self.state.get(key)!=value for key,value in lease.items()):
                     raise Refused('SURFACE_PARENT_CHANGED','The application lease changed during account-surface IO.')
             check()
+            if observe_io:observe_io(argv,stage='dispatch')
             result=runner(argv)
+            if observe_io:observe_io(argv,stage='receipt',result=result)
             check()
             return result
         view.runner=owned_runner
@@ -431,18 +433,44 @@ class OpenCLIBrowser:
         Only the asset facade reads this surface. No application reader, implicit
         menu inspection or fallback navigation is run on the returned view.
         """
-        view,parent=self._surface_view()
-        if handle==parent['handle'] or self._path(handle).exists():
-            raise Refused('SURFACE_LEASE_EXISTS','Bind the recorded asset lease; never open it twice.')
+        path=self._path(handle)
+        if not isinstance(url,str):raise Refused('SURFACE_ORIGIN','Choose an exact HTTPS account-surface URL.')
+        pending={}
+        def capture(argv,*,stage,result=None):
+            if len(argv)<9 or argv[5]!=handle or argv[6:8]!=['tab','new']:return
+            if stage=='dispatch':pending['phase']='opening'
+            else:
+                try:
+                    envelope=json.loads(result)
+                    data=envelope.get('data') if envelope.get('ok') is True else None
+                    if isinstance(data,dict) and isinstance(data.get('page'),str) and data['page']:
+                        pending.update(tab=data['page'],creation_url=data.get('url'),phase='opened-unverified')
+                except (ValueError,TypeError,AttributeError):pass
+            write_json(path,pending)
+        view,parent=self._surface_view(capture)
+        if handle==parent['handle']:
+            raise Refused('SURFACE_LEASE_EXISTS','Use a separate handle for the account surface.')
         if (urlsplit(url).scheme,urlsplit(url).netloc)!=(urlsplit(self.state['origin']).scheme,urlsplit(self.state['origin']).netloc):
             raise Refused('SURFACE_ORIGIN','The account surface must share the owned application origin.')
-        view._open_owned(url,parent['account'],parent['site'],handle,purpose='account-assets',
-                         expected_context=parent['context'],new_tab=True)
-        view.state['parent_lease']=parent
-        write_json(view._path(handle),view.state)
-        if view.state['tab']==parent['tab']:
-            raise Refused('SURFACE_TAB_REUSED','The native new-tab operation returned the application tab; inspect the retained lease.')
-        return view
+        with locked(self.root/'.private/browser-opening'/handle,blocking=False):
+            if path.exists():
+                raise Refused('SURFACE_LEASE_EXISTS','Bind the recorded asset lease; never open it twice.')
+            pending.update(handle=handle,account=parent['account'],site=parent['site'],context=parent['context'],
+                origin=url,purpose='account-assets',parent_lease=deepcopy(parent),phase='preflight')
+            write_json(path,pending)
+            try:
+                view._open_owned(url,parent['account'],parent['site'],handle,purpose='account-assets',
+                    expected_context=parent['context'],new_tab=True,
+                    lease_metadata=dict(parent_lease=deepcopy(parent),phase='opened'))
+                if view.state['tab']==parent['tab']:
+                    raise Refused('SURFACE_TAB_REUSED','The native new-tab operation returned the application tab; inspect the retained lease.')
+                return view
+            except BaseException:
+                # Capture a successful native receipt before post-IO ownership
+                # checks can fail. Even a lost receipt retains the opening intent.
+                pending['phase']='not-opened' if pending['phase']=='preflight' else 'uncertain'
+                write_json(path,pending)
+                raise
 
     def bind_surface(self,handle):
         """Reattach only the recorded asset tab; missing tabs never create one."""

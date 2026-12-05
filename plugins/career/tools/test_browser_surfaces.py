@@ -15,7 +15,7 @@ URL='https://fixture.example/settings/files'
 class Boundary:
     def __init__(self):
         self.calls=[];self.tabs={'application-tab':'https://fixture.example/jobs/1'}
-        self.context='owned-context';self.same_tab=False;self.after_proof=None
+        self.context='owned-context';self.same_tab=False;self.after_proof=None;self.after_new=None
 
     def __call__(self,argv):
         self.calls.append(argv)
@@ -36,6 +36,7 @@ class Boundary:
                 tab='application-tab' if self.same_tab else 'asset-tab'
                 if not self.same_tab:self.tabs[tab]=URL
                 data={'page':tab,'url':URL}
+                if self.after_new:self.after_new()
             else:
                 assert argv[argv.index('--tab')+1]=='asset-tab'
                 if 'asset-tab' not in self.tabs:raise Refused('TAB_MISSING','The recorded asset tab is gone.')
@@ -125,3 +126,37 @@ def test_native_new_tab_receipt_cannot_reuse_application_identity(owned):
     assert read_json(browser._path('owned-assets'))['tab']=='application-tab'
     with pytest.raises(Refused):browser.bind_surface('owned-assets')
     assert process.tabs=={'application-tab':'https://fixture.example/jobs/1'}
+
+
+def test_published_parent_metadata_does_not_alias_private_runner_capture(owned):
+    browser,process=owned;surface=browser.open_surface(URL,'owned-assets')
+    surface.state['parent_lease']['tab']='changed-tab'
+    browser.state['tab']='changed-tab'
+    before=len(process.calls)
+    with pytest.raises(Refused) as error:surface._command('eval','location.href')
+    assert error.value.code=='SURFACE_PARENT_CHANGED' and len(process.calls)==before
+
+
+@pytest.mark.parametrize('lost_reply',[False,True])
+def test_creation_intent_and_native_receipt_survive_late_io_failure_without_replay(owned,lost_reply):
+    browser,process=owned;before=deepcopy(browser.state)
+    def after_new():
+        pending=read_json(browser._path('owned-assets'))
+        assert pending['phase']=='opening' and pending['parent_lease']['tab']=='application-tab'
+        if lost_reply:raise Refused('REPLY_LOST','The tab creation reply was lost.')
+        browser.state['tab']='changed-tab'
+    process.after_new=after_new
+    with pytest.raises(Refused):browser.open_surface(URL,'owned-assets')
+    saved=read_json(browser._path('owned-assets'))
+    assert saved['phase']=='uncertain'
+    assert saved.get('tab')==(None if lost_reply else 'asset-tab')
+    browser.state=before;process.after_new=None
+    with pytest.raises(Refused) as error:browser.open_surface(URL,'owned-assets')
+    assert error.value.code=='SURFACE_LEASE_EXISTS'
+    creations=[argv for argv in process.calls if len(argv)>8 and argv[6:8]==['tab','new']]
+    assert len(creations)==1
+    if lost_reply:
+        with pytest.raises(Refused):browser.bind_surface('owned-assets')
+    else:
+        assert browser.bind_surface('owned-assets').state['tab']=='asset-tab'
+    assert process.tabs['application-tab']==before['origin']
