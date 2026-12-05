@@ -95,6 +95,11 @@ def test_daily_holds_is_safe_for_the_final_gate(system, monkeypatch):
 
 def test_daily_stages_and_publishes_external_application_artifacts(system, tmp_path, monkeypatch):
     import shutil
+    # Decision artifacts can use this fixture's explicit external directory;
+    # prepared files retain their separate canonical immutable identities.
+    system.settings.pop('resume_pdf',None)
+    write_json(system.root/'settings.json',system.settings)
+    system.browser.fields=[field for field in system.browser.fields if field.get('type')!='file']
     system.dispatch('pick', 'job-one', decision='approved')
     system.dispatch('fill', 'job-one')
     original = system.adir('job-one')
@@ -111,6 +116,22 @@ def test_daily_stages_and_publishes_external_application_artifacts(system, tmp_p
     assert system.record('job-one')['materials']['application_dir'] == str(external)
     assert all(box['state'] == 'approved' for box in read_json(external / 'review.json')['boxes'])
     assert not original.exists()
+
+
+def test_daily_cannot_relocate_immutable_prepared_files_with_decision_artifacts(system,tmp_path,monkeypatch):
+    import shutil
+    system.dispatch('pick','job-one',decision='approved')
+    system.dispatch('fill','job-one')
+    original=system.adir('job-one');external=tmp_path/'relocated-application'
+    shutil.move(str(original),external)
+    monkeypatch.setattr(system,'adir',lambda pid:external if pid=='job-one' else original.parent/pid)
+    rec=system.record('job-one');rec['materials']['application_dir']=str(external);system.save(rec)
+    before={path:path.read_bytes() for folder in (system.root/'data',external) for path in folder.rglob('*') if path.is_file()}
+    shown=daily.preview(system,['job-one'])
+    with pytest.raises(Refused) as error:daily.approve(system,shown['items'],shown['batch_digest'])
+    assert error.value.code in ('GATE','DAILY_HOLD','MATERIAL_RECEIPT')
+    assert all(path.read_bytes()==data for path,data in before.items())
+    assert not system.record('job-one').get('ruling',{}).get('submit_digest')
 
 
 @pytest.mark.parametrize('source,severity,state,by,pending,expected', [

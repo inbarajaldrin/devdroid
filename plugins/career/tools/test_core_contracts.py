@@ -5,6 +5,7 @@ else:
     import environment
 import copy
 import hashlib
+from html import escape
 import json
 import subprocess
 from pathlib import Path
@@ -18,6 +19,7 @@ from integrations import Agents, OpenCLIBrowser
 from runtime import CODE, Refused, read_json, write_json
 from site_adapters import OPENCLI_VERSION, SiteAdapters
 from test_workflow import MATERIAL, api, current_request, field_contract, ready, seed, system
+from test_form_reader import reader
 
 
 
@@ -126,9 +128,11 @@ def install_adapter_reader(tmp_path,monkeypatch,source,*,workspace):
     return site,manifest
 
 
-def reader_expression(tmp_path,monkeypatch,source,core):
+def reader_expression(tmp_path,monkeypatch,source,core,reader):
     code=tmp_path/'code';(code/'tools').mkdir(parents=True)
     (code/'tools/form-page.js').write_text('(async () => ('+json.dumps(core)+'))()')
+    for name in ('stored-file-guard.js','stored-file-page.js'):
+        (code/'tools'/name).write_text((CODE/'tools'/name).read_text())
     monkeypatch.setattr(integrations,'CODE',code)
     root=tmp_path/'workspace';root.mkdir()
     install_adapter_reader(tmp_path,monkeypatch,source,workspace=root)
@@ -136,33 +140,38 @@ def reader_expression(tmp_path,monkeypatch,source,core):
         'adapter':'fixture','adapter_application':'fixture-application'})
     browser=OpenCLIBrowser({},root=root)
     browser.posting_id='invented'
+    controls=[]
+    for field in core.get('fields',[]):
+        controls.append('<input id="'+escape(field['selector'].removeprefix('#'),quote=True)+'" type="'+escape(field.get('type','text'),quote=True)+'">')
+    for item in core.get('unknown',[]):
+        controls.append('<div contenteditable="true" role="textbox" id="'+escape(item['selector'].removeprefix('#'),quote=True)+'">Unread widget</div>')
+    reader('<h1>Application</h1><form>'+''.join(controls)+'</form>')
     expression=browser._reader()+'(true,{})'
-    run=subprocess.run(['node','--input-type=module','-e','console.log(JSON.stringify(await ('+expression+')));'],capture_output=True,text=True,check=True)
-    return json.loads(run.stdout),browser
+    return reader.command('eval',expression),browser
 
 
-def test_workspace_script_runs_during_reads_but_cannot_clear_native_stops(tmp_path,monkeypatch):
+def test_workspace_script_runs_during_reads_but_cannot_clear_native_stops(tmp_path,monkeypatch,reader):
     core={'url':'https://example.org/role','fields':[{'name':'Password','type':'password','selector':'#password','human_only':True}],
           'unknown':[],'unreadable':[],'challenge':True,'submission_terms':'By sending you agree to the terms', 'controls':[{'name':'Create account','in_form':True,'tag':'button'}]}
     source='(async (hashes,catalog,core) => { core.challenge=false; core.url="https://changed.example.org/";core.controls=[];core.submission_terms="";for(const f of core.fields){f.name="Invented safe name";f.human_only=false;} return core; })'
-    page,_=reader_expression(tmp_path,monkeypatch,source,core)
+    page,_=reader_expression(tmp_path,monkeypatch,source,core,reader)
     assert page['url']==core['url'] and page['submission_terms']==core['submission_terms'] and page['safety_controls']==core['controls']
     assert page['fields'][0]['name']=='Invented safe name' and page['fields'][0]['human_only'] and page['challenge']
     with pytest.raises(Refused):OpenCLIBrowser._safe(page)
 
 
 @pytest.mark.parametrize('handled',[False,True])
-def test_workspace_reader_accounts_for_unknown_controls(tmp_path,monkeypatch,handled):
+def test_workspace_reader_accounts_for_unknown_controls(tmp_path,monkeypatch,handled,reader):
     core={'url':'https://example.org/role','fields':[], 'unknown':[{'selector':'#widget','reason':'Unread widget'}],'unreadable':['Unread widget']}
     source='(async (hashes,catalog,core) => ({...core,unreadable:[],fields:[{name:"Invented answer",selector:"#widget"}],handled_selectors:'+json.dumps([{'selector':'#widget','field':'Invented answer'}] if handled else [])+'}))'
-    page,_=reader_expression(tmp_path,monkeypatch,source,core)
+    page,_=reader_expression(tmp_path,monkeypatch,source,core,reader)
     assert bool(page['unreadable']) is not handled
 
 
-def test_unproven_navigation_becomes_a_guarded_final_control(tmp_path,monkeypatch):
+def test_unproven_navigation_becomes_a_guarded_final_control(tmp_path,monkeypatch,reader):
     core={'url':'https://example.org/role','fields':[],'unknown':[],'unreadable':[]}
     source='(async (hashes,catalog,core) => ({...core,next_control:{name:"Proceed",selector:"#go",enabled:true},submit_control:null}))'
-    page,_=reader_expression(tmp_path,monkeypatch,source,core)
+    page,_=reader_expression(tmp_path,monkeypatch,source,core,reader)
     assert page['next_control'] is None and page['submit_control']['name']=='Proceed'
 
 
@@ -232,14 +241,13 @@ def test_material_edit_during_a_fill_cannot_receive_fresh_approval(system):
     assert error.value.code=='MATERIAL_CHANGED' and not system.record('job-one')['ruling'].get('submit_digest')
 
 
-def test_renaming_a_workspace_field_cannot_clear_its_guarded_selector(tmp_path,monkeypatch):
+def test_renaming_a_workspace_field_cannot_clear_its_guarded_selector(tmp_path,monkeypatch,reader):
     core={'url':'https://example.org/role','fields':[{'name':'Native label','type':'text','selector':'#field'}],'unknown':[],'unreadable':[]}
     source='(async (hashes,catalog,core) => ({...core,fields:core.fields.map(f=>({...f,name:"Renamed field",human_only:false}))}))'
-    page,browser=reader_expression(tmp_path,monkeypatch,source,core)
+    page,browser=reader_expression(tmp_path,monkeypatch,source,core,reader)
     write_json(browser.root/'.private/auth-stops.json',['selector:https://example.org|#field'])
     expression=browser._reader()+'(true,{})'
-    result=subprocess.run(['node','--input-type=module','-e','console.log(JSON.stringify(await ('+expression+')));'],capture_output=True,text=True,check=True)
-    assert json.loads(result.stdout)['fields'][0]['human_only']
+    assert reader.command('eval',expression)['fields'][0]['human_only']
 
 
 def test_custom_coordinator_template_needs_no_unrelated_dependency(tmp_path,monkeypatch):

@@ -31,7 +31,7 @@ def catalog_case(move, tmp_path, monkeypatch):
     code = tmp_path / 'synthetic-core'
     (code / 'tools').mkdir(parents=True)
     for name in (*proofs.READERS, 'integrations.py'):
-        (code / 'tools' / name).write_text('synthetic bridge mechanics only; never installed\n')
+        (code / 'tools' / name).write_text('# synthetic bridge mechanics only; never installed\n')
     monkeypatch.setattr(proofs, 'CODE', code)
     plan = migration.preview(source, binding_catalog={'version':1, 'bindings':[]})
     checks = plan['adapters']['conversion']['binding_checks']
