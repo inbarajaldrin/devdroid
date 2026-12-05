@@ -268,6 +268,24 @@ and links; a callable repeater primitive alone does not establish that effect.
 Pure shared URL-routing and required-field helpers are executable public data
 commands in the user `application-routing` adapter.
 
+Each browser `binding_checks` item now carries the raw module digest, exact
+reader-template digest, symbol digest, current core/normalizer file contract,
+and their `binding_id`. `site_binding_proofs.fixture_proof(check, evidence)`
+records a concrete passed fixture after its actual assertions; it requires test
+references, artifact byte digests, ownership/readback/final-guard assertions or
+explicit safe-refusal assertions. Automation bundles additionally require every
+declared effect. Safe refusal records `readability: "deferred"`, never operability.
+
+`convert(..., binding_catalog={"version":1,"bindings":[...]})` applies only exact
+records. The optional installed `tools/site-binding-catalog.json` uses the same
+schema. Missing entries, source/reader drift and current-core changes stay
+unverified; nothing stamps all checks by facility name. No verified browser
+catalog is fabricated by conversion. A fixture producer can run its actual
+owned-browser case, call `fixture_proof()` for that exact check after assertions,
+and persist the returned record. Matcher unit tests alone publish no browser
+claims. Run `pytest tools/test_site_binding_proofs.py` for the matcher contract;
+run the referenced concrete browser fixtures before recording their evidence.
+
 Settings maps `feed_recipes`, `page_scripts`, `search_arguments`, `search_config`
 and `searches` with an exact company-name key move into that company's layer.
 Conflicting company/settings definitions refuse. Unowned structured settings

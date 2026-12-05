@@ -1,0 +1,79 @@
+"""Proof matcher mechanics; these tests publish no browser-binding claims."""
+import environment
+from copy import deepcopy
+import hashlib
+
+import pytest
+
+from runtime import Refused
+from site_binding_proofs import READERS,OPERABLE,REFUSAL,apply_catalog,binding_contract,fixture_proof
+
+
+@pytest.fixture
+def contract(tmp_path):
+    code=tmp_path/'code';tools=code/'tools';tools.mkdir(parents=True)
+    for name in (*READERS,'integrations.py'):(tools/name).write_text('// fixture contract bytes\n')
+    check=binding_contract({'source':'example_page.py','symbol':'set_text','source_sha256':'a'*64,
+        'facility':'integrations.OpenCLIBrowser.fill','expected_effects':[],'status':'requires-visible-proof'},
+        source_file_sha256='b'*64,reader_sha256='c'*64,code=code)
+    return code,check
+
+
+def evidence(capability='operable'):
+    return dict(status='passed',capability=capability,
+        assertions=sorted(OPERABLE if capability=='operable' else REFUSAL),
+        tests=['synthetic matcher fixture; no browser claim'],
+        fixtures=[{'name':'matcher-only artifact','sha256':hashlib.sha256(b'fixture').hexdigest()}],effects=[])
+
+
+def test_individual_exact_contract_matches_and_unknown_binding_stays_pending(contract):
+    code,check=contract;proof=fixture_proof(check,evidence())
+    other=dict(check,binding_id='d'*64,symbol='different')
+    result=apply_catalog([check,other],{'version':1,'bindings':[proof]},code=code)
+    assert result[0]['status']=='verified' and result[0]['readability']=='fixture-verified'
+    assert result[1]['status']=='requires-visible-proof'
+    assert apply_catalog([check],code=code)==[check]
+
+
+@pytest.mark.parametrize('key,value',[('source_sha256','d'*64),('source_file_sha256','e'*64),
+    ('reader_sha256','f'*64),('symbol','other'),('facility','integrations.OpenCLIBrowser.read')])
+def test_source_or_reader_contract_drift_never_reuses_proof(contract,key,value):
+    code,check=contract;proof=fixture_proof(check,evidence())
+    changed=dict(check,**{key:value})
+    assert apply_catalog([changed],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
+
+
+def test_actual_core_byte_change_invalidates_even_precomputed_contract(contract):
+    code,check=contract;proof=fixture_proof(check,evidence())
+    (code/'tools/site-state.js').write_text('// changed normalized selector contract\n')
+    assert apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]['status']=='requires-visible-proof'
+
+
+def test_safe_refusal_records_deferred_readability_without_claiming_operation(contract):
+    code,check=contract;proof=fixture_proof(check,evidence('refuses-unreadable-state'))
+    result=apply_catalog([check],{'version':1,'bindings':[proof]},code=code)[0]
+    assert result['status']=='verified' and result['readability']=='deferred'
+    assert result['capability']=='refuses-unreadable-state'
+
+
+def test_primitive_and_refusal_evidence_cannot_verify_automation_bundle(contract):
+    code,check=contract;check=binding_contract(dict(check,status='requires-automation-proof',expected_effects=['upload','history','skills','links']),
+        source_file_sha256=check['source_file_sha256'],reader_sha256=check['reader_sha256'],code=code)
+    for item in (evidence(),evidence('refuses-unreadable-state')):
+        with pytest.raises(Refused) as error:fixture_proof(check,item)
+        assert error.value.code=='ADAPTER_AUTOMATION_UNPROVEN'
+    complete=evidence();complete['effects']=list(check['expected_effects'])
+    assert fixture_proof(check,complete)['evidence']['effects']==check['expected_effects']
+
+
+@pytest.mark.parametrize('change',['status','assertions','tests','fixtures'])
+def test_unpassed_or_incomplete_fixture_cannot_create_catalog_entry(contract,change):
+    _,check=contract;item=evidence();item[change]='failed' if change=='status' else []
+    with pytest.raises(Refused):fixture_proof(check,item)
+
+
+def test_conflicting_catalog_entries_are_a_typed_refusal(contract):
+    code,check=contract;proof=fixture_proof(check,evidence());other=deepcopy(proof)
+    other['evidence']['fixtures'][0]['name']='different observed artifact'
+    with pytest.raises(Refused) as error:apply_catalog([check],{'version':1,'bindings':[proof,other]},code=code)
+    assert error.value.code=='ADAPTER_BINDING_CATALOG'

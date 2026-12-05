@@ -23,6 +23,7 @@ from site_port_protocol import prepare_port
 from site_public_search import render_public_search
 from site_schema_reads import render_site_reads
 from site_answer_bindings import render_answer_bindings
+from site_binding_proofs import binding_contract,apply_catalog
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -262,7 +263,7 @@ def _data_command(site, command, module, helpers):
             'return JSON.parse(result.stdout);}});\n')
 
 
-def convert(source_tools, destination_clis, *, domains=None):
+def convert(source_tools, destination_clis, *, domains=None, binding_catalog=None):
     """Create adapters in an empty staging root; never overwrite user code.
 
     ``domains`` maps site names to verified sign-in hostnames. Browser helpers
@@ -498,6 +499,9 @@ def convert(source_tools, destination_clis, *, domains=None):
         definitions=[name for name in row['definitions'] if (row['source'],name) not in retired]
         if definitions:remaining.append(dict(row,definitions=definitions))
     pending=remaining
+    bindings=[binding_contract(check,source_file_sha256=digest(source.module(Path(check['source']).stem)['text'].encode()),
+        reader_sha256=sites.get(check['site'],{}).get('reader',{}).get('sha256')) for check in bindings]
+    bindings=apply_catalog(bindings,binding_catalog)
 
     for site, state in sites.items():
         notes = ('# ' + site + '\n\nSite commands use the jobs sign-in login and its site permissions. '
@@ -532,7 +536,8 @@ def convert(source_tools, destination_clis, *, domains=None):
     return dict(version=1, opencli=OPENCLI_VERSION, source=plan, sites=sites, mapping=mapping, core_replacements=replacements,
                 binding_templates=[dict(site=site,**state['binding_template']) for site,state in sites.items() if state.get('binding_template')],
                 binding_checks=bindings, rewrites=rewrites, ports=ports,pending=pending,
-                code_complete=not pending and not any(check['status']=='requires-automation-proof' for check in bindings),complete=not pending and not bindings,
+                code_complete=not pending and not any(check['status']=='requires-automation-proof' for check in bindings),
+                complete=not pending and all(check['status']=='verified' for check in bindings),
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})
 
 
