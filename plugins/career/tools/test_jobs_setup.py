@@ -137,6 +137,11 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
     calls = []
     def run(argv, **kwargs):
         calls.append(argv)
+        from testing.signin_display import response
+        site = next((call[call.index('--site')+1] for call in reversed(calls) if 'context' in call), 'example-login')
+        display = response(argv, settings['account'], site, 'synthetic-context')
+        if display is not None:
+            return subprocess.CompletedProcess(argv, 0, stdout=display, stderr='')
         if argv[:2] == ['node', '--version']:
             out = 'v22.0.0'
         elif 'browser-runtime.mjs' in argv[1]:
