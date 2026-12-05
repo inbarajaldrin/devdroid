@@ -485,6 +485,7 @@ class OpenCLIBrowser:
         self.read()  # Explicit --tab validation refuses a dropped tab instead of choosing another one.
 
     def _reader(self):
+        from dismiss_controls import observer_source
         """Workspace readers return data; native safety observations remain authoritative."""
         from reader_source import native_reader_source
         base = native_reader_source(CODE / 'tools/form-page.js')
@@ -510,7 +511,7 @@ class OpenCLIBrowser:
           const core=await BASE(hashFiles,catalog,STOPS);
           const canonical=value=>Array.isArray(value)?value.map(canonical):value && typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
           const sameSelector=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
-          const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core),{prompt:PROMPT_READER}) : core;
+          const page=workspaceReader ? await workspaceReader(hashFiles,catalog,structuredClone(core),{prompt:PROMPT_READER,dismiss_observer:DISMISS_OBSERVER}) : core;
           if (!page || !Array.isArray(page.fields)) throw new Error('Workspace reader must return named fields');
           const handled=page.handled_selectors || [];
           const has=selector=>handled.some(item=>sameSelector(item.selector,selector) && page.fields.some(f=>f.name===item.field));
@@ -555,6 +556,7 @@ class OpenCLIBrowser:
           return page;
         })"""
         source = source.replace('BASE', base).replace('PROMPT_READER', prompt_reader).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/auth-stops.json', [])))
+        source = source.replace('DISMISS_OBSERVER',observer_source())
         source = source.replace('CONFIRMED_SCOPES',json.dumps(confirmed_scopes)).replace('HUMAN_SCOPE_KEYS',json.dumps(HUMAN_SCOPE_FIELDS))
         return source
 

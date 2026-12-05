@@ -346,7 +346,7 @@ class Workflow:
                 self.deliver_chat(message)
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
-        application_action = action in ("fill", "park", "resume-approved", "search-choice", "entry", "prompt-option", "prompt-commit", "apply-edits", "submit", "confirm", "release", "recipe")
+        application_action = action in ("fill", "park", "resume-approved", "search-choice", "entry", "dismiss", "prompt-option", "prompt-commit", "apply-edits", "submit", "confirm", "release", "recipe")
         application_lock = self.root / '.application' / slug(pid) if pid else self.root / '.application'
         lock_root = application_lock if application_action else self.root
         with locked(lock_root, blocking=False):
@@ -355,7 +355,7 @@ class Workflow:
                 self.tracker()
                 return {"ok": True}
             handlers = {"pick": self.pick, "fill": self.start, "park": self.park, "resume-approved": self.resume_approved, "box": self.box,
-                        "search-choice": self.search_choice, "entry": self.entry,
+                        "search-choice": self.search_choice, "entry": self.entry, "dismiss": self.dismiss,
                         "prompt-option": self.prompt_option, "prompt-commit": self.prompt_commit,
                         "apply-edits": self.apply_edits, "approve-submit": self.approve,
                         "submit": self.submit, "confirm": self.confirm, "release": self.release,
@@ -539,6 +539,72 @@ class Workflow:
             raise Refused('APPROVAL_ACTIVE', 'Search choices before personal submission approval or any attempt.')
         self.active(rec['id'])
         return self.browser.search_choices(name, query)
+
+    def dismiss(self, rec, action_id=None):
+        """Observe or perform one source-selected non-final surface action."""
+        if rec.get('submission', {}).get('attempted_at'):
+            raise Refused('SUBMISSION_UNCONFIRMED', 'Resolve this application attempt before changing its page.')
+        try:
+            self.active(rec['id'])
+        except Refused as error:
+            if error.code != 'HUMAN_SIGN_IN' or not isinstance(self.browser, OpenCLIBrowser) or not self.browser.state:
+                raise
+            # bind has already checked the saved lease and proved its context.
+            # Only the scoped dismissal primitive may act on the blocked page.
+        page = self.browser._raw_read()
+        url = (rec.get('posting') or {}).get('apply_url') or rec['url']
+        if not self.posting_destination(url, page.get('url')):
+            raise Refused('WRONG_APPLICATION', 'The dismiss surface is outside the selected posting.')
+        actions = page.get('dismiss_controls', [])
+        if not isinstance(actions, list):
+            raise Refused('DISMISS_CONTRACT', 'The site reader must list its current non-final actions.')
+        if action_id is None:
+            return dict(actions=actions)
+        if not isinstance(action_id, str) or not action_id.strip():
+            raise Refused('DISMISS_CONTRACT', 'Choose the exact observed source action id.')
+        path = self.adir(rec['id']) / 'dismissals.json'
+        journal = read_json(path, {'version': 1, 'actions': {}})
+        if not isinstance(journal, dict) or journal.get('version') != 1 or not isinstance(journal.get('actions'), dict):
+            raise Refused('DISMISS_OUTCOME_UNCERTAIN', 'Preserve the unreadable dismissal journal for inspection.')
+        owned = {key: self.browser.state[key] for key in ('handle', 'tab', 'account', 'site', 'context')}
+        key = digest([action_id, page['url'], owned])
+        previous = journal['actions'].get(key)
+        retryable = previous if isinstance(previous, dict) and previous.get('state') == 'not-attempted' else None
+        if retryable is not None:
+            previous = None
+        if previous is not None:
+            if not isinstance(previous, dict) or not isinstance(previous.get('action'), dict):
+                raise Refused('DISMISS_OUTCOME_UNCERTAIN', 'The previous dismiss intent cannot be reconciled.')
+            action = previous['action']
+        else:
+            matched = [action for action in actions if isinstance(action, dict) and action.get('id') == action_id]
+            if len(matched) != 1:
+                raise Refused('DISMISS_CONTRACT', 'The source action is absent or ambiguous; nothing was clicked.')
+            action = matched[0]
+            history = [*(retryable.get('preflight_holds', []) if retryable else [])]
+            if retryable:
+                history.append(dict(started_at=retryable.get('started_at'), state='not-attempted'))
+            journal['actions'][key] = dict(action=copy.deepcopy(action), browser=owned, state='pending', started_at=now(), preflight_holds=history)
+            write_json(path, journal)
+        from dismiss_controls import dismiss
+        try:
+            result = dismiss(self.browser, action, allow_click=previous is None)
+        except BaseException as error:
+            journal['actions'][key]['state'] = ('not-attempted' if previous is None and
+                getattr(error, 'dismiss_click_attempted', None) is False else 'uncertain')
+            write_json(path, journal)
+            raise
+        journal['actions'][key].update(state='completed', observed_at=now(), result=result['state'])
+        write_json(path, journal)
+        return dict(result, page=self.browser.read())
+
+    def _dismiss_requested_surface(self, rec, page):
+        actions = page.get('dismiss_controls') or []
+        if not actions:
+            return page
+        if not isinstance(actions, list) or len(actions) != 1 or not isinstance(actions[0], dict):
+            raise Refused('DISMISS_CONTRACT', 'Choose a single source-selected surface action before filling.')
+        return self.dismiss(rec, actions[0].get('id'))['page']
 
     def entry(self, rec, name, operation, entry=None):
         if rec.get('submission', {}).get('attempted_at') or rec.get('ruling', {}).get('approved_at'):
@@ -855,17 +921,27 @@ class Workflow:
                 self.browser.bind(handle)
                 page = self.browser.read()
             except Refused as error:
-                if error.code not in ("TAB_MISSING", "SESSION_LOST", "BRIDGE_NOT_RUNNING"):
+                if error.code == 'HUMAN_SIGN_IN' and isinstance(self.browser, OpenCLIBrowser) and self.browser.state:
+                    raw = self.browser._raw_read()
+                    if not raw.get('dismiss_controls'):raise
+                    page = self._dismiss_requested_surface(rec, raw)
+                elif error.code not in ("TAB_MISSING", "SESSION_LOST", "BRIDGE_NOT_RUNNING"):
                     raise
-                self.restoring = True
-                page = self.browser.open(url, account, proof_site, handle)
+                else:
+                    self.restoring = True
+                    page = self.browser.open(url, account, proof_site, handle)
         else:
             try:
                 page = self.browser.open(url, account, proof_site, handle)
             except Refused as error:
                 if error.code == "BROWSER_WRITES_DISABLED":
                     write_json(self.active_path, {})
-                raise
+                if error.code == 'HUMAN_SIGN_IN' and isinstance(self.browser, OpenCLIBrowser) and self.browser.state:
+                    raw = self.browser._raw_read()
+                    if not raw.get('dismiss_controls'):raise
+                    page = self._dismiss_requested_surface(rec, raw)
+                else:
+                    raise
         journal = read_json(self.adir(pid) / "steps.json", {})
         if page.get("confirmation"):
             self.navigation_outcome(rec, page)
@@ -1319,10 +1395,12 @@ class Workflow:
             raise Refused('STALE_APPROVAL', 'The approved decision changed while reopening its form.')
         old_boxes = {box["name"]:box for box in old_review["boxes"]}
         journal_path = self.adir(pid) / "steps.json"
+        page = self._dismiss_requested_surface(rec, page)
         if hasattr(self.browser, "first"):
             page = self.browser.first()
         steps, rows = [], []
         for _ in range(int(self.timing('max_steps'))):
+            page = self._dismiss_requested_surface(rec, page)
             self.navigation_outcome(rec, page)
             if not self.posting_destination(url, page.get("url", "")):
                 raise Refused("WRONG_APPLICATION", "The form left the selected posting. Its transition outcome is recorded; the person must inspect it.")

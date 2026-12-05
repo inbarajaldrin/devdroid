@@ -101,6 +101,8 @@ The core reads back writes, hashes uploaded bytes, checkpoints steps and checks 
 
 Use the installed `career.py --help` for the active application and daily request entrances. Onboarding and settings changes cannot mint current requests. The public preview must include exact current fill/review and attachment evidence; the submit guard checks the current request and live evidence independently. Agent and terminal adapters use the same workflow entrance as web and phone.
 
+An enabled source policy may dismiss a proven non-final banner during a requested fill. `career.py dismiss POSTING` lists its current observed actions; `--action-id ID` performs that exact source-selected action. Authenticated `POST /postings/POSTING/dismiss` uses the same entrance with `{}` to list or `{"action_id":"ID"}` to act. Reads never click. The workflow records intent before the one native click and reconciles a pending outcome by observation only. Unproven controls, credentials and unrelated blocking dialogs remain holds. Cookie choices live in the user's adapter policy; this DOM action does not handle browser JavaScript dialogs or authorize submission.
+
 ## Native form evidence
 
 An adapter reader returns the same named-field structure on fill, read-back and guarded submit. Each field has a unique `name`, `selector`, `type`, `required`, `value`, `options`, `context`, `write` and `compare`. Disambiguate repeated labels. Unreadable controls remain visible as holds rather than guessed answers. `handled_selectors: [{selector, field}]` associates a custom reader's coverage with each otherwise unreadable native control.

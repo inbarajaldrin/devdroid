@@ -59,6 +59,9 @@ def main(argv=None, *, action_dispatcher=None):
     command.add_argument('id')
     command.add_argument('name')
     command.add_argument('--query', required=True)
+    command = commands.add_parser('dismiss', help='List or perform an observed source-selected non-final surface action')
+    command.add_argument('id')
+    command.add_argument('--action-id')
     for action in ('prompt-option', 'prompt-commit'):
         command = commands.add_parser(action, help='Act on an exact observed prompt choice before approval')
         command.add_argument('id')
