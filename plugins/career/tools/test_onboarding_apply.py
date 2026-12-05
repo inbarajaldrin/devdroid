@@ -69,6 +69,7 @@ def test_interview_preview_then_explicit_apply_reaches_actual_catalog_and_schedu
     result = apply.configure(root, expected_revision=view['revision'], by='web', expected_digest=proposed['digest'])
     assert result['ok'] and not result['pending']
     settings = read_json(root / 'settings.json')
+    assert settings['intake_channels']['forwarded']['enabled'] is True
     assert settings['custom'] == {'keep':True} and settings['roles']['fact-checker'] == {'enabled':False}
     assert settings['resume_mode'] == 'per-application'
     assert settings['resume_strategy']['instructions'] == 'Preserve sourced claims.'

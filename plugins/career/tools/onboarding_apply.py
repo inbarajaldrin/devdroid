@@ -184,6 +184,9 @@ def _build(home, expected_revision, steps):
                           'intake_companies': ('target_companies', values.get('companies')),
                           'targets': ('targets', values.get('targets')), 'sources': ('sources', values.get('sources'))}[step]
             settings[key] = _merge(settings.get(key, {}), value) if isinstance(value, dict) and isinstance(settings.get(key, {}), dict) else copy.deepcopy(value)
+            if step == 'sources' and any(str(name).strip().lower() in ('forwarded', 'forwarded links') for name in value):
+                channels = settings.setdefault('intake_channels', {})
+                channels.setdefault('forwarded', {})['enabled'] = True
             if step == 'targets':
                 put('companies.yml', _merge(_object(root, 'companies.yml', yaml_file=True), values['targets']), kind='yaml')
         elif step == 'volume':

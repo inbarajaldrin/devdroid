@@ -733,8 +733,8 @@ class Workflow:
         self._operation_pid = pid
         self.browser.posting_id = pid
         self.approved_resume = None
-        if self.settings.get("application_assistance") != "Enabled":
-            raise Refused("SETUP_CHOICE_REQUIRED", "Choose application assistance in the setup Questions first.")
+        if self.settings.get("application_assistance") not in (None, "Enabled"):
+            raise Refused("SETUP_CHOICE_REQUIRED", "Application assistance is disabled in your settings; change that choice before filling.")
         if self.duplicate_application(rec):
             raise Refused("DUPLICATE_APPLICATION", "This application or a known variant was already attempted.")
         if rec.get("submission", {}).get("attempted_at"):

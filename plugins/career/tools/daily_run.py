@@ -98,11 +98,17 @@ def source_inventory(root):
         row = dict(name=item) if isinstance(item, str) else dict(item) if isinstance(item, dict) else None
         if row is None or not isinstance(row.get('enabled', True), bool):
             raise Refused('SOURCES_CONFIG', 'Each chosen source needs a name or adapter and an optional boolean enabled.')
-        adapter = row.get('adapter') or re.sub(r'[^a-z0-9]+', '-', str(row.get('name', '')).lower()).strip('-')
+        name = re.sub(r'[^a-z0-9]+', '-', str(row.get('name', '')).lower()).strip('-')
+        channel = {'forwarded-links': 'forwarded'}.get(name, name)
+        if not row.get('adapter') and (channel == 'forwarded' or channel in settings.get('intake_channels', {})):
+            result.append(dict(row, kind='intake', channel=channel, enabled=row.get('enabled', True)))
+            continue
+        adapter = row.get('adapter') or name
         identifier(adapter)
-        row.update(adapter=adapter, enabled=row.get('enabled', True))
-        if row['enabled']:
+        row.update(adapter=adapter)
+        if row.get('enabled') is not False:
             row['knowledge'] = SiteAdapters().describe(adapter, company=row.get('company'))
+        row['enabled'] = row.get('enabled', row.get('knowledge', {}).get('enabled', True))
         result.append(row)
     return result
 
@@ -137,6 +143,9 @@ def search_sources(workflow, config):
     state = read_json(path, {})
     receipts = []
     for source in source_inventory(workflow.root):
+        if source.get('kind') == 'intake':
+            receipts.append(dict(channel=source['channel'], state='intake_only'))
+            continue
         row = dict(adapter=source['adapter'], company=source.get('company'))
         if not source['enabled']:
             receipts.append(dict(row, state='disabled'))

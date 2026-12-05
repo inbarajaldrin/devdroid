@@ -135,3 +135,33 @@ def test_unknown_source_and_ambiguous_cadence_refuse_without_invented_search(cho
     with pytest.raises(Refused) as error:
         daily_run.run_daily(system.root, workflow=system, instant=AT)
     assert error.value.code == 'ADAPTER_MISSING'
+
+
+@pytest.mark.parametrize('name', ['forwarded', 'Forwarded links'])
+def test_forwarded_only_source_does_not_require_an_installed_adapter(system, monkeypatch, name):
+    enable(system, filter=True, curate=True, target=1)
+    settings = read_json(system.root / 'settings.json')
+    settings.update(sources=[name], roles={'run-agent': {'app': 'codex', 'model': 'chosen-model', 'reasoning_effort': 'high'}},
+                    agent_commands={'codex': {'argv': ['fixture-run-agent', '{model}', '{reasoning_effort}']}})
+    write_json(system.root / 'settings.json', settings)
+    def run(argv, **kwargs):
+        assert argv == ['fixture-run-agent', 'chosen-model', 'high']
+        context = json.loads(kwargs['input'].rsplit('\n', 1)[-1])
+        assert context['sources'] == [{'name': name, 'kind': 'intake', 'channel': 'forwarded', 'enabled': True}]
+        if context['stage'] == 'filter':
+            return json.dumps({'ids': ['job-one']})
+        return json.dumps({'items': [dict(id='job-one', summary='Known role', company_info='Known company')]})
+    monkeypatch.setattr(integrations, 'run', run)
+    result = daily_run.run_daily(system.root, workflow=system, instant=AT)
+    assert result['completed_at'] == AT.isoformat()
+    assert system.dispatch('batch')['open'] == 1
+
+
+def test_source_manifest_disabled_choice_is_inherited_without_a_duplicate_setting(chosen_source, system, monkeypatch):
+    manifest = read_json(chosen_source / 'career.json')
+    manifest['platform']['enabled'] = False
+    write_json(chosen_source / 'career.json', manifest)
+    monkeypatch.setattr(integrations, 'run', lambda argv, **kwargs: role_result(argv, **kwargs) if argv[0] == 'fixture-run-agent' else pytest.fail('disabled source ran'))
+    result = daily_run.run_daily(system.root, workflow=system, instant=AT)
+    assert result['steps'][0]['result']['sources'][0]['state'] == 'disabled'
+    assert not (system.root / '.private/search-sources.json').exists()
