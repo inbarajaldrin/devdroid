@@ -279,3 +279,180 @@ def test_unknown_site_has_no_command_and_source_snapshot_changes_fail_loudly(sou
     path.write_text(path.read_text()+'\n# changed bytes\n')
     with pytest.raises(Refused) as error: render_site_reads(checked, 'ashby')
     assert error.value.code == 'ADAPTER_SOURCE_CHANGED'
+
+
+CORE_CASES = json.loads((FIXTURES / 'core/cases.json').read_text())
+
+
+@pytest.fixture
+def core_source(source):
+    for module in ('apply', 'workable_page'):
+        path = source.root / (module+'.py')
+        path.write_text(path.read_text()+'\n'+(FIXTURES / 'core' / (module+'.py')).read_text())
+    return Source(source.root)
+
+
+def core_read(tmp_path, source, site, *, arguments=None, responses=None):
+    result, calls, generated = run_read(tmp_path, source, site, helper='core-schema',
+        arguments=CORE_CASES[site]['input'] if arguments is None else arguments, responses=responses)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)['data'], calls, generated
+
+
+@pytest.mark.parametrize('site', CORE_CASES)
+def test_core_schema_normalizes_the_public_definition(core_source, site, tmp_path, public_runtime):
+    before = {path:path.read_bytes() for path in core_source.root.rglob('*') if path.is_file()}
+    data, calls, generated = core_read(tmp_path, core_source, site)
+    assert data['status'] == 'available' and data['fields'] == CORE_CASES[site]['fields']
+    assert data['api_only'] is None  # No page coverage was supplied.
+    assert data['source']['site'] == site and data['source']['helper'] == 'core-schema'
+    assert data['evidence'] == dict(definition_only=True, attempts=[dict(url=calls[0]['url'], method=calls[0]['method'], status=200)])
+    assert len(calls) == 1
+    if site != 'greenhouse': assert calls[0]['url'] == CASES[site]['url']
+    else: assert calls[0]['url'] == 'https://boards-api.greenhouse.io/v1/boards/fixture/jobs/42?questions=true'
+    assert calls[0]['credentials'] is None and calls[0]['redirect'] == 'manual'
+    assert not any(key.lower() in ('authorization', 'cookie') for key in calls[0]['headers'])
+    resolver = generated['schema_resolver']
+    assert resolver == dict(version=1, enabled=True, company='source-read', arguments=['--helper','core-schema'],
+        context_schema=dict(type='object', required=['url'], additionalProperties=False, properties=resolver['context_schema']['properties']))
+    assert set(resolver['context_schema']['properties']) == {'url','record_url','board','page_fields'}
+    for field in data['fields']:
+        assert set(field) <= {'key','label','required','options','ats_type'}
+        assert not any(key in json.dumps(field) for key in ('selector', 'refs', 'options_source'))
+    parser = generated['files']['source-schema-parser.py']
+    assert 'CORE_SCHEMA_FIXTURE_MUST_NOT_EXECUTE' not in parser
+    assert 'ashby_prefill' not in generated['replacements'].get('apply.py', [])
+    assert all(path.read_bytes() == value for path,value in before.items())
+    assert not (public_runtime / 'accounts.json').exists()
+
+
+def test_greenhouse_normalized_legacy_merge_preserves_page_identity_and_required_api_only(core_source, tmp_path, public_runtime):
+    arguments = dict(CORE_CASES['greenhouse']['input'], page_fields=CASES['greenhouse']['input']['page_fields'])
+    responses = copy.deepcopy(CASES['greenhouse']['responses'])
+    responses[0]['json']['questions'][2]['required'] = True
+    original = copy.deepcopy(arguments)
+    data, calls, _ = core_read(tmp_path, core_source, 'greenhouse', arguments=arguments, responses=responses)
+    assert data['status'] == 'available' and len(calls) == 1 and arguments == original
+    assert data['page_fields'] == CASES['greenhouse']['expected']['page_fields']
+    assert data['merge'] == CASES['greenhouse']['expected']['merge']
+    assert [field['key'] for field in data['api_only']] == ['answer','demographic_17']
+    assert data['api_only'][0]['required'] is True
+    assert len(data['fields']) == 5 and len(data['page_fields']) == 3
+    assert all('selector' not in field for field in data['api_only'])
+
+
+def test_ashby_legacy_merge_uses_exact_key_and_appends_unknown_without_native_proof(core_source, tmp_path, public_runtime):
+    arguments = dict(CORE_CASES['ashby']['input'], page_fields=[
+        dict(key='_systemfield_email',label='',kind='email',required=False,value='kept@example.invalid',selector='#native-email',options=[dict(label='Keep')]),
+        dict(key='different-key',label='Portfolio',kind='text',required=False,value='kept',selector='#native-other')])
+    job = copy.deepcopy(CASES['ashby']['expected'])
+    entries = job['applicationForm']['sections'][0]['fieldEntries']
+    entries.extend([
+        dict(isRequired=True, field=dict(path='portfolio',title=' Portfolio  ',type='String',selectableValues=[dict(label=' A ')])),
+        dict(isRequired=True, isHidden=True, field=dict(path='hidden', title='Hidden')),
+        dict(isRequired=True, field=dict(title='Missing path'))])
+    data, calls, _ = core_read(tmp_path, core_source, 'ashby', arguments=arguments,
+        responses=[dict(json=dict(data=dict(jobPosting=job)))])
+    assert data['status'] == 'available' and len(calls) == 1
+    assert data['page_fields'][0] == dict(arguments['page_fields'][0],label='Email',required=True,ats_type='Email')
+    assert data['page_fields'][1] == arguments['page_fields'][1]  # Matching labels cannot invent key identity.
+    assert data['page_fields'][2] == dict(key='portfolio',label='Portfolio',type='String',required=True,
+        value='',section='',selector=None,options=[dict(label='A',selector=None,nth=None)],kind='unknown')
+    assert data['api_only'] == [dict(key='portfolio',label='Portfolio',required=True,options=['A'],ats_type='String')]
+    assert data['merge'] == dict(api_only=['Portfolio'])
+    assert [field['key'] for field in data['fields']] == ['_systemfield_email','portfolio']
+
+
+@pytest.mark.parametrize('url,board,record_url,expected_token', [
+    ('https://example.invalid/role?gh_jid=42','custom-board',None,'custom-board'),
+    ('https://boards.greenhouse.io/embed/job_app?for=embedded&token=42',None,None,'embedded'),
+    ('https://example.invalid/no-reference',None,'https://boards.greenhouse.io/fallback/jobs/42','fallback')])
+def test_greenhouse_reference_uses_only_explicit_board_or_record_data(core_source, tmp_path, public_runtime, url, board, record_url, expected_token):
+    arguments = dict(url=url)
+    if board is not None: arguments['board'] = board
+    if record_url is not None: arguments['record_url'] = record_url
+    data, calls, _ = core_read(tmp_path, core_source, 'greenhouse', arguments=arguments)
+    assert data['status'] == 'available' and len(calls) == 1
+    assert calls[0]['url'] == 'https://boards-api.greenhouse.io/v1/boards/'+expected_token+'/jobs/42?questions=true'
+
+
+def test_greenhouse_failed_read_does_not_fetch_record_fallback(core_source, tmp_path, public_runtime):
+    arguments = dict(CORE_CASES['greenhouse']['input'], record_url='https://boards.greenhouse.io/other/jobs/99')
+    data, calls, _ = core_read(tmp_path, core_source, 'greenhouse', arguments=arguments, responses=[dict(status=503)])
+    assert data['status'] == 'unavailable' and data['fields'] is None and len(calls) == 1
+
+
+def test_ashby_failed_current_read_retries_explicit_resolved_record_url(core_source, tmp_path, public_runtime):
+    record_url = CORE_CASES['ashby']['input']['url'].replace('/Example/', '/Fallback/')
+    data, calls, _ = core_read(tmp_path, core_source, 'ashby', arguments=dict(CORE_CASES['ashby']['input'],record_url=record_url),
+        responses=[dict(status=503), *CASES['ashby']['responses']])
+    assert data['status'] == 'available' and data['fields'] == CORE_CASES['ashby']['fields']
+    assert len(calls) == 2 and len(data['evidence']['attempts']) == 2
+    assert json.loads(calls[0]['body'])['variables']['organizationHostedJobsPageName'] == 'Example'
+    assert json.loads(calls[1]['body'])['variables']['organizationHostedJobsPageName'] == 'Fallback'
+
+
+@pytest.mark.parametrize('site', CORE_CASES)
+@pytest.mark.parametrize('response', [dict(status=503,text='Unavailable'), dict(error='Offline fixture')])
+def test_supported_definition_unavailable_is_distinct_from_empty(core_source, site, tmp_path, public_runtime, response):
+    data, calls, _ = core_read(tmp_path, core_source, site, responses=[response])
+    assert data['status'] == 'unavailable' and data['fields'] is None and len(calls) == 1
+    assert data['evidence']['reason'] and len(data['evidence']['attempts']) == 1
+
+
+@pytest.mark.parametrize('site,payload', [
+    ('workable',None), ('workable',{}), ('workable',[dict(name='Missing fields')]),
+    ('workable',[dict(fields=[dict(label='Missing key',required=True)])]),
+    ('greenhouse',dict(questions={})), ('greenhouse',dict(questions='not a list')),
+    ('ashby',dict(data=dict(jobPosting=dict(applicationForm=dict(id='missing-sections')))))])
+def test_incomplete_public_definition_cannot_become_an_empty_success(core_source, tmp_path, public_runtime, site, payload):
+    data, calls, _ = core_read(tmp_path, core_source, site, responses=[dict(json=payload)])
+    assert data['status'] == 'unavailable' and data['fields'] is None and len(calls) == 1
+
+
+@pytest.mark.parametrize('site,payload', [
+    ('workable', []), ('ashby', dict(data=dict(jobPosting=dict(applicationForm=dict(sections=[])))))])
+def test_explicit_successfully_read_empty_definition_is_available(core_source, tmp_path, public_runtime, site, payload):
+    data, calls, _ = core_read(tmp_path, core_source, site, responses=[dict(json=payload)])
+    assert data['status'] == 'available' and data['fields'] == [] and len(calls) == 1
+
+
+@pytest.mark.parametrize('site,arguments', [
+    ('greenhouse',dict(url='https://custom.invalid/job?gh_jid=42')),
+    ('ashby',dict(url='https://unknown.invalid/job')),
+    ('lever',dict(url='https://unknown.invalid/job')),
+    ('workable',dict(url='https://unknown.invalid/job'))])
+def test_missing_supported_reference_is_unavailable_without_arbitrary_fetch(core_source, tmp_path, public_runtime, site, arguments):
+    data, calls, _ = core_read(tmp_path, core_source, site, arguments=arguments, responses=[])
+    assert data['status'] == 'unavailable' and data['fields'] is None and not calls
+
+
+def test_smartrecruiters_routing_is_not_a_definition(core_source, tmp_path, public_runtime):
+    data, calls, generated = core_read(tmp_path, core_source, 'smartrecruiters', arguments=dict(url=CASES['smartrecruiters']['input']['url']),responses=[])
+    assert data['status'] == 'unsupported' and data['fields'] is None and not calls
+    assert 'schema_resolver' not in generated
+
+
+@pytest.mark.parametrize('site,module,symbol', [
+    ('greenhouse','apply','parse_greenhouse'),('ashby','apply','ashby_fields'),
+    ('ashby','apply','ashby_prefill'),('workable','workable_page','shortcode')])
+def test_changed_normalized_closure_does_not_retire_it_or_disable_raw_helpers(core_source, tmp_path, public_runtime, site, module, symbol):
+    path = core_source.root / (module+'.py')
+    tree = ast.parse(path.read_text())
+    node = next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name == symbol)
+    node.body = [ast.Return(ast.Constant(None))]; path.write_text(ast.unparse(tree))
+    changed = Source(core_source.root)
+    data, calls, generated = core_read(tmp_path, changed, site, responses=[])
+    assert data['status'] == 'unsupported' and data['fields'] is None and not calls
+    assert 'schema_resolver' not in generated and not generated['pending']
+    assert symbol not in generated['replacements'].get(module+'.py', [])
+    raw, raw_calls, _ = run_read(tmp_path, changed, site)
+    assert raw.returncode == 0 and len(raw_calls) == 1
+    assert json.loads(raw.stdout)['data'] == CASES[site]['expected']
+
+
+@pytest.mark.parametrize('arguments', [{},dict(url=123),dict(url='',board=None),dict(url='',page_fields=[None]),dict(url='',token='no-implicit-config')])
+def test_core_schema_invalid_input_is_typed_and_never_fetches(core_source, tmp_path, public_runtime, arguments):
+    result, calls, _ = run_read(tmp_path, core_source, 'greenhouse', helper='core-schema',arguments=arguments,responses=[])
+    assert result.returncode != 0 and json.loads(result.stderr)['code'] == 'ADAPTER_SCHEMA_INPUT'
+    assert not calls

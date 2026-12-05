@@ -1,0 +1,39 @@
+{
+  "greenhouse": {
+    "input": {"url":"https://boards.greenhouse.io/fixture/jobs/42"},
+    "fields": [
+      {"key":"email","label":"Email","required":true,"options":[]},
+      {"key":"office","label":"Office","required":false,"options":["North","South"]},
+      {"key":"answer","label":"Answer?","required":false,"options":["Yes","No"]},
+      {"key":"gender","label":"Gender","required":true,"options":["Self described"]},
+      {"key":"demographic_17","label":"Background","required":false,"options":["One","Two"]}
+    ]
+  },
+  "ashby": {
+    "input": {"url":"https://jobs.ashbyhq.com/Example/12345678-1234-1234-1234-123456789abc/application"},
+    "fields": [{"key":"_systemfield_email","label":"Email","required":true,"options":[],"ats_type":"Email"}]
+  },
+  "workable": {
+    "input": {"url":"https://apply.workable.com/example/j/abc123/apply/"},
+    "fields": [
+      {"key":"email","label":"Email","required":true,"options":[],"ats_type":"email"},
+      {"key":"start","label":"Can start?","required":false,"options":["Yes","No"],"ats_type":"boolean"},
+      {"key":"choices","label":"Choice","required":false,"options":["Name","Label","Body","7"],"ats_type":"dropdown"},
+      {"key":"group","label":"References","required":false,"options":[],"ats_type":"group"},
+      {"key":"empty","label":"empty","required":false,"options":[],"ats_type":"boolean"}
+    ]
+  },
+  "lever": {
+    "input": {"url":"https://jobs.eu.lever.co/example/12345678-1234-1234-1234-123456789abc"},
+    "fields": [
+      {"key":"email","label":"Email","required":true,"options":[],"ats_type":"text"},
+      {"key":"location","label":"Place & location","required":false,"options":[],"ats_type":"typeahead"},
+      {"key":"resume","label":"Résumé","required":false,"options":[],"ats_type":"file"},
+      {"key":"offices","label":"Office","required":false,"options":["North","South"],"ats_type":"checkbox_group"},
+      {"key":"consent","label":"I agree & accept .","required":false,"options":["I agree & accept ."],"ats_type":"checkbox"},
+      {"key":"country","label":"Country","required":false,"options":["Choose","A © A 🙂"],"ats_type":"select"},
+      {"key":"cards[c1][field0]","label":"Favorite tools","required":true,"options":["One & only","Two"],"ats_type":"radio"},
+      {"key":"reason","label":"What now ? work","required":true,"options":[],"ats_type":"textarea"}
+    ]
+  }
+}

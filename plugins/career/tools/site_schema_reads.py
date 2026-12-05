@@ -42,6 +42,22 @@ _SITES = {
     'ashby': {'apply': ['ASHBY_GRAPHQL', 'ASHBY_QUERY', 'ASHBY_URL_RX', 'fetch_ashby_form']}
 }
 
+# Normalized definitions need these additional, independently recognized data
+# helpers. Their absence never disables the original raw read entrances.
+_CORE = {
+    'lever': {},
+    'greenhouse': {'apply': {'parse_greenhouse': '9225d13783d0592163ad874e643ab354068ead1428c8f2fed3b18a10ee388b99'}},
+    'ashby': {'apply': {'ashby_fields': '41beeed716c790a8929df31a413970de7fec09a0d46c6baf008ce50a74e97d18',
+                        'ashby_prefill': '1dbcb5bf11761bf632ac2ede1f3f6932f7fad91f03bb46a2193956ceaeb3fb14'}},
+    'workable': {'workable_page': {'shortcode': 'b71cc43c3d701a5d23ba19840c75d44b2923ab8ae8079b18d81bbb77ddd1eec9'}}
+}
+
+_CONTEXT_SCHEMA = dict(type='object', required=['url'], additionalProperties=False, properties={
+    'url': dict(type='string', description='Current form URL.'),
+    'record_url': dict(type='string', description='Explicitly resolved application URL of the record; no workspace lookup.'),
+    'board': dict(type='string', description='Explicit Greenhouse board token for custom-domain gh_jid URLs.'),
+    'page_fields': dict(type='array', items=dict(type='object'), description='Optional observed page fields for the legacy Greenhouse/Ashby merge; never write authority.')})
+
 
 def _syntax(node):
     """Structural recognition, independent of unparser quotes and optional AST fields."""
@@ -100,6 +116,26 @@ def render_site_reads(source, site):
                 nodes[module, name] = node
     if output['pending']:
         return output
+    core_nodes = {}
+    core_ready = site in _CORE
+    for module, names in _CORE.get(site, {}).items():
+        definitions = _definitions(source.module(module)['tree'])
+        for name, expected in names.items():
+            node = definitions.get(name)
+            try:
+                matched = node is not None and _fingerprint(node) == expected
+            except (TypeError, ValueError):
+                matched = False
+            if not matched:
+                core_ready = False
+            else:
+                core_nodes[module, name] = node
+    if core_ready:
+        # ashby_prefill also includes fetching and logging. Its recognized merge
+        # branch is used here, but the whole helper remains pending for the core.
+        nodes.update({key: node for key, node in core_nodes.items() if key[1] != 'ashby_prefill'})
+        output['schema_resolver'] = dict(version=1, enabled=True, company='source-read',
+            arguments=['--helper', 'core-schema'], context_schema=_CONTEXT_SCHEMA)
     values = {}
     for (module, name), node in nodes.items():
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -108,33 +144,45 @@ def render_site_reads(source, site):
             output['replacements'].setdefault(module+'.py', []).append(name)
             output['proof'].append(dict(source=module+'.py', symbol=name,
                 source_sha256=hashlib.sha256(ast.unparse(node).encode()).hexdigest(), status='verified',
-                proof=['test_site_schema_reads.py::test_public_source_schema_command['+site+']']))
+                proof=['test_site_schema_reads.py::'+('test_core_schema_normalizes_the_public_definition' if
+                    (module, name) in core_nodes else 'test_public_source_schema_command')+'['+site+']']))
     # Sort sets read as static lists so generated files do not depend on hash seeds.
     for name in ('GH_SKIP', 'OPTION_KINDS'):
         if name in values:
             values[name] = sorted(values[name])
     constants = 'const CONFIG = '+json.dumps(values, ensure_ascii=True)+';\n'
+    constants += 'const CORE_SITE = '+json.dumps(site)+'; const CORE_READY = '+json.dumps(core_ready)+';\n'
     metadata = dict(site=site, name='source-schema', browser=False, access='read', navigateBefore=False,
         description='Read the observed public application schema without an account.', args=[
             dict(name='public-core', type='string', required=True, help='Shared publicFetch module URL'),
-            dict(name='helper', type='string', default='schema', help='Original source helper name or schema'),
+            dict(name='helper', type='string', default='schema', help='Original source helper name, schema, or normalized core-schema'),
             dict(name='input', type='string', default='{}', help='JSON arguments for the public schema read')])
     imports = "import {cli} from '@jackwener/opencli/registry';\n"
-    if site == 'lever':
+    if site == 'lever' or core_ready:
         imports += "import {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\n"
-    script = imports+constants+_COMMON+_PROGRAMS[site]
+    script = imports+constants+_COMMON+_PROGRAMS[site]+_NORMALIZED
     script += '\ncli({...'+json.dumps(metadata)+''',func:async(args)=>{
       const input=JSON.parse(args.input);
       if(!input || typeof input!=='object' || Array.isArray(input))throw Error('Supply a JSON argument object');
       const {publicFetch}=await import(args['public-core']);
       if(typeof publicFetch!=='function')throw Error('The public core must export publicFetch');
-      return run(args.helper,input,publicFetch);
+      return args.helper==='core-schema'?coreSchema(input,publicFetch):run(args.helper,input,publicFetch);
     }});\n'''
     notes = ('# Public application schema\n\n'
         'Run `source-schema --helper schema --input JSON` through OpenCLI. The caller supplies '
         '`--public-core` from the installed public request core. No account or browser is used. '
         'Only the observed endpoint and request shape are supported. A schema is discovery evidence; '
         'the current browser read must still verify the actual form before filling or submission.\n')
+    notes += ('\n`--helper core-schema --input {"url":"https://…"}` returns a normalized definition. '
+        '`record_url` is an explicit resolved-record fallback: Ashby retries it after a failed current read; '
+        'Greenhouse uses it only when the current URL contains no board/job reference. Custom Greenhouse '
+        'URLs need an explicit `board`. No company or user configuration is read. '
+        '`available` includes all definition fields, including required fields absent from the page; '
+        '`unavailable` and `unsupported` have `fields:null`. A successfully read empty definition has '
+        '`fields:[]`. SmartRecruiters one-click routing is not a form definition. '
+        'Optional `page_fields` returns the Greenhouse/Ashby legacy merge on a copy, preserving native '
+        'values and locators; missing Ashby fields remain `kind:"unknown"`. API fields/options have no '
+        'native write proof. The caller owns current field binding, required-gap checks and final gates.\n')
     output['files'] = {'source-schema.js': script, 'source-schema-notes.md': notes}
     if site == 'lever':
         parser = 'import json\nimport re\nimport sys\nfrom html.parser import HTMLParser\n\n'
@@ -145,6 +193,14 @@ def render_site_reads(source, site):
         raise ValueError('Supply page_html as a string')
     print(json.dumps(public_fields(payload['page_html']), ensure_ascii=False))
 '''
+        output['files']['source-schema-parser.py'] = parser
+    elif core_ready:
+        name = {'greenhouse': 'parse_greenhouse', 'ashby': 'ashby_fields', 'workable': 'shortcode'}[site]
+        module = 'workable_page' if site == 'workable' else 'apply'
+        parser = 'import json\nimport re\nimport sys\n\n'+ast.unparse(nodes[module, name])
+        call = {'greenhouse': "parse_greenhouse(payload['url'], payload.get('board'))",
+                'ashby': "ashby_fields(payload['job'])", 'workable': "shortcode(payload['url'])"}[site]
+        parser += "\n\nif __name__ == '__main__':\n    payload = json.load(sys.stdin)\n    print(json.dumps("+call+", ensure_ascii=False))\n"
         output['files']['source-schema-parser.py'] = parser
     output['notes'] = ['source-schema-notes.md']
     output['command'] = dict(name='source-schema', site=site, browser=False, access='read', transport='public',
@@ -164,6 +220,12 @@ async function request(fetch,url,init,timeout){
   if(!response.ok)throw Error('Public schema HTTP '+response.status);
   return response;
 }
+function detached(payload){
+  const result=spawnSync('python3',['-I',fileURLToPath(new URL('./source-schema-parser.py',import.meta.url))],
+    {input:JSON.stringify(payload),encoding:'utf8',timeout:10000,maxBuffer:8*1024*1024});
+  if(result.error||result.status!==0)throw Object.assign(Error('The detached public form parser refused its input'),{code:'ADAPTER_SCHEMA_PARSE'});
+  return JSON.parse(result.stdout);
+}
 '''
 
 _LEVER = r'''
@@ -172,10 +234,7 @@ function application_url(url){
   return match?`https://${match[1]}/${match[2]}/${match[3]}/apply`:null;
 }
 function public_fields(html){
-  const result=spawnSync('python3',['-I',fileURLToPath(new URL('./source-schema-parser.py',import.meta.url))],
-    {input:JSON.stringify({page_html:html}),encoding:'utf8',timeout:10000,maxBuffer:8*1024*1024});
-  if(result.error||result.status!==0)throw Object.assign(Error('The detached public form parser refused its input'),{code:'ADAPTER_SCHEMA_PARSE'});
-  return JSON.parse(result.stdout);
+  return detached({page_html:html});
 }
 async function fetch_form(target,fetch){
   const url=application_url(target);if(!url)return null;
@@ -191,12 +250,13 @@ async function run(helper,input,fetch){
 '''
 
 _WORKABLE = r'''
-async function api_fields(input,fetch){
+async function api_fields(input,fetch,strict=false){
   let data=input.data;
   if(data===null||data===undefined){
     const sc=string(input.sc,'sc');if(!/^[A-Za-z0-9_-]+$/.test(sc))return fail('Supply the observed job shortcode');
     try{data=await (await request(fetch,CONFIG.API.replace('{sc}',sc),{headers:{Accept:'application/json','User-Agent':'career-harness/apply_workable.py'}},8000)).json();}catch{return null;}
   }
+  if(strict&&(!Array.isArray(data)||data.some(section=>!object(section)||!Array.isArray(section.fields))))throw Error('Incomplete public form definition');
   const out=[];
   for(const section of data||[])for(const field of section.fields||[]){
     let options=(truth(field.options)?field.options:field.choices||[]).filter(object).map(option=>pystr(option.name||option.label||option.body||option.value||'').trim());
@@ -205,7 +265,10 @@ async function api_fields(input,fetch){
   }
   return out;
 }
-async function run(helper,input,fetch){if(!['schema','api_fields'].includes(helper))return fail('Unknown schema helper');return api_fields(input,fetch);}
+async function run(helper,input,fetch){
+  if(helper==='shortcode'&&CORE_READY)return detached({url:string(input.url,'url')});
+  if(!['schema','api_fields'].includes(helper))return fail('Unknown schema helper');return api_fields(input,fetch);
+}
 '''
 
 _SMARTRECRUITERS = r'''
@@ -237,20 +300,22 @@ function greenhouse_fields(data){
   for(const question of (object(demographic)?demographic.questions:demographic)||[])add('demographic_'+pystr(question.id??null),question.label,'multi_value_single_select',question.required,(question.answer_options||[]).map(answer=>answer.label??null));
   return out;
 }
-function merge_greenhouse_fields(page,fields){
+function merge_greenhouse_fields(page,fields,audit=null){
   const byKey=new Map(fields.map(field=>[field.key,field])),byLabel=new Map(fields.filter(field=>truth(field.label)).map(field=>[norm_label(field.label),field])),used=new Set();let count=0;
   for(const field of page){
     const api=byKey.get(field.key)||byLabel.get(norm_label(field.label));if(!api)continue;
     used.add(api.key);field.required=truth(field.required)||api.required;if(!truth(field.label))field.label=api.label;
     if(!truth(field.options)&&truth(api.options)&&CONFIG.OPTION_KINDS.includes(field.kind)){field.options=api.options.map(option=>({...option}));field.options_source='api';count++;}
   }
-  return {matched:used.size,options_from_api:count,api_only:fields.filter(field=>!used.has(field.key)).map(field=>field.label||field.key)};
+  const missing=fields.filter(field=>!used.has(field.key));if(audit)audit.api_only_keys=missing.map(field=>field.key);
+  return {matched:used.size,options_from_api:count,api_only:missing.map(field=>field.label||field.key)};
 }
 async function fetch_greenhouse_schema(input,fetch){
   const url=CONFIG.GH_API.replace('{token}',quote(string(input.token,'token'))).replace('{job}',quote(string(input.job_id,'job_id')));
   try{const data=await (await request(fetch,url,{headers:{Accept:'application/json','User-Agent':'career-harness/apply.py'}},8000)).json();return object(data)&&truth(data.questions)?data:null;}catch{return null;}
 }
 async function run(helper,input,fetch){
+  if(helper==='parse_greenhouse'&&CORE_READY)return detached({url:string(input.url,'url'),board:input.board});
   if(helper==='norm_label')return norm_label(input.s);
   if(helper==='greenhouse_fields')return greenhouse_fields(input.data);
   if(helper==='merge_greenhouse_fields')return merge_greenhouse_fields(input.page_fields,input.gh);
@@ -271,8 +336,90 @@ async function fetch_ashby_form(url,fetch){
     const job=(object(data)?data.data:null)?.jobPosting;return object(job)&&truth(job.applicationForm)?job:null;
   }catch{return null;}
 }
-async function run(helper,input,fetch){if(!['schema','fetch_ashby_form'].includes(helper))return fail('Unknown schema helper');return fetch_ashby_form(string(input.url,'url'),fetch);}
+async function run(helper,input,fetch){
+  if(helper==='ashby_fields'&&CORE_READY)return detached({job:input.job});
+  if(!['schema','fetch_ashby_form'].includes(helper))return fail('Unknown schema helper');return fetch_ashby_form(string(input.url,'url'),fetch);
+}
 '''
 
 _PROGRAMS = dict(lever=_LEVER, workable=_WORKABLE, smartrecruiters=_SMARTRECRUITERS,
                  greenhouse=_GREENHOUSE, ashby=_ASHBY)
+
+
+_NORMALIZED = r'''
+function definitionField(field,key,label,options,type){
+  if(typeof key!=='string'||!key||typeof label!=='string'||typeof field.required!=='boolean'||
+      !Array.isArray(options)||options.some(option=>typeof option!=='string'))throw Error('Incomplete public field definition');
+  const value={key,label,required:field.required,options};
+  if(type!==undefined&&type!==null){if(typeof type!=='string')throw Error('Invalid ATS type');value.ats_type=type;}
+  return value;
+}
+function mergeAshby(page,defined){
+  const byKey=new Map(page.map(field=>[field.key,field])),missing=[];
+  for(const definition of defined){
+    const field=byKey.get(definition.key);
+    if(truth(field)){
+      field.required=truth(field.required)||definition.required;
+      field.label=field.label||definition.label;field.ats_type=definition.type??null;
+    }else{page.push({...definition,kind:'unknown'});missing.push(definition.key);}
+  }
+  return {api_only_keys:missing};
+}
+async function coreSchema(input,fetch){
+  const allowed=['url','record_url','board','page_fields'];
+  if(Object.keys(input).some(key=>!allowed.includes(key)))return fail('Unknown core-schema input');
+  const url=string(input.url,'url');
+  for(const key of ['record_url','board'])if(Object.hasOwn(input,key))string(input[key],key);
+  const hasPage=Object.hasOwn(input,'page_fields');
+  if(hasPage&&(!Array.isArray(input.page_fields)||input.page_fields.some(field=>!object(field))))return fail('Supply page_fields as an array of objects');
+  const source={site:CORE_SITE,helper:'core-schema'},evidence={definition_only:true,attempts:[]};
+  const result=(status,fields=null,reason=null)=>({status,fields,source,evidence:{...evidence,...(reason?{reason}:{})}});
+  if(CORE_SITE==='smartrecruiters')return result('unsupported',null,'The one-click helper resolves routing, not a form definition.');
+  if(!CORE_READY)return result('unsupported',null,'The normalized definition parser or merge closure is not recognized.');
+  const readFetch=async(target,init={})=>{
+    const attempt={url:String(target),method:init.method||'GET'};evidence.attempts.push(attempt);
+    try{const response=await fetch(target,init);attempt.status=response.status;return response;}
+    catch(error){attempt.error='transport';throw error;}
+  };
+  try{
+    let defined,fields,merge=null,apiOnly=null;
+    const page=hasPage?structuredClone(input.page_fields):null;
+    if(CORE_SITE==='greenhouse'){
+      const ref=detached({url,board:input.board})||
+        (input.record_url?detached({url:input.record_url,board:input.board}):null);
+      if(!ref)return result('unavailable',null,'The URLs and explicit board contain no Greenhouse job reference.');
+      source.definition='greenhouse_fields';
+      const data=await fetch_greenhouse_schema({token:ref[0],job_id:ref[1]},readFetch);
+      if(data===null||!Array.isArray(data.questions))return result('unavailable',null,'The public question list could not be read.');
+      defined=greenhouse_fields(data);
+      fields=defined.map(field=>definitionField(field,field.key,field.label,field.options.map(option=>option.label)));
+      if(hasPage){const audit={};merge=merge_greenhouse_fields(page,defined,audit);apiOnly=audit.api_only_keys;}
+    }else if(CORE_SITE==='ashby'){
+      source.definition='ashby_fields';
+      const job=await fetch_ashby_form(url,readFetch)||
+        (input.record_url?await fetch_ashby_form(input.record_url,readFetch):null);
+      if(!job||!object(job.applicationForm)||!Array.isArray(job.applicationForm.sections))return result('unavailable',null,'The public application definition could not be read.');
+      for(const section of job.applicationForm.sections)if(!object(section)||!Array.isArray(section.fieldEntries))throw Error('Incomplete form section');
+      defined=detached({job});
+      fields=defined.map(field=>definitionField(field,field.key,field.label,field.options.map(option=>option.label),field.type));
+      if(hasPage){const audit=mergeAshby(page,defined);apiOnly=audit.api_only_keys;merge={api_only:defined.filter(field=>apiOnly.includes(field.key)).map(field=>field.label)};}
+    }else if(CORE_SITE==='lever'){
+      source.definition='public_fields';
+      const html=await fetch_form(url,readFetch);
+      if(!html)return result('unavailable',null,'The public application page could not be read.');
+      defined=public_fields(html);
+      fields=defined.map(field=>definitionField(field,field.aid,field.label,field.options.map(option=>option.text),field.widget));
+    }else if(CORE_SITE==='workable'){
+      source.definition='api_fields';
+      const sc=detached({url});
+      if(!sc)return result('unavailable',null,'The URL contains no Workable job shortcode.');
+      defined=await api_fields({sc},readFetch,true);
+      if(defined===null)return result('unavailable',null,'The public application definition could not be read.');
+      fields=defined.map(field=>definitionField(field,field.id,field.label||field.id,field.options,field.type));
+    }
+    const out={...result('available',fields),api_only:apiOnly===null?null:fields.filter(field=>apiOnly.includes(field.key))};
+    if(hasPage&&merge!==null){out.page_fields=page;out.merge=merge;}
+    return out;
+  }catch(error){return result('unavailable',null,'The public definition was unavailable or could not be parsed completely.');}
+}
+'''
