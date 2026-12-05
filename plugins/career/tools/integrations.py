@@ -361,7 +361,8 @@ class OpenCLIBrowser:
         company_url(url)
         self.state = None
         context = self._proof(account, site)
-        self.state = {"context":context, "handle":handle, "account":account, "site":site, "origin":url}
+        self.state = {"context":context, "handle":handle, "account":account, "site":site, "origin":url,
+                      'posting_id':getattr(self,'posting_id',None)}
         result = self._command("open", url, target=False)
         if not isinstance(result, dict) or not result.get("page"):
             raise Refused("TAB_MISSING", "OpenCLI must return the identity of the application tab it opened.")
@@ -460,7 +461,8 @@ class OpenCLIBrowser:
         from reader_source import native_reader_source
         base = native_reader_source(CODE / 'tools/form-page.js')
         current = read_json(self.root / 'data/active.json', {})
-        rec = read_json(self.root / 'data/postings' / (current.get('posting_id', '') + '.json'), {})
+        posting_id = (self.state or {}).get('posting_id') or getattr(self,'posting_id',None) or current.get('posting_id','')
+        rec = read_json(self.root / 'data/postings' / (posting_id + '.json'), {})
         selected = rec.get('page_script')
         companies_path = self.root / 'companies.yml'
         if companies_path.is_file():

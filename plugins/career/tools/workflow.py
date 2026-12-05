@@ -55,16 +55,36 @@ AUTH_FACT = re.compile(
 
 
 class Workflow:
-    def __init__(self, root=HOME, *, browser=None, agents=None, text=None):
+    def __init__(self, root=HOME, *, browser=None, agents=None, text=None, posting_id=None):
         from runtime import assert_writable
         assert_writable(root)
         from runtime import harness_root, material_root
         self.harness = harness_root(root)
         self.root = material_root(root)
+        self.posting_id = slug(posting_id) if posting_id is not None else None
+        self._operation_pid = self.posting_id
         self.settings = read_json(self.root / "settings.json", {})
         self.browser = browser or OpenCLIBrowser(self.settings, root=self.root)
         self.agents = agents or Agents(self.settings,root=self.root)
         self.text = text or Text(settings=self.settings)
+
+    def session_path(self, pid=None):
+        selected = pid or self.posting_id or self._operation_pid
+        if not selected:
+            return self.root / 'data/active.json'
+        return self.root / '.private/application-sessions' / (slug(selected)+'.json')
+
+    @property
+    def active_path(self):
+        return self.session_path()
+
+    def active_state(self, pid=None):
+        selected = pid or self.posting_id or self._operation_pid
+        state = read_json(self.session_path(selected))
+        if state is None:
+            legacy = read_json(self.root / 'data/active.json', {})
+            return legacy if not selected or legacy.get('posting_id') == selected else {}
+        return state
 
     def timing(self, key):
         return self.settings.get('timing',{}).get(key,read_json(CODE / 'tools/defaults.json')['timing'][key])
@@ -96,6 +116,10 @@ class Workflow:
         self.tracker()
 
     def tracker(self):
+        with locked(self.root / '.tracker'):
+            return self._tracker()
+
+    def _tracker(self):
         rows = []
         for path in sorted((self.root / "data/postings").glob("*.json")):
             rec = read_json(path)
@@ -282,6 +306,18 @@ class Workflow:
         return saved["value"] if edited >= answered else None
 
     def dispatch(self, action, pid=None, **body):
+        if self.posting_id and pid and self.posting_id != pid:
+            raise Refused('APPLICATION_CONTEXT', 'This worker owns one application context.')
+        previous = self._operation_pid
+        self._operation_pid = pid or self.posting_id
+        if self._operation_pid:
+            self.browser.posting_id = self._operation_pid
+        try:
+            return self._dispatch(action, pid, **body)
+        finally:
+            self._operation_pid = previous
+
+    def _dispatch(self, action, pid=None, **body):
         if action == "batch":
             with locked(self.root, blocking=False):
                 return self.batch(**body)
@@ -298,7 +334,8 @@ class Workflow:
             self.receipt(("You: " if message["from"] == "user" else "Your agent: ")+message["text"],kind="chat")
             return message
         application_action = action in ("fill", "park", "resume-approved", "search-choice", "entry", "prompt-option", "prompt-commit", "apply-edits", "submit", "confirm", "release", "recipe")
-        lock_root = self.root / ".application" if application_action else self.root
+        application_lock = self.root / '.application' / slug(pid) if pid else self.root / '.application'
+        lock_root = application_lock if application_action else self.root
         with locked(lock_root, blocking=False):
             self.settings = read_json(self.root / "settings.json", {})
             if action == "tracker":
@@ -314,7 +351,7 @@ class Workflow:
                 raise Refused("BAD_ACTION", "Unknown career action.")
             rec = self.record(pid)
             if action in ("pick", "box", "approve-submit", "resolve-uncertain"):
-                with locked(self.root / ".application", blocking=False):
+                with locked(application_lock, blocking=False):
                     result = handlers[action](rec, **body)
             else:
                 try:
@@ -353,7 +390,7 @@ class Workflow:
             raise Refused("PERSON_APPROVAL", "Only the person's decision can pick a job.")
         if decision not in ("approved", "skipped") or (decision == "skipped" and not reason):
             raise Refused("BAD_DECISION", "Approve or skip with a reason.")
-        if read_json(self.root / "data/active.json", {}).get("posting_id") == rec["id"]:
+        if self.active_state().get("posting_id") == rec["id"]:
             raise Refused("FORM_ACTIVE", "Release the active form before changing its pick.")
         allowed = ("new", "enriched", "approved", "skipped")
         if rec.get("status") not in allowed:
@@ -387,7 +424,11 @@ class Workflow:
         return material
 
     def active(self, pid):
-        state = read_json(self.root / "data/active.json", {})
+        if self.posting_id and self.posting_id != pid:
+            raise Refused('APPLICATION_CONTEXT', 'This worker owns a different application.')
+        self._operation_pid = pid
+        self.browser.posting_id = pid
+        state = self.active_state(pid)
         if state.get("posting_id") != pid:
             raise Refused("NO_ACTIVE_FORM", "Fill this application first; one form is active at a time.")
         rec = self.record(pid)
@@ -646,12 +687,12 @@ class Workflow:
                 any(box.get('needs_apply') for box in review.get('boxes', []))):
             raise Refused('PARK_INCOMPLETE', 'Finish fill, read-back and reviewer coverage before parking this form.')
         self.active(pid)
-        state = read_json(self.root / 'data/active.json', {})
+        state = self.active_state()
         self.browser.close()  # A refused/uncertain close retains ownership.
         with locked(self.root):
-            if read_json(self.root / 'data/active.json', {}) != state:
+            if self.active_state() != state:
                 raise Refused('FORM_BUSY', 'The active context changed while closing; its ownership was retained.')
-            write_json(self.root / 'data/active.json', {})
+            write_json(self.active_path, {})
         return rec
 
     def resume_approved(self, rec, fill_digest, review_digest):
@@ -662,6 +703,10 @@ class Workflow:
 
     def start(self, rec, approved=None):
         pid = rec["id"]
+        if self.posting_id and self.posting_id != pid:
+            raise Refused("APPLICATION_CONTEXT", "This worker owns another application.")
+        self._operation_pid = pid
+        self.browser.posting_id = pid
         self.approved_resume = None
         if self.settings.get("application_assistance") != "Enabled":
             raise Refused("SETUP_CHOICE_REQUIRED", "Choose application assistance in the setup Questions first.")
@@ -671,7 +716,7 @@ class Workflow:
             raise Refused("SUBMISSION_UNCONFIRMED" if rec.get("status") == "submission_unconfirmed" else "ALREADY_ATTEMPTED", "An attempt is already recorded. Inspect its existing outcome; never restart it.")
         if rec.get("kind", "job") != "job" or rec.get("status") not in ("approved", "ready"):
             raise Refused("PICK_REQUIRED", "Pick a job in the inbox before filling.")
-        active = read_json(self.root / "data/active.json", {})
+        active = self.active_state()
         if active.get("posting_id") and active["posting_id"] != pid:
             raise Refused("FORM_BUSY", "Finish or release the active application first.")
         if approved is not None:
@@ -704,7 +749,7 @@ class Workflow:
             raise Refused("IDENTITY_OR_PAGE", "The chosen account, employer or application changed; release the old form first.")
         input_digest = self.material_digest(rec, include_rules=False)
         handle = active.get("handle") or "career-" + pid
-        write_json(self.root / "data/active.json", {"posting_id": pid, "url": url, "account": account,
+        write_json(self.active_path, {"posting_id": pid, "url": url, "account": account,
                                                      "site": rec["site"], "proof_site":proof_site, "handle": handle})
         self.restoring = approved is not None
         if active.get("handle"):
@@ -721,7 +766,7 @@ class Workflow:
                 page = self.browser.open(url, account, proof_site, handle)
             except Refused as error:
                 if error.code == "BROWSER_WRITES_DISABLED":
-                    write_json(self.root / "data/active.json", {})
+                    write_json(self.active_path, {})
                 raise
         journal = read_json(self.adir(pid) / "steps.json", {})
         if page.get("confirmation"):
@@ -1293,9 +1338,9 @@ class Workflow:
         self.invalidate(rec)
         self.event(rec, "person released uncertain submission; resubmission remains forbidden")
         self.save(rec)
-        active = read_json(self.root / "data/active.json", {})
+        active = self.active_state()
         if active.get("posting_id") == rec["id"]:
-            write_json(self.root / "data/active.json", {})
+            write_json(self.active_path, {})
         return rec
 
     def threshold(self):
@@ -1583,7 +1628,7 @@ class Workflow:
             # Confirmation is durable. A tab-close failure must not lose or repeat a successful submit.
             rec["submission"]["close_error"] = {"code": error.code, "error": str(error)}
             self.save(rec)
-        write_json(self.root / "data/active.json", {})
+        write_json(self.active_path, {})
         self.receipt(f"Applied: {rec['title']} at {rec['company']}. Confirmation is saved in the app.")
         return rec
 
@@ -1605,7 +1650,7 @@ class Workflow:
         return None
 
     def release(self, rec):
-        state = read_json(self.root / "data/active.json", {})
+        state = self.active_state()
         if state.get("posting_id") not in (None, rec["id"]):
             raise Refused("FORM_BUSY", "Another application owns the active form.")
         if rec.get("submission", {}).get("attempted_at") and rec.get("status") != "applied":
@@ -1620,7 +1665,7 @@ class Workflow:
         if rec.get("status") not in ("applied","under_review","interview","offer","rejected","closed"):
             rec["status"] = rec.get("ruling", {}).get("decision", "approved")
         self.save(rec)
-        write_json(self.root / "data/active.json", {})
+        write_json(self.active_path, {})
         return rec
 
     def recipe(self, rec, system=None, learning=None, choice=None, by='agent'):
