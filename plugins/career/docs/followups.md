@@ -14,7 +14,8 @@ plan = followups.preview_reply(
     recipients={"to": ["recruiter@example.invalid"], "cc": [], "bcc": []},
     subject="Re: Availability", content=selected_text, attachments=["reply.pdf"])
 # Display the complete plan['display'] and obtain the person's current request.
-request = followups.request(plan['id'], by='phone', displayed_digest=plan['digest'])
+request = followups.request(plan['id'], by='phone', displayed_digest=plan['digest'],
+                            request_nonce=person_action_nonce)
 result = followups.execute(request['id'])
 ```
 
@@ -91,8 +92,18 @@ personal reminder shapes. Extended provider acceptance remains Google's decision
 Private plans, observations, current requests and receipts live under
 `.private/followups/`. Plans are content-addressed and independently checked before
 use. Requests bind source version, facts version, immutable target, displayed
-content and native command. A newer pending request supersedes the older one;
+content and native command. A newer person action supersedes the older pending request;
 `cancel(request_id, by=...)` cancels only pending work.
+
+`request_nonce` is mandatory: a nonempty opaque string of at most 256 characters,
+with no control characters or surrounding whitespace. The authenticated caller
+generates it only for an actual person action and retains it for transport retries.
+Its digest determines the request ID and binds the exact person origin, target and
+displayed plan digest. Repeating that nonce returns the original request receipt,
+including its completed/cancelled/uncertain state, without issuing or executing a
+new action. Reusing it with different content, target or origin refuses. Retrying
+an older superseded nonce cannot make it current again. A pending receipt still
+needs current source/material validation when executed.
 
 Consumption is persisted under the module's file lock before crossing the service
 boundary. A concurrent invocation cannot consume it twice. A timeout, lost reply,
@@ -100,8 +111,11 @@ bad receipt, wrong thread or missing provider ID becomes `uncertain`; process de
 can leave `dispatching`. Both prohibit replay and another plan from concealing
 the uncertain target. Inspect the affected service's history before recovery.
 There is no automatic resend or reconciliation endpoint. A completed source/event
-is not created automatically again. A person may request a different exact reply
-or event after a completed action; the same immutable plan stays consumed.
+is not created automatically again. After a confirmed completion, a distinct fresh
+person action and nonce may request even the identical reply or event. Each current
+request is consumed once; there is no immutable ban on repeating content. A new
+nonce cannot bypass a dispatching or uncertain target. Automatic calendar creation
+remains idempotent for the source/event and does not use person-action nonces.
 
 The public dependency entrance is the installed `scripts/sign-in.mjs`:
 

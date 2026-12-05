@@ -349,26 +349,45 @@ class Followups:
         _require(isinstance(request_id, str) and re.fullmatch('[a-f0-9]{32}', request_id), 'CURRENT_REQUEST_REQUIRED')
         return self._path('requests', request_id + '.json')
 
-    def request(self, plan_id, *, by, displayed_digest):
-        """The authenticated person's current request names this whole displayed preview."""
+    def request(self, plan_id, *, by, displayed_digest, request_nonce):
+        """One authenticated person action names the whole preview and its retry key.
+
+        The UI creates a fresh nonce only for a fresh person action. Transport
+        retries reuse it, including when the original action already completed.
+        """
         _require(by in PERSON_BY, 'CURRENT_REQUEST_REQUIRED', 'An agent or standing grant cannot request the final action.')
+        _require(_text(request_nonce) and request_nonce == request_nonce.strip() and len(request_nonce) <= 256
+                 and request_nonce.isprintable(), 'FOLLOWUP_NONCE')
+        nonce_digest = digest(['current-user-request', request_nonce])
+        request_id = nonce_digest[:32]
         with locked(self._path()):
             plan = self.plan(plan_id)
             _require(displayed_digest == plan['digest'], 'FOLLOWUP_STALE')
+            prior = read_json(self._request_path(request_id))
+            if prior is not None:
+                prior = self.status(request_id)
+                _require(prior.get('nonce_digest') == nonce_digest and prior.get('by') == by
+                         and prior.get('authority') == {'kind': 'current-user-request'}
+                         and prior.get('plan_digest') == plan['digest'] and prior.get('target') == plan['target'],
+                         'FOLLOWUP_NONCE_CONFLICT', 'This request nonce already names a different person action.')
+                return deepcopy(prior)
             self._validate(plan)
-            return self._issue(plan, by=by, authority={'kind': 'current-user-request'})
+            return self._issue(plan, by=by, authority={'kind': 'current-user-request'},
+                               request_id=request_id, nonce_digest=nonce_digest)
 
-    def _issue(self, plan, *, by, authority):
+    def _issue(self, plan, *, by, authority, request_id=None, nonce_digest=None):
         latest = read_json(self._path('latest.json'), {})
         slot = digest(plan['target'])
         if latest.get(slot):
             prior = self.status(latest[slot])
             _require(prior['state'] in ('pending', 'cancelled') or
-                     prior['state'] == 'completed' and prior['plan_id'] != plan['id']
+                     prior['state'] == 'completed'
                      and authority['kind'] == 'current-user-request', 'FOLLOWUP_ALREADY_ATTEMPTED',
                      'This followup was attempted. Inspect its outcome; do not send it again.')
-        record = {'version': 1, 'id': uuid.uuid4().hex, 'plan_id': plan['id'], 'plan_digest': plan['digest'],
+        record = {'version': 1, 'id': request_id or uuid.uuid4().hex, 'plan_id': plan['id'], 'plan_digest': plan['digest'],
                   'target': plan['target'], 'state': 'pending', 'by': by, 'authority': authority, 'requested_at': now()}
+        if nonce_digest is not None:
+            record['nonce_digest'] = nonce_digest
         write_json(self._request_path(record['id']), record)
         write_json(self._path('latest.json'), {**latest, slot: record['id']})
         return deepcopy(record)

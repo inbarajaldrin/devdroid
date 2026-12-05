@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import uuid
 
 import pytest
 
@@ -63,8 +64,8 @@ def preview(app, source, **changes):
     return app.preview_reply(source, **values)
 
 
-def request(app, plan):
-    return app.request(plan['id'], by='phone', displayed_digest=plan['digest'])
+def request(app, plan, *, nonce=None):
+    return app.request(plan['id'], by='phone', displayed_digest=plan['digest'], request_nonce=nonce or uuid.uuid4().hex)
 
 
 def event(**changes):
@@ -141,7 +142,7 @@ def test_actual_public_read_preview_request_send_exact_bytes_once(app, message, 
     plan = preview(app, source, attachments=['answers.txt'])
     assert preview(app, source, attachments=['answers.txt']) == plan
     assert [row['route'] for row in public_google()] == ['read']
-    asked = request(app, plan)
+    asked = request(app, plan, nonce='tap-1')
     assert not (app.root / '.private/current-requests').exists()
     assert len(public_google()) == 1
     done = app.execute(asked['id'])
@@ -159,8 +160,7 @@ def test_actual_public_read_preview_request_send_exact_bytes_once(app, message, 
     assert next(sent.iter_attachments()).get_payload(decode=True) == attachment.read_bytes()
     with pytest.raises(Refused):
         app.execute(asked['id'])
-    with pytest.raises(Refused):
-        request(app, plan)
+    assert request(app, plan, nonce='tap-1') == done
     assert len(public_google()) == 2
 
 
@@ -215,11 +215,86 @@ def test_current_request_supersedes_pending_and_cancel_does_not_dispatch(app, so
     assert public_google() == []
 
 
+def test_same_person_nonce_returns_original_and_fresh_nonce_can_resend_confirmed_content(app, source, public_google):
+    plan = preview(app, source)
+    first = request(app, plan, nonce='user-action-1')
+    assert request(app, plan, nonce='user-action-1') == first
+    done = app.execute(first['id'])
+    assert request(app, plan, nonce='user-action-1') == done
+    reopened = Followups(app.root, runner=app.runner)
+    assert request(reopened, plan, nonce='user-action-1') == done
+    with pytest.raises(Refused):
+        app.execute(request(app, plan, nonce='user-action-1')['id'])
+    assert len(public_google()) == 1
+    # The person's distinct action may intentionally send the same confirmed text.
+    second = request(app, plan, nonce='user-action-2')
+    assert second['id'] != first['id'] and second['plan_digest'] == first['plan_digest']
+    assert app.execute(second['id'])['state'] == 'completed'
+    assert len(public_google()) == 2
+    assert public_google()[0]['args'] == public_google()[1]['args']
+    assert request(app, plan, nonce='user-action-1') == done
+    assert len(public_google()) == 2
+
+
+@pytest.mark.parametrize('change', ['content', 'target', 'by', 'display'])
+def test_nonce_is_bound_to_person_target_and_current_display(app, source, public_google, change):
+    plan = preview(app, source)
+    request(app, plan, nonce='one-person-action')
+    other, by, shown = plan, 'phone', plan['digest']
+    if change == 'content':
+        other = preview(app, source, content='Changed reply')
+        shown = other['digest']
+    elif change == 'target':
+        message = deepcopy(source['message'])
+        message.update(id='incoming-2', threadId='thread-2')
+        other = preview(app, app.record_message('fixture-mail', message))
+        shown = other['digest']
+    elif change == 'by':
+        by = 'web'
+    else:
+        shown = '0' * 64
+    with pytest.raises(Refused) as error:
+        app.request(other['id'], by=by, displayed_digest=shown, request_nonce='one-person-action')
+    assert error.value.code == ('FOLLOWUP_STALE' if change == 'display' else 'FOLLOWUP_NONCE_CONFLICT')
+    assert public_google() == []
+
+
+def test_retry_of_superseded_nonce_does_not_make_it_current_again(app, source, public_google):
+    plan = preview(app, source)
+    first = request(app, plan, nonce='older-action')
+    second = request(app, plan, nonce='newer-action')
+    assert request(app, plan, nonce='older-action') == first
+    with pytest.raises(Refused):
+        app.execute(first['id'])
+    assert app.execute(second['id'])['state'] == 'completed'
+    assert len(public_google()) == 1
+
+
+def test_same_nonce_after_material_change_is_only_a_receipt_not_new_authority(app, source, public_google):
+    plan = preview(app, source)
+    first = request(app, plan, nonce='action-1')
+    (app.root / 'profile.yml').write_text('name: Changed\n')
+    assert request(app, plan, nonce='action-1') == first
+    with pytest.raises(Refused):
+        app.execute(first['id'])
+    assert public_google() == []
+
+
+@pytest.mark.parametrize('nonce', ['', ' ', ' leading', 'trailing ', None, 123,
+                                    'with\nnewline', 'with\0null', 'with\x85control', 'x' * 257])
+def test_person_action_nonce_is_required_and_opaque(app, source, nonce):
+    plan = preview(app, source)
+    with pytest.raises(Refused) as error:
+        app.request(plan['id'], by='phone', displayed_digest=plan['digest'], request_nonce=nonce)
+    assert error.value.code == 'FOLLOWUP_NONCE'
+    assert not (app.directory / 'requests').exists()
+
+
 @pytest.mark.parametrize('by', ['agent', 'standing-grant', None])
 def test_no_agent_or_standing_authority(app, source, by):
     plan = preview(app, source)
     with pytest.raises(Refused) as error:
-        app.request(plan['id'], by=by, displayed_digest=plan['digest'])
+        app.request(plan['id'], by=by, displayed_digest=plan['digest'], request_nonce='person-action')
     assert error.value.code == 'CURRENT_REQUEST_REQUIRED'
 
 
