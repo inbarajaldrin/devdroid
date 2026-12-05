@@ -54,6 +54,12 @@ def resolver_descriptor(directory,descriptor,*,kind=None):
             defaults.get('channel') is not None and not isinstance(defaults['channel'],str)):
         raise Refused('ADAPTER_RESOLVER_FORMAT','Resolver context defaults support only a data-only channel string or null.')
     identifier(descriptor.get('company'))
+    if 'coverage' in descriptor:
+        coverage=descriptor['coverage']
+        if (kind!='field_resolver' or not isinstance(coverage,dict) or type(coverage.get('version')) is not int or
+                coverage['version']!=1 or not isinstance(coverage.get('arguments'),list) or
+                any(not isinstance(arg,str) or '\0' in arg for arg in coverage['arguments'])):
+            raise Refused('ADAPTER_RESOLVER_FORMAT','Field coverage requires version 1 and its explicit data-only argument list.')
     if 'input_defaults' in descriptor:
         defaults=descriptor['input_defaults']
         if (kind!='schema_resolver' or not isinstance(defaults,dict) or set(defaults)-{'board'} or

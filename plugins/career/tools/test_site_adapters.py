@@ -91,6 +91,17 @@ def test_schema_descriptor_rejects_other_defaults(adapters,defaults):
     assert error.value.code=='ADAPTER_RESOLVER_FORMAT'
 
 
+@pytest.mark.parametrize('coverage',[False,{'version':True,'arguments':[]},{'version':1,'arguments':'claims'},
+                                    {'version':1,'arguments':['\0']}])
+def test_field_coverage_requires_explicit_data_command(adapters,coverage):
+    api,site,manifest=adapters
+    manifest['platform']['field_resolver']=dict(version=1,company='answer-bindings',arguments=['--helper','resolve-field'],
+        files={'reader.js':hashlib.sha256((site/'reader.js').read_bytes()).hexdigest()},coverage=coverage)
+    (site/'career.json').write_text(json.dumps(manifest))
+    with pytest.raises(Refused) as error:api.describe('example')
+    assert error.value.code=='ADAPTER_RESOLVER_FORMAT'
+
+
 def test_layer_precedence_notes_and_reader_digest(adapters):
     api, site, manifest = adapters
     knowledge = api.describe('example', company='acme', application='role')

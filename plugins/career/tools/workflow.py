@@ -527,6 +527,25 @@ class Workflow:
             raise Refused('ADAPTER_ANSWER_RECEIPT', 'The site answer helper returned no matched value or explicit missing fact.')
         return value
 
+    def adapter_claims(self,field,page,material):
+        """Ask only whether current native/source observations prove ownership."""
+        knowledge=material.get('site_knowledge') or {}
+        resolver=knowledge.get('field_resolver') or {}
+        coverage=resolver.get('coverage')
+        if not coverage:return None
+        from site_adapters import SiteAdapters
+        snapshot=dict(state=page.get('site_state',page))
+        if 'fields' in page:snapshot['fields']=page['fields']
+        if 'site_fields' in page:snapshot['step_fields']=page['site_fields']
+        receipt=SiteAdapters().invoke(knowledge['site'],'detail',
+            [*coverage['arguments'],'--input',json.dumps({'field':field},default=date_scalar),
+             '--context',json.dumps(snapshot,default=date_scalar)],company=resolver['company'])
+        value=receipt.get('result')
+        if isinstance(value,dict) and value.get('ok') is True:value=value.get('data')
+        if not isinstance(value,dict) or set(value)!={'version','claimed'} or type(value['version']) is not int or value['version']!=1 or type(value['claimed']) is not bool:
+            raise Refused('ADAPTER_COVERAGE_RECEIPT','The data helper must return exact current-field coverage before computing an answer.')
+        return value['claimed']
+
     def application_schema(self,rec,url,*,saved=None,compare=False):
         from application_schema import ApplicationSchema
         knowledge=self.adapter_knowledge(rec)
@@ -1005,6 +1024,7 @@ class Workflow:
                    not row.get("material_dependent", row.get("source") in ("draft", "reused")) or checkpoint.get("material_digest") == current_material}
         previous = {name: box for name, box in old_boxes.items() if box.get("source") in ("user edit", "prior edit")}
         answers = self.question_answers(pid)
+        classified_rules=read_json(self.answer_path('labels.json'),{})
         rows = []
         for name, field in fields.items():
             required=bool(field.get('required') or field.get('schema_required'))
@@ -1021,10 +1041,18 @@ class Workflow:
                 value = None
             chosen_rule = self.field_rule(field)
             explicit_mapping = chosen_rule.get('origin') != 'classifier' and chosen_rule.get('disposition') in ('ask', 'profile')
-            resolved = self.adapter_answer(rec, field, page, material, cache) if value is None and not explicit_mapping else {'matched': False}
+            cached = cache.get(self.cache_key(field, rec, personal=True)) or cache.get(self.cache_key(field, rec))
+            prior = previous.get(name) if not AUTH_FACT.search(name) or old_country == self.country(rec) else None
+            person_value=(normalize(name) in answers and answers[normalize(name)] is not None or
+                          cached and (cached.get('personal') or cached.get('value')=='Ask me every time') or
+                          prior and prior.get('options',[])==field.get('options',[]) or field.get('human_completed'))
+            chosen_resume=field.get('resume') and field.get('write',{}).get('command')=='upload' and ((rec.get('materials') or {}).get('resume_pdf') or self.settings.get('resume_pdf'))
+            use_adapter=not (explicit_mapping or person_value or chosen_resume)
+            claimed=self.adapter_claims(field,page,material) if use_adapter else False
+            resolved = self.adapter_answer(rec, field, page, material, cache) if use_adapter and (claimed is True or claimed is None and value is None) else {'matched': False}
             adapter_value = resolved['matched'] and not resolved.get('missing')
             if adapter_value:
-                value, key = resolved['value'], key or 'adapter data'
+                value, key = resolved['value'], 'adapter data'
             elif resolved['matched'] and resolved.get('missing'):
                 value = None
                 field = dict(field, disposition='ask')
@@ -1043,13 +1071,14 @@ class Workflow:
                     raise Refused('UPLOAD_REQUIRED', 'Choose the required upload in your workspace.')
                 else:
                     value, key = '', 'empty upload'
-            if key and isinstance(field.get('value_map'),dict):
+            classifier_rule=classified_rules.get(name,{})
+            classifier_map=(classifier_rule.get('origin')=='classifier' and field.get('value_map')==classifier_rule.get('value_map'))
+            if key and isinstance(field.get('value_map'),dict) and not (adapter_value and classifier_map):
                 value = field['value_map'].get(str(value),value)
             if AUTH_FACT.search(name) and not self.country(rec):
                 value = None
             if field.get("human_completed"):
                 value, key = field["value"], "personal action completed"
-            cached = cache.get(self.cache_key(field, rec, personal=True)) or cache.get(self.cache_key(field, rec))
             ask_each_job = cached and cached.get("value") == "Ask me every time"
             if ask_each_job:
                 value = None
@@ -1062,7 +1091,6 @@ class Workflow:
                 # A reply in Questions is read, never pasted: for a drafted answer it is guidance for the drafter.
                 guidance = None if instruction_only(value) else value
                 value, source = None, "draft"
-            prior = previous.get(name) if not AUTH_FACT.search(name) or old_country == self.country(rec) else None
             if prior and prior.get("options", []) == field.get("options", []):
                 value, source = prior["value"], "prior edit"
             if value is None and cached and not ask_each_job:

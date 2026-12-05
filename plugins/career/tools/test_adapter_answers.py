@@ -52,7 +52,9 @@ meaning:'availability start',source:'explicit profile snapshot'};}});
     def run(argv, **kwargs):
         assert 'site-adapter-public.mjs' in argv[1]
         result = subprocess.run(argv, text=True, capture_output=True)
-        assert result.returncode == 0, result.stderr
+        if result.returncode:
+            failure=json.loads(result.stderr)
+            raise Refused(failure['code'],failure['error'])
         return result.stdout
     monkeypatch.setattr(integrations, 'run', run)
     return adapter
@@ -139,8 +141,14 @@ def test_actual_generated_resolver_consumes_canonical_workspace_data(resolver, s
     write_json(resolver / 'career.json', manifest)
     system.browser.fields = []
     label = 'Are you curious?' if answer_kind == 'screening' else 'What is your GPA?' if answer_kind == 'missing' else 'Which editor do you prefer?'
-    field = dict(name=label, type='text', required=True, value='')
+    field = dict(name=label, id='observed-target',selector='#observed-target',type='text', required=True, value='')
     system.browser.fields.append(field)
+    native_read=system.browser.read
+    def source_read():
+        page=native_read()
+        page['site_fields']=[dict(id='observed-target',label=label,widget='text',value=page['fields'][0]['value'])]
+        return page
+    system.browser.read=source_read
     if answer_kind == 'screening':
         path = system.root / 'answers/screening_rules.yaml';path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('rules:\n- match: Curious\n  answer: true\n')
@@ -177,7 +185,8 @@ def test_screening_scalar_choices_preserve_zero_and_boolean_answers(system, answ
     assert system.screening_rules() == [{'match': ['years experience'], 'answer': expected, 'confirm': False, 'note': ''}]
 
 
-def test_generated_linkedin_helper_receives_observed_step_and_proven_ui_channel(resolver,system,reader):
+@pytest.mark.parametrize('mode',['compute','known-default','classifier-map','observed-map','unclaimed','explicit','person','malformed','absent-observation'])
+def test_generated_linkedin_helper_receives_observed_step_and_proven_ui_channel(resolver,system,reader,mode):
     rendered=render_answer_bindings(Source(Path(__file__).parent/'fixtures/site-answer-bindings'),'linkedin')
     for name,text in rendered['files'].items():(resolver/name).write_text(text)
     manifest=read_json(resolver/'career.json')
@@ -198,3 +207,31 @@ def test_generated_linkedin_helper_receives_observed_step_and_proven_ui_channel(
     assert result['meaning']=='contact.phone_national'
     assert reader.command('eval','document.getElementById("phone").value')=='' and not reader.posts
     assert not (system.root/'.private/current-requests').exists()
+    if mode=='compute':return
+    rule=dict(disposition='profile',profile_key='contact.phone',scope='person',meaning='phone',origin='classifier')
+    if mode in ('classifier-map','observed-map'):rule['value_map']={'5551234567':'stale classifier remap'}
+    if mode=='explicit':rule.pop('origin')
+    write_json(system.answer_path('labels.json',write=True),{native['name']:rule})
+    system.browser.fields=[copy.deepcopy(native)]
+    if mode=='observed-map':system.browser.fields[0]['value_map']={'5551234567':'observed mapping'}
+    native_read=system.browser.read
+    def source_read():
+        current=native_read()
+        source_field=copy.deepcopy(observed)
+        source_field['value']=current['fields'][0]['value']
+        if mode=='malformed':source_field['refs']['input']['facts']=False
+        if mode!='absent-observation':current['site_fields']=[] if mode=='unclaimed' else [source_field]
+        return current
+    system.browser.read=source_read
+    if mode=='person':system.remember_answer('job-one',native['name'],'5550000000','phone',field=native,personal=True)
+    system.dispatch('pick','job-one',decision='approved')
+    if mode in ('malformed','absent-observation'):
+        with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+        assert error.value.code=='ADAPTER_CONTEXT_REQUIRED' and not system.browser.writes
+        return
+    system.dispatch('fill','job-one')
+    row=system.fill('job-one')['rows'][0]
+    expected='5551234567' if mode in ('known-default','classifier-map') else 'observed mapping' if mode=='observed-map' else '5550000000' if mode=='person' else profile['contact']['phone']
+    assert row['value']==expected
+    assert (row['source']=='adapter data') is (mode in ('known-default','classifier-map','observed-map'))
+    assert not system.browser.clicks

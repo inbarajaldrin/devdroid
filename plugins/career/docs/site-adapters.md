@@ -259,6 +259,13 @@ They cannot authorize browser operations or submission. Missing branch data
 raises `ADAPTER_CONTEXT_REQUIRED`. Preserved user adapter holds and confirmation
 preferences remain optional user knowledge, separate from the core Q6 line.
 
+An optional nested `field_resolver.coverage` descriptor names the data-only
+`claims-field` helper. It proves exact current native/source ownership before
+answer computation. A claimed source answer can replace classifier defaults;
+explicit personal mappings, answers and edits retain precedence. Unclaimed
+fields keep their ordinary classified values. Missing or malformed context for
+a claimed field remains an error, never an unclaimed fallback.
+
 An enabled `schema_resolver` uses the same hashed-file contract and selects
 `company: "source-read"` with `arguments: ["--helper", "core-schema"]`. Invoke it
 with `--input` JSON containing the current `url` and optional explicit
