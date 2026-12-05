@@ -161,6 +161,32 @@ def test_delivery_failure_holds_request_and_never_automatically_retries(system):
     assert request['applications']['job-one']['state'] == 'held'
 
 
+@pytest.mark.parametrize('error', [Refused('OFFLINE', 'Fixture transport refused'), OSError('Fixture connection failed')])
+def test_delivery_exception_leaves_a_held_request_receipt(system, error):
+    calls = []
+    def dispatch(*args, **kwargs):
+        calls.append(kwargs['current_request_id'])
+        raise error
+    result = tap_actions.today(system, ['job-one'], dispatcher=dispatch)
+    assert len(calls) == 1 and result['state'] == 'delivery_failed'
+    assert CurrentRequests(system.root).read(calls[0])['applications']['job-one']['state'] == 'held'
+
+
+def test_failed_pick_cancels_every_entry_before_coordinator_delivery(system, monkeypatch):
+    seed(system, 'job-two')
+    original = system.dispatch
+    def pick(action, pid, **kwargs):
+        if pid == 'job-two': raise Refused('BUSY', 'Fixture application busy')
+        return original(action, pid, **kwargs)
+    monkeypatch.setattr(system, 'dispatch', pick)
+    dispatch = Dispatch(system)
+    with pytest.raises(Refused): tap_actions.today(system, ['job-one', 'job-two'], dispatcher=dispatch)
+    latest = read_json(system.root / '.private/current-requests/latest.json')
+    request = CurrentRequests(system.root).read(latest['job-one'])
+    assert all(entry['state'] == 'cancelled' for entry in request['applications'].values())
+    assert not dispatch.calls
+
+
 @pytest.mark.parametrize('choice,code', [({'enabled': False}, 'ROLE_DISABLED'), ({}, 'ROLE_INCOMPLETE')])
 def test_no_silent_provider_when_coordinator_disabled_or_incomplete(system, choice, code):
     settings(system, roles={'coordinator': choice})
@@ -239,3 +265,22 @@ def test_cli_submit_requires_person_tty_then_uses_same_current_request(system, m
     assert len(dispatch.calls) == 1
     assert CurrentRequests(system.root).read(dispatch.calls[0][2])['by'] == 'terminal-person'
     assert not system.browser.clicks
+
+
+def test_cli_daily_submit_uses_displayed_preview_and_person_current_request(system, tmp_path, monkeypatch, capsys):
+    filled(system)
+    shown = daily.preview(system, ['job-one'])
+    path = tmp_path / 'shown.json'; write_json(path, shown)
+    import workflow
+    monkeypatch.setattr(workflow, 'Workflow', lambda root: system)
+    monkeypatch.setattr('sys.stdin.isatty', lambda: True)
+    def confirm(prompt):
+        assert 'job-one' in capsys.readouterr().out
+        return 'yes'
+    monkeypatch.setattr('builtins.input', confirm)
+    dispatch = Dispatch(system)
+    assert career.main(['--home', str(system.root), 'daily', 'submit', '--preview-file', str(path)],
+                       action_dispatcher=dispatch) == 0
+    assert dispatch.calls[0][0] == 'submit-request'
+    request = CurrentRequests(system.root).read(dispatch.calls[0][2])
+    assert request['by'] == 'terminal-person' and request['intent'] == 'submit'

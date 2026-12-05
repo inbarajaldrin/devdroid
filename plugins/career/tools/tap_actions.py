@@ -73,8 +73,10 @@ def _deliver(workflow, request, event, dispatch, *, needs_preview=False):
     payload = dict(ids=ids, applications=applications, intent=request['intent'])
     try:
         receipt = dispatch(event, payload, current_request_id=request['id'])
-    except Refused as error:
-        receipt = dict(ok=False, state='delivery_failed', error=dict(code=error.code, message=str(error)))
+    except (Refused, OSError) as error:
+        receipt = dict(ok=False, state='delivery_failed', error=dict(
+            code=error.code if isinstance(error, Refused) else 'COORDINATOR_DELIVERY',
+            message='Coordinator delivery was not confirmed. Inspect this request before retrying.'))
     if not isinstance(receipt, dict) or receipt.get('ok') is not True or receipt.get('state') != 'queued':
         for pid in ids:
             requests.finish(request['id'], pid, state='held', reason='Coordinator delivery was not confirmed')
