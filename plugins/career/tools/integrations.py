@@ -163,12 +163,14 @@ class Agents:
         self.settings, self.root = settings, root
 
     def task(self, role, context):
+        from runtime import assert_writable
+        root = Path(self.root) if self.root else HOME
+        assert_writable(root)
         from models import roles, choice
         settings = roles(read_json(self.root / 'settings.json',self.settings) if self.root else self.settings)
         selected = settings.get('setup_agent') or settings.get('drafter') if role == 'setup' else settings.get('reviewer' if role=='reviewer' else 'drafter')
         selected = choice(selected)
         provider, model = selected['agent'], selected['model']
-        root = Path(self.root) if self.root else HOME
         template = settings.get('agent_commands', {}).get(provider)
         if not isinstance(template,dict) or not isinstance(template.get('argv'),list) or not template['argv'] or any(not isinstance(arg,str) for arg in template['argv']):
             raise Refused('AGENT_CONFIG', 'Set this agent command template in settings.json.')
@@ -199,6 +201,8 @@ class Agents:
             raise Refused("AGENT_OUTPUT", f"The {role} returned invalid JSON; no work was approved.") from error
 
     def message(self, message):
+        from runtime import assert_writable
+        assert_writable(Path(self.root) if self.root else HOME)
         settings = read_json(self.root / 'settings.json',self.settings) if self.root else self.settings
         owner = settings.get('coordinator') or {}
         if not owner.get('session') or not isinstance(owner.get('agent'),str) or not owner['agent'].strip():
