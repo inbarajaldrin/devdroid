@@ -11,6 +11,8 @@ from runtime import HOME, Refused, locked, read_json, write_text
 
 def build(root=HOME, *, run=subprocess.run):
     root = Path(root).expanduser().resolve()
+    from runtime import assert_writable
+    assert_writable(root)
     settings = read_json(root / "settings.json", {})
     team, prefix = settings.get("apple_team_id"), settings.get("bundle_id_prefix")
     if not team or not prefix:

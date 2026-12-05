@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import argparse
 import fcntl
 import json
 import os
@@ -13,6 +14,7 @@ from urllib.parse import urlsplit
 
 CODE = Path(__file__).resolve().parent.parent
 WORKSPACE_CONFIG = Path.home() / ".devdroid/career-workspace.json"
+WRITER_CONFIG = Path.home() / ".devdroid/career-writers.json"
 
 
 def workspace_home():
@@ -115,13 +117,73 @@ def company_url(url):
 
 def harness_root(path):
     """Recognize either the Career folder or a path inside its live harness."""
-    path = Path(path).expanduser().resolve()
+    path = Path(path).expanduser().absolute()
     for parent in (path, *path.parents):
         if (parent / "harness/data/postings").is_dir():
-            return parent
+            return parent.resolve()
+    resolved = path.resolve()
+    if resolved != path:
+        for parent in (resolved, *resolved.parents):
+            if (parent / 'harness/data/postings').is_dir():
+                return parent
     return None
 
 
 def assert_writable(path):
-    if harness_root(path):
-        raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs. Decide writer ownership before enabling changes.")
+    root = harness_root(path)
+    if root and not Path(path).expanduser().resolve().is_relative_to(root):
+        raise Refused('WORKSPACE_PATH', 'Workspace writes must not follow links outside the selected folder.')
+    if root and not writer_enabled(root):
+        raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs until its explicit switch-over action.")
+
+
+
+
+def writer_enabled(root):
+    try:
+        data = read_json(WRITER_CONFIG, {'version': 1, 'workspaces': {}})
+        if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('workspaces'), dict):
+            raise ValueError('Invalid writer registry')
+        entry = data['workspaces'].get(str(Path(root).resolve()), {})
+        if not isinstance(entry, dict):
+            raise ValueError('Invalid writer entry')
+        return entry.get('writer') == 'career'
+    except (OSError, ValueError) as error:
+        raise Refused('WRITER_CONFIG', 'Unreadable writer registry; restore it before making workspace changes.') from error
+
+
+def material_root(root):
+    """The folder containing profile.yml, settings.json and data/."""
+    root = Path(root).expanduser().resolve()
+    harness = harness_root(root)
+    if harness:
+        if root not in (harness, harness / 'harness'):
+            raise Refused('WORKSPACE_ROOT', 'Choose the Career folder or its harness folder.')
+        return harness / 'harness'
+    return root
+
+
+def main(argv=None):
+    """Public storage-policy entrance for callers outside Python."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--require-writer', type=Path, nargs='?', const=HOME)
+    mode.add_argument('--workspace-paths', type=Path, nargs='?', const=HOME)
+    args = parser.parse_args(argv)
+    target = args.require_writer if args.require_writer is not None else args.workspace_paths
+    if args.require_writer is not None:
+        assert_writable(target)
+    harness = harness_root(target)
+    workspace = material_root(harness or target)
+    print(json.dumps({'ok': True, 'workspace': str(workspace),
+                      'applications': str(harness / 'applications' if harness else workspace / 'data/applications')}))
+    return 0
+
+
+if __name__ == '__main__':
+    import sys
+    try:
+        sys.exit(main())
+    except Refused as error:
+        print(json.dumps({'ok': False, 'code': error.code, 'error': str(error)}), file=sys.stderr)
+        sys.exit(1)

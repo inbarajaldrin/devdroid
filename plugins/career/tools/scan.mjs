@@ -5,19 +5,42 @@ import { dirname, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { createHash } from 'crypto';
 import { homedir } from 'os';
+import { spawnSync } from 'child_process';
 import { publicFetch } from './public-feed.mjs';
 import { payFields } from './pay.mjs';
 import yaml from 'js-yaml';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const WORKSPACE = resolve(process.env.CAREER_HOME || resolve(homedir(), '.devdroid/career')); 
-const COMPANIES_PATH = resolve(WORKSPACE, 'companies.yml');
-const DATA_DIR = resolve(WORKSPACE, 'data');
-const SCAN_HISTORY_PATH = resolve(DATA_DIR, 'scan-history.tsv');
-const PIPELINE_PATH = resolve(DATA_DIR, 'pipeline.md');
-const TRACKER_PATH = resolve(WORKSPACE, 'data', 'applications', 'TRACKER.md');
+let WORKSPACE = resolve(process.env.CAREER_HOME || resolve(homedir(), '.devdroid/career'));
+let COMPANIES_PATH = resolve(WORKSPACE, 'companies.yml');
+let DATA_DIR = resolve(WORKSPACE, 'data');
+let SCAN_HISTORY_PATH = resolve(DATA_DIR, 'scan-history.tsv');
+let PIPELINE_PATH = resolve(DATA_DIR, 'pipeline.md');
+let TRACKER_PATH = resolve(WORKSPACE, 'data', 'applications', 'TRACKER.md');
 
-const SETTINGS_PATH = resolve(WORKSPACE, 'settings.json');
+let SETTINGS_PATH = resolve(WORKSPACE, 'settings.json');
+function runtimePaths(requireWriter, workspace = process.env.CAREER_HOME) {
+  const args = [resolve(HERE, 'runtime.py'), requireWriter ? '--require-writer' : '--workspace-paths'];
+  if (workspace) args.push(workspace);
+  const result = spawnSync(process.env.CAREER_PYTHON || 'python3', args, {encoding:'utf8', timeout:10000});
+  let data;
+  try { data = JSON.parse(result.status === 0 ? result.stdout : result.stderr); } catch {}
+  if (result.error || result.status !== 0 || !data?.ok || typeof data.workspace !== 'string' || typeof data.applications !== 'string') {
+    throw Object.assign(new Error(data?.error || 'Python storage policy could not verify this workspace; scan refused.'), {code:data?.code || 'WORKSPACE_GUARD'});
+  }
+  return data;
+}
+function selectWorkspace(requireWriter) {
+  const paths = runtimePaths(requireWriter);
+  WORKSPACE = paths.workspace;
+  COMPANIES_PATH = resolve(WORKSPACE, 'companies.yml');
+  DATA_DIR = resolve(WORKSPACE, 'data');
+  SCAN_HISTORY_PATH = resolve(DATA_DIR, 'scan-history.tsv');
+  PIPELINE_PATH = resolve(DATA_DIR, 'pipeline.md');
+  TRACKER_PATH = resolve(paths.applications, 'TRACKER.md');
+  SETTINGS_PATH = resolve(WORKSPACE, 'settings.json');
+}
+const requireWriter = () => runtimePaths(true, WORKSPACE);
 const settings = () => existsSync(SETTINGS_PATH) ? JSON.parse(readFileSync(SETTINGS_PATH, 'utf8')) : {};
 const defaults = JSON.parse(readFileSync(resolve(HERE, 'defaults.json'), 'utf8'));
 const scanSettings = () => ({...defaults.scan, ...settings().scan});
@@ -163,6 +186,7 @@ function loadSeenUrls() {
 // ── Writers ─────────────────────────────────────────────────────────
 
 function appendToPipeline(offers, date) {
+  requireWriter();
   mkdirSync(DATA_DIR, { recursive: true });
   if (!existsSync(PIPELINE_PATH)) {
     writeFileSync(PIPELINE_PATH, '# Pipeline\n\nNew postings from scans, waiting for a ruling (apply / skip + reason).\n\n## Pending\n\n## Processed\n', 'utf-8');
@@ -181,6 +205,7 @@ function appendToPipeline(offers, date) {
 }
 
 function appendToScanHistory(offers, date) {
+  requireWriter();
   mkdirSync(DATA_DIR, { recursive: true });
   if (!existsSync(SCAN_HISTORY_PATH)) {
     writeFileSync(SCAN_HISTORY_PATH, 'url\tfirst_seen\tsource\ttitle\tcompany\tstatus\n', 'utf-8');
@@ -204,6 +229,7 @@ async function main() {
     return;
   }
   const dryRun = args.includes('--dry-run');
+  selectWorkspace(!dryRun);
   const allTitles = args.includes('--all-titles');
   const ci = args.indexOf('--company');
   const only = ci !== -1 ? args[ci + 1]?.toLowerCase() : null;
@@ -307,10 +333,14 @@ function backfillPosting(job) {
   if (JSON.stringify(posting.pay_normalized) !== JSON.stringify(pay.pay_normalized) || posting.pay !== pay.pay) {
     Object.assign(posting, pay); changed = true;
   }
-  if (changed) writeFileSync(path, JSON.stringify({...rec, posting}, null, 2) + '\n', {mode: 0o600});
+  if (changed) {
+    requireWriter();
+    writeFileSync(path, JSON.stringify({...rec, posting}, null, 2) + '\n', {mode: 0o600});
+  }
 }
 
 function savePostings(offers, date) {
+  requireWriter();
   const postings = resolve(DATA_DIR, 'postings');
   mkdirSync(postings, {recursive: true});
   for (const offer of offers) {

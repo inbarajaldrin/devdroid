@@ -28,13 +28,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import questions as ask
-from runtime import HOME, CODE, Refused, read_json
+from runtime import HOME, CODE, Refused, assert_writable, harness_root, material_root, read_json, write_json
 from workflow import Workflow
 
-WORKSPACE_ROOT = HOME                       # workspace/
+WORKSPACE_ROOT = material_root(HOME)
 DEFAULT_POSTINGS = WORKSPACE_ROOT / "data" / "postings"
-CAREER_ROOT = WORKSPACE_ROOT                # Career/ — materials.* paths are relative to this
-DEFAULT_APPLICATIONS = WORKSPACE_ROOT / "data" / "applications"
+CAREER_ROOT = harness_root(WORKSPACE_ROOT) or WORKSPACE_ROOT
+DEFAULT_APPLICATIONS = CAREER_ROOT / "applications" if harness_root(WORKSPACE_ROOT) else WORKSPACE_ROOT / "data/applications"
 TOKEN_PATH = Path(os.environ.get("CAREER_TOKEN_PATH", WORKSPACE_ROOT / ".private" / "api_token"))
 EXAMPLES = CODE / "skills/jobs/examples"
 LINK_PAGE = (CODE / "app" if (CODE / "app").is_dir() else EXAMPLES / "app") / "link/index.html"
@@ -87,6 +87,7 @@ def tailscale_ipv4() -> str | None:
 
 
 def load_or_create_token() -> str:
+    assert_writable(TOKEN_PATH)
     TOKEN_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if TOKEN_PATH.exists():
         tok = TOKEN_PATH.read_text().strip()
@@ -109,6 +110,7 @@ PHONE_CODE_PATH = TOKEN_PATH.parent / "phone_pair_code.json"
 
 
 def _write_private(path: Path, data: dict) -> None:
+    assert_writable(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
@@ -166,9 +168,11 @@ def print_pairing(host: str, port: int | None, token: str) -> None:
 class Store:
     """All reads and writes of workspace/data/postings/*.json go through here."""
 
-    def __init__(self, postings_dir: Path, applications_dir: Path = DEFAULT_APPLICATIONS):
-        self.dir = postings_dir
-        self.applications = applications_dir
+    def __init__(self, postings_dir: Path, applications_dir: Path | None = None):
+        self.dir = Path(postings_dir).resolve()
+        harness = harness_root(self.dir)
+        self.applications = Path(applications_dir).resolve() if applications_dir is not None else (
+            harness / 'applications' if harness else self.dir.parent / 'applications')
 
     def path_for(self, pid: str) -> Path:
         if not SLUG_RE.match(pid):
@@ -215,11 +219,7 @@ class Store:
 
     def write(self, pid: str, rec: dict) -> None:
         p = self.path_for(pid)
-        tmp = p.with_suffix(".json.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(rec, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        os.replace(tmp, p)
+        write_json(p, rec)
 
     # -- mutations (read-modify-write; only ruling/status/history change) --
 
@@ -945,6 +945,8 @@ def main(argv=None) -> int:
                     help="print the tailnet-only pairing URL (<tailscale ip>:<port>) and exit")
     ap.add_argument("--funnel-base", default=FUNNEL_BASE, help=f"public base for --pair (default {FUNNEL_BASE})")
     args = ap.parse_args(argv)
+    for path in (WORKSPACE_ROOT, args.postings, args.questions, args.profile, args.applications, TOKEN_PATH):
+        assert_writable(path)
     sys.stdout.reconfigure(line_buffering=True)   # banner shows up even when stdout is a file
 
     host = args.bind or (tailscale_ipv4() if args.pair_tailnet else "127.0.0.1")

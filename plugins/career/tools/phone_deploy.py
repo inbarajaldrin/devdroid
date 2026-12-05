@@ -14,7 +14,7 @@ from pathlib import Path
 
 import ota
 from integrations import Text
-from runtime import HOME, Refused, locked, read_json, write_json
+from runtime import HOME, Refused, assert_writable, locked, read_json, write_json
 
 DEVICE = None
 STATE_NAME = "deploy_state.json"
@@ -118,6 +118,8 @@ class Outcome:
 def run_once(ota_dir: Path = ota.OTA_DIR, device: str | None = None, dry_run: bool = False,
              now: datetime | None = None, *, text=None, settings=None) -> Outcome:
     """One pass. Order goes from cheapest to dearest, so an absent phone costs one local table read."""
+    if not dry_run:
+        assert_writable(ota_dir)
     now = now or datetime.now(timezone.utc)
     inf = ota.info(ota_dir)
     build = as_build((inf or {}).get("build"))

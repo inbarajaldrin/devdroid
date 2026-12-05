@@ -41,9 +41,9 @@ import tempfile
 from pathlib import Path
 
 LEVELS = ("now", "week", "soon", "rolling", "none")
-from runtime import HOME, CODE, read_json
+from runtime import HOME, CODE, assert_writable, material_root, read_json
 
-DEFAULT_DIR = HOME / "data" / "postings"
+DEFAULT_DIR = material_root(HOME) / "data" / "postings"
 
 
 def iso(s: str | None) -> dt.date | None:
@@ -108,6 +108,7 @@ def with_urgency(rec: dict, urg: dict) -> dict:
 
 
 def write_json(path: Path, rec: dict, trailing_nl: bool) -> None:
+    assert_writable(path)
     text = json.dumps(rec, indent=2, ensure_ascii=False) + ("\n" if trailing_nl else "")
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -121,13 +122,15 @@ def main() -> int:
     ap.add_argument("--today", type=dt.date.fromisoformat, default=dt.datetime.now(dt.timezone.utc).date())
     ap.add_argument("--dry-run", action="store_true", help="print the table, write nothing")
     a = ap.parse_args()
+    if not a.dry_run:
+        assert_writable(a.dir)
 
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows, written = [], 0
     for path in sorted(a.dir.glob("*.json")):
         raw = path.read_text(encoding="utf-8")
         rec = json.loads(raw)
-        new = compute(rec.get("posting") or {}, a.today, read_json(HOME / "settings.json", {}))
+        new = compute(rec.get("posting") or {}, a.today, read_json(material_root(HOME) / "settings.json", {}))
         old = rec.get("urgency") or {}
         changed = any(old.get(k) != new[k] for k in ("level", "by", "days_left", "reason"))
         rows.append((LEVELS.index(new["level"]), new["by"] or "9999", rec.get("company", ""), rec.get("title", ""),
