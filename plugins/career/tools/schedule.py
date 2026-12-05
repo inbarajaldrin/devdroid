@@ -28,6 +28,23 @@ def cadence(config):
     return dict(interval_seconds=interval, retry_seconds=retry, timezone=zone, at=at)
 
 
+def _calendar_instant(date, at, zone):
+    hour, minute = map(int, at.split(':'))
+    wall = datetime(date.year, date.month, date.day, hour, minute)
+    variants = [wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc) for fold in (0, 1)]
+    valid = [candidate for candidate in variants if candidate.astimezone(zone).replace(tzinfo=None) == wall]
+    if valid:
+        return min(valid)  # One slot on a repeated day, at its first occurrence.
+    low, high = min(variants), max(variants)
+    while (high - low).total_seconds() > 1:
+        middle = low + timedelta(seconds=int((high - low).total_seconds() // 2))
+        if middle.astimezone(zone).replace(tzinfo=None) < wall:
+            low = middle
+        else:
+            high = middle
+    return high  # First valid instant after a skipped wall time.
+
+
 def due(config, last, instant, *, failed=False):
     selected = cadence(config)
     if instant.tzinfo is None:
@@ -43,14 +60,13 @@ def due(config, last, instant, *, failed=False):
         return previous is None or (instant - previous).total_seconds() >= interval
     zone = ZoneInfo(selected['timezone'])
     local = instant.astimezone(zone)
-    hour, minute = map(int, selected['at'].split(':'))
-    slot = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    slot = _calendar_instant(local.date(), selected['at'], zone)
     # A wake after the chosen time catches up once, including after sleep.
-    if local < slot:
+    if instant.astimezone(timezone.utc) < slot:
         if previous is None:
             return False
-        slot -= timedelta(days=1)
-    return previous is None or previous.astimezone(zone) < slot
+        slot = _calendar_instant(local.date() - timedelta(days=1), selected['at'], zone)
+    return previous is None or previous.astimezone(timezone.utc) < slot
 
 
 def mail_due(config, state, instant):
@@ -70,26 +86,11 @@ def next_due(config, last, instant, *, failed=False):
         return previous + timedelta(seconds=selected['retry_seconds'] if failed else selected['interval_seconds'])
     zone = ZoneInfo(selected['timezone'])
     day = max(instant.astimezone(zone).date(), previous.astimezone(zone).date() if previous else instant.astimezone(zone).date())
-    hour, minute = map(int, selected['at'].split(':'))
     for offset in range(3):
         date = day + timedelta(days=offset)
-        wall = datetime(date.year, date.month, date.day, hour, minute)
-        variants = [wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc) for fold in (0, 1)]
-        valid = [candidate for candidate in variants if candidate.astimezone(zone).replace(tzinfo=None) == wall]
-        if not valid:
-            # A nonexistent wall time runs at the first valid instant after the
-            # gap, rather than shifting the chosen time by the size of the gap.
-            low, high = min(variants), max(variants)
-            while (high - low).total_seconds() > 1:
-                middle = low + timedelta(seconds=int((high - low).total_seconds() // 2))
-                if middle.astimezone(zone).replace(tzinfo=None) < wall:
-                    low = middle
-                else:
-                    high = middle
-            valid = [high]
-        for candidate in sorted(set(valid)):
-            if candidate >= instant and due(config, last, candidate):
-                return candidate
+        candidate = _calendar_instant(date, selected['at'], zone)
+        if candidate >= instant and due(config, last, candidate):
+            return candidate
     raise Refused('SCHEDULE_STATE', 'No next calendar slot could be established.')
 
 
@@ -150,6 +151,7 @@ def watch(root=HOME, *, stop_event=None, clock=None, waiter=None, run=subprocess
             try:
                 instant = clock()
                 deadline = next_wake(root, instant=instant)
+                instant = clock()
                 if deadline is not None and deadline <= instant:
                     tick(root, run=run, instant=instant, daily=daily, mail_poll=mail_poll)
                     instant = clock()
@@ -166,6 +168,8 @@ def watch(root=HOME, *, stop_event=None, clock=None, waiter=None, run=subprocess
                 previous = report
             # Short settings checks do not execute scheduled tasks. The final
             # wait can be subsecond; a changed timezone/interval needs no reload.
+            if not error and deadline is not None:
+                delay = max(0, (deadline - clock()).total_seconds())
             waiter(min(delay, 1) if not error else 1)
     return previous
 

@@ -13,7 +13,7 @@ from threading import Event
 import pytest
 
 from runtime import Refused, read_json, write_json
-from schedule import next_due, next_wake, watch
+from schedule import due, next_due, next_wake, watch
 from setup import prepare
 from test_workflow import system
 
@@ -39,6 +39,25 @@ def test_dst_gap_uses_first_valid_instant_and_fold_runs_only_once():
     first = datetime(2027, 11, 7, 5, 30, tzinfo=timezone.utc)
     assert next_due(config, None, first - timedelta(minutes=30)) == first
     assert next_due(config, first.isoformat(), first + timedelta(minutes=30)) == datetime(2027, 11, 8, 6, 30, tzinfo=timezone.utc)
+    wake = first + timedelta(minutes=30)
+    missed = (first - timedelta(minutes=15)).isoformat()
+    assert due(config, missed, wake) and next_due(config, missed, wake) == wake
+
+
+def test_watch_refreshes_clock_after_computation_instead_of_waiting_past_deadline(system, monkeypatch):
+    import schedule
+    clock=[AT + timedelta(seconds=.9)]
+    stop=Event();waits=[];calls=[]
+    def deadline(root, *, instant):
+        clock[0] += timedelta(seconds=.2)
+        return AT + timedelta(seconds=1)
+    def tick(root, *, instant, **kwargs):
+        calls.append(instant);stop.set()
+    monkeypatch.setattr(schedule,'next_wake',deadline)
+    monkeypatch.setattr(schedule,'tick',tick)
+    watch(system.root,clock=lambda:clock[0],stop_event=stop,waiter=waits.append)
+    assert calls == [AT + timedelta(seconds=1.1)]
+    assert waits == [0]
 
 
 def test_chosen_short_interval_has_no_hour_or_minute_floor_and_restart_preserves_it(system):
