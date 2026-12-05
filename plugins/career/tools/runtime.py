@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import fcntl
 import json
 import os
 import re
-import shutil
-import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,10 +14,6 @@ from urllib.parse import urlsplit
 CODE = Path(__file__).resolve().parent.parent
 WORKSPACE_CONFIG = Path.home() / ".devdroid/career-workspace.json"
 WRITER_CONFIG = Path.home() / ".devdroid/career-writers.json"
-_WRITE_SNAPSHOTS = contextvars.ContextVar('career_write_snapshots', default=())
-SNAPSHOT_MAX_BYTES = 256 * 1024 * 1024
-SNAPSHOT_MAX_ENTRIES = 20_000
-_SNAPSHOT_LOCKS = frozenset(('.workflow.lock', '.lock'))
 
 
 def workspace_home():
@@ -132,101 +125,10 @@ def harness_root(path):
 
 def assert_writable(path):
     root = harness_root(path)
-    if root and root not in _WRITE_SNAPSHOTS.get() and not writer_enabled(root):
+    if root and not writer_enabled(root):
         raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs until its explicit switch-over action.")
 
 
-@contextlib.contextmanager
-def writable_snapshot(root, *, max_bytes=SNAPSHOT_MAX_BYTES, max_entries=SNAPSHOT_MAX_ENTRIES):
-    """Stage decisions in an isolated copy with the same layout, never a writer grant.
-
-    The source must already be writable. Only the newly created temporary root is
-    authorized in this execution context; registry entries and source files are
-    untouched. Symlinks are materialized so writes cannot follow them to source.
-    Absolute artifact paths retain their normal workspace-boundary refusal.
-    All extension inputs are retained. Oversized trees are refused before copying;
-    the same byte and entry limits also apply if the source grows during copying.
-    """
-    root = Path(root).expanduser().resolve()
-    material_root(root)  # Validate the selected workspace entrance.
-    source = harness_root(root) or root
-    assert_writable(source)
-    measure_snapshot(source, max_bytes=max_bytes, max_entries=max_entries)
-    copied_bytes, copied_entries = 0, 1
-
-    def bounded_entries(folder, names):
-        nonlocal copied_entries
-        ignored = _SNAPSHOT_LOCKS.intersection(names)
-        copied_entries += len(names) - len(ignored)
-        if copied_entries > max_entries:
-            raise Refused('SNAPSHOT_BUDGET', f'Snapshot exceeds {max_entries} entries; review its scope before approving.')
-        return ignored
-
-    def bounded_copy(source_file, target_file):
-        nonlocal copied_bytes
-        with open(source_file, 'rb') as incoming, open(target_file, 'wb') as outgoing:
-            while chunk := incoming.read(min(1024 * 1024, max_bytes - copied_bytes + 1)):
-                if copied_bytes + len(chunk) > max_bytes:
-                    raise Refused('SNAPSHOT_BUDGET', f'Snapshot exceeds {max_bytes} bytes; review its scope before approving.')
-                outgoing.write(chunk)
-                copied_bytes += len(chunk)
-        shutil.copystat(source_file, target_file)
-        return target_file
-
-    with tempfile.TemporaryDirectory(prefix='career-review-') as directory:
-        staged = Path(directory).resolve() / 'workspace'
-        try:
-            shutil.copytree(source, staged, symlinks=False, ignore=bounded_entries, copy_function=bounded_copy)
-        except (OSError, shutil.Error, RecursionError) as error:
-            raise Refused('WORKSPACE_SNAPSHOT', 'Cannot build an isolated workspace copy; source decisions remain unchanged.') from error
-        token = _WRITE_SNAPSHOTS.set((*_WRITE_SNAPSHOTS.get(), staged))
-        try:
-            yield staged
-        finally:
-            _WRITE_SNAPSHOTS.reset(token)
-
-
-def measure_snapshot(root, *, max_bytes=SNAPSHOT_MAX_BYTES, max_entries=SNAPSHOT_MAX_ENTRIES):
-    """Read metadata only; refuse oversized, cyclic or non-file inputs without copying.
-
-    Counts include all workspace inputs, even hidden trees and materialized
-    symlinks. Only the workflow lock filenames are excluded. Limits are capacity
-    guards, not a claim about acceptable real-workspace approval latency.
-    """
-    if type(max_bytes) is not int or max_bytes < 1 or type(max_entries) is not int or max_entries < 1:
-        raise Refused('SNAPSHOT_BUDGET', 'Snapshot byte and entry limits must be positive integers.')
-    root = Path(root).expanduser().resolve()
-    material_root(root)
-    source = harness_root(root) or root
-    entries, size = 0, 0
-
-    def visit(path, ancestors):
-        nonlocal entries, size
-        metadata = path.stat()
-        entries += 1
-        if entries > max_entries:
-            raise Refused('SNAPSHOT_BUDGET', f'Snapshot exceeds {max_entries} entries at {path.relative_to(source)}; review its scope before approving.')
-        if stat.S_ISREG(metadata.st_mode):
-            size += metadata.st_size
-            if size > max_bytes:
-                raise Refused('SNAPSHOT_BUDGET', f'Snapshot exceeds {max_bytes} bytes at {path.relative_to(source)}; review its scope before approving.')
-        elif stat.S_ISDIR(metadata.st_mode):
-            identity = (metadata.st_dev, metadata.st_ino)
-            if identity in ancestors:
-                raise Refused('WORKSPACE_SNAPSHOT', 'A directory link cycles through snapshot inputs; review its scope before approving.')
-            with os.scandir(path) as children:
-                for child in children:
-                    if child.name not in _SNAPSHOT_LOCKS:
-                        visit(path / child.name, ancestors | {identity})
-        else:
-            raise Refused('WORKSPACE_SNAPSHOT', f'Snapshot input is not a regular file or directory: {path.relative_to(source)}')
-
-    try:
-        visit(source, set())
-    except (OSError, RecursionError) as error:
-        raise Refused('WORKSPACE_SNAPSHOT', 'Cannot measure all snapshot inputs; source decisions remain unchanged.') from error
-    return {'source': str(source), 'entries': entries, 'bytes': size,
-            'max_entries': max_entries, 'max_bytes': max_bytes}
 
 
 def writer_enabled(root):

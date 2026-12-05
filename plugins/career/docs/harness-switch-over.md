@@ -182,23 +182,6 @@ Have the person review the private `harness/settings.json` changes, retaining al
 
 After reviewing the fixed daily plan, bootstrap its 07:00 service:
 
-Daily approval staging retains the complete workspace, including arbitrary extension inputs, rather than guessing which `site`, `portfolio`, `.git`, `.venv` or `node_modules` trees are irrelevant. It performs a metadata-only inventory before copying and refuses above **256 MiB or 20,000 entries**. The copy enforces those limits again if inputs grow. Lock files are the only excluded inputs. Cyclic links, special files and unreadable inputs also refuse staging. No file is silently dropped to make approval fit.
-
-These are capacity guards, not a measured latency claim. Before enabling daily approvals, measure the actual workspace with this read-only entrance; it creates no backup, copy or writer grant:
-
-```sh
-export CAREER_ROOT CAREER_TOOLS
-"$CAREER_PYTHON" - <<'PY'
-import json
-import os
-import sys
-sys.path.insert(0, os.environ['CAREER_TOOLS'])
-from runtime import measure_snapshot
-print(json.dumps(measure_snapshot(os.environ['CAREER_ROOT']), indent=2))
-PY
-```
-
-If it refuses the budget, keep daily batch approval disabled until the person reviews a bounded snapshot scope that explicitly retains all extension dependencies, or reviews measured copying cost and explicitly changes the limits at the integration call. Do not automatically retry with larger limits or exclude trees by name. Individual existing workflow decisions and the one-time full maintenance backup are separate from this bounded staging operation.
 
 ```sh
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/dev.career.daily.plist"
