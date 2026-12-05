@@ -358,6 +358,8 @@ class OpenCLIBrowser:
     def authorize_write(self, *, upload=False):
         if self.state is None:
             raise Refused('NO_ACTIVE_FORM', 'Attach the owned application context first.')
+        if self.state.get('purpose') == 'application-pending':
+            raise Refused('APPLICATION_PENDING','Load the reserved application after its file preparation, before writing controls.')
         if self.state.get('guest_probe'):
             if self._guest_proof(self.state['account'], self.state['accounts']) != self.state['context']:
                 raise Refused('PROBE_PROFILE', 'The disposable probe context changed.')
@@ -372,6 +374,13 @@ class OpenCLIBrowser:
         self._allowed()
         if self.state is None:
             raise Refused("NO_ACTIVE_FORM", "Attach the saved career application first.")
+        if self.state.get('purpose') == 'application-pending':
+            permitted = (verb == 'eval' and args == ('location.href',) or
+                verb == 'tab' and args == ('new','about:blank') and getattr(self,'_reserving_application',False) or
+                verb == 'open' and args == (self.state['origin'],) and getattr(self,'_loading_application',False) or
+                verb == 'tab' and isinstance(self.state.get('tab'),str) and args == ('close',self.state['tab']))
+            if not permitted:
+                raise Refused('APPLICATION_PENDING','A reservation permits only exact lease observations and its explicit loader.')
         if verb in ('fill','upload','click','check','uncheck','select','type','keys'):
             self.authorize_write(upload=verb == 'upload')
         argv = [self._runtime(), "--profile", self.state["context"], "browser", "--session", self.state["handle"], verb]
@@ -385,9 +394,11 @@ class OpenCLIBrowser:
             raise Refused("OPENCLI_REFUSED", "OpenCLI did not confirm the operation. No command was retried.")
         return result["data"]
 
-    def _open_owned(self,url,account,site,handle,*,purpose='application',expected_context=None,new_tab=False,lease_metadata=None):
+    def _open_owned(self,url,account,site,handle,*,purpose='application',expected_context=None,new_tab=False,lease_metadata=None,initial_url=None):
         from runtime import company_url
         company_url(url)
+        if initial_url is not None and not (initial_url == 'about:blank' and new_tab and purpose == 'application-pending'):
+            raise Refused('APPLICATION_PENDING','Only a reserved application may start at about:blank.')
         self._path(handle)
         self.state = None
         context = self._proof(account, site, url)
@@ -395,28 +406,151 @@ class OpenCLIBrowser:
             raise Refused('IDENTITY_OR_PAGE','The owned browser context changed before opening the surface.')
         self.state = {"context":context, "handle":handle, "account":account, "site":site, "origin":url,
                       'posting_id':getattr(self,'posting_id',None),'purpose':purpose,**deepcopy(lease_metadata or {})}
-        result = self._command('tab','new',url,target=False) if new_tab else self._command("open", url, target=False)
+        result = self._command('tab','new',initial_url or url,target=False) if new_tab else self._command("open", url, target=False)
         if not isinstance(result, dict) or not isinstance(result.get("page"),str) or not result['page']:
             raise Refused("TAB_MISSING", "OpenCLI must return the identity of the application tab it opened.")
         self.state["tab"] = result["page"]
         write_json(self._path(handle), self.state)
 
     def open(self, url, account, site, handle):
+        if read_json(self._path(handle),{}).get('purpose')=='application-pending':
+            raise Refused('APPLICATION_LEASE_EXISTS','The reserved application must retain its explicit loader and no-replay journal.')
         self._open_owned(url,account,site,handle)
+        return self.wait_settled()
+
+    @staticmethod
+    def _capture_creation(path, pending, argv, *, stage, result=None):
+        if len(argv)<9 or argv[5]!=pending['handle'] or argv[6:8]!=['tab','new']:
+            return
+        if stage=='dispatch':
+            pending['phase']='opening'
+        else:
+            try:
+                envelope=json.loads(result)
+                data=envelope.get('data') if envelope.get('ok') is True else None
+                if isinstance(data,dict) and isinstance(data.get('page'),str) and data['page']:
+                    pending.update(tab=data['page'],creation_url=data.get('url'),phase='opened-unverified')
+            except (ValueError,TypeError,AttributeError):pass
+        write_json(path,pending)
+
+    def reserve_application(self,url,account,site,handle):
+        """Allocate one blank owned tab while retaining its intended HTTPS target."""
+        from runtime import company_url
+        company_url(url)
+        path=self._path(handle)
+        if self.state is not None:
+            raise Refused('APPLICATION_LEASE_EXISTS','Use a fresh browser owner for the reserved application.')
+        with locked(self.root/'.private/browser-opening'/handle,blocking=False):
+            if path.exists():
+                raise Refused('APPLICATION_LEASE_EXISTS','Bind the retained reservation; never allocate its handle again.')
+            pending=dict(handle=handle,account=account,site=site,origin=url,purpose='application-pending',
+                         posting_id=getattr(self,'posting_id',None),phase='preflight')
+            write_json(path,pending)
+            view=copy(self)
+            view._reserving_application=True
+            runner=self.runner
+            def reserved_runner(argv):
+                if self.state is not None:
+                    raise Refused('APPLICATION_RESERVATION_CHANGED','The application owner changed during reservation.')
+                if view.state and view.state.get('context'):pending['context']=view.state['context']
+                self._capture_creation(path,pending,argv,stage='dispatch')
+                result=runner(argv)
+                self._capture_creation(path,pending,argv,stage='receipt',result=result)
+                if self.state is not None:
+                    raise Refused('APPLICATION_RESERVATION_CHANGED','The application owner changed during reservation.')
+                return result
+            view.runner=reserved_runner
+            try:
+                view._open_owned(url,account,site,handle,purpose='application-pending',new_tab=True,
+                    initial_url='about:blank',lease_metadata=dict(phase='reserved'))
+                if view._command('eval','location.href')!='about:blank':
+                    raise Refused('APPLICATION_RESERVATION_CHANGED','The newly reserved tab is not blank.')
+                if view._proof(account,site,url)!=view.state['context']:
+                    raise Refused('BROWSER_CONTEXT','The reserved context changed during tab creation.')
+                self.state=deepcopy(view.state)
+                write_json(path,self.state)
+            except BaseException:
+                pending['phase']='creation-not-started' if pending['phase']=='preflight' else 'creation-uncertain'
+                self.state=deepcopy(pending)
+                write_json(path,pending)
+                raise
+        return deepcopy(self.state)
+
+    def bind_reserved_application(self,handle):
+        """Read only an exact blank reservation; uncertainty never creates a tab."""
+        state=read_json(self._path(handle),{})
+        if (state.get('purpose')!='application-pending' or state.get('phase')!='reserved' or
+                state.get('handle')!=handle or any(not isinstance(state.get(key),str) or not state[key]
+                    for key in ('handle','tab','account','site','context','origin'))):
+            raise Refused('APPLICATION_RESERVATION_UNCERTAIN','Retain and inspect this reservation without creating or navigating another tab.')
+        self.state=deepcopy(state)
+        view,_=self._surface_view()
+        view.state=deepcopy(state)
+        if view._proof(state['account'],state['site'],state['origin'])!=state['context']:
+            raise Refused('BROWSER_CONTEXT','The reservation belongs to a changed browser context.')
+        if view._command('eval','location.href')!='about:blank':
+            raise Refused('APPLICATION_RESERVATION_CHANGED','The reserved tab left its blank preparation surface.')
+        return deepcopy(self.state)
+
+    def load_application(self):
+        """Navigate the reserved tab once; a lost reply cannot be retried here."""
+        state=deepcopy(self.state)
+        if not isinstance(state,dict) or state.get('purpose')!='application-pending' or state.get('phase')!='reserved':
+            raise Refused('APPLICATION_RESERVATION_UNCERTAIN','Use the exact verified blank application reservation.')
+        path=self._path(state['handle'])
+        with locked(self.root/'.private/browser-opening'/state['handle'],blocking=False):
+            if read_json(path,{})!=state:
+                raise Refused('APPLICATION_RESERVATION_CHANGED','The retained reservation changed before navigation.')
+            self.bind_reserved_application(state['handle'])
+            keys=('handle','tab','account','site','context','origin','purpose')
+            view=copy(self);view.state=deepcopy(state);view._loading_application=True
+            runner=self.runner
+            pending=deepcopy(state);pending['phase']='navigation-preflight'
+            self.state=deepcopy(pending);write_json(path,pending)
+            def owned_runner(argv):
+                def check():
+                    if not isinstance(self.state,dict) or any(self.state.get(key)!=state[key] for key in keys):
+                        raise Refused('APPLICATION_RESERVATION_CHANGED','The private application lease changed during navigation.')
+                check()
+                navigating=len(argv)>7 and argv[5]==state['handle'] and argv[6]=='open'
+                if navigating:
+                    pending['phase']='navigation-dispatched';write_json(path,pending)
+                result=runner(argv)
+                if navigating:
+                    try:
+                        envelope=json.loads(result)
+                        if envelope.get('ok') is True and isinstance(envelope.get('data'),dict):
+                            pending['navigation_result']=deepcopy(envelope['data']);write_json(path,pending)
+                    except (ValueError,TypeError,AttributeError):pass
+                check()
+                return result
+            view.runner=owned_runner
+            try:
+                result=view._command('open',state['origin'])
+                if not isinstance(result,dict) or result.get('page')!=state['tab']:
+                    raise Refused('APPLICATION_RESERVATION_CHANGED','Navigation did not retain the reserved native tab.')
+                self.state=dict(state,purpose='application',phase='loaded')
+                write_json(path,self.state)
+            except BaseException:
+                pending['phase']='navigation-not-started' if pending['phase']=='navigation-preflight' else 'navigation-uncertain'
+                self.state=deepcopy(pending);write_json(path,pending)
+                raise
         return self.wait_settled()
 
     def _surface_view(self,observe_io=None):
         keys=('handle','tab','account','site','context')
         parent=deepcopy(self.state)
-        if (not isinstance(parent,dict) or parent.get('guest_probe') or parent.get('purpose','application')!='application' or
+        if (not isinstance(parent,dict) or parent.get('guest_probe') or parent.get('purpose','application') not in ('application','application-pending') or
+                parent.get('purpose')=='application-pending' and parent.get('phase')!='reserved' or
                 any(not isinstance(parent.get(key),str) or not parent[key] for key in keys)):
             raise Refused('SURFACE_PARENT','Borrow an already-owned application tab for account assets.')
         lease={key:parent[key] for key in keys}
+        captured={key:parent.get(key) for key in (*keys,'origin','purpose','phase')}
         view=copy(self)
         runner=self.runner
         def owned_runner(argv):
             def check():
-                if not isinstance(self.state,dict) or any(self.state.get(key)!=value for key,value in lease.items()):
+                if not isinstance(self.state,dict) or any(self.state.get(key)!=value for key,value in captured.items()):
                     raise Refused('SURFACE_PARENT_CHANGED','The application lease changed during account-surface IO.')
             check()
             if observe_io:observe_io(argv,stage='dispatch')
@@ -437,16 +571,7 @@ class OpenCLIBrowser:
         if not isinstance(url,str):raise Refused('SURFACE_ORIGIN','Choose an exact HTTPS account-surface URL.')
         pending={}
         def capture(argv,*,stage,result=None):
-            if len(argv)<9 or argv[5]!=handle or argv[6:8]!=['tab','new']:return
-            if stage=='dispatch':pending['phase']='opening'
-            else:
-                try:
-                    envelope=json.loads(result)
-                    data=envelope.get('data') if envelope.get('ok') is True else None
-                    if isinstance(data,dict) and isinstance(data.get('page'),str) and data['page']:
-                        pending.update(tab=data['page'],creation_url=data.get('url'),phase='opened-unverified')
-                except (ValueError,TypeError,AttributeError):pass
-            write_json(path,pending)
+            self._capture_creation(path,pending,argv,stage=stage,result=result)
         view,parent=self._surface_view(capture)
         if handle==parent['handle']:
             raise Refused('SURFACE_LEASE_EXISTS','Use a separate handle for the account surface.')
@@ -709,6 +834,8 @@ class OpenCLIBrowser:
     def _raw_read(self):
         if self.state is None:
             raise Refused('NO_ACTIVE_FORM', 'Attach the saved career application first.')
+        if self.state.get('purpose')=='application-pending':
+            raise Refused('APPLICATION_PENDING','The reserved application has not been loaded.')
         page = self._adapter('form', lambda request,context=None:
             self._command('eval', self._reader()+'(true,'+json.dumps(self.state.get('choice_catalog',{}))+')'))
         self._remember_stops(page)
@@ -852,6 +979,8 @@ class OpenCLIBrowser:
                 self._command('keys','Escape')
 
     def read(self, *, transition=False, refresh_choices=False, inspect_choices=True):
+        if self.state and self.state.get('purpose')=='application-pending':
+            raise Refused('APPLICATION_PENDING','Load the prepared application reservation before reading its form.')
         if self.state and self.state.get('purpose')=='account-assets':
             raise Refused('SURFACE_READER_REQUIRED','Use the value-free account-asset facade for this surface.')
         from runtime import company_url
@@ -1170,5 +1299,7 @@ class OpenCLIBrowser:
             raise Refused("SNAPSHOT_REQUIRED", "OpenCLI did not return a PNG screenshot.") from error
 
     def close(self):
+        if self.state and self.state.get('purpose')=='application-pending' and not self.state.get('tab'):
+            raise Refused('APPLICATION_RESERVATION_UNCERTAIN','No exact reserved tab is known; inspect without guessing a close target.')
         self._command("tab", "close", self.state["tab"])
         self._path(self.state["handle"]).unlink(missing_ok=True)
