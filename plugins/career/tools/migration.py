@@ -83,13 +83,13 @@ def _mappings(source, harness):
              ('harness/companies.yml', 'companies.yml'), ('harness/WRITING.md', 'writing.md'),
              ('harness/STATE.md', 'rulings.md'), ('harness/resume', 'resume'),
              ('base/cv', 'resume/legacy'), ('_templates', 'resume/templates'),
-             ('harness/answers', 'answers'), ('harness/screening_rules.yaml', 'answers/screening_rules.yaml'),
+             ('harness/answers', 'answers'), ('harness/field-rules.json', 'field-rules.json'), ('harness/screening_rules.yaml', 'answers/screening_rules.yaml'),
              ('applications/ANSWERS_INDEX.json', 'answers/ANSWERS_INDEX.json'),
              ('applications/ANSWERS_INDEX.md', 'answers/ANSWERS_INDEX.md'),
              ('harness/.private', '.private'), ('harness/roles', 'roles'), ('harness/mods', 'mods')]
     if not harness:
         pairs = [(name, name) for name in ('data', 'profile.yml', 'settings.json', 'companies.yml',
-                  'writing.md', 'rulings.md', 'resume', 'answers', 'roles', 'mods', '.private')]
+                  'writing.md', 'rulings.md', 'resume', 'answers', 'roles', 'mods', '.private', 'field-rules.json')]
         pairs += [('WRITING.md', 'writing.md'), ('STATE.md', 'rulings.md')]
         pairs += [(p.name, 'resume/' + p.name) for p in source.glob('resume.*') if p.is_file()]
     selected = []
@@ -188,6 +188,14 @@ def _native(stage, plan, raw):
         if (any(copied_rows.get(r['path']) != r for r in inventory(original)) if original.is_dir()
                 else checksum(original) != checksum(copied)):
             raise Refused('MIGRATION_BYTES', 'Imported material differs from the verified backup.')
+    for old, new in (('data/answers.json', 'answers/saved.json'),
+                     ('data/earlier_answers.json', 'answers/earlier.json'),
+                     ('field-rules.json', 'answers/labels.json')):
+        original, canonical = stage / old, stage / new
+        if original.exists() and not canonical.exists():
+            _copy(original, canonical)
+            if checksum(original) != checksum(canonical):
+                raise Refused('MIGRATION_BYTES', 'Canonical answer bytes differ from their imported evidence.')
     from setup import prepare
     services = stage / '.private/services'
     if services.exists():

@@ -305,7 +305,7 @@ def test_watcher_needs_explicit_account_and_calls_private_import_hook(move, monk
     plan = preview(source, mail_account='jobs-mail', mail_query='after:2026/01/01')
     migrate(plan, confirmation=plan['digest'], operations=ops)
     assert imported == [('jobs-mail', 'after:2026/01/01')]
-    assert read_json(target / 'settings.json')['mail'] == {'account': 'jobs-mail', 'query': 'after:2026/01/01'}
+    assert read_json(target / 'settings.json')['mail'] == {'enabled': False, 'account': 'jobs-mail', 'query': 'after:2026/01/01'}
     assert read_json(target / '.private/mail.json')['legacy'] == state
 
 
@@ -477,3 +477,24 @@ def test_unknown_dependency_symlinks_are_backed_up_opaquely_without_following(mo
     assert link.is_symlink() and link.readlink() == outside
     assert outside.read_bytes() == b'external never copied or changed'
     assert not (target / '.venv').exists()
+
+
+@pytest.mark.parametrize('layout', ['harness', 'native'])
+def test_legacy_answers_copy_into_canonical_paths_without_losing_raw_evidence(move, request, layout):
+    harness_source, harness_target, operations, calls = move
+    source, operations, calls = request.getfixturevalue('legacy_default') if layout == 'native' else (harness_source, operations, calls)
+    target = source if layout == 'native' else harness_target
+    material = source if layout == 'native' else source / 'harness'
+    values = {'data/answers.json': {'known': {'value': 'Keep my wording', 'scope': 'country'}},
+              'data/earlier_answers.json': {'entries': [{'question': 'Why?', 'answer': 'Approved wording'}]},
+              'field-rules.json': {'Authorization': {'meaning': 'authorized to work', 'scope': 'country'}}}
+    for name, value in values.items():
+        (material / name).write_text(json.dumps(value))
+    plan = preview(source)
+    result = migrate(plan, confirmation=plan['digest'], operations=operations)
+    raw = target / '.private/backups' / Path(result['attempt']).name / 'source'
+    for old, new in (('data/answers.json', 'answers/saved.json'), ('data/earlier_answers.json', 'answers/earlier.json'),
+                     ('field-rules.json', 'answers/labels.json')):
+        assert read_json(target / new) == values[old]
+        assert read_json(target / old) == values[old]
+        assert read_json(raw / (old if layout == 'native' else 'harness/' + old)) == values[old]
