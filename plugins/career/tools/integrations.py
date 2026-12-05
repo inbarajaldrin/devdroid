@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from copy import copy, deepcopy
 from urllib.parse import urlsplit
 from pathlib import Path
 
@@ -384,19 +385,83 @@ class OpenCLIBrowser:
             raise Refused("OPENCLI_REFUSED", "OpenCLI did not confirm the operation. No command was retried.")
         return result["data"]
 
-    def open(self, url, account, site, handle):
+    def _open_owned(self,url,account,site,handle,*,purpose='application',expected_context=None,new_tab=False):
         from runtime import company_url
         company_url(url)
+        self._path(handle)
         self.state = None
         context = self._proof(account, site, url)
+        if expected_context is not None and context!=expected_context:
+            raise Refused('IDENTITY_OR_PAGE','The owned browser context changed before opening the surface.')
         self.state = {"context":context, "handle":handle, "account":account, "site":site, "origin":url,
-                      'posting_id':getattr(self,'posting_id',None)}
-        result = self._command("open", url, target=False)
-        if not isinstance(result, dict) or not result.get("page"):
+                      'posting_id':getattr(self,'posting_id',None),'purpose':purpose}
+        result = self._command('tab','new',url,target=False) if new_tab else self._command("open", url, target=False)
+        if not isinstance(result, dict) or not isinstance(result.get("page"),str) or not result['page']:
             raise Refused("TAB_MISSING", "OpenCLI must return the identity of the application tab it opened.")
         self.state["tab"] = result["page"]
         write_json(self._path(handle), self.state)
+
+    def open(self, url, account, site, handle):
+        self._open_owned(url,account,site,handle)
         return self.wait_settled()
+
+    def _surface_view(self):
+        keys=('handle','tab','account','site','context')
+        parent=deepcopy(self.state)
+        if (not isinstance(parent,dict) or parent.get('guest_probe') or parent.get('purpose','application')!='application' or
+                any(not isinstance(parent.get(key),str) or not parent[key] for key in keys)):
+            raise Refused('SURFACE_PARENT','Borrow an already-owned application tab for account assets.')
+        lease={key:parent[key] for key in keys}
+        view=copy(self)
+        runner=self.runner
+        def owned_runner(argv):
+            def check():
+                if not isinstance(self.state,dict) or any(self.state.get(key)!=value for key,value in lease.items()):
+                    raise Refused('SURFACE_PARENT_CHANGED','The application lease changed during account-surface IO.')
+            check()
+            result=runner(argv)
+            check()
+            return result
+        view.runner=owned_runner
+        return view,lease
+
+    def open_surface(self,url,handle):
+        """Open one separate account-assets tab in this application context.
+
+        Only the asset facade reads this surface. No application reader, implicit
+        menu inspection or fallback navigation is run on the returned view.
+        """
+        view,parent=self._surface_view()
+        if handle==parent['handle'] or self._path(handle).exists():
+            raise Refused('SURFACE_LEASE_EXISTS','Bind the recorded asset lease; never open it twice.')
+        if (urlsplit(url).scheme,urlsplit(url).netloc)!=(urlsplit(self.state['origin']).scheme,urlsplit(self.state['origin']).netloc):
+            raise Refused('SURFACE_ORIGIN','The account surface must share the owned application origin.')
+        view._open_owned(url,parent['account'],parent['site'],handle,purpose='account-assets',
+                         expected_context=parent['context'],new_tab=True)
+        view.state['parent_lease']=parent
+        write_json(view._path(handle),view.state)
+        if view.state['tab']==parent['tab']:
+            raise Refused('SURFACE_TAB_REUSED','The native new-tab operation returned the application tab; inspect the retained lease.')
+        return view
+
+    def bind_surface(self,handle):
+        """Reattach only the recorded asset tab; missing tabs never create one."""
+        view,parent=self._surface_view()
+        state=read_json(self._path(handle),{})
+        if (not isinstance(state,dict) or state.get('purpose')!='account-assets' or state.get('parent_lease')!=parent or
+                any(state.get(key)!=parent[key] for key in ('account','site','context')) or
+                not isinstance(state.get('tab'),str) or not state['tab'] or state['tab']==parent['tab'] or
+                state.get('handle')!=handle or not isinstance(state.get('origin'),str)):
+            raise Refused('SURFACE_LEASE','Attach the exact account-assets lease belonging to this application.')
+        view.state=deepcopy(state)
+        if view._proof(state['account'],state['site'],state['origin'])!=state['context']:
+            raise Refused('IDENTITY_OR_PAGE','The asset lease belongs to a changed browser context.')
+        # A targeted read proves the recorded native tab still exists. No form
+        # reader runs, and a missing tab has no creation/navigation fallback.
+        observed=view._command('eval','location.href')
+        if observed!=state['origin']:
+            raise Refused('SURFACE_ORIGIN','The recorded account-assets tab left its exact settings URL.')
+        return view
 
     def _guest_proof(self, account, accounts):
         """Disposable context ownership is distinct from a signed-in identity."""
@@ -478,6 +543,8 @@ class OpenCLIBrowser:
             raise Refused("TAB_MISSING", "The saved browser session is unavailable; resume the job.")
         if state.get('guest_probe'):
             raise Refused('PROBE_ONLY', 'A guest probe cannot attach as a signed-in application.')
+        if state.get('purpose','application')!='application':
+            raise Refused('SURFACE_READER_REQUIRED','Use the account-asset facade for its recorded surface lease.')
         context = self._proof(state["account"], state["site"], state["origin"])
         if context != state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed; do not attach the old application to another account.")
@@ -737,6 +804,8 @@ class OpenCLIBrowser:
                 self._command('keys','Escape')
 
     def read(self, *, transition=False, refresh_choices=False, inspect_choices=True):
+        if self.state and self.state.get('purpose')=='account-assets':
+            raise Refused('SURFACE_READER_REQUIRED','Use the value-free account-asset facade for this surface.')
         from runtime import company_url
         page = self._raw_read()
         same_origin = isinstance(page,dict) and urlsplit(page.get('url','')).scheme=='https' and urlsplit(page.get('url','')).netloc==urlsplit(self.state['origin']).netloc
