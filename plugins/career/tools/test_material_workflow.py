@@ -53,6 +53,28 @@ def test_repeat_preparation_keeps_material_digest_and_file_identity(selected):
     assert {role:current['materials'][role+'_pdf'] for role in paths}==paths
 
 
+def test_derived_global_ready_selection_refreshes_without_becoming_an_explicit_record_override(selected):
+    system,_=selected;system.dispatch('prepare-materials','job-one',roles=['resume'])
+    old=system.record('job-one');before=system.material_digest(old)
+    assert old['materials']['prepared']['resume']['source_origin']=='settings.resume_pdf'
+    changed=system.root/'updated.pdf';changed.write_bytes(b'%PDF-1.4\nUpdated chosen CV\n%%EOF\n')
+    settings=read_json(system.root/'settings.json');settings['resume_pdf']=str(changed)
+    write_json(system.root/'settings.json',settings);system.settings=settings
+    assert system.material_digest(old)!=before
+    system.dispatch('prepare-materials','job-one',roles=['resume'])
+    current=system.record('job-one')
+    assert Path(current['materials']['resume_pdf']).read_bytes()==changed.read_bytes()
+    assert current['materials']['prepared']['resume']['source_path']==str(changed)
+    assert current['materials']['prepared']['resume']['source_origin']=='settings.resume_pdf'
+
+
+def test_explicit_record_source_provenance_survives_repeated_immutable_copy(selected):
+    system,paths=selected;rec=system.record('job-one');rec['materials']['resume_pdf']=str(paths['resume']);system.save(rec)
+    for _ in range(2):system.dispatch('prepare-materials','job-one',roles=['resume'])
+    prepared=system.record('job-one')['materials']['prepared']['resume']
+    assert prepared['source_origin']=='record.materials.resume_pdf' and prepared['source_path']==str(paths['resume'])
+
+
 @pytest.mark.parametrize('changed',['portfolio','cover_letter','strategy','target'])
 def test_current_material_digest_covers_all_selected_files_and_semantic_choices(selected,changed):
     system,paths=selected;rec=system.record('job-one');before=system.material_digest(rec)

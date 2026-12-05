@@ -859,6 +859,16 @@ class Workflow:
                      if role in ('resume','portfolio','cover_letter') and isinstance(choice,dict) and choice.get('source')},
             evidence={role:{key:value.get(key) for key in ('sha256','policy_digest')} for role,value in evidence.items()
                       if role in ('resume','portfolio','cover_letter') and isinstance(value,dict)})
+        logical_sources={}
+        for role,prepared in (materials.get('prepared') or {}).items():
+            if role not in ('resume','portfolio','cover_letter') or not isinstance(prepared,dict):continue
+            if materials.get(role+'_pdf')!=prepared.get('path'):continue
+            origin=prepared.get('source_origin')
+            choice=config_map.get(role,{})
+            if origin=='settings.resume_pdf':logical_sources[role]=file_input(self.settings.get('resume_pdf'))
+            elif origin in ('choices.'+role+'.source','settings.application_materials.'+role+'.source') and isinstance(choice,dict) and choice.get('mode')=='ready':
+                logical_sources[role]=file_input(choice.get('source'))
+        fingerprint['logical_sources']=logical_sources
         if any(isinstance(config_map.get(role),dict) and config_map[role].get('mode')=='generate' for role in ('resume','portfolio','cover_letter')):
             from roles import RoleCatalog
             selected_role=RoleCatalog(self.root,self.settings).get('drafter')
@@ -911,7 +921,16 @@ class Workflow:
             raise Refused('APPROVAL_ACTIVE','Release the existing submission approval before preparing changed material.')
         from application_materials import prepare,choose
         before=copy.deepcopy(rec)
-        receipt=prepare(self,rec,roles=roles)
+        inputs=copy.deepcopy(rec)
+        config=read_json(self.root/'settings.json',{}).get('application_materials') or {}
+        for role,old in ((inputs.get('materials') or {}).get('prepared') or {}).items():
+            if role not in ('resume','portfolio','cover_letter') or not isinstance(old,dict):continue
+            choice=config.get(role,{}) if isinstance(config,dict) else {}
+            derived=inputs['materials'].get(role+'_pdf')==old.get('path')
+            logical=old.get('source_origin') in ('settings.resume_pdf','choices.'+role+'.source','settings.application_materials.'+role+'.source')
+            if derived and logical and isinstance(choice,dict) and choice.get('mode')!='generate':
+                inputs['materials'].pop(role+'_pdf',None)
+        receipt=prepare(self,inputs,roles=roles)
         if self.record(rec['id'])!=before:
             raise Refused('MATERIAL_CHANGED','The posting changed during preparation; retain the attempt and prepare the current record.')
         if receipt['state']!='ready':return receipt
@@ -929,8 +948,13 @@ class Workflow:
                 if entry.get('mode')=='generated' else old.get('generation') if same else None)
             materials[role+'_pdf']=entry['path']
             evidence[role]={key:entry[key] for key in ('sha256','policy_digest')}
-            prepared[role]=dict(receipt=relative,sha256=entry['sha256'],policy_digest=entry['policy_digest'],
+            source_fields={key:entry.get(key) for key in ('source_origin','source_path','source_sha256')}
+            if (same and entry.get('source_origin')=='record.materials.'+role+'_pdf' and
+                    before.get('materials',{}).get(role+'_pdf')==old.get('path')):
+                source_fields={key:old.get(key,entry.get(key)) for key in source_fields}
+            prepared[role]=dict(receipt=relative,path=entry['path'],sha256=entry['sha256'],policy_digest=entry['policy_digest'],
                 content_review_required=bool(entry.get('content_review_required') or generation),
+                **source_fields,
                 **({'generation':generation} if generation else {}))
         if materials!=previous:
             self.invalidate(rec)
