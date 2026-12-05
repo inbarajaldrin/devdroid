@@ -8,6 +8,7 @@ import {ROOT} from '../lib/core.mjs';
 await extension.mutationCheck();
 if(process.exitCode)process.exit(process.exitCode);
 const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'sign-in-skill-mutations-'));
+fs.cpSync(path.resolve(ROOT,'../../test-support'),path.join(scratch,'test-support'),{recursive:true});
 const guards=[
   ['site-task-threshold','if(state.sessions.length<3)return result;','if(false)return result;','three separate successful drive'],
   ['site-saved-refusal',"['yes','no'].includes(load(file).rulings[skillRuling(key)]?.value)",'false','a no is saved'],

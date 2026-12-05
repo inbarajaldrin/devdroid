@@ -10,7 +10,7 @@ import {installAdapters} from './adapters.mjs';
 import { pins, platform, binary } from '../browser/settings.mjs';
 import { daemonStatus } from './daemon.mjs';
 import {patchOpenCLI,patchExtensionTransport,TRANSPORT_MARK} from '../browser/private-opencli.mjs';
-import {assertPrivateMigration,installationDaemons,stopInstallationDaemon,retireLegacyExtensions,daemonFile} from './legacy-control.mjs';
+import {assertPrivateMigration,installationDaemons,stopInstallationDaemon,retireLegacyExtensions,pendingExtensionMigrations,daemonFile} from './legacy-control.mjs';
 import { patchExtension, readsPatched } from '../browser/extension-reads.mjs';
 import { focusRule, focusRuleQuestion, focusGuard, focusGuardQuestion, kdePlasma, gnome } from '../browser/desktop.mjs';
 // On KDE Plasma, setup offers the one window rule that keeps login windows from taking focus, and on GNOME the
@@ -277,7 +277,8 @@ async function upgradeRuntime(d, receiptFile, accountsFile) {
   if (receipt !== recorded) atomicJSON(receiptFile, receipt);
   const cliDir=path.join(d.root,'opencli'),extDir=path.join(d.root,'opencli-extension',pins.extension.version);
   verifyFiles(cliDir,receipt.files.opencli);verifyFiles(extDir,receipt.files['opencli-extension/'+pins.extension.version]);
-  if(fs.existsSync(daemonFile(d.root))&&!fs.readFileSync(daemonFile(d.root),'utf8').startsWith(TRANSPORT_MARK))await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch});
+  const legacy=fs.existsSync(daemonFile(d.root))&&!fs.readFileSync(daemonFile(d.root),'utf8').startsWith(TRANSPORT_MARK);
+  await retireLegacyExtensions(accountsFile,d.root,d.chrome||binary(),{launch:d.maintenanceLaunch,pendingOnly:!legacy});
   (d.privateTransport||((cli,ext)=>{patchOpenCLI(cli,d.root);patchExtensionTransport(ext); }))(cliDir,extDir);
   receipt.files.opencli=fileHashes(cliDir);receipt.files['opencli-extension/'+pins.extension.version]=fileHashes(extDir);
   atomicJSON(receiptFile,receipt);
@@ -353,7 +354,8 @@ export async function doctor(accountsFile, dependencies = {}) {
     return {daemonVersion:report.daemonVersion,profiles:report.profiles?.length||0,probe:'status-only',spawned:false};
   });
   if(d.connectivity)await examine('bridge-work',()=>d.bridgeStatus?d.bridgeStatus(accountsFile):(import('../browser/ext-bridge.mjs').then(layer=>layer.command(accountsFile,'state'))));
-  const report = { healthy: checks.every(c => c.ok), checks, repaired: false };
+  const extensionMigrations=pendingExtensionMigrations(accountsFile,d.root);
+  const report = { healthy: checks.every(c => c.ok), checks, repaired: false, ...(extensionMigrations.length?{extensionMigrations}:{}) };
   insist(report.healthy, 'DOCTOR_FAILED', 'Browser layer needs attention; no repair was attempted', report);
   return report;
 }
