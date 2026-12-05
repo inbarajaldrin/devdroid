@@ -1,10 +1,14 @@
 # Career
 
-The career plugin gives you **/jobs**, a personal job search that starts from your resume. It scans the career pages of companies you choose, prepares one application at a time for your review, and tracks everything in a local website and an iPhone app.
+**/jobs** runs a personal job search from your resume: find and curate openings, prepare applications with your chosen agents, review and submit when you ask, then track replies. Start on the web; the iPhone app is offered later.
 
-When a site needs an account, you sign in yourself through /sign-in. You can also get updates on WhatsApp through /text. Your resume, answers and records are kept in your own folder, `~/.devdroid/career`, which is yours to change or extend.
+Setup starts with your resume (including whether to update it or convert to LaTeX), role interests and target companies. It then walks eleven steps in order: CV curation, profile facts, voice and claims, targets, sources, volume, review policy, notifications, daily run, mail watching and phone app. After targets, try one guided application, then choose whether to continue setup. You can also configure everything before the first application.
 
-Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Your CV strategy, searches, volume, review process, agent roles and notifications are your choice. Everyone starts with two taps: approve to fill, then approve the filled application to submit. One tap is offered when the last N filled applications needed no new answers and had no reviewer flags (N starts at 10 and is adjustable), or sooner when you ask. Every submission needs your current request naming those applications; a standing permission cannot submit. Passwords, codes, CAPTCHA and bot checks stay with you.
+
+Your profile, resume, answers, writing preferences, settings, role overrides, records and app mods live in `~/.devdroid/career`. Site commands and knowledge live in OpenCLI adapters under `~/.opencli/clis/<site>/`, and job sites share one sign-in login named `jobs`. The plugin supplies the workflow, role defaults and neutral apps. Updates refresh the base while preserving your own files and overrides.
+
+Read [SETUP-FOR-AGENTS.md](SETUP-FOR-AGENTS.md), [the jobs skill](skills/jobs/SKILL.md) and [the reference](skills/jobs/reference.md). Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Finding agent messaging
 

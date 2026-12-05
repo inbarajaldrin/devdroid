@@ -1,41 +1,51 @@
-# Resume-led setup
+# Resume-led, resumable setup
 
-Read the supplied resume locally, propose a profile and target roles/companies, and save what the person agrees to in chat. Unknown facts stay null. The YAML and JSON examples are shapes, never the person's answers.
+Use the installed plugin's current tools. Keep data in `~/.devdroid/career`. For an existing user, `/devdroid:update` previews and confirms the reorganisation before backup, move, login carry, service handover and health checks; a failed move rolls back. Keep an existing harness read-only until its planned switch-over. Workspace selection alone grants no handover or migration. Non-job projects remain outside the career data home.
 
-First offer an existing folder or the default `~/.devdroid/career`. Retain an already saved workspace choice. To use an existing live harness, run `python3 tools/setup.py --workspace /path/to/Career --existing --marketplace devdroid` from the installed plugin, then use its `career.py list postings`, `list applications`, `list questions --open` and `check --offline`. Selection writes only a private pointer outside the harness. Read `list profile`, `list rulings` and `list writing`. Do not proceed with the workspace preparation, copied tools, services or resume setup below for that harness. See reference.md for the pending writer ownership decision.
-
-From the installed plugin, prepare an owned workspace (use the person's registered marketplace name):
+The public onboarding entrance works without models, browser sessions or services:
 
 ```sh
-python3 tools/setup.py --workspace "$HOME/.devdroid/career" --marketplace devdroid
-export CAREER_HOME="$HOME/.devdroid/career"
-sh "$CAREER_HOME/scripts/setup.sh"
-cd "$CAREER_HOME"
+python3 tools/onboarding.py --home "$HOME/.devdroid/career" plan
+python3 tools/onboarding.py --home "$HOME/.devdroid/career" answer intake_resume --answers-file /tmp/career-intake.json --revision 0
 ```
 
-Dependencies install into the invoking agent's plugin host. Outside an agent session, use `--host claude` or `--host codex` when both CLIs are installed.
+Show the plan's current questions one at a time and collect their answers. The answer file is a JSON object containing exactly that step's listed fields. The first answer has this shape (replace every example choice with the person's answers):
 
-Retain the original resume there. Extract UTF-8 text as `resume.txt` and retain the chosen upload as `resume.pdf`. Ask once for the drafter and reviewer, separately: each is an agent plus model. Run `tools/career.py models` to offer installed CLI choices. Treat Claude, Codex and any configured agent command alike. Copy the example command templates and prompts into your workspace, then use the models you choose. Save each ruled JSON object with `career.py save --target '{"setting":"drafter"}' --value-file drafter.json` and the equivalent `reviewer` target. These choices do not inherit the coordinator’s provider.
-
-Ask once whether the person wants WhatsApp notifications and where to send them. Recommend a dedicated career group; an existing chat is also valid. For an existing chat, save `notification_group: {id, name}` in settings first. Save `Enabled` or `Disabled` with target `{"setting":"notifications"}`. Enabling without a saved destination requests a new group through /text and adds the user’s configured accounts. Sends follow /text's permissions. App chat, Questions and Today remain available with notifications off. The choice is changeable in settings or chat.
-
-If using the proposal worker:
-
-```sh
-.venv/bin/python tools/career.py setup "$CAREER_HOME/resume.txt"
+```json
+{"resume":"resume/original.pdf","update_resume":true,"convert_latex":false,"all_upfront":false}
 ```
 
-It returns profile and targets JSON for chat. It creates no Questions and does not replace existing data. After the person rules, save the final JSON profile as `profile-decision.json`, targets as `targets-decision.json`, and the plain PDF path as `pdf-decision.txt`, then:
+Store the resume path as supplied; this interview does not read, copy or convert the file. Read the resume locally through the setup agent, propose profile facts and save approved material through the existing profile/settings entrances. `plan` is read-only. `answer` saves one step, returns the next plan and increments its revision. Pass the revision you displayed to reject concurrent stale answers. Saved progress is `.private/onboarding.json`; restart with `plan` after a reload. Plans are interview proposals, never submission approval or verification that a tour succeeded.
 
-```sh
-.venv/bin/python tools/career.py save --target '{"setup_object":"profile"}' --value-file profile-decision.json
-.venv/bin/python tools/career.py save --target '{"setup_object":"targets"}' --value-file targets-decision.json
-.venv/bin/python tools/career.py save --target '{"setting":"resume_pdf"}' --value-file pdf-decision.txt
-.venv/bin/python tools/career.py check --offline
+## Intake and eleven steps
+
+First ask about the resume (including updating and LaTeX), then role types, then companies. Empty company preferences are fine. Explain that they may configure everything before trying a job, or take the guided application after targets.
+
+1. **CV curation.** Present as-is, LaTeX, one master, role versions and per-application agent tailoring with trade-offs. None is selected silently. Keep originals, sources, PDFs and versions in `resume/`.
+2. **Profile facts.** Seed from the CV and confirm corrections. Ask generic work authorization questions appropriate to relevant countries: permit, visa, sponsorship or other local facts. Unknown facts stay null; no country-specific visa list is built in.
+3. **Voice and claims.** Ask about tone, preferred framing, approved wording and how the agent should support claims. Keep writing preferences in `writing.md`, saved answers in `answers/`.
+4. **Targets.** Confirm roles, companies, locations and filters. Then ask: "Want to try submitting to one job to see how it works?"
+
+The guided application uses one CV and starts on the web. Accept a job link or find one when requested. Confirm app, model and reasoning effort for all six roles before starting; the `tour_job` answer includes those explicit choices. Ask only what the form needs, show the filled form and uploaded file, then wait for the current request naming that application to submit. Record `tour_result` only after the actual workflow returns; the onboarding record is not submission proof. If they skip or postpone the tour, continue setup when they choose. After the guided application ask whether to continue steps 5–11. A no pauses the same flow and can later be answered yes. For `all_upfront: true`, the tour is offered after all eleven steps.
+
+5. **Sources.** Ask which company pages, boards, feeds or forwarded links to use. All search and application site knowledge lives in OpenCLI adapters at `~/.opencli/clis/<site>/`, including help and notes. Sign-in carries sites into one `jobs` login. Explain each site's fill grant/ask and the separate current-request requirement for submit.
+6. **Volume.** Recommend setting a daily target for motivation; let the person choose the number or leave it unset.
+7. **Review policy.** Start with two taps. Explain one tap (approve Today to fill and submit) and two taps (approve to fill, then inspect and approve to submit). Offer one tap when the last N fills needed no new answers and no reviewer flagged anything, recommending N=10; allow an earlier explicit request. Vague or unknown answers are still asked. Recommend three parallel workers and at most one on a site at once; both counts are adjustable. Recommend a review of each new application using the full evidence, screenshots and actual uploaded file, with a different model if desired; re-review re-fills when drafted text changed. Counts, review frequency, disabled or merged roles and prompts are all configurable. Explicitly confirm all six role choices again if they changed since the tour.
+8. **Notifications.** Ask where updates should go and what pings immediately. If they choose WhatsApp, save the selected /text destination before enabling; delivery follows /text's permissions.
+9. **Daily run.** Recommend one run at the person's selected time and time zone, with one summary a day; let them choose frequency. It finds, filters, deduplicates, removes closed postings, curates a Today batch sized to the target, checks mail and reminds. Applying follows their current request.
+10. **Mail watching.** Ask frequency, urgent categories, drafting, calendar and assessment preferences. Existing users retain already-handled message ids and watcher position. New users read back to their oldest known open application. Record and surface replies with interviews, assessments and answer-needed items at the top. Reply sends need a current request; other assistance follows their choices.
+11. **Phone app.** Offer now or later. Reuse Apple signing and a paired device if available; otherwise use apple-docs to set them up at that point. The phone is a thin native shell with server-driven screens. Web and phone switch together for an existing user; defer handover until the shell is ready.
+
+## Role choices and applying proposals
+
+For `tour_job.roles` and `review_policy.roles`, use all six canonical role keys: `coordinator`, `run-agent`, `worker`, `drafter`, `reviewer`, `curator`. Each value has exactly this shape, with explicitly confirmed answers:
+
+```json
+{"app":"codex","model":"USER_CHOSEN_MODEL","reasoning_effort":"USER_CHOSEN_EFFORT","count":1,"confirmed":true}
 ```
 
-This records the person's chat answer without a second prompt. For deliberate later replacement use `{"setup_object":"profile","replace":true}`; additional `base_digest` protects against concurrent changes. Individual facts use targets such as `{"profile_key":"contact.email"}`. Questions supports the same targets. Do not rerun setup to erase corrections.
+`effort` is accepted as an input alias and emitted as `reasoning_effort`. Count 0 disables a role; do not silently choose app, model or effort even for a disabled role. The user can merge roles by choosing shared settings and prompts. Their `roles/<role>.md` YAML frontmatter and prompt override the shipped defaults for Claude and Codex alike. The `agent_commands` settings run whichever app they chose. Generated Claude definitions, when requested, come from those same role files.
 
-Save the current /ask coordinator as `{agent, session}` in settings. Save your chosen account as `account` and each company’s verified login as its `companies.yml` `login`. Enable `live_browser_writes` when the person asks to fill forms; each application still needs approval. Defaults support company scans and application assistance; WhatsApp stays off until chosen. Do not ask about other features up front. Dependency failures remain visible until fixed.
+The interview intentionally saves proposals separately from active settings. Read `saved_answers`, `role_choices`, `review_mode` and `learning_window`; explicitly confirm configuration, then use the normal public settings/profile/role save entrances to apply the decisions. Role choices go in `settings.roles` or the user's role override files; the top-level `coordinator` remains the permanent session identity. An absent volume answer is unanswered; a saved `daily_target: null` means the person explicitly chose no target. Run and mail scheduling remain unconfirmed until answered. Do not replace an existing settings file with the examples. The output always has `submission_authority: false`. Review-mode preferences never create a current request to submit.
 
-Configure Apple signing, paired phone and HTTPS origin using the reference. Run `check` with live checks authorized to verify sign-in and feeds. Services in `.private/services/` remain inactive until activated. No example company enters the inbox automatically.
+Keep services inactive while configuring. Run `tools/career.py check --offline` first; live sign-in and feed checks remain unverified until separately run. Activate the requested host services, offer remote access as needed and check the web app before phone setup. Read [the reference](../reference.md) for storage, API and adapter contracts.

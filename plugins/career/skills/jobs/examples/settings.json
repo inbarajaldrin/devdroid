@@ -1,22 +1,19 @@
 {
   "coordinator": null,
-  "resume_mode": "one resume",
+  "resume_mode": null,
   "review_min_words": 25,
   "live_browser_writes": "Disabled",
-  "scheduled_scans": "Enabled",
+  "scheduled_scans": "Disabled",
   "application_assistance": "Enabled",
   "notifications": null,
-  "recipes": "Enabled",
   "remote_access": "Local only",
-  "account": null,
+  "account": "jobs",
   "resume": null,
   "resume_pdf": null,
   "apple_team_id": null,
   "bundle_id_prefix": null,
   "phone_device": null,
   "ota_base": null,
-  "drafter": null,
-  "reviewer": null,
   "agent_commands": {
     "claude": {
       "argv": [
@@ -56,5 +53,30 @@
   "timing": {},
   "scan": {},
   "pay": {},
-  "urgency": {}
+  "urgency": {},
+  "review_mode": "two_tap",
+  "learning_window": 10,
+  "daily_target": null,
+  "workers": 3,
+  "same_site_workers": 1,
+  "daily_run": {
+    "enabled": false,
+    "gather": false,
+    "intake": false,
+    "scan": false,
+    "mail": false,
+    "prepare": false,
+    "submit": false
+  },
+  "mail": {
+    "enabled": false
+  },
+  "roles": {
+    "coordinator": {},
+    "run-agent": {},
+    "worker": {},
+    "drafter": {},
+    "reviewer": {},
+    "curator": {}
+  }
 }

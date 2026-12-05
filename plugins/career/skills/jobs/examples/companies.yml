@@ -1,12 +1,10 @@
-# Replace these fictional values with your company and observed public feed.
+# Shape only: replace these placeholders with the person's chosen company and
+# an observed OpenCLI adapter. Source searches use its manifest search operation.
 companies:
   - name: Example Company
-    login: example-login
-    feed_recipe:
-      url: https://careers.example.org/feed
-      items: results
-      fields: {title: title, url: url, location: location, job_key: id}
-    page_script: recipes/example/page.js
+    login: example-site
+    adapter: example-site
+    # adapter_company: optional-company-layer
     enabled: false
 title_filter: {}
 location_filter: {}
