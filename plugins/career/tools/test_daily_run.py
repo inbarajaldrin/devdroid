@@ -107,14 +107,14 @@ def test_existing_approval_cannot_bypass_current_guards(system, change):
     assert result['steps'][-1]['result']['waiting']
 
 
-def test_only_one_application_is_prepared_and_active_slot_is_retained(system):
+def test_applications_are_prepared_sequentially_with_one_active_slot(system):
     system.dispatch('pick', 'job-one', decision='approved')
     seed(system, 'job-two'); system.dispatch('pick', 'job-two', decision='approved')
     enable(system)
     run_daily(system.root, workflow=system, instant=AT)
-    assert len(system.browser.opened) == 1
-    assert read_json(system.root / 'data/active.json')['posting_id'] == 'job-one'
-    assert system.record('job-two')['status'] == 'approved'
+    assert len(system.browser.opened) == 2 and system.browser.closed == 1
+    assert read_json(system.root / 'data/active.json')['posting_id'] == 'job-two'
+    assert system.record('job-two')['status'] == 'ready'
     assert len(read_json(system.root / 'data/daily-list.json')['items']) == 2
 
 
@@ -196,16 +196,16 @@ def test_legacy_scan_failure_does_not_advance_cursor(system):
     assert 'completed_at' not in read_json(system.root / 'data/schedule.json')['jobs']
 
 
-def test_no_active_form_holds_existing_approval_without_rebuilding(system):
+def test_no_active_form_restores_exact_existing_approval_without_reapproving(system):
     ready(system)
     fill, review, ruling = system.fill('job-one'), system.review('job-one'), system.record('job-one')['ruling']
     write_json(system.root / 'data/active.json', {})
     enable(system)
     result = run_daily(system.root, workflow=system, instant=AT)
-    assert not system.browser.clicks and len(system.browser.opened) == 1
+    assert len(system.browser.clicks) == 1 and len(system.browser.opened) == 2
     assert system.fill('job-one') == fill and system.review('job-one') == review
     assert system.record('job-one')['ruling'] == ruling
-    assert 'not attached' in result['steps'][-1]['result']['waiting'][0]['reasons'][0]
+    assert result['steps'][-1]['result']['submitted'] == ['job-one']
 
 
 def test_human_only_action_stops_without_synthetic_completion(system):
@@ -353,3 +353,98 @@ def test_production_cli_and_scheduler_use_real_runner_without_dependency_actions
     assert not system.browser.clicks and not system.browser.opened
     assert daily_run.main(['--home', str(system.root), 'enqueue', 'https://fixture.example.org/link']) == 0
     assert json.loads(capsys.readouterr().out)['state'] == 'pending'
+
+
+def prepare_batch(workflow, count=2):
+    import daily
+    from test_approved_resume import Contexts
+    workflow.browser = Contexts(workflow)
+    ids = ['job-one', 'job-two', 'job-three'][:count]
+    for index, pid in enumerate(ids):
+        if index:
+            seed(workflow, pid)
+            rec = workflow.record(pid); rec.update(company=f'Company {index}', site=f'login-{index}'); workflow.save(rec)
+        workflow.dispatch('pick', pid, decision='approved')
+    enable(workflow, submit=False)
+    run_daily(workflow.root, workflow=workflow, instant=AT)
+    shown = read_json(workflow.root / 'data/daily-list.json')
+    assert shown['prepared'] == sorted(ids)
+    assert all(workflow.record(pid)['status'] == 'ready' for pid in ids)
+    assert all(not workflow.record(pid)['ruling'].get('submit_digest') for pid in ids)
+    assert daily.approve(workflow, shown['items'], shown['batch_digest'], by='phone')['approved'] == sorted(ids)
+    return ids
+
+
+@pytest.mark.parametrize('count', [2, 3])
+def test_public_prepare_park_batch_approval_then_exact_sequential_submission(system, count):
+    from test_approved_resume import artifacts
+    ids = prepare_batch(system, count)
+    active = read_json(system.root / 'data/active.json')['posting_id']
+    saved = {pid: artifacts(system, pid) for pid in ids}
+    rulings = {pid: system.record(pid)['ruling'] for pid in ids}
+    tasks = list(system.agents.tasks)
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    expected = [active, *sorted(pid for pid in ids if pid != active)]
+    assert result['steps'][-1]['result'] == dict(submitted=expected, waiting=[])
+    assert system.browser.submitted == expected and len(system.browser.clicks) == count
+    assert all(system.record(pid)['status'] == 'applied' for pid in ids)
+    assert all(artifacts(system, pid) == saved[pid] and system.record(pid)['ruling'] == rulings[pid] for pid in ids)
+    assert system.agents.tasks == tasks and not read_json(system.root / 'data/active.json')
+    assert {site for _, _, site in system.browser.opened} == {'example-company', *[f'login-{index}' for index in range(1, count)]}
+    run_daily(system.root, workflow=system, instant=AT + timedelta(days=1))
+    assert len(system.browser.clicks) == count
+
+
+def test_changed_second_context_holds_after_first_confirmation_without_another_click(system):
+    import copy
+    ids = prepare_batch(system)
+    url = system.record('job-one')['url']
+    system.browser.templates[url] = copy.deepcopy(system.browser.blank)
+    system.browser.templates[url][0]['context'] = 'A new question context.'
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    submit = result['steps'][-1]['result']
+    assert submit['submitted'] == ['job-two']
+    assert submit['waiting'][0]['id'] == 'job-one' and 'FORM_CHANGED' in submit['waiting'][0]['reasons'][0]
+    assert system.browser.submitted == ['job-two']
+    assert not system.record('job-one')['ruling'].get('submit_digest')
+    assert not system.record('job-one').get('submission', {}).get('attempted_at')
+    assert read_json(system.root / 'data/active.json')['posting_id'] == 'job-one'
+
+
+def test_review_changed_during_first_submission_is_held_before_second_reopens(system):
+    prepare_batch(system)
+    original = system.browser.submit
+    def submit(*args, **kwargs):
+        review = system.review('job-one')
+        review['boxes'][0]['flags'].append({'severity': 'warn', 'text': 'A new reviewer warning.'})
+        write_json(system.adir('job-one') / 'review.json', review)
+        return original(*args, **kwargs)
+    system.browser.submit = submit
+    opens = len(system.browser.opened)
+    enable(system)
+    result = run_daily(system.root, workflow=system, instant=AT)
+    assert system.browser.submitted == ['job-two'] and len(system.browser.opened) == opens
+    assert 'changed' in result['steps'][-1]['result']['waiting'][0]['reasons'][0]
+    assert system.review('job-one')['boxes'][0]['flags'][-1]['text'] == 'A new reviewer warning.'
+
+
+def test_batch_preparation_and_resume_respect_activated_harness_artifact_layout(tmp_path, monkeypatch):
+    import runtime
+    from test_existing_workspace import harness as harness_fixture
+    from test_harness_writer import activate
+    from test_workflow import make_system
+    root = harness_fixture.__wrapped__(tmp_path)
+    (root / 'harness/data/chat/thread.jsonl').write_text('')
+    monkeypatch.setattr(runtime, 'WRITER_CONFIG', tmp_path / 'private/writers.json')
+    activate(root, tmp_path)
+    workflow = make_system(root / 'harness')
+    prepare_batch(workflow)
+    saved = {pid: workflow.adir(pid) for pid in ('job-one', 'job-two')}
+    assert all(path.is_relative_to(root / 'applications') for path in saved.values())
+    enable(workflow)
+    result = run_daily(root, workflow=workflow, instant=AT)
+    assert result['steps'][-1]['result']['submitted'] == ['job-two', 'job-one']
+    assert all(workflow.record(pid)['status'] == 'applied' and workflow.adir(pid) == path for pid, path in saved.items())
+    assert not (root / 'harness/data/applications').exists()

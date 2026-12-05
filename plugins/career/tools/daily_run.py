@@ -116,26 +116,38 @@ def read_mail(workflow, config):
 
 
 def prepare(workflow, config):
-    """Fill/review at most one form, retaining all other picks in the visible list."""
+    """Prepare forms sequentially, parking only complete unapproved contexts."""
     workflow.settings = read_json(workflow.root / 'settings.json', {})
     active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
     candidates = [rec for rec in records(workflow) if rec.get('kind', 'job') == 'job' and
                   (rec['id'] == active or rec.get('status') in ('approved', 'ready') and
                    (rec.get('ruling') or {}).get('decision') == 'approved')]
-    # The active form keeps ownership. Uncertain submissions are never resumed here.
-    target = next((rec for rec in candidates if rec['id'] == active), None) if active else next(iter(candidates), None)
+    candidates.sort(key=lambda rec: rec['id'] != active)
     filled = None
+    prepared = []
     fill_error = None
-    if (target and not (target.get('submission') or {}).get('attempted_at') and
-            not personally_approved(workflow, target) and (target.get('status') != 'ready' or not workflow.fill(target['id']))):
+    for index, candidate in enumerate(candidates):
+        target = workflow.record(candidate['id'])
+        active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
+        if active and active != target['id']:
+            break
+        if (target.get('submission') or {}).get('attempted_at'):
+            break
         try:
-            workflow.dispatch('fill', target['id'])
-            filled = target['id']
+            if not personally_approved(workflow, target) and (target.get('status') != 'ready' or not workflow.fill(target['id'])):
+                workflow.dispatch('fill', target['id'])
+                filled = target['id']
+                prepared.append(filled)
+            remaining = any(rec.get('status') != 'ready' or not workflow.fill(rec['id']) for rec in candidates[index + 1:])
+            if (remaining and read_json(workflow.root / 'data/active.json', {}).get('posting_id') == target['id'] and
+                    not personally_approved(workflow, workflow.record(target['id']))):
+                workflow.dispatch('park', target['id'])
         except Refused as error:
             fill_error = error
+            break
     from daily import preview
     shown = preview(workflow, ids=[rec['id'] for rec in candidates])
-    result = dict(shown, filled=filled, active=read_json(workflow.root / 'data/active.json', {}).get('posting_id'))
+    result = dict(shown, filled=filled, prepared=prepared, active=read_json(workflow.root / 'data/active.json', {}).get('posting_id'))
     if fill_error:
         result['error'] = dict(code=fill_error.code, error=str(fill_error))
     write_json(workflow.root / 'data/daily-list.json', result)
@@ -146,19 +158,28 @@ def prepare(workflow, config):
 
 def submit(workflow, config):
     """Only existing personal approval can enter the core submit guard."""
+    from workflow import digest
     workflow.settings = read_json(workflow.root / 'settings.json', {})
     active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
     submitted, waiting = [], []
-    for rec in records(workflow):
+    candidates = records(workflow)
+    candidates.sort(key=lambda rec: rec['id'] != active)
+    approved = {rec['id']: (digest(workflow.fill(rec['id'])), digest(workflow.review(rec['id'])))
+                for rec in candidates if rec.get('status') == 'ready' and personally_approved(workflow, rec)}
+    for candidate in candidates:
+        rec = workflow.record(candidate['id'])
         pid = rec['id']
         if rec.get('status') != 'ready' or (rec.get('submission') or {}).get('attempted_at'):
             continue
-        if not personally_approved(workflow, rec):
+        if pid not in approved or not personally_approved(workflow, rec):
             waiting.append(dict(id=pid, reasons=['personal approval of the current fill is required']))
             continue
-        if active != pid:
-            waiting.append(dict(id=pid, reasons=['another application owns the active form' if active else
-                                               'the approved fill is not attached; resume it for personal review']))
+        if (digest(workflow.fill(pid)), digest(workflow.review(pid))) != approved[pid]:
+            waiting.append(dict(id=pid, reasons=['the approved context changed during this run; review it again']))
+            continue
+        active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
+        if active and active != pid:
+            waiting.append(dict(id=pid, reasons=['another application owns the active form']))
             continue
         from daily import preview
         shown = preview(workflow, ids=[pid])['items'][0]
@@ -166,8 +187,23 @@ def submit(workflow, config):
         if reasons:
             waiting.append(dict(id=pid, reasons=reasons))
             continue
-        # No release or fresh fill: those change the displayed digest. The normal
-        # entrance validates tab ownership, material, duplicates and intent again.
+        if active != pid:
+            try:
+                workflow.dispatch('resume-approved', pid, fill_digest=approved[pid][0], review_digest=approved[pid][1])
+            except Refused as error:
+                if error.code not in ('STALE_APPROVAL', 'FORM_CHANGED', 'READBACK_MISMATCH', 'GATE', 'MATERIAL_CHANGED',
+                                      'IDENTITY_OR_PAGE', 'FORM_BUSY', 'MISSING_FACT', 'SENSITIVE_FIELD', 'HUMAN_ACCOUNT',
+                                      'HUMAN_SIGN_IN', 'STEP_CONTROL', 'FIELD_CONTRACT'):
+                    raise
+                waiting.append(dict(id=pid, reasons=[error.code + ': ' + str(error)]))
+                continue
+            # Restoration may discover a new warning or coordinator message.
+            shown = preview(workflow, ids=[pid])['items'][0]
+            if shown['holds'] or shown['gate']:
+                waiting.append(dict(id=pid, reasons=[*shown['holds'], *shown['gate']]))
+                continue
+        # The core entrance rechecks identity, live read-back, approval and intent
+        # before its only guarded click. Confirmation frees the next slot.
         workflow.dispatch('submit', pid)
         submitted.append(pid)
         active = read_json(workflow.root / 'data/active.json', {}).get('posting_id')
@@ -195,7 +231,8 @@ def run_daily(root=HOME, *, workflow=None, steps=None, instant=None):
     move completed_at; the next invocation starts again with current workspace state.
     """
     from runtime import assert_writable
-    root = Path(root).expanduser().resolve()
+    from runtime import material_root
+    root = material_root(root)
     assert_writable(root)
     config = configuration(root)
     if not config.get('enabled', False):

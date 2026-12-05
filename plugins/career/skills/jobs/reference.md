@@ -191,15 +191,22 @@ Google route is used. If the page limit leaves a mail cursor, the day fails with
 `MAIL_INCOMPLETE`; the next run continues that cursor. No mail is sent, marked
 read or labelled.
 
-Preparation fills and reviews at most one application, retains the active slot,
-and saves the public daily preview with its batch and item digests in
+Preparation fills and reviews applications one at a time. If another form needs
+preparation, a complete unapproved form is parked through the public entrance;
+approved, incomplete or attempted forms keep their slot. It saves the public
+daily preview with its batch and item digests in
 `data/daily-list.json`. A stopped fill also saves that list and its error. Existing
 reviewer warnings, personal actions, unanswered coordinator questions and
 comments remain holds. Ready fills are not rebuilt just to obtain fresh approval.
 Submission requires an existing personal approval of the exact current
 fill/review digest, no daily holds, the active application slot, and every normal
-core gate. Nonactive approved fills wait for a personal resume/review. Intent and
-uncertain submissions are never replayed.
+core gate. The runner freezes existing exact fill/review decisions, processes the
+current active application first, then uses `resume-approved` for remaining
+approved contexts after each positive confirmation frees the slot. Exact live
+restoration preserves the original approval; changed content, material, review,
+identity or personal decisions hold for another review. No application is
+released or newly approved by the runner. Intent and uncertain submissions are
+never replayed.
 
 `tools/schedule.py` runs the enabled day once every 24 hours, catches up after
 sleep, and retries failures on the next hourly wake. When the daily scan stage is
