@@ -14,6 +14,11 @@ def main(argv=None, *, action_dispatcher=None):
     commands = parser.add_subparsers(dest="action", required=True)
     command = commands.add_parser('work-request', help='Execute only one named current request once')
     command.add_argument('request_id')
+    command = commands.add_parser('company-work', help='Use the guarded engine within one owned company-agent assignment')
+    command.add_argument('dispatch_id')
+    command.add_argument('--operation', choices=('engine','finish','receipt'), default='engine')
+    command.add_argument('--attempt-nonce', default='initial')
+    command.add_argument('--result-file', type=Path)
     command = commands.add_parser('roles', help='Inspect editable roles or generate Claude definitions')
     operation = command.add_mutually_exclusive_group()
     operation.add_argument('--generate-claude', action='store_true')
@@ -156,6 +161,12 @@ def main(argv=None, *, action_dispatcher=None):
     if action == 'work-request':
         from work_requests import execute
         print(json.dumps(execute(root,args['request_id']),indent=2,ensure_ascii=False))
+        return 0
+    if action == 'company-work':
+        from company_work import run
+        selected = args.pop('result_file')
+        args['result'] = json.loads(selected.read_text()) if selected else None
+        print(json.dumps(run(root, **args),indent=2,ensure_ascii=False))
         return 0
     if action == 'roles':
         from roles import RoleCatalog

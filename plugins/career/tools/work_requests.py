@@ -61,9 +61,10 @@ def _fill(workflow, pid, receipt):
             receipt['learning_error'] = _error(error.code if isinstance(error, Refused) else 'LEARNING_FAILED')
 
 
-def _perform(workflow, application, *, action, current_request_id, cancel_event, directory):
+def _perform(workflow, application, *, action, current_request_id, cancel_event, directory,
+             receipt_path=None, finish_pending=True):
     pid = application['id']
-    path = directory / 'applications' / (pid + '.json')
+    path = receipt_path or directory / 'applications' / (pid + '.json')
     requests = CurrentRequests(directory.parents[2])
     receipt = dict(id=pid, state='running', started_at=now(), phase='selection')
     write_json(path, receipt)
@@ -78,12 +79,12 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
             raise Refused('ALREADY_ATTEMPTED', 'Inspect the existing application attempt.')
         if cancel_event.is_set():
             receipt.update(state='cancelled')
-            _finish_pending(requests, current_request_id, pid, 'cancelled')
+            if finish_pending: _finish_pending(requests, current_request_id, pid, 'cancelled')
         elif action == 'fill':
             receipt['phase'] = 'fill'; write_json(path, receipt)
             _fill(workflow, pid, receipt)
             receipt.update(state='filled', status=workflow.record(pid)['status'], needs_preview=True)
-            _finish_pending(requests, current_request_id, pid, 'completed')
+            if finish_pending: _finish_pending(requests, current_request_id, pid, 'completed')
         else:
             if action == 'apply':
                 receipt['phase'] = 'fill'; write_json(path, receipt)
@@ -142,7 +143,7 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
             uncertain = uncertain or receipt['phase'] == 'submit'
         receipt.update(state='uncertain' if uncertain else 'held', error=_error(
             error.code if isinstance(error, Refused) else 'WORKER_FAILED'))
-        _finish_pending(requests, current_request_id, pid, 'uncertain' if uncertain else 'held')
+        if finish_pending: _finish_pending(requests, current_request_id, pid, 'uncertain' if uncertain else 'held')
     receipt['finished_at'] = now()
     write_json(path, receipt)
     return receipt
