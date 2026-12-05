@@ -218,7 +218,8 @@ def test_context_lock_and_corrupt_private_journal_stop_before_browser_io(native)
     location.unlink(); saved.rename(location)
 
 
-def test_actual_existing_core_receipt_recovers_after_journal_write_failure_without_reupload(native):
+@pytest.mark.parametrize('inspect_drift', [False, True], ids=['stable-material', 'inspect-material-drift'])
+def test_actual_existing_core_receipt_recovers_after_journal_write_failure_without_reupload(native, inspect_drift):
     browser, boundary, assets, path, descriptor = native
     protected = None
     def disk_failure_after_evidence(argv):
@@ -239,6 +240,25 @@ def test_actual_existing_core_receipt_recovers_after_journal_write_failure_witho
     owned = read_json(assets.store.path)['receipts']
     assert len(owned) == 1
     before = (journal(native).read_bytes(), assets.store.path.read_bytes())
+    if inspect_drift:
+        original = path.read_bytes()
+        observations = 0
+        def drift(argv):
+            nonlocal observations
+            if argv[6] == 'eval':
+                observations += 1
+                if observations == 10:
+                    path.write_bytes(b'changed during inspection read-only browser observations')
+        boundary.before = drift
+        try:
+            report = inspect(native, row['id'])
+            assert observations >= 10 and path.read_bytes() != original
+            assert report['receipt'] is None and report['hold'] == 'STORED_FILE_ASSETS_MATERIAL_CHANGED'
+            assert before == (journal(native).read_bytes(), assets.store.path.read_bytes())
+            assert boundary.count('upload') == 1
+        finally:
+            boundary.before = None
+            path.write_bytes(original)
     report = inspect(native, row['id'])
     assert report['receipt']['id'] in owned
     assert before == (journal(native).read_bytes(), assets.store.path.read_bytes())

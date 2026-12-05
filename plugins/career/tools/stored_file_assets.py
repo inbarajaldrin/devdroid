@@ -256,6 +256,8 @@ class StoredFileAssets:
                 _hold('UNCERTAIN', 'The existing receipt does not resolve this possible upload.', row['id'])
         if row['receipt'] is not None and receipt['id'] != row['receipt']:
             _hold('UNCERTAIN', 'The retained receipt differs from the current owned asset.', row['id'])
+        if receipt['material'] != row['material'] or _material(row['material']['path']) != receipt['material']:
+            _hold('MATERIAL_CHANGED', 'The local bytes changed during the current receipt observation.', row['id'])
         return receipt
 
     def ensure(self, application_browser, path, descriptor, *, expected_sha256):
