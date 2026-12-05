@@ -1170,6 +1170,35 @@ class Workflow:
                         raise Refused('ENTRY_PLAN_HOLD', 'The chosen entry value has no declared profile destination.') from error
         return profile, selected
 
+    def ask_entry_holds(self, rec, page, holds):
+        """Ask only for source-declared missing facts, without performing an action."""
+        import questions
+        paths = self.question_paths()
+        existing = questions.list_q(paths)
+        profile = self.profile()
+        for hold in holds:
+            if not isinstance(hold, dict) or hold.get('code') != 'ADAPTER_ENTRY_FACT_REQUIRED':
+                continue
+            key = hold.get('profile_key')
+            if not isinstance(key, str) or '.' not in key or not isinstance(profile_node(profile, key.rsplit('.', 1)[0]), dict):
+                continue
+            if any(q.get('status') == 'open' and q.get('posting_id') == rec['id'] and
+                   (q.get('applies_to') or {}).get('entry_fact') and
+                   (q.get('applies_to') or {}).get('profile_key') == key for q in existing):
+                continue
+            field = hold.get('field') or {}
+            fallback = ' / '.join(str(int(part) + 1) if part.isdecimal() else part.replace('_', ' ') for part in key.split('.'))
+            label = field.get('name') if field.get('type') == hold.get('type') else None
+            label = label or fallback
+            boolean = hold.get('type') == 'checkbox'
+            target = dict(posting_id=rec['id'], profile_key=key, entry_fact=True)
+            if boolean:
+                target['profile_value_type'] = 'boolean'
+            created = questions.add(paths, topic='application', title=label,
+                question=('Please confirm: ' if boolean else 'What should this application use for ') + label + '?',
+                kind='yesno' if boolean else 'text', posting_id=rec['id'], applies_to=target)
+            existing.append(created)
+
     def populate_entries(self, rec, page, prefix=None):
         """Execute one observed entry action at a time through the owned browser."""
         material = self.material(rec)
@@ -1202,6 +1231,9 @@ class Workflow:
                  '--context', json.dumps(context, default=date_scalar)], company=resolver['company'])['result']
             if isinstance(raw, dict) and raw.get('ok') is True:
                 raw = raw.get('data')
+            if isinstance(raw, dict) and isinstance(raw.get('holds'), list) and raw['holds']:
+                self.ask_entry_holds(rec, page, raw['holds'])
+                raise Refused('ENTRY_PLAN_HOLD', 'Review the missing entry facts or current form observations before filling.')
             profile, selected = self.entry_profile(rec, page, raw, material, prefix)
             planned = plan_entries(page, profile, raw, progress=progress)
             progress = planned['progress']
