@@ -167,3 +167,10 @@ def test_actual_generated_resolver_consumes_canonical_workspace_data(resolver, s
         assert row['value'] == ('Yes' if answer_kind == 'screening' else 'Vim')
         assert not row['missing']
     assert not system.browser.clicks
+
+
+@pytest.mark.parametrize('answer,expected', [(0, '0'), (False, 'No'), (True, 'Yes'), ('0', '0')])
+def test_screening_scalar_choices_preserve_zero_and_boolean_answers(system, answer, expected):
+    path = system.root / 'answers/screening_rules.yaml';path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({'rules': [{'match': 'Years experience', 'answer': answer}]}))
+    assert system.screening_rules() == [{'match': ['years experience'], 'answer': expected, 'confirm': False, 'note': ''}]

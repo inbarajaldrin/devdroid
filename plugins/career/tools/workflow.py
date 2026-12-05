@@ -467,7 +467,7 @@ class Workflow:
                 raise Refused('SCREENING_RULES', 'Screening rule matches must be strings.')
             keywords = [term.strip().lower() for term in terms if term.strip()]
             answer = rule['answer']
-            answer = ('Yes' if answer else 'No') if isinstance(answer, bool) else str(answer or '').strip()
+            answer = ('Yes' if answer else 'No') if isinstance(answer, bool) else str('' if answer is None else answer).strip()
             if keywords and answer:
                 result.append(dict(match=keywords, answer=answer, confirm=bool(rule.get('confirm')), note=rule.get('note') or ''))
         return result
