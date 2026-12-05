@@ -164,7 +164,7 @@ def resolve_field(snapshot, arguments):
     options = field.get('options', [])
     if not isinstance(options, list) or any(not isinstance(o, str) and not isinstance(o, dict) for o in options):
         raise ContextError('input.field.options')
-    texts = [o if isinstance(o, str) else o.get('text') for o in options]
+    texts = [o if isinstance(o, str) else o.get('text', o.get('label')) for o in options]
     if any(not isinstance(o, str) for o in texts):
         raise ContextError('input.field.options text')
     widget = field.get('widget') or field.get('type') or 'text'

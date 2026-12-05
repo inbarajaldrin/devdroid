@@ -239,6 +239,13 @@ def test_new_source_branch_is_preserved_and_unsafe_late_branch_is_refused(tmp_pa
     ('smartrecruiters', 'answer', {'q':'What is your GPA?','widget':'radio','options':['3.5 - 4.0']}, '3.5 - 4.0'),
     ('workday', 'prefill_source', {'label':'Job title','value':'Research Engineer'}, 'work_history.0.title'),
     ('bamboohr', 'resolve-field', {'field':{'name':'Date Available','id':'FabricTextField-9','type':'text'}}, '05/01/2032'),
+    ('bamboohr', 'resolve-field', {'field':{'name':'Highest Education Obtained','type':'select',
+        'options':[{'label':'PhD','selector':'#degree-phd','nth':0},
+                   {'label':'Master of Science','selector':'#degree-ms','nth':0},
+                   {'label':'Bachelor','selector':'#degree-bs','nth':0}]}}, 'Master of Science'),
+    ('smartrecruiters', 'resolve-field', {'field':{'name':'Current degree','type':'select',
+        'options':[{'label':'Graduate Student','selector':'#graduate','nth':0},
+                   {'label':'Bachelor','selector':'#bachelor','nth':0}]}}, 'Graduate Student'),
 ])
 def test_bound_answers_through_public_opencli(programs, snapshot, tmp_path, browser_dependencies, site, operation, input_, expected):
     root, rendered = programs[site]
