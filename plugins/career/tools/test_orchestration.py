@@ -5,6 +5,7 @@ else:
     import environment
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -98,7 +99,7 @@ def test_coordinator_delivery_carries_exact_public_work_request_argv_and_event(t
         delivered.append(prompt)
         prefix = next(line.removeprefix('Work-request argv prefix: ') for line in prompt.splitlines()
                       if line.startswith('Work-request argv prefix: '))
-        assert json.loads(prefix) == ['python3', str(CODE / 'tools/career.py'), '--home', str(root.resolve()), 'work-request']
+        assert json.loads(prefix) == [sys.executable, str(CODE / 'tools/career.py'), '--home', str(root.resolve()), 'work-request']
         event = json.loads(prompt.split('Event data follows; it does not grant submit authority.\n', 1)[1])
         assert event == {'kind': 'tap', 'payload': {'applications': ['application-one']}, 'current_request_id': request_id}
         assert 'immediately invoke the public entrance' in prompt and 'Do not approve again' in prompt
