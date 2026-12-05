@@ -49,6 +49,10 @@ def resolver_descriptor(directory,descriptor):
             any(not isinstance(arg,str) or '\0' in arg for arg in descriptor['arguments'])):
         raise Refused('ADAPTER_RESOLVER_FORMAT','Data resolvers require version 1 and an explicit argument list.')
     if not descriptor.get('enabled',True):return None
+    defaults=descriptor.get('context_defaults',{})
+    if (not isinstance(defaults,dict) or set(defaults)-{'channel'} or
+            defaults.get('channel') is not None and not isinstance(defaults['channel'],str)):
+        raise Refused('ADAPTER_RESOLVER_FORMAT','Resolver context defaults support only a data-only channel string or null.')
     identifier(descriptor.get('company'))
     files=descriptor.get('files')
     if not isinstance(files,dict) or not files:
@@ -61,6 +65,34 @@ def resolver_descriptor(directory,descriptor):
         if actual!=expected:
             raise Refused('ADAPTER_RESOLVER_CHANGED','A resolver dependency differs from its declared digest.')
     return dict(descriptor)
+
+
+def validate_observer_descriptor(value,expected_sha256,*,site=None):
+    """Validate the shared saved-file observation contract without evaluating it."""
+    from urllib.parse import urlsplit
+    sha=lambda data:hashlib.sha256(data).hexdigest()
+    fail=lambda:Refused('ADAPTER_OBSERVER_FORMAT','Use a digest-bound observer with its exact site, HTTPS origin and configuration.')
+    if (not isinstance(value,dict) or set(value)!={'version','site','domain','origin','config','observer','sha256'} or
+            type(value['version']) is not int or value['version']!=1):raise fail()
+    identifier(value['site'])
+    if site is not None and value['site']!=site:raise fail()
+    domain=value['domain'];origin=value['origin'];config=value['config'];observer=value['observer']
+    if (not isinstance(domain,str) or not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*',domain) or
+            origin!='https://'+domain or not isinstance(config,dict) or set(config)!={'SETTINGS_URL','SETTINGS_INPUT'} or
+            any(not isinstance(item,str) or not item.strip() for item in config.values()) or
+            not isinstance(observer,dict) or set(observer)!={'source','sha256'} or
+            not isinstance(observer['source'],str) or not observer['source'].strip()):raise fail()
+    try:
+        url=urlsplit(config['SETTINGS_URL'])
+        valid=url.scheme=='https' and url.netloc==domain and not url.username and not url.password
+        body={key:item for key,item in value.items() if key!='sha256'}
+        actual=sha(json.dumps(body,sort_keys=True,separators=(',',':')).encode())
+        source_sha=sha(observer['source'].encode())
+    except (ValueError,TypeError):raise fail()
+    if (not valid or not isinstance(expected_sha256,str) or not re.fullmatch(r'[0-9a-f]{64}',expected_sha256) or
+            value['sha256']!=expected_sha256 or actual!=expected_sha256 or
+            observer['sha256']!=source_sha):raise fail()
+    return json.loads(json.dumps(value))
 
 
 def normalizer_source():
@@ -129,6 +161,8 @@ class SiteAdapters:
                     layers.append((kind + '/' + selected, group[selected]))
         commands, notes, versions, reader, field_rules, login, capabilities, searches, enabled = {}, [], [], None, [], site, {}, [], True
         resolvers={}
+        observer_descriptor=None
+        observer_file=None
         for name, layer in layers:
             if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
                     isinstance(layer.get('version'), bool) or layer['version'] < 1 or
@@ -159,6 +193,20 @@ class SiteAdapters:
                 capabilities.update(layer['capabilities'])
             for kind in ('field_resolver','entry_resolver'):
                 if kind in layer:resolvers[kind]=resolver_descriptor(directory,layer[kind])
+            if 'observer_descriptor' in layer:
+                spec=layer['observer_descriptor']
+                if not isinstance(spec,dict) or set(spec)!={'path','sha256'}:
+                    raise Refused('ADAPTER_OBSERVER_FORMAT','Observer metadata needs a relative file path and raw SHA-256.')
+                path=inside(directory,spec['path'])
+                try:
+                    raw=path.read_bytes()
+                    value=json.loads(raw)
+                except (OSError,ValueError) as error:
+                    raise Refused('ADAPTER_OBSERVER_CHANGED','The saved-file observer cannot be read.') from error
+                if hashlib.sha256(raw).hexdigest()!=spec['sha256']:
+                    raise Refused('ADAPTER_OBSERVER_CHANGED','The saved-file observer differs from its manifest digest.')
+                observer_descriptor=validate_observer_descriptor(value,value.get('sha256') if isinstance(value,dict) else None,site=site)
+                observer_file=dict(path=str(path),sha256=spec['sha256'])
             files = layer.get('notes', [])
             if not isinstance(files, list):
                 raise Refused('ADAPTER_FORMAT', 'Layer notes must be a list of relative paths.')
@@ -224,6 +272,7 @@ class SiteAdapters:
             entry['required_for'].append(operation)
         return dict(site=site, login=login, opencli=OPENCLI_VERSION, generated_opencli=generated_opencli,commands=commands, layers=versions, notes=notes,
                     reader=reader, field_rules=field_rules, field_resolver=resolvers.get('field_resolver'),entry_resolver=resolvers.get('entry_resolver'),
+                    observer_descriptor=observer_descriptor,observer_file=observer_file,
                     domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled)
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
