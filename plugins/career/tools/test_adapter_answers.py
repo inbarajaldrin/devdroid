@@ -20,6 +20,7 @@ from test_site_companies import public_runtime
 from test_form_reader import reader
 from test_workflow import Agents, Browser, Text, seed, system
 from workflow import Workflow
+from testing.company_cli import company_cli
 
 
 @pytest.fixture
@@ -60,7 +61,7 @@ meaning:'availability start',source:'explicit profile snapshot'};}});
     return adapter
 
 
-def test_resolved_value_reaches_fill_then_real_proposal_and_exact_current_request(resolver, system):
+def test_resolved_value_reaches_fill_then_real_proposal_and_exact_current_request(resolver, system, monkeypatch):
     settings = read_json(system.root / 'settings.json');settings['review_mode'] = 'one_tap'
     write_json(system.root / 'settings.json', settings)
     system.settings = settings
@@ -84,11 +85,14 @@ def test_resolved_value_reaches_fill_then_real_proposal_and_exact_current_reques
         workflow = Workflow(system.root, posting_id=app['id'], browser=browser, agents=Agents(), text=Text())
         contexts.append(workflow)
         return workflow
-    result = work_requests.execute(system.root, requested['request_id'], workflow_factory=factory)
+    external=company_cli(system.root,monkeypatch,workflow_factory=factory)
+    result = work_requests.execute(system.root, requested['request_id'], workflow_factory=factory,agent_runner=external)
     assert result['state'] == 'completed', result
-    assert contexts[0].browser.clicks == ['Submit application']
+    assert all(context.posting_id=='fresh' for context in contexts)
+    assert sum((context.browser.clicks for context in contexts),[]) == ['Submit application']
+    created=len(contexts)
     assert work_requests.execute(system.root, requested['request_id'], workflow_factory=factory) == result
-    assert len(contexts) == 1
+    assert len(contexts) == created
 
 
 def test_missing_adapter_fact_becomes_a_question_without_a_draft(resolver, system):

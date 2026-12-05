@@ -299,7 +299,10 @@ def test_generated_proposal_and_actual_current_request_share_prepared_bytes(syst
     action=tap_actions.today(system,['fresh'],seen=shown['seen'],dispatcher=lambda *a,**kw:{'ok':True,'state':'queued'})
     browser=Browser();browser.fields=browser.fields[:2]
     actual=Workflow(system.root,posting_id='fresh',browser=browser,agents=system.agents,text=Text())
-    result=work_requests.execute(system.root,action['request_id'],workflow_factory=lambda pid:actual)
+    from testing.company_cli import company_cli
+    factory=lambda pid:actual
+    result=work_requests.execute(system.root,action['request_id'],workflow_factory=factory,
+        agent_runner=company_cli(system.root,monkeypatch,workflow_factory=factory))
     assert result['state']=='completed',result
     row=next(row for row in actual.fill('fresh')['rows'] if row.get('material_role')=='resume')
     assert row['value']==path and len(calls)==1 and actual.approval_content(actual.fill('fresh'))==plan['approved_content']

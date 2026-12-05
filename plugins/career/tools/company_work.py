@@ -7,7 +7,7 @@ acceptance is transport evidence, never evidence that an application is done.
 """
 from copy import deepcopy
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 import uuid
 
 from company_workers import CompanyWorkers
@@ -15,6 +15,7 @@ from current_requests import CurrentRequests, fingerprint
 from integrations import Agents
 from runtime import PERSON_BY, Refused, locked, now, read_json, slug, write_json
 from workspace import Workspace
+from worker_queue import reserve_company, close_company, company_reservations
 
 
 class CompanyWork:
@@ -22,6 +23,7 @@ class CompanyWork:
         self.root = Path(root).expanduser().resolve()
         self.requests = CurrentRequests(self.root)
         self.workflow_factory = workflow_factory
+        self.contexts, self.context_lock = {}, Lock()
         self.publisher = journal
         self.workers = CompanyWorkers(self.root, agents=agents,
             validate_scope=self.owned, verify_result=self.verify_result, journal=self.journal)
@@ -30,10 +32,18 @@ class CompanyWork:
         return Agents._private_path(self.root, str(Path('.private/company-work').joinpath(*parts)))
 
     def workflow(self, pid):
-        if self.workflow_factory:
-            return self.workflow_factory({'id': pid})
-        from workflow import Workflow
-        return Workflow(self.root, posting_id=pid)
+        with self.context_lock:
+            if pid not in self.contexts:
+                from workflow import Workflow
+                self.contexts[pid] = (self.workflow_factory({'id':pid}) if self.workflow_factory else
+                                      Workflow(self.root, posting_id=pid))
+            return self.contexts[pid]
+
+    def bind(self, workflow, pid):
+        with self.context_lock:
+            if pid in self.contexts and self.contexts[pid] is not workflow:
+                raise Refused('APPLICATION_CONTEXT', 'This company tool already owns a different application context.')
+            self.contexts[pid] = workflow
 
     def owned(self, request_id, application_id, action):
         request = self.requests.read(request_id)
@@ -48,16 +58,16 @@ class CompanyWork:
         rec = read_json(path)
         if not isinstance(rec, dict) or rec.get('id') != pid:
             raise Refused('NOT_FOUND', 'No owned application record.')
-        workflow = self.workflow(pid)
-        company = workflow.company(rec)
+        from workspace import company as company_for, proof_site
+        company = company_for(self.root, rec)
         identity = company.get('id') or company.get('key') or rec.get('company')
         site = company.get('adapter') or rec.get('adapter') or rec.get('site')
         if not all(isinstance(v, str) and v.strip() for v in (identity, site)):
             raise Refused('COMPANY_SCOPE', 'The application needs an explicit company and adapter site.')
         # Adapter code may change as the company agent learns; identity does not.
         revision = fingerprint({'company':identity, 'name':rec.get('company'),
-            'account':workflow.settings.get('account'), 'site':site,
-            'login':workflow.proof_site(rec),
+            'account':read_json(self.root/'settings.json',{}).get('account'), 'site':site,
+            'login':proof_site(self.root, rec),
             'company_layer':company.get('adapter_company') or rec.get('adapter_company')})
         return dict(id=pid, company_key=identity, company_revision=revision, site=site)
 
@@ -74,6 +84,10 @@ class CompanyWork:
 
     def journal(self, event):
         scope = event['scope']
+        if event['event'] == 'dispatch':
+            reserve_company(self.root, scope)
+            target = self.root/'.private/work-requests'/scope['current_request_id']/'applications'/(scope['application_id']+'.json')
+            write_json(target,dict(id=scope['application_id'],state='queued',company_scope=deepcopy(scope)))
         directory = self._path(scope['dispatch_id'])
         with locked(directory):
             path = directory/'events.json'
@@ -103,10 +117,13 @@ class CompanyWork:
                     write_json(path, saved)
                 return saved
             scope = self.workers.scope(dispatch_id)
+            self.reservation(scope)
             for prior_path in path.parent.glob('*.json'):
                 prior = read_json(prior_path)
                 if not isinstance(prior, dict) or prior.get('state') in ('running','uncertain'):
                     raise Refused('COMPANY_TOOL_UNCERTAIN', 'Resolve the existing uncertain tool attempt; do not repeat it.')
+                if prior.get('state') == 'submitted':
+                    raise Refused('COMPANY_TOOL_COMPLETED', 'Finish the confirmed submission; do not start another engine attempt.')
             workflow = self.workflow(scope['application_id'])
             directory = self.root/'.private/work-requests'/scope['current_request_id']
             intent = dict(version=1, dispatch_id=dispatch_id, nonce=attempt_nonce,
@@ -127,6 +144,7 @@ class CompanyWork:
             return result
 
     def verify_result(self, scope, result):
+        self.reservation(scope)
         if (not isinstance(result, dict) or not set(result).issubset({'attempt_nonce','notes','opencli_commands'})
                 or not isinstance(result.get('attempt_nonce'), str)):
             raise Refused('COMPANY_RESULT_UNVERIFIED', 'Finish with the exact actual engine attempt and optional notes.')
@@ -161,7 +179,16 @@ class CompanyWork:
             record = self.workers.receipt(dispatch_id)
             # The sidecar's repeated verified-result check provides finish idempotency.
             scope = record['scope'] if record.get('verified') else self.workers.scope(dispatch_id)
-            return self.workers.record_result(scope, result)
+            final = self.workers.record_result(scope, result)
+            if final.get('verified') and final['state'] != 'uncertain':
+                close_company(self.root, scope)
+            return final
+
+    def reservation(self, scope):
+        rows = [row for row in company_reservations(self.root) if row['scope']['dispatch_id'] == scope['dispatch_id']]
+        if len(rows) != 1 or rows[0]['state'] != 'active' or rows[0]['scope'] != scope:
+            raise Refused('WORKER_ADMISSION','This tool needs its exact active company reservation.')
+        return rows[0]
 
 
 def run(root, dispatch_id, *, operation='engine', attempt_nonce='initial', result=None, **dependencies):

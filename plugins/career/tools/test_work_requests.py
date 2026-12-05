@@ -18,10 +18,11 @@ from test_workflow import api, system
 from worker_queue import WorkerQueue
 from workflow import Workflow
 import work_requests
+from testing.company_cli import company_cli
 
 
 @pytest.fixture
-def search(tmp_path):
+def search(tmp_path, monkeypatch):
     base = make_system(tmp_path)
     contexts = {}
     def factory(application):
@@ -31,6 +32,7 @@ def search(tmp_path):
                 browser=Browser(storage=tmp_path / '.private' / ('fixture-browser-' + pid + '.json')),
                 agents=Agents(), text=Text())
         return contexts[pid]
+    factory.agent_runner=company_cli(tmp_path,monkeypatch,workflow_factory=factory)
     return base, contexts, factory
 
 
@@ -62,7 +64,7 @@ def issue(workflow, intent, pids=('job-one',)):
 
 def execute(search, request_id, **kwargs):
     base, _, factory = search
-    return work_requests.execute(base.root, request_id, workflow_factory=factory, **kwargs)
+    return work_requests.execute(base.root, request_id, workflow_factory=factory,agent_runner=factory.agent_runner, **kwargs)
 
 
 def test_fill_uses_real_queue_and_per_app_workflow_once_without_submission(search):
@@ -171,7 +173,7 @@ def test_existing_claim_is_never_retried(search):
 def test_parallel_workers_use_distinct_contexts_and_one_bad_application_does_not_block_other(search):
     base, contexts, factory = search
     seed(base, 'job-two')
-    rec = base.record('job-two'); rec['site'] = 'another-fixture-site'; base.save(rec)
+    rec = base.record('job-two'); rec.update(site='another-fixture-site',company='Another fixture company'); base.save(rec)
     first, second = picked(search), picked(search, 'job-two')
     first.browser.blocked = True
     request_id = issue(base, 'fill', ('job-one', 'job-two'))
@@ -196,9 +198,11 @@ def test_default_factory_is_real_per_app_workflow_with_only_external_adapters_re
         def __init__(self, *args, **kwargs): super().__init__()
         destination = staticmethod(fixture_destination)
     monkeypatch.setattr(module, 'Text', FixtureText)
-    result = work_requests.execute(base.root, request_id)
+    result = work_requests.execute(base.root, request_id,agent_runner=company_cli(base.root,monkeypatch))
     assert result['state'] == 'completed', result
-    assert len(browsers) == 1 and browsers[0].posting_id == 'job-one' and not browsers[0].clicks
+    assert browsers and all(not browser.clicks for browser in browsers)
+    assert all(getattr(browser,'posting_id',None)=='job-one' for browser in browsers if browser.opened or browser.writes)
+    assert sum(len(browser.opened) for browser in browsers)==1
 
 
 def test_disabled_queue_does_not_fall_back_to_an_agent(search):
@@ -237,7 +241,7 @@ def test_interrupted_execution_is_inspection_only_on_next_call(search):
     workflow.browser.open = interrupted
     with pytest.raises(KeyboardInterrupt): execute(search, request_id)
     result = execute(search, request_id)
-    assert result['state'] == 'uncertain' and result['applications'][0]['error']['code'] == 'WORK_REQUEST_INTERRUPTED'
+    assert result['state'] == 'uncertain' and result['applications'][0]['error']['code'] == 'COMPANY_OUTCOME_UNCERTAIN'
     assert not workflow.browser.opened
 
 
@@ -255,7 +259,7 @@ def test_queue_constructor_seam_keeps_actual_worker_queue(search):
 def test_parallel_fills_reach_browser_in_separate_contexts(search, monkeypatch):
     base, contexts, _ = search
     seed(base, 'job-two')
-    rec = base.record('job-two'); rec['site'] = 'another-fixture-site'; base.save(rec)
+    rec = base.record('job-two'); rec.update(site='another-fixture-site',company='Another fixture company'); base.save(rec)
     picked(search); picked(search, 'job-two')
     request_id = issue(base, 'fill', ('job-one', 'job-two'))
     barrier = Barrier(2)
@@ -396,7 +400,9 @@ def test_wrong_workflow_context_is_refused_without_browser_work(search):
     base, contexts, factory = search
     picked(search); seed(base, 'job-two')
     wrong = factory({'id': 'job-two'})
-    result = work_requests.execute(base.root, issue(base, 'fill'), workflow_factory=lambda app: wrong)
+    factory=lambda app:wrong
+    result = work_requests.execute(base.root, issue(base, 'fill'), workflow_factory=factory,
+                                  agent_runner=search[2].agent_runner.__class__(base.root,workflow_factory=factory))
     assert result['state'] == 'held' and result['applications'][0]['error']['code'] == 'APPLICATION_CONTEXT'
     assert not wrong.browser.opened and not wrong.browser.clicks
 
@@ -440,6 +446,13 @@ def test_http_today_request_executes_through_public_cli_and_real_queue(system, a
     import career
     import serve
     import workflow as module
+    import integrations
+    external=company_cli(system.root,monkeypatch)
+    def dependency(argv,**kwargs):
+        result=external(argv,text=True,capture_output=True)
+        assert result.returncode==0
+        return result.stdout
+    monkeypatch.setattr(integrations,'run',dependency)
     accepted = []
     def delivery(event, payload, *, current_request_id):
         assert event == 'apply-request' and payload['ids'] == ['job-one']

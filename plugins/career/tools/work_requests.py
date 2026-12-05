@@ -151,9 +151,25 @@ def _perform(workflow, application, *, action, current_request_id, cancel_event,
 
 def _complete(root, request, directory, receipt):
     requests = CurrentRequests(root)
+    from worker_queue import company_reservations
+    reservations = {row['scope']['application_id']:row for row in company_reservations(root)
+                    if row['scope']['current_request_id'] == request['id']}
     applications = []
     for pid in request['applications']:
         item = read_json(directory / 'applications' / (pid + '.json'), dict(id=pid, state='pending'))
+        if pid in reservations:
+            reservation = reservations[pid]
+            from company_work import CompanyWork
+            company = CompanyWork(root).workers.receipt(reservation['scope']['dispatch_id'])
+            if company['scope'] != reservation['scope']:
+                raise Refused('WORKER_ADMISSION','The durable company receipt differs from its admission scope.')
+            if company.get('verified') and (reservation['state'] == 'closed' or company['state'] == 'uncertain'):
+                item = company['work_receipt']
+            else:
+                state = 'queued' if company['state'] in ('queued','completed') else 'uncertain'
+                item = dict(id=pid,state=state,company_scope=company['scope'],error=_error(
+                    'COMPANY_WORK_ACTIVE' if state=='queued' else 'COMPANY_OUTCOME_UNCERTAIN'))
+            write_json(directory/'applications'/(pid+'.json'),item)
         if item.get('state') in ('running', 'pending'):
             entry = requests.read(request['id'])['applications'][pid]
             uncertain = item['state'] == 'running' or entry.get('state') in ('claimed', 'uncertain') or entry.get('claimed_at')
@@ -163,19 +179,22 @@ def _complete(root, request, directory, receipt):
             _finish_pending(requests, request['id'], pid, 'uncertain' if item['state'] == 'uncertain' else 'held')
         applications.append(item)
     states = {item['state'] for item in applications}
-    state = ('completed' if states <= DONE else 'uncertain' if 'uncertain' in states else
+    state = ('running' if 'queued' in states else 'completed' if states <= DONE else 'uncertain' if 'uncertain' in states else
              'partial' if states & DONE else 'held')
-    receipt.update(state=state, applications=applications, finished_at=now())
+    receipt.update(state=state, applications=applications)
+    if state == 'running': receipt.pop('finished_at',None)
+    else: receipt['finished_at']=now()
     write_json(directory / 'receipt.json', receipt)
     return receipt
 
 
-def execute(root, request_id, *, workflow_factory=None, queue=None):
+def execute(root, request_id, *, workflow_factory=None, queue=None, agent_runner=None):
     """Run once. queue is an optional WorkerQueue constructor, never an agent fallback.
 
     workflow_factory(application) must return Workflow(root, posting_id=id), with
     external adapters injected when needed. Repeated calls only read receipts;
-    interrupted execution is retained without retrying any application.
+    interrupted execution is retained without retrying any application. agent_runner
+    may replace the stock /ask subprocess boundary, never completion verification.
     """
     root = Path(root).expanduser().resolve()
     assert_writable(root)
@@ -199,6 +218,10 @@ def execute(root, request_id, *, workflow_factory=None, queue=None):
             return _complete(root, request, directory, saved) if saved.get('state') == 'running' else saved
         receipt = dict(version=1, request_id=request_id, intent=request['intent'], state='running', started_at=now())
         write_json(directory / 'receipt.json', receipt)
+        from company_work import CompanyWork
+        from integrations import Agents
+        broker = CompanyWork(root,agents=Agents(read_json(root/'settings.json',{}),root=root,message_runner=agent_runner),
+                             workflow_factory=workflow_factory)
         workspace = Workspace(root)
         applications = []
         for pid, entry in request['applications'].items():
@@ -217,7 +240,7 @@ def execute(root, request_id, *, workflow_factory=None, queue=None):
                     raise Refused('ALREADY_ATTEMPTED', 'Inspect the existing attempt.')
                 if not isinstance(rec.get('site'), str) or not rec['site'].strip():
                     raise Refused('WORKER_APPLICATION', 'This application needs an explicit adapter site.')
-                applications.append(dict(id=pid, site=rec['site']))
+                applications.append(broker.owned(request_id,pid,request['intent']))
             except (Refused, OSError, ValueError) as error:
                 uncertain = entry.get('state') in ('claimed', 'uncertain') or bool(entry.get('claimed_at')) or attempted
                 write_json(path, dict(id=pid, state='uncertain' if uncertain else 'held',
@@ -227,7 +250,23 @@ def execute(root, request_id, *, workflow_factory=None, queue=None):
             from workflow import Workflow
             workflow_factory = lambda application: Workflow(root, posting_id=application['id'])
         def callback(workflow, application, **kwargs):
-            return _perform(workflow, application, directory=directory, **kwargs)
+            broker.bind(workflow, application['id'])
+            company = broker.workers.dispatch(application,current_request_id=request_id,
+                                              action=kwargs['action'])
+            while True:
+                if company.get('verified') and company['state'] != 'uncertain':
+                    # Reconcile scheduling after a lost finish reply; no engine IO.
+                    try:
+                        return broker.finish(company['scope']['dispatch_id'],company['result'])['work_receipt']
+                    except Refused as error:
+                        if error.code != 'BUSY': raise
+                if company['state'] in ('held','uncertain','cancelled'):
+                    return dict(id=application['id'],state='uncertain',company_scope=company['scope'],
+                                error=_error(company.get('error',{}).get('code','COMPANY_OUTCOME_UNCERTAIN')))
+                if kwargs['cancel_event'].wait(.05):
+                    return dict(id=application['id'],state='uncertain',company_scope=company['scope'],
+                                error=_error('COMPANY_CANCELLATION_PENDING'))
+                company = broker.workers.receipt(company['scope']['dispatch_id'])
         try:
             if applications:
                 scheduler = (queue or WorkerQueue)(root, action_callback=callback, workflow_factory=workflow_factory)
@@ -235,7 +274,7 @@ def execute(root, request_id, *, workflow_factory=None, queue=None):
                 receipt['policy'] = result.get('policy')
                 for item in result['applications']:
                     path = directory / 'applications' / (item['id'] + '.json')
-                    if not path.exists() and item['state'] in ('failed', 'cancelled'):
+                    if not path.exists() and item['state'] in ('failed', 'cancelled', 'held'):
                         write_json(path, dict(id=item['id'], state='cancelled' if item['state'] == 'cancelled' else 'held',
                             finished_at=now(), error=_error(item.get('error', {}).get('code', 'WORK_REQUEST_CANCELLED'))))
                         _finish_pending(requests, request_id, item['id'], 'cancelled' if item['state'] == 'cancelled' else 'held')

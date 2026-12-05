@@ -19,6 +19,7 @@ from test_workflow import Agents, Browser, Text, seed, system
 from workflow import Workflow, digest
 import tap_actions
 import work_requests
+from testing.company_cli import company_cli
 
 
 def observed(system):
@@ -56,7 +57,7 @@ def test_produces_concrete_plan_from_observed_schema_without_live_actions_or_fak
 
 
 @pytest.mark.parametrize('wizard', [False, True])
-def test_actual_today_tap_queue_workflow_and_ledger_consume_production_proposal(system, wizard):
+def test_actual_today_tap_queue_workflow_and_ledger_consume_production_proposal(system, wizard, monkeypatch):
     from test_steps import Steps
     if wizard:
         system.browser = Steps()
@@ -73,7 +74,9 @@ def test_actual_today_tap_queue_workflow_and_ledger_consume_production_proposal(
     action = tap_actions.today(system, ['fresh'], seen=shown['seen'], dispatcher=dispatch)
     assert action['mode'] == 'one_tap' and CurrentRequests(system.root).read(action['request_id'])['intent'] == 'apply'
     actual = Workflow(system.root, posting_id='fresh', browser=Steps() if wizard else Browser(), agents=Agents(), text=Text())
-    result = work_requests.execute(system.root, action['request_id'], workflow_factory=lambda application: actual)
+    factory=lambda application:actual
+    result = work_requests.execute(system.root, action['request_id'], workflow_factory=factory,
+        agent_runner=company_cli(system.root,monkeypatch,workflow_factory=factory))
     assert result['state'] == 'completed', result
     assert actual.browser.clicks == ['Submit application']
     assert actual.record('fresh')['status'] == 'applied'
@@ -83,7 +86,7 @@ def test_actual_today_tap_queue_workflow_and_ledger_consume_production_proposal(
 
 
 @pytest.mark.parametrize('change', ['field', 'terms', 'material'])
-def test_new_question_terms_or_material_after_tap_hold_without_a_click(system, change):
+def test_new_question_terms_or_material_after_tap_hold_without_a_click(system, change, monkeypatch):
     observed(system); options(system, review_mode='one_tap')
     proposal = propose(system, 'fresh'); assert proposal['state'] == 'proposed', proposal
     shown = tap_actions.preview(system, ['fresh'])
@@ -99,7 +102,9 @@ def test_new_question_terms_or_material_after_tap_hold_without_a_click(system, c
     else:
         (system.root / 'resume.txt').write_text('Changed current fixture resume material.')
     actual = Workflow(system.root, posting_id='fresh', browser=browser, agents=Agents(), text=Text())
-    result = work_requests.execute(system.root, action['request_id'], workflow_factory=lambda application: actual)
+    factory=lambda application:actual
+    result = work_requests.execute(system.root, action['request_id'], workflow_factory=factory,
+        agent_runner=company_cli(system.root,monkeypatch,workflow_factory=factory))
     assert result['state'] == 'held', result
     assert not browser.clicks and not actual.record('fresh').get('submission')
     assert CurrentRequests(system.root).read(action['request_id'])['applications']['fresh']['state'] == 'held'
@@ -277,7 +282,7 @@ def test_refresh_failure_invalidates_a_previous_concrete_plan(system):
     assert tap_actions.preview(system, ['fresh'])['items'][0]['approved_content'] is None
 
 
-def test_new_known_question_still_fails_exact_current_content_comparison(system):
+def test_new_known_question_still_fails_exact_current_content_comparison(system, monkeypatch):
     from test_workflow import field_contract
     observed(system)
     profile = yaml.safe_load((system.root / 'profile.yml').read_text())
@@ -291,7 +296,9 @@ def test_new_known_question_still_fails_exact_current_content_comparison(system)
     action = tap_actions.today(system, ['fresh'], seen=shown['seen'], dispatcher=lambda *a, **k: {'ok': True, 'state': 'queued'})
     browser = Browser(); browser.fields.append(field)
     actual = Workflow(system.root, posting_id='fresh', browser=browser, agents=Agents(), text=Text())
-    result = work_requests.execute(system.root, action['request_id'], workflow_factory=lambda application: actual)
+    factory=lambda application:actual
+    result = work_requests.execute(system.root, action['request_id'], workflow_factory=factory,
+        agent_runner=company_cli(system.root,monkeypatch,workflow_factory=factory))
     assert result['state'] == 'held' and result['applications'][0]['error']['code'] == 'STALE_REQUEST', result
     assert result['applications'][0]['learning']['needed_new_answers'] is False
     assert not browser.clicks and actual.fill('fresh')['complete'] is True

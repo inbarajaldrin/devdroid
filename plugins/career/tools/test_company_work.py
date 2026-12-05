@@ -15,6 +15,7 @@ from runtime import Refused, read_json, write_json
 from test_company_workers import CLI, configured
 from test_work_requests import search, picked, prepared, issue
 from test_workflow import seed
+from worker_queue import WorkerQueue
 
 
 @pytest.fixture
@@ -36,8 +37,17 @@ def company(search, monkeypatch):
 def dispatch(company, workflow, intent='fill'):
     broker,_=company
     request=issue(workflow,intent)
-    record=broker.workers.dispatch({'id':'job-one'},current_request_id=request,action=intent)
+    record=admitted(broker,'job-one',request,intent)
     return request,record['scope']['dispatch_id']
+
+
+def admitted(broker,pid,request,intent):
+    row=broker.owned(request,pid,intent)
+    queue=WorkerQueue(broker.root,action_callback=lambda context,application,**kwargs:
+        broker.workers.dispatch(application,current_request_id=kwargs['current_request_id'],action=kwargs['action']))
+    result=queue.run([row],action=intent,current_request_id=request)
+    assert result['applications'][0]['state']=='completed',result
+    return result['applications'][0]['result']
 
 
 def test_acceptance_is_not_completion_and_engine_and_finish_are_distinct(company,search):
@@ -90,6 +100,8 @@ def test_submit_tool_uses_exact_current_request_and_final_receipt(company,search
     result=broker.engine(did)
     assert result['state']=='submitted'
     assert workflow.browser.clicks==['Submit application']
+    with pytest.raises(Refused) as error:broker.engine(did,attempt_nonce='another submission attempt')
+    assert error.value.code=='COMPANY_TOOL_COMPLETED'
     final=broker.finish(did,dict(attempt_nonce='initial'))
     assert final['work_receipt']['state']=='submitted'
     assert CurrentRequests(workflow.root).read(request)['applications']['job-one']['state']=='completed'
@@ -128,7 +140,7 @@ def test_company_identity_survives_application_layer_and_reuses_real_named_sessi
     rec=workflow.record('job-two');rec['adapter_application']='job-two-layer';workflow.save(rec)
     second=picked(search,'job-two')
     request=issue(second,'fill',('job-two',))
-    next_record=broker.workers.dispatch({'id':'job-two'},current_request_id=request,action='fill')
+    next_record=admitted(broker,'job-two',request,'fill')
     assert next_record['scope']['company_key']==broker.workers.receipt(did)['scope']['company_key']
     assert len(cli.calls)==2 and '--start' not in cli.calls[1]['argv']
     assert cli.calls[0]['session']==cli.calls[1]['session']

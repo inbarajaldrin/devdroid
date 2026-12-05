@@ -915,9 +915,8 @@ class Workflow:
                        (self.root / 'rulings.md').read_text() if (self.root / 'rulings.md').is_file() else None])
 
     def company(self, rec):
-        path = self.root / 'companies.yml'
-        companies = (yaml.safe_load(path.read_text()) or {}).get('companies', []) if path.is_file() else []
-        return next((c for c in companies if c.get('name')==rec.get('company')), {})
+        from workspace import company
+        return company(self.root, rec)
 
     def proof_site(self, rec):
         company = self.company(rec)

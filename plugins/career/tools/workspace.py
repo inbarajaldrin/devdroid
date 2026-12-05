@@ -1,8 +1,21 @@
 """Read workspace records in place, without locks, migrations or delivery marks."""
 import json
 from pathlib import Path
+import yaml
 
 from runtime import Refused, harness_root, read_json, writer_enabled
+
+
+def company(root, rec):
+    """Read the exact named company configuration used by the workflow."""
+    path = Path(root)/'companies.yml'
+    rows = (yaml.safe_load(path.read_text()) or {}).get('companies', []) if path.is_file() else []
+    return next((row for row in rows if row.get('name') == rec.get('company')), {})
+
+
+def proof_site(root, rec):
+    configured = company(root, rec)
+    return configured.get('login') if configured else rec.get('login') or rec.get('site')
 
 
 def submission_record(root, rec):

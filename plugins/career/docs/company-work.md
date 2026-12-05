@@ -35,6 +35,18 @@ verified result. It never executes command suggestions or publishes adapter
 changes. A confirmed submit is verified against the actual completed request
 and application confirmation. Uncertain outcomes retain company ownership.
 
-The tool supplies the guarded engine and receipt loop. Adapter publication and
-durable scheduler admission are separate integrations; this interface alone
-does not establish unknown-widget operability or admission across process death.
+`work_requests.execute` dispatches through this full-agent loop. It reserves
+company/site capacity before sending the assignment and retains it until a
+verified nonuncertain result closes the reservation. Every engine attempt
+rechecks the exact active reservation. A transport acknowledgement alone does
+not finish the request or release capacity. Count-zero pauses new admission;
+already owned work follows the role's active-work policy.
+
+After parent process death, repeated request execution reconciles the durable
+dispatch and reservation without sending another assignment or invoking the
+engine. A queued agent remains active. An interrupted tool or uncertain delivery
+retains its admission and needs inspection. Actual finish can close scheduling
+after a lost reply without repeating browser work.
+
+These request/transport/engine fixtures prove the owned lifecycle. They do not
+establish arbitrary unknown-widget operability or publish adapter suggestions.
