@@ -92,11 +92,12 @@ def test_job_inbox_detail_and_questions_render_without_feature_dependencies(read
     assert reader.command('eval', 'window.__errors') == []
 
 
-def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader, system, api):
+def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader, system, api, monkeypatch):
     """Source client controls exercise the real routes, exact digest and live refresh."""
     import threading
     from http.server import ThreadingHTTPServer
     import serve
+    monkeypatch.setattr(serve.Handler, 'action_dispatcher', staticmethod(lambda *args, **kwargs: dict(ok=True, state='queued')))
     from runtime import write_json
     ready(system)
     rec=system.record('job-one');system.invalidate(rec);system.save(rec)
@@ -159,10 +160,11 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         reader.command('open','about:blank');server.shutdown();server.server_close();thread.join()
 
 
-def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(reader, system, api):
+def test_today_batch_clears_and_action_rows_approve_through_the_real_workflow(reader, system, api, monkeypatch):
     import threading
     from http.server import ThreadingHTTPServer
     import serve
+    monkeypatch.setattr(serve.Handler, 'action_dispatcher', staticmethod(lambda *args, **kwargs: dict(ok=True, state='queued')))
     seed(system,'job-two');seed(system,'job-three')
     system.dispatch('batch',operation='set',note='A small review batch.',items=[
         {'id':'job-two','why':'A close match.'},{'id':'job-three','why':'Another relevant team.'}])

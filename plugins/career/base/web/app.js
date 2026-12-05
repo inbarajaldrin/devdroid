@@ -45,6 +45,7 @@
     detailSig: null,
     busy: false,
     screens: null,
+    today: null,
     batchOff: new Set(),
     qFold: new Map(),
     request: null,
@@ -96,11 +97,40 @@
   function todayApplyPanel(items) {
     const selected = () => items.filter(({p}) => !S.batchOff.has(p.id)).map(({p}) => p.id);
     const button = h('button', {type: 'button', class: 'btn primary today-apply'}, `Apply to ${selected().length} selected applications`);
-    const status = h('div');
+    const status = h('div'), plans = h('section', {class: 'today-plans'});
+    let shown = null, sequence = 0;
+    function displayPreview(doc) {
+      shown = doc && Array.isArray(doc.items) ? doc : null;
+      const oneTap = shown?.mode === 'one_tap' && shown.items.length && shown.items.every(item => item.approved_content);
+      plans.replaceChildren(...(shown?.mode === 'one_tap' ? [
+        h('h3', null, 'Proposed applications'),
+        ...shown.items.map(item => h('article', null, h('h4', null, `${item.record.company}: ${item.record.title}`),
+          item.approved_content ? h('pre', null, JSON.stringify(item.approved_content, null, 2)) :
+            h('p', null, 'Fill this application first, then review its answers before submitting.')))] : []));
+      button.textContent = oneTap ? `Apply and submit ${selected().length} as previewed` : `Apply to ${selected().length} selected applications`;
+      button.disabled = !selected().length;
+    }
+    async function refreshSelection() {
+      const request = ++sequence, ids = selected();
+      shown = null; button.disabled = true;
+      if (!ids.length) { plans.replaceChildren(); return; }
+      try {
+        const doc = await api('/today?ids=' + encodeURIComponent(ids.join(',')));
+        if (request === sequence) displayPreview(doc);
+      } catch (error) {
+        if (request === sequence) {
+          status.replaceChildren(h('p', {class: 'error', role: 'alert'}, error.message));
+          button.disabled = false;
+        }
+      }
+    }
+    if (S.today && JSON.stringify(S.today.items.map(item => item.id)) === JSON.stringify(selected())) displayPreview(S.today);
+    else refreshSelection();
     button.addEventListener('click', async () => {
       button.disabled = true;
       try {
-        S.request = await api('/today/apply', {method: 'POST', body: {ids: selected(), by: BY}});
+        S.request = await api('/today/apply', {method: 'POST', body: {ids: selected(), by: BY,
+          seen: shown?.seen || undefined}});
         status.replaceChildren(requestStatus(S.request));
         refreshAll({quiet: true});
       } catch (error) { status.replaceChildren(h('p', {class: 'error', role: 'alert'}, error.message)); button.disabled = !selected().length; }
@@ -109,9 +139,8 @@
       items.map(({p}) => h('label', {class: 'hstack'}, h('input', {type: 'checkbox', checked: !S.batchOff.has(p.id),
         'data-select-application': p.id, onchange: event => {
           if (event.target.checked) S.batchOff.delete(p.id); else S.batchOff.add(p.id);
-          button.textContent = `Apply to ${selected().length} selected applications`;
-          button.disabled = !selected().length;
-        }}), `${p.company}: ${p.title}`)), button, status);
+          refreshSelection();
+        }}), `${p.company}: ${p.title}`)), plans, button, status);
   }
 
   // ---------- DOM helpers ----------
@@ -304,7 +333,8 @@
     S.loading = true;
     if (!opts.quiet) spin(true);
     try { S.dataStamp = (await api('/stamp')).stamp; } catch { S.dataStamp = null; }   // read first: a later change is caught
-    const [p, q, b, screens] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch'), api('/screens?client=' + BY)]);
+    const [p, q, b, screens, today] = await Promise.allSettled([api('/postings'), api('/questions'), api('/batch'), api('/screens?client=' + BY), api('/today')]);
+    S.today = today.status === 'fulfilled' && Array.isArray(today.value?.items) ? today.value : null;
     if (screens.status === 'fulfilled') { S.screens = screens.value; renderModTabs(); }
     if (p.status === 'fulfilled') { setPostings(p.value); S.loaded.postings = true; S.errors.postings = null; }
     else S.errors.postings = p.reason.message;

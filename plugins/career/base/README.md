@@ -50,13 +50,49 @@ updating the base. Each file is limited to 256 KB and each extension list to
 
 ## Current user actions
 
-Today sends `POST /today/apply` with `{ids: [...], by: "web"|"phone"}`. Mode
-comes from saved settings. Daily review reads `GET /daily?ids=...`, displays
+Today reads `GET /today?ids=...` and sends `POST /today/apply` with
+`{ids: [...], seen, by: "web"|"phone"}`. Mode comes from saved settings,
+defaulting to `two_tap`. Daily review reads `GET /daily?ids=...`, displays
 the exact answers and attachments, then sends `POST /daily/submit` with
 `{items: [{id, seen}], batch_digest, by}` from that displayed response. Actions
 return `202 {request_id, applications, state}`; the client displays the request
 state and refreshes application state through the ordinary API. These are
 current user actions; loading screens or mods sends no application action.
+
+The single application's `POST /postings/<id>/approve-submit` sends the displayed
+`fill_digest` and `seen` token and returns the same request receipt. CLI `submit`
+and `daily submit --preview-file <file>` display the exact application before
+asking the person to type `yes` in a terminal. `daily approve` uses the same
+current-submit entrance. Agent execution uses the opaque current request ID;
+a saved ruling or earlier approval does not dispatch a submission.
+
+Today issues a `fill` request in two-tap mode, picks exactly those IDs and
+immediately delivers `apply-request`. One-tap requires a server-owned
+application `plan.json` with `approved_content` (the complete output of
+`Workflow.approval_content` for that proposed application) and its current
+`material_digest`. The client shows this content and sends its `GET /today`
+seen token. The request then binds that exact proposed content with intent
+`apply`. Without a matching displayed concrete plan, it requests filling only,
+returns `state: needs_preview`, and uses two taps for that request. A changed
+seen token is refused; future answers never inherit blanket authority.
+
+`tap_actions.today`, `tap_actions.submit`, `tap_actions.single` and `daily.submit`
+take an optional `dispatcher(event, payload, *, current_request_id)` callable.
+The default uses the configured named coordinator through
+`orchestration.Orchestrator.event`; missing, incomplete or disabled role choices
+refuse before creating a request. An explicit dispatcher supports a user's
+alternate route without choosing a provider for them. The HTTP server exposes
+this seam as `Handler.action_dispatcher`; `career.main` accepts
+`action_dispatcher` for the same purpose.
+
+Delivery is synchronous acceptance of `apply-request` or `submit-request`,
+with `{ids, applications: [{id, site, url}], intent}` and the opaque
+`current_request_id`. It does not execute workers inside the HTTP request.
+Only a confirmed queued receipt reports `queued`; unconfirmed delivery holds
+the ledger entries and reports `delivery_failed` without retrying. Submit
+requests snapshot the exact fill, review and material after the daily preview's
+box decisions validate. The coordinator can pass the ID to worker execution;
+the request ledger remains the authority for each named application.
 
 ## Build and joint switch
 

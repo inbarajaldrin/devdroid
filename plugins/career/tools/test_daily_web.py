@@ -1,4 +1,4 @@
-"""Real daily preview in headless Chrome with a synthetic coordinator dispatch boundary."""
+"""Shipped client, real tap routes and ledger, synthetic coordinator delivery only."""
 if __package__:
     from . import environment
 else:
@@ -18,50 +18,57 @@ import serve
 from isolated_home import REAL_HOME
 from test_daily import filled
 from test_workflow import seed, system
-from runtime import Refused, write_json
+from runtime import read_json, write_json
+from current_requests import CurrentRequests
 from workflow import digest
 
 
-@pytest.mark.parametrize('mode', ['approve', 'stale'])
+@pytest.mark.parametrize('mode', ['approve', 'stale', 'single', 'apply', 'apply-phone', 'apply-one-tap', 'apply-no-preview'])
 def test_web_daily_preview_and_personal_tap(system, tmp_path, mode):
     chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     if not Path(chrome).is_file():
         chrome = shutil.which('google-chrome') or shutil.which('chromium')
     if not chrome or not shutil.which('node'):
         pytest.skip('A disposable Chrome and Node are required for the web fixture')
-    filled(system); seed(system, 'job-two'); filled(system, 'job-two')
-    consent = dict(name='I accept the terms', label='I accept the terms', type='checkbox', value='Yes',
-                   required=True, options=['Yes', 'No'], human_completed=True, verified=True,
-                   source='person answer', state='pending', flags=[], needs_apply=False)
-    fill = system.fill('job-two'); fill['rows'].append(consent)
-    fill['submission_terms'] = 'Fixture terms accepted personally in the form.'
-    write_json(system.adir('job-two') / 'form_fill.json', fill)
-    review = system.review('job-two'); review['boxes'].append(consent); review['fill_digest'] = digest(fill)
-    write_json(system.adir('job-two') / 'review.json', review)
+    seed(system, 'job-two')
+    if not mode.startswith('apply'):
+        filled(system); filled(system, 'job-two')
+        consent = dict(name='I accept the terms', label='I accept the terms', type='checkbox', value='Yes',
+                       required=True, options=['Yes', 'No'], human_completed=True, verified=True,
+                       source='person answer', state='pending', flags=[], needs_apply=False)
+        fill = system.fill('job-two'); fill['rows'].append(consent)
+        fill['submission_terms'] = 'Fixture terms accepted personally in the form.'
+        write_json(system.adir('job-two') / 'form_fill.json', fill)
+        review = system.review('job-two'); review['boxes'].append(consent); review['fill_digest'] = digest(fill)
+        write_json(system.adir('job-two') / 'review.json', review)
+        if mode == 'single':
+            for box in system.review('job-one')['boxes']:
+                if box['state'] != 'approved': system.dispatch('box', 'job-one', name=box['name'], decision='approve')
+    if mode in ('apply-one-tap', 'apply-no-preview'):
+        write_json(system.root / 'settings.json', {**read_json(system.root / 'settings.json'), 'review_mode': 'one_tap'})
+        if mode == 'apply-one-tap':
+            content = system.approval_content(dict(url=system.record('job-one')['url'], complete=True,
+                rows=[dict(name='Email', type='email', value='person@example.org')], submission_terms='Exact proposed fixture terms'))
+            write_json(system.adir('job-one') / 'plan.json', dict(approved_content=content,
+                material_digest=system.material_digest(system.record('job-one'))))
     system.dispatch('batch', operation='set', items=[dict(id=pid, why='Fixture review') for pid in ('job-one', 'job-two')])
     store = serve.Store(system.root / 'data/postings', system.root / 'data/applications'); store._workflow = system
     requests = []
+    def dispatch(event, payload, *, current_request_id):
+        request = CurrentRequests(system.root).read(current_request_id)
+        assert event == ('apply-request' if mode.startswith('apply') else 'submit-request')
+        assert payload['ids'] == list(request['applications'])
+        if request['intent'] == 'submit':
+            for pid in payload['ids']: CurrentRequests(system.root).validate(system, current_request_id, pid)
+        requests.append(request)
+        return dict(ok=True, state='queued')
     class Handler(serve.Handler):
         token = 'synthetic-web-token'
         files_root = system.root
         deliver = False
         def log_message(self, *args):
             pass
-        def _api_post(self):
-            if self.path != '/daily/submit':
-                return super()._api_post()
-            if not self._authed():
-                return
-            # The parent owns current-request dispatch. This boundary checks the UI's
-            # exact displayed evidence using production daily validation, with no worker wake.
-            body = self._read_body(); requests.append(body)
-            import daily
-            try:
-                accepted = daily.approve(system, body['items'], body['batch_digest'], body['by'])
-                return self._json(202, dict(request_id='synthetic-request',
-                    applications=[dict(id=pid, state='queued') for pid in accepted['approved']], state='queued'))
-            except Refused as error:
-                return self._json(409, dict(error=str(error), code=error.code))
+        action_dispatcher = staticmethod(dispatch)
     Handler.store = store
     Handler.qpaths = questions.Paths(questions=system.root / 'data/questions', postings=store.dir,
                                     profile=system.root / 'profile.yml', applications=store.applications)
@@ -93,11 +100,17 @@ def test_web_daily_preview_and_personal_tap(system, tmp_path, mode):
                 text=True, capture_output=True, timeout=45)
             assert result.returncode == 0, result.stderr + result.stdout
             assert json.loads(result.stdout)['ok']
-            assert len(requests) == 1 and requests[0]['by'] == 'web'
-            assert [item['id'] for item in requests[0]['items']] == ['job-one', 'job-two']
-            assert all(item['seen'] for item in requests[0]['items']) and requests[0]['batch_digest']
-            assert bool(system.record('job-one')['ruling'].get('submit_digest')) == (mode == 'approve')
-            assert bool(system.record('job-two')['ruling'].get('submit_digest')) == (mode == 'approve')
+            if mode == 'stale':
+                assert not requests
+            else:
+                assert len(requests) == 1 and requests[0]['by'] == ('phone' if mode == 'apply-phone' else 'web')
+                assert list(requests[0]['applications']) == (['job-one'] if mode.startswith('apply') or mode == 'single' else ['job-one', 'job-two'])
+                assert requests[0]['intent'] == ('apply' if mode == 'apply-one-tap' else 'fill' if mode.startswith('apply') else 'submit')
+            if not mode.startswith('apply'):
+                assert bool(system.record('job-one')['ruling'].get('submit_digest')) == (mode in ('approve', 'single'))
+                assert bool(system.record('job-two')['ruling'].get('submit_digest')) == (mode == 'approve')
+            else:
+                assert system.record('job-one')['status'] == 'approved' and system.record('job-two')['status'] == 'new'
             assert not system.browser.clicks
         finally:
             process.terminate(); process.wait(timeout=10)
