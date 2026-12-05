@@ -77,6 +77,10 @@ The returned version-1 receipt contains:
 Extraction attempts retain their receipts and logs. Extracted text is published
 at an immutable content address. Repeating extraction does not change prepared
 upload identities merely because its private build directory changed.
+Guidance accepts an extraction only for the selected original CV: its declared
+original alias or canonical path must still resolve to that original and match
+its hash. A different file with identical bytes, an undeclared alias or a
+declared dependency file cannot stand in for the chosen original.
 `verify_extraction(receipt)` reads originals, text and used tools/resources to
 check freshness. It never starts a process. Scanned PDFs with no usable text,
 encrypted inputs requiring a password and unavailable dependencies hold for an
@@ -135,6 +139,11 @@ The guided proposal uses `settings.resume_mode`, `resume_strategy` and the
 existing `settings.application_materials` object. A generated role choice adds
 `extraction`, optional `scope` (`source`, `master`, `per-role`, `per-application`),
 and, for a role version, `role_key`/`role_context`.
+When a raw generation choice omits `scope`, the saved CV strategy determines it:
+`as-is`/`latex` use source context, `master` uses master context, and `per-role`
+requires the explicit role key/context. Other strategies retain application
+context. The same effective scope controls drafting, cache reuse and policy
+evidence; it does not depend on using the guidance entrance first.
 Callers hashing that configuration use `application_materials.semantic_choices`
 to retain semantic selections while excluding extraction attempt argv and proof
 fields. Original source/closure hashes and used resource hashes remain included.

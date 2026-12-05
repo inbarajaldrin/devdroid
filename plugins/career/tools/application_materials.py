@@ -190,6 +190,17 @@ def _recipe(config):
     return validate_recipe(config)
 
 
+def _generation_scope(role, choice, strategy):
+    if 'scope' in choice:
+        scope = choice['scope']
+    else:
+        name = (strategy or {}).get('name') if role=='resume' else None
+        scope = {'as-is':'source','latex':'source','master':'master','per-role':'per-role'}.get(name if isinstance(name,str) else '', 'per-application')
+    if scope not in ('source', 'master', 'per-role', 'per-application'):
+        raise Refused('MATERIAL_SCOPE', 'Choose source conversion, master, per-role or per-application scope explicitly.')
+    return scope
+
+
 def _generation_material(workflow, rec, role, choice, strategy):
     from cv_documents import verify_extraction
     source = _source(Path(workflow.root).resolve(), choice.get('source'))
@@ -206,9 +217,7 @@ def _generation_material(workflow, rec, role, choice, strategy):
         if source.suffix.lower() in ('.tex','.latex') or raw.startswith(b'%PDF-'):
             raise Refused('MATERIAL_SOURCE_TEXT', 'Extract the selected PDF/LaTeX into its reviewed text snapshot first.')
         snapshot = {'complete':True,'texts':{'source.txt':text},'files':{'source.txt':{'sha256':_sha(raw)}}}
-    scope = choice.get('scope', 'per-application')
-    if scope not in ('source', 'master', 'per-role', 'per-application'):
-        raise Refused('MATERIAL_SCOPE', 'Choose source conversion, master, per-role or per-application scope explicitly.')
+    scope = _generation_scope(role, choice, strategy)
     target = _target(workflow, rec)
     if scope in ('source','master'):
         target = {}
@@ -238,11 +247,13 @@ def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
     except UnicodeDecodeError as error:
         raise Refused('MATERIAL_SOURCE_TEXT', 'Extract the chosen PDF/LaTeX source before drafting document text.') from error
     selected = RoleCatalog(root).get('drafter', require_ready=True)
+    scope = _generation_scope(role, choice, strategy)
     context = dict(material, operation='application-material', material_role=role, strategy=strategy if role=='resume' else None,
+                   document_scope=scope,
                    instructions=choice.get('instructions', ''), source={'text':text, 'format':'text', 'sha256':_sha(raw)},
                    output_contract={'value':'Complete literal UTF-8 document text, never code or commands.',
                                     'evidence':['Exact personal excerpts supporting the document.']}, material=snapshot)
-    scoped = choice.get('scope') in ('source','master','per-role')
+    scoped = scope in ('source','master','per-role')
     key = _digest({'context':context,'role':selected,'recipe':recipe,'choice':_choice_semantics(choice)})
     cache = root/'resume/generation-cache'/key
     if any(path.is_symlink() for path in (cache,*cache.parents)):
@@ -280,7 +291,7 @@ def _generate(workflow, rec, role, choice, recipe, strategy, work, run):
             role={key:selected[key] for key in ('name','app','model','reasoning_effort')},
             role_prompt_sha256=_sha(selected['prompt'].encode()), recipe=recipe,
             build_argv=build['argv'], build=build, content_review_required=True,
-            document_scope=choice.get('scope','per-application'), generation_context_digest=key)
+            document_scope=scope, generation_context_digest=key)
         if recipe['source_format']=='latex':
             details['latex_source'] = {'path':str(generated),'sha256':_sha(_bytes(generated))}
         if scoped:
@@ -355,6 +366,7 @@ def _policy_digest(workflow, rec, role, strategy, choice, policy, config):
         _, _, _, generation_material = _generation_material(workflow, rec, role, choice, strategy)
         facts = {k:v for k,v in generation_material.items() if k != 'posting'}
         fingerprint['generation'] = dict(source_sha256=_sha(_bytes(source)), facts=facts,
+            scope=_generation_scope(role, choice, strategy),
             recipe=config.get('recipes', {}).get(choice.get('recipe')), drafter=RoleCatalog(workflow.root).get('drafter'))
     return _digest(fingerprint)
 

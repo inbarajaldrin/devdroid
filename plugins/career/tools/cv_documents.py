@@ -342,6 +342,18 @@ def propose_profile(workflow, extraction):
                 requires_confirmation=True, role={key:selected[key] for key in ('name','app','model','reasoning_effort')})
 
 
+def _source_binding(source, extraction):
+    verify_extraction(extraction)
+    selected = Path(source).expanduser().absolute()
+    original = extraction['source']
+    resolved = Path(original['path'])
+    aliases = {str(resolved)} | {alias for alias, target in extraction.get('source_choices', {}).items()
+                               if target == str(resolved)}
+    if (str(selected) not in aliases or selected.resolve() != resolved
+            or file_hash(selected) != original['sha256']):
+        raise Refused('CV_SOURCE_MISMATCH', 'Use the extraction for the exact selected original CV path and bytes.')
+
+
 @_typed
 def guided_choices(*, strategy, source, recipe=None, extraction=None, instructions='', role_key=None, role_context=None,
                    update_resume=False, convert_latex=False):
@@ -355,7 +367,7 @@ def guided_choices(*, strategy, source, recipe=None, extraction=None, instructio
     if strategy != 'as-is' or update_resume or convert_latex:
         choice['mode'] = 'generate'
     if extraction is not None:
-        verify_extraction(extraction)
+        _source_binding(source, extraction)
         if choice['mode']=='ready' and extraction.get('pdf'):
             choice.update(source=extraction['pdf']['path'],extraction=copy.deepcopy(extraction))
         elif choice['mode']=='generate' or not read_bytes(choice['source']).startswith(b'%PDF-'):

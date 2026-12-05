@@ -396,3 +396,80 @@ def test_existing_latex_can_be_used_as_is_without_rewriting_or_a_model(case,tmp_
     assert verify(workflow,rec,receipt,roles=['resume'])
     source.write_text(source.read_text()+'\n% Changed selected source\n')
     with pytest.raises(Refused):verify(workflow,rec,receipt,roles=['resume'])
+
+
+@pytest.mark.parametrize('strategy,scope',[('master','master'),('latex','source'),('as-is','source'),('per-role','per-role')])
+def test_raw_generate_choices_use_saved_strategy_scope_without_employer_leak(case,tmp_path,tools,strategy,scope):
+    workflow,rec,_=case;configured(workflow,tmp_path)
+    settings=read_json(workflow.root/'settings.json')
+    settings.update(resume_mode=strategy,resume_strategy={'strategy':strategy,'instructions':''},application_materials={
+        'resume':{'mode':'generate','source':str(workflow.root/'resume/source.txt'),'recipe':'chosen'},
+        'recipes':{'chosen':tools[1]}})
+    if scope=='per-role':settings['application_materials']['resume'].update(role_key='robotics',role_context={'focus':'controls'})
+    write_json(workflow.root/'settings.json',settings);workflow.settings=settings
+    write_json(workflow.root/'resume/selection.json',settings['resume_strategy'])
+    original_material=workflow.material
+    workflow.material=lambda record,**kwargs:dict(original_material(record,**kwargs),site_knowledge={'employer':record['company'],'url':record['url']})
+    calls=[];original_agent=workflow.agents.task
+    def agent(role,context):calls.append(copy.deepcopy(context));return original_agent(role,context)
+    workflow.agents.task=agent
+    rec.update(company='Employer A',title='Role A',url='https://employer-a.invalid/job',site='employer-a')
+    first=prepare(workflow,rec,roles=['resume']);assert first['state']=='ready',first['holds']
+    other=dict(rec,id='job-two',company='Employer B',title='Role B',url='https://employer-b.invalid/job',site='employer-b')
+    second=prepare(workflow,other,roles=['resume']);assert second['state']=='ready',second['holds']
+    assert len(calls)==1 and 'site_knowledge' not in calls[0]
+    assert calls[0]['document_scope']==scope
+    assert calls[0]['posting']==({'role_key':'robotics','role_context':{'focus':'controls'}} if scope=='per-role' else {})
+    for token in ('Employer A','Role A','employer-a','Employer B','Role B','employer-b'):
+        assert token not in json.dumps(calls[0])
+    a,b=choose(first,'resume'),choose(second,'resume')
+    assert a['document_scope']==b['document_scope']==scope
+    assert a['sha256']==b['sha256'] and a['policy_digest']!=b['policy_digest'] and a['path']!=b['path']
+
+
+@pytest.mark.parametrize('missing',['role_key','role_context'])
+def test_raw_per_role_strategy_without_required_context_holds_before_agent(case,tmp_path,tools,missing):
+    workflow,rec,_=case;configured(workflow,tmp_path)
+    choice={'mode':'generate','source':str(workflow.root/'resume/source.txt'),'recipe':'chosen',
+            'role_key':'robotics','role_context':{'focus':'controls'}}
+    choice.pop(missing)
+    settings=read_json(workflow.root/'settings.json')
+    settings.update(resume_mode='per-role',resume_strategy={'strategy':'per-role'},
+                    application_materials={'resume':choice,'recipes':{'chosen':tools[1]}})
+    write_json(workflow.root/'settings.json',settings);write_json(workflow.root/'resume/selection.json',settings['resume_strategy'])
+    workflow.agents.task=lambda *a:pytest.fail('Missing per-role context must hold before any model call.')
+    receipt=prepare(workflow,rec,roles=['resume'])
+    assert receipt['state']=='held' and not receipt['files'] and receipt['holds'][0]['code']=='MATERIAL_SCOPE'
+
+
+@pytest.mark.parametrize('strategy',['as-is','master','latex'])
+@pytest.mark.parametrize('same_bytes',[False,True])
+def test_guidance_refuses_extraction_for_a_different_original_source(tmp_path,strategy,same_bytes):
+    chosen=tmp_path/'chosen-a.txt';chosen.write_text(TEXT)
+    other=tmp_path/'other-b.txt';other.write_text(TEXT if same_bytes else 'Different synthetic CV source B.')
+    extraction=CV.extract(other,destination=tmp_path/'extracts')
+    before={str(path):path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}
+    with pytest.raises(Refused) as error:CV.guided_choices(strategy=strategy,source=chosen,extraction=extraction)
+    assert error.value.code=='CV_SOURCE_MISMATCH'
+    assert {str(path):path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}==before
+
+
+def test_guidance_accepts_declared_original_alias_and_canonical_path_but_not_new_alias(tmp_path):
+    source=tmp_path/'original.txt';source.write_text(TEXT)
+    alias=tmp_path/'chosen.txt';alias.symlink_to(source)
+    snapshot=CV.extract(alias,destination=tmp_path/'extracts')
+    for choice in (source,alias):
+        proposal=CV.guided_choices(strategy='master',source=choice,extraction=snapshot)
+        assert proposal['settings']['application_materials']['resume']['source']==snapshot['text']['path']
+    undeclared=tmp_path/'unreviewed-alias.txt';undeclared.symlink_to(source)
+    with pytest.raises(Refused) as error:CV.guided_choices(strategy='master',source=undeclared,extraction=snapshot)
+    assert error.value.code=='CV_SOURCE_MISMATCH'
+
+
+def test_guidance_cannot_replace_original_with_a_declared_dependency_alias(tmp_path,tools):
+    source=tmp_path/'existing.tex';source.write_text('\\documentclass{article}\n\\begin{document}\n\\input{section}\n\\end{document}\n')
+    part=tmp_path/'section.tex';part.write_text(TEXT)
+    snapshot=CV.extract(source,destination=tmp_path/'extracts',toolchain=dict(tools[0],files={'section.tex':str(part)}))
+    assert str(part) in snapshot['source_choices']
+    with pytest.raises(Refused) as error:CV.guided_choices(strategy='master',source=part,extraction=snapshot)
+    assert error.value.code=='CV_SOURCE_MISMATCH'
