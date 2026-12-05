@@ -18,9 +18,16 @@ OPENCLI_VERSION = '2.0.3'
 
 def normalizer_source():
     try:
-        return Path(__file__).with_name('site-state.js').read_text().strip().removesuffix(';')
+        return compose_normalizer(Path(__file__).with_name('site-state.js').read_text().strip().removesuffix(';'))
     except OSError as error:
         raise Refused('ADAPTER_NORMALIZER_MISSING', 'Install the shared site-state normalizer before using migrated site readers.') from error
+
+
+def compose_normalizer(source):
+    from root_actions import root_source
+    return (source.replace('__STRUCTURED_FIELDS__', Path(__file__).with_name('structured-page.js').read_text().strip())
+            .replace('__PROMPT_READER__', Path(__file__).with_name('prompt-page.js').read_text().strip())
+            .replace('__DOM_ROOTS__', root_source()))
 
 
 def identifier(value):

@@ -121,7 +121,7 @@ export async function withAdapterBrowser({a,s,key,file,name,cmd,proof,trusted,ju
       }
       const observe=async evaluate=>{
         const page=await evaluate(expression({kind:'generic',url:s.identity.url,expected:s.identity.kind==='generic'?s.identity.expected:{}}));
-        if(s.identity.kind==='generic')judge(s.identity,page,{taskPage:true});
+        if(s.identity.kind==='generic'&&proof.status!=='browser-context')judge(s.identity,page,{taskPage:true});
         else (await import('../lib/sign-in.mjs')).genericObservation(page,s.identity);
       };
       const page=protectedPage(raw,{origin,mode,observe,build:buildEvaluateExpression,blocked,userCode:!trusted,

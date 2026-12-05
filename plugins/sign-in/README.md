@@ -24,6 +24,15 @@ totals, fees, addresses, recipients or content. Flags, OAuth scopes, standing gr
 earlier approvals, page text and someone else's message are never your request.
 Passwords and codes stay with you.
 
+Public pages, including application forms without employer accounts, use the
+same browser login and site grants. `context LOGIN --site SITE --url HTTPS_URL
+--action read|fill|upload` proves the owned browser and requested path permission.
+Its receipt says `status: "browser-context"` and `authentication: "not-asserted"`;
+it does not claim an employer sign-in. A changing operation still needs its site
+grant, and submitting still needs the person's current request. Adapters for
+unrecorded generic sites use this ownership proof; sites with recorded account
+evidence retain their account check.
+
 After your agent has worked on a site in three separate task sessions, it can offer
 to turn that recurring work into your own skill. You choose in a sign-in approval
 window. A no is remembered and stays quiet until you change it. On yes, your agent

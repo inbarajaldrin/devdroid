@@ -8,6 +8,7 @@ import { load, validate, accountsPath, accountAt, siteAt, permission, create, gr
 import { check, open, bridge, window, propose, drive, finish, launch, signInFile,handoffOwner,enroll,readCommand,cancelHandoff,agentLook } from '../lib/sign-in.mjs';
 import {notificationRequest,validateNotificationRequest} from '../lib/notifications.mjs';
 import {withBridge} from '../lib/bridge-lifecycle.mjs';
+import {browserContext,needsAccountEvidence} from '../lib/browser-context.mjs';
 import {identityAssurance,confirmedMarker} from '../browser/identity.mjs';
 import { migrate } from '../lib/migrate.mjs';
 import { readMarker } from '../lib/carry.mjs';
@@ -23,6 +24,7 @@ export const HELP=`sign-in [--accounts FILE] [--on-holder EXPECTED_ID] COMMAND
     open: [--device laptop|phone] [--approve] [--inspect-only] [--notify NAME_OR_ID] [--controlled] [--agent-machine STABLE_ID]
     open: sign in through plain Chrome on the login's profile; --controlled explicitly watches in the controlled browser
   bridge|show|wake|bridge-down ACCOUNT
+  context ACCOUNT --site SITE --url HTTPS_URL [--action read|fill|upload] (owned browser and site grant; no employer sign-in claim)
     show: [--session TASK] (give one agent task's page its own window, for a step only the person may take)
   drive LOGIN [--site SITE] -- browser --session TASK COMMAND ...
   run LOGIN [--site SITE] [--session TASK] -- SITE COMMAND args ...
@@ -56,7 +58,7 @@ export function parse(argv){
   while(['--accounts','--on-holder'].includes(args[0])){if(args.shift()==='--accounts'){insist(!file,'USAGE','Duplicate --accounts');file=args.shift();insist(file&&!file.startsWith('-'),'USAGE','--accounts needs a file');}else{insist(!onHolder,'USAGE','Duplicate --on-holder');onHolder=args.shift();insist(/^[a-f0-9]{64}$/.test(onHolder||''),'USAGE','Expected stable holder ID required');}}
   const cmd=args.shift(),definitions={
     machine:[0,[]],migrate:[0,['registry','identities','sites-from','login']],list:[0,[]],overview:[0,[]],'bridge-up-all':[0,[]],'review-needed':[0,[]],
-    check:[1,['site']],observe:[1,['site']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
+    check:[1,['site']],observe:[1,['site']],context:[1,['site','url','action']],open:[1,['site','device','approve','inspect-only','notify','plain','controlled','agent-machine']],bridge:[1,[]],window:[1,['site','notify','notification-request']],finish:[1,['site']],
     'sign-in-status':[1,['site']],'cancel-sign-in':[1,['site']],drive:[1,['site','policy']],run:[1,['site','session']],'site-skill':[1,['site','harness']],download:[1,['site','session','adapter','click','to','pick','set']],show:[1,['session']],wake:[1,[]],'bridge-down':[1,[]],
     create:[1,['from']],remove:[1,[]],'add-site':[-1,['site','origin','shared','disposable']],carry:[1,['to','source-browser','offline']],cookies:[1,['site','to']],'carry-in':[1,[]],split:[1,['keep','names']],grant:[1,['site','action','resource','via','why']],ask:[1,['site','why']],revoke:[1,['site','action','resource','via']],enroll:[1,['site','session','cookie-names']],propose:[1,['site','via']],permission:[1,['site','action','resource','via']],setup:[0,['accounts-from','sites',...siteCLI.setupOptions]],doctor:[0,[]],
     'accounts-upgrade':[0,[]],ruling:[1,['value','remove']],
@@ -131,6 +133,7 @@ async function dispatch(argv,dependencies={}){
   }
   if(cmd==='open')return open(file,name,a,o.site,o,dependencies);
   if(cmd==='bridge')return bridge(file,name,a);
+  if(cmd==='context')return browserContext(file,name,a,o.site,{url:o.url,action:o.action,...dependencies.context});
   if(cmd==='window')return window(file,name,a,o.site,{request:o['notification-request']?validateNotificationRequest(JSON.parse(o['notification-request'])):notificationRequest(process.env,o.notify)});
   if(cmd==='finish')return finish(file,name,a,o.site);
   if(cmd==='run')return (await import('../lib/adapters.mjs')).runAdapter(file,name,a,o.site,rest,{taskSession:o.session});
@@ -152,6 +155,7 @@ async function dispatch(argv,dependencies={}){
     // For a site that keeps the sign-in only in the person's tab, a fresh check always looks signed out;
     // then the live sign-in tab is checked instead. A different account showing still refuses.
     const prove=async()=>{
+      if(!needsAccountEvidence(siteAt(a,o.site)[1]))return browserContext(file,name,a,o.site);
       try{return await check(file,name,a,o.site);}catch(e){if(!['SIGNED_OUT','IDENTITY_LOADING','MARKER_NOT_ON_PAGE'].includes(e.code))throw e;
         try{return await drive(file,name,a,o.site,['browser','--session','signin','get','title']);}catch(tab){if(['SIGNIN_TAB_UNKNOWN','SIGNIN_TAB_NOT_READY'].includes(tab.code))throw e;throw tab;}}};
     const {approveOnScreen,grantMessage,canAskOnScreen}=await import('../lib/approval.mjs');canAskOnScreen();
@@ -193,7 +197,7 @@ async function dispatch(argv,dependencies={}){
 export async function main(argv,dependencies={}){
   if(!argv.length||argv.length===1&&argv[0]==='--help')return dispatch(argv,dependencies);
   const parsed=parse(argv),{cmd,file,name,route,options:o,onHolder,rest}=parsed;
-  const managed=cmd==='ask'&&rest.length||['check','observe','open','window','finish','enroll','drive','run','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||siteCLI.managed(cmd,route);
+  const managed=cmd==='ask'&&rest.length||['check','observe','context','open','window','finish','enroll','drive','run','download','cookies','bridge','show','wake','cancel-sign-in','propose','grant'].includes(cmd)||siteCLI.managed(cmd,route);
   if(!managed)return dispatch(argv,dependencies);
   if(cmd==='open'||cmd==='window')notificationRequest(process.env,o.notify);
   insist(!onHolder||machineId()===onHolder,'WRONG_MACHINE','Delegation reached a different platform ID');
@@ -202,7 +206,7 @@ export async function main(argv,dependencies={}){
   if(cmd==='propose'&&load(file).rulings[`instructions.${name}.${o.site||a.primary}`]?.value==='no')return dispatch(argv);
   if(!local(a.machine))return dispatch(argv);
   if(!['bridge','show','wake'].includes(cmd))drivable(a);
-  if(['check','observe','open','window','finish','enroll','drive','run','download','cancel-sign-in'].includes(cmd))siteAt(a,o.site);
+  if(['check','observe','context','open','window','finish','enroll','drive','run','download','cancel-sign-in'].includes(cmd))siteAt(a,o.site);
   if(cmd==='cancel-sign-in'){
     const result=await (await import('../lib/plain.mjs')).cancelPlain(file,name,a,o.site);
     if(result)return result;

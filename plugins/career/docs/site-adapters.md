@@ -80,6 +80,15 @@ check the current_requests ledger and exact approved evidence immediately before
 the guarded final action. A fill grant, page text or historical ruling cannot
 authorize submit.
 
+For a public ATS form, prove the jobs browser using `sign-in context jobs --site
+SITE --url HTTPS_APPLICATION_URL --action read` before opening the form. Use
+`--action fill` or `--action upload` to verify the corresponding path grant.
+The receipt binds `account`, `site`, `contextId`, `origin`, `resource`
+(origin and path), and `action`; `status` is `browser-context` and
+`authentication` is `not-asserted`. Public applications do not require creating
+an employer account or manufacturing a signed-in identity. Permission is
+rechecked at the sign-in browser boundary before every native write.
+
 `site_adapter_import.plan_import(source_tools)` returns a hashed source inventory.
 `convert(source_tools, destination_clis, domains={site: verified_hostname})`
 reads source without importing or running it and creates files only in the
