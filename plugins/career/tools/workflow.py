@@ -504,6 +504,10 @@ class Workflow:
                         rules=material.get('screening_rules', []), company=rec.get('company'),
                         posting_text=(rec.get('posting') or {}).get('description') or rec.get('description') or '',
                         found_on=rec.get('found_on') or (rec.get('source_evidence') or {}).get('adapter') or rec.get('source'), material=material)
+        observed = page.get('site_fields', [])
+        snapshot.update(step_fields=observed,
+                        step_labels=[row['label'] for row in observed if isinstance(row, dict) and isinstance(row.get('label'), str)],
+                        channel=(resolver.get('context_defaults') or {}).get('channel'))
         receipt = SiteAdapters().invoke(knowledge['site'], 'detail',
             [*resolver['arguments'], '--input', json.dumps({'field': field}, default=date_scalar),
              '--context', json.dumps(snapshot, default=date_scalar)], company=resolver['company'])

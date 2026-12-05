@@ -17,6 +17,7 @@ from site_adapters import OPENCLI_VERSION, SiteAdapters
 from site_adapter_import import Source
 from site_answer_bindings import render_answer_bindings
 from test_site_companies import public_runtime
+from test_form_reader import reader
 from test_workflow import Agents, Browser, Text, seed, system
 from workflow import Workflow
 
@@ -174,3 +175,26 @@ def test_screening_scalar_choices_preserve_zero_and_boolean_answers(system, answ
     path = system.root / 'answers/screening_rules.yaml';path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({'rules': [{'match': 'Years experience', 'answer': answer}]}))
     assert system.screening_rules() == [{'match': ['years experience'], 'answer': expected, 'confirm': False, 'note': ''}]
+
+
+def test_generated_linkedin_helper_receives_observed_step_and_proven_ui_channel(resolver,system,reader):
+    rendered=render_answer_bindings(Source(Path(__file__).parent/'fixtures/site-answer-bindings'),'linkedin')
+    for name,text in rendered['files'].items():(resolver/name).write_text(text)
+    manifest=read_json(resolver/'career.json')
+    manifest['platform']['field_resolver']={**rendered['field_resolver'],
+        'files':{name:hashlib.sha256(text.encode()).hexdigest() for name,text in rendered['files'].items()}}
+    manifest['companies']['answer-bindings']['commands']['detail'].update(site='linkedin')
+    write_json(resolver/'career.json',manifest)
+    profile=system.profile();profile['contact'].update(phone='+1 555 123 4567',phone_national='(555) 123-4567')
+    (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
+    rec=system.record('job-one');rec['channel']='bridge-adapter';system.save(rec)
+    schema=json.loads((Path(__file__).parent/'fixtures/site-state/form.json').read_text())
+    source='async(hashes,catalog,core)=>{'+schema['BASE']+schema['DEFAULT_SITE_JS']+'\ncore.site_fields=('+schema['FIELDS']+')();return core;}'
+    page=reader('<h1>Application</h1><form><label for="phone">Mobile phone number</label><input id="phone" type="tel"></form>',extension=source)
+    native,=page['fields'];observed,=page['site_fields']
+    assert observed['fid'] and observed['refs']['input']['sel']==native['selector']
+    result=system.adapter_answer(rec,native,page,system.material(rec),{})
+    assert result['matched'] and result['value']=='5551234567' and not result.get('missing')
+    assert result['meaning']=='contact.phone_national'
+    assert reader.command('eval','document.getElementById("phone").value')=='' and not reader.posts
+    assert not (system.root/'.private/current-requests').exists()
