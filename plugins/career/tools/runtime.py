@@ -175,7 +175,11 @@ def main(argv=None):
         assert_writable(target)
     harness = harness_root(target)
     workspace = material_root(harness or target)
+    read_only = bool(harness and not writer_enabled(harness))
     print(json.dumps({'ok': True, 'workspace': str(workspace),
+                      'workspace_root': str(harness or workspace),
+                      'layout': 'harness' if harness else 'career',
+                      'read_only': read_only, 'writer_decision_required': read_only,
                       'applications': str(harness / 'applications' if harness else workspace / 'data/applications')}))
     return 0
 

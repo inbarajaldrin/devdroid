@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {execFile} from 'node:child_process';
+import {execFile,spawnSync} from 'node:child_process';
 import {promisify} from 'node:util';
 import {ROOT,read,write,version,compare,locations,settings,installedVersion,marketplaceSource,githubRepo,latestRelease,contents,notesBetween,redact} from './common.mjs';
 
@@ -114,14 +114,29 @@ export function careerUpdate(providers,env=process.env){
   let workspace=path.resolve(env.CAREER_HOME||selected?.workspace||path.join(home,'.devdroid/career'));
   if(path.basename(workspace)==='harness'&&fs.existsSync(path.join(workspace,'data/postings')))workspace=path.dirname(workspace);
   const harness=fs.existsSync(path.join(workspace,'harness/data/postings'));
-  return {workspace,layout:harness?'harness':'career',readOnly:harness,
+  let readOnly=false,writerDecisionRequired=false;
+  if(harness){
+    const interpreter=env.CAREER_PYTHON||'python3';
+    const result=spawnSync(interpreter,[path.join(plugin,'tools/runtime.py'),'--workspace-paths',workspace],{env,encoding:'utf8',timeout:10000});
+    let policy;try{policy=JSON.parse(result.status===0?result.stdout:result.stderr);}catch{}
+    if(result.error||result.status!==0||policy?.ok!==true||policy.layout!=='harness'||
+       typeof policy.read_only!=='boolean'||typeof policy.writer_decision_required!=='boolean'||
+       !path.isAbsolute(policy.workspace_root||'')){
+      throw Error(redact('Cannot inspect Career writer ownership through its Python policy: '+
+        (policy?.error||result.error?.message||'invalid or unavailable policy response')+'. Repair the policy entrance before updating.',env));
+    }
+    workspace=policy.workspace_root;readOnly=policy.read_only;writerDecisionRequired=policy.writer_decision_required;
+  }
+  return {workspace,layout:harness?'harness':'career',readOnly,
     workspaceChoice:{prompt:'Keep the selected career folder, point /jobs at an existing folder, or use ~/.devdroid/career?',
       current:workspace,existing:['python3',path.join(plugin,'tools/setup.py'),'--workspace','PATH','--existing'],
       default:['python3',path.join(plugin,'tools/setup.py'),'--workspace',path.join(home,'.devdroid/career')]},
     runtimeProvider:'sign-in pinned OpenCLI and Chrome; no career version pin',
     carry:{automatic:false,command:['node',path.join(sourceFor(providers,'sign-in')||path.join(home,'.devdroid/browser/runtime'),'scripts/sign-in.mjs'),'carry','jobs','--source-browser','CFT_EXECUTABLE','--offline'],
       note:'Offer only for an existing Chrome for Testing jobs login after recording its sites and settling browser ownership. Keep all sites in jobs when chosen. Never carry during update.'},
-    writerDecisionRequired:harness,
+    writerDecisionRequired,
+    ...(harness?{reorganisation:{status:'pending-decision',automatic:false,
+      note:'Existing harness reorganisation needs a separately approved reversible plan. Destination layout and personal-extension locations outside plugin code are pending; writer ownership does not authorize migration.'}}:{}),
     health:['python3',path.join(plugin,'tools/career.py'),'--home',workspace,'check','--offline']};
 }
 function keepCodexDisabled(plugin,env){

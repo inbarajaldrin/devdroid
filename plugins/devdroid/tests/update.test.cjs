@@ -46,6 +46,7 @@ else if(bin==='node'){
  else {state[target]=args[0]!=='kill';put(file,state);}
 }else if(bin==='systemctl'){}
 else if(['claude','codex'].includes(bin)&&args[1]==='marketplace')output({ok:true});
+else if(bin==='python3'&&args.includes('--workspace-paths'))output({ok:true,layout:'harness',workspace_root:args[args.length-1],read_only:true,writer_decision_required:true});
 else if(bin==='python3')output({ok:true,checks:[{check:'workspace',ok:true}]});
 else {console.error('Forbidden fixture command: '+bin+' '+args.join(' '));process.exit(99);}
 `;
