@@ -5,9 +5,14 @@ else:
     import environment
 
 from copy import deepcopy
+from contextlib import contextmanager
+import hashlib
 from http.server import ThreadingHTTPServer
 import json
+import subprocess
 import threading
+import time
+from urllib.parse import quote
 
 import pytest
 import questions
@@ -22,6 +27,33 @@ from test_proposals import observed, options
 from test_workflow import seed, system
 
 
+@contextmanager
+def allow_fixture_downloads(reader, browser_dependencies, tmp_path):
+    downloads = tmp_path / 'downloads'; downloads.mkdir()
+    command = tmp_path / 'allow-downloads.mjs'
+    command.write_text('''import {pathToFileURL} from 'node:url';
+      const [pkg,endpoint,target,directory]=process.argv.slice(2);
+      const {CDPBridge}=await import(pathToFileURL(pkg+'/dist/src/browser/cdp.js').href);
+      const tabs=await (await fetch(endpoint+'/json/list')).json();
+      const tab=tabs.find(tab=>tab.id===target);if(!tab)throw Error('Missing fixture target');
+      const bridge=new CDPBridge();await bridge.connect({cdpEndpoint:tab.webSocketDebuggerUrl});
+      await bridge.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
+      console.log('ready');process.stdin.resume();await new Promise(resolve=>process.stdin.on('end',resolve));
+      await bridge.close();
+      process.stdin.destroy();
+    ''')
+    process = subprocess.Popen(['node', str(command), browser_dependencies['opencli'], reader.env['CAREER_FIXTURE_CDP'],
+        reader.env['CAREER_FIXTURE_TARGET'], str(downloads)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert process.stdout.readline().strip() == 'ready'
+        yield downloads
+    finally:
+        process.stdin.close()
+        try: process.wait(timeout=10)
+        except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=5)
+        process.stdout.close(); process.stderr.close()
+
+
 class TodayUI(SetupUI):
     def __init__(self, browser, origin):
         self.browser = browser
@@ -31,7 +63,14 @@ class TodayUI(SetupUI):
 
 
 @pytest.mark.parametrize('outcome', ['proposed', 'missing-template', 'missing-fact'])
-def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap(reader, system, outcome):
+def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap(reader, system, outcome, browser_dependencies, tmp_path):
+    if outcome == 'proposed':
+        from PIL import Image, ImageDraw
+        page = Image.new('RGB', (500, 300), 'white')
+        ImageDraw.Draw(page).text((20, 20), 'Synthetic CV: confirmed engineering work.', fill='black')
+        selected_pdf = system.root / 'CV & portfolio #1.pdf'
+        page.save(selected_pdf, 'PDF')
+        options(system, resume_pdf=str(selected_pdf))
     if outcome != 'missing-template': observed(system)
     else: seed(system, 'fresh')
     if outcome == 'missing-fact':
@@ -75,10 +114,57 @@ def test_today_prepares_only_selected_plans_and_requires_a_separate_personal_tap
             assert plan['state'] == ('proposed' if outcome == 'proposed' else 'needs_preview'), plan
             assert system.record(pid)['status'] == 'new' and not system.fill(pid)
         if outcome == 'proposed':
-            ui.wait("document.querySelectorAll('.today-plans pre').length===2")
-            content = ui.eval("[...document.querySelectorAll('.today-plans pre')].map(node=>JSON.parse(node.textContent))")
-            assert content == [read_json(system.adir(pid) / 'plan.json')['approved_content'] for pid in ('fresh', 'fresh-two')]
-            assert 'person@example.org' in json.dumps(content)
+            ui.wait("document.querySelectorAll('.today-plan').length===2")
+            plans = [read_json(system.adir(pid) / 'plan.json')['approved_content'] for pid in ('fresh', 'fresh-two')]
+            for index, plan in enumerate(plans):
+                shown = ui.eval(f"[...document.querySelectorAll('.today-plan')][{index}].textContent")
+                assert plan['url'] in shown and plan['submission_terms'] in shown
+                assert ui.eval(f"[...document.querySelectorAll('.today-plan')][{index}].querySelectorAll('.today-answer').length") == len(plan['rows'])
+                for row in plan['rows']:
+                    assert row['name'] in shown
+                    assert (row.get('upload_name') if row['type'] == 'file' else row['value']) in shown
+            assert not ui.eval("document.querySelector('.today-plans').textContent.includes('approved_content')")
+            assert str(system.root) not in ui.eval("document.querySelector('.today-plans').textContent")
+            upload = next(row for row in plans[0]['rows'] if row.get('file_link'))
+            artifact = system.root / 'data' / upload['file_link']
+            expected = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            assert expected == upload['upload_sha256']
+            url = '/web/api/files/' + '/'.join(quote(part,safe='') for part in upload['file_link'].split('/'))
+            assert ui.eval('(async()=> (await fetch('+json.dumps(url)+')).status)()') == 401
+            # Observe the real authenticated blob without fetching its URL, which
+            # the page's connect-src policy deliberately excludes.
+            ui.eval('''window.fixtureFileBlobs=new Map();
+              const create=URL.createObjectURL.bind(URL);
+              URL.createObjectURL=blob=>{const url=create(blob);window.fixtureFileBlobs.set(url,blob);return url;};true''')
+            ui.click('.today-plan .mat button[aria-expanded]')
+            ui.wait("document.querySelector('.today-plan .preview iframe')?.src.startsWith('blob:')")
+            preview = ui.eval('''(async()=>{const url=document.querySelector('.today-plan .preview iframe').src;
+              const blob=window.fixtureFileBlobs.get(url),bytes=await blob.arrayBuffer();
+              const digest=await crypto.subtle.digest('SHA-256',bytes);
+              return {url,type:blob.type,sha256:Array.from(new Uint8Array(digest)).map(v=>v.toString(16).padStart(2,'0')).join('')};})()''')
+            assert preview['url'].startswith('blob:') and preview['type'] == 'application/pdf' and preview['sha256'] == expected
+            with allow_fixture_downloads(reader, browser_dependencies, tmp_path) as downloads:
+                try: reader.command('click', '.today-plan:first-of-type .mat button[aria-label^="Download "]')
+                except subprocess.CalledProcessError as error: raise AssertionError(error.stdout + error.stderr) from error
+                downloaded = downloads / upload['upload_name']
+                deadline = time.monotonic() + 10
+                while not downloaded.exists() and time.monotonic() < deadline: time.sleep(.025)
+                assert downloaded.is_file() and hashlib.sha256(downloaded.read_bytes()).hexdigest() == expected
+            assert not deliveries and not (system.root / '.private/current-requests').exists()
+            # A legacy or unavailable preview never turns its absolute value into a link.
+            saved_plan = read_json(system.adir('fresh') / 'plan.json')
+            no_link = deepcopy(saved_plan)
+            next(row for row in no_link['approved_content']['rows'] if row['type'] == 'file')['file_link'] = None
+            write_json(system.adir('fresh') / 'plan.json', no_link)
+            ui.click('[data-select-application=fresh-two]')
+            ui.wait("document.querySelectorAll('.today-plan').length===1 && document.querySelector('.today-plan').textContent.includes('File preview unavailable')")
+            assert not ui.eval("!!document.querySelector('.today-plan .mat')")
+            assert upload['upload_name'] in ui.eval("document.querySelector('.today-plan').textContent")
+            assert str(system.root) not in ui.eval("document.querySelector('.today-plan').textContent")
+            assert not ui.eval("[...document.querySelectorAll('.today-plan a')].some(a=>a.getAttribute('href').includes('/files/') || a.getAttribute('href').startsWith('file:'))")
+            write_json(system.adir('fresh') / 'plan.json', saved_plan)
+            ui.click('[data-select-application=fresh-two]')
+            ui.wait("document.querySelectorAll('.today-plan').length===2 && !!document.querySelector('.today-plan .mat')")
             assert ui.eval("document.querySelector('.today-apply').textContent") == 'Apply and submit 2 as previewed'
             assert not ui.eval("!!document.querySelector('.today-propose')")
             ui.click('.today-apply')

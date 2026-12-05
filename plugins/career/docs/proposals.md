@@ -124,6 +124,16 @@ current `apply` request. The existing work-request executor, worker queue and
 Workflow then fill the real form, perform live read-back and reviewer checks,
 and compare `Workflow.approval_content` byte for byte with the current request.
 
+Before that tap, Today shows every proposed answer, the application destination,
+and submission terms, including distinct terms and destinations from individual
+steps. Files with an approved artifact link offer Preview, Open and Download
+through the same authenticated file viewer used for application materials. The
+display uses the upload's filename and optional material role, without exposing
+local filesystem paths. A file without an artifact link shows that its preview
+is unavailable; the client never constructs a link from its local value.
+Inspecting or downloading a file creates no application request. Preparing a
+missing preview and applying remain separate explicit actions.
+
 Any changed or new question, term, control, field value, choice identity, upload
 or material must hold that request. A plan is never evidence that a form was
 visited or permission to bypass that equality check. `needs_preview` exposes no
@@ -133,6 +143,7 @@ concrete content, so Today follows the two-tap fill-and-review path.
 
 ```sh
 python -m pytest -q plugins/career/tools/test_proposals.py
+python -m pytest -q plugins/career/tools/test_today_proposals_web.py
 ```
 
 Tests import the shared isolated-home guard and inject external browser/agent IO.
@@ -141,3 +152,6 @@ content only by calling this producer. The successful fixture traverses the real
 Today preview/tap, CurrentRequests, work-request executor, worker queue and
 Workflow. Mismatch fixtures hold without a fake click. No actual account, job
 site, service, phone, mail or coordinator transport is used.
+The web fixtures exercise the shipped client and real HTTP routes. They check
+token refusal, authenticated preview bytes, and a real download into a temporary
+directory before the separate Today tap receives its 202 request receipt.

@@ -95,6 +95,32 @@
       (result.applications || []).map(application => h('p', null,
         typeof application === 'string' ? application : `${application.id || application.posting_id}: ${application.state || application.status || 'queued'}`)));
   }
+  function todayPlan(item) {
+    const content = item.approved_content;
+    const destination = url => safeUrl(url) ? h('a', {href: safeUrl(url), target: '_blank', rel: 'noopener noreferrer'}, url) :
+      h('span', null, url || 'Destination unavailable');
+    return h('article', {class: 'today-plan'},
+      h('h4', null, `${item.record.company}: ${item.record.title}`),
+      h('p', {class: 'today-destination'}, 'Application destination: ', destination(content.url)),
+      (content.rows || []).map(row => {
+        const name = row.name || 'Unnamed field';
+        const file = row.type === 'file' || row.write?.command === 'upload';
+        return h('section', {class: 'today-answer'},
+          file && typeof row.file_link === 'string' && row.file_link ? materialRow(item.record, name, row.file_link, row.upload_name) :
+            [h('strong', null, name), h('div', {class: 'pv-value'}, file ?
+              (row.upload_name || (row.value ? 'File preview unavailable' : 'No file selected')) :
+              (row.value == null || row.value === '' ? 'No answer supplied' : String(row.value)))],
+          file && row.material_role ? h('p', {class: 'small'}, `Material: ${row.material_role}`) : null,
+          file && row.upload_name && !row.file_link ? h('p', {class: 'small'}, 'File preview unavailable') : null);
+      }),
+      h('section', {class: 'today-terms'}, h('h5', null, 'Submission terms'),
+        h('div', {class: 'pre'}, content.submission_terms || 'No submission terms recorded')),
+      (content.steps || []).filter(step => step.url && step.url !== content.url ||
+        step.submission_terms && step.submission_terms !== content.submission_terms).map(step =>
+        h('section', {class: 'today-step'}, h('h5', null, step.heading || step.label || 'Application step'),
+          step.url && step.url !== content.url ? h('p', null, 'Step destination: ', destination(step.url)) : null,
+          step.submission_terms && step.submission_terms !== content.submission_terms ? h('div', {class: 'pre'}, step.submission_terms) : null)));
+  }
   function todayApplyPanel(items) {
     const selected = () => items.filter(({p}) => !S.batchOff.has(p.id)).map(({p}) => p.id);
     const button = h('button', {type: 'button', class: 'btn primary today-apply'}, `Apply to ${selected().length} selected applications`);
@@ -105,9 +131,9 @@
       const oneTap = shown?.mode === 'one_tap' && shown.items.length && shown.items.every(item => item.approved_content);
       plans.replaceChildren(...(shown?.mode === 'one_tap' ? [
         h('h3', null, 'Proposed applications'),
-        ...shown.items.map(item => h('article', null, h('h4', null, `${item.record.company}: ${item.record.title}`),
-          item.approved_content ? h('pre', null, JSON.stringify(item.approved_content, null, 2)) :
-            h('p', null, 'Prepare an answer preview, or use a guided two-tap application to observe the form first.'))),
+        ...shown.items.map(item => item.approved_content ? todayPlan(item) : h('article', null,
+          h('h4', null, `${item.record.company}: ${item.record.title}`),
+          h('p', null, 'Prepare an answer preview, or use a guided two-tap application to observe the form first.'))),
         shown.items.some(item => !item.approved_content) ? h('button', {type: 'button', class: 'btn today-propose', disabled: preparing,
           onclick: async event => {
             if (preparing) return;
@@ -1914,7 +1940,7 @@
     return h('div', { class: 'card' }, h('h2', null, 'Materials'), h('div', null, rows.map(([name, rel]) => materialRow(p, name, rel))));
   }
 
-  function materialRow(p, name, rel) {
+  function materialRow(p, name, rel, filename) {
     if (!rel) return h('div', { class: 'mat' }, h('span', { class: 'name' }, name), h('span', { class: 'small faint' }, 'not yet generated'));
     const key = p.id + '|' + rel;
     const box = h('div', { class: 'preview', hidden: !S.previews.get(key) });
@@ -1929,20 +1955,20 @@
       if (open) fill();
     });
     if (S.previews.get(key)) fill();
-    const file = rel.split('/').pop();
+    const file = filename || rel.split('/').pop();
     return h('div', { class: 'mat' },
       h('span', { class: 'name' }, name, h('span', { class: 'file' }, file)),
       toggle,
       h('button', { type: 'button', class: 'btn small', onclick: () => openBlob(rel, false) }, icon('external'), 'Open'),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': `Download ${file}`, onclick: () => openBlob(rel, true) }, icon('download')),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': `Download ${file}`, onclick: () => openBlob(rel, true, file) }, icon('download')),
       box);
   }
 
-  async function openBlob(rel, download) {
+  async function openBlob(rel, download, filename) {
     try {
       const f = await fetchFile(rel, true);
       const a = h('a', { href: f.url, target: '_blank', rel: 'noopener' });
-      if (download) a.setAttribute('download', rel.split('/').pop());
+      if (download) a.setAttribute('download', filename || rel.split('/').pop());
       document.body.append(a);
       a.click();
       a.remove();
