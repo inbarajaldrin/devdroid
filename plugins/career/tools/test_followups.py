@@ -100,9 +100,10 @@ def public_google(app, message, tmp_path, monkeypatch):
         'sites': {'portal': {'signInUrl': 'https://portal.example.invalid/login', 'identity': None}}, 'permissions': [],
         'google': {'person': 'fixture', 'expectedEmail': 'avery@example.invalid', 'project': 'fixture-owned-project',
                    'optIn': {'userWords': 'Use my fixture Google API', 'at': at}, 'productionConfirmedAt': at,
-                   'services': {name: {'api': name + '.googleapis.com', 'scopes': [scope], 'connectedAt': at}
-                       for name, scope in [('gmail', 'https://www.googleapis.com/auth/gmail.send'),
-                                           ('calendar', 'https://www.googleapis.com/auth/calendar.events')]}}}
+                   'services': {name: {'api': name + '.googleapis.com', 'scopes': scopes, 'connectedAt': at}
+                       for name, scopes in [('gmail', ['https://www.googleapis.com/auth/gmail.readonly',
+                                                       'https://www.googleapis.com/auth/gmail.send']),
+                                            ('calendar', ['https://www.googleapis.com/auth/calendar.events'])]}}}
     rulings = {'setup.google': {'value': 'yes', 'at': at}}
     rulings.update({f'service.fixture-mail.{name}': {'value': 'yes', 'at': at} for name in ('gmail', 'calendar')})
     write_json(home / 'accounts.json', {'version': 1, 'accounts': {'fixture-mail': account}, 'rulings': rulings})
