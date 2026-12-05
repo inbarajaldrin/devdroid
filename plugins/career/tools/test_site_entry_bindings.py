@@ -243,6 +243,9 @@ def test_current_checkbox_preserves_source_tick_only_branch(program,observed,cur
         assert len(bindings)==1 and bindings[0]['when']==dict(path='current',equals=True)
     else:
         assert any(h['code']=='ADAPTER_ENTRY_BRANCH_MISMATCH' for h in data['holds'])
+        mismatch=next(h for h in data['holds'] if h['code']=='ADAPTER_ENTRY_BRANCH_MISMATCH')
+        assert mismatch['profile_path']=='work_history' and mismatch['item_index']==0
+        assert mismatch['group_selector']=='#work' and mismatch['entry_selector']=='#job-new'
 
 
 @pytest.mark.parametrize('missing',['title','current','unconfirmed-title','unconfirmed-current'])
@@ -284,6 +287,18 @@ def test_known_later_items_do_not_create_unobserved_entry_bindings(program,obser
     assert data['holds']==[]
     work=data['groups'][0]
     assert len(work['entries'])==1 and work['entries'][0]['selector']=='#job-new'
+
+
+def test_required_fact_receipt_prefers_current_controller_over_earlier_end(program,observed):
+    page=observed['page']
+    observed['context']['profile']['work_history'][1].pop('current')
+    page['fields'].append(dict(name='I currently work here',selector='#old-current',type='checkbox',write={'command':'check'},value='No'))
+    page['site_fields'].append(dict(aid='formField-currentlyWorkHere',refs={'box':{'sel':'#old-current','nth':None}}))
+    page['repeaters'][0]['entries'][1]['field_selectors'].append('#old-current')
+    data=result(program,observed)
+    missing,=[h for h in data['holds'] if h['code']=='ADAPTER_ENTRY_FACT_REQUIRED']
+    assert missing['profile_key']=='work_history.1.current' and missing['binding']['item_path']=='current'
+    assert missing['selector']=='#old-current' and missing['binding']['when']==dict(path='current',equals=True)
 
 
 @pytest.mark.parametrize('label,expected',[
@@ -456,6 +471,43 @@ def test_generated_entry_later_unknown_fact_is_asked_before_any_add_or_fill(gene
     journal=read_json(workflow.adir('job-one')/'entry-progress.json',{})
     assert not any(step.get('after') for step in journal.get('steps',{}).values())
     assert not reader.posts and not (workflow.root/'.private/current-requests').exists()
+
+
+@pytest.mark.parametrize('generated_journey',[False],indirect=True)
+def test_generated_entry_checkbox_ask_projects_phone_choice_without_changing_profile(generated_journey):
+    import questions
+    from runtime import Refused,write_json
+    workflow,reader,_=generated_journey
+    original=deepcopy(workflow.profile())
+    name='I currently work here'
+    write_json(workflow.answer_path('labels.json',write=True),{name:dict(disposition='ask',scope='application',meaning='My current-employment choice for this application')})
+    with pytest.raises(Refused) as error:workflow.dispatch('fill','job-one')
+    assert error.value.code=='ENTRY_PLAN_HOLD'
+    assert reader.command('eval',"[document.getElementById('job-title').value,document.getElementById('job-employer').value,window.checks,window.adds,window.finalClicks]")==['','',0,0,0]
+    question,=[q for q in questions.list_q(workflow.question_paths()) if (q.get('applies_to')or{}).get('entry_field')==name]
+    assert question['kind']=='yesno' and 'profile_value_type' not in question['applies_to']
+    answered=questions.answer(workflow.question_paths(),question['id'],'Yes',by='phone')
+    assert answered.get('applied') and not answered.get('apply_error')
+    assert workflow.profile()==original
+    assert reader.command('eval',"[document.getElementById('job-current').checked,window.checks]")==[False,0]
+    workflow.dispatch('fill','job-one')
+    assert_generated_fill(workflow,reader,True)
+    assert workflow.profile()==original and workflow.profile()['work_history'][0]['current'] is False
+
+
+@pytest.mark.parametrize('generated_journey',[None],indirect=True)
+def test_generated_missing_current_honors_person_controller_mapping_before_dependent_field(generated_journey):
+    import questions
+    from runtime import write_json
+    import yaml
+    workflow,reader,_=generated_journey
+    original=workflow.profile();original['preferred_current']=True
+    (workflow.root/'profile.yml').write_text(yaml.safe_dump(original))
+    write_json(workflow.answer_path('labels.json',write=True),{'I currently work here':dict(disposition='profile',scope='application',profile_key='preferred_current',meaning='My chosen current-employment fact')})
+    workflow.dispatch('fill','job-one')
+    assert_generated_fill(workflow,reader,True)
+    assert workflow.profile()==original and 'current' not in workflow.profile()['work_history'][0]
+    assert not [q for q in questions.list_q(workflow.question_paths()) if (q.get('applies_to')or{}).get('entry_fact')]
 
 
 @pytest.mark.parametrize('scenario',['complete','uncertified','legacy-id','unknown-current'])

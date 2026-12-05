@@ -281,7 +281,7 @@ def resolve_entries(context, arguments):
                     known=[binding for identity,binding in relevant if owners[identity][1] is entry and
                            (binding[1]['item_path']==rule['item_path'] or (binding[1].get('when')or{}).get('path')==rule['item_path'])]
                     if known:
-                        field,binding=known[0]
+                        field,binding=next((pair for pair in known if pair[1]['item_path']==rule['item_path']),known[0])
                         facts.update(selector=field['selector'],entry_selector=entry['selector'],field=field,
                             binding=dict(selector=field['selector'],item_path=binding['item_path'],**({'when':binding['when']} if 'when' in binding else {})))
                 hold('The source work loop requires a confirmed current boolean before any entry action',code='ADAPTER_ENTRY_FACT_REQUIRED',**facts)
@@ -340,7 +340,8 @@ def resolve_entries(context, arguments):
                         if not empty:
                             hold('Observed value differs from the inactive source branch; no clearing rule is proven',
                                  code='ADAPTER_ENTRY_BRANCH_MISMATCH', selector=field['selector'],
-                                 profile_key=path+'.'+str(index)+'.'+condition['path'], type='checkbox', binding=binding, field=field)
+                                 profile_key=path+'.'+str(index)+'.'+condition['path'], type='checkbox', binding=binding, field=field,
+                                 profile_path=path,item_index=index,group_selector=group['selector'],entry_selector=entry['selector'])
                         continue
                 if path == 'work_history' and item_path == 'employer' and 'company' in item and raw(item['company']) != value:
                     hold('Canonical employer conflicts with source company', selector=field['selector']); continue

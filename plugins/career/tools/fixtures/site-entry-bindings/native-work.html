@@ -4,11 +4,11 @@
     <fieldset id="job-old"><legend>Job 1</legend>
       <div data-automation-id="formField-jobTitle"><label for="job-title">Job title</label><input id="job-title" required></div>
       <div data-automation-id="formField-companyName"><label for="job-employer">Company</label><input id="job-employer" required></div>
-      <div data-automation-id="formField-currentlyWorkHere"><label for="job-current">I currently work here</label><input id="job-current" type="checkbox" onchange="window.checks++;if(this.checked)document.getElementById('job-end').remove()"></div>
       <div role="group" aria-label="End date" id="job-end" data-automation-id="formField-endDate">
         <label for="end-month">Month</label><input id="end-month" data-automation-id="dateSectionMonth-input" required>
         <label for="end-year">Year</label><input id="end-year" data-automation-id="dateSectionYear-input" required>
       </div>
+      <div data-automation-id="formField-currentlyWorkHere"><label for="job-current">I currently work here</label><input id="job-current" type="checkbox" onchange="window.checks++;if(this.checked)document.getElementById('job-end').remove()"></div>
     </fieldset>
     <button id="work-add" type="button" onclick="window.adds++">Add another</button>
   </fieldset>
