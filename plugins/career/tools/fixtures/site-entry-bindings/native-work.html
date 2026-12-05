@@ -8,10 +8,22 @@
         <label for="end-month">Month</label><input id="end-month" data-automation-id="dateSectionMonth-input" required>
         <label for="end-year">Year</label><input id="end-year" data-automation-id="dateSectionYear-input" required>
       </div>
-      <div data-automation-id="formField-currentlyWorkHere"><label for="job-current">I currently work here</label><input id="job-current" type="checkbox" onchange="window.checks++;if(this.checked)document.getElementById('job-end').remove()"></div>
+      <div data-automation-id="formField-currentlyWorkHere"><label for="job-current">I currently work here</label><input id="job-current" type="checkbox" onchange="window.checks++;if(this.checked)this.closest('fieldset').querySelector('[data-automation-id=formField-endDate]').remove()"></div>
     </fieldset>
-    <button id="work-add" type="button" onclick="window.adds++">Add another</button>
+    <button id="work-add" type="button" onclick="addJob()">Add another</button>
   </fieldset>
   <button type="submit">Submit application</button>
 </form>
-<script>window.checks=0;window.adds=0;window.finalClicks=0;</script>
+<script>
+window.checks=0;window.adds=0;window.finalClicks=0;
+const entryTemplate=document.getElementById('job-old').cloneNode(true);
+function addJob(){
+  const work=document.getElementById('work');
+  const index=work.querySelectorAll(':scope > fieldset').length+1;
+  const entry=entryTemplate.cloneNode(true),prefix='job-'+index+'-';
+  entry.id='job-'+index;entry.querySelector('legend').textContent='Job '+index;
+  entry.querySelectorAll('[id]').forEach(el=>el.id=prefix+el.id);
+  entry.querySelectorAll('label[for]').forEach(el=>el.htmlFor=prefix+el.htmlFor);
+  work.insertBefore(entry,document.getElementById('work-add'));window.adds++;
+}
+</script>

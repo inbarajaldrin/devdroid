@@ -368,6 +368,8 @@ def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
     import yaml
     later_unknown=request.param=='later-unknown'
     current=False if later_unknown else request.param
+    two_known=request.param=='two-known'
+    if two_known:current=False
     rendered=render_entry_bindings(Source(FIXTURE),'workday')
     home=tmp_path/'adapter-home';monkeypatch.setattr(Path,'home',classmethod(lambda cls:home))
     site=home/'.opencli/clis/workday';site.mkdir(parents=True)
@@ -379,6 +381,10 @@ def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
       const entries=scope?[...scope.children].filter(el=>el.matches('fieldset')):[];
       group.observed_complete=scope?.id==='work' && entries.length===group.entries.length &&
         entries.every(el=>VIS(el) && !el.hidden && group.entries.some(e=>document.querySelector(e.selector)===el));
+      const add=group.add_control,button=add&&document.querySelector(add.selector);
+      if(scope?.id==='work' && button?.type==='button' && button.getAttribute('onclick')==='addJob()'){
+        add.non_submitting=true;add.evidence='Recorded loopback addJob only appends a blank entry clone inside this group; no submission.';
+      }
     }return core;}'''
     (site/'reader.js').write_text(read_source)
     write_json(site/'package.json',{'type':'module'})
@@ -391,6 +397,7 @@ def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
     profile=base.profile();profile['work_history']=[dict(title='Engineer',employer='Example Co',end=None if current else '2021-12')]
     if current is not None:profile['work_history'][0]['current']=current
     if later_unknown:profile['work_history'].append(dict(title='Earlier role',employer='Earlier Co',end='2020-12'))
+    if two_known:profile['work_history'].append(dict(title='Earlier role',employer='Earlier Co',end='2020-12',current=False))
     (tmp_path/'profile.yml').write_text(yaml.safe_dump(profile))
     settings=read_json(tmp_path/'settings.json');settings.update(live_browser_writes='Enabled',notifications='Disabled')
     write_json(tmp_path/'settings.json',settings)
@@ -508,6 +515,21 @@ def test_generated_missing_current_honors_person_controller_mapping_before_depen
     assert_generated_fill(workflow,reader,True)
     assert workflow.profile()==original and 'current' not in workflow.profile()['work_history'][0]
     assert not [q for q in questions.list_q(workflow.question_paths()) if (q.get('applies_to')or{}).get('entry_fact')]
+
+
+@pytest.mark.parametrize('generated_journey',['two-known'],indirect=True)
+def test_generated_entry_journey_adds_and_rebinds_second_source_item(generated_journey):
+    from runtime import read_json
+    workflow,reader,_=generated_journey
+    workflow.dispatch('fill','job-one')
+    fill=workflow.fill('job-one')
+    assert fill['complete'] and all(row['verified'] for row in fill['rows'])
+    assert reader.command('eval',"[...document.querySelectorAll('#work > fieldset')].map(e=>[...e.querySelectorAll('input')].map(f=>f.type==='checkbox'?f.checked:f.value))")==[
+        ['Engineer','Example Co','12','2021',False],['Earlier role','Earlier Co','12','2020',False]]
+    assert reader.command('eval','[window.adds,window.checks,window.finalClicks]')==[1,0,0]
+    progress=read_json(workflow.adir('job-one')/'entry-progress.json')
+    assert len(next(iter(progress['steps'].values()))['saved'])==2
+    assert not reader.posts and not (workflow.root/'.private/current-requests').exists()
 
 
 @pytest.mark.parametrize('scenario',['complete','uncertified','legacy-id','unknown-current'])
