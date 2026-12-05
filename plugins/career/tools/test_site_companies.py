@@ -1,0 +1,154 @@
+"""Company migration stages real public OpenCLI commands without an employer account."""
+import environment
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+import integrations
+from runtime import CODE, Refused
+from site_adapters import SiteAdapters
+from site_company_import import convert_companies
+
+
+@pytest.fixture
+def public_runtime(tmp_path,monkeypatch,browser_dependencies):
+    package=Path(browser_dependencies['opencli'])
+    signin=tmp_path/'signin'
+    for source,target in [(package,signin/'opencli/node_modules/@jackwener/opencli'),
+                          (Path(browser_dependencies['commander']),signin/'opencli/node_modules/commander')]:
+        target.parent.mkdir(parents=True,exist_ok=True);target.symlink_to(source,target_is_directory=True)
+    monkeypatch.setenv('SIGN_IN_HOME',str(signin))
+    monkeypatch.setenv('SIGN_IN_SCRIPT',str(CODE.parent/'sign-in/scripts/sign-in.mjs'))
+    return signin
+
+
+@pytest.fixture
+def company_source(tmp_path):
+    source=tmp_path/'legacy';source.mkdir()
+    shutil.copytree(Path(__file__).parent/'fixtures/company-import-source',source,dirs_exist_ok=True)
+    return source
+
+
+def public_search(api,adapter,company,tmp_path,response):
+    preload=tmp_path/'fetch-fixture.mjs';log=tmp_path/'requests.json'
+    preload.write_text("import fs from 'node:fs';globalThis.fetch=async(url,init)=>{fs.writeFileSync("+json.dumps(str(log))+",JSON.stringify({url,method:init.method,body:init.body}));return new Response(JSON.stringify("+json.dumps(response)+"),{status:200});};")
+    def run(argv,**kwargs):
+        result=subprocess.run([argv[0],'--import',str(preload),*argv[1:]],text=True,capture_output=True)
+        assert result.returncode==0,result.stderr
+        return result.stdout
+    api.runner=run
+    result=api.invoke(adapter,'search',company=company)
+    return result,json.loads(log.read_text())
+
+
+def test_observed_ats_feed_runs_through_public_opencli_without_an_account(company_source,tmp_path,public_runtime):
+    config={'title_filter':{'domain':['robotics']},'companies':[{'name':'Example','ats':'greenhouse','board':'observed-board',
+        'careers_url':'https://careers.example.invalid/','domain':'robotics','require_domain':True,'tier':1,'note':'Company caution'}]}
+    original=copy.deepcopy(config);clis=tmp_path/'clis'
+    receipt=convert_companies(config,clis,source_root=company_source)
+    assert config==original and receipt['complete']
+    company=receipt['companies']['companies'][0]
+    assert company=={'name':'Example','tier':1,'login':'example','adapter':'greenhouse','adapter_company':'example'}
+    assert not receipt['company_mapping'][0]['registration_needs']
+    assert receipt['source_files']['tools/scan.mjs']
+    api=SiteAdapters(clis)
+    knowledge=api.describe('greenhouse',company='example')
+    assert knowledge['login']=='example' and knowledge['commands']['search']['site']=='example'
+    assert knowledge['commands']['search']['browser'] is False and not knowledge['registration_needs']
+    result,request=public_search(api,'greenhouse','example',tmp_path,{'jobs':[
+        {'title':'Robotics Intern','absolute_url':'https://jobs.example.invalid/one','location':{'name':'Fixture City'}},
+        {'title':'Another Intern','absolute_url':'https://jobs.example.invalid/two'}]})
+    assert [row['title'] for row in result['result']['data']]==['Robotics Intern']
+    assert request['url']=='https://boards-api.greenhouse.io/v1/boards/observed-board/jobs'
+    assert not (public_runtime/'accounts.json').exists()
+    for name,expected in receipt['files'].items():assert hashlib.sha256((clis/name).read_bytes()).hexdigest()==expected
+
+
+def test_workday_search_reuses_generic_pagination_and_original_location_mapping(company_source,tmp_path,public_runtime):
+    config={'companies':[{'name':'Workday Example','ats':'workday','workday':{
+        'host':'example.wd5.myworkdayjobs.com','tenant':'example','site':'External','searchText':'intern'}}]}
+    clis=tmp_path/'clis';receipt=convert_companies(config,clis,source_root=company_source)
+    assert receipt['complete']
+    result,request=public_search(SiteAdapters(clis),'workday','workday-example',tmp_path,
+        {'total':1,'jobPostings':[{'title':'Fixture Intern','externalPath':'/job/US-AZ-Phoenix/Engineer_REQ1','locationsText':'2 Locations'}]})
+    row=result['result']['data'][0]
+    assert row['url']=='https://example.wd5.myworkdayjobs.com/en-US/External/job/US-AZ-Phoenix/Engineer_REQ1'
+    assert row['location']=='US AZ Phoenix +2 Locations'
+    assert request['method']=='POST' and json.loads(request['body'])['searchText']=='intern'
+
+
+def test_legacy_native_feed_parser_and_page_reader_move_outside_career_home(tmp_path,public_runtime):
+    source=tmp_path/'native';(source/'recipes').mkdir(parents=True)
+    (source/'feed.yml').write_text('url: https://feed.example.invalid/jobs\nparser: recipes/parse.js\n')
+    (source/'recipes/parse.js').write_text('export default data=>data.rows.map(row=>({title:row.label,url:row.link}));\n')
+    (source/'recipes/page.js').write_text('(async (hashes,catalog,core)=>({...core,source_note:"Fixture page"}))')
+    config={'companies':[{'name':'Native Example','feed_recipe':'feed.yml','page_script':'recipes/page.js','careers_url':'https://jobs.example.invalid'}],
+            'settings':{'resume':'resume/current.pdf','mail':{'enabled':True},'recipes':'Enabled','page_scripts':{'unowned':'recipes/page.js'}}}
+    clis=tmp_path/'clis';receipt=convert_companies(config,clis,source_root=source)
+    company=receipt['companies']['companies'][0]
+    assert 'feed_recipe' not in company and 'page_script' not in company
+    assert receipt['settings']['resume']=='resume/current.pdf' and receipt['settings']['mail']=={'enabled':True}
+    assert receipt['settings']['recipes']=='Enabled' and 'page_scripts' not in receipt['settings']
+    assert any(row['code']=='ADAPTER_SETTINGS_MAPPING_REQUIRED' for row in receipt['pending'])
+    api=SiteAdapters(clis);knowledge=api.describe(company['adapter'],company=company['adapter_company'])
+    assert 'Fixture page' in knowledge['reader']['source']
+    result,_=public_search(api,company['adapter'],company['adapter_company'],tmp_path,
+        {'rows':[{'label':'Native Fixture','link':'https://jobs.example.invalid/role'}]})
+    assert result['result']['data'][0]['title']=='Native Fixture'
+    assert (source/'feed.yml').is_file() and (source/'recipes/page.js').is_file()
+
+
+def test_unknown_company_sources_are_individual_typed_pending_entries(tmp_path):
+    receipt=convert_companies({'companies':[{'name':'Unmapped','ats':'custom','careers_url':'https://unknown.example.invalid','domain':'robotics'}]},tmp_path/'clis')
+    assert not receipt['complete'] and receipt['pending'][0]['code']=='ADAPTER_FEED_MAPPING_REQUIRED'
+    assert receipt['company_mapping'][0]['index']==0 and not receipt['company_mapping'][0]['registration_needs']
+    assert 'domain' not in receipt['companies']['companies'][0]
+
+
+def test_two_companies_bind_one_platform_to_explicit_distinct_browser_origins(tmp_path):
+    source=tmp_path/'legacy';(source/'tools').mkdir(parents=True)
+    (source/'tools/workday_page.py').write_text('STATE="() => ({step: \\"Review\\"})"\nFIELDS="() => []"\n')
+    config={'companies':[{'name':'Alpha','ats':'workday','feed_recipe':{'url':'https://api.example.invalid/a','items':'jobs','fields':{'title':'title','url':'url'}}},
+                         {'name':'Beta','ats':'workday','feed_recipe':{'url':'https://api.example.invalid/b','items':'jobs','fields':{'title':'title','url':'url'}}}]}
+    sites={'Alpha':{'login':'alpha-site','domains':['alpha.wd5.example.invalid']},
+           'Beta':{'login':'beta-site','domains':['beta.wd5.example.invalid']}}
+    clis=tmp_path/'clis';receipt=convert_companies(config,clis,source_root=source,site_mapping=sites)
+    assert receipt['complete'] and len(receipt['resolved_base_bindings'])==2
+    for index,name in enumerate(('Alpha','Beta')):
+        row=receipt['company_mapping'][index];knowledge=SiteAdapters(clis).describe('workday',company=name.lower())
+        domain=sites[name]['domains'][0]
+        assert knowledge['login']==sites[name]['login']
+        assert knowledge['commands']['form']['site']==name.lower()
+        assert row['registration_needs']==[{'account':'jobs','site':sites[name]['login'],'domains':[domain],'required_for':['form','formfill','submit']}]
+        proof=receipt['resolved_base_bindings'][index]
+        assert proof['source']=='workday_page.py' and proof['source_sha256']==hashlib.sha256((source/'tools/workday_page.py').read_bytes()).hexdigest()
+        assert proof['index']==index and proof['command_site']==name.lower()
+
+
+def test_unbound_inherited_browser_operations_cannot_make_a_complete_company_receipt(tmp_path):
+    clis=tmp_path/'clis';root=clis/'example';root.mkdir(parents=True)
+    from site_adapters import OPENCLI_VERSION
+    (root/'career.json').write_text(json.dumps({'version':1,'opencli':OPENCLI_VERSION,'site':'example','platform':{'version':1,
+        'commands':{'form':{'name':'form','help':'Owned browser form'}}},'companies':{},'applications':{}}))
+    config={'companies':[{'name':'Example','adapter':'example','feed_recipe':{'url':'https://feed.example.invalid','items':'jobs','fields':{'title':'title','url':'url'}}}]}
+    receipt=convert_companies(config,clis)
+    assert not receipt['complete'] and receipt['binding_pending']
+    assert receipt['company_mapping'][0]['registration_needs']==[]
+
+
+def test_registration_needs_keep_unbound_operation_distinct_from_known_origin(tmp_path):
+    from site_adapters import OPENCLI_VERSION
+    root=tmp_path/'clis/example';root.mkdir(parents=True)
+    (root/'career.json').write_text(json.dumps({'version':1,'opencli':OPENCLI_VERSION,'site':'example',
+        'platform':{'version':1,'commands':{
+            'form':{'name':'form','help':'Read','domain':'jobs.example.invalid'},
+            'formfill':{'name':'formfill','help':'Fill'}}}}))
+    needs=SiteAdapters(root.parent).describe('example')['registration_needs']
+    assert needs==[{'account':'jobs','site':'example','domains':['jobs.example.invalid'],'required_for':['form']},
+                   {'account':'jobs','site':'example','domains':[],'required_for':['formfill']}]

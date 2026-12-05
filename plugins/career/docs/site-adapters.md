@@ -131,3 +131,39 @@ with sign-in's protected `page.request()` GET. Search filters, pagination and
 result parsing remain in the adapter. `rewrites` records this transformation and
 its source digest. An edited, unrecognized private-cookie block refuses with
 `ADAPTER_REWRITE_REQUIRED`; raw-cookie access is never enabled.
+
+`site_company_import.convert_companies(config, destination_clis, *,
+source_root=None, templates=None, site_mapping=None)` merges company layers into
+the same private stage. It returns canonical `companies`, cleaned `settings`,
+`company_mapping`, changed `files`, hashed `source_files`, `pending`,
+`binding_pending`, `resolved_base_bindings`, and `complete`. Inputs are unchanged.
+Each canonical company selects `login`, `adapter`, and `adapter_company`; feeds,
+parsers, page readers, domain rules and company notes live under OpenCLI.
+`source_root` resolves legacy paths; recognized scanner declarations are parsed
+as syntax without executing the old scanner. Explicit declarative feed
+`templates` may be supplied by platform. Unknown sources remain typed pending.
+
+`site_mapping` maps original company names to a login string or an object with
+`adapter`, `login`, `adapter_company`, `command_site`, and explicit `domains`.
+Application hosts are never inferred from feed API URLs. A company-bound reader
+closure resolves a base missing-domain entry only through a proof containing
+`source`, `source_sha256`, `adapter`, `site`, `index`, `adapter_company`, `login`,
+`command_site`, `domains`, `required_for`, and `reader` (path and digest).
+The importer retains original base pending entries and matches these proofs
+individually; other unsupported helpers remain unresolved.
+
+`describe()` exposes effective `login`, command `site` namespaces, `domains`,
+and `registration_needs` entries containing `account: "jobs"`, `site`,
+`domains`, and `required_for`. A missing domain remains an empty-domain entry;
+the company converter reports it as binding pending. Public search/detail
+commands declare `transport: "public"`, `browser: false`, and OpenCLI
+`access: "read"`; they require no sign-in account. Browser commands continue
+through sign-in and its grants. The installer proves the exact required
+registrations before publishing adapters or switching the active workspace.
+
+The shared `feed_runtime.mjs` exports `htmlToText(html)`,
+`parseCustom(json, recipe)`, and
+`readFeed(recipe, {root, settings, fetch, parser} = {})`. The scanner may retain
+its existing one-argument entrance by supplying its workspace and settings.
+Company adapters receive the installed shared module URL through `feed_core`,
+keeping site mappings in the adapter and generic pagination in the core.

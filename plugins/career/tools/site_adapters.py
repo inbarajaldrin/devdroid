@@ -97,7 +97,7 @@ class SiteAdapters:
                 selected = identifier(selected)
                 if selected in group:
                     layers.append((kind + '/' + selected, group[selected]))
-        commands, notes, versions, reader, field_rules = {}, [], [], None, []
+        commands, notes, versions, reader, field_rules, login = {}, [], [], None, [], site
         for name, layer in layers:
             if (not isinstance(layer, dict) or not isinstance(layer.get('version'), int) or
                     isinstance(layer.get('version'), bool) or layer['version'] < 1 or
@@ -107,9 +107,17 @@ class SiteAdapters:
                 if operation not in COMMANDS or not isinstance(command, dict):
                     raise Refused('ADAPTER_FORMAT', 'Map supported career operations to OpenCLI commands.')
                 identifier(command.get('name'))
+                if command.get('site') is not None:
+                    identifier(command['site'])
+                if command.get('transport','sign-in') not in ('public','sign-in'):
+                    raise Refused('ADAPTER_FORMAT','Choose public or sign-in command transport.')
+                if not isinstance(command.get('arguments',[]),list) or any(not isinstance(arg,str) or '\0' in arg for arg in command.get('arguments',[])):
+                    raise Refused('ADAPTER_FORMAT','Command defaults must be an argv list of strings.')
                 if not isinstance(command.get('help'), str) or not command['help'].strip():
                     raise Refused('ADAPTER_FORMAT', 'Each command needs help text.')
                 commands[operation] = dict(command)
+            if layer.get('login') is not None:
+                login=identifier(layer['login'])
             files = layer.get('notes', [])
             if not isinstance(files, list):
                 raise Refused('ADAPTER_FORMAT', 'Layer notes must be a list of relative paths.')
@@ -152,7 +160,16 @@ class SiteAdapters:
         # NOTES.md is automatic even for adapters whose manifest omits it.
         if (directory / 'NOTES.md').exists() and not any(n['path'] == 'NOTES.md' for n in notes):
             notes.insert(0, dict(layer='platform', path='NOTES.md', text=inside(directory, 'NOTES.md').read_text()))
-        return dict(site=site, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes, reader=reader, field_rules=field_rules)
+        domains=sorted({command['domain'] for command in commands.values() if isinstance(command.get('domain'),str)})
+        needs={}
+        for operation,command in commands.items():
+            if command.get('transport','sign-in')=='public' or command.get('browser') is False:
+                continue
+            domain=command.get('domain') if isinstance(command.get('domain'),str) else None
+            entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
+            entry['required_for'].append(operation)
+        return dict(site=site, login=login, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes,
+                    reader=reader, field_rules=field_rules, domains=domains, registration_needs=list(needs.values()))
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):
         if command not in COMMANDS:
@@ -164,6 +181,7 @@ class SiteAdapters:
         arguments = [] if arguments is None else arguments
         if not isinstance(arguments, (list, tuple)) or any(not isinstance(v, str) or '\0' in v for v in arguments):
             raise Refused('ADAPTER_ARGS', 'Pass OpenCLI arguments as a list of strings.')
+        arguments=[*selected.get('arguments',[]),*arguments]
         # sign-in adapterArgs validates global routing flags again at its entrance.
         reserved = ('profile', 'session', 'site-session', 'keep-tab', 'window', 'trace', 'format')
         for value in arguments:
@@ -176,8 +194,13 @@ class SiteAdapters:
             arguments.extend(['--core-reader', native_reader_source()])
         if selected.get('normalizer'):
             arguments.extend(['--normalizer', self.normalizer or normalizer_source()])
-        request = dict(site=site, operation=command, command=selected['name'], arguments=list(arguments), reader=knowledge['reader'],
-                       argv=['run', 'jobs', '--site', site, '--', site, selected['name'], *arguments],
+        if selected.get('feed_core'):
+            from runtime import HOME,read_json
+            arguments.extend(['--feed-core',Path(__file__).with_name('feed_runtime.mjs').resolve().as_uri(),
+                              '--feed-settings',json.dumps(read_json(HOME/'settings.json',{}).get('scan',{}))])
+        namespace=selected.get('site',site)
+        request = dict(site=knowledge['login'], adapter=site, command_site=namespace, operation=command, command=selected['name'], arguments=list(arguments), reader=knowledge['reader'],
+                       argv=['run', 'jobs', '--site', knowledge['login'], '--', namespace, selected['name'], *arguments],
                        knowledge=knowledge)
         if command == 'submit':
             valid = (isinstance(context, dict) and
@@ -196,7 +219,13 @@ class SiteAdapters:
         else:
             from integrations import run, script
             entry = script('SIGN_IN_SCRIPT', 'scripts/sign-in.mjs', '.devdroid/browser/runtime/scripts/sign-in.mjs')
-            raw = (self.runner or run)(['node', entry, *request['argv']], structured_errors=True)
+            if selected.get('transport')=='public':
+                if command not in ('search','detail'):
+                    raise Refused('ADAPTER_PUBLIC_READ_REQUIRED','Public adapter routing supports search and detail only.')
+                argv=['node',str(Path(__file__).with_name('site-adapter-public.mjs')),entry,str(self.root),namespace,selected['name'],*arguments]
+            else:
+                argv=['node',entry,*request['argv']]
+            raw = (self.runner or run)(argv, structured_errors=True)
             try:
                 result = json.loads(raw)
             except (ValueError, TypeError) as error:
