@@ -60,10 +60,10 @@ test('every agent advertised by either linked engine is delivered through the re
   assert.ok(JSON.parse(fs.readFileSync(path.join(f.root,'.devdroid/machines.json'))).hosts.includes('move-only'));
 });
 
-test('replication-only and registry-only tags get the existing unknown-agent note without contact',async t=>{
+test('replication-only and registry-only tags get an unmatched-agent notice without contact',async t=>{
   const f=fixture(t);
   await f.engines.home.receive({id:'unknown',chat:'owner@lid',senders:['owner@lid'],text:'@replica-worker @move-only-worker status'});
-  assert.ok(f.posts.some(p=>p.text.includes('Unknown agent tag: @replica-worker, @move-only-worker')));
+  assert.ok(f.posts.some(p=>p.text==='AI: @replica-worker: No agent has that name.\n@move-only-worker: No agent has that name.'));
   assert.equal(f.deliveries.length,0);
   assert.ok(!f.probes.includes('replica')&&!f.probes.includes('move-only'));
   assert.ok(f.contacts.every(c=>['home','receiver'].includes(c.host)));
