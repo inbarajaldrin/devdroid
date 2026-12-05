@@ -369,3 +369,64 @@ def test_harness_click_receipt_excludes_application_and_all_url_aliases(system):
     alias = system.record('alias'); alias['url'] = rec['url'] + '?utm_source=fixture'; system.save(alias)
     ids, excluded = daily_run.eligible_postings(system)
     assert ids == [] and {row['id'] for row in excluded} == {'job-one', 'alias'}
+
+
+@pytest.mark.parametrize('count,merged', [(1, False), (2, False), (1, True)])
+def test_production_discovery_filter_and_curate_use_configured_role_command(system, monkeypatch, count, merged):
+    import integrations
+    import intake
+    settings = read_json(system.root / 'settings.json')
+    chosen = dict(app='codex', model='fixture-run-model', reasoning_effort='high', count=count)
+    settings.update(daily_run=dict(enabled=True, gather=True, intake=True, filter=True, curate=True, target=10),
+        roles={'run-agent': {'merged_into': 'curator'} if merged else chosen, 'curator': chosen},
+        agent_commands={'codex': {'argv': ['fixture-agent', '{role}', '{model}', '{reasoning_effort}']}})
+    write_json(system.root / 'settings.json', settings)
+    intake.configure(system, 'search', enabled=True, quota=0)
+    monkeypatch.setattr(intake, 'check_link', lambda url: {'url': url, 'status': 200})
+    calls = []
+    def runner(argv, **kwargs):
+        assert argv == ['fixture-agent', 'run-agent', 'fixture-run-model', 'high']
+        context = json.loads(kwargs['input'].rsplit('\n', 1)[-1])
+        calls.append(context['stage'])
+        assert context['target'] == 10 and 'candidates' in context
+        if context['stage'] == 'gather':
+            return json.dumps({'links': [{'url': 'https://fixture.example.org/new', 'channel': 'search'}]})
+        if context['stage'] == 'filter':
+            return json.dumps({'ids': [row['id'] for row in context['candidates']]})
+        return json.dumps({'items': [{'id': row['id'], 'summary': 'Known role summary', 'company_info': 'Known company'} for row in context['candidates']]})
+    monkeypatch.setattr(integrations, 'run', runner)
+    run_daily(system.root, workflow=system, instant=AT)
+    assert calls == ['gather'] * count + ['filter'] * count + ['curate'] * count
+    shown = read_json(system.root / 'data/today.json')
+    assert len(shown['items']) == 2 and [row['rank'] for row in shown['items']] == [1, 2]
+    assert len(read_json(system.root / 'data/intake.json')) == 1
+    assert not system.browser.opened and not system.browser.writes and not system.browser.clicks
+    assert not system.agents.tasks  # Only production role command execution was injected.
+
+
+@pytest.mark.parametrize('role', [{'enabled': False}, {'count': 0}])
+def test_disabled_discovery_role_keeps_code_filter_and_existing_today(system, monkeypatch, role):
+    import integrations
+    settings = read_json(system.root / 'settings.json')
+    settings.update(daily_run=dict(enabled=True, gather=True, filter=True, curate=True, target=None), roles={'run-agent': role})
+    write_json(system.root / 'settings.json', settings)
+    original = {'items': [{'id': 'job-one', 'summary': 'Earlier known summary'}]}
+    write_json(system.root / 'data/today.json', original)
+    monkeypatch.setattr(integrations, 'run', lambda *a, **k: pytest.fail('disabled role dependency'))
+    run_daily(system.root, workflow=system, instant=AT)
+    assert read_json(system.root / 'data/daily-candidates.json')['ids'] == ['job-one']
+    assert read_json(system.root / 'data/today.json') == original
+
+
+@pytest.mark.parametrize('missing', ['model', 'reasoning_effort'])
+def test_incomplete_run_agent_never_substitutes_a_default_or_starts_a_command(system, monkeypatch, missing):
+    import integrations
+    selected = dict(app='codex', model='fixture-model', reasoning_effort='high'); selected.pop(missing)
+    settings = read_json(system.root / 'settings.json')
+    settings.update(daily_run={'enabled': True, 'gather': True}, roles={'run-agent': selected})
+    write_json(system.root / 'settings.json', settings)
+    monkeypatch.setattr(integrations, 'run', lambda *a, **k: pytest.fail('incomplete role dependency'))
+    with pytest.raises(Refused) as error:
+        run_daily(system.root, workflow=system, instant=AT)
+    assert error.value.code == 'ROLE_INCOMPLETE'
+    assert not system.browser.opened and not system.browser.clicks

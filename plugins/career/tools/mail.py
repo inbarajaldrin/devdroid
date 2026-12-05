@@ -18,7 +18,7 @@ def category(subject):
         ('rejection', r'\b(unfortunately|not (?:be )?(?:moving|proceeding)|unsuccessful|rejected|other candidates)\b'),
         ('interview', r'\b(interview|schedule (?:a |your )?(?:call|meeting)|availability)\b'),
         ('assessment', r'\b(assessment|coding (?:test|challenge)|take.home|online test)\b'),
-        ('needs_answer', r'\b(action required|response (?:needed|required)|please (?:reply|respond)|question|need(?:s)? (?:an? |your )?(?:answer|response))\b'),
+        ('needs_answer', r'\b(action required|response (?:needed|required)|please (?:reply|respond|confirm|provide|send)|questions?|(?:can|could) you|(?:job )?offer|need(?:s)? (?:an? |your )?(?:answer|response))\b'),
         ('viewed', r'\b(viewed|application (?:was )?(?:seen|reviewed))\b'),
     ):
         if re.search(pattern, subject, re.I):

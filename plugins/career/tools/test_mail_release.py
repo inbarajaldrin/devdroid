@@ -289,3 +289,9 @@ def test_independent_mail_precedes_summary_when_daily_mail_stage_is_off(system, 
     monkeypatch.setattr(mail, 'run', lambda argv, **kwargs: envelope({'messages': [{'id': 'fresh'}]}) if argv[10] == 'list' else envelope(message('fresh')))
     tick(system.root, instant=AT)
     assert [event['message_id'] for event in read_json(system.root / 'data/daily-summary.json')['mail']] == ['fresh']
+
+
+@pytest.mark.parametrize('text', ['Recruiter has two questions', 'Could you confirm the start date?', 'Please provide your start date', 'Your job offer'])
+def test_recruiter_questions_and_offers_surface_as_needing_answer(text):
+    # These are untrusted triage hints; no reply or application mutation follows.
+    assert mail.category(text) == 'needs_answer'
