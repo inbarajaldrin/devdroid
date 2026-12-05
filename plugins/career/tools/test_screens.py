@@ -66,10 +66,20 @@ def test_joint_switch_waits_for_matching_installed_shell_receipt(tmp_path):
     published = dict(build='3', shell_hash=state['shell_hash'])
     write_json(tmp_path / 'data/ota/info.json', published)
     assert not screens.readiness(tmp_path)['ready']
-    write_json(tmp_path / 'data/ota/deploy_state.json', dict(installed_build=3, installed_shell_hash=state['shell_hash']))
+    write_json(tmp_path / '.private/phone/deploy-state.json', dict(installed_build=3, installed_shell_hash=state['shell_hash']))
     assert screens.readiness(tmp_path)['ready']
     published['build'] = '4'; write_json(tmp_path / 'data/ota/info.json', published)
     assert not screens.readiness(tmp_path)['ready']
+    assert screens.readiness(tmp_path, require_phone=False)['ready']
+
+
+def test_private_receipt_wins_over_legacy_receipt_and_handover_can_read_legacy(tmp_path):
+    expected = screens.shell_hash()
+    write_json(tmp_path / 'data/ota/info.json', dict(build='2', shell_hash=expected))
+    write_json(tmp_path / 'data/ota/deploy_state.json', dict(installed_build=2, installed_shell_hash=expected))
+    assert screens.readiness(tmp_path)['phone_ready']
+    write_json(tmp_path / '.private/phone/deploy-state.json', dict(installed_build=1, installed_shell_hash='old'))
+    assert not screens.readiness(tmp_path)['phone_ready']
 
 
 def test_authenticated_screen_contract_shared_by_both_api_mounts(system, api):
@@ -80,3 +90,12 @@ def test_authenticated_screen_contract_shared_by_both_api_mounts(system, api):
     phone = api('GET', '/screens?client=phone')[1]
     assert web == phone and web['protocol'] == 1
     assert api('GET', '/screens?client=other')[0] == 409
+
+
+def test_client_refresh_stamp_includes_changed_mods(system, api):
+    before = api('GET', '/stamp')[1]
+    write_json(system.root / 'mods/web/notes.json', dict(api_version=1, id='notes',
+        panels=[dict(id='note', label='Note', text='My notes')]))
+    after = api('GET', '/stamp')[1]
+    assert before['stamp'] != after['stamp'] and before['web'] == after['web']
+    assert api('GET', '/screens')[1]['mods']['enabled'][0]['id'] == 'notes'

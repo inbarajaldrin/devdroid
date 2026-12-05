@@ -1,4 +1,4 @@
-"""Real headless web preview and one-tap approval, served exclusively on loopback."""
+"""Real daily preview in headless Chrome with a synthetic coordinator dispatch boundary."""
 if __package__:
     from . import environment
 else:
@@ -18,7 +18,7 @@ import serve
 from isolated_home import REAL_HOME
 from test_daily import filled
 from test_workflow import seed, system
-from runtime import write_json
+from runtime import Refused, write_json
 from workflow import digest
 
 
@@ -40,12 +40,28 @@ def test_web_daily_preview_and_personal_tap(system, tmp_path, mode):
     write_json(system.adir('job-two') / 'review.json', review)
     system.dispatch('batch', operation='set', items=[dict(id=pid, why='Fixture review') for pid in ('job-one', 'job-two')])
     store = serve.Store(system.root / 'data/postings', system.root / 'data/applications'); store._workflow = system
+    requests = []
     class Handler(serve.Handler):
         token = 'synthetic-web-token'
         files_root = system.root
         deliver = False
         def log_message(self, *args):
             pass
+        def _api_post(self):
+            if self.path != '/daily/submit':
+                return super()._api_post()
+            if not self._authed():
+                return
+            # The parent owns current-request dispatch. This boundary checks the UI's
+            # exact displayed evidence using production daily validation, with no worker wake.
+            body = self._read_body(); requests.append(body)
+            import daily
+            try:
+                accepted = daily.approve(system, body['items'], body['batch_digest'], body['by'])
+                return self._json(202, dict(request_id='synthetic-request',
+                    applications=[dict(id=pid, state='queued') for pid in accepted['approved']], state='queued'))
+            except Refused as error:
+                return self._json(409, dict(error=str(error), code=error.code))
     Handler.store = store
     Handler.qpaths = questions.Paths(questions=system.root / 'data/questions', postings=store.dir,
                                     profile=system.root / 'profile.yml', applications=store.applications)
@@ -77,6 +93,9 @@ def test_web_daily_preview_and_personal_tap(system, tmp_path, mode):
                 text=True, capture_output=True, timeout=45)
             assert result.returncode == 0, result.stderr + result.stdout
             assert json.loads(result.stdout)['ok']
+            assert len(requests) == 1 and requests[0]['by'] == 'web'
+            assert [item['id'] for item in requests[0]['items']] == ['job-one', 'job-two']
+            assert all(item['seen'] for item in requests[0]['items']) and requests[0]['batch_digest']
             assert bool(system.record('job-one')['ruling'].get('submit_digest')) == (mode == 'approve')
             assert bool(system.record('job-two')['ruling'].get('submit_digest')) == (mode == 'approve')
             assert not system.browser.clicks

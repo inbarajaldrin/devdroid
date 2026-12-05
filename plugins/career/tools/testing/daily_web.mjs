@@ -57,7 +57,7 @@ try {
   }
   await evaluate("document.querySelector('.daily-review button.primary').click(); true");
   await wait(mode === 'stale' ? "!!document.querySelector('.daily-review [role=alert]')" :
-    "document.querySelector('.daily-review').innerText.includes('Approved 2 applications as previewed.')");
+    "document.querySelector('.daily-review').innerText.includes('Request synthetic-request: queued')");
   const result = await evaluate("document.querySelector('.daily-review').innerText");
   if (mode === 'stale') assert.match(result, /changed|Reload|review every application/i);
   console.log(JSON.stringify({ok: true, mode}));

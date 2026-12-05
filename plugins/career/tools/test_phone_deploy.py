@@ -78,6 +78,19 @@ def test_older_build_installs_and_notifies_through_text(ota_dir, monkeypatch):
     assert json.loads(D.state_path(ota_dir).read_text())["installed_build"] == 11
 
 
+def test_install_receipt_unlocks_joint_switch_and_same_build_is_not_installed_again(ota_dir, monkeypatch):
+    import screens
+    inf = O.info(ota_dir); inf['shell_hash'] = screens.shell_hash()
+    (ota_dir / 'info.json').write_text(json.dumps(inf))
+    assert not screens.readiness(ota_dir.parent.parent)['phone_ready']
+    assert run(monkeypatch, Phone(), ota_dir).action == 'installed'
+    assert D.state_path(ota_dir).is_file() and not (ota_dir / D.STATE_NAME).exists()
+    assert screens.readiness(ota_dir.parent.parent)['ready']
+    phone = Phone(build='11')
+    assert run(monkeypatch, phone, ota_dir).action == 'idle' and not phone.installed
+    assert screens.readiness(ota_dir.parent.parent)['ready']
+
+
 @pytest.mark.parametrize('settings',[{}, {'notifications':'Disabled'}, {'notifications':'Enabled'}])
 def test_phone_update_has_no_dm_fallback_or_optional_transport_dependency(ota_dir,monkeypatch,settings):
     monkeypatch.setattr(D,'devicectl',Phone())

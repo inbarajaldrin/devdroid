@@ -76,3 +76,9 @@ the matching published shell hash and build in a successful installation
 receipt. A published IPA alone cannot pass. Web-first onboarding explicitly
 uses `require_phone=False`. The migration operation owns the actual joint
 switch; the readiness probe neither starts services nor contacts devices.
+
+From the repository root, `python3 plugins/career/tools/testing/check_shell.py`
+builds the actual shipped source with the installed iOS SDK and warnings as
+errors, in temporary storage with signing disabled. `--sdk iphonesimulator`
+checks the simulator SDK instead. Neither command boots a simulator, contacts
+a phone, signs or installs an app.

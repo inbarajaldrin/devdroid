@@ -549,7 +549,10 @@ class Handler(BaseHTTPRequestHandler):
                             st = path.stat()
                             values.append(f'{path.name}:{st.st_mtime_ns}:{st.st_size}')
                     return hashlib.sha256('|'.join(values).encode()).hexdigest()
-                out = {'stamp':fingerprint(files), 'web':fingerprint(WEB_ROOT.glob('*'))}
+                import mods
+                mod_stamp = json.dumps(mods.load(workspace, 'phone'), sort_keys=True)
+                out = {'stamp':hashlib.sha256((fingerprint(files) + mod_stamp).encode()).hexdigest(),
+                       'web':fingerprint(WEB_ROOT.glob('*'))}
                 import ota
                 inf = ota.info(root / 'ota')
                 token_path = workspace / '.private/ota_token'

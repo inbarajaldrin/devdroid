@@ -2252,11 +2252,11 @@
     if (!res.ok) return;
     S.busy = true;
     try {
-      // The coordinator may ask the submit as a question too (applies_to.approve_submit); answering it is the same
-      // approval through the same gate, and the answer reaches the session like any other.
-      upsertPosting(await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`, { method: 'POST', body: { by: BY, from: 'preview', fill_digest: doc.fill_digest } }));
+      S.request = await api(`/postings/${encodeURIComponent(p.id)}/approve-submit`, { method: 'POST', body: {
+        by: BY, from: 'preview', fill_digest: doc.fill_digest, seen: doc.seen } });
       S.reviews.delete(p.id);
-      toast('Submit approved. Your agent submits it and tells you.');
+      toast(`Request ${S.request.request_id}: ${S.request.state}`);
+      refreshAll({quiet: true});
     } catch (e) {
       const missing = e.data && Array.isArray(e.data.missing) && e.data.missing.length ? e.data.missing.join('; ') : e.message;
       toast(`Not approved: ${missing}`, 'error', 9000);
