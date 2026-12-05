@@ -377,7 +377,7 @@ def render_answer_bindings(source, site):
     modules = sorted({name + '.py' for name, _ in (*expansion.functions, *expansion.constants) if name != CONTEXT_MODULE})
     return dict(files={'bound-answers.py': code, 'bound-answers.js': _command(site, operations)},
         command=dict(name='bound-answers', site=site, browser=False, transport='public',
-            help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations), public_core=True),
+            help='Resolve answers from an explicit career data snapshot: ' + ', '.join(operations)),
         source_modules=modules, proof=proof, replacements={root + '.py': list(operations)}, pending=[],
         context_schema=deepcopy(CONTEXT_SCHEMA), field_rules=field_rules,
         field_resolver=dict(version=1, enabled=True, company='answer-bindings', arguments=['--helper','resolve-field'],

@@ -65,7 +65,7 @@ def data(programs, site, operation, context, arguments=None):
 def test_source_is_ast_only_and_receipts_hash_exact_original_symbols(programs):
     for site, (_, rendered) in programs.items():
         assert rendered['pending'] == []
-        assert rendered['command']['name'] == 'bound-answers' and rendered['command']['public_core']
+        assert rendered['command']['name'] == 'bound-answers' and 'public_core' not in rendered['command']
         assert rendered['command']['browser'] is False and rendered['command']['transport'] == 'public'
         assert rendered['field_resolver']['arguments'] == ['--helper', 'resolve-field']
         for proof in rendered['proof']:
