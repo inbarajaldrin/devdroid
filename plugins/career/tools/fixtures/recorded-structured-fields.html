@@ -1,0 +1,22 @@
+<h1>Application</h1>
+<form id="application">
+  <section id="experience" aria-label="Work Experience">
+    <fieldset id="job-one"><legend>Work Experience 1</legend>
+      <label>Job Title<input id="title" value="Test Engineer"></label>
+      <fieldset id="start"><legend>From</legend>
+        <input id="start-month" data-automation-id="dateSectionMonth-input" aria-label="Month" placeholder="MM" required value="02">
+        <input id="start-year" data-automation-id="dateSectionYear-input" aria-label="Year" placeholder="YYYY" required value="2020">
+      </fieldset>
+    </fieldset>
+    <button id="add-job" type="button">Add Another</button>
+  </section>
+  <section id="education" aria-label="Education">
+    <fieldset id="education-one"><legend>Education 1</legend>
+      <label>School or University<input id="school" value="Example University"></label>
+      <label>From<input id="education-from" placeholder="YYYY" value="2016"></label>
+      <label>To (Actual or Expected)<input id="education-to" placeholder="YYYY" value="2020"></label>
+    </fieldset>
+    <button id="add-education" type="button">Add Another</button>
+  </section>
+  <button type="submit">Submit application</button>
+</form>
