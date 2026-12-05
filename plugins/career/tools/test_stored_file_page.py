@@ -5,6 +5,7 @@ else:
     import environment
 
 import json
+import re
 
 import pytest
 
@@ -28,13 +29,13 @@ def descriptor():
 def project(reader, descriptor, change='', initial=''):
     reader(HTML)
     expression = r'''(async()=>{
-      const dom=(ROOT)(document), node=selector=>document.querySelector(selector);
-      const readCards=(OBSERVER), native=(NATIVE), projection=(PROJECT);
-      const config=CONFIG;
-      INITIAL
+      const dom=(__ROOT__)(document), node=selector=>document.querySelector(selector);
+      const readCards=(__OBSERVER__), native=(__NATIVE__), projection=(__PROJECT__);
+      const config=__CONFIG__;
+      __INITIAL__
       let core=await native(false,{},[]), observed=readCards('dialog',config,dom);
-      let binding={version:1,enabled:true,material_role:'resume',name:'Resume',observer_sha256:HASH};
-      CHANGE
+      let binding={version:1,enabled:true,material_role:'resume',name:'Resume',observer_sha256:__HASH__};
+      __CHANGE__
       const freeze=value=>{if(value&&typeof value==='object'){Object.values(value).forEach(freeze);Object.freeze(value);}return value;};
       freeze(core);freeze(observed);freeze(binding);
       const before=JSON.stringify({core,observed,binding}), html=document.documentElement.outerHTML;
@@ -48,10 +49,11 @@ def project(reader, descriptor, change='', initial=''):
       const detached=page===null||page!==core&&page.fields!==core.fields&&page.unknown!==core.unknown;
       return {core,observed,binding,page,error,pure,detached,mutations,clicks:window.fixtureClicks};
     })()'''
-    for key, value in [('ROOT',root_source()),('OBSERVER',descriptor['observer']['source']),
-                       ('NATIVE',native_reader_source()),('PROJECT',PROJECT),('CONFIG',json.dumps(descriptor['config'])),
-                       ('HASH',json.dumps(descriptor['observer']['sha256'])),('INITIAL',initial),('CHANGE',change)]:
-        expression=expression.replace(key,value)
+    values={'ROOT':root_source(),'OBSERVER':descriptor['observer']['source'],
+            'NATIVE':native_reader_source(),'PROJECT':PROJECT,'CONFIG':json.dumps(descriptor['config']),
+            'HASH':json.dumps(descriptor['observer']['sha256']),'INITIAL':initial,'CHANGE':change}
+    expression=re.sub(r'__(ROOT|OBSERVER|NATIVE|PROJECT|CONFIG|HASH|INITIAL|CHANGE)__',
+                      lambda match:values[match.group(1)],expression)
     result=reader.command('eval',expression)
     assert result['pure'] and result['detached'] and result['mutations']==0 and result['clicks']==0, result
     assert not reader.posts
