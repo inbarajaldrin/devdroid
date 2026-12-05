@@ -34,6 +34,7 @@ class ApplicationSchema:
                     prefill.get('key_source') not in ('id','field_path','native_name') or
                     prefill.get('match') not in ('key-only','key-then-unique-label') or
                     prefill.get('url') not in ('current','record-or-current') or
+                    ('fallback' in prefill and prefill['fallback'] != 'record') or
                     prefill.get('unavailable') not in ('native-only','hold') or
                     prefill.get('api_only') not in ('report','unknown') or
                     not isinstance(prefill.get('metadata'),list) or

@@ -74,6 +74,30 @@ def test_source_phase_uses_distinct_raw_resolved_and_current_inputs(policy_sourc
     assert data.get('application_url')==('https://resolved.invalid/apply' if site=='ashby' and phase=='definition' else None)
 
 
+def test_current_primary_prefill_keeps_explicit_raw_record_fallback(policy_source):
+    descriptor=render_site_reads(policy_source,'greenhouse')['schema_resolver']
+    descriptor['policy']['prefill'].update(url='current',fallback='record')
+    adapter=Definitions([])
+    schema=ApplicationSchema(dict(site='greenhouse',schema_resolver=descriptor),
+        dict(id='job',url='https://raw.invalid/job',posting={'apply_url':'https://resolved.invalid/apply'}),
+        'https://current.invalid/step',phase='prefill',adapters=adapter)
+    argv=adapter.calls[0][0][2];data=json.loads(argv[argv.index('--input')+1])
+    assert data['url']=='https://current.invalid/step' and data['record_url']=='https://raw.invalid/job'
+    assert data['phase']=='prefill' and 'application_url' not in data
+    assert schema.resolver['policy']['prefill']['fallback']=='record'
+
+
+@pytest.mark.parametrize('fallback',[None,True,[], 'resolved-application'])
+def test_schema_rejects_unknown_prefill_reference_fallback_before_invocation(policy_source,fallback):
+    descriptor=render_site_reads(policy_source,'greenhouse')['schema_resolver']
+    descriptor['policy']['prefill']['fallback']=fallback
+    adapter=Definitions([])
+    with pytest.raises(Refused) as error:
+        ApplicationSchema(dict(site='greenhouse',schema_resolver=descriptor),dict(id='job',url='https://raw.invalid/job'),
+            'https://current.invalid/step',phase='prefill',adapters=adapter)
+    assert error.value.code=='ADAPTER_SCHEMA_POLICY' and not adapter.calls
+
+
 def test_only_definition_applies_one_terminal_suffix_and_keeps_raw_evidence(policy_source):
     fields=[definition('email','API-only label')]
     field=dict(id='email[]',name='Email',selector='#native')
