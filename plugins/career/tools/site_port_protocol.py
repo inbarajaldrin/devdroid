@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import re
 from pathlib import Path
 
 from runtime import Refused
@@ -22,26 +23,40 @@ def _module(name):
     return name
 
 
-def prepare_port(source,site,variant,rendered):
+def _prepare_port(source,site,variant,rendered,*,browser=False):
     """Return checked files/metadata; publication remains the caller's transaction."""
     identifier(site);identifier(variant)
     if not isinstance(rendered,dict) or not isinstance(rendered.get('files'),dict):
         raise Refused('ADAPTER_PORT_FORMAT','A detached port needs files and command metadata.')
     command=rendered.get('command')
+    commands=rendered.get('commands',{}) if browser else {}
+    if browser and not isinstance(commands,dict):
+        raise Refused('ADAPTER_PORT_FORMAT','Browser ports require an operation map.')
     pending=rendered.get('pending',[])
     if not isinstance(pending,list):
         raise Refused('ADAPTER_PORT_FORMAT','Port pending evidence must be a list.')
-    if command is None:
+    if command is None and not commands:
         if rendered['files'] or rendered.get('replacements') or rendered.get('proof'):
             raise Refused('ADAPTER_PORT_FORMAT','An unavailable port cannot publish files or replacement proofs.')
-        return dict(site=site,variant=variant,files={},command=None,pending=pending,source_files={},proof=[],replacements={})
+        return dict(site=site,variant=variant,files={},command=None,commands={},pending=pending,source_files={},proof=[],replacements={})
     if not isinstance(rendered.get('replacements',{}),dict):
         raise Refused('ADAPTER_PORT_FORMAT','Port replacements must name exact source symbols.')
-    if (not isinstance(command,dict) or command.get('browser') is not False or
+    if browser:
+        if command is not None or not commands:
+            raise Refused('ADAPTER_PORT_FORMAT','Browser ports declare only a nonempty read/fill operation map.')
+        for operation,spec in commands.items():
+            if (operation not in ('form','formfill') or not isinstance(spec,dict) or spec.get('browser') is not True or
+                    spec.get('transport')!='sign-in' or spec.get('site')!=site or
+                    spec.get('access')!=('read' if operation=='form' else 'write') or
+                    not isinstance(spec.get('domain'),str) or not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z0-9]+',spec['domain']) or
+                    not isinstance(spec.get('help'),str) or not spec['help'].strip()):
+                raise Refused('ADAPTER_PORT_FORMAT','Browser ports need exact declared domains and read/fill operations under sign-in.')
+            identifier(spec.get('name'))
+    elif (not isinstance(command,dict) or command.get('browser') is not False or
             command.get('transport')!='public' or command.get('site',site)!=site or
             not isinstance(command.get('help'),str) or not command['help'].strip()):
         raise Refused('ADAPTER_PORT_FORMAT','Detached data ports must use public, browser-free commands with help.')
-    identifier(command.get('name'))
+    if not browser:identifier(command.get('name'))
     if not rendered['files']:
         raise Refused('ADAPTER_PORT_FORMAT','An executable port must publish its command files.')
     files={}
@@ -88,8 +103,18 @@ def prepare_port(source,site,variant,rendered):
     if not isinstance(notes,list) or any(name not in files for name in notes):
         raise Refused('ADAPTER_PORT_FORMAT','Port notes must name emitted text files.')
     hashes={name:_sha(text.encode()) for name,text in sorted(files.items())}
-    return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command),notes=notes,
+    return dict(site=site,variant=variant,files=files,file_hashes=hashes,command=dict(command) if command else None,commands=commands,notes=notes,
         dependencies=rendered.get('dependencies',[]),context_schema=rendered.get('context_schema'),
         field_resolver=rendered.get('field_resolver'),source_files=source_files,proof=proofs,
         entry_resolver=rendered.get('entry_resolver'),entry_rules=rendered.get('entry_rules',[]),normalizations=rendered.get('normalizations',[]),
         field_rules=rendered.get('field_rules',[]),replacements=replacements,pending=pending)
+
+
+def prepare_port(source,site,variant,rendered):
+    """Validate a public data port; it can never acquire browser authority."""
+    return _prepare_port(source,site,variant,rendered)
+
+
+def prepare_browser_port(source,site,variant,rendered):
+    """Validate a source-proven browser port with exact sign-in routing."""
+    return _prepare_port(source,site,variant,rendered,browser=True)

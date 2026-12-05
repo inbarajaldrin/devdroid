@@ -19,13 +19,14 @@ from site_helper_port import port_helpers
 from site_helper_extensions import helper_tree
 from site_core_replacements import replacement
 from site_adapter_rewrites import protected_csrf_get
-from site_port_protocol import prepare_port
+from site_port_protocol import prepare_port, prepare_browser_port
 from site_public_search import render_public_search
 from site_schema_reads import render_site_reads
 from site_answer_bindings import render_answer_bindings
 from site_binding_proofs import binding_contract,apply_catalog,binding_operable
 from site_material_bindings import render_material_bindings
 from site_entry_bindings import render_entry_bindings
+from site_stored_files import render_stored_files
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -467,22 +468,29 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         if (root/'apply_workday.py').is_file() and any(isinstance(node,ast.FunctionDef) and node.name==symbol
                 for node in source.module('apply_workday')['tree'].body):
             candidates.append(('workday',variant,'detail',renderer))
+    if (root/'linkedin_page.py').is_file() and any(isinstance(node,ast.FunctionDef) and node.name=='select_card'
+            for node in source.module('linkedin_page')['tree'].body):
+        candidates.append(('linkedin','stored-files',None,render_stored_files))
     for site,variant,operation,renderer in candidates:
-        try:port=prepare_port(source,site,variant,renderer(source,site))
+        validator=prepare_browser_port if variant=='stored-files' else prepare_port
+        try:port=validator(source,site,variant,renderer(source,site))
         except Refused as error:
             if error.code not in ('ADAPTER_PLATFORM_PORT_REQUIRED','ADAPTER_ANSWER_DEPENDENCY','ADAPTER_ANSWER_UNSAFE','ADAPTER_ANSWER_BINDING'):raise
             pending.append(dict(site=site,source='session.py' if variant=='anonymous' else 'apply_'+site+'.py',reason=str(error),code=error.code));continue
         pending.extend(port['pending'])
-        if not port['command']:continue
+        if not port['command'] and not port['commands']:continue
         for name,text in port['files'].items():put(site,name,text)
         state=sites.setdefault(site,dict(commands={},sources=[]))
         state.setdefault('dependencies',[]).extend(name for name in port['source_files'] if name not in state.get('dependencies',[]))
-        state.setdefault('companies',{})[variant]=dict(version=1,commands={operation:port['command']},notes=port['notes'],
-            capabilities={operation:dict(status='implemented')})
-        capability=dict(status='implemented',company=variant,operation=operation,command=port['command']['name'],
+        commands=port['commands'] or {operation:port['command']}
+        state.setdefault('companies',{})[variant]=dict(version=1,commands=commands,notes=port['notes'],
+            capabilities={name:dict(status='implemented') for name in commands})
+        capability=dict(status='partial' if port['commands'] else 'implemented',company=variant,
             dependencies=port['dependencies'])
+        if port['commands']:capability['operations']=list(commands)
+        else:capability.update(operation=operation,command=port['command']['name'])
         state.setdefault('capabilities',{})[{'anonymous':'anonymous','source-read':'source_reads','answer-bindings':'answer_bindings',
-            'material-bindings':'material_data','entry-bindings':'entry_bindings'}[variant]]=capability
+            'material-bindings':'material_data','entry-bindings':'entry_bindings','stored-files':'stored_files'}[variant]]=capability
         if port['field_rules']:
             rules=state.setdefault('field_rules',[])
             rules.extend(rule for rule in port['field_rules'] if rule not in rules)

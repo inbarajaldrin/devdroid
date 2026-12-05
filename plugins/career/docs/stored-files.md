@@ -97,6 +97,15 @@ per-symbol replacement proofs. Whole `ensure_account_resume` and `choose_resume`
 effects remain pending, as do the parent integrations and final guard. The
 commands run; the emitted result is not an archived copy of the harness.
 
+`site_adapter_import.convert` stages these commands in the `stored-files`
+company layer of the LinkedIn adapter. Use
+`SiteAdapters.describe('linkedin', company='stored-files')` for its notes,
+partial capability and exact `www.linkedin.com` registration needs. Invoking
+the commands uses sign-in's jobs route, or the engine's owned execute hook.
+The public data-port entrance rejects these browser commands. The receipt
+keeps both whole routines pending even though the four primitives have
+matching source and fixture proofs.
+
 The legacy snapshots contain no proved immutable saved-file identity. The local
 fixture demonstrates a server asset exposed on `data-file-id`. Live LinkedIn
 must establish that capability before reuse can work; snapshots with only a

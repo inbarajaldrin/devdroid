@@ -12,11 +12,63 @@ from integrations import run as dependency_run
 from site_adapter_import import convert
 from site_adapters import SiteAdapters
 from site_company_import import convert_companies
+from site_adapter_import import Source
+from site_port_protocol import prepare_port, prepare_browser_port
+from site_stored_files import render_stored_files
 from test_site_companies import public_runtime
 from test_site_answer_bindings import snapshot
 from test_site_public_search import install_library_interpreter
 
 FIXTURES=Path(__file__).parent/'fixtures'
+
+
+def test_converted_saved_file_variant_routes_through_protected_or_owned_browser(tmp_path,public_runtime):
+    source=tmp_path/'source';source.mkdir()
+    original=Path(__file__).resolve().parents[1]/'fixtures/stored-files/linkedin_page.py'
+    shutil.copyfile(original,source/'linkedin_page.py')
+    before=(source/'linkedin_page.py').read_bytes()
+    clis=tmp_path/'clis';receipt=convert(source,clis)
+    api=SiteAdapters(clis);knowledge=api.describe('linkedin',company='stored-files')
+    assert knowledge['registration_needs']==[dict(account='jobs',site='linkedin',domains=['www.linkedin.com'],required_for=['form','formfill'])]
+    assert knowledge['capabilities']['stored_files']['status']=='partial'
+    port=next(port for port in receipt['ports'] if port['variant']=='stored-files')
+    assert set(port['commands'])=={'form','formfill'} and port['command'] is None
+    assert port['source_files']['linkedin_page.py']==hashlib.sha256(before).hexdigest()
+    assert set(port['replacements']['linkedin_page.py'])=={'load_registry','save_registry','_sha','select_card'}
+    assert any(set(row.get('definitions',[]))=={'ensure_account_resume','choose_resume'} for row in receipt['pending'])
+    assert not receipt['complete']
+    routed=[]
+    api.runner=lambda argv,**kwargs:(routed.append(argv) or '{"ok":true,"data":{"cards":[]}}')
+    api.invoke('linkedin','form',company='stored-files')
+    assert routed[0][2:]==['run','jobs','--site','linkedin','--','linkedin','stored-file-state']
+    assert routed[0][1].endswith('/sign-in.mjs')
+    context={'browser':{'handle':'jobs','tab':'fixture','account':'jobs','site':'linkedin','context':'proof'},'standinggrant':'fixture'}
+    calls=[]
+    def execute(request,*,context):
+        calls.append((request,context));return {'cards':[]}
+    result=api.invoke('linkedin','form',['--scope','dialog'],company='stored-files',execute=execute,context=context)
+    assert calls[0][0]['command']=='stored-file-state' and calls[0][1] is context
+    assert 'Saved resumes' in json.dumps(result['knowledge']['notes'])
+    with pytest.raises(Refused) as error:api.invoke('linkedin','submit',company='stored-files',execute=execute,context=context)
+    assert error.value.code=='CURRENT_REQUEST_REQUIRED' and len(calls)==1
+    assert (source/'linkedin_page.py').read_bytes()==before
+
+
+def test_browser_port_validation_cannot_extend_public_or_submit_authority(tmp_path):
+    from copy import deepcopy
+    source=tmp_path/'source';source.mkdir()
+    shutil.copyfile(Path(__file__).resolve().parents[1]/'fixtures/stored-files/linkedin_page.py',source/'linkedin_page.py')
+    original=Source(source);rendered=render_stored_files(original,'linkedin')
+    with pytest.raises(Refused) as error:prepare_port(original,'linkedin','stored-files',rendered)
+    assert error.value.code=='ADAPTER_PORT_FORMAT'
+    for change in ('submit','public','domain','proof','mixed'):
+        modified=deepcopy(rendered)
+        if change=='submit':modified['commands']['submit']=modified['commands']['formfill']
+        if change=='public':modified['commands']['formfill']['transport']='public'
+        if change=='domain':modified['commands']['form']['domain']='https://www.linkedin.com'
+        if change=='proof':modified['proof'][0]['source_sha256']='0'*64
+        if change=='mixed':modified['command']={'name':'data','browser':False,'transport':'public'}
+        with pytest.raises(Refused):prepare_browser_port(original,'linkedin','stored-files',modified)
 
 
 def test_shared_site_routing_and_required_field_helpers_execute_in_user_adapter(tmp_path,public_runtime):
