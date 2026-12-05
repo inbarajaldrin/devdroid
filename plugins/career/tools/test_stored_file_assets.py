@@ -172,7 +172,7 @@ def test_actual_lost_native_ack_keeps_journal_and_never_retries(native, failure)
         with pytest.raises(Refused): inspect(native, attempt)
     else:
         report = inspect(native, attempt)
-        assert report['receipt'] is None and report['hold'] == 'STORED_FILE_ASSETS_UNVERIFIED'
+        assert report['receipt'] is None and report['hold'] == 'STORED_FILE_ASSETS_UNCERTAIN'
         assert len(report['observed']['cards']) == 1
         assert not assets.store.path.exists()
         # Another application cannot adopt or bypass this context's uncertainty.
@@ -346,3 +346,32 @@ const program=new Command().name('opencli').option('--profile <name>').exitOverr
 try{await program.parseAsync(['node','opencli',...argv]);}catch(error){emitFailure(error);}
 finally{for(const bridge of bridges)await bridge.close();}
 '''
+
+
+def test_historical_receipt_cannot_resolve_unacknowledged_new_upload(native):
+    browser, boundary, assets, path, descriptor = native
+    prior = ensure(native)
+    old = boundary.command(browser, 'eval', 'JSON.parse(localStorage.assets)')
+    assert old[0]['id'] == prior['card']['id']
+    boundary.command(browser, 'eval', 'localStorage.assets="[]";true')
+    boundary.fail = 'upload'
+    with pytest.raises(Refused): ensure(native)
+    pending = active(native)
+    assert pending['state'] == 'upload-possible' and pending['evidence'] is None
+    assert pending['before']['cards'] == []
+    current = boundary.command(browser, 'eval', 'JSON.parse(localStorage.assets)')
+    assert len(current) == 1 and current[0]['id'] != old[0]['id']
+    # A prior owned asset reappearing does not acknowledge this possible upload.
+    boundary.command(browser, 'eval', 'localStorage.assets='+json.dumps(json.dumps(old+current))+';true')
+    before = deepcopy(read_json(boundary.sessions))
+    registry = assets.store.path.read_bytes()
+    for _ in range(2):
+        with pytest.raises(Refused) as error: ensure(native)
+        assert error.value.code == 'STORED_FILE_ASSETS_UNCERTAIN'
+    report = inspect(native, pending['id'])
+    assert report['hold'] == 'STORED_FILE_ASSETS_UNCERTAIN' and report['receipt'] is None
+    assert len(report['observed']['cards']) == 2
+    assert active(native)['state'] == 'upload-possible' and not active(native)['close_started']
+    assert boundary.count('upload') == 2 and read_json(boundary.sessions) == before
+    assert assets.store.path.read_bytes() == registry
+    assert len([a for a in boundary.dispatches if a[6:8] == ['tab','close']]) == 1

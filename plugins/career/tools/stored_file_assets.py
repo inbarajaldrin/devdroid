@@ -10,9 +10,10 @@ only the original five-field application lease may rebind a retained asset tab.
 
 An upload-possible record is durable before native dispatch. Missing byte/card
 acknowledgements remain uncertain; inspection never promotes historical evidence
-or filenames into receipts. A receipt already committed by StoredFiles before a
-crash can be recognized and closed by ensure without another upload. Uncertain
-close outcomes require explicit reconciliation; no close or upload is retried.
+or filenames into receipts. Recovery of an interrupted upload requires its
+recorded byte/card acknowledgement and an already-owned receipt for that exact
+asset. Uncertain close outcomes require explicit reconciliation; no close or
+upload is retried.
 """
 from __future__ import annotations
 
@@ -244,12 +245,14 @@ class StoredFileAssets:
     def _known(self, row, facade):
         if _material(row['material']['path']) != row['material']:
             _hold('MATERIAL_CHANGED', 'The local material changed since this attempt.', row['id'])
+        if row['state'] == 'upload-possible':
+            _hold('UNCERTAIN', 'No upload acknowledgement was recorded for this attempt; a prior receipt cannot resolve it.', row['id'])
         receipt = self.store.ensure(row['material']['path'], facade.context(), _ReadOnly(facade))
-        if row['state'] in ('upload-possible', 'evidence-received'):
+        if row['state'] == 'evidence-received':
             before = row['before']
             if (not isinstance(before, dict) or not isinstance(before.get('cards'), list) or
                     receipt['card']['id'] in {c.get('id') for c in before['cards']} or
-                    row['evidence'] is not None and receipt['card']['id'] != row['evidence'].get('card_id')):
+                    not isinstance(row['evidence'], dict) or receipt['card']['id'] != row['evidence'].get('card_id')):
                 _hold('UNCERTAIN', 'The existing receipt does not resolve this possible upload.', row['id'])
         if row['receipt'] is not None and receipt['id'] != row['receipt']:
             _hold('UNCERTAIN', 'The retained receipt differs from the current owned asset.', row['id'])
