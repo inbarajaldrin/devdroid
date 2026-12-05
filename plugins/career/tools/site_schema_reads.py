@@ -12,32 +12,27 @@ import json
 from site_adapters import identifier
 
 
-_HASHES = {
-    'apply_lever': {
-        '_Node': 'f2a3d4da93536a9bf09c04dc6d25a3609a3335623cee738445334e75a4c016b6',
-        '_Tree': 'ba0e98e1f23a266c8ee96fa85970bfe3c95970db981c58be79ff5ae1b3e8c772',
-        'public_fields': 'a5fb315aa9f728c06cc3c53834827432a9da3b89925e8e76011a6d4e3f97d30a',
-        'fetch_form': 'dc65398155bee8072435348e98be94361b7520473b7ee1553c0ad0a5c7b7179f'},
-    'lever_page': {'application_url': '82c58c84d08aaf237105635a7dd395b900d5caa6ce1c80d5b185c747afe3c425'},
-    'workable_page': {
-        'API': '2168e6d6593106764c82e49baf9e92962719e1ca82eabee419927a7ad3be213d',
-        'api_fields': 'cb9f6168457484f552a8ef0037b9d68fe4a58c555c28c2f533c4964a6542f8c7'},
-    'apply_smartrecruiters': {'oneclick_url': 'aa529bd340d03076ab0e0a61cb30a5c0ccee280de3ac1f432cf8701871151d93'},
-    'apply': {
-        'OPTION_KINDS': 'ca9cad7492a2f30a1b1bdf2dcfddf271a175ba912a211ab86618d9477d30fea4',
-        'norm_label': '0cffa0dc86a5d2d03361cb3d17a087870fc5051a0ba1f2cbef4ca7f172904fbb',
-        'GH_API': '2e9cd9ee7a2087674f394856067e70c1b56edaafdfcd23cb37b7ec7e0ba7e186',
-        'GH_KIND': '0a416a14fb90948a49c7da36f3341e1b4b4a3716e45dcf08821e8ebec41e9294',
-        'GH_SKIP': '2f9a315c918c0fd1e63f1dbc33cb8fd992fbd94d00aed28bd2396d62baeb681d',
-        'GH_EEO_LABEL': '95ee74bf69d5132e30d8f1617abae6939f5ee078c78370fc4ecccc490e7eaa6c',
-        'fetch_greenhouse_schema': 'ba61baf9492cff97f37a021f05940a79b0e1271465c81daa23b7403e42dc18c2',
-        'greenhouse_fields': '41be4b5186e060b47162befc01edcc467a1253f2963c9057a020220edb23532f',
-        'merge_greenhouse_fields': 'fb9fdb07305c33010fcef06487d174f45a10194dd3ab1a14ce2911282bae00e9',
-        'ASHBY_GRAPHQL': '49a3088a6fdb5e6e2f47563da2eacf154e7e89072338aa0d2f9a7220d38f8689',
-        'ASHBY_QUERY': '3c30edbb2345570a99b12645716af0c2b8fac3a296e83dfda8d34042910a3870',
-        'ASHBY_URL_RX': '32ec4381396944833d60819230f5193918ae6fd5c89e3b53e99b890903e98c5d',
-        'fetch_ashby_form': 'e24c43bd7861f841be63f305bbb54c46189575ac3a70cf8088feb839bc2dd14d'}
-}
+_HASHES = {'apply_lever': {'_Node': '14f85e4603ae1fe83703224e06095bfbf11b3c1376eba8d121666147f52b879d',
+                 '_Tree': '79f709e45fcd89d3abd927510e583b79c8b518de111d43178384475ba9597c24',
+                 'public_fields': '52dfbc7a66f80271306c0a1033821b37859ae6daba726ecfcf2a03f2a05cf2c3',
+                 'fetch_form': '22bdf327a0e35d56d275e58524db1a23d0e6bb9c0f78aba4789af84ce5816de7'},
+ 'lever_page': {'application_url': '157f6c0dfc0ea932e3be91225e82c6ddf25f26af9b39c6fab5d4dfa9c8dbd796'},
+ 'workable_page': {'API': '396929ef30ad698c5e4bf53111b08cef70dff6258c4496c2bc6ba1a5f4afffe6',
+                   'api_fields': '82e4097f23cba365a6443c124dfa04d4da49d723044a92e7df8ad0c006b665c4'},
+ 'apply_smartrecruiters': {'oneclick_url': 'c9e65e77e2e1c55db5ef07bd03a80fdc3337913a498fdd7b257aeb64b4c43b38'},
+ 'apply': {'OPTION_KINDS': '087f42e38ee22360351b2545c75a3823cd2e2950ac0fdd167169574acc0bb73d',
+           'norm_label': '2a30525978cd354537842637af2e1fdc91deb7bf6c92567a133cc0cb27976b6b',
+           'GH_API': '8d9265b9469b1857927924032d62f8afbda47672dc17450a7fe87a5d836746b4',
+           'GH_KIND': '5e7698b4beb4c4e320ada353fd5b647eac632e371ac1d671e644347fcf642894',
+           'GH_SKIP': 'bebbb651bbef56af682acbd2b1b305811efa4717107c8e619a1c1c97eab7a755',
+           'GH_EEO_LABEL': '934fec3d72bb5a9235012546f795297c288e877307d9dd145daafe450c0a6570',
+           'fetch_greenhouse_schema': 'b80522eabab3c555e24aa11bdbd61a224891d02b342067dc355e7274bf2e1d82',
+           'greenhouse_fields': 'a042af97a53a45df2f5502b3879ea6073a4e60f2b19559a12a44081a3b289425',
+           'merge_greenhouse_fields': 'c47768a70e9acb8160b9f18f60b2f4da79385a8ea694a7b86c04cb8d4f3d0257',
+           'ASHBY_GRAPHQL': 'd980bb77b5acd412cdc0e25284f9487c3e26136ab695a487875c63929757e2e1',
+           'ASHBY_QUERY': '75be444d607fccca98f507bc68ea758f6e0c00a87d8fc171f4b99388d1265c1f',
+           'ASHBY_URL_RX': '2d1386970cb9b3bbab3edc2142c5e1e3822db4d2f4ceb6fb80755e4291b05ef8',
+           'fetch_ashby_form': '56a8c9db06dbde8764f64a7bc00b659230519cd2d5284fb8260bbcd8b67ca52e'}}
 _SITES = {
     'lever': {'apply_lever': ['_Node', '_Tree', 'public_fields', 'fetch_form'], 'lever_page': ['application_url']},
     'workable': {'workable_page': ['API', 'api_fields']},
@@ -46,6 +41,18 @@ _SITES = {
                            'fetch_greenhouse_schema', 'greenhouse_fields', 'merge_greenhouse_fields']},
     'ashby': {'apply': ['ASHBY_GRAPHQL', 'ASHBY_QUERY', 'ASHBY_URL_RX', 'fetch_ashby_form']}
 }
+
+
+def _syntax(node):
+    """Structural recognition, independent of unparser quotes and optional AST fields."""
+    if isinstance(node, ast.AST):
+        return [type(node).__name__, {name: _syntax(value) for name, value in ast.iter_fields(node)
+                if value is not None and not (isinstance(value, list) and not value)}]
+    return [_syntax(value) for value in node] if isinstance(node, list) else node
+
+
+def _fingerprint(node):
+    return hashlib.sha256(json.dumps(_syntax(node), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def _definitions(tree):
@@ -82,7 +89,10 @@ def render_site_reads(source, site):
         output['source_modules'].append(module+'.py')
         for name in names:
             node = definitions.get(name)
-            fingerprint = hashlib.sha256(ast.unparse(node).encode()).hexdigest() if node else None
+            try:
+                fingerprint = _fingerprint(node) if node else None
+            except (TypeError, ValueError):
+                fingerprint = None
             if fingerprint != _HASHES[module][name]:
                 output['pending'].append(dict(site=site, source=module+'.py', definitions=[name],
                     reason='The public schema definition differs from its recognized executable port.'))

@@ -16,6 +16,7 @@ import pytest
 
 from runtime import CODE, Refused
 from site_adapter_import import Source
+import site_schema_reads
 from site_schema_reads import render_site_reads
 from test_site_companies import public_runtime
 
@@ -29,6 +30,55 @@ def source(tmp_path):
     root = tmp_path / 'originals'
     shutil.copytree(FIXTURES, root)
     return Source(root)
+
+
+def test_recognition_ignores_unparser_formatting_but_receipt_tracks_runtime(source, monkeypatch):
+    baseline = render_site_reads(source, 'greenhouse')
+    original = ast.unparse
+    target = next(node for node in source.module('apply')['tree'].body
+                  if isinstance(node, ast.FunctionDef) and node.name == 'greenhouse_fields')
+    # Recognition must survive a runtime changing its source formatting. Receipts
+    # deliberately retain that runtime's exact unparse representation for hooks.
+    monkeypatch.setattr(site_schema_reads.ast, 'unparse', lambda node: original(node)+('\n' if node is target else ''))
+    generated = render_site_reads(source, 'greenhouse')
+    assert generated['command'] and not generated['pending']
+    proof = next(row for row in generated['proof'] if row['symbol'] == 'greenhouse_fields')
+    assert proof['source_sha256'] == hashlib.sha256((original(target)+'\n').encode()).hexdigest()
+    assert proof['source_sha256'] != next(row['source_sha256'] for row in baseline['proof'] if row['symbol'] == 'greenhouse_fields')
+
+
+def test_structural_recognition_ignores_empty_optional_fields_but_keeps_semantic_values(source):
+    node = next(node for node in source.module('apply')['tree'].body
+                if isinstance(node, ast.FunctionDef) and node.name == 'greenhouse_fields')
+    extended = copy.deepcopy(node)
+    extended._fields = (*extended._fields, 'future_optional', 'future_empty')
+    extended.future_optional = None; extended.future_empty = []
+    assert site_schema_reads._fingerprint(extended) == site_schema_reads._fingerprint(node)
+    extended.future_optional = False
+    assert site_schema_reads._fingerprint(extended) != site_schema_reads._fingerprint(node)
+    assert site_schema_reads._fingerprint(ast.Constant(value=False)) != site_schema_reads._fingerprint(ast.Constant(value=0))
+
+
+def test_greenhouse_fstring_quote_variants_have_the_same_recognition(source):
+    path = source.root / 'apply.py'
+    text = path.read_text()
+    changed = text.replace('f"demographic_{q.get(\'id\')}"', 'f\'demographic_{q.get("id")}\'')
+    assert changed != text
+    path.write_text(changed)
+    generated = render_site_reads(Source(source.root), 'greenhouse')
+    assert generated['command'] and not generated['pending']
+
+
+@pytest.mark.parametrize('value', [b'changed source', 1j, Ellipsis])
+def test_changed_non_json_literals_stay_pending_instead_of_breaking_recognition(source, value):
+    path = source.root / 'apply.py'
+    tree = ast.parse(path.read_text())
+    target = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'greenhouse_fields')
+    target.body = [ast.Return(value=ast.Constant(value=value))]
+    path.write_text(ast.unparse(tree)+'\n')
+    generated = render_site_reads(Source(source.root), 'greenhouse')
+    assert generated['pending'] and generated['command'] is None
+    assert not generated['files'] and not generated['replacements'] and not generated['proof']
 
 
 def run_read(tmp_path, source, site, *, helper='schema', arguments=None, responses=None, generated=None):
