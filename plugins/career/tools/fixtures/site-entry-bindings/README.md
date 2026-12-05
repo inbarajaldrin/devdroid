@@ -49,6 +49,25 @@ and receives no inline declaration. This proof applies only to the Workday
 entry subset; it neither retires the whole function nor applies to another
 provider.
 
+Visible fields retain their source predicates even when the predicate is false.
+The sole populated false-branch readback accepted by the renderer is native
+checkbox `No` with write command `check`, a strict false profile boolean, and a
+self-controller binding whose `item_path` equals `when.path` and `when.equals`
+is true. A checked `Yes` is never cleared by an inferred rule. Other populated
+inactive values return `ADAPTER_ENTRY_BRANCH_MISMATCH`.
+
+Unknown or unconfirmed facts return `ADAPTER_ENTRY_FACT_REQUIRED` with their
+exact `profile_key`, question `type`, observed `selector`, source `binding`,
+native `field` and entry identity. Any hold prevents an actionable group plan;
+the retained metadata lets the core ask a scoped question without inventing a
+fact. Predicate facts are explicit booleans and use checkbox question type.
+
+`native-work.html` is a loopback fixture for the generated public command and
+the actual core Journey. It uses the original frozen Workday `FIELDS` reader.
+The checkbox begins at native `No`; false facts retain an end date, and true
+facts require one check followed by fresh observation after the fixture removes
+the now-irrelevant date controls. No fixture constructs an entry mapping.
+
 Run `/tmp/career-schedule-test-venv/bin/python -m pytest -q
 plugins/career/tools/test_site_entry_bindings.py` from the repository root.
 The public-command proof uses the real pinned OpenCLI registry with fixture

@@ -19,17 +19,18 @@ CONTEXT_SCHEMA = dict(version=1, required=['profile', 'answers'],
 
 # Canonical AST of the reviewed Workday function whose work/education branches
 # fill inline without an entry Save. A different AST needs its own proof.
-_WORKDAY_INLINE_SHA256 = '640a59d3effc1518a56d55c3675fe314d610ddb0bdeba5b9c6361535e13bc280'
+_WORKDAY_INLINE_AST_SHA256 = '8450a6d6120db7635fed988db2d7414962926b6c538bef2188762dc84ce74630'
 
 
 def _inline_completion(function):
-    digest = hashlib.sha256(ast.unparse(function).encode()).hexdigest()
-    if digest != _WORKDAY_INLINE_SHA256:
+    from site_schema_reads import _fingerprint
+    if _fingerprint(function) != _WORKDAY_INLINE_AST_SHA256:
         return None
     for node in ast.walk(function):
         name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else node.value if isinstance(node, ast.Constant) else None
         if isinstance(name, str) and 'save' in name.lower():
             return None
+    digest = hashlib.sha256(ast.unparse(function).encode()).hexdigest()
     return dict(mode='inline', evidence='Workday apply_workday.py:fill_my_experience AST sha256:' + digest +
         ' has no entry Save in any branch; inline completion requires full native readback of every bound field by the core planner.')
 
@@ -243,18 +244,36 @@ def resolve_entries(context, arguments):
                 item_path = rule['item_path']
                 value = raw(item.get(item_path))
                 condition = rule.get('when')
+                binding = dict(selector=field['selector'], item_path=item_path, **({'when':condition} if condition else {}))
+                # Coverage describes observed ownership even while a value is
+                # missing or its exact source predicate is currently false.
+                planned['fields'].append(binding)
+                def missing_fact(reason, fact_path, fact_type):
+                    hold(reason, code='ADAPTER_ENTRY_FACT_REQUIRED',
+                         profile_key=path+'.'+str(index)+'.'+fact_path, type=fact_type,
+                         selector=field['selector'],
+                         group_selector=group['selector'], entry_selector=entry['selector'],
+                         profile_path=path, item_index=index, binding=binding, field=field)
                 if condition:
-                    fact = raw(item.get(condition['path']))
-                    if not isinstance(fact, bool):
-                        hold('Source branch requires an explicit current boolean', selector=field['selector']); continue
+                    supplied = item.get(condition['path'])
+                    fact = raw(supplied)
+                    if not isinstance(fact, bool) or isinstance(supplied,dict) and supplied.get('confirm'):
+                        missing_fact('Source branch requires an explicit confirmed current boolean', condition['path'], 'checkbox'); continue
                     if fact != condition['equals']:
-                        if item_path == 'current' and field.get('value') not in (False, '', None):
-                            hold('Source only ticks current jobs; existing checkbox differs', selector=field['selector'])
+                        inactive_value = field.get('value')
+                        known_false_controller = (item_path == condition['path'] and condition['equals'] is True and fact is False and
+                            field.get('type') == 'checkbox' and (field.get('write') or {}).get('command') == 'check' and inactive_value == 'No')
+                        empty = inactive_value in ('', None) or known_false_controller
+                        if not empty:
+                            hold('Observed value differs from the inactive source branch; no clearing rule is proven',
+                                 code='ADAPTER_ENTRY_BRANCH_MISMATCH', selector=field['selector'],
+                                 profile_key=path+'.'+str(index)+'.'+condition['path'], type='checkbox', binding=binding, field=field)
                         continue
                 if path == 'work_history' and item_path == 'employer' and 'company' in item and raw(item['company']) != value:
                     hold('Canonical employer conflicts with source company', selector=field['selector']); continue
-                if value is None or value == '':
-                    hold('Observed entry field has no chosen profile value', selector=field['selector'], item_path=item_path); continue
+                supplied = item.get(item_path)
+                if value is None or value == '' or isinstance(supplied,dict) and supplied.get('confirm'):
+                    missing_fact('Observed entry field needs a confirmed profile fact', item_path, field.get('type') or 'text'); continue
                 if rule.get('transform') == 'year' and str(value) != str(value)[:4]:
                     hold('Source year projection needs explicit projected material', selector=field['selector']); continue
                 if path == 'education' and item_path == 'gpa' and raw(item.get('gpa_scale')) not in (None,'','4','4.0'):
@@ -264,7 +283,6 @@ def resolve_entries(context, arguments):
                     override = find_answer(answers, 'Field of Study')
                     if override and override != value:
                         hold('Saved Field of Study overrides the profile; explicit projection required', selector=field['selector']); continue
-                planned['fields'].append(dict(selector=field['selector'], item_path=item_path, **({'when':condition} if condition else {})))
             save = entry.get('save_control')
             if 'save_control' not in entry:
                 hold('Entry completion needs an explicit current Save observation',

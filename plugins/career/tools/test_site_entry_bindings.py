@@ -12,7 +12,9 @@ import sys
 import pytest
 
 from site_adapter_import import Source
-from site_entry_bindings import render_entry_bindings
+from site_entry_bindings import _inline_completion,render_entry_bindings
+from test_form_reader import reader
+from test_site_companies import public_runtime
 
 
 FIXTURE = Path(__file__).parent / 'fixtures/site-entry-bindings'
@@ -65,6 +67,14 @@ def test_source_is_only_ast_and_proof_is_a_subset(program):
     emitted = rendered['files']['entry-bindings.py']
     assert 'ensure_blocks' not in emitted and 'must never execute' not in emitted
     assert 'import workday_page' not in emitted and 'import session' not in emitted
+
+
+def test_inline_recognition_is_structural_and_evidence_uses_current_unparser():
+    function=next(n for n in ast.parse((FIXTURE/'apply_workday.py').read_text()).body if isinstance(n,ast.FunctionDef))
+    completion=_inline_completion(function)
+    assert completion['mode']=='inline'
+    assert hashlib.sha256(ast.unparse(function).encode()).hexdigest() in completion['evidence']
+    assert _inline_completion(ast.parse(ast.unparse(function)).body[0])==completion
 
 
 def test_current_entries_use_exact_observed_fields_and_profile_paths(program, observed):
@@ -214,18 +224,51 @@ def test_rooted_references_preserve_exact_observed_locator(program,observed):
     assert result(program,observed)['holds']
 
 
-@pytest.mark.parametrize('current,observed_value,holds',[(True,False,False),(False,False,False),(False,True,True)])
+@pytest.mark.parametrize('current,observed_value,holds',[
+    (True,False,False),(False,False,True),(False,True,True),
+    (True,'No',False),(True,'Yes',False),(False,'No',False),(False,'Yes',True)])
 def test_current_checkbox_preserves_source_tick_only_branch(program,observed,current,observed_value,holds):
     page=observed['page']
     observed['context']['profile']['work_history'][0]['current']=current
-    page['fields'].append(dict(selector='#is-current',type='checkbox',value=observed_value))
+    page['fields'].append(dict(selector='#is-current',type='checkbox',write={'command':'check'},value=observed_value))
     page['site_fields'].append(dict(aid='formField-currentlyWorkHere',refs={'box':{'sel':'#is-current','nth':None}}))
     page['repeaters'][0]['entries'][0]['field_selectors'].append('#is-current')
     data=result(program,observed)
     assert bool(data['holds'])==holds
     if not holds:
         bindings=[f for f in data['groups'][0]['entries'][0]['fields'] if f['item_path']=='current']
-        assert bool(bindings)==current
+        assert len(bindings)==1 and bindings[0]['when']==dict(path='current',equals=True)
+    else:
+        assert any(h['code']=='ADAPTER_ENTRY_BRANCH_MISMATCH' for h in data['holds'])
+
+
+@pytest.mark.parametrize('missing',['title','current','unconfirmed-title','unconfirmed-current'])
+def test_missing_facts_retain_exact_bindings_and_question_metadata(program,observed,missing):
+    item=observed['context']['profile']['work_history'][1]
+    name=missing.removeprefix('unconfirmed-')
+    if missing.startswith('unconfirmed-'):item[name]={'value':item[name],'confirm':True}
+    else:item.pop(name)
+    data=result(program,observed)
+    holds=[h for h in data['holds'] if h['code']=='ADAPTER_ENTRY_FACT_REQUIRED']
+    assert holds and data['groups']==[]
+    assert all(h['profile_key']=='work_history.1.'+name for h in holds)
+    assert all(h['type']==('checkbox' if name=='current' else 'text') for h in holds)
+    assert all(h['binding']['selector']==h['field']['selector'] and h['entry_selector']=='#job-old' for h in holds)
+    if name=='current':assert holds[0]['binding']['when']==dict(path='current',equals=False)
+
+
+@pytest.mark.parametrize('contract',['required-checkbox','text-type','wrong-write'])
+def test_false_no_readback_tolerance_requires_exact_native_controller(program,observed,contract):
+    page=observed['page']
+    field=dict(selector='#is-current',type='checkbox',write={'command':'check'},value='No',required=True)
+    if contract=='text-type':field['type']='text'
+    if contract=='wrong-write':field['write']['command']='fill'
+    observed['context']['profile']['work_history'][1]['current']=False
+    page['fields'].append(field)
+    page['site_fields'].append(dict(aid='formField-currentlyWorkHere',refs={'box':{'sel':'#is-current','nth':None}}))
+    page['repeaters'][0]['entries'][1]['field_selectors'].append('#is-current')
+    data=result(program,observed)
+    assert bool(data['holds'])==(contract!='required-checkbox')
 
 
 @pytest.mark.parametrize('key',['profile','answers'])
@@ -247,13 +290,81 @@ def test_other_sites_are_not_claimed():
     assert render_entry_bindings(Source(FIXTURE),'lever')['files']=={}
 
 
-@pytest.mark.parametrize('scenario',['complete','uncertified','legacy-id'])
+@pytest.fixture
+def generated_journey(tmp_path,monkeypatch,reader,public_runtime,request):
+    """Real generated public command, original FIELDS reader and owned loopback Chrome."""
+    import integrations
+    from integrations import OpenCLIBrowser
+    from runtime import read_json,write_json
+    from site_adapters import OPENCLI_VERSION
+    from test_workflow import Agents,Text,make_system
+    from workflow import Workflow
+    import yaml
+    current=request.param
+    rendered=render_entry_bindings(Source(FIXTURE),'workday')
+    home=tmp_path/'adapter-home';monkeypatch.setattr(Path,'home',classmethod(lambda cls:home))
+    site=home/'.opencli/clis/workday';site.mkdir(parents=True)
+    for name,text in rendered['files'].items():(site/name).write_text(text)
+    legacy=json.loads((FIXTURE.parent/'site-state/workday.json').read_text())
+    read_source='async(hashes,catalog,core)=>{'+legacy['PRELUDE']+'\ncore.site_fields=('+legacy['FIELDS']+')();'+'''
+    for(const group of core.repeaters){
+      const scope=document.querySelector(group.selector);
+      const entries=scope?[...scope.children].filter(el=>el.matches('fieldset')):[];
+      group.observed_complete=scope?.id==='work' && entries.length===group.entries.length &&
+        entries.every(el=>VIS(el) && !el.hidden && group.entries.some(e=>document.querySelector(e.selector)===el));
+    }return core;}'''
+    (site/'reader.js').write_text(read_source)
+    write_json(site/'package.json',{'type':'module'})
+    resolver=deepcopy(rendered['entry_resolver'])
+    resolver['files']={name:hashlib.sha256(text.encode()).hexdigest() for name,text in rendered['files'].items()}
+    write_json(site/'career.json',dict(version=1,opencli=OPENCLI_VERSION,site='workday',
+        platform=dict(version=1,commands={},reader=dict(path='reader.js',sha256=hashlib.sha256(read_source.encode()).hexdigest()),entry_resolver=resolver),
+        companies={'entry-bindings':dict(version=1,commands={'detail':rendered['command']})}))
+    base=make_system(tmp_path)
+    profile=base.profile();profile['work_history']=[dict(title='Engineer',employer='Example Co',current=current,end=None if current else '2021-12')]
+    (tmp_path/'profile.yml').write_text(yaml.safe_dump(profile))
+    settings=read_json(tmp_path/'settings.json');settings.update(live_browser_writes='Enabled',notifications='Disabled')
+    write_json(tmp_path/'settings.json',settings)
+    first=reader((FIXTURE/'native-work.html').read_text())
+    checkbox,=[f for f in first['fields'] if f['type']=='checkbox']
+    assert checkbox['value']=='No' and checkbox['write']=={'command':'check'}
+    end,=[f for f in first['fields'] if f['type']=='date-parts']
+    assert first['fields'].index(end)<first['fields'].index(checkbox)
+    record=base.record('job-one');record.update(url=reader.url,adapter='workday');base.save(record)
+    def data_run(argv,**kwargs):
+        assert 'site-adapter-public.mjs' in argv[1]
+        process=subprocess.run(argv,text=True,capture_output=True)
+        assert process.returncode==0,process.stderr
+        return process.stdout
+    monkeypatch.setattr(integrations,'run',data_run)
+    browser=OpenCLIBrowser(settings,root=tmp_path,runner=reader.runner)
+    workflow=Workflow(tmp_path,browser=browser,agents=Agents(),text=Text())
+    workflow.dispatch('pick','job-one',decision='approved')
+    return workflow,reader,current
+
+
+@pytest.mark.parametrize('generated_journey',[False,True],indirect=True)
+def test_generated_entry_bindings_drive_actual_core_journey(generated_journey):
+    workflow,reader,current=generated_journey
+    workflow.dispatch('fill','job-one')
+    fill=workflow.fill('job-one')
+    assert fill['complete'] and all(row['verified'] for row in fill['rows'])
+    assert reader.command('eval',"[document.getElementById('job-title').value,document.getElementById('job-employer').value,document.getElementById('job-current').checked,window.checks,window.adds,window.finalClicks]")==['Engineer','Example Co',current,int(current),0,0]
+    if current:
+        assert reader.command('eval',"document.getElementById('job-end')===null")
+    else:
+        assert reader.command('eval',"[document.getElementById('end-month').value,document.getElementById('end-year').value]")==['12','2021']
+    assert not reader.posts and not (workflow.root/'.private/current-requests').exists()
+
+
+@pytest.mark.parametrize('scenario',['complete','uncertified','legacy-id','unknown-current'])
 def test_entry_bindings_through_public_opencli(program,observed,tmp_path,browser_dependencies,scenario):
     root,_=program
     clis=tmp_path/'clis';shutil.copytree(root,clis/'workday')
     runner=Path(__file__).parent/'testing/opencli_site_adapters.mjs'
     if scenario=='uncertified':observed['page']['repeaters'][0].pop('observed_complete')
     if scenario=='legacy-id':observed['page']['site_fields'][0]['refs']['input']={'id':'new-title'}
+    if scenario=='unknown-current':observed['context']['profile']['work_history'][1].pop('current')
     arguments=dict(helper='resolve-entries',context=json.dumps(observed['context']),input=json.dumps({'page':observed['page']}))
     process=subprocess.run(['node',str(runner),browser_dependencies['opencli'],str(clis),'workday','entry-bindings',json.dumps(arguments)],
         text=True,capture_output=True,timeout=30)
@@ -265,3 +376,7 @@ def test_entry_bindings_through_public_opencli(program,observed,tmp_path,browser
         assert all(g['observed_complete'] is True for g in actual['groups'])
         assert all(e['completion']['mode']=='inline' for e in actual['groups'][0]['entries'])
         assert 'completion' not in actual['groups'][1]['entries'][0]
+    if scenario=='unknown-current':
+        missing,=[h for h in actual['holds'] if h['code']=='ADAPTER_ENTRY_FACT_REQUIRED']
+        assert missing['profile_key']=='work_history.1.current' and missing['type']=='checkbox'
+        assert missing['binding']['item_path']=='end' and missing['selector']=='#old-end'
