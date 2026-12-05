@@ -67,3 +67,20 @@ def test_public_ownership_is_read_proof_and_mutation_requires_fresh_site_grant(t
     allowed=False
     with pytest.raises(Refused):browser.authorize_write()
     assert [call[call.index('--action')+1]for call in calls if 'context' in call]==['read','fill','fill']
+
+
+def test_search_cli_uses_actual_adapter_protocol_without_a_browser(tmp_path,monkeypatch):
+    import os
+    import subprocess
+    import sys
+    install(tmp_path,monkeypatch)
+    entry=tmp_path/'fixture-sign-in.mjs'
+    entry.write_text("if(JSON.stringify(process.argv.slice(2))!==JSON.stringify(['run','jobs','--site','example','--','example','search','--query','engineer']))process.exit(4);console.log(JSON.stringify({ok:true,data:[{title:'Engineer',url:'https://example.invalid/role'}]}));")
+    from pathlib import Path
+    env={**os.environ,'HOME':str(tmp_path),'SIGN_IN_SCRIPT':str(entry)}
+    command=Path(__file__).with_name('site_adapters.py')
+    result=subprocess.run([sys.executable,str(command),'--site','example','search','--query','engineer'],env=env,capture_output=True,text=True)
+    assert result.returncode==0,result.stderr
+    data=json.loads(result.stdout)
+    assert data['result']['data'][0]['title']=='Engineer'
+    assert data['knowledge']['notes'][0]['path']=='NOTES.md'

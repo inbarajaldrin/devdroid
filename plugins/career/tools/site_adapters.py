@@ -177,3 +177,28 @@ class SiteAdapters:
             except (ValueError, TypeError) as error:
                 raise Refused('ADAPTER_RECEIPT', 'The adapter returned no JSON receipt; inspect before retrying.') from error
         return dict(result=result, knowledge=knowledge)
+
+
+def main(argv=None):
+    """The scanner and agent entrance for the same installed adapter routing."""
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--site', required=True)
+    parser.add_argument('--company')
+    parser.add_argument('--application')
+    parser.add_argument('operation', choices=COMMANDS)
+    parser.add_argument('arguments', nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    result = SiteAdapters().invoke(args.site, args.operation, args.arguments,
+                                  company=args.company, application=args.application)
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    import sys
+    try:
+        sys.exit(main())
+    except Refused as error:
+        print(json.dumps({'ok':False,'code':error.code,'error':str(error)}), file=sys.stderr)
+        sys.exit(1)

@@ -46,12 +46,28 @@ const defaults = JSON.parse(readFileSync(resolve(HERE, 'defaults.json'), 'utf8')
 const scanSettings = () => ({...defaults.scan, ...settings().scan});
 
 function detectApi(company) {
+  if (company.adapter) return {adapter:company.adapter};
   if (typeof company.feed_recipe === 'string') {
     const path = resolve(WORKSPACE, company.feed_recipe);
     if (!path.startsWith(WORKSPACE + '/')) throw new Error('Feed recipes belong in your workspace');
     return yaml.load(readFileSync(path, 'utf8'));
   }
   return company.feed_recipe || company.feed || null;
+}
+export function readAdapter(company, invoke = spawnSync) {
+  const args = [resolve(HERE, 'site_adapters.py'), '--site', company.adapter];
+  if (company.adapter_company) args.push('--company', company.adapter_company);
+  if (company.adapter_application) args.push('--application', company.adapter_application);
+  args.push('search', ...(company.search_arguments || []));
+  const result = invoke(process.env.CAREER_PYTHON || 'python3', args, {encoding:'utf8'});
+  let envelope;
+  try { envelope = JSON.parse(result.status === 0 ? result.stdout : result.stderr); } catch {}
+  if (result.error || result.status !== 0) throw Object.assign(new Error(envelope?.error || 'Site adapter search refused'), {code:envelope?.code || 'ADAPTER_SEARCH'});
+  const receipt = envelope?.result;
+  const jobs = receipt?.ok === true ? receipt.data : receipt;
+  if (!Array.isArray(jobs) || jobs.some(job => !job || typeof job.title !== 'string' || typeof job.url !== 'string'))
+    throw Object.assign(new Error('Site search must return posting title and URL rows'), {code:'ADAPTER_SEARCH_FORMAT'});
+  return jobs;
 }
 export function countryFromLocation(location, rules = scanSettings().countries) {
   const matches = rules.filter(([,pattern]) => new RegExp(pattern, 'i').test(location || ''));
@@ -263,7 +279,7 @@ async function main() {
     const api = c._api;
     const row = { company: c.name, feed: c.feed_recipe, found: 0, matched: 0, abroad: 0, added: 0, error: '' };
     try {
-      const jobs = await readFeed(api);
+      const jobs = api.adapter ? readAdapter(c) : await readFeed(api);
       row.found = jobs.length;
       for (const j of jobs) {
         const { pass, domainHit } = titleFilter(j.title, c.require_domain === true);
@@ -278,7 +294,7 @@ async function main() {
         const variantOf = firstByKey.has(k) ? firstByKey.get(k) : null;
         if (!variantOf) firstByKey.set(k, j.url);
         offers.push({...j, country:j.country || c.country || countryFromLocation(j.location), company:c.name,
-          login:c.login, site:c.login, page_script:c.page_script, job_key:j.job_key || j.url,
+          login:c.login, site:c.login, adapter:c.adapter, adapter_company:c.adapter_company, job_key:j.job_key || j.url,
           domainHit, locUnknown:loc.unknown, variantOf, source:'company-feed'});
       }
     } catch (e) {
@@ -348,7 +364,7 @@ function savePostings(offers, date) {
     const path = resolve(postings, id + '.json');
     if (existsSync(path)) continue;
     const rec = {id, kind: 'job', company: offer.company, title: offer.title, url: offer.url,
-      status: 'new', login:offer.login || null, site:offer.login || null, page_script:offer.page_script || null, job_key:offer.job_key, country:offer.country || null, source: offer.source, first_seen: date, location: offer.location,
+      status: 'new', login:offer.login || null, site:offer.login || null, adapter:offer.adapter || null, adapter_company:offer.adapter_company || null, job_key:offer.job_key, country:offer.country || null, source: offer.source, first_seen: date, location: offer.location,
       posting: {apply_url: offer.url, description: offer.description || null, posted_on: offer.posted_on || null, updated_on: offer.updated_on || null, pay: offer.pay || null}, variant_of: offer.variantOf || null, ruling: {decision: null}, history: []};
     Object.assign(rec.posting, payFields(rec.posting, settings().pay));
     writeFileSync(path, JSON.stringify(rec, null, 2) + '\n', {flag:'wx', mode:0o600});

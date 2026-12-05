@@ -176,3 +176,19 @@ test('cursor pagination follows a next token even when a page is shorter than it
     assert.equal(rows.length,2);assert.equal(calls.length,2);
   }finally{globalThis.fetch=original;}
 });
+
+test('installed OpenCLI search uses the jobs route and retains adapter identity', async()=>{
+  const {readAdapter,detectApi}=await import('./scan.mjs');
+  const company={name:'Example',login:'example',adapter:'example',adapter_company:'company',search_arguments:['--query','engineer']};
+  assert.deepEqual(detectApi(company),{adapter:'example'});
+  const calls=[];
+  const jobs=readAdapter(company,(binary,args,options)=>{
+    calls.push({binary,args,options});
+    return {status:0,stdout:JSON.stringify({result:{ok:true,data:[{title:'Engineer',url:'https://example.invalid/role'}]},knowledge:{notes:[]}})};
+  });
+  assert.equal(jobs[0].title,'Engineer');
+  assert.match(calls[0].args[0],/site_adapters\.py$/);
+  assert.deepEqual(calls[0].args.slice(1),['--site','example','--company','company','search','--query','engineer']);
+  assert.throws(()=>readAdapter(company,()=>({status:1,stderr:JSON.stringify({code:'GRANT_REQUIRED',error:'Site grant required'})})),{code:'GRANT_REQUIRED'});
+  assert.throws(()=>readAdapter(company,()=>({status:0,stdout:JSON.stringify({result:{ok:true,data:[{title:'No URL'}]}})})),{code:'ADAPTER_SEARCH_FORMAT'});
+});
