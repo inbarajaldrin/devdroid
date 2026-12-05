@@ -34,14 +34,34 @@ def _imports(node):
     return None
 
 
+def _import_paths(node):
+    if not _imports(node):
+        return {}
+    if isinstance(node, ast.Import):
+        return {item.asname or item.name.split('.')[0]: item.name if item.asname else item.name.split('.')[0]
+                for item in node.names}
+    return {item.asname or item.name: node.module+'.'+item.name for item in node.names}
+
+
+def _qualified(node, imports):
+    if isinstance(node, ast.Name):
+        return imports.get(node.id)
+    if isinstance(node, ast.Attribute):
+        base = _qualified(node.value, imports)
+        return base+'.'+node.attr if base else None
+    return None
+
+
 def port_helpers(tree, selected=None):
     imports, globals_, functions = [], set(), {}
+    import_paths = {}
     constants = {}
     for node in tree.body:
         names = _imports(node)
         if names:
             imports.append(node)
             globals_.update(names)
+            import_paths.update(_import_paths(node))
         elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             try:
                 ast.literal_eval(node.value)
@@ -70,6 +90,10 @@ def port_helpers(tree, selected=None):
         local |= {n.name for n in ast.walk(node) if isinstance(n, ast.ExceptHandler) and n.name}
         local |= {n.name for n in ast.walk(node) if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n is not node}
         safe = True
+        paths = {key: value for key, value in import_paths.items() if key not in local}
+        for inner in ast.walk(node):
+            if isinstance(inner, (ast.Import, ast.ImportFrom)):
+                paths.update(_import_paths(inner))
         for inner in ast.walk(node):
             if isinstance(inner, (ast.Import, ast.ImportFrom)):
                 imported = _imports(inner)
@@ -82,7 +106,8 @@ def port_helpers(tree, selected=None):
             if isinstance(inner, ast.Attribute) and inner.attr.startswith('__'):
                 safe = False
             if isinstance(inner, ast.Call):
-                if isinstance(inner.func, ast.Attribute) and inner.func.attr not in METHODS:
+                if (isinstance(inner.func, ast.Attribute) and inner.func.attr not in METHODS and
+                        _qualified(inner.func, paths) not in {'difflib.SequenceMatcher', 'datetime.date.today'}):
                     safe = False
                 elif not isinstance(inner.func, (ast.Name, ast.Attribute)):
                     safe = False

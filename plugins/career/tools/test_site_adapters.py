@@ -2,6 +2,10 @@
 import environment
 import hashlib
 import json
+import ast
+import subprocess
+import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -10,6 +14,36 @@ from runtime import Refused
 from site_adapters import SiteAdapters
 from site_adapter_import import convert, plan_import
 from test_form_reader import reader
+
+
+def test_pure_helper_gate_allows_only_named_readonly_stdlib_additions(tmp_path):
+    from site_helper_port import port_helpers
+    tree=ast.parse('''
+import difflib as matching
+from datetime import date as day
+def score(left,right):
+    return matching.SequenceMatcher(None,left,right).ratio()
+def elapsed(year,month,day_of_month):
+    return (day.today()-day(year,month,day_of_month)).days
+def unknown(value):
+    return value.SequenceMatcher(None,"a","b").ratio()
+def shadow(day):
+    return day.today()
+def disk():
+    return open("personal.json").read()
+def browser(page):
+    return page.read()
+''')
+    ported=port_helpers(tree)
+    assert ported['helpers']==['elapsed','score']
+    assert set(ported['pending'])=={'unknown','shadow','disk','browser'}
+    program=tmp_path/'helpers.py';program.write_text(ported['source'])
+    def call(helper,arguments):
+        result=subprocess.run([sys.executable,str(program)],input=json.dumps({'helper':helper,'arguments':arguments}),
+                              text=True,capture_output=True,check=True)
+        return json.loads(result.stdout)
+    assert call('score',{'left':'robot','right':'robot'})==1.0
+    assert call('elapsed',{'year':2000,'month':1,'day_of_month':1})==(date.today()-date(2000,1,1)).days
 
 # This suite verifies the protocol; test_site_state.py exercises real normalization.
 FIXTURE_NORMALIZER = '((core, observation) => ({...core,site_state:observation.state,site_fields:observation.fields}))'
