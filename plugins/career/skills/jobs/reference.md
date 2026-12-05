@@ -175,16 +175,7 @@ that channel separately before scheduling intake. See
 role output contracts, watcher import, cursor recovery and synthetic checks.
 
 
-## Daily review, forwarded links and mail replies
-
-The Today web screen offers **Review daily applications** for prepared forms. It shows each answer, attachment hash, completed consent box, terms and exact fill digest. One personal tap approves precisely those previews through the existing box and submit gates. Reviewer warnings, unacknowledged workflow notices, pending edits, unresolved application comments and open or unread coordinator questions hold the list. A workflow notice stops holding after explicit personal box approval when no edit, missing fact or further personal review remains; reviewer warnings still hold. Changed material, answers, boxes or fills require a new preview; stale requests save no decisions. The approval entrance makes no browser writes, submissions, notifications or coordinator calls. It does not complete consent or other personal actions.
-
-```sh
-python3 tools/career.py --home /path/to/workspace daily preview job-one job-two > /path/to/workspace/daily-preview.json
-python3 tools/career.py --home /path/to/workspace daily approve --preview-file /path/to/workspace/daily-preview.json
-```
-
-Terminal approval requires the person to type yes. Without ids, preview selects ready applications from the saved batch. HTTP uses authenticated `GET /daily` (optional `?ids=job-one,job-two`) or `POST /daily/preview {ids:[...]}`, followed by `POST /daily/approve {items:[{id,seen}],batch_digest,by:"web"}`. The response contains the complete fill, review and client preview for each application. Use the returned digests unchanged.
+## Intake and mail details
 
 Each intake channel defaults off and has an independent setting in `settings.json`: `intake_channels.CHANNEL = {"enabled":false,"quota":null}`. Quotas report accepted links today; they never enable a channel, create a goal, authorize a fill or submit, or stop/expand a search. Forwarded links need a live public HTTPS destination. Credentials, unsafe redirects and dead links refuse. Known posting URLs, normalized tracking variants and saved application variants deduplicate. New records are explicitly untrusted, with company and role left unknown until reviewed.
 
@@ -244,23 +235,4 @@ the independent standalone scan; `daily_run.scan: false` alone would leave it
 eligible. This fragment enables no service and grants no application approval.
 Queue only explicitly forwarded links with `daily_run.py --home WORKSPACE
 enqueue HTTPS_URL --channel forwarded`, then use `daily_run.py --home WORKSPACE
-run` for a requested run. For an activated harness, both the outer Career folder
-and its `harness/` folder work as `WORKSPACE` or the scheduler's `CAREER_HOME`;
-both resolve settings, locks, queued links and run state inside `harness/`.
-
-For a separate, explicitly enabled application-preparation workflow, the public
-sequence is `career.py pick A approved`, `career.py fill A`, `career.py park A`,
-then `career.py pick B approved` and `career.py fill B`, with the same workspace
-selected through `--home` on every command. Park requires a complete, read-back,
-agent-reviewed form without a submission approval or attempt; any refusal keeps
-its slot. The person makes each pick through its terminal prompt or the app.
-Preview both with `career.py daily preview A B` saved to a workspace
-file, let the person inspect it, then let the person run `career.py daily approve
---preview-file FILE` and type yes. Approval does not submit. A separately enabled
-runner submit stage processes active B first, then reopens A through
-`resume-approved` only if the exact saved fill/review, current material, identity,
-live content and personal decision remain valid. The runner supplies the current
-saved digests; they are not the daily preview's `seen` or `batch_digest` values.
-Warnings, unanswered coordination and changed contexts hold for personal review;
-attempted or uncertain submissions are never resumed. The mail/intake-only
-fragment above deliberately disables both application stages.
+run` for a requested run. The migration importer maps an existing harness into the standard home before any scheduled writer starts.
