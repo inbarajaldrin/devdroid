@@ -115,10 +115,15 @@ def reader(tmp_path_factory,browser_dependencies):
         def runner(argv):
             from runtime import Refused
             if argv[0]=='node' and argv[1].endswith('browser-runtime.mjs'):
-                return json.dumps({'ok':True,'data':{'binary':'/fixture/pinned/opencli','version':'2.0.2'}})
+                return json.dumps({'ok':True,'data':{'binary':'/fixture/pinned/opencli','version':'2.0.3'}})
             if argv[0]=='node':
-                assert argv[2]=='check'
-                return json.dumps({'ok':True,'data':{'account':argv[3],'site':argv[5],'status':'signed-in','contextId':'fixture-context'}})
+                assert argv[2]=='context'
+                from urllib.parse import urlsplit
+                parsed=urlsplit(argv[argv.index('--url')+1]);action=argv[argv.index('--action')+1]
+                return json.dumps({'ok':True,'data':{'account':argv[3],'site':argv[5],
+                    'status':'browser-context','contextId':'fixture-context','origin':parsed.scheme+'://'+parsed.netloc,
+                    'resource':parsed.scheme+'://'+parsed.netloc+(parsed.path or '/'), 'action':action,
+                    'granted':action!='read','authentication':'not-asserted'}})
             result=subprocess.run(['node',str(helper),package,*argv[1:]],env=env,text=True,capture_output=True,timeout=60)
             if result.returncode:
                 try:code=json.loads(result.stdout).get('error',{}).get('code','FIXTURE_REFUSED')

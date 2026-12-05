@@ -81,13 +81,20 @@ class CurrentRequests:
             write_json(self.directory / 'latest.json', {**latest, **dict.fromkeys(entries, request_id)})
             return record
 
-    def validate(self, workflow, request_id, pid, *, state="pending"):
+    def selection(self, request_id, pid, *, intent=None, state='pending'):
         record = self.read(request_id)
         entry = record.get('applications', {}).get(pid)
         latest = read_json(self.directory / 'latest.json', {})
-        if (record.get('by') not in PERSON_BY or record.get('intent') not in ('submit','apply') or
-                not entry or entry.get('state') != state or latest.get(pid) != request_id):
-            raise Refused('CURRENT_REQUEST_REQUIRED', 'This request no longer authorizes a submission for this application.')
+        if (record.get('by') not in PERSON_BY or not entry or entry.get('state') != state or
+                latest.get(pid) != request_id or (intent is not None and record.get('intent') != intent)):
+            raise Refused('CURRENT_REQUEST_REQUIRED', 'This request is no longer current for this application.')
+        return record
+
+    def validate(self, workflow, request_id, pid, *, state='pending'):
+        record = self.selection(request_id, pid, state=state)
+        if record.get('intent') not in ('submit','apply'):
+            raise Refused('CURRENT_REQUEST_REQUIRED', 'A request to fill never authorizes submission.')
+        entry = record['applications'][pid]
         actual = self.snapshot(workflow, pid)
         keys = ('fill_digest','review_digest','material_digest') if record['intent'] == 'submit' else ('approved_content','material_digest')
         if any(entry.get(key) != actual.get(key) for key in keys):

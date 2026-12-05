@@ -20,19 +20,20 @@ def _ids(workflow, ids):
 
 
 def _holds(workflow, pid, rec, fill, review):
+    policy = workflow.settings.get('review_policy', {})
     reasons = [str(value) for value in (rec.get('preview_notes') or []) +
                ((rec.get('summary_ai') or {}).get('flags') or [])]
     for box in review.get('boxes', []):
         acknowledged = (box.get('state') == 'approved' and box.get('approved_by') in PERSON_BY
                         and not any(box.get(key) for key in ('needs_apply', 'requires_person', 'missing')))
-        if any(flag.get('severity') != 'info' and not (
+        if policy.get('reviewer_flags',True) and any(flag.get('severity') != 'info' and not (
                 flag.get('severity') == 'warn' and flag.get('source') == 'workflow' and acknowledged)
                for flag in box.get('flags', [])):
             reasons.append('Review flagged answer individually: ' + box['name'])
         if box.get('needs_apply'):
             reasons.append('Apply the edited answer: ' + box['name'])
     from field_policy import personal_control
-    stops = read_json(workflow.root / '.private/human-stops.json', [])
+    stops = read_json(workflow.root / '.private/auth-stops.json', [])
     for row in (fill or {}).get('rows', []):
         personal = personal_control({**row, **workflow.field_rule(row)}) or row.get('field_name', row['name']) in stops
         if personal and (row.get('type') != 'checkbox' or not row.get('human_completed')):
@@ -60,7 +61,7 @@ def _item(workflow, pid):
     data = dict(id=pid, record=rec, fill=fill, review=review, preview=client,
                 gate=workflow.gate(pid), holds=_holds(workflow, pid, rec, fill, review),
                 material_digest=workflow.material_digest(rec),
-                answers_digest=digest(read_json(workflow.root / 'data/answers.json', {})))
+                answers_digest=digest(read_json(workflow.answer_path('saved.json'), {})))
     return dict(data, seen=digest(data), fill_digest=digest(fill))
 
 
@@ -103,7 +104,7 @@ def approve(workflow, items, batch_digest, by='web'):
             from workspace import Workspace
             source_workspace = Workspace(workflow.root)
             staged_root.mkdir(mode=0o700)
-            for name in ('settings.json', 'profile.yml', 'WRITING.md', 'field-rules.json', 'companies.yml'):
+            for name in ('settings.json', 'profile.yml', 'writing.md', 'rulings.md', 'WRITING.md', 'field-rules.json', 'companies.yml'):
                 source = source_workspace.material / name
                 if source.is_file():
                     shutil.copy2(source, staged_root / name)
@@ -115,6 +116,7 @@ def approve(workflow, items, batch_digest, by='web'):
                         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                         shutil.copy2(path, destination)
             copy_state(source_workspace.data, staged_root / 'data')
+            copy_state(source_workspace.material / 'answers', staged_root / 'answers')
             originals = {rec['id']: rec for rec in source_workspace.records('postings')}
             for pid, rec in originals.items():
                 copy_state(workflow.adir(pid), staged_root / 'data/applications' / slug(pid))
@@ -127,17 +129,17 @@ def approve(workflow, items, batch_digest, by='web'):
                 destination = staged_root / 'data/applications/TRACKER.md'
                 destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 shutil.copy2(tracker, destination)
-            stops = workflow.root / '.private/human-stops.json'
+            stops = workflow.root / '.private/auth-stops.json'
             if stops.is_file():
                 (staged_root / '.private').mkdir(mode=0o700)
-                shutil.copy2(stops, staged_root / '.private/human-stops.json')
+                shutil.copy2(stops, staged_root / '.private/auth-stops.json')
             class NoExternal:
                 def __getattr__(self, name):
                     raise Refused('DAILY_PREVIEW_REQUIRED', 'Finish form preparation before daily approval.')
             staged = Workflow(staged_root, browser=NoExternal(), agents=NoExternal(), text=NoExternal())
             # Material remains at its chosen workspace paths; only decisions are staged.
             staged.material_digest = workflow.material_digest
-            baseline = {p:p.read_bytes() for p in (staged_root / 'data').rglob('*') if p.is_file()}
+            baseline = {p:p.read_bytes() for directory in ('data','answers') for p in (staged_root / directory).rglob('*') if p.is_file()}
             for item in current['items']:
                 for box in item['review'].get('boxes', []):
                     if box.get('state') != 'approved':
@@ -171,6 +173,9 @@ def approve(workflow, items, batch_digest, by='web'):
                             rec.pop('materials', None)
                         text = json.dumps(rec, indent=2, ensure_ascii=False) + '\n'
                 updates.append((target, text))
+            for path in sorted((staged_root / 'answers').rglob('*')):
+                if path.is_file() and path.read_bytes() != baseline.get(path):
+                    updates.append((workflow.root / path.relative_to(staged_root),path.read_text()))
             if _preview(workflow, ids)['batch_digest'] != batch_digest:
                 raise Refused('STALE_APPROVAL', 'The workspace changed during review. Reload the daily list.')
             for target, text in updates:

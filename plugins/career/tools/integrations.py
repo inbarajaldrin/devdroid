@@ -331,24 +331,45 @@ class OpenCLIBrowser:
             raise Refused("BROWSER_RUNTIME", "Use the verified browser runtime installed by sign-in.")
         return binary
 
-    def _proof(self, account, site):
+    def _proof(self, account, site, url, *, action='read'):
         self._allowed()
         self._runtime()
         path = script("SIGN_IN_SCRIPT", "scripts/sign-in.mjs", ".devdroid/browser/runtime/scripts/sign-in.mjs")
         try:
-            receipt = json.loads(self.runner(["node", path, "check", account, "--site", site]))
+            receipt = json.loads(self.runner(["node", path, "context", account, "--site", site,
+                                               "--url", url, "--action", action]))
             proof = receipt.get("data") if isinstance(receipt, dict) and receipt.get("ok") is True else None
         except (Refused, ValueError) as error:
-            raise Refused("HUMAN_SIGN_IN", "Confirm the selected account through /sign-in before continuing.") from error
+            raise Refused("BROWSER_CONTEXT", "Prove the chosen jobs browser and site grant through /sign-in.") from error
+        parsed = urlsplit(url)
+        resource = parsed.scheme+'://'+parsed.netloc+(parsed.path or '/')
         if (not isinstance(proof, dict) or proof.get("account") != account or proof.get("site") != site or
-                proof.get("status") != "signed-in" or not isinstance(proof.get("contextId"), str) or not proof["contextId"].strip()):
-            raise Refused("HUMAN_SIGN_IN", "/sign-in must return a signed-in proof and its verified context for this account and employer.")
+                proof.get("status") != "browser-context" or proof.get('action') != action or
+                proof.get('resource') != resource or proof.get('origin') != parsed.scheme+'://'+parsed.netloc or
+                (action != 'read' and proof.get('granted') is not True) or
+                not isinstance(proof.get("contextId"), str) or not proof["contextId"].strip()):
+            raise Refused("BROWSER_CONTEXT", "/sign-in must prove this owned browser, exact origin and requested site action.")
         return proof["contextId"]
+
+    def authorize_write(self, *, upload=False):
+        if self.state is None:
+            raise Refused('NO_ACTIVE_FORM', 'Attach the owned application context first.')
+        if self.state.get('guest_probe'):
+            if self._guest_proof(self.state['account'], self.state['accounts']) != self.state['context']:
+                raise Refused('PROBE_PROFILE', 'The disposable probe context changed.')
+            return
+        current = self._proof(self.state['account'], self.state['site'],
+                              self.state.get('choice_url') or self.state['origin'],
+                              action='upload' if upload else 'fill')
+        if current != self.state['context']:
+            raise Refused('BROWSER_CONTEXT', 'The granted browser differs from this application context.')
 
     def _command(self, verb, *args, target=True):
         self._allowed()
         if self.state is None:
             raise Refused("NO_ACTIVE_FORM", "Attach the saved career application first.")
+        if verb in ('fill','upload','click','check','uncheck','select','type','keys'):
+            self.authorize_write(upload=verb == 'upload')
         argv = [self._runtime(), "--profile", self.state["context"], "browser", "--session", self.state["handle"], verb]
         options = (["--tab", self.state["tab"]] if target else []) + ["--window", "background"]
         argv += options + ["--", *args] if any(str(arg).startswith("-") for arg in args) else [*args, *options]
@@ -364,7 +385,7 @@ class OpenCLIBrowser:
         from runtime import company_url
         company_url(url)
         self.state = None
-        context = self._proof(account, site)
+        context = self._proof(account, site, url)
         self.state = {"context":context, "handle":handle, "account":account, "site":site, "origin":url,
                       'posting_id':getattr(self,'posting_id',None)}
         result = self._command("open", url, target=False)
@@ -454,7 +475,7 @@ class OpenCLIBrowser:
             raise Refused("TAB_MISSING", "The saved browser session is unavailable; resume the job.")
         if state.get('guest_probe'):
             raise Refused('PROBE_ONLY', 'A guest probe cannot attach as a signed-in application.')
-        context = self._proof(state["account"], state["site"])
+        context = self._proof(state["account"], state["site"], state["origin"])
         if context != state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed; do not attach the old application to another account.")
         self.state = state
@@ -467,20 +488,11 @@ class OpenCLIBrowser:
         current = read_json(self.root / 'data/active.json', {})
         posting_id = (self.state or {}).get('posting_id') or getattr(self,'posting_id',None) or current.get('posting_id','')
         rec = read_json(self.root / 'data/postings' / (posting_id + '.json'), {})
-        selected = rec.get('page_script')
-        companies_path = self.root / 'companies.yml'
-        if companies_path.is_file():
-            import yaml
-            companies = (yaml.safe_load(companies_path.read_text()) or {}).get('companies', [])
-            company = next((c for c in companies if c.get('name') == rec.get('company')), {})
-            selected = company.get('page_script') or selected
-        script = None
-        if selected:
-            path = (self.root / selected).resolve()
-            if not path.is_relative_to(self.root.resolve()) or not path.is_file():
-                raise Refused('PAGE_SCRIPT', 'Choose a readable page script inside your workspace.')
-            script = path.read_text().strip().removesuffix(';')
-        rules = json.dumps(read_json(self.root / 'field-rules.json', {}))
+        from workflow import Workflow
+        owner = Workflow(self.root, browser=self, posting_id=posting_id or None)
+        knowledge = owner.adapter_knowledge(rec)
+        script = knowledge['reader']['source'].strip().removesuffix(';') if knowledge and knowledge.get('reader') else None
+        rules = json.dumps(read_json(owner.answer_path('labels.json'), {}))
         prompt_reader = Path(__file__).with_name('prompt-page.js').read_text().strip()
         from field_policy import HUMAN_SCOPE_FIELDS
         confirmed_scopes = []
@@ -538,7 +550,7 @@ class OpenCLIBrowser:
             field.human_completed=completed.has(field.name) && (field.type==='checkbox' && (!field.required || field.value==='Yes') || field.type==='radio' && (field.options || []).includes(field.value));
           return page;
         })"""
-        source = source.replace('BASE', base).replace('PROMPT_READER', prompt_reader).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/human-stops.json', [])))
+        source = source.replace('BASE', base).replace('PROMPT_READER', prompt_reader).replace('PAGE_SCRIPT', script or 'null').replace('RULES', rules).replace('STOPS',json.dumps(read_json(self.root / '.private/auth-stops.json', [])))
         source = source.replace('CONFIRMED_SCOPES',json.dumps(confirmed_scopes)).replace('HUMAN_SCOPE_KEYS',json.dumps(HUMAN_SCOPE_FIELDS))
         return source
 
@@ -546,7 +558,7 @@ class OpenCLIBrowser:
         if not isinstance(page,dict) or not isinstance(page.get('fields'),list):return
         from workflow import personal_control
         with locked(self.root / '.human-stops'):
-            stops = read_json(self.root / '.private/human-stops.json', [])
+            stops = read_json(self.root / '.private/auth-stops.json', [])
             previous = list(stops)
             for field in page.get('fields', []):
                 raw = next((f for f in page.get('safety_fields',[]) if f.get('selector')==field.get('selector')), {})
@@ -558,12 +570,26 @@ class OpenCLIBrowser:
                     for key in keys:
                         if key and key not in stops:stops.append(key)
                 field['human_only'] = bool(stopped)
-            if stops != previous:write_json(self.root / '.private/human-stops.json',stops)
+            if stops != previous:write_json(self.root / '.private/auth-stops.json',stops)
+
+    def _adapter(self, operation, execute, *, context=None):
+        from workflow import Workflow
+        pid = (self.state or {}).get('posting_id') or getattr(self,'posting_id',None)
+        if not pid: return execute(None, context=context)
+        owner = Workflow(self.root, browser=self, posting_id=pid)
+        rec = owner.record(pid)
+        company = owner.company(rec)
+        site = company.get('adapter') or rec.get('adapter')
+        if not site: return execute(None, context=context)
+        from site_adapters import SiteAdapters
+        return SiteAdapters().invoke(site, operation, company=company.get('adapter_company'),
+                                     application=rec.get('adapter_application'), execute=execute, context=context)['result']
 
     def _raw_read(self):
         if self.state is None:
             raise Refused('NO_ACTIVE_FORM', 'Attach the saved career application first.')
-        page = self._command('eval', self._reader()+'(true,'+json.dumps(self.state.get('choice_catalog',{}))+')')
+        page = self._adapter('form', lambda request,context=None:
+            self._command('eval', self._reader()+'(true,'+json.dumps(self.state.get('choice_catalog',{}))+')'))
         self._remember_stops(page)
         return page
 
@@ -755,8 +781,6 @@ class OpenCLIBrowser:
             reasons = page["unreadable"] if isinstance(page["unreadable"], list) else []
             raise Refused("FORM_UNREADABLE", "The reader cannot account for every application control"
                           + (": " + "; ".join(dict.fromkeys(str(r)[:160] for r in reasons[:6])) if reasons else "."))
-        if page.get("account_creation"):
-            raise Refused("HUMAN_ACCOUNT", "The person must create their own account.")
         for raw in page.get('safety_fields', []):
             if personal_control(raw):
                 matched = next((f for f in page.get('fields', []) if f.get('selector') == raw.get('selector')), {})
@@ -764,13 +788,12 @@ class OpenCLIBrowser:
                     raise Refused('SENSITIVE_FIELD', 'A native personal action cannot be cleared by a workspace reader.')
         if any(personal_control(field) and not field.get("human_completed") for field in page.get("fields", [])):
             raise Refused("SENSITIVE_FIELD", "The person must handle passwords, codes, consent, terms and account creation.")
-        if not page.get("confirmation") and any((control.get("in_form", True) or control.get("blocking")) and control.get("tag") != "a" and ACCOUNT_CONTROL.search(control.get("name", "") + " " + control.get("visible_name", "")) and not (
-                control.get("tag") == "a" and str(control.get("href", "")).startswith("https://") and
-                re.fullmatch(r"terms(?: and conditions| of use| of service)?", control.get("name", ""), re.I))
-                for control in [*page.get("controls", []), *page.get("safety_controls", [])]):
-            raise Refused("HUMAN_ACCOUNT", "A visible account or consent control belongs to the person.")
 
     def fill(self, name, value, kind):
+        return self._adapter('formfill', lambda request,context=None: self._fill(name,value,kind))
+
+    def _fill(self, name, value, kind):
+        self.authorize_write(upload=kind == 'file')
         field = self._field(name)
         if field.get("type", "text") != kind:
             raise Refused("FIELD_CONTRACT", "The field type changed before its write.")
@@ -878,6 +901,7 @@ class OpenCLIBrowser:
 
 
     def repeater(self, name, action, *, entry=None):
+        self.authorize_write()
         from structured_fields import act_repeater
         page = self.read()
         candidates = [r for r in page.get('repeaters', []) if r.get('name') == name]
@@ -886,6 +910,7 @@ class OpenCLIBrowser:
         return act_repeater(self, candidates[0], action, entry=entry)
 
     def prompt_action(self, name, operation, selection):
+        self.authorize_write()
         from prompt_fields import choose_prompt_option, commit_prompt_search
         field = self._field(name)
         handlers = {'option':choose_prompt_option, 'commit':commit_prompt_search}
@@ -932,7 +957,7 @@ class OpenCLIBrowser:
         raise Refused("STEP_CONTRACT", "The form did not return to its first step.")
 
     def prepare_submit(self):
-        context = self._proof(self.state["account"], self.state["site"])
+        context = self._proof(self.state["account"], self.state["site"], self.state.get("choice_url") or self.state["origin"])
         if context != self.state["context"]:
             raise Refused("IDENTITY_OR_PAGE", "The verified context changed before submission.")
     def preflight_submit(self, name, approved=None, context=None):
@@ -944,28 +969,31 @@ class OpenCLIBrowser:
     def _submission_guard(self, name, approved, *, dry_run, context=None):
         from current_requests import CurrentRequests
         from workflow import Workflow
-        if not isinstance(context, dict):
-            raise Refused('CURRENT_REQUEST_REQUIRED', 'Only the current exact application request can submit.')
-        pid, request_id = context.get('posting_id'), context.get('current_request_id')
-        if not pid or (self.state or {}).get('posting_id') != pid:
-            raise Refused('APPLICATION_CONTEXT', 'The request must own this application browser context.')
-        owner = Workflow(self.root, browser=self, posting_id=pid)
-        requests = CurrentRequests(self.root)
-        requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
-        if context != owner.submit_context(pid, request_id):
-            raise Refused('STALE_REQUEST', 'The authorized browser, answers, review or material changed.')
-        if not dry_run:
-            intent = read_json(owner.adir(pid) / 'submit-intent.json', {})
-            if intent.get('current_request_id') != request_id or not intent.get('attempted_at'):
-                raise Refused('CURRENT_REQUEST_REQUIRED', 'The engine must record this exact attempt before submission.')
-        if self.state and self.state.get('guest_probe'):
+        owner = requests = None
+        if not dry_run or context is not None:
+            if not isinstance(context, dict):
+                raise Refused('CURRENT_REQUEST_REQUIRED', 'Only the current exact application request can submit.')
+            pid, request_id = context.get('posting_id'), context.get('current_request_id')
+            if not pid or (self.state or {}).get('posting_id') != pid:
+                raise Refused('APPLICATION_CONTEXT', 'The request must own this application browser context.')
+            owner = Workflow(self.root, browser=self, posting_id=pid)
+            requests = CurrentRequests(self.root)
+            requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
+            if context != owner.submit_context(pid, request_id):
+                raise Refused('STALE_REQUEST', 'The authorized browser, answers, review or material changed.')
+            if not dry_run:
+                intent = read_json(owner.adir(pid) / 'submit-intent.json', {})
+                if intent.get('current_request_id') != request_id or not intent.get('attempted_at'):
+                    raise Refused('CURRENT_REQUEST_REQUIRED', 'The engine must record this exact attempt before submission.')
+        if not dry_run and self.state and self.state.get('guest_probe'):
             raise Refused('PROBE_ONLY', 'Guest probes can fill and inspect; submission is disabled.')
         if approved is None:
             raise Refused("GATE", "Submission requires the approved rows, not just a button name.")
         rows, prefix, url, contract = approved
-        saved = owner.fill(pid)['steps'][-1]
-        if (rows, prefix, url, contract) != (saved['rows'], saved.get('prefix'), saved['url'], saved):
-            raise Refused('STALE_REQUEST', 'The guarded comparison must use the exact current application rows and terms.')
+        if owner is not None:
+            saved = owner.fill(pid)['steps'][-1]
+            if (rows, prefix, url, contract) != (saved['rows'], saved.get('prefix'), saved['url'], saved):
+                raise Refused('STALE_REQUEST', 'The guarded comparison must use the exact current application rows and terms.')
         if dry_run and any((row.get('write') or {}).get('command')=='inspect-choice' for row in rows):
             self.read(refresh_choices=True)
         if name != (contract.get("submit_control") or {}).get("name"):
@@ -981,7 +1009,11 @@ class OpenCLIBrowser:
         reader = '(hashFiles => '+self._reader()+'(hashFiles,'+catalog+'))'
         from reader_source import submit_source
         expression = submit_source(reader, payload, CODE / 'tools/submit-page.js')
-        receipt = self._command("eval", expression)
+        def execute(request, *, context=None):
+            if requests is not None:
+                requests.validate(owner, request_id, pid, state='pending' if dry_run else 'claimed')
+            return self._command('eval', expression)
+        receipt = execute(None, context=context) if dry_run else self._adapter('submit', execute, context=context)
         if dry_run and isinstance(receipt, dict) and receipt.get("career_preflight") is True and receipt.get("nonce") == payload["nonce"]:
             return receipt
         if dry_run:

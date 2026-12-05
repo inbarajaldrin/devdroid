@@ -231,7 +231,7 @@ class Workflow:
                 missing.append("review threshold changed; rebuild the fill")
             if not review.get("agent_reviewed_at"):
                 missing.append("the agent reviewer has not reviewed the filled form")
-            memory = read_json(self.root / "data/answers.json", {})
+            memory = read_json(self.answer_path('saved.json'), {})
             for row in fill["rows"]:
                 saved = memory.get(self.cache_key(row, rec, personal=True)) or memory.get(self.cache_key(row, rec))
                 if row.get("source") == "reused" or (saved and saved.get("edited_at") and saved.get("value") != "Ask me every time"):
@@ -401,6 +401,16 @@ class Workflow:
         self.save(rec)
         return rec
 
+    def answer_path(self, name, *, write=False):
+        canonical = self.root / 'answers' / name
+        legacy = self.root / ({'saved.json':'data/answers.json', 'earlier.json':'data/earlier_answers.json',
+                               'labels.json':'field-rules.json'}[name])
+        return canonical if write or canonical.exists() or not legacy.exists() else legacy
+
+    def writing_path(self):
+        canonical = self.root / 'writing.md'
+        return canonical if canonical.exists() else self.root / 'WRITING.md'
+
     def profile(self):
         path = self.root / "profile.yml"
         if not path.is_file():
@@ -418,9 +428,13 @@ class Workflow:
         earlier = self.earlier_answers()
         if earlier:
             material["earlier_answers"] = earlier
-        writing = self.root / "WRITING.md"
+        writing = self.writing_path()
         if writing.is_file():
             material["writing_rules"] = writing.read_text()
+        rulings = self.root / 'rulings.md'
+        if rulings.is_file(): material['rulings'] = rulings.read_text()
+        knowledge = self.adapter_knowledge(rec)
+        if knowledge: material['site_knowledge'] = knowledge
         return material
 
     def active(self, pid):
@@ -464,8 +478,6 @@ class Workflow:
     def page(self, page, url, *, prefix=None, allow_empty=False):
         if isinstance(page, dict) and page.get("unreadable"):
             raise Refused("FORM_UNREADABLE", "The application contains controls the reader cannot inspect.")
-        if isinstance(page, dict) and page.get("account_creation"):
-            raise Refused("HUMAN_ACCOUNT", "The person must create their own account.")
         if not isinstance(page, dict) or page.get("blocked") or page.get("challenge") or page.get("signed_out"):
             raise Refused("HUMAN_SIGN_IN", "Stop for the person to handle account sign-in or a challenge through /sign-in.")
         if not page.get("identity_verified") or company_url(page.get("url", "")) != company_url(url):
@@ -482,7 +494,7 @@ class Workflow:
             raise Refused("AMBIGUOUS_FIELDS", "Fields need unique accessible names; qualify repeated sections by name.")
         for field in fields:
             if personal_control(field) and not field.get("human_completed"):
-                raise Refused("SENSITIVE_FIELD", "The person must handle authentication and legal actions directly.")
+                raise Refused("SENSITIVE_FIELD", "The person must handle authentication or their explicitly reserved fields directly.")
             if (not isinstance(field.get('write'), dict) and not field.get('human_completed') or
                     not isinstance(field.get('compare'), dict) or
                     not isinstance(field.get('options', []), list) or
@@ -495,7 +507,7 @@ class Workflow:
 
     def field_rule(self, field):
         label = field['name']
-        stored = read_json(self.root / 'field-rules.json', {}).get(label, {})
+        stored = read_json(self.answer_path('labels.json'), {}).get(label, {})
         return {**stored, **{k:field[k] for k in ('scope','meaning','profile_key','disposition','resume','subject','human_only','value_map') if k in field}}
 
     def classify(self, field, material):
@@ -507,10 +519,10 @@ class Workflow:
             rule.setdefault('scope', 'application')
             rule.setdefault('meaning', field.get('field_name', field['name']))
             with locked(self.root / '.field-rules'):
-                path = self.root / 'field-rules.json'
+                path = self.answer_path('labels.json')
                 rules = read_json(path, {})
                 rules[field['name']] = rule
-                write_json(path, rules)
+                write_json(self.answer_path('labels.json',write=True), rules)
         with locked(self.root / '.human-stops'):
             stop_path = self.root / '.private/human-stops.json'
             stops = read_json(stop_path, [])
@@ -549,7 +561,7 @@ class Workflow:
 
     def earlier_answers(self, limit=None):
         """The person's submitted and approved custom answers, newest first, for the drafter to reuse."""
-        entries = read_json(self.root / "data/earlier_answers.json", {}).get("entries", [])
+        entries = read_json(self.answer_path('earlier.json'), {}).get("entries", [])
         keep = [e for e in entries if isinstance(e, dict) and e.get("status") in ("submitted", "approved") and e.get("answer")]
         keep.sort(key=lambda e: str(e.get("date") or ""), reverse=True)
         return [{k: e.get(k) for k in ("type", "status", "company", "role", "question", "answer")} for e in keep[:limit if limit is not None else self.settings.get("earlier_answer_limit",15)]]
@@ -559,13 +571,13 @@ class Workflow:
         if by not in ("phone", "web", "terminal-person") or len(str(value or "").split()) < self.threshold():
             return
         rec = self.record(pid)
-        path = self.root / "data/earlier_answers.json"
+        path = self.answer_path('earlier.json')
         with locked(self.root / ".answers"):
             data = read_json(path, {"entries": []})
             entries = [e for e in data.get("entries", []) if not (e.get("posting_id") == pid and e.get("question") == name)]
             entries.append({"type": "other", "status": "approved", "company": rec.get("company"), "role": rec.get("title"),
                             "date": now()[:10], "question": name, "answer": value, "posting_id": pid})
-            write_json(path, {"entries": entries})
+            write_json(self.answer_path('earlier.json',write=True), {'entries':entries})
 
     def remember_answer(self, pid, name, value, by, field=None, *, personal=True):
         if personal_control(field or {"name":name}):
@@ -576,7 +588,7 @@ class Workflow:
         field = field or next((row for row in (self.fill(pid) or {}).get("rows", []) if row["name"] == name), {"name":name})
         field = self.classify(field, self.material(rec))
         with locked(self.root / ".answers"):
-            path = self.root / "data/answers.json"
+            path = self.answer_path('saved.json')
             cache = read_json(path, {})
             key = self.cache_key(field, rec, personal=personal)
             if cache.get(key, {}).get("value") == "Ask me every time" and value != "Ask me every time":
@@ -590,10 +602,10 @@ class Workflow:
                 "posting_id":pid, "answer_source":by, "country":self.country(rec), "personal":personal or bool(keep_edit)}
             if keep_edit:
                 cache[key]["edited_at"] = previous["edited_at"]
-            write_json(path, cache)
+            write_json(self.answer_path('saved.json',write=True), cache)
 
     def answers(self):
-        return [dict(row, id=key) for key, row in read_json(self.root / "data/answers.json", {}).items()]
+        return [dict(row, id=key) for key, row in read_json(self.answer_path('saved.json'), {}).items()]
 
     def change_answer(self, key, value, by='web', scope=None, meaning=None):
         if not isinstance(value, str) or not value.strip():
@@ -603,7 +615,7 @@ class Workflow:
         if meaning is not None and (not isinstance(meaning,str) or not meaning.strip()):
             raise Refused('FIELD_MEANING', 'Give this answer a meaning.')
         with locked(self.root / '.answers'):
-            path = self.root / 'data/answers.json'
+            path = self.answer_path('saved.json')
             cache = read_json(path, {})
             if key not in cache:
                 raise Refused('NOT_FOUND', 'No such saved answer.')
@@ -615,12 +627,12 @@ class Workflow:
                      'scope':scope or previous_scope, 'meaning':meaning or row.get('meaning') or row['name']}
             if AUTH_FACT.search(field['name']) and field['scope']=='person':field['scope']='country'
             row.update(value=value.strip(), scope=field['scope'], meaning=field['meaning'], answer_source=by, approved_at=now(), edited_at=now(), personal=True)
-            rules = read_json(self.root / 'field-rules.json', {})
+            rules = read_json(self.answer_path('labels.json'), {})
             rules.setdefault(field['name'], {}).update(scope=field['scope'], meaning=field['meaning'])
-            write_json(self.root / 'field-rules.json',rules)
+            write_json(self.answer_path('labels.json',write=True),rules)
             key = self.cache_key(field, rec, personal=True)
             cache[key] = row
-            write_json(path, cache)
+            write_json(self.answer_path('saved.json',write=True), cache)
         # Any changed saved meaning or scope revokes existing application approvals.
         for record_path in (self.root / 'data/postings').glob('*.json'):
             record = read_json(record_path)
@@ -642,21 +654,25 @@ class Workflow:
         pdf = Path(selected).expanduser().resolve() if selected else None
         fingerprint = {"mode":mode, "path":str(pdf) if pdf else None,
                        "sha256":hashlib.sha256(pdf.read_bytes()).hexdigest() if pdf and pdf.is_file() else None}
-        writing = self.root / "WRITING.md"
+        writing = self.writing_path()
         role_material={key:(rec or {}).get(key) for key in ('posting','company_info','summary_ai')}
         return digest([DRAFT_CONTRACT,self.profile(), path.read_text(), fingerprint,role_material,
                        writing.read_text() if writing.is_file() else None,
-                       read_json(self.root / 'field-rules.json', {}) if include_rules else None, self.workspace_scripts_digest(rec)])
+                       read_json(self.answer_path('labels.json'), {}) if include_rules else None, self.workspace_scripts_digest(rec)])
+
+    def adapter_knowledge(self, rec):
+        company = self.company(rec or {})
+        site = company.get('adapter') or (rec or {}).get('adapter')
+        if not site:
+            return None
+        from site_adapters import SiteAdapters
+        return SiteAdapters().describe(site, company=company.get('adapter_company'),
+                                       application=(rec or {}).get('adapter_application'))
 
     def workspace_scripts_digest(self, rec=None):
-        files = sorted((self.root / 'recipes').rglob('*')) if (self.root / 'recipes').exists() else []
-        company = self.company(rec or {})
-        chosen = company.get('page_script') or (rec or {}).get('page_script')
-        if chosen:
-            path = (self.root / chosen).resolve()
-            if not path.is_relative_to(self.root):raise Refused('PAGE_SCRIPT','Page scripts belong in your workspace.')
-            if path not in files:files.append(path)
-        return digest([company,[(str(p.relative_to(self.root)),hashlib.sha256(p.read_bytes()).hexdigest()) for p in files if p.is_file()]])
+        # The complete layered metadata, notes and composed reader are approved material.
+        return digest([self.company(rec or {}), self.adapter_knowledge(rec or {}),
+                       (self.root / 'rulings.md').read_text() if (self.root / 'rulings.md').is_file() else None])
 
     def company(self, rec):
         path = self.root / 'companies.yml'
@@ -792,7 +808,7 @@ class Workflow:
         if guard["flags"]:
             raise Refused("UNTRUSTED_POSTING", "Posting or form text targets the agent; inspect the prompt-injection flags before continuing.")
         fields = {name:self.classify(field, material) for name,field in fields.items()}
-        cache = read_json(self.root / "data/answers.json", {})
+        cache = read_json(self.answer_path('saved.json'), {})
         old_country = (self.fill(pid) or {}).get("country")
         old_review = self.review(pid)
         old_boxes = {box["name"]: box for box in old_review["boxes"]}
@@ -873,11 +889,11 @@ class Workflow:
                 draft = self.agents.task("drafter", dict(material, field=blank, **({"guidance": guidance} if guidance else {})))
                 draft_attempted = True
                 source = 'draft'
-                if not draft_supported(draft,material,field) and mixed_evidence(draft,material,field):
+                if self.settings.get('review_policy',{}).get('grounding',True) and not draft_supported(draft,material,field) and mixed_evidence(draft,material,field):
                     draft = self.agents.task('drafter', dict(material, field=blank, revision={
                         'draft':draft, 'reason':'Attribute every claim to person or role, using exact excerpts from that source. Return ordered claims composing value. Do not add personal facts.'}))
                 value, evidence = draft.get("value"), draft.get("evidence") or []
-                if value and not draft_supported(draft,material,field):
+                if self.settings.get('review_policy',{}).get('grounding',True) and value and not draft_supported(draft,material,field):
                     value, evidence = None, []
                     draft_note = 'Claims need exact supporting quotes from their source.'
                 elif value and draft.get('claims'):
@@ -1570,8 +1586,6 @@ class Workflow:
         control = page.get("submit_control")
         if not control or control != fill.get("submit_control") or not control.get("name") or not control.get("enabled"):
             raise Refused("SUBMIT_CONTROL", "The visible submit control has changed or is disabled.")
-        if ACCOUNT_CONTROL.search(control["name"]):
-            raise Refused("HUMAN_ACCOUNT", "Account creation and consent belong to the person; this is not an application submit.")
         last = fill["steps"][-1]
         approved = (copy.deepcopy(last["rows"]), last.get("prefix"), last["url"], last)
         if hasattr(self.browser, "preflight_submit"):
@@ -1631,13 +1645,9 @@ class Workflow:
                                               confirmation_txt=self.artifact(rec['id'], 'confirmation.txt'))
         self.event(rec, "Submitted; confirmation saved" if by == 'agent'
                    else "You confirmed the submission; confirmation saved")
-        from recipes import offer
-        try:
-            recipe_offer = offer(self, rec)
-            if recipe_offer:
-                rec['recipeOffer'] = recipe_offer
-        except (Refused, OSError, ValueError) as error:
-            rec['recipe_offer_error'] = {'code': getattr(error, 'code', 'RECIPE_OFFER'), 'error': str(error)}
+        if self.adapter_knowledge(rec):
+            rec['adapterOffer'] = {'site':self.company(rec).get('adapter') or rec.get('adapter'),
+                                   'state':'offered', 'confirmed_at':rec['submission']['confirmed_at']}
         self.save(rec)
         try:
             self.browser.close()
@@ -1685,9 +1695,8 @@ class Workflow:
         write_json(self.active_path, {})
         return rec
 
-    def recipe(self, rec, system=None, learning=None, choice=None, by='agent'):
-        from recipes import save
-        return save(self, rec, system=system, learning=learning, choice=choice, by=by)
+    def recipe(self, rec, **kwargs):
+        raise Refused('OPENCLI_ADAPTER_REQUIRED', 'Site knowledge belongs in the site OpenCLI adapter commands and notes.')
 
     def chat(self, text=None, by="web", reply=False, resolve=None, posting_id=None, field_name=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:

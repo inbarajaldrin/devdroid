@@ -542,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
                          *self.store.applications.rglob('*.json'), chat, root / 'answers.json',
                          root / 'batch.json', root / 'notifications.json', root / 'ota/notification.json',
                          root / 'ota/info.json', root / 'ota/Career.ipa', workspace / '.private/ota_token',
-                         workspace / 'profile.yml', workspace / 'settings.json', workspace / 'WRITING.md']
+                         workspace / 'profile.yml', workspace / 'settings.json', workspace / 'writing.md', workspace / 'rulings.md', *list((workspace / 'answers').rglob('*'))]
                 def fingerprint(paths):
                     values = []
                     for path in sorted(paths):

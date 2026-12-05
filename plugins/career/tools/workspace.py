@@ -143,7 +143,7 @@ class Workspace:
             except ValueError as error:
                 raise Refused("WORKSPACE_RECORD", "Unreadable completed chat message.") from error
         if kind in ("profile", "rulings", "writing"):
-            name = {"profile": "profile.yml", "rulings": "STATE.md" if self.layout == "harness" else "rulings.md", "writing": "WRITING.md"}[kind]
+            name = {"profile": "profile.yml", "rulings": "STATE.md" if self.layout == "harness" else "rulings.md", "writing": "WRITING.md" if self.layout == "harness" else "writing.md"}[kind]
             path = self._safe(self.material / name)
             if self.layout == "career" and kind == "rulings" and not path.exists():
                 path = self._safe(self.root / "STATE.md")
