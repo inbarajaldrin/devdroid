@@ -13,6 +13,7 @@ from pathlib import Path
 from runtime import CODE, Refused
 
 COMMANDS = ('search', 'detail', 'form', 'formfill', 'submit')
+VERSION = re.compile(r'\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?')
 def opencli_version(code=None):
     pin = Path(code or CODE).parent / 'sign-in/browser/versions.json'
     if not pin.is_file():
@@ -23,12 +24,22 @@ def opencli_version(code=None):
         version = json.loads(pin.read_text())['opencli']['version']
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise Refused('ADAPTER_OPENCLI_PIN','Read the OpenCLI version from the installed sign-in runtime pin.') from error
-    if not isinstance(version,str) or not re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?',version):
+    if not isinstance(version,str) or not VERSION.fullmatch(version):
         raise Refused('ADAPTER_OPENCLI_PIN','The sign-in OpenCLI version pin is invalid.')
     return version
 
 
 OPENCLI_VERSION = opencli_version()
+
+
+def validate_manifest(manifest,site):
+    if (not isinstance(manifest,dict) or type(manifest.get('version')) is not int or
+            manifest['version']!=1 or manifest.get('site')!=site):
+        raise Refused('ADAPTER_FORMAT','Use career adapter manifest schema version 1 and the declared site namespace.')
+    generated=manifest.get('opencli')
+    if generated is not None and (not isinstance(generated,str) or not VERSION.fullmatch(generated)):
+        raise Refused('ADAPTER_FORMAT','Optional generated OpenCLI metadata must be a semantic version.')
+    return generated
 
 
 def normalizer_source():
@@ -85,9 +96,7 @@ class SiteAdapters:
             raise Refused('ADAPTER_MISSING', 'Create this site’s career.json beside its OpenCLI commands.') from error
         except (ValueError, OSError) as error:
             raise Refused('ADAPTER_FORMAT', 'Cannot read the adapter manifest.') from error
-        if (not isinstance(manifest, dict) or manifest.get('version') != 1 or
-                manifest.get('opencli') != OPENCLI_VERSION or manifest.get('site') != site):
-            raise Refused('ADAPTER_FORMAT', 'Use career adapter manifest version 1 and the pinned OpenCLI version.')
+        generated_opencli=validate_manifest(manifest,site)
         layers = [('platform', manifest.get('platform'))]
         for kind, selected in (('companies', company), ('applications', application)):
             group = manifest.get(kind, {})
@@ -184,7 +193,7 @@ class SiteAdapters:
             domain=command.get('domain') if isinstance(command.get('domain'),str) else None
             entry=needs.setdefault((login,domain),dict(account='jobs',site=login,domains=[domain] if domain else [],required_for=[]))
             entry['required_for'].append(operation)
-        return dict(site=site, login=login, opencli=OPENCLI_VERSION, commands=commands, layers=versions, notes=notes,
+        return dict(site=site, login=login, opencli=OPENCLI_VERSION, generated_opencli=generated_opencli,commands=commands, layers=versions, notes=notes,
                     reader=reader, field_rules=field_rules, domains=domains, registration_needs=list(needs.values()),capabilities=capabilities,searches=searches,enabled=enabled)
 
     def invoke(self, site, command, arguments=None, *, company=None, application=None, execute=None, context=None):

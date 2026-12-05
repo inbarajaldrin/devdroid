@@ -296,6 +296,25 @@ def test_opencli_version_comes_from_sign_in_source_or_installed_runtime(tmp_path
     assert error.value.code=='ADAPTER_OPENCLI_PIN'
 
 
+def test_runtime_upgrade_accepts_generated_manifest_without_rewriting_it(adapters,tmp_path,monkeypatch):
+    import site_adapters
+    api,directory,manifest=adapters
+    original=(directory/'career.json').read_bytes()
+    code=tmp_path/'plugins/career';pin=code.parent/'sign-in/browser/versions.json';pin.parent.mkdir(parents=True)
+    pin.write_text(json.dumps({'opencli':{'version':'2.0.4'}}))
+    monkeypatch.setattr(site_adapters,'OPENCLI_VERSION',site_adapters.opencli_version(code))
+    entry=tmp_path/'sign-in.mjs';entry.write_text('// stock current runtime fixture')
+    monkeypatch.setenv('SIGN_IN_SCRIPT',str(entry))
+    calls=[]
+    api.runner=lambda argv,**kwargs:(calls.append(argv) or '{"ok":true,"data":[]}')
+    result=api.invoke('example','search')
+    assert result['knowledge']['opencli']=='2.0.4' and result['knowledge']['generated_opencli']=='2.0.3'
+    assert calls==[['node',str(entry),'run','jobs','--site','example','--','example','search']]
+    assert (directory/'career.json').read_bytes()==original
+    manifest.pop('opencli');(directory/'career.json').write_text(json.dumps(manifest))
+    assert api.describe('example')['generated_opencli'] is None
+
+
 def test_generated_adapters_load_and_invoke_through_pinned_opencli(source, tmp_path, reader, browser_dependencies):
     import subprocess
     from reader_source import native_reader_source

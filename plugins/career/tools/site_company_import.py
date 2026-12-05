@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from runtime import Refused
-from site_adapters import OPENCLI_VERSION, SiteAdapters, identifier, inside
+from site_adapters import OPENCLI_VERSION, SiteAdapters, identifier, inside, validate_manifest
 from site_adapter_import import Source, _copy_js, _extension, _javascript, _page_program, digest
 
 SITE_KEYS={'ats','board','workday','careers_url','sign_in_site','feed','feed_recipe','feed_recipes','page_script',
@@ -218,8 +218,7 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
             file=inside(destination,adapter+'/career.json')
             if file.exists():
                 value=json.loads(file.read_text())
-                if value.get('site')!=adapter or value.get('version')!=1 or value.get('opencli')!=OPENCLI_VERSION:
-                    raise Refused('ADAPTER_FORMAT','A staged platform manifest has a different interface or pin.')
+                validate_manifest(value,adapter)
             else:value=dict(version=1,site=adapter,opencli=OPENCLI_VERSION,platform=dict(version=1,commands={}),companies={},applications={})
             manifests[adapter]=value
         return manifests[adapter]

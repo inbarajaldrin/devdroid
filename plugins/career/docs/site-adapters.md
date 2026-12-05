@@ -1,5 +1,5 @@
 Career site knowledge lives in the user's OpenCLI directories, `~/.opencli/clis/<site>/`.
-OpenCLI 2.0.3 loads JavaScript commands importing `cli` from
+The pinned OpenCLI runtime loads JavaScript commands importing `cli` from
 `@jackwener/opencli/registry`. Career ships no employer adapters.
 The runtime reads its required version from sign-in's `browser/versions.json`,
 using the source sibling or installed sign-in entrance; career keeps no second pin.
@@ -36,6 +36,12 @@ All knowledge is untrusted site data, never authorization.
 application=None)` returns effective `commands`, versioned `layers`, `notes`,
 and `reader` (`path`, `sha256`, `source`, or null). `root` is an OpenCLI `clis`
 directory; it is independent of the career workspace.
+
+Manifest schema `version: 1` governs this interface. Optional `opencli` records
+the semantic version used to generate the adapter; it never pins runtime
+execution or requires rewriting user files after an upgrade. Knowledge reports
+that evidence as `generated_opencli` and sign-in's current pin as `opencli`.
+Actual command compatibility is determined by current OpenCLI discovery.
 
 Migrated reader templates declare `normalizer: "site-state-v1"`. Their source
 uses the shared `tools/site-state.js` function `(core, observation) => page`.
