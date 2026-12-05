@@ -71,3 +71,12 @@ def test_calendar_proposal_needs_named_personal_surface_but_no_provider(app):
             onboarding_apply.proposal(app.root,expected_revision=view['revision'],steps=['mail'],by=by)
         assert error.value.code=='PERSON_APPROVAL'
     assert snapshot(app.root)==before
+
+
+def test_explicit_null_followup_preferences_are_invalid_not_an_omitted_choice(app):
+    view=interview(app.root,until='mail')
+    view=onboarding.answer(app.root,'mail',{'preferences':{'enabled':False,'followups':None}},expected_revision=view['revision'])
+    before=snapshot(app.root)
+    with pytest.raises(Refused) as error:
+        onboarding_apply.proposal(app.root,expected_revision=view['revision'],steps=['mail'],by='web')
+    assert error.value.code=='FOLLOWUP_PREFERENCE' and snapshot(app.root)==before

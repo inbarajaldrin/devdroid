@@ -221,8 +221,9 @@ def _build(home, expected_revision, steps, *, by=None):
                 pending.append({'code':'DAILY_STAGES_REQUIRED', 'message':'Choose daily stages before starting the scheduler.'})
         elif step == 'mail':
             preferences = copy.deepcopy(values['preferences'])
+            has_followups = 'followups' in preferences
             followups = preferences.pop('followups', None)
-            if followups is not None:
+            if has_followups:
                 if (not isinstance(followups,dict) or set(followups) != {'calendar'}
                         or not isinstance(followups['calendar'],dict)
                         or not set(followups['calendar']).issubset({'mode','account','calendar_id','private'})):
