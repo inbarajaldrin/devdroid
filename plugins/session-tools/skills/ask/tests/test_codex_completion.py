@@ -142,7 +142,9 @@ def agents(tmp_path, monkeypatch):
         # Both helpers and callback delivery enter their production CLI parsers.
         target = Path(argv[1]).name
         output, errors = io.StringIO(), io.StringIO()
-        with patch.object(sys, 'argv', argv[1:]), redirect_stdout(output), redirect_stderr(errors):
+        with patch.object(sys, 'argv', argv[1:]), \
+             patch.dict(os.environ, kwargs.get('env', os.environ), clear=True), \
+             redirect_stdout(output), redirect_stderr(errors):
             try:
                 if target == 'send_to_codex_session.py': codex.main()
                 elif target == 'ask.py': ask.main()
@@ -313,15 +315,35 @@ def test_detached_watcher_survives_the_dispatching_process_exiting(agents):
     assert agents.received(1) == ['[codex career-update] finished\n\nfinal reply']
 
 
-def test_codex_caller_receives_completion_through_ask_without_a_notice_loop(agents, monkeypatch):
-    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID')
+@pytest.mark.parametrize('inherited_claude', [False, True])
+@pytest.mark.parametrize('sender_flags', [[], ['--from', 'codex-coordinator']])
+def test_codex_caller_receives_completion_through_ask_without_a_notice_loop(agents, monkeypatch, inherited_claude, sender_flags):
+    if inherited_claude:
+        starter = '00000000-0000-4000-8000-000000000003'
+        monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', starter)
+        monkeypatch.setattr(ask, 'native_roster', lambda host=None: [
+            {'sessionId': starter, 'name': 'daemon-starter', 'messagingSocketPath': '/fake/stale-inbox'}])
+    else:
+        monkeypatch.delenv('CLAUDE_CODE_SESSION_ID')
     monkeypatch.setenv('CODEX_THREAD_ID', CALLER)
-    launch(agents)
+    codex.turn_watch.save_name(CALLER, 'codex-coordinator')
+    launch(agents, *sender_flags)
+    submitted = [params for method, params in agents.calls if method == 'turn/start']
     agents.send(completed())
     assert agents.received(1) == ['[codex career-update] finished\n\nfinal reply']
     agents.reaped()
     calls = [json.loads(line) for line in agents.requests.read_text().splitlines()]
     assert sum(method == 'turn/start' and params['threadId'] == CALLER for method, params in calls) == 1
+    assert 'From thread: codex-coordinator\n' in submitted[0]['input'][0]['text']
+
+
+def test_direct_codex_transport_uses_the_calling_threads_saved_name(agents, monkeypatch):
+    monkeypatch.setenv('CODEX_THREAD_ID', CALLER)
+    codex.turn_watch.save_name(CALLER, 'codex-coordinator')
+    with patch.object(sys, 'argv', ['send_to_codex_session.py', '--start', '--message', 'work', '--no-wait']):
+        codex.main()
+    submitted = [params for method, params in agents.calls if method == 'turn/start']
+    assert 'From thread: codex-coordinator\n' in submitted[0]['input'][0]['text']
 
 
 def test_already_completed_await_recovers_the_full_answer_from_history(agents):
