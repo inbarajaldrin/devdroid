@@ -31,6 +31,8 @@
   "timing": {
     "upload_seconds": 20,
     "navigation_seconds": 10,
+    "settle_seconds": 30,
+    "settle_stable_seconds": 0.5,
     "confirmation_seconds": 10,
     "choice_seconds": 15,
     "choice_stable_seconds": 0.5,

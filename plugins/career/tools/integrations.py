@@ -304,7 +304,7 @@ class OpenCLIBrowser:
             raise Refused("TAB_MISSING", "OpenCLI must return the identity of the application tab it opened.")
         self.state["tab"] = result["page"]
         write_json(self._path(handle), self.state)
-        return self.read()
+        return self.wait_settled()
 
     def _guest_proof(self, account, accounts):
         """Disposable context ownership is distinct from a signed-in identity."""
@@ -342,7 +342,7 @@ class OpenCLIBrowser:
             raise Refused('TAB_MISSING', 'OpenCLI returned no probe tab.')
         self.state['tab'] = result['page']
         write_json(self._path(handle), self.state)
-        return self.read(transition=True)
+        return self.wait_settled()
 
     def bind_guest(self, handle):
         state = read_json(self._path(handle), {})
@@ -352,6 +352,32 @@ class OpenCLIBrowser:
         if self._guest_proof(state['account'], state['accounts']) != state['context']:
             raise Refused('PROBE_PROFILE', 'The disposable probe context changed.')
         return self.read(transition=True)
+
+    def wait_settled(self):
+        """Wait for meaningful, quiet form observations rather than treating a loading shell as a form."""
+        deadline = time.monotonic() + self.timing('settle_seconds')
+        previous, quiet_since = None, None
+        while True:
+            page = self._raw_read()
+            if not isinstance(page, dict):
+                raise Refused('BROWSER_PROTOCOL', 'The application returned no readable page.')
+            if page.get('challenge') or page.get('signed_out') or page.get('account_creation'):
+                return self.read(transition=bool(self.state.get('guest_probe')))
+            meaningful = bool(page.get('fields') or page.get('controls') or str(page.get('text') or '').strip())
+            signature = json.dumps({key:page.get(key) for key in
+                ('url','heading','step','fields','controls','unreadable','errors','blocked','submission_terms')}, sort_keys=True)
+            current = time.monotonic()
+            if page.get('ready', True) and not page.get('busy') and meaningful:
+                if signature != previous:
+                    quiet_since = current
+                elif quiet_since is not None and current - quiet_since >= self.timing('settle_stable_seconds'):
+                    return self.read(transition=bool(self.state.get('guest_probe')))
+            else:
+                quiet_since = None
+            previous = signature
+            if current >= deadline:
+                raise Refused('FORM_NOT_READY', 'The application remained empty, busy or changing; no form action was attempted.')
+            time.sleep(self.timing('poll_seconds'))
 
     def bind(self, handle):
         self._allowed()
@@ -397,6 +423,8 @@ class OpenCLIBrowser:
             for(const field of core.fields) if(!page.fields.some(f=>f.selector===field.selector) && !has(field.selector))page.unreadable.push('Workspace reader omitted: '+field.name);
           }
           page.url=core.url;
+          page.ready=core.ready;
+          page.busy=core.busy;
           page.safety_fields=core.fields;
           page.safety_controls=core.controls || [];
           page.errors=[...new Set([...(core.errors || []),...(page.errors || [])])];
