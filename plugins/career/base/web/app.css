@@ -3,7 +3,7 @@
 .setup-page form { gap: 18px; }
 .setup-field input, .setup-field select, .setup-field textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .setup-field textarea { min-height: 100px; }
-.setup-page pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.setup-page pre, .role-settings pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .setup-json-preview:empty, .setup-error:empty { display: none; }
 .setup-proposal li { margin-block: 8px; }
 

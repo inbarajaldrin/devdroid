@@ -2861,21 +2861,67 @@
 
   async function renderRoleSettings(box) {
     try {
-      const settings=await api('/settings');
-      box.replaceChildren(h('h2',null,'Writing and review'),...['drafter','reviewer'].map(role=>{
-        const choice=settings[role], options=h('div');
-        return h('section',null,h('h3',null,role==='drafter'?'Drafter':'Reviewer'),
-          h('p',null,choice?choice.agent+' / '+(choice.model || 'choose a model'):'Choose an agent and model'),
-          h('p',{class:'small muted'},role==='drafter'?'Recommended: Claude / Opus':'Recommended: Claude / Sonnet'),
-          h('button',{type:'button',class:'btn',onclick:async()=>{
+      const catalog = await api('/roles');
+      box.replaceChildren(h('h2', null, 'Agent roles'),
+        h('p', null, 'Edit each role’s JSON settings. Choose app, model and reasoning effort explicitly, then confirm before applying. Disabled or merged roles can retain empty execution choices.'),
+        h('button', {type: 'button', class: 'btn role-reload', onclick: () => renderRoleSettings(box)}, 'Reload roles'),
+        ...(catalog.notices || []).map(notice => h('p', {class: 'warn'}, `${notice.role}: ${notice.message}`)),
+        ...catalog.roles.map(role => {
+          const name = role.requested_role || role.name;
+          const settings = role.editable_settings;
+          if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return h('section', {'data-role': name},
+            h('h3', null, name), h('p', {class: 'error', role: 'alert'}, 'The role catalog must supply editable settings for this role. Reload after updating the server.'));
+          const input = h('textarea', {'data-role-settings': name, rows: 9, spellcheck: 'false'}, JSON.stringify(settings, null, 2));
+          const readable = h('pre', {class: 'role-json-preview'}, JSON.stringify(settings, null, 2));
+          const confirmation = h('input', {type: 'checkbox', 'data-role-confirm': name});
+          const override = h('input', {type: 'checkbox', 'data-role-override': name});
+          const prompt = h('textarea', {'data-role-prompt': name, rows: 6, disabled: true, placeholder: 'Enter the full replacement prompt.'});
+          const error = h('p', {class: 'error role-error', role: 'alert'}), receipt = h('div', {class: 'role-receipt', role: 'status'});
+          const resolvedPreview = h('pre', null, JSON.stringify(role, null, 2));
+          const sourcePrompt = h('pre', {class: 'role-source-prompt'}, role.source_prompt);
+          let busy = false;
+          function edited() { confirmation.checked = false; error.textContent = ''; receipt.replaceChildren(); }
+          input.addEventListener('input', () => {
+            edited();
+            try { readable.textContent = JSON.stringify(JSON.parse(input.value), null, 2); }
+            catch { readable.textContent = 'Enter a valid JSON object to preview these settings.'; }
+          });
+          prompt.addEventListener('input', edited);
+          override.addEventListener('change', () => { edited(); prompt.disabled = !override.checked; });
+          const form = h('form', {class: 'role-editor stack', 'data-role': name, onsubmit: async event => {
+            event.preventDefault(); if (busy) return;
             try {
-              const catalog=await api('/models');
-              options.replaceChildren(...catalog.models.map(model=>h('button',{type:'button',class:'btn',onclick:async()=>{
-                try{await api('/settings',{method:'POST',body:{role,choice:{agent:model.agent,model:model.model}}});renderRoleSettings(box);}catch(e){toast(e.message,'error');}
-              }},model.agent+' / '+model.label)),...catalog.errors.map(error=>h('p',{class:'warn'},error.agent+': '+error.error)));
-            }catch(e){options.textContent=e.message;}
-          }},'Choose '+role),options);
-      }));
+              const chosen = JSON.parse(input.value);
+              if (!chosen || typeof chosen !== 'object' || Array.isArray(chosen)) throw Error('Supply a JSON settings object.');
+              if (typeof chosen.enabled !== 'boolean' || !Number.isSafeInteger(chosen.count) || chosen.count < 0) throw Error('Choose enabled (true or false) and a nonnegative whole-number count explicitly.');
+              if (chosen.enabled && chosen.count > 0 && !chosen.merged_into &&
+                  ['app', 'model', 'reasoning_effort'].some(key => typeof chosen[key] !== 'string' || !chosen[key].trim())) throw Error('Choose app, model and reasoning_effort explicitly.');
+              if (!confirmation.checked) throw Error('Confirm this role’s settings explicitly before applying.');
+              if (override.checked && !prompt.value.trim()) throw Error('Enter the full replacement prompt, or leave prompt replacement unchecked.');
+              busy = true; error.textContent = ''; receipt.replaceChildren();
+              for (const control of form.elements) control.disabled = true;
+              const resolved = await api('/roles/' + encodeURIComponent(name), {method: 'POST', body: {
+                settings: chosen, confirmed: true, ...(override.checked ? {prompt: prompt.value} : {})}});
+              input.value = JSON.stringify(resolved.editable_settings, null, 2);
+              readable.textContent = input.value;
+              sourcePrompt.textContent = resolved.source_prompt;
+              resolvedPreview.textContent = JSON.stringify(resolved, null, 2);
+              receipt.replaceChildren(h('p', null, 'Role applied. Resolved role:'), h('pre', null, JSON.stringify(resolved, null, 2)));
+              confirmation.checked = false;
+            } catch (failure) { error.textContent = failure.message; }
+            busy = false;
+            for (const control of form.elements) control.disabled = false;
+            prompt.disabled = !override.checked;
+          }}, h('h3', null, name),
+          h('details', null, h('summary', null, 'Current resolved role and prompt'), resolvedPreview),
+          h('details', null, h('summary', null, 'Current source prompt for ' + name), sourcePrompt),
+          h('label', {class: 'setup-field'}, 'Role settings (JSON)', input), readable,
+          h('label', {class: 'hstack'}, override, 'Replace this role’s prompt (optional; unchecked preserves the current prompt)'),
+          h('label', {class: 'setup-field'}, 'Replacement prompt', prompt),
+          h('label', {class: 'hstack'}, confirmation, 'I confirm these settings, including app, model and reasoning effort.'),
+          h('button', {type: 'submit', class: 'btn role-save'}, 'Apply confirmed role'), error, receipt);
+          return form;
+        }));
     }catch(e){box.textContent=e.message;}
   }
 

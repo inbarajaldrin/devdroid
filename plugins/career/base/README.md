@@ -37,6 +37,20 @@ choices under **Review preferences** are explicit actions that immediately
 apply the chosen preference and show a configuration receipt. Interview
 review-policy answers still follow Save, Preview and Apply.
 
+The paired **Pair** screen also shows all six **Agent roles** from `GET /roles`.
+Each JSON editor uses that role's `editable_settings`, including explicit app,
+model, reasoning effort, count, enabled state and any merge target. Merged roles
+show their own source settings and `source_prompt` separately from the resolved
+target. Edit the settings, check confirmation, then **Apply confirmed role**;
+this sends `{settings, confirmed: true}` to `POST /roles/<requested_role>`.
+Editing clears confirmation. No model-only setting is saved through this screen.
+
+Prompt replacement is optional and starts unchecked. Check it and enter the
+complete replacement to include `prompt` in the request; otherwise the source
+prompt stays unchanged. The response displays the actual resolved role and
+updates the source editor. Configuring roles does not execute models or apply
+to jobs.
+
 ## Mod interface 1
 
 Put JSON files in `mods/web/` under the user's career folder. The phone loads
