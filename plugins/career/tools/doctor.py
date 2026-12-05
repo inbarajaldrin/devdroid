@@ -81,28 +81,34 @@ def inspect(root=HOME, *, offline=False, run=None):
                 check('WhatsApp destination',True,'Selected destination resolves through /text; sends follow its permissions')
         except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
             check('WhatsApp destination',False,str(error))
-    from models import roles, choice, available
-    role_settings = roles(settings)
+    from models import available
     catalogs = {}
-    for role in ('drafter','reviewer'):
-        try:
-            selected = choice(role_settings.get(role))
-            provider = selected['agent']
-            template = settings.get('agent_commands',{}).get(provider) or {}
-            agent_argv = template.get('argv') or [provider]
-            executable = agent_argv[0].format(root=str(root),model=selected['model'],role=role,output='')
-            if not shutil.which(executable):
-                raise Refused('AGENT_MISSING','Install '+executable)
-            if offline and provider == 'codex':
-                check(role,False,'Codex model availability is unverified offline',unverified=True)
-                continue
-            if provider not in catalogs: catalogs[provider] = available(provider,run=run,settings=settings)
-            check(role,selected['model'] in [item['model'] for item in catalogs[provider]],
-                  provider+' / '+selected['model']+' must be listed by the installed CLI')
-        except (Refused,OSError,subprocess.TimeoutExpired) as error:
-            check(role,False,str(error))
-    check("coordinator", (settings.get("coordinator") or {}).get("session"),
-          "Save the coordinating /ask session in settings.json")
+    try:
+        from roles import RoleCatalog
+        roles = RoleCatalog(root,settings)
+        for name in roles.names():
+            try:
+                selected = roles.get(name)
+                if not selected['enabled'] or selected['count']==0:
+                    check(name,True,'Disabled by your role settings')
+                    continue
+                selected=roles.get(name,require_ready=True)
+                provider=selected['app']
+                template=settings.get('agent_commands',{}).get(provider) or {}
+                argv=template.get('argv') or [provider]
+                executable=argv[0].format(root=str(root),model=selected['model'],role=name,output='',
+                                          reasoning_effort=selected['reasoning_effort'])
+                if not shutil.which(executable): raise Refused('AGENT_MISSING','Install '+executable)
+                if offline and provider=='codex':
+                    check(name,False,'Codex model availability is unverified offline',unverified=True)
+                    continue
+                if provider not in catalogs: catalogs[provider]=available(provider,run=run,settings=settings)
+                check(name,selected['model'] in [item['model'] for item in catalogs[provider]],
+                      provider+' / '+selected['model']+' / '+selected['reasoning_effort'])
+            except (Refused,OSError,subprocess.TimeoutExpired) as error:
+                check(name,False,str(error))
+    except (Refused,ImportError) as error:
+        check('roles',False,str(error))
     for name in ("resume", "resume_pdf"):
         ok = bool(settings.get(name)) and Path(settings[name]).expanduser().is_file()
         if name == "resume_pdf" and settings.get("resume_mode") == "tailored per application":
@@ -138,25 +144,35 @@ def inspect(root=HOME, *, offline=False, run=None):
                 raise ValueError("Save your /sign-in account in settings.json (account).")
             if not companies:
                 raise ValueError("Save enabled companies and their verified /sign-in logins in companies.yml through Questions.")
-            logins = {}
             for company in companies:
-                site, name = company.get("login"), company.get("name") or "Unnamed company"
-                if not isinstance(site, str) or not site.strip():
-                    check("sign-in context", False, f"Save {name}'s verified /sign-in login in companies.yml through Questions (login).")
-                else:
-                    logins.setdefault(site, []).append(name)
-            for site, names in logins.items():
-                detail = f"Account {account!r}, login {site!r} ({', '.join(names)}): must be signed in with a verified context; save the account in settings.json and the company's verified login in Questions (companies.yml)."
+                site, name = company.get('login'), company.get('name') or 'Unnamed company'
+                url=company.get('careers_url') or company.get('url')
+                if not url:
+                    for path in (root/'data/postings').glob('*.json'):
+                        rec=read_json(path,{})
+                        if rec.get('company')==company.get('name'):
+                            url=(rec.get('posting') or {}).get('apply_url') or rec.get('url')
+                            if url:break
+                if not site or not url:
+                    check('sign-in context',False,f'Save {name}’s registered site and application origin.')
+                    continue
+                detail=f'Owned jobs context for {name} at its registered origin; employer authentication is not asserted.'
                 try:
-                    result = command(["node", entry, "check", account, "--site", site])
-                    envelope = json.loads(result.stdout)
-                    proof = envelope.get("data", {})
-                    ok = (result.returncode == 0 and envelope.get("ok") is True and
-                          proof.get("account") == account and proof.get("site") == site and
-                          proof.get("status") == "signed-in" and isinstance(proof.get("contextId"), str) and bool(proof["contextId"].strip()))
-                    check("sign-in context", ok, detail)
-                except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-                    check("sign-in context", False, detail + " " + str(error))
+                    result=command(['node',entry,'context',account,'--site',site,'--url',url,'--action','read'])
+                    envelope=json.loads(result.stdout);proof=envelope.get('data',{})
+                    from urllib.parse import urlsplit
+                    parsed=urlsplit(url)
+                    ok=(result.returncode==0 and envelope.get('ok') is True and proof.get('account')==account and
+                        proof.get('site')==site and proof.get('status')=='browser-context' and
+                        proof.get('origin')==parsed.scheme+'://'+parsed.netloc and proof.get('action')=='read' and
+                        isinstance(proof.get('contextId'),str) and bool(proof['contextId'].strip()))
+                    check('sign-in context',ok,detail)
+                    if company.get('adapter'):
+                        from site_adapters import SiteAdapters
+                        SiteAdapters().describe(company['adapter'],company=company.get('adapter_company'))
+                        check('adapter:'+name,True,'Layered commands, notes and reader verified')
+                except (Refused,OSError,ValueError,subprocess.TimeoutExpired) as error:
+                    check('sign-in context',False,detail+' '+str(error))
     except (Refused, OSError, ValueError, subprocess.TimeoutExpired) as error:
         check("sign-in context", False, str(error))
     try:

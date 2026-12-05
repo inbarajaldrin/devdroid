@@ -489,7 +489,7 @@ def test_resume_change_invalidates_saved_draft_plan(system):
     system.dispatch('release','job-one');system.dispatch('fill','job-one')
     row=next(b for b in system.review('job-one')['boxes'] if b['name']=='Why this role?')
     assert row['value']==replacement and row['state']=='pending'
-    assert sum(role=='reviewer' for role,_ in system.agents.tasks)==1
+    assert sum(role=='reviewer' for role,_ in system.agents.tasks)==2
 
 
 def test_expired_tab_restores_exact_approval_without_new_review(system):

@@ -12,12 +12,12 @@ import pytest
 
 import integrations
 from runtime import Refused, read_json, write_json
-from test_workflow import system
+from test_workflow import system, current_request
 
 
 class OpenCLI:
     def __init__(self):
-        self.calls=[];self.alive=False;self.fail_fill=False;self.fail_upload=False;self.context='fixture-context';self.version='2.0.2';self.site='example-company'
+        self.calls=[];self.alive=False;self.fail_fill=False;self.fail_upload=False;self.context='fixture-context';self.version='2.0.3';self.site='example-company'
         self.fields=[{'name':'Email','type':'email','required':True,'value':'','selector':'#email'},
                      {'name':'Resume','type':'file','required':True,'value':'','selector':'#resume'},
                      {'name':'Why this role?','type':'textarea','required':True,'value':'','selector':'#why'},
@@ -31,8 +31,13 @@ class OpenCLI:
         if argv[0]=='node' and argv[1].endswith('browser-runtime.mjs'):
             return json.dumps({'ok':True,'data':{'binary':'/fixture/pinned/opencli','version':self.version}})
         if argv[0]=='node':
-            assert argv[2:]==['check','demo','--site',self.site]
-            return json.dumps({'ok':True,'data':{'account':'demo','site':self.site,'contextId':self.context,'status':'signed-in'}})
+            assert argv[2:6]==['context','demo','--site',self.site]
+            from urllib.parse import urlsplit
+            parsed=urlsplit(argv[argv.index('--url')+1]); action=argv[argv.index('--action')+1]
+            return json.dumps({'ok':True,'data':{'account':'demo','site':self.site,'contextId':self.context,
+                'status':'browser-context','origin':parsed.scheme+'://'+parsed.netloc,
+                'resource':parsed.scheme+'://'+parsed.netloc+(parsed.path or '/'),'action':action,
+                'granted':action!='read','authentication':'not-asserted'}})
         assert argv[:5]==['/fixture/pinned/opencli','--profile',self.context,'browser','--session']
         assert argv[5]=='career-job-one'
         verb=argv[6];args=argv[7:]
@@ -125,7 +130,7 @@ def test_one_page_stock_boundary_to_confirmation(system,tmp_path,monkeypatch):
     assert not fake.clicks and [role for role,_ in system.agents.tasks].count('reviewer')==1
     system.dispatch('box','job-one',name='Why this role?',decision='approve',by='phone')
     system.dispatch('approve-submit','job-one',by='phone', fill_digest=system.review('job-one')["fill_digest"])
-    assert system.dispatch('submit','job-one')['status']=='applied'
+    assert system.dispatch('submit','job-one',current_request_id=current_request(system))['status']=='applied'
     assert fake.clicks==['Submit application'] and not fake.alive
     assert (system.adir('job-one')/'confirmation.png').is_file()
     assert all(call[2]=='fixture-context' for call in fake.calls if call[0]=='/fixture/pinned/opencli' and len(call)>6)
@@ -136,7 +141,7 @@ def test_default_refuses_before_identity_or_browser_process(system,tmp_path,monk
     system.dispatch('pick','job-one',decision='approved')
     with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
     assert error.value.code=='BROWSER_WRITES_DISABLED' and not fake.calls
-    assert not read_json(system.root/'data/active.json')
+    assert not system.active_state('job-one')
 
 
 @pytest.mark.parametrize('failure',['fill','upload','tab'])
@@ -167,7 +172,7 @@ def test_changed_resume_bytes_cannot_use_the_old_approval(system,tmp_path,monkey
     system.dispatch('box','job-one',name='Why this role?',decision='approve')
     system.dispatch('approve-submit','job-one', fill_digest=system.review('job-one')["fill_digest"])
     next(field for field in fake.fields if field['type']=='file')['sha256']='f'*64
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=current_request(system))
     assert not fake.clicks and not system.record('job-one').get('submission',{}).get('attempted_at')
 
 
@@ -186,7 +191,8 @@ def test_read_only_terms_link_does_not_become_automatic_consent(system,tmp_path,
     system.dispatch('pick','job-one',decision='approved');system.dispatch('fill','job-one')
     assert not fake.clicks
     fake.controls=[{'name':'Accept terms','tag':'button','enabled':True}]
-    with pytest.raises(Refused):system.dispatch('apply-edits','job-one')
+    assert system.dispatch('apply-edits','job-one')
+    assert not fake.clicks
 
 
 def test_native_date_uses_stock_type_with_verified_readback(system,tmp_path,monkeypatch):
@@ -230,5 +236,5 @@ def test_account_change_during_final_observation_blocks_before_attempt(system,tm
     def change():
         settings=read_json(system.root/'settings.json');settings['account']='different-account';write_json(system.root/'settings.json',settings)
     fake.on_read=change
-    with pytest.raises(Refused):system.dispatch('submit','job-one')
+    with pytest.raises(Refused):system.dispatch('submit','job-one',current_request_id=current_request(system))
     assert not fake.clicks and not system.record('job-one').get('submission',{}).get('attempted_at')

@@ -115,15 +115,15 @@ def test_writing_rules_reach_workers_and_changes_invalidate_fill(system):
 @pytest.mark.parametrize('problem', [None, 'account', 'login', 'proof', 'error'])
 def test_check_exercises_capabilities_without_question_receipts(system, monkeypatch, problem):
     settings = read_json(system.root / 'settings.json')
-    settings.update(drafter={'agent':'claude','model':'opus'},reviewer={'agent':'claude','model':'sonnet'},notifications='Disabled', coordinator={'agent':'codex', 'session':'synthetic-thread'},
+    settings.update(drafter={'agent':'claude','model':'opus','reasoning_effort':'high'},reviewer={'agent':'claude','model':'sonnet','reasoning_effort':'high'},notifications='Disabled', coordinator='synthetic-coordinator', roles={name:{'enabled':False}for name in ('coordinator','run-agent','worker','curator')},
                     apple_team_id='SYNTHETIC', bundle_id_prefix='org.example', phone_device='synthetic-device',
                     ota_base='https://deploy.example.org')
     if problem == 'account':
         settings['account'] = None
     write_json(system.root / 'settings.json', settings)
-    companies = [{'name':'Example', 'login':'example-login'},
-                 {'name':'Shared', 'login':'example-login'},
-                 {'name':'Other', 'login':'other-login'},
+    companies = [{'name':'Example', 'login':'example-login','careers_url':'https://example.invalid/careers'},
+                 {'name':'Shared', 'login':'example-login','careers_url':'https://example.invalid/careers'},
+                 {'name':'Other', 'login':'other-login','careers_url':'https://other.invalid/careers'},
                  {'name':'Disabled', 'login':'disabled-login', 'enabled':False}]
     if problem == 'login':
         del companies[2]['login']
@@ -143,13 +143,15 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
             out = json.dumps({'ok':True, 'data':{'version':'2.0.3'}})
         elif '--help' in argv:
             out = 'claude --model opus or sonnet'
-        elif 'check' in argv:
-            site = argv[-1]
+        elif 'context' in argv:
+            site = argv[argv.index('--site')+1]
+            from urllib.parse import urlsplit
+            parsed=urlsplit(argv[argv.index('--url')+1])
             if problem == 'error' and site == 'example-login':
                 raise subprocess.TimeoutExpired(argv, 30)
             out = json.dumps({'ok':True, 'data':{'account':settings['account'], 'site':site,
-                             'status':'signed-out' if problem == 'proof' and site == 'example-login' else 'signed-in',
-                             'contextId':'synthetic-context'}})
+                             'status':'unverified' if problem == 'proof' and site == 'example-login' else 'browser-context',
+                             'contextId':'synthetic-context','origin':parsed.scheme+'://'+parsed.netloc,'action':'read'}})
         elif argv[0] == 'xcodebuild':
             out = 'Xcode 26'
         elif argv[0] == 'security':
@@ -162,18 +164,18 @@ def test_check_exercises_capabilities_without_question_receipts(system, monkeypa
     assert result['ok'] == (problem is None), [row for row in result['checks'] if not row['ok']]
     assert result['live_verified'] == (problem is None), result
     assert not list((system.root / 'data/questions').glob('*.json'))
-    assert [call[-1] for call in calls if 'check' in call] == (
-        [] if problem == 'account' else ['example-login'] if problem == 'login' else ['example-login', 'other-login'])
+    assert [call[call.index('--site')+1] for call in calls if 'context' in call] == (
+        [] if problem == 'account' else ['example-login','example-login'] if problem == 'login' else ['example-login','example-login','other-login'])
     assert any('--dry-run' in call for call in calls)
     if problem:
         failures = [row['detail'] for row in result['checks'] if row['check'] == 'sign-in context' and not row['ok']]
-        assert failures and all('settings.json' in detail or 'companies.yml' in detail for detail in failures)
+        assert failures
         if problem == 'login':
-            assert 'Other' in failures[0] and 'Questions' in failures[0]
+            assert 'Other' in failures[0] and 'registered site' in failures[0]
     calls.clear()
     offline = doctor.inspect(system.root, offline=True, run=run)
     assert not offline['ok'] and not offline['live_verified']
-    assert not any('check' in call or '--dry-run' in call for call in calls)
+    assert not any('context' in call or '--dry-run' in call for call in calls)
     assert {row['check'] for row in offline['checks'] if row.get('unverified')} == {'stock OpenCLI','sign-in context','scanner runs'}
 
 

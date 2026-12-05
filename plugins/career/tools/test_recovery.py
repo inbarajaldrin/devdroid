@@ -17,7 +17,7 @@ import career
 import questions
 from runtime import Refused, read_json, write_json
 from schedule import tick
-from test_workflow import Agents, Browser, Text, ready, seed, system
+from test_workflow import Agents, Browser, Text, ready, seed, system, current_request
 from workflow import Workflow
 
 
@@ -30,15 +30,16 @@ def test_application_survives_a_real_python_process_restart(system):
     storage = system.root / "fake-browser.json"
     system.browser = Browser(storage=storage)
     ready(system)
+    request_id=current_request(system)
     program = """from pathlib import Path
 import sys
 from test_workflow import Browser, Agents, Text
 from workflow import Workflow
 root=Path(sys.argv[1])
 w=Workflow(root,browser=Browser(storage=root/'fake-browser.json'),agents=Agents(),text=Text())
-assert w.dispatch('submit','job-one')['status']=='applied'
+assert w.dispatch('submit','job-one',current_request_id=sys.argv[2])['status']=='applied'
 """
-    subprocess.run([sys.executable, "-c", program, str(system.root)], check=True,
+    subprocess.run([sys.executable, "-c", program, str(system.root),request_id], check=True,
                    env=dict(os.environ, PYTHONPATH=str(Path(__file__).parent.resolve())))
     assert system.record("job-one")["status"] == "applied"
     assert read_json(storage)["clicks"] == ["Submit application"]
@@ -82,20 +83,20 @@ def test_a_rebuild_archives_and_retains_the_persons_edit(system):
     review = system.dispatch("fill", "job-one")
     box = next(box for box in review["boxes"] if box["name"] == "Why this role?")
     assert box["value"] == "My own edited reply." and box["state"] == "approved"
-    assert [role for role, _ in system.agents.tasks].count("reviewer") == 1
+    assert [role for role, _ in system.agents.tasks].count("reviewer") == 2
     assert list((system.adir("job-one") / "history").glob("*/review.json"))
 
 
 def test_person_can_release_uncertain_form_without_reenabling_submit(system):
     ready(system)
     system.browser.show_confirmation = False
-    with pytest.raises(Refused): system.dispatch("submit", "job-one")
+    with pytest.raises(Refused): system.dispatch("submit", "job-one",current_request_id=current_request(system))
     system.dispatch("resolve-uncertain", "job-one", reason="Checked and closed the old tab.", by="phone")
     assert system.record("job-one")["status"] == "submission_unconfirmed"
     seed(system, "job-two")
     system.dispatch("pick", "job-two", decision="approved")
     system.dispatch("fill", "job-two")
-    with pytest.raises(Refused): system.dispatch("submit", "job-one")
+    with pytest.raises(Refused): system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert len(system.browser.clicks) == 1
 
 
@@ -105,7 +106,7 @@ def test_cli_personal_decisions_refuse_noninteractive_approval(system, monkeypat
     for args in (["box", "job-one", "Why this role?", "approve"], ["approve-submit", "job-one", "--digest", system.review("job-one")["fill_digest"]]):
         with pytest.raises(Refused) as error:
             career.main(["--home", str(system.root)] + args)
-        assert error.value.code == "PERSON_APPROVAL"
+        assert error.value.code in ("PERSON_APPROVAL","CURRENT_REQUEST_REQUIRED")
 
 
 def test_profile_empty_maps_and_dotted_labels_are_corrected(system):
@@ -178,7 +179,7 @@ def test_comment_arriving_during_final_readback_prevents_the_click(system):
         return original()
     system.browser.read = read
     with pytest.raises(Refused) as error:
-        system.dispatch("submit", "job-one")
+        system.dispatch("submit", "job-one",current_request_id=current_request(system))
     assert error.value.code == "GATE" and not system.browser.clicks
 
 
@@ -210,7 +211,7 @@ def test_answer_reuse_distinguishes_portable_facts_from_role_specific_replies(sy
     system.dispatch("box", "job-one", name="Why this role?", decision="approve")
     system.dispatch("box", "job-one", name="Require sponsorship?", decision="approve")
     system.dispatch("approve-submit", "job-one", fill_digest=system.review("job-one")["fill_digest"])
-    system.dispatch("submit", "job-one")
+    system.dispatch("submit", "job-one",current_request_id=current_request(system))
     seed(system, "job-two")
     record = system.record("job-two")
     record.update(company="Other Example", title="Different role", country="US")

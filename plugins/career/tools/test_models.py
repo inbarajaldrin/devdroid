@@ -91,7 +91,7 @@ def test_checker_verifies_both_role_models_and_the_enabled_group(system,monkeypa
     import doctor
     from types import SimpleNamespace
     settings=read_json(system.root/'settings.json')
-    settings.update(drafter={'agent':'claude','model':'opus'},reviewer={'agent':'codex','model':'synthetic-model'})
+    settings.update(drafter={'agent':'claude','model':'opus','reasoning_effort':'high'},reviewer={'agent':'codex','model':'synthetic-model','reasoning_effort':'high'})
     write_json(system.root/'settings.json',settings)
     monkeypatch.setattr(doctor,'script',lambda *a:'/invented/dependency')
     monkeypatch.setattr(doctor.shutil,'which',lambda executable:'/invented/'+executable)

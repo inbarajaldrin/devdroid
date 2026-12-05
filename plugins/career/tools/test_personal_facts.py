@@ -11,6 +11,7 @@ import yaml
 import questions
 from runtime import Refused, read_json, write_json
 from test_workflow import Agents, Browser, Text, MATERIAL, ready, seed, system
+from test_workflow import current_request
 from workflow import Workflow
 from integrations import run as dependency_run
 from testing.workflow_fakes import paths, profile_answer, ChoiceBrowser
@@ -47,7 +48,7 @@ def test_authorization_is_country_scoped_and_reused_without_an_extra_step(system
     system.dispatch('box', 'job-one', name=label, decision='approve')
     system.dispatch('box', 'job-one', name='Why this role?', decision='approve')
     system.dispatch('approve-submit', 'job-one', fill_digest=system.review('job-one')["fill_digest"])
-    system.dispatch('submit', 'job-one')
+    system.dispatch('submit', 'job-one',current_request_id=current_request(system))
     seed(system, 'job-two')
     record = system.record('job-two'); record.update(country='DE', url='https://careers.example.org/job/2'); system.save(record)
     system.dispatch('pick', 'job-two', decision='approved')

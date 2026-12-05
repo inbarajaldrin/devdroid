@@ -36,13 +36,12 @@ PERSON_BY = ("phone", "web", "terminal-person")
 
 # Validation for saved settings, shared by chat and Questions; no setup interview.
 SETTING_OPTIONS = {
-    "resume_mode": ("one resume", "tailored per application"),
+    "resume_mode": None,
     "review_min_words": None,
     "account": None, "coordinator": None,
     "resume": None, "resume_pdf": None, "drafter": None, "reviewer": None,
     "scheduled_scans": ("Enabled", "Disabled"),
     "notifications": ("Enabled", "Disabled"),
-    "recipes": ("Enabled", "Disabled"),
     "application_assistance": ("Enabled", "Disabled"),
     "live_browser_writes": ("Enabled", "Disabled"),
     "remote_access": ("Local only", "Private mesh", "Public HTTPS"),
