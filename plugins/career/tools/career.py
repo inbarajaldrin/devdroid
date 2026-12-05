@@ -12,6 +12,28 @@ def main(argv=None, *, action_dispatcher=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=HOME)
     commands = parser.add_subparsers(dest="action", required=True)
+    command = commands.add_parser('work-request', help='Execute only one named current request once')
+    command.add_argument('request_id')
+    command = commands.add_parser('roles', help='Inspect editable roles or generate Claude definitions')
+    command.add_argument('--generate-claude', action='store_true')
+    command = commands.add_parser('onboarding', help='Resume setup and explicitly apply confirmed choices')
+    setup_commands = command.add_subparsers(dest='operation', required=True)
+    setup_commands.add_parser('plan')
+    answer = setup_commands.add_parser('answer')
+    answer.add_argument('step_id')
+    answer.add_argument('--answers-file', type=Path, required=True)
+    answer.add_argument('--revision', type=int, required=True)
+    for operation in ('proposal','configure'):
+        selected = setup_commands.add_parser(operation)
+        selected.add_argument('--revision', type=int, required=True)
+        selected.add_argument('--steps', nargs='*')
+        if operation == 'configure': selected.add_argument('--digest', required=True)
+    mode = setup_commands.add_parser('review-mode')
+    mode.add_argument('mode', choices=('one_tap','two_tap'))
+    mode.add_argument('--revision', type=int, required=True)
+    window = setup_commands.add_parser('learning-window')
+    window.add_argument('window', type=int)
+    window.add_argument('--revision', type=int, required=True)
     command = commands.add_parser("list", help="Read existing workspace data without changing it")
     command.add_argument("kind", choices=("postings", "applications", "questions", "chat", "profile", "rulings", "writing"))
     command.add_argument("--open", dest="open_only", action="store_true", help="Only open questions")
@@ -114,6 +136,34 @@ def main(argv=None, *, action_dispatcher=None):
     if action not in ("check", "doctor"):
         from runtime import assert_writable
         assert_writable(root)
+    if action == 'work-request':
+        from work_requests import execute
+        print(json.dumps(execute(root,args['request_id']),indent=2,ensure_ascii=False))
+        return 0
+    if action == 'roles':
+        from roles import RoleCatalog
+        catalog=RoleCatalog(root)
+        result = {'generated':catalog.generate_claude()} if args['generate_claude'] else catalog.catalog()
+        print(json.dumps(result,indent=2,ensure_ascii=False))
+        return 0
+    if action == 'onboarding':
+        import onboarding
+        operation=args.pop('operation')
+        revision=args.pop('revision',None)
+        if operation=='plan': result=onboarding.plan(root)
+        elif operation=='answer':
+            result=onboarding.answer(root,args['step_id'],json.loads(args['answers_file'].read_text()),expected_revision=revision)
+        elif operation=='review-mode':
+            result=onboarding.set_review_mode(root,args['mode'],requested_by_user=True,expected_revision=revision)
+        elif operation=='learning-window':
+            result=onboarding.set_learning_window(root,args['window'],requested_by_user=True,expected_revision=revision)
+        else:
+            import onboarding_apply
+            result=(onboarding_apply.proposal(root,expected_revision=revision,steps=args['steps']) if operation=='proposal' else
+                    onboarding_apply.configure(root,expected_revision=revision,steps=args['steps'],
+                        expected_digest=args['digest'],by='terminal-person'))
+        print(json.dumps(result,indent=2,ensure_ascii=False))
+        return 0
     if action == "models":
         from models import catalog
         print(json.dumps(catalog(read_json(Path(root) / "settings.json",{})),indent=2))

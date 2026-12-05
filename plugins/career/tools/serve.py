@@ -522,6 +522,19 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in u.path.split("/") if p]
         qs = urllib.parse.parse_qs(u.query)
         try:
+            if parts == ['onboarding']:
+                import onboarding
+                return self._json(200,onboarding.plan(self.files_root))
+            if parts == ['onboarding','proposal']:
+                import onboarding_apply
+                return self._json(200,onboarding_apply.proposal(self.files_root,
+                    expected_revision=int(qs.get('revision',['-1'])[0]),steps=qs.get('step')))
+            if parts == ['roles']:
+                from roles import RoleCatalog
+                return self._json(200,RoleCatalog(self.files_root).catalog())
+            if len(parts)==2 and parts[0]=='requests':
+                from current_requests import CurrentRequests
+                return self._json(200,CurrentRequests(self.files_root).read(parts[1]))
             if parts == ["screens"]:
                 import screens
                 return self._json(200, screens.manifest(self.store.workflow().root, qs.get('client', ['web'])[0]))
@@ -688,6 +701,31 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+        if len(parts)==2 and parts[0]=='onboarding':
+            try:
+                body=self._read_body()
+                if not isinstance(body,dict): return self._error(400,'Supply a JSON object')
+                import onboarding
+                operation=parts[1]
+                revision=body.get('revision')
+                if type(revision) is not int: raise Refused('ONBOARDING_STALE','Supply the displayed setup revision.')
+                if operation=='answer':
+                    result=onboarding.answer(self.files_root,body.get('step_id'),body.get('values'),expected_revision=revision)
+                elif operation in ('review-mode','learning-window'):
+                    function=onboarding.set_review_mode if operation=='review-mode' else onboarding.set_learning_window
+                    result=function(self.files_root,body.get('mode') if operation=='review-mode' else body.get('window'),
+                                    requested_by_user=True,expected_revision=revision)
+                elif operation=='configure':
+                    import onboarding_apply
+                    if not body.get('digest'): raise Refused('ONBOARDING_STALE','Preview configuration changes before applying them.')
+                    result=onboarding_apply.configure(self.files_root,expected_revision=revision,by=body.get('by','web'),
+                                                       expected_digest=body['digest'],steps=body.get('steps'))
+                else: return self._error(404,'Unknown setup action')
+                return self._json(200,result)
+            except Refused as error:
+                return self._json(409,dict(code=error.code,error=str(error)))
+            except (ValueError,TypeError) as error:
+                return self._error(400,str(error))
         if parts in (["today", "apply"], ["daily", "submit"]):
             try:
                 body = self._read_body()
