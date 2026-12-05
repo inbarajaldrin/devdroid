@@ -78,6 +78,7 @@ def test_interview_preview_then_explicit_apply_reaches_actual_catalog_and_schedu
     assert settings['notifications'] == 'Disabled' and settings['phone']['choice'] == 'later'
     assert settings['mail'] == {'enabled':False, 'query':'label:careers', 'max_pages':3}
     catalog = RoleCatalog(root)
+    assert read_json(root / '.private/role-defaults.json') == catalog.default_digests()
     for name, chosen in view['role_choices'].items():
         actual = catalog.get(name)
         assert actual['app'] == chosen['app'] and actual['model'] == chosen['model']

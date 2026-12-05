@@ -80,6 +80,47 @@ def test_refresh_reports_drift_without_touching_overrides(tmp_path):
     assert 'reviewer' in read_json(tmp_path / '.private/role-defaults.json')
 
 
+def test_first_configuration_baselines_defaults_and_update_keeps_notices_until_ack(tmp_path):
+    defaults = tmp_path / 'plugin-defaults'
+    shutil.copytree(DEFAULTS, defaults)
+    catalog = RoleCatalog(tmp_path, defaults=defaults)
+    catalog.configure('reviewer', selected(), confirmed=True, prompt='Personal review')
+    path = tmp_path / '.private/role-defaults.json'
+    initial = path.read_bytes()
+    stale = catalog.catalog()['defaults_token']
+    (defaults / 'reviewer.md').write_text((defaults / 'reviewer.md').read_text() + '\nNew guidance\n')
+    override = (tmp_path / 'roles/reviewer.md').read_bytes()
+    assert catalog.record_defaults()['notices'][0]['role'] == 'reviewer'
+    assert path.read_bytes() == initial
+    with pytest.raises(Refused) as error:
+        catalog.acknowledge_defaults(seen=stale)
+    assert error.value.code == 'ROLE_DEFAULTS_CHANGED' and path.read_bytes() == initial
+    current = catalog.catalog()['defaults_token']
+    assert catalog.acknowledge_defaults(seen=current)[0]['role'] == 'reviewer'
+    assert catalog.catalog()['notices'] == []
+    assert (tmp_path / 'roles/reviewer.md').read_bytes() == override
+
+
+def test_readonly_catalog_does_not_establish_or_advance_baseline(tmp_path):
+    catalog = RoleCatalog(tmp_path)
+    assert catalog.catalog()['notices'] == []
+    assert not (tmp_path / '.private').exists()
+    catalog.record_defaults()
+    before = (tmp_path / '.private/role-defaults.json').read_bytes()
+    catalog.catalog()
+    assert (tmp_path / '.private/role-defaults.json').read_bytes() == before
+
+
+@pytest.mark.parametrize('state', [None, [], {'reviewer':False}, {'reviewer':'bad'}])
+def test_malformed_default_history_is_preserved(tmp_path, state):
+    path = tmp_path / '.private/role-defaults.json'
+    write_json(path, state)
+    before = path.read_bytes()
+    with pytest.raises(Refused) as error:
+        RoleCatalog(tmp_path).record_defaults()
+    assert error.value.code == 'ROLE_DEFAULTS' and path.read_bytes() == before
+
+
 @pytest.mark.parametrize('name', ['../escape', 'Run Agent', '', 'x/y'])
 def test_role_names_cannot_escape_workspace(tmp_path, name):
     with pytest.raises(Refused):

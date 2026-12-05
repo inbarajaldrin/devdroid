@@ -227,6 +227,9 @@ def _build(home, expected_revision, steps):
         elif step in ('review_mode', 'learning_window'):
             settings[step] = values
     if any(s in selected for s in ('review_policy', 'tour_job')):
+        from roles import RoleCatalog
+        if not _path(root, '.private/role-defaults.json').exists():
+            put('.private/role-defaults.json', RoleCatalog(root, settings).default_digests())
         role_step = next(s for s in reversed(state['answers']) if s in selected and s in ('review_policy', 'tour_job'))
         chosen = state['answers'][role_step]['roles']
         onboarding._roles(chosen)

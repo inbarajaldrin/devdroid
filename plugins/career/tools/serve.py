@@ -811,6 +811,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(404, 'No such posting')
             except (ValueError, UnicodeDecodeError) as error:
                 return self._error(400, str(error))
+        if parts == ['roles', 'defaults', 'acknowledge']:
+            try:
+                body = self._read_body()
+                if not isinstance(body, dict) or not isinstance(body.get('seen'), str):
+                    return self._error(400, 'Supply the displayed role-default token.')
+                from roles import RoleCatalog
+                catalog = RoleCatalog(self.files_root)
+                notices = catalog.acknowledge_defaults(seen=body['seen'])
+                return self._json(200, dict(acknowledged=notices, **catalog.catalog()))
+            except Refused as error:
+                return self._json(409, dict(code=error.code, error=str(error)))
+            except (ValueError, UnicodeDecodeError) as error:
+                return self._error(400, str(error))
         if len(parts)==2 and parts[0]=='roles':
             try:
                 body=self._read_body()

@@ -51,6 +51,7 @@ else if(bin==='python3'&&args[0].endsWith('migration.py')){
  const source=args[args.indexOf('--source')+1],operations=args.includes('--operations')?JSON.parse(fs.readFileSync(args[args.indexOf('--operations')+1],'utf8')):null;
  output({version:1,source,destination:path.join(home,'.devdroid/career'),layout:'harness',files:[],mappings:[],counts:{postings:0,applications:0,questions:0,chat:0,open_questions:0},require_phone:!args.includes('--web-only'),operations,digest:'fixture-reviewed-digest'});
 }
+else if(bin==='python3'&&args.includes('--record-defaults'))output(fs.existsSync(path.join(home,'role-default-review.json'))?read('role-default-review.json'):{roles:[],notices:[],defaults_token:'a'.repeat(64)});
 else if(bin==='python3')output({ok:true,checks:[{check:'workspace',ok:true}]});
 else {console.error('Forbidden fixture command: '+bin+' '+args.join(' '));process.exit(99);}
 `;
@@ -58,6 +59,31 @@ else {console.error('Forbidden fixture command: '+bin+' '+args.join(' '));proces
   return {home,env,put,calls:()=>fs.existsSync(path.join(home,'calls.jsonl'))?fs.readFileSync(path.join(home,'calls.jsonl'),'utf8').trim().split('\n').map(JSON.parse):[],fetcher:async url=>({ok:true,json:async()=>url.endsWith('releases/latest')?{tag_name:'v1.1.0',body:'Release 1.1.0'}:{content:Buffer.from('# Changelog\n\n## 1.1.0\n\nNew update.\n\n## 1.0.0\n\nOld.').toString('base64')}})};
 }
 async function prepare(f){const {planUpdate}=await import('../scripts/update.mjs');return planUpdate({env:f.env,fetcher:f.fetcher});}
+test('Career update reports changed defaults without acknowledging user overrides',async t=>{
+  const f=fixture(t,{runtimes:false});
+  f.put(path.join(f.env.CAREER_HOME,'settings.json'),{roles:{worker:{count:4}}});
+  const report={roles:[],notices:[{role:'worker',code:'ROLE_DEFAULT_CHANGED',message:'Your override was kept.'}],defaults_token:'b'.repeat(64)};
+  f.put(path.join(f.home,'role-default-review.json'),report);
+  const plan=await prepare(f);
+  assert.ok(!f.calls().some(c=>c.args.includes('--record-defaults')));
+  const {applyUpdate}=await import('../scripts/update.mjs');
+  const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'linux'});
+  assert.equal(result.ok,true);
+  assert.deepEqual(result.careerReview.roleDefaults,{state:'observed',notices:report.notices,token:report.defaults_token});
+  const calls=f.calls().filter(c=>c.args.includes('roles'));
+  assert.equal(calls.length,1);assert.ok(calls[0].args.includes('--record-defaults'));
+  assert.ok(!f.calls().some(c=>c.args.includes('--acknowledge-defaults')));
+});
+test('unreadable role-default history is reported without undoing a finished update',async t=>{
+  const f=fixture(t,{runtimes:false});
+  f.put(path.join(f.env.CAREER_HOME,'settings.json'),{});
+  f.put(path.join(f.home,'role-default-review.json'),{notices:'malformed'});
+  const plan=await prepare(f),{applyUpdate}=await import('../scripts/update.mjs');
+  const result=await applyUpdate(plan,{env:f.env,confirmed:true,platform:'linux'});
+  assert.equal(result.ok,true);assert.match(result.message,/need repair/);
+  assert.equal(result.careerReview.roleDefaults.code,'ROLE_DEFAULTS_UNAVAILABLE');
+  assert.ok(!f.calls().some(c=>c.args.includes('--acknowledge-defaults')));
+});
 test('preview has intervening notes and makes no mutations; applying requires confirmation',async t=>{
   const f=fixture(t),plan=await prepare(f);assert.match(plan.notes,/New update/);assert.doesNotMatch(plan.notes,/Old\./);assert.equal(plan.latest,'1.1.0');assert.ok(f.calls().every(c=>c.args.includes('list')));
   const {applyUpdate}=await import('../scripts/update.mjs');await assert.rejects(applyUpdate(plan,{env:f.env}),/confirm/i);assert.equal(fs.readFileSync(path.join(f.env.TEXT_HOME,'runtime/marker'),'utf8'),'old text main');

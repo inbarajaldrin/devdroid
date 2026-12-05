@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import copy
+import json
 import re
 from pathlib import Path
 
@@ -129,23 +130,65 @@ class RoleCatalog:
             resolved=self.get(name)
             source=self._load(name)
             rows.append({**resolved,'editable_settings':source['editable_settings'],'source_prompt':source['prompt']})
-        return {'roles':rows,'notices':self.default_notices()}
+        return {'roles':rows,'notices':self.default_notices(), 'defaults_token':self.defaults_token()}
+
+    def _defaults_path(self):
+        path = self.root / '.private/role-defaults.json'
+        if path.is_symlink() or path.parent.is_symlink() or not path.resolve().is_relative_to(self.root.resolve()):
+            raise Refused('ROLE_DEFAULTS', 'Default-role observations must stay inside the workspace.')
+        return path
+
+    def default_digests(self):
+        return {name: self._load(name)['default_digest'] for name in self.names()}
+
+    def defaults_token(self):
+        return hashlib.sha256(json.dumps(self.default_digests(), sort_keys=True,
+            separators=(',', ':')).encode()).hexdigest()
+
+    def _previous_defaults(self):
+        path = self._defaults_path()
+        try:
+            previous = read_json(path, {})
+        except (OSError, ValueError) as error:
+            raise Refused('ROLE_DEFAULTS', 'Preserve and repair the default-role observations.') from error
+        if (not isinstance(previous, dict) or any(not isinstance(name, str) or
+                (digest is not None and (not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)))
+                for name, digest in previous.items())):
+            raise Refused('ROLE_DEFAULTS', 'Preserve and repair the default-role observations.')
+        return previous
+
+    def _baseline_defaults(self):
+        self._previous_defaults()
+        if not self._defaults_path().exists():
+            write_json(self._defaults_path(), self.default_digests())
+
+    def record_defaults(self):
+        """Initialize an absent baseline; updates never dismiss existing notices."""
+        with locked(self.root):
+            self._baseline_defaults()
+            return self.catalog()
 
     def default_notices(self):
-        previous = read_json(self.root / '.private/role-defaults.json', {})
+        previous = self._previous_defaults()
         return [{'role': name, 'code': 'ROLE_DEFAULT_CHANGED',
                  'message': 'The shipped default changed; your role override was kept.'}
                 for name in self.names() if (row := self._load(name))['overridden']
                 and name in previous and previous[name] != row['default_digest']]
 
-    def acknowledge_defaults(self):
+    def acknowledge_defaults(self, *, seen=None):
         """Record inspected defaults without changing any user role file."""
-        notices = self.default_notices()
-        write_json(self.root / '.private/role-defaults.json',
-                   {name: self._load(name)['default_digest'] for name in self.names()})
-        return notices
+        with locked(self.root):
+            if seen is not None and seen != self.defaults_token():
+                raise Refused('ROLE_DEFAULTS_CHANGED', 'Reload the role defaults before acknowledging their changes.')
+            notices = self.default_notices()
+            write_json(self._defaults_path(), self.default_digests())
+            return notices
 
     def save(self, name, settings, prompt):
+        with locked(self.root):
+            return self._save(name, settings, prompt)
+
+    def _save(self, name, settings, prompt):
         name = role_name(name)
         assert_writable(self.root)
         if not isinstance(settings, dict) or not isinstance(prompt, str):
@@ -153,6 +196,7 @@ class RoleCatalog:
         candidate = RoleCatalog(self.root, self.settings, defaults=self.defaults)
         candidate._proposed[name] = (settings, prompt)
         candidate.get(name)
+        self._baseline_defaults()
         write_text(self._path(name, self.root / 'roles'), '---\n' + yaml.safe_dump(settings, sort_keys=False) + '---\n' + prompt)
         return self.get(name)
 
@@ -175,7 +219,7 @@ class RoleCatalog:
             effective=candidate.get(name)
             if effective['enabled'] and not effective['complete']:
                 raise Refused('ROLE_INCOMPLETE','Choose and confirm '+', '.join(effective['missing'])+' for '+name+'.')
-            self.save(name,chosen,text)
+            self._save(name,chosen,text)
             return next(row for row in self.catalog()['roles'] if row['requested_role']==name)
 
     def generate_claude(self):

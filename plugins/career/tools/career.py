@@ -15,7 +15,10 @@ def main(argv=None, *, action_dispatcher=None):
     command = commands.add_parser('work-request', help='Execute only one named current request once')
     command.add_argument('request_id')
     command = commands.add_parser('roles', help='Inspect editable roles or generate Claude definitions')
-    command.add_argument('--generate-claude', action='store_true')
+    operation = command.add_mutually_exclusive_group()
+    operation.add_argument('--generate-claude', action='store_true')
+    operation.add_argument('--record-defaults', action='store_true')
+    operation.add_argument('--acknowledge-defaults', metavar='TOKEN')
     command = commands.add_parser('onboarding', help='Resume setup and explicitly apply confirmed choices')
     setup_commands = command.add_subparsers(dest='operation', required=True)
     setup_commands.add_parser('plan')
@@ -156,7 +159,14 @@ def main(argv=None, *, action_dispatcher=None):
     if action == 'roles':
         from roles import RoleCatalog
         catalog=RoleCatalog(root)
-        result = {'generated':catalog.generate_claude()} if args['generate_claude'] else catalog.catalog()
+        if args['generate_claude']:
+            result = {'generated':catalog.generate_claude()}
+        elif args['record_defaults']:
+            result = catalog.record_defaults()
+        elif args['acknowledge_defaults'] is not None:
+            result = {'acknowledged':catalog.acknowledge_defaults(seen=args['acknowledge_defaults'])}
+        else:
+            result = catalog.catalog()
         print(json.dumps(result,indent=2,ensure_ascii=False))
         return 0
     if action == 'onboarding':

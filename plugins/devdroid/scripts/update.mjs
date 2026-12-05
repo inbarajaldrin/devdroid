@@ -264,7 +264,17 @@ export async function applyUpdate(plan,{env=process.env,confirmed=false,platform
       careerReview={...careerReview,migration:{...careerReview.migration,status:'complete',result}};
       doctors.push({plugin:'career',result:{ok:true,transaction:result.receipt}});
     }
-    const success={ok:true,message:'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,careerReview};
+    if(career&&fs.existsSync(path.join(careerReview.workspace,'settings.json'))){
+      try{
+        const roles=await run(env.CAREER_PYTHON||'python3',[path.join(career,'tools/career.py'),'--home',careerReview.workspace,'roles','--record-defaults'],{env,json:true,timeout:120000});
+        if(!Array.isArray(roles?.roles)||!Array.isArray(roles?.notices)||!/^[a-f0-9]{64}$/.test(roles.defaults_token||''))throw Error('Career returned invalid role-default observations.');
+        careerReview={...careerReview,roleDefaults:{state:'observed',notices:roles.notices,token:roles.defaults_token}};
+      }catch(error){
+        // Reporting cannot undo a completed migration or dismiss its old notices.
+        careerReview={...careerReview,roleDefaults:{state:'unavailable',code:'ROLE_DEFAULTS_UNAVAILABLE',error:redact(error.message,env)}};
+      }
+    }
+    const success={ok:true,message:careerReview?.roleDefaults?.state==='unavailable'?'updated to v'+plan.latest+'; Career role-default observations need repair':'all good on v'+plan.latest,backup,completed,doctors,skipped,reload,signInReview,careerReview};
     try{
       write(path.join(dirs.cache,'last-update.json'),{...success,version:plan.latest});
       fs.rmSync(path.join(dirs.cache,'update.json'),{force:true});
