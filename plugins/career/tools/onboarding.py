@@ -1,8 +1,9 @@
 """Resumable career interview. Answers are proposals, never application authority.
 
-All adapters use plan/answer; neither starts a model, browser, service or submit.
+Interview adapters use plan/answer; neither starts a model, browser, service or submit.
 State lives in .private/onboarding.json. A separate explicit
 onboarding_apply.configure call applies reviewed choices to runtime files.
+Learning-offer delivery uses the existing coordinator transport, with no apply request.
 """
 from __future__ import annotations
 
@@ -10,8 +11,9 @@ import argparse
 import copy
 import json
 from pathlib import Path
+from uuid import uuid4
 
-from runtime import Refused, locked, material_root, read_json, write_json
+from runtime import Refused, locked, material_root, now, read_json, write_json
 
 ROLE_NAMES = ('coordinator', 'run-agent', 'worker', 'drafter', 'reviewer', 'curator')
 CV_STRATEGIES = ('as-is', 'latex', 'master', 'per-role', 'per-application', 'custom')
@@ -107,6 +109,12 @@ def _load(path):
     for flag in ('review_mode_requested', 'learning_window_requested'):
         if flag in state and type(state[flag]) is not bool:
             raise Refused('ONBOARDING_STATE', 'Explicit preference request markers must be booleans.')
+    if 'one_tap_offer' in state:
+        offer = state['one_tap_offer']
+        if (not isinstance(offer, dict) or offer.get('state') not in ('dispatching', 'queued', 'delivery_failed') or
+                not isinstance(offer.get('attempt_id'), str) or not offer['attempt_id'] or
+                not isinstance(offer.get('payload'), dict)):
+            raise Refused('ONBOARDING_STATE', 'Preserve and inspect the learning-offer delivery receipt.')
     for entry in state['learning']:
         if (not isinstance(entry, dict) or not isinstance(entry.get('application_id'), str)
                 or type(entry.get('needed_new_answers')) is not bool
@@ -230,6 +238,7 @@ def _view(state):
             'review_mode': state['review_mode'], 'learning_window': state['learning_window'],
             'clean_applications': clean,
             'offer_one_tap': state['review_mode'] == 'two_tap' and clean >= state['learning_window'],
+            'one_tap_offer': copy.deepcopy(state.get('one_tap_offer')),
             'tour': {'client': 'web', 'requested': state['answers'].get('tour_offer', {}).get('choice') == 'try',
                      'job': state['answers'].get('tour_job', {}).get('job'),
                      'outcome': state['answers'].get('tour_result')},
@@ -317,6 +326,39 @@ def set_review_mode(home, mode, *, requested_by_user, expected_revision=None):
         state['review_mode'] = mode
         state['review_mode_requested'] = True
         return _save(path, state)
+
+
+def deliver_learning_offer(workflow):
+    """Ask the coordinator to offer one tap once; never switch or retry delivery."""
+    root, path = _path(workflow.root)
+    with locked(root):
+        state = _load(path)
+        if state.get('one_tap_offer'):
+            return copy.deepcopy(state['one_tap_offer'])
+        view = _view(state)
+        if not view['offer_one_tap']:
+            return {'state':'not-eligible'}
+        payload = dict(clean_applications=view['clean_applications'], learning_window=view['learning_window'],
+            review_mode='two_tap', onboarding_revision=state['revision'],
+            message='Offer the person a choice to keep two taps or switch to one tap. Explain that one tap fills and submits only the applications they currently name; questions and reviewer flags follow their configured review preferences. Do not invent unknown personal facts, switch preferences or create an application request without their explicit choice.')
+        offer = dict(attempt_id=uuid4().hex, state='dispatching', attempted_at=now(), payload=payload)
+        state['one_tap_offer'] = offer
+        _save(path, state)  # Persist before /ask: lost acknowledgement must not resend.
+    from orchestration import Orchestrator
+    try:
+        result = Orchestrator(root, agents=workflow.agents).event('one-tap-offer', payload)
+    except Exception as error:
+        result = dict(ok=False, state='delivery_failed', error=dict(
+            code=error.code if isinstance(error, Refused) else 'COORDINATOR_DELIVERY',
+            message='Inspect the existing learning-offer attempt before any manual recovery.'))
+    with locked(root):
+        state = _load(path)
+        if state.get('one_tap_offer', {}).get('attempt_id') != offer['attempt_id']:
+            raise Refused('ONBOARDING_STATE', 'Learning-offer delivery state changed; inspect its receipt.')
+        offer = dict(state['one_tap_offer'], state=result['state'], delivery=result, finished_at=now())
+        state['one_tap_offer'] = offer
+        _save(path, state)
+        return copy.deepcopy(offer)
 
 
 def set_learning_window(home, window, *, requested_by_user, expected_revision=None):

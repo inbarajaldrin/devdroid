@@ -22,6 +22,7 @@ def main(argv=None, *, action_dispatcher=None):
     command = commands.add_parser('onboarding', help='Resume setup and explicitly apply confirmed choices')
     setup_commands = command.add_subparsers(dest='operation', required=True)
     setup_commands.add_parser('plan')
+    setup_commands.add_parser('learning-offer')
     answer = setup_commands.add_parser('answer')
     answer.add_argument('step_id')
     answer.add_argument('--answers-file', type=Path, required=True)
@@ -174,6 +175,9 @@ def main(argv=None, *, action_dispatcher=None):
         operation=args.pop('operation')
         revision=args.pop('revision',None)
         if operation=='plan': result=onboarding.plan(root)
+        elif operation=='learning-offer':
+            from workflow import Workflow
+            result=onboarding.deliver_learning_offer(Workflow(root))
         elif operation=='answer':
             result=onboarding.answer(root,args['step_id'],json.loads(args['answers_file'].read_text()),expected_revision=revision)
         elif operation=='review-mode':

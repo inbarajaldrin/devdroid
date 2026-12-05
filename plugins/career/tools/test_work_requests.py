@@ -282,6 +282,19 @@ def test_learning_observations_are_recorded_before_one_tap_approvals(search):
     assert 'review_mode' not in read_json(workflow.root / 'settings.json')
 
 
+def test_clean_completed_fill_proactively_offers_one_tap_at_chosen_threshold(search):
+    import onboarding
+    workflow = picked(search)
+    onboarding.set_learning_window(workflow.root, 1, requested_by_user=True)
+    result = execute(search, issue(workflow, 'fill'))
+    assert result['state'] == 'completed'
+    assert result['applications'][0]['learning']['offer']['state'] == 'queued'
+    event = json.loads(workflow.agents.messages[-1])
+    assert event['kind'] == 'one-tap-offer' and event['current_request_id'] is None
+    assert onboarding.plan(workflow.root)['review_mode'] == 'two_tap'
+    assert not workflow.browser.clicks
+
+
 def test_missing_answer_learning_survives_a_successful_refill(search):
     import questions
     workflow = picked(search)

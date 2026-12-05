@@ -49,9 +49,10 @@ def _fill(workflow, pid, receipt):
                         needed = True
                 flagged = any(flag.get('severity') in ('warn', 'block')
                     for box in workflow.review(pid).get('boxes', []) for flag in box.get('flags', []))
-                from onboarding import record_learning
+                from onboarding import record_learning, deliver_learning_offer
                 record_learning(workflow.root, pid, needed_new_answers=needed, reviewer_flagged=flagged)
                 receipt['learning'] = dict(recorded=True, needed_new_answers=needed, reviewer_flagged=flagged)
+                receipt['learning']['offer'] = deliver_learning_offer(workflow)
         except Exception as error:
             receipt['learning_error'] = _error(error.code if isinstance(error, Refused) else 'LEARNING_FAILED')
 
