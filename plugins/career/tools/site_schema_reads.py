@@ -186,7 +186,7 @@ def render_site_reads(source, site):
                 policy_ready = False
             else:
                 policy_nodes[module, name] = node
-    policy = _POLICIES[site] if policy_ready else None
+    policy = dict(_POLICIES[site], definition_key_transform=dict(op='strip-suffix', suffix='[]')) if policy_ready else None
     if policy is not None:
         output['schema_resolver']['policy'] = json.loads(json.dumps(policy))
     values = {}
@@ -254,7 +254,10 @@ def render_site_reads(source, site):
         'Workable has no fallback. Without phase, the existing `record_url` behavior is unchanged. '
         'A phase without recognized policy returns unsupported and never fetches. '
         'Policy key sources are actual DOM id, field_path, or native_name; an aid or accessible name '
-        'does not prove a native key. Empty-label/option/type hints never replace native names, '
+        'does not prove a native key. Definition/coverage alone may apply `definition_key_transform`: '
+        'strip exactly ONE terminal literal [] from STRING comparable keys on both sides. '
+        'Keep raw keys/locators, reject normalized collisions, and never apply it to prefill or legacy merges. '
+        'Empty-label/option/type hints never replace native names, '
         'options, types or controls. Ashby unknown inventory includes optional definitions; it is '
         'separate from required-field coverage. Native-only prefill on unavailable definition remains '
         'pending/noncomplete until a fresh definition and exact bindings are verified. '

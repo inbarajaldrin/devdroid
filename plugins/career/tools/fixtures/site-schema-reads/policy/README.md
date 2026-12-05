@@ -14,6 +14,14 @@ reader gates. Missing or changed policy-only definitions omit policy metadata.
 An explicit phase without recognized policy is unsupported, with `fields:null`
 and no request. Existing parser recognition gates still apply independently.
 
+`definition_key_transform:{op:"strip-suffix",suffix:"[]"}` is emitted only under
+the exact `required_gaps` AST gate, including its local key lambda. It permits
+definition/coverage comparison to strip exactly one terminal literal `[]` from
+STRING keys on both sides. It does not rewrite source fields or native keys,
+locators, prefill matching or legacy merge behavior. The core must reject
+normalized collisions such as `x` and `x[]`. There is no separately invented
+`field_key` helper, and the scoped/subset provenance does not retire the wrapper.
+
 Use the same public command with `--helper core-schema --input JSON`. The optional
 `phase` is `prefill` or `definition`; `application_url` requires a phase. The
 caller selects the primary `url` before invoking the command:

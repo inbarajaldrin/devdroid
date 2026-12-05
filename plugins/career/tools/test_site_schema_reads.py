@@ -510,6 +510,8 @@ POLICIES = json.loads((FIXTURES/'policy/policies.json').read_text())
 def test_source_policy_is_gated_nonretiring_data(policy_source,site):
     rendered=render_site_reads(policy_source,site)
     assert rendered['schema_resolver']['policy']==POLICIES[site]
+    assert rendered['schema_resolver']['policy']['definition_key_transform']==dict(op='strip-suffix',suffix='[]')
+    assert 'key_transform' not in rendered['schema_resolver']['policy']['prefill']
     metadata=[row for row in rendered['proof'] if row.get('subset')]
     assert metadata and all(row['scope']==row['subset']=='schema-policy-metadata' for row in metadata)
     high={'greenhouse_prefill','ashby_prefill','form_definition','definition_blockers','greenhouse_board_for','required_gaps','prepare'}
@@ -522,6 +524,10 @@ def test_source_policy_is_gated_nonretiring_data(policy_source,site):
     assert not high.intersection(node.name for node in ast.walk(parser) if isinstance(node,ast.FunctionDef))
     assert 'SCHEMA_POLICY_SOURCE_MUST_NOT_EXECUTE' not in '\n'.join(rendered['files'].values())
     assert rendered['command']['browser'] is False and rendered['command']['transport']=='public'
+    normalizer=next(node.value for node in _policy_node(policy_source,'apply','required_gaps').body
+                    if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=='key' for target in node.targets))
+    assert isinstance(normalizer,ast.Lambda) and normalizer.body.args[0].value==r'\[\]$'
+    assert not any(row['symbol']=='field_key' for row in rendered['proof'])
 
 
 def _policy_node(source,module,name):
@@ -646,3 +652,35 @@ def test_phase_context_is_explicit_typed_data_not_a_silent_default(policy_source
     result,calls,_=run_read(tmp_path,policy_source,'greenhouse',helper='core-schema',
         arguments=dict(CORE_CASES['greenhouse']['input'],**arguments),responses=[])
     assert result.returncode!=0 and json.loads(result.stderr)['code']=='ADAPTER_SCHEMA_INPUT' and not calls
+
+
+@pytest.mark.parametrize('phase', [None,'prefill','definition'])
+def test_definition_key_transform_does_not_rewrite_renderer_keys_or_legacy_merge(policy_source,tmp_path,public_runtime,phase):
+    native=dict(key='question[]',label='',kind='text',required=False,options=[],value='kept',selector='#owned')
+    arguments=dict(CORE_CASES['greenhouse']['input'],page_fields=[native])
+    if phase is not None:arguments['phase']=phase
+    response=dict(json=dict(questions=[dict(label='',required=True,fields=[dict(name='question[][]',type='input_text')])]))
+    data,calls,rendered=core_read(tmp_path,policy_source,'greenhouse',arguments=arguments,responses=[response])
+    assert data['status']=='available' and len(calls)==1
+    assert data['fields'][0]['key']=='question[][]'
+    assert data['page_fields']==[native] and data['merge']['matched']==0
+    assert data['api_only']==data['fields']
+    assert rendered['schema_resolver']['policy']['definition_key_transform']==dict(op='strip-suffix',suffix='[]')
+
+
+@pytest.mark.parametrize('site', POLICIES)
+@pytest.mark.parametrize('change', ['missing','nonterminal-normalizer'])
+def test_definition_key_transform_requires_the_exact_existing_required_gaps_closure(policy_source,tmp_path,public_runtime,site,change):
+    path=policy_source.root/'apply.py';tree=ast.parse(path.read_text())
+    target=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='required_gaps')
+    if change=='missing':tree.body.remove(target)
+    else:
+        normalizer=next(node.value for node in target.body if isinstance(node,ast.Assign) and
+                        any(isinstance(name,ast.Name) and name.id=='key' for name in node.targets))
+        normalizer.body.args[0]=ast.Constant(value=r'\[\]')  # Removes nonterminal suffixes too; not the recognized source operation.
+    path.write_text(ast.unparse(tree))
+    data,calls,rendered=core_read(tmp_path,Source(policy_source.root),site)
+    assert data['status']=='available' and data['fields']==CORE_CASES[site]['fields'] and len(calls)==1
+    assert 'policy' not in rendered['schema_resolver']
+    assert not any(row.get('subset') for row in rendered['proof'])
+    assert 'required_gaps' not in rendered['replacements'].get('apply.py',[])
