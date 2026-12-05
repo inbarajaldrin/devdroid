@@ -414,13 +414,16 @@ def _convert_adapters(material, tools, stage, config, settings, companies_presen
     if not isinstance(cadence, dict):
         raise Refused('MIGRATION_SETTINGS', 'Preserved source cadence must be an exact mapping.')
     source_selections = _platform_selections(company, settings)
+    intake_choices, channel_holds = _source_channels(company, settings, source_selections)
     audit = {'companies':len((company or {}).get('company_mapping', [])),
              'platforms':len((company or {}).get('platform_mapping', [])),
              'limitations':len((company or {}).get('limitations', [])),
              'source_cadence_keys':list(cadence), 'source_cadence_sha256':digest(cadence),
-             'source_selections':len(source_selections or []), 'source_selections_sha256':digest(source_selections)}
+             'source_selections':len(source_selections or []), 'source_selections_sha256':digest(source_selections),
+             'intake_channel_choices':len(intake_choices), 'source_channel_holds':len(channel_holds)}
     return {'conversion':base, 'company_conversion':company, 'files':final, **bindings, 'audit':audit,
             'source_selections':source_selections,
+            'intake_channel_choices':intake_choices, 'source_channel_holds':channel_holds,
             'binding_pending':binding_pending, 'complete':complete,
             'registration_needs':_registrations(registrations)}
 
@@ -468,6 +471,29 @@ def _platform_selections(company, settings):
     return selected
 
 
+def _source_channels(company, settings, selections):
+    """Preview read/intake continuity without overriding an explicit intake choice."""
+    if selections is None:
+        return {}, []
+    channels = settings.get('intake_channels', {})
+    if not isinstance(channels, dict):
+        raise Refused('MIGRATION_SOURCES', 'Preserve and review the existing intake channel settings.')
+    choices, holds = {}, []
+    for selected, row in zip(selections, company['platform_mapping']):
+        if not selected['enabled'] or row.get('capabilities', {}).get('search', {}).get('status') != 'implemented':
+            continue
+        channel = runtime.slug(selected['channel'])
+        if channel not in channels:
+            choices[channel] = {'enabled':True}
+        elif not isinstance(channels[channel], dict):
+            raise Refused('MIGRATION_SOURCES', 'Preserve and review an invalid intake channel setting.')
+        elif channels[channel].get('enabled') is not True:
+            holds.append({'name':selected['name'], 'adapter':selected['adapter'], 'channel':channel,
+                          'code':'SOURCE_INTAKE_CHOICE', 'blocking':False,
+                          'reason':'Preserved explicit intake setting holds this source until the person enables its channel.'})
+    return choices, holds
+
+
 def _apply_company_config(stage, receipt, original_settings):
     company = receipt.get('company_conversion')
     if company is None:
@@ -478,6 +504,10 @@ def _apply_company_config(stage, receipt, original_settings):
         current = _settings_changes(current, original_settings, company['settings'])
     if receipt.get('source_selections') is not None:
         current['sources'] = copy.deepcopy(receipt['source_selections'])
+    if receipt.get('intake_channel_choices'):
+        channels = current.setdefault('intake_channels', {})
+        for channel, choice in receipt['intake_channel_choices'].items():
+            channels[channel] = dict(channels.get(channel, {}), **copy.deepcopy(choice))
     cadence = company.get('platform_settings', {}).get('cadence', {})
     if cadence:
         if current.get('source_cadence') not in (None, cadence):

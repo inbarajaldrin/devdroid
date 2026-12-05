@@ -169,7 +169,13 @@ When original `settings.sources` is absent, included legacy platforms become
 default selection; explicit `enabled:false` remains false. Existing sources,
 including an empty list, are preserved exactly. An advertised optional anonymous
 backend never adds a selected source. Saved query choices remain in the adapter
-and receipt. Exact legacy cadence mappings become `settings.source_cadence`;
+and receipt. For an imported enabled source with implemented search, the preview
+also proposes enabling its missing intake channel under the original method name.
+Confirmed import materializes these read/intake choices. Existing intake choices,
+including disabled channels and quotas, remain unchanged; `source_channel_holds`
+names selections waiting for an explicit intake choice. Disabled and manual sources
+do not enable channels. Fresh setup defaults remain off.
+Exact legacy cadence mappings become `settings.source_cadence`;
 conflicting choices require review instead of an invented interval or reset.
 
 Unattempted harness `queued` and `approved` records become `new` for Today. Their

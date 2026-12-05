@@ -2,6 +2,7 @@
 import environment
 from dataclasses import replace
 import copy
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
@@ -15,6 +16,7 @@ from migration import migrate, preview
 from runtime import Refused, read_json
 from test_migration import harness, move, legacy_default
 from test_site_companies import public_runtime
+from test_workflow import Browser, Agents, Text
 
 
 @pytest.fixture
@@ -317,7 +319,7 @@ def test_one_company_binding_does_not_waive_shared_platform_or_unsupported_helpe
     tools = material / 'tools'
     tools.mkdir()
     (tools / 'workday_page.py').write_text('STATE="() => ({})"\nFIELDS="() => []"\n')
-    (tools / 'apply_unknown.py').write_text('def unknown_side_effect():\n    raise RuntimeError("never execute source")\n')
+    (tools / 'apply_unknown.py').write_text('def unknown_side_effect():\n    open("source-must-not-be-written", "w").write("never execute source")\n')
     configure({'companies':[{'name':name,'ats':'workday','feed_recipe':{'url':'https://api.example.invalid/jobs','items':'jobs',
                 'fields':{'title':'title','url':'url'}}} for name in ('Alpha','Beta')]})
     plan = preview(source, site_mapping={'Alpha':{'domains':['alpha.jobs.example.invalid']}})
@@ -454,3 +456,69 @@ def test_native_search_registration_queries_and_source_selection_compose(real_co
     assert api.describe('linkedin')['searches'][0]['query'] == 'robotics intern'
     assert api.describe('manual-disabled')['enabled'] is False
     assert not (public_runtime / 'accounts.json').exists()
+
+
+@pytest.mark.parametrize('existing_channel', [None, {'enabled':False,'quota':7}, {'enabled':True,'quota':3}])
+def test_imported_platform_selection_reaches_scheduled_gather_with_preserved_intake_choice(
+        real_company_source, public_runtime, monkeypatch, existing_channel):
+    import daily_run
+    import integrations
+    import subprocess
+    from schedule import tick
+    source, target, operations, calls, material, configure = real_company_source
+    native = material / 'tools/opencli_adapters/saved-source'
+    native.mkdir(parents=True)
+    (native / 'search.js').write_text("import {cli} from '@jackwener/opencli/registry';\n"
+        "cli({site:'saved-source',name:'search',browser:false,access:'read',args:[{name:'query',positional:true,required:true}],"
+        "func:async(args)=>[{title:args.query,url:'https://jobs.example.invalid/'+encodeURIComponent(args.query)}]});\n")
+    settings = read_json(material / 'settings.json', {})
+    settings.update(daily_run={'enabled':True,'gather':True}, roles={'run-agent':{'enabled':False}})
+    if existing_channel is not None:
+        settings['intake_channels'] = {'public-page':existing_channel}
+    (material / 'settings.json').write_text(json.dumps(settings))
+    (material / 'platforms.yml').write_text(yaml.safe_dump({'cadence':{'platforms':'every 3 days'},'platforms':[
+        {'name':'Saved source','method':'public-page','saved_searches':['robotics intern','simulation intern']},
+        {'name':'Manual source','method':'manual','saved_searches':['Personal manual search']},
+        {'name':'Disabled source','method':'public-page','enabled':False,'saved_searches':['Do not run']}]}))
+    plan = preview(source)
+    adapter = plan['adapters']
+    assert adapter['intake_channel_choices'] == ({'public-page':{'enabled':True}} if existing_channel is None else {})
+    assert bool(adapter['source_channel_holds']) == (existing_channel is not None and existing_channel['enabled'] is False)
+    assert 'manual' not in adapter['intake_channel_choices']
+    migrate(plan, confirmation=plan['digest'], operations=operations)
+    saved = read_json(target / 'settings.json')
+    assert saved['intake_channels'] == {'public-page':existing_channel if existing_channel is not None else {'enabled':True}}
+    assert saved['roles'] == settings['roles'] and saved['daily_run'] == settings['daily_run']
+    from workflow import Workflow
+    flow = Workflow(target, browser=Browser(), agents=Agents(), text=Text())
+    searched = []
+    def run(argv, **kwargs):
+        assert 'site-adapter-public.mjs' in argv[1], 'Only disposable public OpenCLI code may run in this fixture'
+        searched.append(argv)
+        result = subprocess.run(argv, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+    monkeypatch.setattr(integrations, 'run', run)
+    instant = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
+    def scheduled(at):
+        return tick(target, instant=at, daily=lambda root,instant:daily_run.run_daily(root, workflow=flow, instant=instant))
+    result = scheduled(instant)
+    assert result['daily']['completed_at'] == instant.isoformat()
+    run_receipt = read_json(target / 'data/daily-run.json')
+    sources = run_receipt['steps'][0]['result']['sources']
+    expected = 'intake_disabled' if existing_channel is not None and existing_channel['enabled'] is False else 'completed'
+    assert [row['state'] for row in sources] == [expected, 'manual', 'disabled']
+    if expected == 'completed':
+        assert len(searched) == 2
+        queue = daily_run.forwarded_queue(target)
+        assert {row['evidence']['query'] for row in queue} == {'robotics intern','simulation intern'}
+        assert {row['channel'] for row in queue} == {'public-page'}
+        assert all(row['state'] == 'pending' for row in queue)
+        scheduled(instant + timedelta(days=1))
+        assert len(searched) == 2
+        scheduled(instant + timedelta(days=3))
+        assert len(searched) == 4
+    else:
+        assert not searched and not (target / '.private/search-sources.json').exists()
+    assert not flow.browser.opened and not flow.browser.writes and not flow.browser.clicks
+    assert not (target / '.private/current-requests').exists()
