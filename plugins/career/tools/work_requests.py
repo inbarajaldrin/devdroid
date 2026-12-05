@@ -37,22 +37,26 @@ def _fill(workflow, pid, receipt):
         # Observe before any one-tap box decision can resolve a question or flag.
         try:
             fill = workflow.fill(pid)
-            if (fill and fill.get('posting_id') == pid and workflow.review(pid).get('fill_digest')
-                    and (completed or before != fingerprint([fill, workflow.review(pid)]))):
-                import questions
-                needed = any(row.get('missing') for row in fill.get('rows', []))
-                for question in questions.list_q(workflow.question_paths()):
-                    target = question.get('applies_to') or {}
-                    if ((question.get('posting_id') or target.get('posting_id')) == pid
-                            and (target.get('form_question') or target.get('form_facts'))
-                            and (question.get('status') == 'open' or question.get('needs_reading'))):
-                        needed = True
+            review = workflow.review(pid)
+            observed = bool(fill and fill.get('posting_id') == pid and review.get('fill_digest')
+                            and (completed or before != fingerprint([fill, review])))
+            import questions
+            needed = bool(observed and any(row.get('missing') for row in fill.get('rows', [])))
+            for question in questions.list_q(workflow.question_paths()):
+                target = question.get('applies_to') or {}
+                if ((question.get('posting_id') or target.get('posting_id')) == pid and
+                        (target.get('form_question') or target.get('form_facts') or target.get('entry_fact'))):
+                    # Answering or closing a requested fact cannot make this
+                    # application retroactively require no personal input.
+                    needed = True
+            if observed or needed:
                 flagged = any(flag.get('severity') in ('warn', 'block')
-                    for box in workflow.review(pid).get('boxes', []) for flag in box.get('flags', []))
+                    for box in review.get('boxes', []) for flag in box.get('flags', [])) if observed else False
+                filled = bool(completed and observed and fill.get('complete') is True and review.get('coverage_complete') is True)
                 from onboarding import record_learning, deliver_learning_offer
-                record_learning(workflow.root, pid, needed_new_answers=needed, reviewer_flagged=flagged)
-                receipt['learning'] = dict(recorded=True, needed_new_answers=needed, reviewer_flagged=flagged)
-                receipt['learning']['offer'] = deliver_learning_offer(workflow)
+                record_learning(workflow.root, pid, needed_new_answers=needed, reviewer_flagged=flagged, filled=filled)
+                receipt['learning'] = dict(recorded=True, needed_new_answers=needed, reviewer_flagged=flagged, filled=filled)
+                receipt['learning']['offer'] = deliver_learning_offer(workflow) if filled else {'state':'not-complete'}
         except Exception as error:
             receipt['learning_error'] = _error(error.code if isinstance(error, Refused) else 'LEARNING_FAILED')
 

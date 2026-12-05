@@ -118,7 +118,8 @@ def _load(path):
     for entry in state['learning']:
         if (not isinstance(entry, dict) or not isinstance(entry.get('application_id'), str)
                 or type(entry.get('needed_new_answers')) is not bool
-                or type(entry.get('reviewer_flagged')) is not bool):
+                or type(entry.get('reviewer_flagged')) is not bool
+                or ('filled' in entry and type(entry['filled']) is not bool)):
             raise Refused('ONBOARDING_STATE', 'Invalid saved learning observation.')
     for step, values in state['answers'].items():
         try:
@@ -225,6 +226,8 @@ def _view(state):
     step = _next(state)
     clean = 0
     for entry in reversed(state['learning']):
+        if not entry.get('filled', True):
+            continue
         if entry['needed_new_answers'] or entry['reviewer_flagged']:
             break
         clean += 1
@@ -286,25 +289,31 @@ def _save(path, state):
     return _view(state)
 
 
-def record_learning(home, application_id, *, needed_new_answers, reviewer_flagged):
-    """Record a filled application's learning result; updating an id preserves order.
+def record_learning(home, application_id, *, needed_new_answers, reviewer_flagged, filled=True):
+    """Keep sticky observations and order applications by their first completed fill.
 
-    Call once each fill/reviewer result is known, including newly asked questions.
+    Call once each fill/reviewer result is known, including early entry questions.
+    Incomplete observations preserve facts but do not enter the clean-fill window.
     Updates retain any observed new answers or flags. Re-filling after an answer
     cannot turn that application into evidence that no answer was needed.
     """
     if (not isinstance(application_id, str) or not application_id.strip()
-            or type(needed_new_answers) is not bool or type(reviewer_flagged) is not bool):
+            or type(needed_new_answers) is not bool or type(reviewer_flagged) is not bool or type(filled) is not bool):
         raise Refused('ONBOARDING_LEARNING', 'Record an application id and explicit learning/review booleans.')
     root, path = _path(home)
     with locked(root):
         state = _load(path)
-        entry = dict(application_id=application_id, needed_new_answers=needed_new_answers, reviewer_flagged=reviewer_flagged)
+        entry = dict(application_id=application_id, needed_new_answers=needed_new_answers, reviewer_flagged=reviewer_flagged, filled=filled)
         for index, previous in enumerate(state['learning']):
             if previous['application_id'] == application_id:
                 entry['needed_new_answers'] |= previous['needed_new_answers']
                 entry['reviewer_flagged'] |= previous['reviewer_flagged']
-                state['learning'][index] = entry
+                entry['filled'] |= previous.get('filled', True)
+                if filled and not previous.get('filled', True):
+                    state['learning'].pop(index)
+                    state['learning'].append(entry)
+                else:
+                    state['learning'][index] = entry
                 break
         else:
             state['learning'].append(entry)

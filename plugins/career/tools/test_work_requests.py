@@ -277,7 +277,7 @@ def test_learning_observations_are_recorded_before_one_tap_approvals(search):
     result = execute(search, request_id)
     assert result['state'] == 'completed' and result['applications'][0]['needs_preview'], result
     learning = read_json(workflow.root / '.private/onboarding.json')['learning']
-    assert learning == [dict(application_id='job-one', needed_new_answers=False, reviewer_flagged=True)]
+    assert learning == [dict(application_id='job-one', needed_new_answers=False, reviewer_flagged=True, filled=True)]
     assert result['applications'][0]['learning']['reviewer_flagged']
     assert 'review_mode' not in read_json(workflow.root / 'settings.json')
 
@@ -293,6 +293,58 @@ def test_clean_completed_fill_proactively_offers_one_tap_at_chosen_threshold(sea
     assert event['kind'] == 'one-tap-offer' and event['current_request_id'] is None
     assert onboarding.plan(workflow.root)['review_mode'] == 'two_tap'
     assert not workflow.browser.clicks
+
+
+def test_incomplete_step_does_not_count_as_a_clean_filled_application(search):
+    import onboarding
+    workflow = picked(search)
+    before_messages = list(workflow.agents.messages)
+    onboarding.set_learning_window(workflow.root, 1, requested_by_user=True)
+    workflow.browser.control = None
+    workflow.browser.persist()
+    partial = execute(search, issue(workflow, 'fill'))
+    assert partial['state'] == 'held' and partial['applications'][0]['error']['code'] == 'STEP_CONTROL'
+    assert workflow.fill('job-one')['complete'] is False
+    assert onboarding.plan(workflow.root)['clean_applications'] == 0
+    assert workflow.agents.messages == before_messages
+    workflow.browser.control = {'name':'Submit application', 'enabled':True}
+    workflow.browser.persist()
+    finished = execute(search, issue(workflow, 'fill'))
+    assert finished['state'] == 'completed'
+    assert onboarding.plan(workflow.root)['clean_applications'] == 1
+    assert finished['applications'][0]['learning']['offer']['state'] == 'queued'
+
+
+def test_early_entry_fact_question_remains_nonclean_after_phone_answer_and_refill(search, monkeypatch):
+    import onboarding
+    import questions
+    import yaml
+    workflow = picked(search)
+    before_messages = list(workflow.agents.messages)
+    onboarding.set_learning_window(workflow.root, 1, requested_by_user=True)
+    profile = workflow.profile(); profile['work_history'] = [{'title':'Fixture title'}]
+    (workflow.root / 'profile.yml').write_text(yaml.safe_dump(profile))
+    original = workflow.populate_entries
+    def source_fact_hold(rec, page, prefix=None):
+        if 'current' not in workflow.profile()['work_history'][0]:
+            workflow.ask_entry_holds(rec, page, [dict(code='ADAPTER_ENTRY_FACT_REQUIRED',
+                profile_key='work_history.0.current', type='checkbox',
+                field={'name':'Current employment', 'type':'checkbox'})])
+            raise Refused('ENTRY_PLAN_HOLD', 'Fixture resolver requires the current-employment fact')
+        return original(rec, page, prefix)
+    monkeypatch.setattr(workflow, 'populate_entries', source_fact_hold)
+    held = execute(search, issue(workflow, 'fill'))
+    assert held['state'] == 'held' and held['applications'][0]['error']['code'] == 'ENTRY_PLAN_HOLD'
+    assert not workflow.fill('job-one') and not workflow.review('job-one').get('fill_digest')
+    q = next(q for q in questions.list_q(workflow.question_paths()) if (q.get('applies_to') or {}).get('entry_fact'))
+    answered = questions.answer(workflow.question_paths(), q['id'], 'No', by='phone')
+    assert answered['applied'] and not answered.get('apply_error'), answered
+    assert workflow.profile()['work_history'][0]['current'] is False
+    finished = execute(search, issue(workflow, 'fill'))
+    assert finished['state'] == 'completed'
+    assert finished['applications'][0]['learning']['needed_new_answers'] is True
+    assert onboarding.plan(workflow.root)['clean_applications'] == 0
+    assert workflow.agents.messages == before_messages
 
 
 def test_missing_answer_learning_survives_a_successful_refill(search):

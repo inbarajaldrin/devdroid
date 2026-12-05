@@ -95,6 +95,22 @@ def test_user_window_is_used_without_time_based_switching(system):
     assert read_json(system.root / '.private/onboarding.json')['review_mode'] == 'two_tap'
 
 
+def test_pending_observations_count_only_at_first_complete_fill_and_keep_question_history(system):
+    onboarding.set_learning_window(system.root, 1, requested_by_user=True)
+    onboarding.record_learning(system.root, 'pending', needed_new_answers=True, reviewer_flagged=False, filled=False)
+    assert onboarding.plan(system.root)['clean_applications'] == 0
+    onboarding.record_learning(system.root, 'completed', needed_new_answers=False, reviewer_flagged=False)
+    assert onboarding.plan(system.root)['clean_applications'] == 1
+    onboarding.record_learning(system.root, 'pending', needed_new_answers=False, reviewer_flagged=False, filled=True)
+    assert onboarding.plan(system.root)['clean_applications'] == 0
+    rows = read_json(system.root / '.private/onboarding.json')['learning']
+    assert [row['application_id'] for row in rows] == ['completed', 'pending']
+    assert rows[-1]['filled'] and rows[-1]['needed_new_answers']
+    onboarding.record_learning(system.root, 'completed', needed_new_answers=False, reviewer_flagged=False, filled=False)
+    rows = read_json(system.root / '.private/onboarding.json')['learning']
+    assert [row['application_id'] for row in rows] == ['completed', 'pending'] and rows[0]['filled']
+
+
 def test_cli_offer_uses_actual_configured_coordinator_transport_once(system, monkeypatch, capsys):
     clean(system)
     settings = read_json(system.root / 'settings.json')

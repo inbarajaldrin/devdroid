@@ -4,6 +4,10 @@ After a worker records a filled application's new-answer and reviewer-flag
 observations, it checks the user's consecutive clean-application threshold.
 The default remains ten; elapsed time does not qualify an application. Re-filling
 an application after answering a question does not erase that observation.
+Early entry-fact questions count even when no fill receipt exists yet or the
+question has since closed. Incomplete fills retain observations but do not enter
+the clean-application window or trigger delivery. An application's first complete
+fill establishes its order in that window; later re-fills do not move it.
 
 When the threshold is met in two-tap mode, the existing named coordinator receives
 one `one-tap-offer` event. It asks the person whether to keep two taps or switch,
