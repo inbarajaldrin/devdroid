@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import shutil
 import socket
 import struct
@@ -21,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from assignment import record as record_assignment
+from codex import turn_watch
 
 DEFAULT_SOCKET = Path.home() / ".codex/app-server-control/app-server-control.sock"
 CLIENT = {"name": "send_to_codex_session", "title": "Send to Codex Session", "version": "1.0.0"}
@@ -43,7 +45,7 @@ class RequestError(ProtocolError):
 class TurnError(ProtocolError):
     def __init__(self, status, error, safe_to_retry):
         super().__init__(f"target turn ended with status {status}: {error.get('message', 'no error detail returned')}")
-        self.error, self.safe_to_retry = error, safe_to_retry
+        self.status, self.error, self.safe_to_retry = status, error, safe_to_retry
 
 STEER_SETTLE_SECONDS = 3  # a turn this new is given time to settle before input is added
 
@@ -126,6 +128,7 @@ class AppServer:
             self.sock.settimeout(None if timeout <= 0 else timeout)
             self.sock.connect(str(socket_path))
             self.buffer = b""
+            self.poll_fragments = []
             self.pending = []
             self.next_id = 1
             self._handshake()
@@ -237,11 +240,51 @@ class AppServer:
                 yield self.receive()
 
     def close(self):
+        if getattr(self, 'handed_off', False):
+            self.sock.close()
+            return
         try:
             self._send_frame(0x8)
         except OSError:
             pass
         self.sock.close()
+
+    def poll_event(self, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.pending:
+                return self.pending.pop(0)
+            # Do not consume a partial frame: the next timer tick must be able
+            # to resume it. Pings and fragmented messages must not stop the clock.
+            header, size = 2, None
+            if len(self.buffer) >= header:
+                size = self.buffer[1] & 0x7F
+                extra = 2 if size == 126 else 8 if size == 127 else 0
+                header += extra
+                if extra:
+                    size = int.from_bytes(self.buffer[2:header], 'big') if len(self.buffer) >= header else None
+                if self.buffer[1] & 0x80:
+                    header += 4
+            if size is not None and len(self.buffer) >= header + size:
+                final, opcode, payload = self._frame()
+                if opcode == 0x9:
+                    self._send_frame(0xA, payload)
+                elif opcode == 0x8:
+                    raise ProtocolError(f'app-server closed: {payload!r}')
+                elif opcode in (0x1, 0x0):
+                    self.poll_fragments.append(payload)
+                    if final:
+                        message = b''.join(self.poll_fragments)
+                        self.poll_fragments.clear()
+                        return json.loads(message)
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.sock], [], [], remaining)[0]:
+                return None
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ProtocolError('app-server closed the WebSocket')
+            self.buffer += chunk
 
 
 def status_type(thread):
@@ -393,19 +436,48 @@ def emit_reply(reply, output_path):
     print(reply)
 
 
-def wait_for_turn(client, thread_id, turn_id, timeout):
+def read_turn(client, thread_id, turn_id=None):
+    params = {'threadId': thread_id, 'limit': 100 if turn_id else 1,
+              'sortDirection': 'desc', 'itemsView': 'full'}
+    while True:
+        result = client.request('thread/turns/list', params)
+        for turn in result.get('data') or []:
+            if turn_id is None or turn.get('id') == turn_id:
+                return turn
+        if not result.get('nextCursor'):
+            raise ProtocolError('target turn is unavailable')
+        params['cursor'] = result['nextCursor']
+
+
+def wait_for_turn(client, thread_id, turn_id, timeout, observer=None, initial=None):
     deadline = None if timeout <= 0 else time.monotonic() + timeout
     messages = []
     errors = []
     work_seen = False
+    if initial:
+        messages = [item['text'] for item in initial.get('items', [])
+                    if item.get('type') == 'agentMessage' and item.get('text')]
+        if initial.get('status') in ('completed', 'failed', 'interrupted'):
+            if initial['status'] != 'completed':
+                raise TurnError(initial['status'], initial.get('error') or {}, False)
+            return messages[-1] if messages else ''
     while deadline is None or time.monotonic() < deadline:
         client.sock.settimeout(None if deadline is None else max(0.1, deadline - time.monotonic()))
-        event = next(client.events())
+        event = client.poll_event(1) if observer else next(client.events())
+        if event is None:
+            observer(None)
+            continue
         method = event.get("method", "")
         params = event.get("params") or {}
         if params.get("threadId") != thread_id:
+            if observer:
+                observer(None)
             continue
+        if observer:
+            observer(event if params.get('turnId') == turn_id else None)
         if event.get("id") is not None and method:
+            if observer:
+                continue  # the watcher leaves approvals to the target TUI
             raise ProtocolError(f"target requested interactive input through {method}; handle it in the target TUI")
         if params.get("turnId") == turn_id:
             if method.startswith("item/"):
@@ -438,12 +510,14 @@ def wait_for_turn(client, thread_id, turn_id, timeout):
                         work_seen = True  # the stream may have accepted work before disconnecting
                     safe = status == "failed" and not work_seen
                     raise TurnError(status, turn_error, safe)
-                return messages[-1] if messages else ""
+                final = [item['text'] for item in completed.get('items', [])
+                         if item.get('type') == 'agentMessage' and item.get('text')]
+                return final[-1] if final else messages[-1] if messages else ""
     raise ProtocolError(f"timed out after {timeout}s waiting for target reply")
 
 
 def start_turn(client, thread_id, message, timeout, no_wait, raw, overrides=None, sender=None,
-               resume_params=None):
+               resume_params=None, watch_args=None, name=None):
     params = {
         "threadId": thread_id,
         "input": [{"type": "text", "text": message if raw else envelope(message, sender)}],
@@ -453,7 +527,7 @@ def start_turn(client, thread_id, message, timeout, no_wait, raw, overrides=None
     try:
         with daemon_lock(client.socket_path):
             result = submit_turn(client, params)
-        return finish_turn(client, result, thread_id, timeout, no_wait)
+        return finish_turn(client, result, thread_id, timeout, no_wait, watch_args, name)
     except (RequestError, TurnError) as error:
         if failure_kind(error.error) != "auth":
             raise
@@ -466,7 +540,7 @@ def start_turn(client, thread_id, message, timeout, no_wait, raw, overrides=None
         recovered = recover_auth(client, timeout, params, resume_params)
         try:
             # Deliberately outside the catch above: a second failure never recovers.
-            return finish_turn(recovered[0], recovered[1], thread_id, timeout, no_wait)
+            return finish_turn(recovered[0], recovered[1], thread_id, timeout, no_wait, watch_args, name)
         finally:
             recovered[0].close()
 
@@ -493,7 +567,7 @@ def submit_turn(client, params):
     return result
 
 
-def finish_turn(client, result, thread_id, timeout, no_wait):
+def finish_turn(client, result, thread_id, timeout, no_wait, watch_args=None, name=None):
     turn_id = result["turn"]["id"]
     print(f"[ask codex] target={thread_id} turn={turn_id}", file=sys.stderr)
     turn = result["turn"]
@@ -504,6 +578,9 @@ def finish_turn(client, result, thread_id, timeout, no_wait):
         raise TurnError("failed", turn.get("error") or {},
                         not disconnected and not any(item.get("type") != "userMessage" for item in turn.get("items", [])))
     if no_wait:
+        if watch_args:
+            turn_watch.detach(client, sys.modules[__name__], watch_args, thread_id, turn_id,
+                              name or thread_id, turn)
         return turn_id, None
     try:
         reply = wait_for_turn(client, thread_id, turn_id, timeout)
@@ -540,10 +617,12 @@ def create_thread(client, args, message):
     # Only a chosen name is saved; an unnamed thread is called by its folder.
     if getattr(args, "name", None):
         client.request("thread/name/set", {"threadId": thread_id, "name": args.name})
+        turn_watch.save_name(thread_id, args.name)
     overrides = turn_overrides(args)
     turn_id, reply = start_turn(
         client, thread_id, message, args.timeout, args.no_wait, args.raw, overrides, args.from_session,
-        {**params, "threadId": thread_id, "excludeTurns": True}
+        {**params, "threadId": thread_id, "excludeTurns": True}, args,
+        args.name or Path(args.cwd or os.getcwd()).name
     )
     return thread_id, turn_id, reply
 
@@ -588,6 +667,8 @@ def send_message(client, thread, args, message, timeout, no_wait, raw, sender=No
         turn_overrides(args),
         sender,
         resume_params,
+        args,
+        thread.get('name') or Path(thread.get('cwd') or os.getcwd()).name,
     )
 
 
@@ -911,6 +992,9 @@ def _main():
     parser.add_argument("--message", help="Message to deliver")
     parser.add_argument("--prompt-file", help="Read the message from a UTF-8 file")
     parser.add_argument("--no-wait", action="store_true", help="Return after turn/start is accepted")
+    parser.add_argument('--no-notify', action='store_true', help='Disable completion notices')
+    parser.add_argument('--notify-target', type=json.loads, help=argparse.SUPPRESS)
+    parser.add_argument('--await', dest='await_turn', action='store_true', help='Wait for an existing turn without sending input')
     parser.add_argument("--raw", action="store_true", help="Do not add the inter-session envelope")
     parser.add_argument("--from-session", help="Sender thread/session id for the inter-session envelope")
     parser.add_argument("--timeout", type=float, default=180, help="Reply timeout in seconds")
@@ -926,6 +1010,10 @@ def _main():
     parser.add_argument("--metadata", help="Write thread/turn identifiers as JSON")
     parser.add_argument("--outcome", help="Write versioned delivery evidence and auth recovery details")
     args = parser.parse_args()
+    if args.await_turn and (not args.session or args.start or args.steer or args.auto or args.mid_turn or
+                            args.message is not None or args.prompt_file or args.no_wait or args.rename or
+                            args.list or args.find or args.inspect or args.queue or args.doctor):
+        parser.error('--await needs --session and no message or dispatch flags')
     if (args.since is not None or args.briefing_marker is not None) and (not args.inspect or not args.since or not args.briefing_marker):
         parser.error('--since DELIVERY_ID and --briefing-marker FENCE require --inspect and each other')
     if args.name is not None:
@@ -959,7 +1047,7 @@ def _main():
         parser.error("--add-dir requires --sandbox workspace-write")
     if args.steer and (args.sandbox or args.add_dir or args.cwd or args.approval_policy):
         parser.error("execution settings cannot be changed during --steer; start a new turn")
-    if not (args.doctor or args.list or args.find or args.start or (args.session and (message is not None or args.inspect or args.rename is not None))):
+    if not (args.doctor or args.list or args.find or args.start or (args.session and (message is not None or args.inspect or args.rename is not None or args.await_turn))):
         parser.error("use --doctor, --list, --find QUERY, --start with input, or --session TARGET with input")
 
     if args.doctor:
@@ -992,10 +1080,21 @@ def _main():
                 return
             if args.rename is not None:
                 client.request("thread/name/set", {"threadId":target["id"], "name":args.rename})
+                turn_watch.save_name(target['id'], args.rename)
                 print(json.dumps({"threadId":target["id"], "name":args.rename, "previous":target.get("name")}))
+                return
+            if args.await_turn:
+                client.request('thread/resume', {'threadId': target['id'], 'excludeTurns': True})
+                turn = read_turn(client, target['id'])
+                reply = wait_for_turn(client, target['id'], turn['id'], args.timeout, initial=turn)
+                write_json(args.metadata, {'threadId': target['id'], 'turnId': turn['id'], 'status': 'completed'})
+                emit_reply(reply, args.output)
                 return
             if args.mid_turn:
                 thread_id, turn_id, reply = deliver_midturn(client, target, args, message)
+                if args.no_wait and not getattr(client, 'handed_off', False):
+                    turn_watch.detach(client, sys.modules[__name__], args, thread_id, turn_id,
+                                      target.get('name') or Path(target.get('cwd') or os.getcwd()).name)
                 write_json(args.metadata, {"threadId":thread_id,"turnId":turn_id,"status":"accepted" if args.no_wait else "completed"})
                 if reply is not None:
                     emit_reply(reply, args.output)
@@ -1008,16 +1107,25 @@ def _main():
                 print(f"[ask codex] {target['id']} has no running turn, so this goes as a new message instead of a steer", file=sys.stderr)
             if (args.steer or args.auto) and status_type(target) == "active":
                 thread_id, turn_id = steer_thread(client, target, message, args.raw, args.from_session)
+                if args.no_wait:
+                    turn_watch.detach(client, sys.modules[__name__], args, thread_id, turn_id,
+                                      target.get('name') or Path(target.get('cwd') or os.getcwd()).name)
                 write_json(args.metadata, {"threadId": thread_id, "turnId": turn_id, "status": "steered"})
             else:
                 thread_id, turn_id, reply = send_message(client, target, args, message, args.timeout, args.no_wait, args.raw, args.from_session)
                 write_json(args.metadata, {"threadId": thread_id, "turnId": turn_id, "status": "accepted" if args.no_wait else "completed"})
                 if reply is not None:
                     emit_reply(reply, args.output)
-    except (RequestError, TurnError) as error:
+    except ProtocolError as error:
+        quota_note = account_note(client) if isinstance(error, (RequestError, TurnError)) and failure_kind(error.error) == 'quota' else None
+        if args.no_wait and OUTCOME.get('kind') == 'accepted' and OUTCOME.get('status') == 'failed' and OUTCOME.get('turnId'):
+            turn_watch.detach(client, sys.modules[__name__], args, OUTCOME['threadId'], OUTCOME['turnId'],
+                              args.name or turn_watch.saved_name(OUTCOME['threadId']),
+                              {'id': OUTCOME['turnId'], 'status': 'failed',
+                               'error': error.error if isinstance(error, TurnError) else {'message': str(error)}})
         # Quota is per login, and machines can be signed in to different accounts: name which one ran out.
-        if failure_kind(error.error) == "quota":
-            raise ProtocolError(f"{error}{account_note(client)}") from error
+        if quota_note is not None:
+            raise ProtocolError(f"{error}{quota_note}") from error
         raise
     finally:
         client.close()

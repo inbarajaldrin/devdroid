@@ -294,6 +294,31 @@ def native_self_identity():
     return None
 
 
+def sender_identity():
+    native = native_self_identity()
+    if native:
+        return native
+    thread_id = os.environ.get('CODEX_THREAD_ID')
+    if thread_id:
+        from codex.turn_watch import saved_name
+        return saved_name(thread_id)
+    return None
+
+
+def notification_target(args):
+    if getattr(args, 'notify_target', None):
+        return json.loads(args.notify_target)
+    thread_id = os.environ.get('CODEX_THREAD_ID')
+    if thread_id and (not args.from_id and not os.environ.get('CLAUDE_CODE_SESSION_ID') or args.from_id == thread_id):
+        return {'session': thread_id, 'codex': True}
+    if not args.from_id and os.environ.get('CLAUDE_CODE_SESSION_ID'):
+        return {'session': os.environ['CLAUDE_CODE_SESSION_ID'], 'codex': False}
+    sender = args.from_id or native_self_identity()
+    if not args.from_id and sender:
+        sender = os.environ.get('CLAUDE_CODE_SESSION_ID') or sender
+    return {'session': sender, 'codex': False} if sender else None
+
+
 def native_match(session_arg, host=None):
     """Resolve a --session argument against the native roster by exact name,
     then unique substring. Returns the matched name or None."""
@@ -645,6 +670,12 @@ def relay_outcome(code, stdout, stderr):
 def native_envelope(text, sender_name):
     """Reply-routing header for native sends: the receiver sees the ephemeral
     relay as the socket-level sender, so the real sender rides in the body."""
+    thread_id = os.environ.get('CODEX_THREAD_ID')
+    if thread_id and not os.environ.get('CLAUDE_CODE_SESSION_ID'):
+        from codex.turn_watch import saved_name
+        if sender_name in (thread_id, saved_name(thread_id)):
+            return (f"[inter-agent message from '{sender_name}' — reply with /ask --codex "
+                    f"--session {thread_id} --exact]\n\n{text}")
     return (
         f"[inter-agent message from '{sender_name}' — reply with SendMessage "
         f"to that name, not to the relay that delivered this]\n\n{text}"
@@ -756,7 +787,8 @@ def run_codex_backend(args, body):
     for enabled, flag in ((args.list, "--list"), (args.start, "--start"), (args.steer, "--steer"), (args.auto, "--auto"),
                           (args.mid_turn, "--mid-turn"), (args.exact, "--exact"),
                           (args.queue, "--queue"), (getattr(args, "json", False), "--json"),
-                          (args.no_wait, "--no-wait"), (args.inspect, "--inspect"), (args.raw, "--raw")):
+                          (args.no_wait, "--no-wait"), (args.no_notify, '--no-notify'), (args.await_turn, '--await'),
+                          (args.inspect, "--inspect"), (args.raw, "--raw")):
         if enabled:
             cmd.append(flag)
     if args.find:
@@ -774,10 +806,14 @@ def run_codex_backend(args, body):
     for directory in args.add_dir:
         cmd.extend(("--add-dir", directory))
     cmd.extend(("--timeout", str(0 if args.timeout is None else args.timeout)))
-    # Where the Codex side should send callbacks: this Claude session's native name.
-    sender = args.from_id or (None if args.raw or args.list or args.find else native_self_identity())
+    # Display names sign input; callbacks keep the caller's harness and address.
+    sender = args.from_id or (None if args.raw or args.list or args.find else sender_identity())
     if sender:
         cmd.extend(("--from-session", sender))
+    if args.no_wait and not args.no_notify:
+        caller = notification_target(args)
+        if caller:
+            cmd.extend(('--notify-target', json.dumps(caller)))
     submitting()
     if args.outcome:
         # A helper crash must never resurrect a previous call's acceptance.
@@ -855,9 +891,16 @@ def remote_ask(args, body):
         else:
             forwarded.append(argv[i]); i += 1
     if not args.from_id and not (args.raw or args.list or args.find or args.whoami):
-        sender = native_self_identity() or os.environ.get("CODEX_THREAD_ID")
+        sender = sender_identity()
         if sender:
             forwarded.extend(("--from", sender))
+    if args.codex and args.no_wait and not args.no_notify and not args.notify_target:
+        caller = notification_target(args)
+        if caller:
+            caller['host'] = read_machines().get('localHost')
+            if not caller['host']:
+                sys.exit("ERROR: completion notices from another machine need localHost in the user's machine registry; use --no-notify for a silent send")
+            forwarded.extend(('--notify-target', json.dumps(caller)))
     command = "python3 -c " + shlex.quote(REMOTE_BOOTSTRAP)
     submitting()
     result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", args.host,
@@ -935,7 +978,7 @@ def persistent_claude_worker(args, body):
     if not opened:
         outcome("not-delivered", "INBOX_MISSING", **record)
         sys.exit(f"ERROR: Claude agent {sid} did not open its inbox in time")
-    sender = None if args.raw else args.from_id or native_self_identity() or os.environ.get("CODEX_THREAD_ID") or "an external process"
+    sender = None if args.raw else args.from_id or sender_identity() or "an external process"
     text = body if args.raw else native_envelope(body, sender)
     record_assignment("claude", sid)
     submitting()
@@ -1076,7 +1119,7 @@ def _main():
     p.add_argument("--prompt-file", help="Read the message text from a UTF-8 file "
                                          "(use for long or quote-heavy messages)")
     p.add_argument("--whoami", action="store_true",
-                   help="Print this Claude session's name (the address peers message)")
+                   help="Print this agent's name (the address peers message)")
     p.add_argument("--list", action="store_true", help="List reachable sessions (or Codex threads)")
     p.add_argument("--json", action="store_true", help="With --codex --list, print the threads as JSON")
     p.add_argument("--host", default=None,
@@ -1089,6 +1132,9 @@ def _main():
                    help="Target your own session (implies --raw)")
     p.add_argument("--no-wait", action="store_true",
                    help="Accepted for compatibility; Claude delivery never waits. Passed to Codex.")
+    p.add_argument('--no-notify', action='store_true', help='Disable Codex completion notices')
+    p.add_argument('--notify-target', help=argparse.SUPPRESS)
+    p.add_argument('--await', dest='await_turn', action='store_true', help='With --codex --session, wait for the current turn without sending')
     p.add_argument("--timeout", type=int, default=None,
                    help="Seconds to wait: the Claude relay defaults to 180; a Codex turn defaults to 0, "
                         "waiting until it finishes")
@@ -1129,6 +1175,8 @@ def _main():
     p.add_argument("--permission-mode", choices=("default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"), help="Permission mode for a newly started Claude worker")
     p.add_argument("--allowed-tools", action="append", default=[], help="Allowed tool for a newly started Claude worker; repeatable")
     args = p.parse_args()
+    if args.await_turn:
+        args.codex = True
     OUTCOME["file"] = args.outcome
     if args.name is not None:
         args.name = args.name.strip()
@@ -1203,10 +1251,9 @@ def _main():
         sys.exit("ERROR: --find is only for --codex; use --list to see Claude sessions")
 
     if args.whoami:
-        name = native_self_identity()
+        name = sender_identity()
         if not name:
-            sys.exit("ERROR: not inside a Claude Code session (CLAUDE_CODE_SESSION_ID unset "
-                     "or not in `claude agents --json`)")
+            sys.exit("ERROR: not inside a reachable Claude session or Codex thread")
         print(name)
         return
 
@@ -1323,7 +1370,7 @@ def _main():
                           **inspected_context(args, selected["sessionId"])}))
         return
 
-    self_name = native_self_identity()
+    self_name = sender_identity()
     if args.raw:
         text = body
     else:
