@@ -269,7 +269,7 @@
   const controls=Array.from(dom.all('button,input[type=submit],a[href]')).filter(el=>visible(el) && belongs(el)).map(el=>{
     const label=el.tagName==='INPUT'?el.value || '':text(el);
     const accessible=el.getAttribute('aria-label') || (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id=>text(ref(el,id))).join(' ').trim() || label;
-    return {name:label || accessible,visible_name:label,accessible_name:accessible,selector:selector(el),form:formKey(el),enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true',tag:el.tagName.toLowerCase(),in_form:!!formOf(el),href:el.href || null,blocking:!!el.closest('dialog,[aria-modal=true],[role=alertdialog]')};
+    return {name:label || accessible,visible_name:label,accessible_name:accessible,selector:selector(el),form:formKey(el),enabled:!el.matches(':disabled') && el.getAttribute('aria-disabled')!=='true',tag:el.tagName.toLowerCase(),type:el.matches('button,input')?el.type:null,in_form:!!formOf(el),href:el.href || null,blocking:!!el.closest('dialog,[aria-modal=true],[role=alertdialog]')};
   });
   for(const c of controls)if(c.visible_name && c.visible_name.toLowerCase()!==c.accessible_name.toLowerCase())unreadable.push('Visible and accessible control names disagree');
   const body=document.body?.innerText || '',heading=text(Array.from(dom.all('h1,h2,legend,[aria-current=step]')).find(visible)) || document.title || 'Application';

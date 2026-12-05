@@ -1287,9 +1287,12 @@ class Workflow:
             descriptor = self.step(page)
             if page.get("apply_control") and not page.get("fields"):
                 control = page["apply_control"]
-                if control.get("tag") != "a" or not control.get("href") or control.get("in_form"):
-                    raise Refused("STEP_CONTROL", "Only a plain Apply link can open a form; application buttons need the person.")
-                if not self.posting_destination(url, control["href"]):
+                link = control.get('tag') == 'a' and bool(control.get('href')) and not control.get('in_form')
+                button = (control.get('tag') == 'button' and control.get('type') == 'button' and
+                          control.get('non_submitting') is True and bool(str(control.get('evidence') or '').strip()))
+                if not (link or button):
+                    raise Refused("STEP_CONTROL", "Opening the form requires an observed link or a proven non-final native button.")
+                if control.get('href') and not self.posting_destination(url, control["href"]):
                     raise Refused("WRONG_APPLICATION", "Apply points to another posting; no navigation or fill was performed.")
                 write_json(journal_path, {"steps":steps, "current":descriptor["id"], "moving":control})
                 page = self.browser.advance("apply_control", control["name"])
