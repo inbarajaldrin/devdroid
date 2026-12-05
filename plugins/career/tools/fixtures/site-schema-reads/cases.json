@@ -1,0 +1,737 @@
+{
+  "lever": {
+    "input": {
+      "target": "https://jobs.eu.lever.co/example/12345678-1234-1234-1234-123456789abc"
+    },
+    "responses": [
+      {
+        "text_file": "lever.html"
+      }
+    ],
+    "expected": {
+      "html": "<!doctype html><form><script>const misleading='<li class=\"application-question\"><input name=\"fake\"></li>';</script>\n<input type=hidden name=\"cards[c1][baseTemplate]\" value='{&quot;text&quot;: &quot;Tools section&quot;, &quot;fields&quot;: [{&quot;text&quot;: &quot;Favorite tools&quot;, &quot;required&quot;: true, &quot;options&quot;: [{&quot;text&quot;: &quot;One &amp; only&quot;}, {&quot;text&quot;: &quot;Two&quot;}]}]}'>\n<li class=\"application-question\"><div class=\"application-label\">Email<span class=\"required\">*</span></div><input type=email name=email required></li>\n<li class=\"application-question\"><div class=\"application-label\">Place &amp; location</div><input class=\"location-input\" name=location></li>\n<li class=\"application-question\"><div class=\"application-label\">Résumé</div><input type=file name=resume></li>\n<li class=\"application-question\"><div class=\"application-label\">Office</div><label><input type=checkbox name=offices value=a>North</label><label><input type=checkbox name=offices value=b>South</label></li>\n<li class=\"application-question\"><label><input type=checkbox name=consent>I agree &#x26; accept&#32;.</label></li>\n<li class=\"application-question\"><div class=\"application-label\">Country</div><select name=country><option value=\"\">Choose</option><option value=x>A &copy; &#65; &#x1F642;</option></select></li>\n<li class=\"application-question\"><div class=\"application-label\">Old label</div><label><input type=radio name=\"cards[c1][field0]\" value=1>Old one</label><label><input type=radio name=\"cards[c1][field0]\" value=2>Old two</label></li>\n<li class=\"application-question\"><div class=\"application-label\">What <b>work</b> now<span class=\"required\">*</span>?</div><textarea name=reason></textarea></li>\n<li class=\"application-question\"><input name=email></li><li class=\"application-question\"><input type=hidden name=csrf value=secret></li></form>",
+      "fields": [
+        {
+          "fid": "name:email",
+          "aid": "email",
+          "label": "Email",
+          "widget": "text",
+          "required": true,
+          "value": "",
+          "refs": {},
+          "options": [],
+          "section": ""
+        },
+        {
+          "fid": "name:location",
+          "aid": "location",
+          "label": "Place & location",
+          "widget": "typeahead",
+          "required": false,
+          "value": "",
+          "refs": {},
+          "options": [],
+          "section": ""
+        },
+        {
+          "fid": "name:resume",
+          "aid": "resume",
+          "label": "Résumé",
+          "widget": "file",
+          "required": false,
+          "value": "",
+          "refs": {},
+          "options": [],
+          "section": ""
+        },
+        {
+          "fid": "name:offices",
+          "aid": "offices",
+          "label": "Office",
+          "widget": "checkbox_group",
+          "required": false,
+          "value": "",
+          "refs": {},
+          "options": [
+            {
+              "text": "North",
+              "checked": false
+            },
+            {
+              "text": "South",
+              "checked": false
+            }
+          ],
+          "section": ""
+        },
+        {
+          "fid": "name:consent",
+          "aid": "consent",
+          "label": "I agree & accept .",
+          "widget": "checkbox",
+          "required": false,
+          "value": "",
+          "refs": {},
+          "options": [
+            {
+              "text": "I agree & accept .",
+              "checked": false
+            }
+          ],
+          "section": "",
+          "box_text": "I agree & accept ."
+        },
+        {
+          "fid": "name:country",
+          "aid": "country",
+          "label": "Country",
+          "widget": "select",
+          "required": false,
+          "value": "",
+          "refs": {},
+          "options": [
+            {
+              "text": "Choose",
+              "checked": false
+            },
+            {
+              "text": "A © A 🙂",
+              "checked": false
+            }
+          ],
+          "section": ""
+        },
+        {
+          "fid": "name:cards[c1][field0]",
+          "aid": "cards[c1][field0]",
+          "label": "Favorite tools",
+          "widget": "radio",
+          "required": true,
+          "value": "",
+          "refs": {},
+          "options": [
+            {
+              "text": "One & only",
+              "checked": false
+            },
+            {
+              "text": "Two",
+              "checked": false
+            }
+          ],
+          "section": "Tools section"
+        },
+        {
+          "fid": "name:reason",
+          "aid": "reason",
+          "label": "What now ? work",
+          "widget": "textarea",
+          "required": true,
+          "value": "",
+          "refs": {},
+          "options": [],
+          "section": ""
+        }
+      ]
+    },
+    "url": "https://jobs.eu.lever.co/example/12345678-1234-1234-1234-123456789abc/apply"
+  },
+  "workable": {
+    "input": {
+      "sc": "ABC123"
+    },
+    "responses": [
+      {
+        "json": [
+          {
+            "name": "Basics",
+            "fields": [
+              {
+                "id": "email",
+                "label": " Email ",
+                "type": "email",
+                "required": true
+              },
+              {
+                "id": "start",
+                "label": " Can start? ",
+                "type": "boolean"
+              },
+              {
+                "id": "choices",
+                "label": "Choice",
+                "type": "dropdown",
+                "options": [],
+                "choices": [
+                  {
+                    "name": " Name "
+                  },
+                  {
+                    "label": " Label "
+                  },
+                  {
+                    "body": " Body "
+                  },
+                  {
+                    "value": 7
+                  },
+                  "ignore",
+                  {}
+                ]
+              },
+              {
+                "id": "group",
+                "label": "References",
+                "type": "group",
+                "fields": [
+                  {
+                    "id": "one"
+                  },
+                  {
+                    "id": "two"
+                  }
+                ]
+              },
+              {
+                "id": "empty",
+                "type": "boolean",
+                "options": [
+                  {}
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": [
+      {
+        "id": "email",
+        "label": "Email",
+        "required": true,
+        "type": "email",
+        "section": "Basics",
+        "options": [],
+        "group": null
+      },
+      {
+        "id": "start",
+        "label": "Can start?",
+        "required": false,
+        "type": "boolean",
+        "section": "Basics",
+        "options": [
+          "Yes",
+          "No"
+        ],
+        "group": null
+      },
+      {
+        "id": "choices",
+        "label": "Choice",
+        "required": false,
+        "type": "dropdown",
+        "section": "Basics",
+        "options": [
+          "Name",
+          "Label",
+          "Body",
+          "7"
+        ],
+        "group": null
+      },
+      {
+        "id": "group",
+        "label": "References",
+        "required": false,
+        "type": "group",
+        "section": "Basics",
+        "options": [],
+        "group": [
+          "one",
+          "two"
+        ]
+      },
+      {
+        "id": "empty",
+        "label": "",
+        "required": false,
+        "type": "boolean",
+        "section": "Basics",
+        "options": [],
+        "group": null
+      }
+    ],
+    "url": "https://apply.workable.com/api/v1/jobs/ABC123/form"
+  },
+  "smartrecruiters": {
+    "input": {
+      "url": "https://jobs.smartrecruiters.com/Example/123456-role"
+    },
+    "responses": [
+      {
+        "json": {
+          "uuid": "12345678-1234-1234-1234-123456789abc"
+        }
+      }
+    ],
+    "expected": "https://jobs.smartrecruiters.com/oneclick-ui/company/Example/publication/12345678-1234-1234-1234-123456789abc",
+    "url": "https://api.smartrecruiters.com/v1/companies/Example/postings/123456"
+  },
+  "greenhouse": {
+    "input": {
+      "token": "fixture board",
+      "job_id": "42",
+      "page_fields": [
+        {
+          "key": "email",
+          "label": "Page email",
+          "kind": "email",
+          "required": false,
+          "selector": "native-email",
+          "value": "kept@example.invalid",
+          "options": []
+        },
+        {
+          "key": "page-office",
+          "label": " Office (optional) * ",
+          "kind": "combobox",
+          "required": false,
+          "selector": "native-office",
+          "value": "North",
+          "options": []
+        },
+        {
+          "key": "gender",
+          "label": "",
+          "kind": "combobox",
+          "required": false,
+          "options": [
+            {
+              "label": "Native choice"
+            }
+          ],
+          "value": "Native choice"
+        }
+      ]
+    },
+    "responses": [
+      {
+        "json": {
+          "questions": [
+            {
+              "label": "Email *",
+              "required": true,
+              "fields": [
+                {
+                  "name": "email",
+                  "type": "input_text"
+                }
+              ]
+            },
+            {
+              "label": "Office",
+              "fields": [
+                {
+                  "name": "office",
+                  "type": "multi_value_single_select",
+                  "values": [
+                    {
+                      "label": " North "
+                    },
+                    {
+                      "label": "South"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "label": "Answer?",
+              "fields": [
+                {
+                  "name": "answer",
+                  "type": "boolean"
+                }
+              ]
+            },
+            {
+              "label": "Skip",
+              "fields": [
+                {
+                  "name": "resume_text",
+                  "type": "textarea"
+                },
+                {
+                  "name": "csrf",
+                  "type": "input_hidden"
+                }
+              ]
+            },
+            {
+              "label": "Duplicate",
+              "fields": [
+                {
+                  "name": "email",
+                  "type": "input_text"
+                }
+              ]
+            }
+          ],
+          "compliance": [
+            {
+              "questions": [
+                {
+                  "label": "Untrusted source gender label",
+                  "required": true,
+                  "fields": [
+                    {
+                      "name": "gender",
+                      "type": "single_select",
+                      "values": [
+                        {
+                          "label": "Self described"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "demographic_questions": {
+            "questions": [
+              {
+                "id": 17,
+                "label": "Background",
+                "answer_options": [
+                  {
+                    "label": "One"
+                  },
+                  {
+                    "label": "Two"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "expected": {
+      "schema": {
+        "questions": [
+          {
+            "label": "Email *",
+            "required": true,
+            "fields": [
+              {
+                "name": "email",
+                "type": "input_text"
+              }
+            ]
+          },
+          {
+            "label": "Office",
+            "fields": [
+              {
+                "name": "office",
+                "type": "multi_value_single_select",
+                "values": [
+                  {
+                    "label": " North "
+                  },
+                  {
+                    "label": "South"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "label": "Answer?",
+            "fields": [
+              {
+                "name": "answer",
+                "type": "boolean"
+              }
+            ]
+          },
+          {
+            "label": "Skip",
+            "fields": [
+              {
+                "name": "resume_text",
+                "type": "textarea"
+              },
+              {
+                "name": "csrf",
+                "type": "input_hidden"
+              }
+            ]
+          },
+          {
+            "label": "Duplicate",
+            "fields": [
+              {
+                "name": "email",
+                "type": "input_text"
+              }
+            ]
+          }
+        ],
+        "compliance": [
+          {
+            "questions": [
+              {
+                "label": "Untrusted source gender label",
+                "required": true,
+                "fields": [
+                  {
+                    "name": "gender",
+                    "type": "single_select",
+                    "values": [
+                      {
+                        "label": "Self described"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "demographic_questions": {
+          "questions": [
+            {
+              "id": 17,
+              "label": "Background",
+              "answer_options": [
+                {
+                  "label": "One"
+                },
+                {
+                  "label": "Two"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "fields": [
+        {
+          "key": "email",
+          "label": "Email",
+          "kind": "email",
+          "required": true,
+          "selector": "#email",
+          "options": [],
+          "value": "",
+          "section": "",
+          "options_source": null,
+          "multi": false
+        },
+        {
+          "key": "office",
+          "label": "Office",
+          "kind": "combobox",
+          "required": false,
+          "selector": "#office",
+          "options": [
+            {
+              "label": "North",
+              "selector": null,
+              "nth": null
+            },
+            {
+              "label": "South",
+              "selector": null,
+              "nth": null
+            }
+          ],
+          "value": "",
+          "section": "",
+          "options_source": "api",
+          "multi": true
+        },
+        {
+          "key": "answer",
+          "label": "Answer?",
+          "kind": "combobox",
+          "required": false,
+          "selector": "#answer",
+          "options": [
+            {
+              "label": "Yes",
+              "selector": null,
+              "nth": null
+            },
+            {
+              "label": "No",
+              "selector": null,
+              "nth": null
+            }
+          ],
+          "value": "",
+          "section": "",
+          "options_source": "api",
+          "multi": false
+        },
+        {
+          "key": "gender",
+          "label": "Gender",
+          "kind": "combobox",
+          "required": true,
+          "selector": "#gender",
+          "options": [
+            {
+              "label": "Self described",
+              "selector": null,
+              "nth": null
+            }
+          ],
+          "value": "",
+          "section": "",
+          "options_source": "api",
+          "multi": false
+        },
+        {
+          "key": "demographic_17",
+          "label": "Background",
+          "kind": "combobox",
+          "required": false,
+          "selector": "#demographic_17",
+          "options": [
+            {
+              "label": "One",
+              "selector": null,
+              "nth": null
+            },
+            {
+              "label": "Two",
+              "selector": null,
+              "nth": null
+            }
+          ],
+          "value": "",
+          "section": "",
+          "options_source": "api",
+          "multi": true
+        }
+      ],
+      "page_fields": [
+        {
+          "key": "email",
+          "label": "Page email",
+          "kind": "email",
+          "required": true,
+          "selector": "native-email",
+          "value": "kept@example.invalid",
+          "options": []
+        },
+        {
+          "key": "page-office",
+          "label": " Office (optional) * ",
+          "kind": "combobox",
+          "required": false,
+          "selector": "native-office",
+          "value": "North",
+          "options": [
+            {
+              "label": "North",
+              "selector": null,
+              "nth": null
+            },
+            {
+              "label": "South",
+              "selector": null,
+              "nth": null
+            }
+          ],
+          "options_source": "api"
+        },
+        {
+          "key": "gender",
+          "label": "Gender",
+          "kind": "combobox",
+          "required": true,
+          "options": [
+            {
+              "label": "Native choice"
+            }
+          ],
+          "value": "Native choice"
+        }
+      ],
+      "merge": {
+        "matched": 3,
+        "options_from_api": 1,
+        "api_only": [
+          "Answer?",
+          "Background"
+        ]
+      }
+    },
+    "url": "https://boards-api.greenhouse.io/v1/boards/fixture%20board/jobs/42?questions=true"
+  },
+  "ashby": {
+    "input": {
+      "url": "https://jobs.ashbyhq.com/Example/12345678-1234-1234-1234-123456789abc/application"
+    },
+    "responses": [
+      {
+        "json": {
+          "data": {
+            "jobPosting": {
+              "id": "fixture-posting",
+              "title": "Fixture role",
+              "applicationForm": {
+                "id": "form",
+                "sections": [
+                  {
+                    "title": "Basics",
+                    "fieldEntries": [
+                      {
+                        "field": {
+                          "path": "_systemfield_email",
+                          "title": "Email",
+                          "type": "Email"
+                        },
+                        "isRequired": true,
+                        "isHidden": false
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    ],
+    "expected": {
+      "id": "fixture-posting",
+      "title": "Fixture role",
+      "applicationForm": {
+        "id": "form",
+        "sections": [
+          {
+            "title": "Basics",
+            "fieldEntries": [
+              {
+                "field": {
+                  "path": "_systemfield_email",
+                  "title": "Email",
+                  "type": "Email"
+                },
+                "isRequired": true,
+                "isHidden": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "url": "https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting"
+  }
+}
