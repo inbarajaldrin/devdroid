@@ -1126,7 +1126,7 @@ class Workflow:
         # adapter withheld its complete plan. Honor a person mapping before
         # asking for the adapter's default source fact, then resolve again.
         for hold in bindings.get('holds', []):
-            if not isinstance(hold, dict) or hold.get('code') != 'ADAPTER_ENTRY_FACT_REQUIRED':
+            if not isinstance(hold, dict) or hold.get('code') not in ('ADAPTER_ENTRY_FACT_REQUIRED', 'ADAPTER_ENTRY_BRANCH_MISMATCH'):
                 continue
             binding = hold.get('binding')
             if (not isinstance(binding, dict) or not isinstance(hold.get('item_index'), int) or
