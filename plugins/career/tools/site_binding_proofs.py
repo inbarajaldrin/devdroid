@@ -20,6 +20,10 @@ REFUSAL={'reader-normalized','owned-context','safe-refusal-no-write','unreadable
 CONTRACT_KEYS=('source','symbol','source_sha256','source_file_sha256','reader_sha256','facility','expected_effects','core_contract')
 
 
+def binding_operable(check):
+    return check.get('status')=='verified' and check.get('capability')=='operable'
+
+
 def _sha(data):
     return hashlib.sha256(data).hexdigest()
 

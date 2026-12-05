@@ -56,6 +56,21 @@ def test_safe_refusal_records_deferred_readability_without_claiming_operation(co
     assert result['capability']=='refuses-unreadable-state'
 
 
+def test_exact_refusal_catalog_never_completes_a_real_conversion(tmp_path):
+    from site_adapter_import import convert,assert_complete
+    source=tmp_path/'source';source.mkdir()
+    (source/'example_page.py').write_text('STATE="() => ({title: \\"Fixture\\"})"\nclass Page:\n    pass\n')
+    receipt=convert(source,tmp_path/'first')
+    assert not receipt['pending'] and len(receipt['binding_checks'])==1
+    check=receipt['binding_checks'][0]
+    catalog={'version':1,'bindings':[fixture_proof(check,evidence('refuses-unreadable-state'))]}
+    result=convert(source,tmp_path/'again',binding_catalog=catalog)
+    assert result['binding_checks'][0]['status']=='verified'
+    assert result['binding_checks'][0]['readability']=='deferred' and not result['complete']
+    with pytest.raises(Refused) as error:assert_complete(result)
+    assert error.value.code=='ADAPTER_BINDING_UNPROVEN'
+
+
 def test_primitive_and_refusal_evidence_cannot_verify_automation_bundle(contract):
     code,check=contract;check=binding_contract(dict(check,status='requires-automation-proof',expected_effects=['upload','history','skills','links']),
         source_file_sha256=check['source_file_sha256'],reader_sha256=check['reader_sha256'],code=code)

@@ -23,7 +23,7 @@ from site_port_protocol import prepare_port
 from site_public_search import render_public_search
 from site_schema_reads import render_site_reads
 from site_answer_bindings import render_answer_bindings
-from site_binding_proofs import binding_contract,apply_catalog
+from site_binding_proofs import binding_contract,apply_catalog,binding_operable
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -244,7 +244,7 @@ cli({site,name:'submit',domain,browser:true,access:'write',navigateBefore:false,
 def assert_complete(receipt):
     if receipt.get('pending'):
         raise Refused('ADAPTER_PORT_REQUIRED', 'Site helpers still require executable replacements; migration must not switch over.')
-    if any(check.get('status')!='verified' for check in receipt.get('binding_checks',[])):
+    if any(not binding_operable(check) for check in receipt.get('binding_checks',[])):
         raise Refused('ADAPTER_BINDING_UNPROVEN', 'A replaced browser facility still needs visible read, fill and guard proof for its site binding.')
     return dict(receipt, complete=True)
 
@@ -537,7 +537,7 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
                 binding_templates=[dict(site=site,**state['binding_template']) for site,state in sites.items() if state.get('binding_template')],
                 binding_checks=bindings, rewrites=rewrites, ports=ports,pending=pending,
                 code_complete=not pending and not any(check['status']=='requires-automation-proof' for check in bindings),
-                complete=not pending and all(check['status']=='verified' for check in bindings),
+                complete=not pending and all(binding_operable(check) for check in bindings),
                 files={relative: digest(text.encode()) for relative, text in sorted(output.items())})
 
 

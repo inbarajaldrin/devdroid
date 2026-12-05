@@ -275,6 +275,8 @@ records a concrete passed fixture after its actual assertions; it requires test
 references, artifact byte digests, ownership/readback/final-guard assertions or
 explicit safe-refusal assertions. Automation bundles additionally require every
 declared effect. Safe refusal records `readability: "deferred"`, never operability.
+Both `complete` and `assert_complete()` require every binding to be verified
+with capability `operable`; a verified refusal remains incomplete.
 
 `convert(..., binding_catalog={"version":1,"bindings":[...]})` applies only exact
 records. The optional installed `tools/site-binding-catalog.json` uses the same
