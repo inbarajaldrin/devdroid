@@ -81,9 +81,36 @@ def test_empty_error_with_shadowed_builtin_base_keeps_the_policy_pending(tmp_pat
 
 
 def test_source_material_choices_are_not_generic_record_or_fact_wrappers():
-    for name in ('submission_name','stage_for_submission','pick_submission_resume','resolve_key'):
+    for name in ('submission_name','stage_for_submission','pick_submission_resume','resolve_key','pick_resume'):
         node=ast.parse('def '+name+'(*args,**kwargs):\n    return source_material_policy(*args,**kwargs)\n').body[0]
         assert replacement('apply',node) is None
+    assert replacement('apply_workday',ast.parse('def pick_resume(arg,rec):\n    return A.pick_submission_resume(arg,rec)\n').body[0]) is None
+
+
+def test_personal_resume_fallback_and_submission_delegate_remain_pending(tmp_path):
+    source=tmp_path/'source';source.mkdir()
+    (source/'apply.py').write_text('''raise AssertionError("ORIGINAL_MUST_NOT_EXECUTE")
+from pathlib import Path
+FLAVORS = Path('/source/personal/flavors')
+
+def pick_resume(arg, rec):
+    if arg:
+        return resolve_path(arg), '--resume'
+    material = (rec.get('materials') or {}).get('resume_pdf')
+    if material:
+        return resolve_path(material), 'materials.resume_pdf'
+    default = FLAVORS / 'Fixture Person - CV (2-page).pdf'
+    if default.is_file():
+        return default.resolve(), 'default 2-page CV'
+    pdfs = sorted(FLAVORS.rglob('*.pdf'), key=lambda path:path.stat().st_mtime, reverse=True)
+    return (pdfs[0].resolve(), 'latest PDF') if pdfs else (None, 'no resume')
+''')
+    (source/'apply_workday.py').write_text('import apply as A\ndef pick_resume(arg,rec):\n    return A.pick_submission_resume(arg,rec)\n')
+    result=convert(source,tmp_path/'clis')
+    for name in ('apply.py','apply_workday.py'):
+        assert 'pick_resume' not in result['core_replacements'].get(name,{})
+        assert any(row['source']==name and 'pick_resume' in row.get('definitions',[]) for row in result['pending'])
+    assert not result['complete'] and not result['code_complete']
 
 
 def test_source_submission_filename_runs_as_actual_public_data_and_effects_stay_pending(tmp_path,public_runtime):

@@ -119,7 +119,7 @@ APPLICATION = {
                  'fill_form','fill_step','fill_my_information','fill_my_experience','fill_questions','fill_leftovers',
                  'apply_answered','post_review_boxes','ask_one','question_rows','_adapter_then_review','Flow','IndeedFlow'},
     'browser': {'close_tab','release_tab','own_tab_ids','force_close','session_tab','ats_session_tabs'},
-    'records': {'_record','record_review','make_row','_row_from','field_row','standard','resume_row','pick_resume',
+    'records': {'_record','record_review','make_row','_row_from','field_row','standard','resume_row',
                 '_profile','load_rules','account_row','now_iso'},
     'submit': {'submit_after_gate','submit_daily_list','workday_submit','daily_list_approval','approved_review_key',
                'approved_digest','reach_approved_review','resume_draft_to_review','workday_blockers','linkedin_blockers'},
@@ -128,7 +128,7 @@ APPLICATION = {
 }
 
 SHARED = {
-    'records': set('mark_filled now_iso parse_iso slug record_path read_record update_record close_questions refresh_tracker refresh_answers_index app_dir rel_career resolve_path pick_resume load_profile chat_paths commented_boxes rebuild_review user_approved_boxes cell print_rows fields_table write_fill kept_note load_fill _fill_stamp'.split()),
+    'records': set('mark_filled now_iso parse_iso slug record_path read_record update_record close_questions refresh_tracker refresh_answers_index app_dir rel_career resolve_path load_profile chat_paths commented_boxes rebuild_review user_approved_boxes cell print_rows fields_table write_fill kept_note load_fill _fill_stamp'.split()),
     'workflow': set('ready_to_submit apply_refusal confirm_pending profile_drift submit_blockers comment_blockers review_blockers competition_refusal approve_submit open_form cmd_apply cmd_approve_submit cmd_submit cmd_read cmd_questions cmd_submit_and_close cmd_close build_parser main release_fill_tab'.split()),
     'browser': set('Browser BrowserError Refused not_dispatched session_name keeps_bridge reveal'.split()),
     'fill': set('plan_fill execute dom_matches verify probe_options refill_rows fill_combobox fill_number open_dropdown gesture_target'.split()),
