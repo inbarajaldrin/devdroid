@@ -152,6 +152,7 @@ def test_notes_cannot_escape_with_paths_or_symlinks(adapters, tmp_path):
 def source(tmp_path,monkeypatch,browser_dependencies):
     signin=tmp_path/'signin';package=signin/'opencli/node_modules/@jackwener/opencli'
     package.parent.mkdir(parents=True);package.symlink_to(browser_dependencies['opencli'],target_is_directory=True)
+    (package.parent.parent/'commander').symlink_to(browser_dependencies['commander'],target_is_directory=True)
     monkeypatch.setenv('SIGN_IN_HOME',str(signin))
     monkeypatch.setenv('SIGN_IN_SCRIPT',str(CODE.parent/'sign-in/scripts/sign-in.mjs'))
     source = tmp_path / 'source'
@@ -172,8 +173,8 @@ def test_converter_maps_hashes_preserves_closure_and_refuses_overwrite(source, t
     destination = tmp_path / 'staged/clis'
     receipt = convert(source, destination, domains={'example':'careers.example.invalid'})
     assert receipt['source'] == before == plan_import(source)
-    assert receipt['complete'] is False
-    assert receipt['pending']
+    assert receipt['complete'] is True
+    assert not receipt['pending']
     assert receipt['mapping']['example_page.py']
     assert any(row['path']=='helper.py' for row in receipt['source']['dependencies'])
     assert receipt['mapping']['helper.py']
@@ -197,6 +198,26 @@ def test_missing_domain_is_pending_and_local_js_escape_refuses(source, tmp_path)
         convert(source, tmp_path / 'second')
     assert error.value.code == 'ADAPTER_PATH'
     assert not (tmp_path / 'second').exists()
+
+
+def test_ported_alias_data_helper_runs_publicly_and_hides_internal_closure_names(source,tmp_path):
+    destination=tmp_path/'clis';receipt=convert(source,destination)
+    api=SiteAdapters(destination)
+    knowledge=api.describe('example')
+    assert knowledge['commands']['detail']['browser'] is False and not knowledge['registration_needs']
+    assert not any(row['reason']=='Missing verified domain for site data helpers' for row in receipt['pending'])
+    def run(argv,**kwargs):
+        reply=subprocess.run(argv,text=True,capture_output=True)
+        assert reply.returncode==0,reply.stderr
+        return reply.stdout
+    api.runner=run
+    result=api.invoke('example','detail',['--helper','site_name','--input',json.dumps({'url':'https://jobs.example.invalid/role'})])
+    assert result['result']['data']=='jobs.example.invalid' and result['knowledge']['notes']
+    program=destination/'example/apply-example-helpers.py'
+    tree=ast.parse(program.read_text())
+    internal=next(node.name for node in tree.body if isinstance(node,ast.FunctionDef) and node.name.startswith('_career_'))
+    reply=subprocess.run([sys.executable,'-I',str(program)],input=json.dumps({'helper':internal,'arguments':{}}),text=True,capture_output=True)
+    assert reply.returncode!=0 and 'ADAPTER_HELPER_MISSING' in reply.stderr
 
 
 def test_native_registration_metadata_is_parsed_without_source_execution(source):

@@ -16,6 +16,7 @@ from pathlib import Path
 from runtime import Refused
 from site_adapters import OPENCLI_VERSION, identifier, inside
 from site_helper_port import port_helpers
+from site_helper_extensions import helper_tree
 from site_core_replacements import replacement
 from site_adapter_rewrites import protected_csrf_get
 
@@ -241,14 +242,14 @@ def assert_complete(receipt):
     return dict(receipt, complete=True)
 
 
-def _data_command(site, domain, command, module, helpers):
-    config = dict(site=site, domain=domain, name=command, browser=True, access='read', navigateBefore=False,
+def _data_command(site, command, module, helpers):
+    config = dict(site=site, name=command, browser=False, access='read', navigateBefore=False,
                   description='Pure site data helpers: ' + ', '.join(helpers),
                   args=[dict(name='helper', type='string', required=True, choices=helpers, help='Site helper name'),
                         dict(name='input', type='string', default='{}', help='JSON keyword arguments')])
     return ("import {cli} from '@jackwener/opencli/registry';\n"
             "import {spawnSync} from 'node:child_process';\nimport {fileURLToPath} from 'node:url';\n"
-            'cli({...'+json.dumps(config)+',func:async(page,args)=>{\n'
+            'cli({...'+json.dumps(config)+',func:async(args)=>{\n'
             'const result=spawnSync("python3",["-I",fileURLToPath(new URL('+json.dumps('./'+module)+',import.meta.url))],'
             '{input:JSON.stringify({helper:args.helper,arguments:JSON.parse(args.input)}),encoding:"utf8",timeout:10000,maxBuffer:1048576});\n'
             'if(result.error || result.status!==0)throw Object.assign(Error("Site data helper failed"),{code:"ADAPTER_HELPER_FAILED"});\n'
@@ -258,8 +259,8 @@ def _data_command(site, domain, command, module, helpers):
 def convert(source_tools, destination_clis, *, domains=None):
     """Create adapters in an empty staging root; never overwrite user code.
 
-    ``domains`` maps site names to verified sign-in hostnames. Missing domains
-    produce a pending entry rather than a command routed to an invented host.
+    ``domains`` maps site names to verified sign-in hostnames. Browser helpers
+    without a domain remain pending; pure data helpers require no login.
     Receipt ``complete`` is false whenever Python behaviour needs a manual port.
     Every source file and its dependency closure is preserved as inert JSON.
     """
@@ -283,14 +284,14 @@ def convert(source_tools, destination_clis, *, domains=None):
 
     def port_data(site, module, selected=None):
         state = sites.setdefault(site, dict(commands={}, sources=[]))
-        ported = port_helpers(source.module(module)['tree'], selected=selected)
-        domain = domains.get(site)
-        if ported['helpers'] and domain:
+        originals=[node.name for node in source.module(module)['tree'].body if isinstance(node,ast.FunctionDef)]
+        ported = port_helpers(helper_tree(source,module), selected=originals if selected is None else selected)
+        if ported['helpers']:
             stem = module.replace('_', '-')
             put(site, stem+'-helpers.py', ported['source'])
-            put(site, stem+'-data.js', _data_command(site, domain, 'data-'+stem, stem+'-helpers.py', ported['helpers']))
+            put(site, stem+'-data.js', _data_command(site, 'data-'+stem, stem+'-helpers.py', ported['helpers']))
             state.setdefault('data_helpers', {})[stem] = ported['helpers']
-            state['commands'].setdefault('detail', dict(name='data-'+stem, help='Site data helpers: '+', '.join(ported['helpers'])))
+            state['commands'].setdefault('detail', dict(name='data-'+stem,browser=False,transport='public',help='Site data helpers: '+', '.join(ported['helpers'])))
         return ported
 
     def core_symbols(module, nodes):
@@ -406,8 +407,6 @@ def convert(source_tools, destination_clis, *, domains=None):
         unresolved = [name for name in definitions if name not in ported['helpers'] and name not in mapped]
         if unresolved:
             pending.append(dict(site=site, source=row['path'], reason='Python helpers require a port onto the shared career engine', definitions=unresolved))
-        if ported['helpers'] and not domains.get(site):
-            pending.append(dict(site=site, source=row['path'], reason='Missing verified domain for site data helpers', definitions=ported['helpers']))
         if module.endswith('_page'):
             program = _page_program(source, module, state.get('field_rules'))
             domain = domains.get(site)

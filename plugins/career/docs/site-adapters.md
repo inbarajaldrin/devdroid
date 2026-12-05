@@ -73,6 +73,13 @@ notes. Their emitted Python contains selected functions, accepted constants,
 and restricted standard-library dependencies, with no harness initialization,
 original imports or filesystem/browser operations.
 
+Local helper aliases expand into detached, prefixed dependency closures before
+the same purity gate runs. Only original-module helper names are public,
+including in the generated Python dispatcher. Unsupported transitive I/O stays
+pending; branches are never cut out to manufacture a pure result. Pure data
+commands declare `browser: false` and public read transport, so they need no
+speculative employer hostname, registration or browser context.
+
 Submit always requires the callback and an engine-owned context with
 `current_request_id` (32 lowercase hexadecimal characters), nonempty `posting_id`,
 `fill_digest`, `review_digest`, `material_digest` (64 lowercase hexadecimal

@@ -139,10 +139,11 @@ def port_helpers(tree, selected=None):
             break
         needed = expanded
     nodes = imports + [node for name, node in constants.items() if name in needed] + [node for name, node in functions.items() if name in available]
+    visible = available if selected is None else available & set(selected)
     code = 'from __future__ import annotations\n' + '\n'.join(ast.unparse(node) for node in nodes)
     code += '\n\nif __name__ == "__main__":\n'
     code += '    import sys, json\n    payload = json.load(sys.stdin)\n'
-    code += '    allowed = ' + repr(sorted(available)) + '\n'
+    code += '    allowed = ' + repr(sorted(visible)) + '\n'
     code += '    if payload["helper"] not in allowed: raise ValueError("ADAPTER_HELPER_MISSING")\n'
     code += '    print(json.dumps(globals()[payload["helper"]](**payload.get("arguments", {}))))\n'
-    return dict(source=code + '\n', helpers=sorted(available), pending=sorted(set(functions) - available))
+    return dict(source=code + '\n', helpers=sorted(visible), pending=sorted(set(functions) - available))
