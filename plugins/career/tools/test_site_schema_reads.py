@@ -456,3 +456,40 @@ def test_core_schema_invalid_input_is_typed_and_never_fetches(core_source, tmp_p
     result, calls, _ = run_read(tmp_path, core_source, 'greenhouse', helper='core-schema',arguments=arguments,responses=[])
     assert result.returncode != 0 and json.loads(result.stderr)['code'] == 'ADAPTER_SCHEMA_INPUT'
     assert not calls
+
+
+@pytest.mark.parametrize('site', ['greenhouse','ashby','workable'])
+def test_normalized_detached_parser_runs_after_source_removal(core_source, tmp_path, public_runtime, site):
+    generated = render_site_reads(core_source, site)
+    parser = ast.parse(generated['files']['source-schema-parser.py'])
+    name = dict(greenhouse='parse_greenhouse',ashby='ashby_fields',workable='shortcode')[site]
+    module = 'workable_page' if site == 'workable' else 'apply'
+    original = next(node for node in core_source.module(module)['tree'].body if isinstance(node,ast.FunctionDef) and node.name == name)
+    emitted = [node for node in parser.body if isinstance(node,ast.FunctionDef)]
+    assert len(emitted) == 1 and ast.unparse(emitted[0]) == ast.unparse(original)
+    assert not any(isinstance(node,ast.ImportFrom) and node.module in ('apply','workable_page') for node in ast.walk(parser))
+    shutil.rmtree(core_source.root)
+    layer = tmp_path / 'clis' / site; layer.mkdir(parents=True)
+    (layer / 'json.py').write_text('raise AssertionError("ADAPTER_LOCAL_JSON_MUST_NOT_IMPORT")\n')
+    result, calls, _ = run_read(tmp_path, core_source, site, helper='core-schema',generated=generated,arguments=CORE_CASES[site]['input'])
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)['data']['fields'] == CORE_CASES[site]['fields'] and len(calls) == 1
+    assert not (public_runtime / 'accounts.json').exists()
+
+
+@pytest.mark.parametrize('site,helper,arguments,expected', [
+    ('greenhouse','parse_greenhouse',dict(url='https://example.invalid/job?gh_jid=42',board='explicit'), ['explicit','42']),
+    ('ashby','ashby_fields',dict(job=CASES['ashby']['expected']), [dict(key='_systemfield_email',label='Email',type='Email',required=True,value='',section='',selector=None,options=[])]),
+    ('workable','shortcode',dict(url='https://account.workable.com/j/abc123/apply'), 'ABC123')])
+def test_additional_recognized_pure_parser_entrances_need_no_fetch(core_source, tmp_path, public_runtime, site, helper, arguments, expected):
+    result, calls, _ = run_read(tmp_path, core_source, site, helper=helper,arguments=arguments,responses=[])
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)['data'] == expected and not calls
+
+
+def test_normalized_greenhouse_merge_prefers_key_and_keeps_non_option_kinds(core_source, tmp_path, public_runtime):
+    page = [dict(key='email',label='Office',kind='select',required=False,options=[],selector='#actual',value='typed'),
+            dict(key='different',label='Office',kind='text',required=False,options=[],selector='#other',value='retained')]
+    data, _, _ = core_read(tmp_path, core_source, 'greenhouse',arguments=dict(CORE_CASES['greenhouse']['input'],page_fields=page))
+    assert data['page_fields'] == [dict(page[0],required=True),page[1]]
+    assert data['merge'] == dict(matched=2,options_from_api=0,api_only=['Answer?','Gender','Background'])
