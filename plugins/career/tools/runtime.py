@@ -27,7 +27,8 @@ def workspace_home():
     if (not isinstance(selected, dict) or selected.get("version") != 1 or
             not isinstance(selected.get("workspace"), str) or not Path(selected["workspace"]).is_absolute()):
         raise ValueError("Invalid career-workspace.json; choose a workspace through setup.py.")
-    return Path(selected["workspace"]).resolve()
+    # A legacy pointer is an importer input, never an in-place release home.
+    return (Path.home() / ".devdroid/career").resolve()
 
 
 HOME = workspace_home()
@@ -134,22 +135,14 @@ def assert_writable(path):
     if root and not Path(path).expanduser().resolve().is_relative_to(root):
         raise Refused('WORKSPACE_PATH', 'Workspace writes must not follow links outside the selected folder.')
     if root and not writer_enabled(root):
-        raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs until its explicit switch-over action.")
+        raise Refused("WORKSPACE_READ_ONLY", "This harness is read-only through /jobs and can only be imported into ~/.devdroid/career.")
 
 
 
 
 def writer_enabled(root):
-    try:
-        data = read_json(WRITER_CONFIG, {'version': 1, 'workspaces': {}})
-        if not isinstance(data, dict) or data.get('version') != 1 or not isinstance(data.get('workspaces'), dict):
-            raise ValueError('Invalid writer registry')
-        entry = data['workspaces'].get(str(Path(root).resolve()), {})
-        if not isinstance(entry, dict):
-            raise ValueError('Invalid writer entry')
-        return entry.get('writer') == 'career'
-    except (OSError, ValueError) as error:
-        raise Refused('WRITER_CONFIG', 'Unreadable writer registry; restore it before making workspace changes.') from error
+    """Legacy harnesses are importer sources; writer registries cannot enable them."""
+    return False
 
 
 def material_root(root):

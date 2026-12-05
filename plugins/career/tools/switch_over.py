@@ -1,4 +1,4 @@
-"""Activate or retire /jobs as the sole harness writer on the chosen switch-over day."""
+"""Retain legacy backup/disable tools. Release switch-over uses migration.py."""
 import argparse
 import hashlib
 import json
@@ -70,29 +70,8 @@ def verify_backup(root, path):
 
 
 def enable(root, jobs, *, backup_path, quiesced=False, run=subprocess.run):
-    root = workspace(root)
-    if not quiesced:
-        raise Refused('SWITCH_QUIESCE', 'Stop manual sessions and old browser, app and mail writers before enabling.')
-    if (not set(RETIRED_JOBS).issubset(jobs) or
-            any(not isinstance(j, str) or not j or '/' in j or j.startswith('-') for j in jobs)):
-        raise Refused('SWITCH_JOBS', 'List all retired launchd writers, including daily-run, serve and gmail-watch.')
-    snapshot = verify_backup(root, backup_path)
-    for job in jobs:
-        try:
-            result = run(['launchctl', 'print', f'gui/{os.getuid()}/{job}'], text=True, capture_output=True, timeout=10)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise Refused('WRITER_STILL_ACTIVE', f'{job} state is unproven; writer remains disabled.') from error
-        if result.returncode == 0 or 'Could not find service' not in result.stderr:
-            raise Refused('WRITER_STILL_ACTIVE', f'{job} is loaded or its state is unproven. Retire it before enabling /jobs.')
-    with locked(runtime.WRITER_CONFIG.parent / '.career-writer'):
-        runtime.writer_enabled(root)  # Refuse a malformed registry before changing ownership.
-        data = read_json(runtime.WRITER_CONFIG, {'version':1, 'workspaces':{}})
-        if data['workspaces'].get(str(root), {}).get('writer') == 'career':
-            raise Refused('WRITER_ENABLED', 'Career is already the writer; disable it before a new switch-over.')
-        data['workspaces'][str(root)] = {'writer':'career', 'enabled_at':now(), 'retired_jobs':list(jobs),
-                                        'backup': snapshot, 'manual_writers_quiesced': True}
-        write_json(runtime.WRITER_CONFIG, data)
-    return {'workspace':str(root), 'writer':'career', 'shared_lock':False}
+    raise Refused('MIGRATION_REQUIRED',
+                  'In-place writer activation is retired. Use migration.py preview and its confirmed import transaction.')
 
 
 def disable(root):

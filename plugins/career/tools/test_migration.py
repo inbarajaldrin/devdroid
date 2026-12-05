@@ -1,0 +1,359 @@
+"""Release migration uses only disposable sources, homes and injected operations."""
+import environment
+from dataclasses import replace
+import json
+from pathlib import Path
+import stat
+
+import pytest
+
+import migration
+import runtime
+from migration import MigrationOperations, migrate, preview
+from runtime import Refused, read_json, write_json
+from test_existing_workspace import harness, snapshot
+from workspace import Workspace, application_dir
+
+
+@pytest.fixture
+def move(harness, tmp_path, monkeypatch):
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setattr(Path, 'home', lambda: home)
+    monkeypatch.setattr(runtime, 'WORKSPACE_CONFIG', home / '.devdroid/career-workspace.json')
+    (harness / 'site').mkdir()
+    (harness / 'site/portfolio.bin').write_bytes(b'non-job\x00\xff')
+    (harness / 'base/cv').mkdir(parents=True)
+    (harness / 'base/cv/main.pdf').write_bytes(b'%PDF fixture\x00\xff')
+    (harness / 'harness/.private').mkdir()
+    (harness / 'harness/.private/token').write_bytes(b'synthetic token')
+    (harness / 'harness/unknown.dat').write_bytes(b'unknown\x00\xff')
+    (harness / 'applications/acme/2026-11_robot-intern/file.pdf').write_bytes(b'fixture artifact')
+    calls = []
+    def effect(name):
+        def invoke(context):
+            calls.append((name, dict(context)))
+            return {'ok': True}
+        return invoke
+    def readiness(context):
+        calls.append(('readiness', dict(context)))
+        return {'ready': True, 'protocol': 1, 'web_ready': True, 'phone_ready': True,
+                'shell_hash': 'fixture', 'requires_shell_install': False}
+    ops = MigrationOperations(**{name: effect(name) for name in ('quiesce', 'carry', 'switch', 'health', 'rollback')}, readiness=readiness)
+    return harness, home / '.devdroid/career', ops, calls
+
+
+def test_preview_no_mutation_exact_confirmation_and_importer_only_source(move):
+    source, target, ops, calls = move
+    before = snapshot(source)
+    plan = preview(source)
+    assert plan['destination'] == str(target)
+    assert plan['counts'] == Workspace(source).inspect()['counts']
+    assert not target.exists() and not calls
+    assert snapshot(source) == before
+    with pytest.raises(Refused, match='exact'):
+        migrate(plan, confirmation='old approval', operations=ops)
+    assert snapshot(source) == before
+    assert not target.exists()
+
+
+def test_copy_verify_switch_archive_preserves_every_byte_and_nonjobs(move):
+    source, target, ops, calls = move
+    before = snapshot(source)
+    nonjob_mode = (source / 'site').stat().st_mode
+    plan = preview(source)
+    result = migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert result['ok'] and result['source_retained']
+    assert [name for name, _ in calls] == ['readiness', 'quiesce', 'readiness', 'carry', 'switch', 'readiness', 'health']
+    assert snapshot(source) == before
+    assert (source / 'site').stat().st_mode == nonjob_mode
+    assert not (source / 'harness/profile.yml').stat().st_mode & stat.S_IWUSR
+    assert not (source / 'applications').stat().st_mode & stat.S_IWUSR
+    backup = target / '.private/backups' / Path(result['attempt']).name / 'source'
+    assert migration.inventory(backup) == plan['files']
+    assert Workspace(target).inspect()['counts'] == plan['counts']
+    assert (target / 'resume/legacy/main.pdf').read_bytes() == b'%PDF fixture\x00\xff'
+    assert (target / '.private/token').read_bytes() == b'synthetic token'
+    assert (backup / 'harness/unknown.dat').read_bytes() == b'unknown\x00\xff'
+    assert read_json(runtime.WORKSPACE_CONFIG)['workspace'] == str(target)
+    rec = read_json(target / 'data/postings/acme--robot-intern.json')
+    assert rec['submission']['attempted_at'] == 'historical outcome; timestamp unknown'
+    assert application_dir(target, rec) == target / 'data/applications/acme/2026-11_robot-intern'
+    assert not (target / 'tools').exists() and not (target / 'web').exists()
+
+
+def test_preview_changes_and_tampering_refuse_before_effects(move):
+    source, target, ops, calls = move
+    plan = preview(source)
+    (source / 'harness/unknown.dat').write_bytes(b'changed')
+    with pytest.raises(Refused, match='changed'):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert not calls and not target.exists()
+    plan = preview(source)
+    plan['mappings'][0]['target'] = '../escaped'
+    with pytest.raises(Refused, match='exact'):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert not calls
+
+
+@pytest.mark.parametrize('kind', ['backup', 'native'])
+def test_byte_mismatch_stops_before_carry_and_retains_evidence(move, monkeypatch, kind):
+    source, target, ops, calls = move
+    original = migration._copy
+    def corrupt(old, new):
+        original(old, new)
+        if (kind == 'backup' and new.name == 'source') or (kind == 'native' and new.name == 'data'):
+            path = new / ('harness/unknown.dat' if kind == 'backup' else 'postings/acme--robot-intern.json')
+            path.write_bytes(b'corrupt')
+    monkeypatch.setattr(migration, '_copy', corrupt)
+    plan = preview(source)
+    with pytest.raises(Refused, match='rollback completed'):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert 'carry' not in [n for n, _ in calls] and not target.exists()
+    receipt = next(target.parent.glob('career-migrations/*/receipt.json'))
+    assert read_json(receipt)['status'] == 'rolled_back'
+    assert (receipt.parent / 'home/.private/backups').is_dir()
+
+
+def test_phone_waits_before_quiescence_and_web_only_is_explicit(move):
+    source, target, ops, calls = move
+    web = replace(ops, readiness=lambda ctx: {'ready': not ctx['require_phone'], 'protocol': 1,
+                    'web_ready': True, 'phone_ready': False, 'requires_shell_install': True})
+    plan = preview(source)
+    with pytest.raises(Refused, match='waits'):
+        migrate(plan, confirmation=plan['digest'], operations=web)
+    assert not calls and not target.exists()
+    plan = preview(source, require_phone=False)
+    assert migrate(plan, confirmation=plan['digest'], operations=web)['ok']
+
+
+def test_interrupted_switch_retains_new_attempts_then_new_import_keeps_old_evidence(move):
+    source, target, ops, calls = move
+    before = snapshot(source)
+    write_json(runtime.WORKSPACE_CONFIG, {'version': 1, 'workspace': str(source)})
+    def interrupt(ctx):
+        write_json(Path(ctx['home']) / 'data/new-submit-intent.json', {'attempted_at': 'uncertain'})
+        raise KeyboardInterrupt()
+    plan = preview(source)
+    with pytest.raises(Refused, match='rollback completed'):
+        migrate(plan, confirmation=plan['digest'], operations=replace(ops, switch=interrupt))
+    first = next(target.parent.glob('career-migrations/*/receipt.json'))
+    evidence = first.parent / 'retained-home/data/new-submit-intent.json'
+    assert read_json(evidence)['attempted_at'] == 'uncertain'
+    assert snapshot(source) == before
+    assert read_json(runtime.WORKSPACE_CONFIG)['workspace'] == str(source)
+    assert not target.exists()
+    with pytest.raises(Refused, match='Reconcile'):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert evidence.exists() and read_json(first)['reconciliation_required']
+
+
+def test_failed_rollback_blocks_new_attempt_and_never_deletes_new_data(move):
+    source, target, ops, calls = move
+    def fail(ctx):
+        raise RuntimeError('fixture')
+    plan = preview(source)
+    with pytest.raises(Refused, match='needs recovery'):
+        migrate(plan, confirmation=plan['digest'], operations=replace(ops, health=fail, rollback=fail))
+    receipt = next(target.parent.glob('career-migrations/*/receipt.json'))
+    assert (receipt.parent / 'retained-home').is_dir()
+    with pytest.raises(Refused, match='interrupted'):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+
+
+@pytest.mark.parametrize('link', ['source-file', 'destination-parent', 'source-root'])
+def test_links_and_outside_root_writes_refuse(move, tmp_path, link):
+    source, target, ops, calls = move
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    if link == 'source-file':
+        (outside / 'file').write_text('keep')
+        (source / 'harness/escape').symlink_to(outside / 'file')
+    elif link == 'destination-parent':
+        target.parent.symlink_to(outside, target_is_directory=True)
+    else:
+        alias = tmp_path / 'source-alias'
+        alias.symlink_to(source, target_is_directory=True)
+        source = alias
+    with pytest.raises(Refused):
+        preview(source)
+    assert not calls
+    assert sorted(p.name for p in outside.iterdir()) == (['file'] if link == 'source-file' else [])
+
+
+def test_custom_destination_and_existing_home_never_overwrite(move, tmp_path):
+    source, target, ops, calls = move
+    with pytest.raises(Refused, match='custom'):
+        preview(source, destination=tmp_path / 'custom')
+    target.mkdir(parents=True)
+    (target / 'keep').write_bytes(b'existing')
+    plan = preview(source)
+    with pytest.raises(Refused, match='already exists'):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert (target / 'keep').read_bytes() == b'existing'
+
+
+def test_legacy_writer_registry_cannot_enable_harness(move, monkeypatch):
+    source, target, ops, calls = move
+    monkeypatch.setattr(runtime, 'WRITER_CONFIG', source.parent / 'writers.json')
+    write_json(runtime.WRITER_CONFIG, {'version': 1, 'workspaces': {str(source): {'writer': 'career'}}})
+    assert not runtime.writer_enabled(source)
+    with pytest.raises(Refused, match='read-only'):
+        write_json(source / 'harness/data/new.json', {})
+    from switch_over import enable
+    with pytest.raises(Refused, match='retired'):
+        enable(source, [], backup_path=source.parent / 'unused')
+
+
+def test_rolled_back_copy_can_start_new_attempt_without_overwriting_evidence(move):
+    source, target, ops, calls = move
+    def interrupt(ctx):
+        raise KeyboardInterrupt()
+    plan = preview(source)
+    with pytest.raises(Refused):
+        migrate(plan, confirmation=plan['digest'], operations=replace(ops, carry=interrupt))
+    first = next(target.parent.glob('career-migrations/*/receipt.json'))
+    first_bytes = first.read_bytes()
+    result = migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert result['attempt'] != str(first.parent) and first.read_bytes() == first_bytes
+
+
+@pytest.fixture
+def adapter_import(move, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    source, target, ops, calls = move
+    tools = source / 'harness/tools'
+    tools.mkdir()
+    (tools / 'employer.py').write_text('raise RuntimeError("never execute source")\n')
+    pending = []
+    def plan_import(root):
+        return {'source': {'files': [{'path': 'employer.py', 'kind': 'python', 'sha256': migration.checksum(root / 'employer.py')}]}}
+    def convert(root, destination):
+        assert destination.is_relative_to(target.parent / 'career-migrations')
+        assert not (Path.home() / '.opencli/clis/employer/commands.js').exists()
+        path = destination / 'employer/commands.js'
+        path.parent.mkdir()
+        path.write_text('// converted fixture, not source execution\n')
+        return {'files': {'employer/commands.js': migration.checksum(path)},
+                'source': plan_import(root)['source'], 'sites': {'employer': {'commands': ['read'], 'sources': ['employer.py']}},
+                'pending': list(pending), 'complete': not pending}
+    monkeypatch.setitem(sys.modules, 'site_adapter_import', SimpleNamespace(plan_import=plan_import, convert=convert))
+    return pending
+
+
+def test_adapters_private_conversion_then_verified_publication(move, adapter_import):
+    source, target, ops, calls = move
+    plan = preview(source)
+    assert 'adapters' in plan
+    result = migrate(plan, confirmation=plan['digest'], operations=ops)
+    published = Path.home() / '.opencli/clis/employer/commands.js'
+    assert published.read_text().startswith('// converted fixture')
+    receipt = read_json(Path(result['receipt']))
+    assert receipt['adapters']['complete']
+    assert published.is_file() and not (source / 'harness/tools/employer.py').stat().st_mode & stat.S_IWUSR
+
+
+def test_pending_conversion_retains_report_and_does_not_carry_or_publish(move, adapter_import):
+    source, target, ops, calls = move
+    adapter_import.append({'path': 'employer.py', 'reason': 'dynamic code requires review'})
+    plan = preview(source)
+    with pytest.raises(Refused):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert not (Path.home() / '.opencli').exists()
+    assert 'carry' not in [n for n, _ in calls]
+    receipt = read_json(next(target.parent.glob('career-migrations/*/receipt.json')))
+    assert receipt['adapters']['pending'] == adapter_import
+
+
+def test_adapter_rollback_restores_overwritten_bytes_and_retains_new_versions(move, adapter_import):
+    source, target, ops, calls = move
+    published = Path.home() / '.opencli/clis/employer/commands.js'
+    published.parent.mkdir(parents=True)
+    published.write_bytes(b'personal commands\x00\xff')
+    # Converter checks its destination is private, independently of prior published files.
+    import site_adapter_import
+    converter = site_adapter_import.convert
+    def convert(root, destination):
+        retained = published.with_suffix('.held')
+        published.rename(retained)
+        try:
+            return converter(root, destination)
+        finally:
+            retained.rename(published)
+    site_adapter_import.convert = convert
+    def fail(ctx):
+        assert published.read_text().startswith('// converted fixture')
+        raise RuntimeError('health failed')
+    plan = preview(source)
+    with pytest.raises(Refused):
+        migrate(plan, confirmation=plan['digest'], operations=replace(ops, health=fail))
+    assert published.read_bytes() == b'personal commands\x00\xff'
+    receipt = next(target.parent.glob('career-migrations/*/receipt.json'))
+    assert (receipt.parent / 'adapters-after/employer/commands.js').is_file()
+
+
+def test_watcher_needs_explicit_account_and_calls_private_import_hook(move, monkeypatch):
+    import mail
+    source, target, ops, calls = move
+    watcher = source / 'harness/data/gmail-watch-state.json'
+    state = {'announced': {'message-one': {'question': 'open'}}, 'last_ok': '2026-12-01T07:00:00Z',
+             'last_run': '2026-12-01T07:00:00Z', 'auth_alert': 'alert-one'}
+    watcher.write_text(json.dumps(state))
+    plan = preview(source)
+    with pytest.raises(Refused):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    receipt = read_json(next(target.parent.glob('career-migrations/*/receipt.json')))
+    assert receipt['failure']['code'] == 'MIGRATION_MAIL_ACCOUNT'
+    imported = []
+    def import_watcher(root, path, *, account, query=None):
+        assert root != source and path.is_relative_to(root)
+        imported.append((account, query))
+        write_json(root / '.private/mail.json', {'legacy': read_json(path), 'account': account})
+    monkeypatch.setattr(mail, 'import_watcher', import_watcher, raising=False)
+    plan = preview(source, mail_account='jobs-mail', mail_query='after:2026/01/01')
+    migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert imported == [('jobs-mail', 'after:2026/01/01')]
+    assert read_json(target / '.private/mail.json')['legacy'] == state
+
+
+def test_unchanged_phone_receipt_and_real_readiness_contract_are_forwarded(move, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    source, target, ops, calls = move
+    seen = []
+    def readiness(root, *, require_phone):
+        seen.append((root, require_phone))
+        return {'ready': True, 'protocol': 1, 'web_ready': True, 'phone_ready': True,
+                'shell_hash': 'already-installed', 'shell_changed': False, 'shell_installed': True,
+                'requires_shell_install': False}
+    monkeypatch.setitem(sys.modules, 'screens', SimpleNamespace(readiness=readiness))
+    plan = preview(source)
+    migrate(plan, confirmation=plan['digest'], operations=replace(ops, readiness=None))
+    assert all(phone for root, phone in seen) and seen[-1][0] == target
+    assert not any(name == 'install' for name, ctx in calls)
+
+
+def test_resume_paths_use_imported_files_and_service_templates_use_final_home(move):
+    source, target, ops, calls = move
+    (source / 'harness/settings.json').write_text(json.dumps({'resume': '../base/cv/main.pdf',
+                'resume_pdf': str(source / 'base/cv/main.pdf')}))
+    plan = preview(source)
+    migrate(plan, confirmation=plan['digest'], operations=ops)
+    settings = read_json(target / 'settings.json')
+    assert settings['resume'] == settings['resume_pdf'] == 'resume/legacy/main.pdf'
+    for template in (target / '.private/services').glob('*'):
+        assert str(target).encode() in template.read_bytes()
+        assert str(target.parent / 'career-migrations').encode() not in template.read_bytes()
+
+
+def test_resume_outside_source_refuses_without_outside_reads(move, tmp_path):
+    source, target, ops, calls = move
+    outside = tmp_path / 'outside.pdf'
+    outside.write_bytes(b'outside untouched')
+    (source / 'harness/settings.json').write_text(json.dumps({'resume': str(outside)}))
+    plan = preview(source)
+    with pytest.raises(Refused):
+        migrate(plan, confirmation=plan['digest'], operations=ops)
+    assert outside.read_bytes() == b'outside untouched'
+    assert 'carry' not in [n for n, _ in calls]

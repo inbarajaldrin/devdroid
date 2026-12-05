@@ -55,8 +55,10 @@ def test_listings_and_health_never_write_or_deliver(harness, capsys):
 def test_setup_selects_in_place_and_all_workflow_writes_refuse(harness, tmp_path):
     before = snapshot(harness)
     config = tmp_path / "private/workspace.json"
-    assert select_workspace(harness, existing=True, config=config)["read_only"]
-    assert json.loads(config.read_text())["workspace"] == str(harness)
+    with pytest.raises(Refused) as error:
+        select_workspace(harness, existing=True, config=config)
+    assert error.value.code == 'MIGRATION_REQUIRED'
+    assert not config.exists()
     for action in (lambda: prepare(harness), lambda: Workflow(harness),
                    lambda: write_json(harness / "data/test.json", {})):
         with pytest.raises(Refused, match="read-only"):
@@ -75,7 +77,7 @@ def test_workspace_resolution_default_selection_override_and_invalid_config(tmp_
     assert runtime.workspace_home() == Path.home() / ".devdroid/career"
     selected = tmp_path / "selected"
     config.write_text(json.dumps({"version": 1, "workspace": str(selected)}))
-    assert runtime.workspace_home() == selected
+    assert runtime.workspace_home() == Path.home() / ".devdroid/career"
     monkeypatch.setenv("CAREER_HOME", str(tmp_path / "override"))
     assert runtime.workspace_home() == tmp_path / "override"
     monkeypatch.delenv("CAREER_HOME")

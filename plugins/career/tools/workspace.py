@@ -109,7 +109,8 @@ class Workspace:
             if not self._safe(self.applications).is_dir():
                 raise Refused("WORKSPACE_MISSING", "The applications directory is missing.")
             rows = []
-            pattern = "*/*" if self.layout == "harness" else "*"
+            imported = read_json(self.root / ".private/import.json", {}).get("layout") == "harness"
+            pattern = "*/*" if self.layout == "harness" or imported else "*"
             for folder in sorted(self.applications.glob(pattern)):
                 self._safe(folder)
                 if not folder.is_dir():
@@ -117,7 +118,9 @@ class Workspace:
                 relative = str(folder.relative_to(self.root))
                 # Material paths are the harness's own link between records and folders.
                 ids = [rec["id"] for rec in postings if any(
-                    isinstance(value, str) and (value == relative or value.startswith(relative + "/"))
+                    isinstance(value, str) and (value == relative or value.startswith(relative + "/") or
+                    (imported and (value == relative.removeprefix("data/") or
+                                   value.startswith(relative.removeprefix("data/") + "/"))))
                     for value in (rec.get("materials") or {}).values()) or
                     (self.layout == "career" and rec["id"] == folder.name)]
                 rows.append({"path": relative, "company": folder.parent.name if self.layout == "harness" else None,
@@ -140,8 +143,10 @@ class Workspace:
             except ValueError as error:
                 raise Refused("WORKSPACE_RECORD", "Unreadable completed chat message.") from error
         if kind in ("profile", "rulings", "writing"):
-            name = {"profile": "profile.yml", "rulings": "STATE.md", "writing": "WRITING.md"}[kind]
+            name = {"profile": "profile.yml", "rulings": "STATE.md" if self.layout == "harness" else "rulings.md", "writing": "WRITING.md"}[kind]
             path = self._safe(self.material / name)
+            if self.layout == "career" and kind == "rulings" and not path.exists():
+                path = self._safe(self.root / "STATE.md")
             if self.layout == "career" and kind == "writing" and not path.exists():
                 path = self._safe(self.root / "writing.md")
             return {"path": str(path), "text": path.read_text()}

@@ -4,32 +4,20 @@ import json
 import os
 import plistlib
 import shlex
-import shutil
 import sys
 from pathlib import Path
 
 from runtime import CODE, WORKSPACE_CONFIG, assert_writable, harness_root, write_json, write_text
 
 
-def prepare(root, platform=sys.platform):
+def prepare(root, platform=sys.platform, *, service_home=None):
     root = Path(root).expanduser().resolve()
     assert_writable(root)
     if root == CODE or CODE in root.parents or root in CODE.parents:
         raise ValueError("Choose your own workspace outside the installed plugin.")
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # The person owns these sources and can iterate on both clients with their agent.
-    for name in ("tools", "scripts", "skills"):
-        if not (root / name).exists():
-            shutil.copytree(CODE / name, root / name,
-                ignore=shutil.ignore_patterns('__pycache__', '.pytest_cache', 'node_modules', '.venv'))
-    for name in ("app", "web"):
-        if not (root / name).exists():
-            shutil.copytree(CODE / "skills/jobs/examples" / name, root / name)
-    if not (root / 'prompts').exists():
-        shutil.copytree(CODE / 'skills/jobs/examples/prompts', root / 'prompts')
-    for name in ("requirements.txt", "requirements-dev.txt", "dependencies.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "SETUP-FOR-AGENTS.md"):
-        if not (root / name).exists():
-            shutil.copy2(CODE / name, root / name)
+    for name in ("resume", "answers", "roles", "mods/web", "mods/phone"):
+        (root / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     for name in ("postings", "questions", "applications"):
         (root / "data" / name).mkdir(parents=True, exist_ok=True, mode=0o700)
     (root / ".private").mkdir(exist_ok=True, mode=0o700)
@@ -48,24 +36,25 @@ def prepare(root, platform=sys.platform):
         write_text(root / "data/pipeline.md", "# Pipeline\n\n## Pending\n\n## Processed\n")
     if not (root / ".gitignore").exists():
         write_text(root / ".gitignore", ".private/\nsettings.json\nprofile.yml\nresume*\ndata/\nrecipes/\n.setup/\n.application/\n.schedule/\n.events/\n.answers/\n.notifications/\n.venv/\nnode_modules/\n")
+    service_home = Path(service_home).resolve() if service_home is not None else root
     services = root / ".private/services"
     services.mkdir(parents=True, exist_ok=True)
-    python = str(root / ".venv/bin/python")
-    env = {"CAREER_HOME": str(root), "CAREER_PYTHON": python,
+    python = os.environ.get("CAREER_PYTHON", sys.executable)
+    env = {"CAREER_HOME": str(service_home), "CAREER_PYTHON": python, "HOME": str(Path.home()),
            "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")}
     for name in ("SIGN_IN_SCRIPT", "TEXT_SCRIPT", "ASK_SCRIPT", "APPLE_DOCS_SKILL", "CAREER_APP_LINK", "CAREER_FUNNEL_BASE"):
         if os.environ.get(name):
             env[name] = os.environ[name]
     if platform == "darwin":
         for name, command, interval in (
-            ("server", [python, str(root / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], None),
-            ("scan", [python, str(root / "tools/schedule.py")], 3600),
-            ("phone-deploy", [python, str(root / "tools/phone_deploy.py")], 180),
+            ("server", [python, str(CODE / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], None),
+            ("scan", [python, str(CODE / "tools/schedule.py")], 3600),
+            ("phone-deploy", [python, str(CODE / "tools/phone_deploy.py")], 180),
         ):
             content = {"Label": "dev.career." + name, "ProgramArguments": command,
-                       "WorkingDirectory": str(root), "EnvironmentVariables": env, "RunAtLoad": True,
-                       "StandardErrorPath": str(root / ".private" / (name + ".log")),
-                       "StandardOutPath": str(root / ".private" / (name + ".log"))}
+                       "WorkingDirectory": str(service_home), "EnvironmentVariables": env, "RunAtLoad": True,
+                       "StandardErrorPath": str(service_home / ".private" / (name + ".log")),
+                       "StandardOutPath": str(service_home / ".private" / (name + ".log"))}
             if interval:
                 if name == "scan":
                     content["StartCalendarInterval"] = {"Minute": 0}
@@ -84,15 +73,15 @@ def prepare(root, platform=sys.platform):
             return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
         env_lines = "\n".join("Environment=" + unit_arg(k + "=" + v) for k, v in env.items())
         for name, argv, kind in (
-            ("server", [python, str(root / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], "simple"),
-            ("scan", [python, str(root / "tools/schedule.py")], "oneshot"),
+            ("server", [python, str(CODE / "tools/serve.py"), "--bind", "127.0.0.1", "--link-bind", "off"], "simple"),
+            ("scan", [python, str(CODE / "tools/schedule.py")], "oneshot"),
         ):
             target = services / ("career-" + name + ".service")
             if target.exists():
                 continue
             write_text(target,
                 f"[Unit]\nDescription=Career {name}\n[Service]\nType={kind}\n{env_lines}\n"
-                f"WorkingDirectory={unit_arg(str(root))}\nExecStart={' '.join(map(unit_arg, argv))}\n"
+                f"WorkingDirectory={unit_arg(str(service_home))}\nExecStart={' '.join(map(unit_arg, argv))}\n"
                 + ("Restart=on-failure\n[Install]\nWantedBy=default.target\n" if kind == "simple" else ""))
         if not (services / "career-scan.timer").exists():
             write_text(services / "career-scan.timer", "[Unit]\nDescription=Career scan catch-up\n[Timer]\n"
@@ -104,14 +93,12 @@ def prepare(root, platform=sys.platform):
 
 def select_workspace(root, *, existing=False, config=None):
     root = Path(root).expanduser().resolve()
-    if existing or harness_root(root):
-        from workspace import Workspace
-        workspace = Workspace(root)
-        root = workspace.root
-        result = {"workspace": str(root), "layout": workspace.layout,
-                  "read_only": workspace.layout == "harness", "activated": False}
-    else:
-        result = prepare(root)
+    from migration import standard_home
+    if existing or harness_root(root) or root != standard_home():
+        from runtime import Refused
+        raise Refused('MIGRATION_REQUIRED',
+                      'Existing folders are import sources. Preview tools/migration.py into ~/.devdroid/career.')
+    result = prepare(root)
     write_json(config or WORKSPACE_CONFIG, {"version": 1, "workspace": str(root)})
     return result
 
@@ -119,7 +106,7 @@ def select_workspace(root, *, existing=False, config=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=Path.home() / ".devdroid/career")
-    parser.add_argument("--existing", action="store_true", help="Point at an existing folder without preparing or copying into it")
+    parser.add_argument("--existing", action="store_true", help="Legacy option: existing folders must use the migration preview")
     parser.add_argument("--marketplace", help="Registered catalog containing the required plugins")
     parser.add_argument("--host", choices=('claude','codex'), help="Plugin CLI; defaults to the invoking agent")
     args = parser.parse_args()

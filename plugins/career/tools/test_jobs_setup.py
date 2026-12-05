@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 import pytest
 import yaml
@@ -66,22 +67,22 @@ def test_cli_save_round_trip_and_questions_share_validation(tmp_path):
     prepare(tmp_path, platform='linux')
     value = tmp_path / 'decision.txt'
     value.write_text('50\n')
-    result = subprocess.run(['python3', str(CODE / 'tools/career.py'), '--home', str(tmp_path),
+    result = subprocess.run([sys.executable, str(CODE / 'tools/career.py'), '--home', str(tmp_path),
                              'save', '--target', '{"setting":"review_min_words"}', '--value-file', str(value)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert read_json(tmp_path / 'settings.json')['review_min_words'] == 50
 
 
-def test_copied_workspace_checker_recognizes_its_own_runtime(tmp_path):
+def test_workspace_checker_uses_installed_runtime(tmp_path):
     import os
     prepare(tmp_path, platform='linux')
-    result = subprocess.run(['python3', str(tmp_path / 'tools/career.py'), 'check', '--offline'],
+    result = subprocess.run([sys.executable, str(CODE / 'tools/career.py'), 'check', '--offline'],
                             env=dict(os.environ, CAREER_HOME=str(tmp_path)), capture_output=True, text=True)
     report = json.loads(result.stdout)
     assert result.returncode == 1
     assert next(row for row in report['checks'] if row['check'] == 'workspace')['ok']
-    missing = subprocess.run(['python3', '-S', str(tmp_path / 'tools/career.py'), 'check', '--offline'],
+    missing = subprocess.run([sys.executable, '-S', str(CODE / 'tools/career.py'), 'check', '--offline'],
                              env=dict(os.environ, CAREER_HOME=str(tmp_path)), capture_output=True, text=True)
     report = json.loads(missing.stdout)
     assert missing.returncode == 1 and not next(row for row in report['checks'] if row['check'] == 'python:yaml')['ok']
@@ -198,12 +199,13 @@ def test_examples_have_complete_clients_and_all_skill_links_resolve(tmp_path):
     for link in re.findall(r'\]\(([^)#]+)(?:#[^)]*)?\)', (skill / 'SKILL.md').read_text()):
         assert (skill / link).is_file(), link
     prepare(tmp_path, platform='darwin')
-    assert (tmp_path / 'app/Sources/CareerApp.swift').is_file()
-    assert (tmp_path / 'web/app.js').is_file()
+    assert (CODE / 'skills/jobs/examples/app/Sources/CareerApp.swift').is_file()
+    assert (CODE / 'skills/jobs/examples/web/app.js').is_file()
+    assert not (tmp_path / 'app').exists() and not (tmp_path / 'web').exists()
     import plistlib
     watcher = plistlib.loads((tmp_path / '.private/services/dev.career.phone-deploy.plist').read_bytes())
     assert watcher['StartInterval'] == 180
-    assert watcher['ProgramArguments'][-1].endswith('/tools/phone_deploy.py')
+    assert watcher['ProgramArguments'][-1] == str(CODE / 'tools/phone_deploy.py')
 
 
 def test_screening_example_uses_only_sourced_scoped_facts_and_stops_for_actions():
