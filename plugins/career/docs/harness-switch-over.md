@@ -61,10 +61,11 @@ protection choices.
 Scheduled runs retain the account diagnostic in `data/daily-run.json` and their
 daily summary. A stopped browser is reported with no active display evidence;
 the diagnostic does not start it. A headless fallback is reported with
-`CHROME_HEADLESS_FALLBACK` and the possibility of additional human checks. An
-matching active-context `CHROME_NO_DISPLAY` receipt refuses navigation or the next
-fill/upload before its native command. Filling also retains `browser-display.json` with the
-application and returns the diagnostic to its caller. These reports confer no
+`CHROME_HEADLESS_FALLBACK` and the possibility of additional human checks. On a
+matching active-context `CHROME_NO_DISPLAY` receipt, Career refuses navigation or
+the next fill/upload before its native command. Filling also retains
+`browser-display.json` with the application and returns the diagnostic to its
+caller. These reports confer no
 site grant, sign-in claim or submission authority and are separate from the
 approved application content. Disposable probes retain their isolated headless
 setup. Reconciliation of overlapping sign-in files is performed by the devdroid

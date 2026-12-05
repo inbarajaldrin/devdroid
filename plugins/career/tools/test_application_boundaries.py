@@ -24,7 +24,7 @@ class ContextOpenCLI(OpenCLI):
         self.granted = True
 
     def __call__(self, argv):
-        if argv[0] == 'node' and not argv[1].endswith('browser-runtime.mjs'):
+        if argv[0] == 'node' and argv[2:3] == ['context']:
             self.calls.append(argv)
             assert argv[2:6] == ['context', 'demo', '--site', self.site]
             assert argv[6] == '--url' and argv[8] == '--action'
