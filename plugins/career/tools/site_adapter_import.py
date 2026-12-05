@@ -28,6 +28,7 @@ from site_material_bindings import render_material_bindings
 from site_entry_bindings import render_entry_bindings
 from site_stored_files import render_stored_files
 from site_dismiss_bindings import render_dismiss_controls
+from site_bootstrap_bindings import render_bootstrap
 
 ARROW = re.compile(r'^\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>')
 
@@ -203,6 +204,12 @@ def _page_program(source, module, rules=None):
     site = module.removesuffix('_page').replace('_','-')
     return ('(() => {' + prelude + '\nconst state = (' + state + ')();\n'
             'return {platform:'+json.dumps(site)+',state,fields:'+field_call+',rules:'+json.dumps(rules or [])+'};})')
+
+
+def reader_extensions(*extensions):
+    readers=[source for source in extensions if source]
+    if not readers:return None
+    return '((page,observation,helpers)=>{'+''.join('page=('+source+')(page,observation,helpers);' for source in readers)+'return page;})'
 
 
 def _extension(observation, reader_extension=None):
@@ -431,17 +438,25 @@ def convert(source_tools, destination_clis, *, domains=None, binding_catalog=Non
         if module.endswith('_page'):
             program = _page_program(source, module, state.get('field_rules'))
             dismiss=render_dismiss_controls(source,site)
-            if dismiss['pending']:
-                symbols={name for item in dismiss['pending'] for name in item.get('definitions',[])}
+            bootstrap=render_bootstrap(source,site)
+            reader_pending=dismiss['pending']+bootstrap['pending']
+            if reader_pending:
+                symbols={name for item in reader_pending for name in item.get('definitions',[])}
                 pending=[dict(item,definitions=[name for name in item['definitions'] if name not in symbols])
                     if item.get('source')==row['path'] and 'definitions' in item else item for item in pending]
                 pending=[item for item in pending if item.get('definitions')!=[]]
-                pending.extend(dismiss['pending'])
+                pending.extend(reader_pending)
             domain = domains.get(site)
             if program:
-                extension=_extension(program,dismiss['reader_extension'])+'\n'
+                extension=_extension(program,reader_extensions(dismiss['reader_extension'],bootstrap['reader_extension']))+'\n'
                 put(site,'page-reader.js',extension)
                 state['reader']=dict(path='page-reader.js',sha256=digest(extension.encode()),normalizer='site-state-v1')
+                if bootstrap['reader_extension']:
+                    for name,text in bootstrap['files'].items():put(site,name,text)
+                    state.setdefault('extra_notes',[]).extend(bootstrap['files'])
+                    state.setdefault('capabilities',{})['application_bootstrap']=dict(status='partial',entrance='explicit-fill',read_only=True)
+                    reader_ports.append(dict(site=site,variant='application-bootstrap-data',source_modules=bootstrap['source_modules'],
+                        reader=state['reader'],proof=bootstrap['proof'],replacements={},pending=bootstrap['pending']))
                 if dismiss['reader_extension']:
                     for name,text in dismiss['files'].items():put(site,name,text)
                     state.setdefault('extra_notes',[]).extend(dismiss['files'])

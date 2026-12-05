@@ -14,8 +14,9 @@ import yaml
 
 from runtime import Refused
 from site_adapters import OPENCLI_VERSION, SiteAdapters, identifier, inside, validate_manifest
-from site_adapter_import import Source, _copy_js, _extension, _javascript, _page_program, digest
+from site_adapter_import import Source, _copy_js, _extension, _javascript, _page_program, digest, reader_extensions
 from site_dismiss_bindings import render_dismiss_controls
+from site_bootstrap_bindings import render_bootstrap
 
 SITE_KEYS={'ats','board','workday','careers_url','sign_in_site','feed','feed_recipe','feed_recipes','page_script',
            'search','search_arguments','search_config','searches','note','notes'}
@@ -376,7 +377,15 @@ def convert_companies(config,destination_clis,*,source_root=None,templates=None,
             observation=_page_program(source,module)
             if observation:
                 dismiss=render_dismiss_controls(source,adapter)
-                text=_extension(observation,dismiss['reader_extension'])+'\n'
+                bootstrap=render_bootstrap(source,adapter)
+                text=_extension(observation,reader_extensions(dismiss['reader_extension'],bootstrap['reader_extension']))+'\n'
+                if bootstrap['reader_extension']:
+                    notes=base['platform'].setdefault('notes',[])
+                    if not isinstance(notes,list):raise Refused('ADAPTER_COMPANY_FORMAT','Adapter notes must be an explicit list of local files.')
+                    for note,content in bootstrap['files'].items():
+                        put(adapter+'/'+note,content)
+                        if note not in notes:notes.append(note)
+                    layer['capabilities']['application_bootstrap']=dict(status='partial',entrance='explicit-fill',read_only=True)
                 if dismiss['reader_extension']:
                     notes=base['platform'].setdefault('notes',[])
                     if not isinstance(notes,list):raise Refused('ADAPTER_COMPANY_FORMAT','Adapter notes must be an explicit list of local files.')

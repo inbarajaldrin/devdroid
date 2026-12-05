@@ -351,3 +351,14 @@ Conflicting company/settings definitions refuse. Unowned structured settings
 remain blocking; boolean and named general choices stay in cleaned settings.
 The updater applies the returned settings as a source-to-clean diff, preserving
 paths it has already normalized.
+
+Recognized application bootstrap data exposes a current `apply_control` from the
+existing native `controls` inventory. Bamboo's Apply for This Job reader does not
+open the application during observation. An explicit requested fill uses the
+owned journey's `advance` entrance and site write permission, then reads native
+fields. Source selectors and text are matched through the recognized AST; no
+native locator, href, button type or label is invented. Only that proved opener's
+same-selector generic final fallback may be cleared. Unknown fields, other final
+controls and the native safety inventory are preserved. Company readers compose
+the same extension. Whole source classes, menu widgets and unsupported opener
+types remain pending; the `application_bootstrap` capability is partial.
