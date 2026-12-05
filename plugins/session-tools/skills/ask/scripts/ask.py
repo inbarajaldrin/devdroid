@@ -498,8 +498,11 @@ def reopen_session(args, session_id, row):
             mode = getattr(args, "permission_mode", None) or mode
             if mode:
                 cmd += ["--permission-mode", mode]
+            model = getattr(args, "model", None) or model
             if model:
                 cmd += ["--model", model]
+            if getattr(args, "effort", None):
+                cmd += ["--effort", args.effort]
             if name:
                 cmd += ["--name", name]
             for tool in getattr(args, "allowed_tools", []):
@@ -898,6 +901,8 @@ def persistent_claude_worker(args, body):
         cmd += ["--permission-mode", args.permission_mode]
     if args.model:
         cmd += ["--model", args.model]
+    if args.effort:
+        cmd += ["--effort", args.effort]
     for tool in args.allowed_tools:
         cmd += ["--allowedTools", tool]
     record = {"sessionId": sid, "name": name, "status": "started"}
@@ -953,6 +958,10 @@ def claude_worker(args, body):
     """Start or resume Claude, keeping its exact session ID and launch receipt."""
     sid = args.session or str(uuid.uuid4())
     cmd = ["claude", "-p", "--output-format", "json"]
+    if args.model:
+        cmd += ["--model", args.model]
+    if args.effort:
+        cmd += ["--effort", args.effort]
     if getattr(args, "permission_mode", None):
         cmd += ["--permission-mode", args.permission_mode]
     for tool in getattr(args, "allowed_tools", []):
@@ -1118,7 +1127,7 @@ def _main():
     p.add_argument("--approval-policy", choices=("untrusted", "on-request", "never"),
                    help="With --codex, approval-policy override")
     p.add_argument("--effort", choices=("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"),
-                   help="With --codex, reasoning-effort override")
+                   help="Reasoning-effort override for the chosen Claude or Codex session")
     p.add_argument("--output", default=None, help="Write the agent's final response or worker output here")
     p.add_argument("--metadata", default=None, help="Write the session or thread and turn ids, with status, as JSON here")
     p.add_argument("--outcome", help="Write versioned acceptance evidence as JSON; started is not acceptance")
