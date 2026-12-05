@@ -281,6 +281,12 @@ def plan_entries(page, profile, bindings, *, progress=None):
                 _hold('All current fields, including required fields, need exact bindings.')
             if 'save' in match and match['save'] != entry.get('save_control'):
                 _hold('The bound Save differs from the current observed control.')
+            completion = match.get('completion')
+            inline = 'completion' in match
+            if inline and (not isinstance(completion, dict) or completion.get('mode') != 'inline' or
+                           not isinstance(completion.get('evidence'), str) or not completion['evidence'].strip() or
+                           'save_control' not in entry or entry['save_control'] is not None):
+                _hold('Inline completion needs explicit source evidence and an observed null Save control.')
             if pending and pending['group_selector'] == group_selector:
                 old = _unique(next(g for g in pending['before']['repeaters'] if g['selector'] == group_selector)['entries'], 'selector')
                 if pending['action'] == 'add' and selector not in old and index != pending['item_index']:
@@ -316,13 +322,15 @@ def plan_entries(page, profile, bindings, *, progress=None):
             record = next((r for r in saved if r.get('group_selector') == group_selector and r.get('entry_selector') == selector), None)
             if record:
                 saved_seen.add((group_selector, selector))
+                if record.get('completion') is not None and record['completion'] != completion:
+                    _hold('The inline completion proof changed or disappeared.')
                 if (record.get('profile_path') != path or record.get('item_index') != index or record.get('profile_digest') != _digest(items[index]) or
                         record.get('values') != {s: f.get('value') for s, f in native.items()} or changes):
                     _hold('A previously saved entry changed source identity, facts or visible readback.')
             control = entry.get('save_control')
             if control is not None:
                 _control(control)
-            elif not record:
+            elif not record and not inline:
                 _hold('An entry without a proven visible Save has unknown completion.')
             common = dict(group_name=group['name'], group_selector=group_selector, profile_path=path, item_index=index,
                           entry_selector=selector, profile_digest=_digest(items))
@@ -330,6 +338,11 @@ def plan_entries(page, profile, bindings, *, progress=None):
                 candidates.append(dict(common, action='fill', **changes[0]))
             elif control and control['enabled']:
                 candidates.append(dict(common, action='save'))
+            elif inline and not record:
+                saved.append(dict(group_selector=group_selector, entry_selector=selector, profile_path=path,
+                    item_index=index, profile_digest=_digest(items[index]),
+                    values={s: f.get('value') for s, f in native.items()}, completion=deepcopy(completion)))
+                saved_seen.add((group_selector, selector))
         if len(indices) < len(items):
             _control(group.get('add_control'))
             candidates.append(dict(action='add', group_name=group['name'], group_selector=group_selector,

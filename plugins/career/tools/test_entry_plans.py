@@ -263,3 +263,81 @@ def test_module_contains_no_site_registration_or_browser_execution_code():
     assert not names & {'open', 'eval', 'exec', 'browser', 'subprocess'}
     constants = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
     assert not any('workday' in value.lower() or 'data-automation-id' in value for value in constants)
+
+
+def inline_entries(page, bindings):
+    for group, bound in zip(page['repeaters'], bindings['groups']):
+        for entry, match in zip(group['entries'], bound['entries']):
+            entry['save_control'] = None
+            match.pop('save', None)
+            match['completion'] = dict(mode='inline', evidence='Fixture source AST/hash proves inline editable entries.')
+
+
+def test_explicit_inline_entries_fill_complete_and_add_without_any_save_action(observed):
+    page, profile, bindings = observed
+    inline_entries(page, bindings)
+    first = plan_entries(page, profile, bindings)
+    assert first['next']['action'] == 'fill' and first['progress']['saved'] == []
+    result, actions = complete(page, profile, bindings)
+    assert all(action['action'] == 'fill' for action in actions)
+    assert len(result['progress']['saved']) == 3
+    assert all(record['completion']['mode'] == 'inline' for record in result['progress']['saved'])
+    profile['work_history'].append(dict(title='Third inline role'))
+    result = plan_entries(page, profile, bindings, progress=result['progress'])
+    assert result['next']['action'] == 'add' and result['next']['item_index'] == 2
+    pending = dict(result['progress'], after=result['next'])
+    group = page['repeaters'][0]
+    group['entries'].append(dict(name='New inline entry', selector='#inline-new', field_selectors=['#inline-new-title'], save_control=None))
+    page['fields'].append(dict(page['fields'][0], name='New inline title', selector='#inline-new-title', value=''))
+    match = dict(selector='#inline-new', item_index=2, fields=[dict(selector='#inline-new-title', item_path='title')],
+                 completion=dict(mode='inline', evidence='Fixture source AST/hash proves inline editable entries.'))
+    bindings['groups'][0]['entries'].append(match)
+    result = plan_entries(page, profile, bindings, progress=pending)
+    assert result['next']['action'] == 'fill' and result['next']['value'] == 'Third inline role'
+    progress = advance(page, bindings, result)
+    result = plan_entries(page, profile, bindings, progress=progress)
+    assert result['status'] == 'complete' and result['next'] is None
+    assert len(result['progress']['saved']) == 4
+    profile['answers'] = {'later': 'Unrelated fact'}
+    assert plan_entries(page, profile, bindings, progress=result['progress'])['status'] == 'complete'
+
+
+@pytest.mark.parametrize('problem', ['omitted', 'empty-evidence', 'object-evidence', 'unknown-mode', 'save-present', 'save-key-absent'])
+def test_inline_completion_is_never_inferred_from_an_absent_save(observed, problem):
+    page, profile, bindings = observed
+    actual_save = deepcopy(page['repeaters'][0]['entries'][0]['save_control'])
+    inline_entries(page, bindings)
+    entry, match = page['repeaters'][0]['entries'][0], bindings['groups'][0]['entries'][0]
+    if problem == 'omitted':match.pop('completion')
+    elif problem == 'empty-evidence':match['completion']['evidence'] = ' '
+    elif problem == 'object-evidence':match['completion']['evidence'] = {'source': 'untyped'}
+    elif problem == 'unknown-mode':match['completion']['mode'] = 'auto-save'
+    elif problem == 'save-present':entry['save_control'] = actual_save
+    else:entry.pop('save_control')
+    hold(page, profile, bindings)
+
+
+@pytest.mark.parametrize('race', ['proof-removed', 'proof-changed', 'save-appears', 'readback', 'item', 'collapsed'])
+def test_virtual_saved_inline_entries_require_the_same_source_proof_and_complete_readback(observed, race):
+    page, profile, bindings = observed
+    inline_entries(page, bindings)
+    result, _ = complete(page, profile, bindings)
+    match = bindings['groups'][0]['entries'][0]
+    if race == 'proof-removed':match.pop('completion')
+    elif race == 'proof-changed':match['completion']['evidence'] = 'A different source hash'
+    elif race == 'save-appears':page['repeaters'][0]['entries'][0]['save_control'] = {'enabled': False}
+    elif race == 'readback':page['fields'][0]['value'] = ''
+    elif race == 'item':profile['work_history'][1]['description'] = 'Changed actual item'
+    else:page['repeaters'][0]['entries'][0]['field_selectors'] = []
+    hold(page, profile, bindings, progress=result['progress'])
+
+
+def test_inline_pending_fill_preserves_no_replay_and_outside_entry_race_checks(observed):
+    page, profile, bindings = observed
+    inline_entries(page, bindings)
+    result = plan_entries(page, profile, bindings)
+    pending = dict(result['progress'], after=result['next'])
+    assert 'repeat' in hold(page, profile, bindings, progress=pending)
+    progress = advance(page, bindings, result)
+    page['fields'][-1]['value'] = 'Unrelated entry changed'
+    assert 'outside' in hold(page, profile, bindings, progress=progress)

@@ -27,5 +27,14 @@ invalidating unchanged saved values. Every saved entry must remain fully
 readable. A disappeared Save is supported only after its observed completion;
 collapsed saved cards and zero-entry groups are deliberately unsupported.
 
+For a source-proven inline entry, the binding may declare
+`completion: {mode: inline, evidence: <nonempty source/hash proof string>}`.
+The current native entry must explicitly contain `save_control: null`. Once all
+its fields match their declared facts, the planner adds a virtual saved record
+containing item hash, visible readback and that completion declaration, without
+emitting a browser action. The declaration must remain present and unchanged
+on subsequent reads. An actual Save control conflicts with inline completion;
+missing Save alone never implies inline behavior or any application approval.
+
 This fixture proves the pure planner only. It does not certify a Workday
 application flow, browser containment, submission, uploads, skills or links.
