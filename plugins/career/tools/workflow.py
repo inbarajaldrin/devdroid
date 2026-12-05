@@ -1472,6 +1472,7 @@ class Workflow:
                     self.save(current)
                     raise Refused('FORM_CHANGED', 'A restored step, field, value or agreement changed; review it before filling again.')
             page_rows, after = self._fill_page(rec, page, page["url"], prefix,schema=schema)
+            if schema and after.get('submit_control') and not after.get('next_control'):schema.require_coverage()
             rows.extend(page_rows)
             if len({row["name"] for row in rows}) != len(rows):
                 raise Refused("AMBIGUOUS_FIELDS", "Repeated step labels need distinct accessible names.")
@@ -1770,6 +1771,7 @@ class Workflow:
             if (field.get("value") != expected or field.get("type", "text") != row["type"] or
                     field.get("write") != row.get("write") or field.get("compare") != row.get("compare") or
                     field.get('choice_identity') != row.get('choice_identity') or
+                    field.get('schema_binding') != row.get('schema_binding') or
                     field.get("options", []) != row["options"] or bool(field.get("required")) != row["required"] or field.get("context", "") != row.get("context", "") or
                     (upload_field(row) and field.get("sha256") != row.get("upload_sha256"))):
                 raise Refused("READBACK_MISMATCH", f"The page does not match the approved value or definition of {row['name']}.")

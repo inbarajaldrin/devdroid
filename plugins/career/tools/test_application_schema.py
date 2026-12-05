@@ -86,7 +86,7 @@ def test_unavailable_is_not_verified_empty_or_unsupported():
 def test_observation_alone_never_proves_an_answer():
     instance=schema([definition()])
     instance.observe({'fields':[{'id':'email','name':'Email'}]})
-    fill={'schema':instance.receipt(),'rows':[dict(schema_key='email',value='person@example.org',verified=False)]}
+    fill={'schema':instance.receipt(),'rows':[dict(schema_key='email',schema_binding=instance.coverage['email'],value='person@example.org',verified=False)]}
     with pytest.raises(Refused) as error:require_values(fill)
     assert error.value.code=='APPLICATION_SCHEMA_INCOMPLETE'
     fill['rows'][0]['verified']=True
@@ -215,6 +215,21 @@ def test_saved_walk_rejects_same_label_replacement_before_restoration(installed)
     before=list(system.browser.writes)
     with pytest.raises(Refused) as error:system._walk_saved(deepcopy(filled))
     assert error.value.code=='FORM_CHANGED' and system.browser.writes==before and not system.browser.clicks
+
+
+def test_final_readback_cannot_complete_after_losing_required_binding(installed):
+    system=installed['system'];installed['set_fields']([definition(label='API-only label')])
+    original=system.browser.fill
+    def changed(name,value,kind):
+        receipt=original(name,value,kind)
+        if name=='Email':
+            next(field for field in system.browser.fields if field['name']==name)['id']='changed-email'
+        return receipt
+    system.browser.fill=changed
+    system.dispatch('pick','job-one',decision='approved')
+    with pytest.raises(Refused) as error:system.dispatch('fill','job-one')
+    assert error.value.code in ('READBACK_MISMATCH','APPLICATION_SCHEMA_UNOBSERVED')
+    assert not (system.fill('job-one') or {}).get('complete') and not system.browser.clicks
 
 
 def test_multistep_coverage_uses_this_journey_rows(installed):

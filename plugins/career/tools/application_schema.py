@@ -134,5 +134,7 @@ def require_values(fill):
     for key,definition in required.items():
         rows=[row for row in fill.get('rows',[]) if row.get('schema_key')==key]
         if (len(rows)!=1 or not rows[0].get('verified') or rows[0].get('missing') or
+                rows[0].get('schema_binding') is None or
+                rows[0]['schema_binding']!=saved.get('coverage',{}).get(key) or
                 not str(rows[0].get('value') or '').strip()):
             raise Refused('APPLICATION_SCHEMA_INCOMPLETE','The required definition answer is not verified in this fill: '+(definition['label'] or key))
