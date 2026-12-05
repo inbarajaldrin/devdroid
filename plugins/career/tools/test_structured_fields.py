@@ -153,7 +153,7 @@ def test_date_writes_use_real_stock_commands_and_core_readback(reader, tmp_path,
     f = current_date(browser)
     write_date_parts(browser, f, '2024-11')
     assert current_date(browser)['value'] == '2024-11'
-    writes = [c for c in calls if 'fill' in c or 'type' in c]
+    writes = [c for c in calls if len(c)>6 and c[0]!='node' and c[6] in ('fill','type')]
     assert len(writes) == 2
     assert all('fill' in c for c in writes)
     assert reader.command('eval', 'document.getElementById("title").value') == 'Test Engineer'
@@ -177,7 +177,7 @@ def test_changed_part_contract_stops_remaining_commands(reader, tmp_path, monkey
     reader.command('eval', 'document.getElementById("start-month").addEventListener("input",()=>document.getElementById("start-year").id="changed-year");true')
     with pytest.raises(Refused) as error:write_date_parts(browser, f, '2024-11')
     assert error.value.code == 'FIELD_CONTRACT'
-    assert len([c for c in calls if 'fill' in c]) == 1
+    assert len([c for c in calls if len(c)>6 and c[0]!='node' and c[6]=='fill']) == 1
 
 
 REPEATER = '''<h1>Application</h1><form id="application" onsubmit="event.preventDefault();window.submits++">
@@ -209,7 +209,7 @@ def test_repeater_refusals_never_click(reader, tmp_path, monkeypatch, unsafe):
     proofs = deepcopy(PROOFS)
     if unsafe == 'unproven':proofs = {}
     if unsafe == 'submit-type':html = html.replace('id="save-one" type="button"', 'id="save-one" type="submit"')
-    if unsafe == 'consent':proofs['#save-one']['name'] = 'Save consent'
+    if unsafe == 'consent':proofs['#save-one'].update(name='Save consent',human_only=True)
     if unsafe == 'forged-selector':proofs['#save-one']['selector'] = '#add'
     if unsafe == 'forged-name':proofs['#save-one']['visible_name'] = 'Save entry'
     browser, calls = open_structured(reader, tmp_path, monkeypatch, html, proofs=proofs)

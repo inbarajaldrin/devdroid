@@ -9,13 +9,14 @@ from test_form_reader import reader
 from test_workflow import system
 
 
-def attached(reader, tmp_path, monkeypatch):
+def attached(reader, tmp_path, monkeypatch, *, posting_id=None):
     entry = tmp_path / 'sign-in.mjs'
     entry.write_text('// fixture identity receipt')
     monkeypatch.setenv('SIGN_IN_SCRIPT', str(entry))
     browser = OpenCLIBrowser({'live_browser_writes':'Enabled', 'account':'synthetic',
                              'timing':{'choice_stable_seconds':0.01, 'poll_seconds':0.01}},
                             root=tmp_path, runner=reader.runner)
+    browser.posting_id=posting_id
     browser.open(reader.url, 'synthetic', 'example', 'owned-choice')
     return browser
 

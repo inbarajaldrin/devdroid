@@ -126,7 +126,7 @@ def test_first_pass_maps_facts_drafts_motivation_and_asks_only_the_real_gap(read
     system.agents.task=worker
     def attach(pid):
         reader(html,extension=SOURCE)
-        install(system,pid)
+        install(system,pid,monkeypatch=monkeypatch)
         system.browser=OpenCLIBrowser(settings,root=system.root,runner=reader.runner)
         rec=system.record(pid);rec.update(url=reader.url,title='Test engineer',posting={'description':DESCRIPTION},company_info={'what_they_do':COMPANY},summary_ai={'text':SUMMARY});system.save(rec)
         system.dispatch('pick',pid,decision='approved')
@@ -160,7 +160,7 @@ def test_first_pass_maps_facts_drafts_motivation_and_asks_only_the_real_gap(read
     assert not system.record('job-one')['ruling'].get('submit_approved_at')
     preview=api('GET','/postings/job-one/preview')[1]
     assert preview['can_submit']
-    assert api('POST','/postings/job-one/approve-submit',{'fill_digest':preview['fill_digest'],'by':'web'})[0]==200
+    assert api('POST','/postings/job-one/approve-submit',{'fill_digest':preview['fill_digest'],'by':'web'})[0]==202
     assert system.record('job-one')['ruling']['submit_digest']==system.review('job-one')['fill_digest']
     assert reader.command('eval','window.unexpectedSubmits')==0
     system.dispatch('release','job-one')

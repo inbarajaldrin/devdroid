@@ -73,7 +73,7 @@ def test_grouped_resume_and_optional_cover_upload_readback_review_and_digest(rea
     if supplied:
         cover=system.root/'letter.pdf';cover.write_bytes(b'%PDF-1.4\nInvented cover letter bytes\n%%EOF\n')
         system.dispatch('save',target={'profile_key':'standard_answers.Cover letter'},value=str(cover))
-    install(system)
+    install(system,monkeypatch=monkeypatch)
     system.browser=OpenCLIBrowser(settings,root=system.root,runner=reader.runner)
     rec=system.record('job-one');rec.update(url=reader.url);system.save(rec)
     system.dispatch('pick','job-one',decision='approved')

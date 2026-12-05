@@ -30,13 +30,9 @@ SCRIPT = '''(hashFiles,catalog,core,helpers) => {
 
 def prepared(reader, tmp_path, monkeypatch, html=None):
     reader(html or (Path(__file__).with_name('fixtures') / 'recorded-prompt.html').read_text())
-    script = tmp_path / 'recipes/prompt.js'
-    script.parent.mkdir()
-    script.write_text(SCRIPT)
-    write_json(tmp_path / 'data/active.json', {'posting_id':'job-one'})
-    write_json(tmp_path / 'data/postings/job-one.json', {'company':'Fixture','page_script':'recipes/prompt.js'})
-    return attached(reader, tmp_path, monkeypatch)
-
+    from fixtures.reader import install_reader
+    install_reader(tmp_path,'job-one',SCRIPT,monkeypatch)
+    return attached(reader,tmp_path,monkeypatch,posting_id='job-one')
 
 def test_public_prompt_cascade_keeps_chip_identity_in_guarded_review(reader, tmp_path, monkeypatch):
     browser = prepared(reader, tmp_path, monkeypatch)

@@ -33,7 +33,7 @@ def test_dropdown_inspection_stops_all_keys_at_a_human_action_or_changed_origin(
     page={'url':browser.state['choice_url'],'fields':[{**field,'choice':{**field['choice'],'expanded':True}}]}
     if stop=='challenge':page['challenge']=True
     if stop=='origin':page['url']='https://elsewhere.example.org/role'
-    if stop=='consent':page['fields'].append({'name':'I agree to terms','type':'checkbox'})
+    if stop=='consent':page['fields'].append({'name':'I agree to terms','type':'checkbox','human_only':True})
     calls=[]
     monkeypatch.setattr(browser,'_command',lambda *args:calls.append(args))
     monkeypatch.setattr(browser,'_raw_read',lambda:page)
@@ -71,11 +71,9 @@ def open_fixture(reader,system,monkeypatch):
     def runner(argv):
         calls.append(argv)
         return reader.runner(argv)
-    (system.root/'recipes').mkdir(exist_ok=True)
-    (system.root/'recipes/fixture.js').write_text((CODE/'tools/fixtures/page-reader.js').read_text())
-    rec=system.record('job-one');rec['page_script']='recipes/fixture.js';system.save(rec)
-    write_json(system.root/'data/active.json',{'posting_id':'job-one'})
+    install(system,monkeypatch=monkeypatch)
     browser=OpenCLIBrowser(settings,root=system.root,runner=runner)
+    browser.posting_id='job-one'
     browser.open(reader.url,settings['account'],'example-company','owned-searchable')
     return browser,calls
 
@@ -88,7 +86,7 @@ def test_searchable_controls_use_exact_options_and_survive_review_and_approval(r
     # Arbitrary strings never reach a typing command, even for an optional country picker.
     before=len(calls)
     with pytest.raises(Refused,match='exact'):browser.fill('Phone country','Unsupported place','combobox')
-    assert not any('fill' in call or 'type' in call for call in calls[before:])
+    assert not any(len(call)>6 and call[0]!='node' and call[6] in ('fill','type') for call in calls[before:])
     reader.command('eval',"document.getElementById('country').value='Unfinished search';true")
     before=len(calls)
     with pytest.raises(Refused,match='active dropdown search'):browser.fill('Phone country','','combobox')
@@ -102,7 +100,7 @@ def test_searchable_controls_use_exact_options_and_survive_review_and_approval(r
         'standard_answers':{'Which offices are you willing to work in? *':['Northport, ZZ']},
     }
     (system.root/'profile.yml').write_text(yaml.safe_dump(profile))
-    write_json(system.root/'data/active.json',{})
+    write_json(system.session_path('job-one'),{})
     system.dispatch('pick','job-one',decision='approved')
     review=system.dispatch('fill','job-one')
     expected={'Phone country':'Fictionland +999','Education 1 / School*':'Example College',

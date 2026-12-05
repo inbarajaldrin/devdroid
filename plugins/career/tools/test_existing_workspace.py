@@ -132,7 +132,7 @@ def test_browser_and_nonlisting_cli_entrances_refuse_on_harness(harness):
     browser = OpenCLIBrowser({"account": "jobs", "live_browser_writes": "Enabled"}, root=harness,
                              runner=lambda *a: pytest.fail("No browser command allowed"))
     with pytest.raises(Refused, match="read-only"):
-        browser._proof("jobs", "employer")
+        browser._proof("jobs", "employer", "https://employer.invalid/apply")
     with pytest.raises(Refused, match="read-only"):
         main(["--home", str(harness), "open"])
     assert snapshot(harness) == before
@@ -163,9 +163,9 @@ def test_shared_jobs_login_uses_each_sites_own_proof(tmp_path, monkeypatch, site
         calls.append(argv)
         if argv[1].endswith("browser-runtime.mjs"):
             return json.dumps({"ok": True, "data": {"binary": "/fixture/opencli", "version": "2.0.3"}})
-        return json.dumps({"ok": True, "data": {"account": "jobs", "site": site, "status": "signed-in", "contextId": "shared-context"}})
+        return json.dumps({"ok": True, "data": {"account": "jobs", "site": site, "status": "browser-context", "contextId": "shared-context", "origin":"https://employer.invalid", "resource":"https://employer.invalid/apply", "action":"read", "granted":False}})
     browser = OpenCLIBrowser(settings, root=tmp_path, runner=runner)
-    assert browser._proof("jobs", site) == "shared-context"
-    assert calls[-1][2:] == ["check", "jobs", "--site", site]
-    with pytest.raises(Refused, match="signed-in proof"):
-        browser._proof("jobs", "uncovered-site")
+    assert browser._proof("jobs", site, "https://employer.invalid/apply") == "shared-context"
+    assert calls[-1][2:] == ["context", "jobs", "--site", site, "--url", "https://employer.invalid/apply", "--action", "read"]
+    with pytest.raises(Refused, match="owned browser"):
+        browser._proof("jobs", "uncovered-site", "https://employer.invalid/apply")

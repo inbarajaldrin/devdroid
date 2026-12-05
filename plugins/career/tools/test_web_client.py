@@ -153,7 +153,10 @@ def test_live_client_preview_edit_comment_and_applied_use_the_real_server(reader
         wait("document.querySelector('.preview-page').innerText.includes('Your agent is submitting')")
         evaluate("document.querySelector('.tabs a[data-tab=applied]').click();true")
         wait("document.querySelector('.pane-list').innerText.includes('Submitting')")
-        system.dispatch('submit','job-one');refresh()
+        from current_requests import CurrentRequests
+        requests=CurrentRequests(system.root)
+        current=next(row for row in (system.root/'.private/current-requests').glob('*.json') if row.name!='latest.json')
+        system.dispatch('submit','job-one',current_request_id=requests.read(current.stem)['id']);refresh()
         wait("document.querySelector('.pane-list').innerText.includes('Submitted')")
         assert evaluate('window.__errors')==[]
     finally:

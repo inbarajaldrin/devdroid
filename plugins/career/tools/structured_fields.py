@@ -116,10 +116,9 @@ def act_repeater(browser, repeater, action, *, entry=None):
             control.get('enabled') is not True or not control.get('selector') or
             control.get('tag') not in ('button', 'input') or control.get('type') != 'button'):
         raise Refused('REPEATER_CONTRACT', 'A bounded action needs explicit non-submission evidence and a native button.')
-    from workflow import ACCOUNT_CONTROL, personal_control
-    if (ACCOUNT_CONTROL.search(' '.join(str(control.get(k) or '') for k in ('name', 'visible_name', 'accessible_name'))) or
-            personal_control(control) or re.search(r'\b(?:submit|apply|send|finish|finali[sz]e)\b', ' '.join(str(control.get(k) or '') for k in ('name', 'visible_name', 'accessible_name')), re.I)):
-        raise Refused('SENSITIVE_FIELD', 'Account, legal and final application controls require their own entrance.')
+    from field_policy import personal_control
+    if personal_control(control) or control.get('final') is True or control.get('submitting') is True:
+        raise Refused('SENSITIVE_FIELD', 'Authentication, reserved and final controls require their own entrance.')
     # This read-only check binds a learned contract to one currently visible DOM entry.
     payload = json.dumps({'scope': observed['selector'], 'entry': entry, 'control': control['selector'],
                           'tag': control['tag'], 'name': control.get('visible_name'),

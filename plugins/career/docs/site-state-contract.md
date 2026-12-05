@@ -70,12 +70,12 @@ entrances; the normalizer never executes them.
 Run the focused checks from the repository root:
 
 ```sh
-PATH=/tmp/career-day-test-venv/bin:$PATH /tmp/career-day-test-venv/bin/python -m pytest plugins/career/tools/test_site_state.py -q
+python3 -m pytest plugins/career/tools/test_site_state.py -q
 ```
 
 The tests use the shared isolated-home guard and disposable headless Chrome
 against a loopback fixture. Chrome keeps its real OS HOME with mock keychain
-and basic password storage. They exercise the native reader, workspace reader
+and basic password storage. They exercise the native reader, installed adapter reader
 composition, actual OpenCLI commands, core fill, prompt and preflight entrances.
 They never submit. Workday live verification remains deferred.
 
