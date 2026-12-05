@@ -17,6 +17,7 @@ ROOTS = {
     'linkedin': ('apply_linkedin', ('decide',)),
 }
 _LINKEDIN_DECIDE_AST_SHA256 = '89888dc702ff972c3e68620cc9f12959a597056d268bd400053dcb86725279cd'
+_LINKEDIN_RUN_AST_SHA256 = '10f51b3c5bed16759f018cf5cc6baa7bd7896898a592cd9a787cd0015da2395d'
 CONTEXT_MODULE = '_career_bound_answer_context'
 CONTEXT_SOURCE = '''
 SNAPSHOT = {}
@@ -202,14 +203,14 @@ def linkedin_field(snapshot, field):
     def same(a,b):
         return locator(a) and locator(b) and json.dumps(a,sort_keys=True)==json.dumps(b,sort_keys=True)
     target = field.get('selector')
+    if not locator(target):
+        raise ContextError('resolve-field needs the exact current native selector; a source fid is data, not native ownership')
     targets = [target, (field.get('choice') or {}).get('search_selector'), (field.get('choice') or {}).get('open_selector')]
     candidates = []
     for row in rows:
         refs = list((row.get('refs') or {}).values())
         refs.extend(option.get('ref') for option in row.get('options') or [] if isinstance(option,dict))
         grounded = any(same(exact(ref),native) for ref in refs for native in targets)
-        if field.get('fid') == row['fid'] and not locator(target):
-            grounded = True
         if grounded:
             candidates.append(row)
     if len(candidates) != 1 or field.get('fid') is not None and field['fid'] != candidates[0]['fid']:
@@ -337,9 +338,10 @@ def run(payload):
     if operation in ('date_available', 'answer', 'decide'):
         arguments['ctx'] = CoreContext({key:value for key,value in snapshot.items() if key != 'reuse'})
     if operation == 'decide':
-        if not isinstance(arguments.get('f'),dict):
+        field = arguments.get('f')
+        if (not isinstance(field,dict) or any(not isinstance(field.get(k),str) for k in ('fid','label','widget')) or
+                type(field.get('required')) is not bool):
             raise ContextError('input.f must be the current observed source field')
-        arguments['f'] = linkedin_field(snapshot,arguments['f'])
     if operation == 'date_available' and 'f' not in arguments:
         fields = required('fields', list)
         if len(fields) != 1:
@@ -492,11 +494,14 @@ required, pos and refs), step_labels, and channel where its branch uses them.
 Profile, saved answers, canonical reuse_answers, rules and posting metadata
 remain explicit snapshots. This closure has no material/CV/job filesystem read.
 An explicit empty observation means known absence; missing context is refused.
+When the exact source run builder is recognized, the resolver descriptor offers
+channel=linkedin as a data-only context default with source evidence. It is not
+an intake route or an authentication identity; other snapshots stay explicit.
 
 --helper resolve-field accepts a current native field and returns only the
 generic matched/value/meaning/source/missing preview contract. Its source fid
-must be grounded by exact current selector references, or explicitly supplied
-as the original source field's unique fid. Labels and global nth references
+must be grounded by exact current selector references. Raw decide separately
+accepts the original source field. Labels, source fid alone and global nth references
 cannot invent ownership or a native path across roots.
 
 This computational port replaces only apply_linkedin.decide. It does not retire
@@ -504,4 +509,12 @@ write or retry_format, nor claim that the core consumes query/strict typeahead
 behavior. US-phone, blank, confirmation and sensitive/reuse branches remain
 source adapter logic. Data context grants no browser or submission authority.
 '''
+        function=next((n for n in source.module(root)['tree'].body if isinstance(n,ast.FunctionDef) and n.name=='run'),None)
+        if (function is not None and _fingerprint(function)==_LINKEDIN_RUN_AST_SHA256 and
+                any(isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute) and isinstance(n.func.value,ast.Name) and
+                    n.func.value.id=='C' and n.func.attr=='build_ctx' and any(k.arg=='channel' and isinstance(k.value,ast.Constant) and k.value.value=='linkedin' for k in n.keywords)
+                    for n in ast.walk(function))):
+            result['field_resolver']['context_defaults']={'channel':'linkedin'}
+            result['field_resolver']['context_defaults_evidence']=dict(source=root+'.py',symbol='run',subset='UI channel literal only',
+                source_sha256=hashlib.sha256(ast.unparse(function).encode()).hexdigest())
     return result

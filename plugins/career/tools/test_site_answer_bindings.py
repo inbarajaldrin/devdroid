@@ -413,6 +413,31 @@ def test_linkedin_native_resolver_requires_exact_observed_identity(programs,snap
     assert call(programs,'linkedin','resolve-field',snapshot,{'field':field})[1]['code']=='ADAPTER_CONTEXT_REQUIRED'
 
 
+def test_linkedin_helper_rejects_source_fid_without_native_selector_but_raw_decide_accepts_source_field(programs,snapshot):
+    observed=linkedin_observation(snapshot,'First name')
+    native=dict(name='First name',type='text',fid=observed['fid'])
+    reply,payload=call(programs,'linkedin','resolve-field',snapshot,{'field':native})
+    assert reply.returncode==2 and payload['code']=='ADAPTER_CONTEXT_REQUIRED'
+    assert data(programs,'linkedin','decide',snapshot,{'f':observed})['value']=='Casey'
+
+
+def test_linkedin_channel_default_requires_exact_source_builder_evidence(programs,tmp_path):
+    _,rendered=programs['linkedin'];resolver=rendered['field_resolver']
+    assert resolver['context_defaults']=={'channel':'linkedin'}
+    function=next(n for n in ast.parse((FIXTURE/'apply_linkedin.py').read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='run')
+    assert resolver['context_defaults_evidence']['source_sha256']==hashlib.sha256(ast.unparse(function).encode()).hexdigest()
+    assert resolver['context_defaults_evidence']['subset']=='UI channel literal only'
+    source=tmp_path/'source';shutil.copytree(FIXTURE,source)
+    file=source/'apply_linkedin.py';tree=ast.parse(file.read_text())
+    function=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='run')
+    for node in ast.walk(function):
+        if isinstance(node,ast.keyword) and node.arg=='channel' and isinstance(node.value,ast.Constant) and node.value.value=='linkedin':
+            node.value.value='unrecognized'
+    file.write_text(ast.unparse(tree))
+    changed=render_answer_bindings(Source(source),'linkedin')
+    assert changed['replacements']=={'apply_linkedin.py':['decide']} and 'context_defaults' not in changed['field_resolver']
+
+
 def test_linkedin_full_fallback_closure_and_exact_module_receipts(programs):
     _,rendered=programs['linkedin']
     assert rendered['source_modules']==['answers_index.py','apply.py','apply_linkedin.py','apply_workday.py','custom_apply.py']

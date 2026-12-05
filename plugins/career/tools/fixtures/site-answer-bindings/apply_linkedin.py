@@ -320,3 +320,50 @@ def entry_description(ctx: dict, title: str) -> dict:
                 return {'value': job['description'].strip(), 'alternatives': [], 'confirm': False, 'source': f'profile: work_history ({emp.split(',')[0]})', 'profile_key': 'work_history'}
             break
     return {'needs': f"no description for the entry {entry!r}: add '### Description ({entry})' to the answers file"}
+
+# Inert source evidence for the UI channel default; never part of the executable closure.
+def run(args, page: LP.LinkedInPage | None=None, ask_paths: Q.Paths | None=None, notify: bool=True) -> int:
+    postings = C.args_postings(args)
+    rec = A.read_record(args.id, postings)
+    if A.competition_refusal(rec):
+        print(f'{rec['id']}: {A.COMPETITION_REFUSAL}')
+        return C.EXIT_REFUSED
+    url = LP.job_url(rec.get('url', ''))
+    if not url:
+        print(f'{rec['id']} is not a LinkedIn job page ({rec.get('url')})')
+        return C.EXIT_REFUSED
+    why = A.apply_refusal(rec, args.dry_run, getattr(args, 'allow_status', None))
+    if why:
+        print(f'apply refused for {rec['id']}: {why}')
+        return C.EXIT_REFUSED
+    paths = ask_paths or Q.Paths(postings=postings)
+    fixture = getattr(args, 'fixture', None)
+    if not args.dry_run:
+        for qid in apply_answered(rec, paths):
+            print(f"applied the app's answer {qid} to the answers file")
+        rec = A.read_record(args.id, postings)
+    ctx = C.build_ctx(rec, args, channel='linkedin')
+    if not ctx['resume']:
+        print(f'no resume: {ctx['resume_how']}')
+        return C.EXIT_REFUSED
+    print(f'resume: {ctx['resume']}  ({ctx['resume_how']})')
+    session = A.session_name(rec['id'])
+    plan_only = bool(args.dry_run and (not fixture) and (page is None)) or bool(getattr(args, 'plan_only', False))
+    live = page is None and (not fixture)
+    if fixture and page is None:
+        import linkedin_fixture as LF
+        with LF.Session(LF.fixture_url(fixture, getattr(args, 'fixture_query', '') or '')) as fb:
+            return _run(args, rec, ctx, LP.LinkedInPage(fb, pause=0), session, url, paths, plan_only, False, notify)
+    if page is None:
+        S.ensure_bridge()
+        page = LP.LinkedInPage(A.Browser(session, 'background'))
+        if not plan_only and ctx.get('channel') == 'linkedin':
+            ok, note = LP.ensure_account_resume(page.b, str(ctx['resume']), ctx.get('resume_registry'))
+            print(f'resume on the account: {note}')
+            if not ok:
+                try:
+                    page.b.run('close', timeout=30)
+                except A.BrowserError:
+                    pass
+                return C.EXIT_REFUSED
+    return _run(args, rec, ctx, page, session, url, paths, plan_only, live, notify)
