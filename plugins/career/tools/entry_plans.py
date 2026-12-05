@@ -144,6 +144,24 @@ def _same(actual, wanted, field):
         _hold('The entry field has no supported readback comparison.')
 
 
+def _qualified_after_add(before, actual, fields, old_fields, new_entry):
+    """Prove only the reader's duplicate-label section prefix, not a label edit."""
+    label, section = before.get('visible_name'), before.get('section')
+    if (not actual or not isinstance(label, str) or not label or before.get('name') != label or
+            not isinstance(section, str) or not section or actual.get('name') != section + ' / ' + label or
+            {key: value for key, value in before.items() if key != 'name'} !=
+            {key: value for key, value in actual.items() if key != 'name'}):
+        return False
+    selectors = new_entry.get('field_selectors')
+    if not isinstance(selectors, list) or not selectors or any(not isinstance(selector, str) for selector in selectors):
+        return False
+    owned = set(selectors)
+    return any(selector not in old_fields and _members(field) <= owned and
+               field.get('visible_name') == label and isinstance(field.get('section'), str) and field['section'] and
+               field['section'] != section and field.get('name') == field['section'] + ' / ' + label
+               for selector, field in fields.items())
+
+
 def _after(page, profile, progress):
     """Consume one caller-journaled action without ever proposing its replay."""
     saved = deepcopy(progress.get('saved', []))
@@ -179,14 +197,16 @@ def _after(page, profile, progress):
     before_fields = _unique(before.get('fields'), 'selector')
     fields = _unique(page.get('fields'), 'selector')
     _unique(list(fields.values()), 'name')
+    new_entries = [entry for selector, entry in entries.items() if selector not in old_entries]
     for selector, field in before_fields.items():
         if action['action'] == 'add' or not (_members(field) & owned):
-            if fields.get(selector) != field:
+            qualified = (action['action'] == 'add' and len(new_entries) == 1 and
+                         _qualified_after_add(field, fields.get(selector), fields, before_fields, new_entries[0]))
+            if fields.get(selector) != field and not qualified:
                 _hold('The pending action changed a field outside its entry.')
     for selector, entry in old_entries.items():
         if selector != entry_selector and entries.get(selector) != entry:
             _hold('The pending action changed another entry.')
-    new_entries = [entry for selector, entry in entries.items() if selector not in old_entries]
     allowed = set(new_entries[0].get('field_selectors', [])) if action['action'] == 'add' and len(new_entries) == 1 else set(entries.get(entry_selector, {}).get('field_selectors', []))
     for selector in fields.keys() - before_fields.keys():
         if action['action'] == 'save' or not _members(fields[selector]) <= allowed:

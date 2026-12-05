@@ -409,3 +409,65 @@ def test_controller_exception_does_not_relax_other_false_predicates_or_unproven_
         profile['work_history'][0]['current'] = True
         page['fields'][0]['value'] = '2023-12'
     hold(page, profile, bindings)
+
+
+def qualification_after_add(observed):
+    page, profile, bindings = observed
+    old = page['fields'][0]
+    old.update(name='Job title', visible_name='Job title', section='Previous role', context='Unchanged native context')
+    complete_result, _ = complete(page, profile, bindings)
+    profile['work_history'].append(dict(title='Added role'))
+    result = plan_entries(page, profile, bindings, progress=complete_result['progress'])
+    assert result['next']['action'] == 'add'
+    progress = dict(result['progress'], after=result['next'])
+    old['name'] = 'Previous role / Job title'
+    field = dict(old, selector='#added-title', name='Added entry / Job title', section='Added entry', value='')
+    page['fields'].append(field)
+    save = dict(page['repeaters'][0]['entries'][0]['save_control'], selector='#added-save', enabled=True)
+    page['repeaters'][0]['entries'].append(dict(selector='#added', name='Added entry', field_selectors=['#added-title'], save_control=save))
+    bindings['groups'][0]['entries'].append(dict(selector='#added', item_index=2,
+        fields=[dict(selector='#added-title', item_path='title')], save=deepcopy(save)))
+    return progress
+
+
+def test_add_duplicate_name_qualification_preserves_every_other_native_fact(observed):
+    page, profile, bindings = observed
+    progress = qualification_after_add(observed)
+    result = plan_entries(page, profile, bindings, progress=progress)
+    assert result['next']['action'] == 'fill'
+    assert result['next']['field']['selector'] == '#added-title' and result['next']['value'] == 'Added role'
+
+
+@pytest.mark.parametrize('change', ['visible_name', 'context', 'write', 'type', 'required', 'options', 'section', 'selector',
+    'compare', 'human_only', 'id', 'aid', 'form', 'other', 'name', 'no-new-label-evidence', 'no-section-evidence', 'no-owned-evidence'])
+def test_add_qualification_never_tolerates_a_changed_contract_or_unproven_rename(observed, change):
+    page, profile, bindings = observed
+    progress = qualification_after_add(observed)
+    old = page['fields'][0]
+    if change == 'name':old['name'] = 'Unrelated renamed field'
+    elif change == 'no-new-label-evidence':page['fields'][-1]['visible_name'] = 'Different label'
+    elif change == 'no-section-evidence':old.pop('section')
+    elif change == 'no-owned-evidence':page['repeaters'][0]['entries'][-1]['field_selectors'] = None
+    else:old[change] = {'write': {'command': 'type'}, 'required': False, 'options': ['Changed'],
+                       'compare': {'mode': 'digits'}, 'human_only': True}.get(change, 'Changed native fact')
+    hold(page, profile, bindings, progress=progress)
+
+
+def test_native_journey_repeated_labels_qualify_existing_names_after_one_add(request, monkeypatch):
+    import test_entry_journey as fixture
+    html = fixture.HTML.replace('Entry 1 title', 'Job title').replace('Entry 1 employer', 'Company')
+    html = html.replace("Entry '+i+' title", 'Job title').replace("Entry '+i+' employer", 'Company')
+    monkeypatch.setattr(fixture, 'HTML', html)
+    workflow, native = request.getfixturevalue('journey')
+    workflow.dispatch('fill', 'job-one')
+    assert workflow.fill('job-one')['complete']
+    assert native.command('eval', '[window.adds,window.saves,window.finalClicks]') == [1, 2, 0]
+    names = {field['name'] for field in workflow.browser.read()['fields']}
+    assert {'Entry 1 / Job title', 'Entry 2 / Job title', 'Entry 1 / Company', 'Entry 2 / Company'} <= names
+    assert not native.posts
+
+
+# Shared native fixture entrances; the pure tests above never request them.
+from test_entry_journey import journey
+from test_form_reader import reader
+from test_site_companies import public_runtime
